@@ -327,10 +327,12 @@ runs in the background and is not watched (owner's decision): no stall check, no
 
 ### No session needed
 
-The runner's link to a bot lives while the runner runs, whatever its sessions do: a call goes to
+The runner's link to a bot lives while the runner runs, whatever its sessions do
+([its own link](headless-runner.md#the-runners-own-link), which needs no session): a call goes to
 the runner, which starts its own `codex app-server` for it, as the switchboard does today, never
-to a running session's harness. A runner whose sessions are all stopped still makes pictures. The
-session or app that asked may be anywhere: a runner session, an interactive one, an app's page.
+to a running session's harness. A runner whose sessions are all stopped, or that runs none
+(`session: false`), still makes pictures. The session or app that asked may be anywhere: a runner
+session, an interactive one, an app's page.
 
 ### Moving the code
 

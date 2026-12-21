@@ -68,6 +68,14 @@ describe("peerLinks", () => {
       "old",
     ]);
   });
+
+  it("takes the runner's own link over a spawn's, and its own session's over both", () => {
+    const spawn = link({ connection: 2, hosted: "h2", name: "fix", own: false });
+    const bare = link({ connection: 5, hosted: "runner:abcdefgh", own: false, bare: true });
+    expect(peerLinks([spawn, bare]).map((l) => l.hosted)).toEqual(["runner:abcdefgh"]);
+    expect(peerLinks([bare, spawn]).map((l) => l.hosted)).toEqual(["runner:abcdefgh"]);
+    expect(peerLinks([bare, spawn, link()]).map((l) => l.hosted)).toEqual(["h1"]);
+  });
 });
 
 describe("RunnerChannel, runner part to switchboard part", () => {

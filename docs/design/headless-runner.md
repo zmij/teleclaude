@@ -629,6 +629,48 @@ owner's messages meanwhile, so the next turn runs after the change.
 
 Claude Code's own `/model` and `/clear` stay reachable as `/h_model` and `/h_clear`.
 
+## The runner's own link
+
+The owner's ask: start a bot's runner with no session configured, add plans with `/plans` and
+spawn sessions later. Before it, a runner linked to a bot only through its sessions (`runner`,
+per session, while that session is attached), so a runner with no session running there was
+invisible to the bot: `/plans` reached no custodian, `/spawn` found no runner, and no model call
+went to it.
+
+- **One link per bot, for the runner itself:** the runner keeps a connection to the switchboard of
+  every bot its config names (its own and the others under `teleclaude.bots`) for as long as it
+  runs, and links it with `runner-link` (`src/runner/runner-link.ts`), whether or not it runs a
+  session for that bot or any session of it runs. It carries what the per-session link does for
+  the runner as a whole: its name, `spawn.default`, the spawn protocol, its extensions' parts, its
+  busy folders, its models and model facts, and the spawns it discarded. Over it come spawns, the
+  spawn form's queries (the `/plans` dialogue's `custody-*` ones among them), the owner's control
+  of its sessions (`/sessions`), the extension channel and model calls, each answered on the same
+  connection. It takes no topic, no terminal and no harness commands: those stay its sessions'
+  links', which are unchanged.
+- **Its key, not a session's:** the request's `sessionId` is the link's own key, `runner:` and a
+  random id kept in the runner's state file, so the bot knows the runner by the same key after a
+  restart. The switchboard refuses a session's `runner` with such a key and a `runner-link` without
+  one, and a key another connection holds; the follow-up requests (`spawn-answer`,
+  `spawn-query-answer`, `model-call-result`, the reports) are taken from the link's own connection
+  only, as a session runner's are. Who may link doesn't change: other OS users' runners pass `#gate`
+  as for `runner`, and a sandbox's link is refused.
+- **Counted once:** a runner process is one runner however many links it has (its busy report's
+  `instance`). For the spawn form, the channel and the `/plans` dialogue, its own session's link
+  speaks for it while it is linked, else its own link, else a spawn's; `/spawn` and the `spawn`
+  tool count it once ("the only runner"); model calls already took each runner once by its facts'
+  id; a session's meter names its runner as before, the own link's key only when none of its
+  sessions is linked.
+- **`session: false`** in the runner config: the runner runs no session of its own. It links to its
+  bots, answers `/plans` and `/sessions` (its spawns only), starts the sessions spawned on it
+  (in `spawn.root`, with its config's harness, model and bots) and makes model calls; it runs, as a
+  service too, until it is stopped, whether or not anything was spawned. Its restart and update
+  notices go to its log only (they went to its own session's topic).
+- **Versions:** an older switchboard refuses `runner-link` as an unknown request; the runner then
+  keeps that connection open without a link and links again once it closes (a restarted, perhaps
+  updated, switchboard), while its sessions' links carry everything as before. An older runner
+  never sends it, and the switchboard goes on with its sessions' links. The spawn protocol is
+  unchanged.
+
 ## Briefs
 
 [#409](https://github.com/zmij/teleclaude/issues/409). Opt-in (`runner.brief`, or the owner's

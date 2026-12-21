@@ -56,7 +56,7 @@ import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
 import type { ModelFacts } from "../shared/model-calls.js";
 import { runtimeDir } from "../shared/paths.js";
-import type { ExtensionAnswer } from "../shared/protocol.js";
+import { type ExtensionAnswer, RUNNER_LINK_KEY } from "../shared/protocol.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
 import type { SettingsReport } from "../shared/settings.js";
 import { DEFAULT_RELAY_COMMAND, groupId, ownGroups } from "../shared/share.js";
@@ -164,6 +164,7 @@ import {
   type RunnerConfig,
   RunnerConfigError,
 } from "./runner-config.js";
+import { RunnerLinks } from "./runner-link.js";
 import { SandboxRunner, shellWord } from "./sandbox.js";
 import { type ServiceDeps, service, teleclaudeCommandOf } from "./service.js";
 import { menuFor } from "./session-commands.js";
@@ -533,7 +534,9 @@ async function runRunner(run: RunArgs): Promise<number> {
     log(`the bot's plan list: ${asked.error}; going on with the runner config's custody`);
   }
   const botList = asked.ok ? asked.plans : undefined;
-  const custodian =
+  // Custody is on with the runner config's custody: or the bot's list; a list the bot gets later
+  // (a plan made in /plans) turns it on then, for the sessions spawned from then on.
+  let custodian: CustodianClient | undefined =
     effective.custody === undefined && botList === undefined ? undefined : custodianClient;
   // Credential custody (docs/design/credential-custody.md): Claude plans only, so far.
   /** The runner's choice with the bot's list; its Codex plans (model tools only) left out. */
@@ -568,7 +571,9 @@ async function runRunner(run: RunArgs): Promise<number> {
   // Codex models (docs/codex.md): claude talks to the proxy, never silently to Anthropic.
   const readSettings = () => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir()));
   let codexEnvironment: Record<string, string | undefined> | undefined;
-  if (effective.provider === "codex") {
+  // Without a session of its own (`session: false`) it starts none here: a spawn on Codex asks then.
+  const ownSession = effective.session;
+  if (effective.provider === "codex" && ownSession) {
     const settings = await readSettings();
     if (settings === undefined) {
       process.stderr.write(
@@ -628,6 +633,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     filters: effective.spawn.models,
     log,
     onChange: () => {
+      runnerLinks?.reportModels();
       for (const session of sessions.values()) {
         session.link.reportModels();
       }
@@ -635,18 +641,19 @@ async function runRunner(run: RunArgs): Promise<number> {
   });
   // The model tools its harness hosts serve on its user's plans (docs/design/model-tools.md):
   // only with custody, checked when it starts and when it spawns a session.
-  const modelPlans = (): Promise<PlanInfo[]> =>
-    custodian === undefined
-      ? Promise.resolve([])
-      : custodyPlans((request) => custodian.ask(request));
+  const modelPlans = (): Promise<PlanInfo[]> => {
+    const held = custodian;
+    return held === undefined ? Promise.resolve([]) : custodyPlans((request) => held.ask(request));
+  };
   // Only Codex serves model tools, so far: a Codex plan's sign-in folder.
   const modelPlanEnv = async (plan: PlanInfo): Promise<NodeJS.ProcessEnv> => {
-    if (custodian === undefined || plan.provider !== "codex") {
+    const held = custodian;
+    if (held === undefined || plan.provider !== "codex") {
       throw new Error(`no model tools are served on ${plan.provider} plans`);
     }
     return {
       ...process.env,
-      ...(await codexCredentials(plan.name, (request) => custodian.ask(request))),
+      ...(await codexCredentials(plan.name, (request) => held.ask(request))),
     };
   };
   // The calls its switchboards give it: without custody it has no plan, so it makes none.
@@ -656,23 +663,45 @@ async function runRunner(run: RunArgs): Promise<number> {
     planEnv: modelPlanEnv,
     log,
   });
-  const modelTools =
-    custodian === undefined
-      ? undefined
-      : new ModelCapabilities(
-          {
-            runner: randomBytes(12).toString("hex"),
-            adapters: HARNESS_ADAPTERS,
-            plans: modelPlans,
-            planEnv: modelPlanEnv,
-            log,
-          },
-          () => {
-            for (const session of sessions.values()) {
-              session.link.reportModelFacts();
-            }
-          },
-        );
+  const makeModelTools = (): ModelCapabilities =>
+    new ModelCapabilities(
+      {
+        runner: randomBytes(12).toString("hex"),
+        adapters: HARNESS_ADAPTERS,
+        plans: modelPlans,
+        planEnv: modelPlanEnv,
+        log,
+      },
+      () => {
+        runnerLinks?.reportModelFacts();
+        for (const session of sessions.values()) {
+          session.link.reportModelFacts();
+        }
+      },
+    );
+  let modelTools = custodian === undefined ? undefined : makeModelTools();
+  /**
+   * The bot's plan list now (the owner may have changed it in /plans): the choice with it, kept as
+   * it was when the switchboard can't say. A runner that started without custody turns it on once
+   * the bot has a list (a plan made in /plans): for the sessions spawned from then on, and for the
+   * model tools. A session already running keeps what it started with.
+   */
+  const askAgainForPlans = async (): Promise<void> => {
+    const now = await askBotPlans(cwd, bot);
+    if (!now.ok || (custodian === undefined && now.plans === undefined)) {
+      return;
+    }
+    if (custodian === undefined) {
+      custodian = custodianClient;
+      common.credentials = (plan: string) =>
+        claudeCredentials(plan, (request) => custodianClient.ask(request));
+      common.planProblem = (plan: string) =>
+        planProblem(plan, (request) => custodianClient.ask(request));
+      modelTools = makeModelTools();
+      log("the bot has a plan list now: its sessions spawned from now on run on its plans");
+    }
+    custody = await choiceWith(now.plans);
+  };
   /** A session on Anthropic listed Claude's models: the catalog asks again when they changed. */
   const onClaudeModels = (models: string[]): void => {
     if (anthropicModels.report(models)) {
@@ -684,6 +713,14 @@ async function runRunner(run: RunArgs): Promise<number> {
   }
   const state = new StateFile(stateFile(cwd), cwd);
   const saved = await state.load();
+  // The runner's own link's key (runner-link.ts), kept: the bot knows it by the same key after a restart.
+  const linkKey =
+    typeof saved.linkKey === "string" && RUNNER_LINK_KEY.test(saved.linkKey)
+      ? saved.linkKey
+      : `runner:${randomBytes(12).toString("base64url")}`;
+  if (saved.linkKey !== linkKey) {
+    void state.update({ linkKey });
+  }
   const updatedFrom = process.env[UPDATED_FROM_ENV] ?? process.env[LEGACY_UPDATED_FROM_ENV];
   // Not passed on to claude, nor to the next update.
   delete process.env[UPDATED_FROM_ENV];
@@ -736,10 +773,16 @@ async function runRunner(run: RunArgs): Promise<number> {
 
   // The runner's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
   const sessions = new Map<string, RunningSession>();
+  // The runner's own link to each of its bots, sessions or none (runner-link.ts): made below.
+  let runnerLinks: RunnerLinks | undefined;
   // Their folders, shared with this user's other runners here through the switchboard.
   const busy = new BusyFolders(randomBytes(12).toString("base64url"), name);
-  /** The busy folders changed: told on one link (the switchboard shares them per runner). */
+  /**
+   * The busy folders changed: told on the runner's own links and one session's (the switchboard
+   * shares them per runner, the newest report winning).
+   */
   const busyChanged = (): void => {
+    runnerLinks?.reportBusy();
     const linked = [...sessions.values()].find((session) => session.link.linked);
     linked?.link.reportBusy();
   };
@@ -747,13 +790,16 @@ async function runRunner(run: RunArgs): Promise<number> {
     busy.set(session, await resolvedFolder(folder));
     busyChanged();
   };
-  // The channel to the parts' switchboard parts: over the own session's link, else any linked one.
+  // The channel to the parts' switchboard parts: over the own session's link, else any linked
+  // one, else the runner's own link.
   const partChannel = new RunnerPartChannel({
     sender: () => {
       const linked =
-        [sessions.get(name), ...sessions.values()].find((session) => session?.link.linked) ??
-        undefined;
-      const link = linked?.link;
+        [ownSession ? sessions.get(name) : undefined, ...sessions.values()].find(
+          (session) => session?.link.linked,
+        ) ?? undefined;
+      const link: Pick<SwitchboardLink, "partCall" | "partEmit"> | undefined =
+        linked?.link ?? (runnerLinks?.linked === true ? runnerLinks : undefined);
       return link === undefined
         ? undefined
         : {
@@ -906,8 +952,9 @@ async function runRunner(run: RunArgs): Promise<number> {
   };
   // One spawn at a time: each one's name is checked against the ones before it.
   let spawning: Promise<unknown> = Promise.resolve();
+  /** Takes a spawn that came on a session's link (`from`), or on the runner's own (none). */
   const takeSpawn =
-    (from: string): SpawnHandler =>
+    (from: string | undefined): SpawnHandler =>
     (event) => {
       const next = spawning.then(async () => {
         if (controller.signal.aborted) {
@@ -944,19 +991,17 @@ async function runRunner(run: RunArgs): Promise<number> {
             throw new Error(problem);
           }
         }
-        // The bot's list as it is now (the owner may have changed it in /plans); kept as it was
-        // when the switchboard can't say. A runner that started without custody stays so.
-        if (custodian !== undefined) {
-          const now = await askBotPlans(cwd, bot);
-          if (now.ok) {
-            custody = await choiceWith(now.plans);
-          }
-        }
+        // The bot's list as it is now (the owner may have changed it in /plans).
+        await askAgainForPlans();
         // Its plans: its own in the config, else the ones of the session it was asked from.
         const plans =
           provider === "codex"
             ? undefined
-            : plansFor(custody, prepared.record.name, sessions.get(from)?.plans);
+            : plansFor(
+                custody,
+                prepared.record.name,
+                from === undefined ? undefined : sessions.get(from)?.plans,
+              );
         const record: SpawnRecord = {
           ...prepared.record,
           ...(plans !== undefined && { plans }),
@@ -987,7 +1032,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   const defaultModel = modelOf([...effective.configArgs, ...run.extraArgs]);
   // The owner's /sessions dialogue (docs/design/spawning.md#the-owners-control).
   const spawnControl: SpawnControlDeps = {
-    own: { name, cwd },
+    ...(ownSession && { own: { name, cwd } }),
     sessions: () => sessions,
     records: () => records,
     ...(defaultModel !== undefined && { defaultModel }),
@@ -1093,8 +1138,9 @@ async function runRunner(run: RunArgs): Promise<number> {
     onSpawn: takeSpawn,
     endedSpawns,
     ...(custodian !== undefined && {
-      credentials: (plan: string) => claudeCredentials(plan, (request) => custodian.ask(request)),
-      planProblem: (plan: string) => planProblem(plan, (request) => custodian.ask(request)),
+      credentials: (plan: string) =>
+        claudeCredentials(plan, (request) => custodianClient.ask(request)),
+      planProblem: (plan: string) => planProblem(plan, (request) => custodianClient.ask(request)),
     }),
     // A plan ran out and the owner switched one session off it: the others on it follow.
     ranOut: (origin, from, to) =>
@@ -1155,7 +1201,10 @@ async function runRunner(run: RunArgs): Promise<number> {
               wait: (request) => custodianClient.wait(request),
               hasCustody: async () => existsSync(custodyPaths(homedir()).file),
             });
-            if (query.what !== "custody-plans") {
+            if (custodian === undefined) {
+              // A plan made here may have given the bot its list: custody on, and its model tools.
+              void askAgainForPlans().then(() => modelTools?.check("custody"));
+            } else if (query.what !== "custody-plans") {
               // A plan gone or its allow: changed: the model tools this runner serves, again.
               void modelTools?.check("custody");
             }
@@ -1169,15 +1218,110 @@ async function runRunner(run: RunArgs): Promise<number> {
     busy: () => busy.report(),
     onBusy: (folders) => busy.setOthers(folders),
     models: () => catalog.list(),
-    ...(modelTools !== undefined && { modelFacts: () => modelTools.facts }),
+    modelFacts: () => modelTools?.facts,
     modelCalls,
     onClaudeModels,
   };
   let codex: CodexSignIn | undefined;
-  // New releases for a runner installed on its own (`runner.updates: ask` or `auto`).
+  // The runner's own link to each of its bots (runner-link.ts): it reaches the runner whether or
+  // not a session of it runs there, for spawns, /plans and /sessions, the channel and model calls.
+  runnerLinks = new RunnerLinks(
+    {
+      bots: [
+        { connect: () => connectOrStartSwitchboard(target) },
+        ...terminals.map((other) => ({
+          bot: other.bot,
+          connect: () => connectOrStartSwitchboard(other.target),
+        })),
+      ],
+      sleep,
+      log,
+      debug,
+    },
+    {
+      key: linkKey,
+      name,
+      spawnDefault: effective.spawn.lifetime,
+      spawnProtocol: SPAWN_PROTOCOL,
+      extensions: () => extensions.list(),
+      busy: () => busy.report(),
+      models: () => catalog.list(),
+      modelFacts: () => modelTools?.facts,
+      endedSpawns,
+      onSpawn: takeSpawn(undefined),
+      onSpawnQuery: common.onSpawnQuery,
+      onSpawnControl: common.onSpawnControl,
+      onPartCall: common.onPartCall,
+      onPartEvent: common.onPartEvent,
+      onBusy: common.onBusy,
+      // No session asked: its news goes to no topic.
+      onModelCall: (callLink, event) => modelCalls.start(callLink, event),
+      onModelCallCancel: (callLink, call) => modelCalls.ended(callLink, call),
+      onLinkClosed: (connection) => modelCalls.linkClosed(connection),
+    },
+  );
+  const runnerLinking = runnerLinks.run(controller.signal);
+  let own: RunningSession | undefined;
+  if (ownSession) {
+    // A runner on Codex models runs its own session without plans (the bot's list is Claude's).
+    const ownPlans = effective.provider === "codex" ? undefined : plansFor(custody, name);
+    await markBusy(name, cwd);
+    const ownEnv =
+      codexEnvironment === undefined && capabilitiesEnv === undefined
+        ? undefined
+        : { ...codexEnvironment, ...capabilitiesEnv };
+    own = startSession(common, {
+      name,
+      cwd,
+      roles,
+      provider: effective.provider ?? "anthropic",
+      ...(ownEnv !== undefined && { env: ownEnv }),
+      ...(ownPlans !== undefined && { plans: ownPlans }),
+      // Custody plans are Claude plans, and the config refuses Codex beside them.
+      ...(custody !== undefined && {
+        modelProblem: (provider: ModelProvider) =>
+          provider === "codex"
+            ? "custody plans are Claude plans: this session stays on Anthropic's models (custody: in the runner config)"
+            : undefined,
+      }),
+      // The runner config is its config: the model the owner picks is written there.
+      keepModel: async (model, provider) => {
+        if (configFile === undefined) {
+          return "there is no runner config to keep it in: it holds until the runner restarts";
+        }
+        try {
+          await saveModel({ file: configFile, home: homedir(), model, provider });
+        } catch (error) {
+          return `not kept in ${configFile}: ${(error as Error).message}`;
+        }
+        log(`model ${model} (${provider}) written into ${configFile}`);
+        if (modelOf(run.extraArgs) !== undefined) {
+          return "kept in the runner config, but the command line's --model wins when the runner starts again";
+        }
+        if (run.codex && provider !== "codex") {
+          return "kept in the runner config, but the command line's --codex wins when the runner starts again";
+        }
+        return undefined;
+      },
+      state,
+      saved,
+      log,
+      debug,
+    });
+    sessions.set(name, own);
+  }
+  // New releases for a runner installed on its own (`runner.updates: ask` or `auto`). Asked and
+  // told in its own session's topic; without one, `ask` has nowhere to ask, and `auto` only logs.
   const releaseMode = target.bot.runner?.releases ?? "manual";
+  if (updates && standalone && releaseMode === "ask" && own === undefined) {
+    log(
+      "runner.updates: ask needs the runner's own session to ask in: no new releases are offered",
+    );
+  }
   const releaseWatch =
-    updates && standalone && releaseMode !== "manual"
+    updates &&
+    standalone &&
+    (releaseMode === "auto" || (releaseMode === "ask" && own !== undefined))
       ? new ReleaseWatch({
           mode: releaseMode,
           version: readBuild().version,
@@ -1185,67 +1329,25 @@ async function runRunner(run: RunArgs): Promise<number> {
           install: (release) => installRelease(release, installation, diskInstallDeps),
           offered: (release) => offeredOnce(installation, release),
           // The runner's own matters: in its own bot's chat only (#287).
-          send: (text, options) => own.link.send(text, { ...options, own: true }),
+          send: async (text, options) => own?.link.send(text, { ...options, own: true }),
           installed: () => restart.check(),
           log,
         })
       : undefined;
-  // A runner on Codex models runs its own session without plans (the bot's list is Claude's).
-  const ownPlans = effective.provider === "codex" ? undefined : plansFor(custody, name);
-  await markBusy(name, cwd);
-  const ownEnv =
-    codexEnvironment === undefined && capabilitiesEnv === undefined
-      ? undefined
-      : { ...codexEnvironment, ...capabilitiesEnv };
-  const own = startSession(common, {
-    name,
-    cwd,
-    roles,
-    provider: effective.provider ?? "anthropic",
-    ...(ownEnv !== undefined && { env: ownEnv }),
-    ...(ownPlans !== undefined && { plans: ownPlans }),
-    // Custody plans are Claude plans, and the config refuses Codex beside them.
-    ...(custody !== undefined && {
-      modelProblem: (provider: ModelProvider) =>
-        provider === "codex"
-          ? "custody plans are Claude plans: this session stays on Anthropic's models (custody: in the runner config)"
-          : undefined,
-    }),
-    // The runner config is its config: the model the owner picks is written there.
-    keepModel: async (model, provider) => {
-      if (configFile === undefined) {
-        return "there is no runner config to keep it in: it holds until the runner restarts";
-      }
-      try {
-        await saveModel({ file: configFile, home: homedir(), model, provider });
-      } catch (error) {
-        return `not kept in ${configFile}: ${(error as Error).message}`;
-      }
-      log(`model ${model} (${provider}) written into ${configFile}`);
-      if (modelOf(run.extraArgs) !== undefined) {
-        return "kept in the runner config, but the command line's --model wins when the runner starts again";
-      }
-      if (run.codex && provider !== "codex") {
-        return "kept in the runner config, but the command line's --codex wins when the runner starts again";
-      }
-      return undefined;
-    },
-    state,
-    saved,
-    log,
-    debug,
-  });
-  sessions.set(name, own);
   const version = readBuild().version;
+  const bots = `${bot === undefined ? "" : ` for ${bot}`}${others.length === 0 ? "" : ` (also attached to ${others.map((other) => other.bot).join(", ")})`}`;
   log(
-    `${version}: running ${claude} in ${cwd}${bot === undefined ? "" : ` for ${bot}`}${others.length === 0 ? "" : ` (also attached to ${others.map((other) => other.bot).join(", ")})`}${shell === undefined ? "" : ` with SHELL=${shell}`}`,
+    ownSession
+      ? `${version}: running ${claude} in ${cwd}${bots}${shell === undefined ? "" : ` with SHELL=${shell}`}`
+      : `${version}: running no session of its own (session: false)${bots}; spawns start in ${effective.spawn.root}`,
   );
   if (configFile !== undefined) {
     log(`runner config: ${configFile}`);
   }
   // The model tools, checked once it starts (owner's decision), in the background.
   void modelTools?.check("start");
-  if (codexEnvironment !== undefined) {
+  if (codexEnvironment !== undefined && own !== undefined) {
+    const ownLink = own.link;
     log(
       `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
     );
@@ -1268,7 +1370,7 @@ async function runRunner(run: RunArgs): Promise<number> {
       health: () => proxyHealth(deps, proxyPaths(deps.home)),
       signIn: (onCode) => signInCodex(deps, { onCode }, controller.signal),
       // The runner's own matters: in its own bot's chat only (#287).
-      send: (text, options) => own.link.send(text, { ...options, own: true }),
+      send: (text, options) => ownLink.send(text, { ...options, own: true }),
       log,
     });
     // The link waits until it is linked before it sends.
@@ -1281,15 +1383,16 @@ async function runRunner(run: RunArgs): Promise<number> {
     timer.unref();
     controller.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
+  // Told in its own session's topic; without one, only in its log.
   if (updatedFrom !== undefined && updatedFrom !== version) {
     log(`updated from ${updatedFrom}`);
-    void own.link.send(`↻ The runner updated itself: ${updatedFrom} → ${version}.`, {
+    void own?.link.send(`↻ The runner updated itself: ${updatedFrom} → ${version}.`, {
       silent: true,
       own: true,
     });
   } else if (updatedFrom === version) {
     // Restarted as asked, on the same version: its config read again.
-    void own.link.send(`↻ The runner restarted (${version}).`, { silent: true });
+    void own?.link.send(`↻ The runner restarted (${version}).`, { silent: true });
   }
 
   // The spawns of the previous run: persistent ones come back; transient ones
@@ -1343,15 +1446,27 @@ async function runRunner(run: RunArgs): Promise<number> {
   const checking = setInterval(() => restart.check(), UPGRADE_CHECK_MS);
   checking.unref();
 
-  // The process lives as long as any of its sessions.
+  // The process lives as long as any of its sessions; without a session of its own, until it is
+  // stopped (a signal, a restart), with or without spawns meanwhile.
+  const stopped = new Promise<void>((resolve) => {
+    if (controller.signal.aborted) {
+      resolve();
+    }
+    controller.signal.addEventListener("abort", () => resolve(), { once: true });
+  });
   for (;;) {
     const running = [...sessions.values()];
     if (running.length === 0) {
-      break;
+      if (ownSession || controller.signal.aborted) {
+        break;
+      }
+      await stopped;
+      continue;
     }
     await Promise.all(running.map((session) => session.done));
   }
   controller.abort();
+  await runnerLinking;
   clearInterval(modelsTimer);
   clearInterval(checking);
   await extensions.stop();

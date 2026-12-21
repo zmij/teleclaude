@@ -200,6 +200,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "busy-folders": refuse("a sandbox link hosts no spawns"),
   "sandbox-runner": allow,
   runner: refuse("a sandbox's runner takes no terminal in the owner's chat"),
+  "runner-link": refuse("a sandbox link hosts no spawns"),
   "runner-status": refuse("a sandbox link takes no runner topic"),
   "runner-check": refuse("a sandbox link takes no runner topic"),
   "runner-redact": refuse("a sandbox link takes no runner topic"),

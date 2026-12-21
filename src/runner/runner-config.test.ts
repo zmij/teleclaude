@@ -132,6 +132,23 @@ describe("parseRunnerConfig", () => {
   });
 });
 
+describe("session", () => {
+  it("runs a session of its own unless session: false; a bot with no session is a valid config", () => {
+    expect(effectiveRun(run(), parse("teleclaude: { bots: { b: {} } }"), "/launch").session).toBe(
+      true,
+    );
+    const config = parse("session: false\nteleclaude: { bots: { b: {} } }");
+    expect(config.session).toBe(false);
+    const effective = effectiveRun(run(), config, "/launch");
+    expect(effective.session).toBe(false);
+    expect(effective.bot).toBe("b");
+  });
+
+  it("refuses a session that isn't true or false", () => {
+    expect(() => parse("session: none")).toThrow(/session must be true or false/);
+  });
+});
+
 describe("Codex models", () => {
   it("reads model.provider and model.tiers, and --codex wins over the config", () => {
     const config = parse(
@@ -256,6 +273,7 @@ describe("effectiveRun", () => {
   it("without a config: the launch folder, the options as given, no arguments", () => {
     expect(effectiveRun(run("--bot", "b", "--role", "x"), undefined, "/launch")).toEqual({
       cwd: "/launch",
+      session: true,
       bot: "b",
       roles: ["x"],
       others: [],
@@ -268,6 +286,7 @@ describe("effectiveRun", () => {
     });
     expect(effectiveRun(run(), undefined, "/work/launch")).toEqual({
       cwd: "/work/launch",
+      session: true,
       roles: [],
       others: [],
       configArgs: [],
@@ -366,6 +385,7 @@ describe("effectiveRun", () => {
   it("takes the config's folder, claude, bot, roles and claude arguments", () => {
     expect(effectiveRun(run(), parse(FULL), "/launch")).toEqual({
       cwd: "/etc/src/project",
+      session: true,
       claude: "/home/u/.local/bin/claude",
       bot: "my_bot",
       roles: ["designer", "reviewer"],
