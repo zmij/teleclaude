@@ -1748,6 +1748,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "jobs",
           "secretary",
           "grants",
+          "plans",
         ],
       },
     ]);
@@ -2050,6 +2051,14 @@ describe("switchboard with Telegram, store and sessions", () => {
     expect(telegram.menus[0]?.commands).toEqual(["start", "hello", "help", "status"]);
   });
 
+  it("lists /plans in the owner's menu alone", async () => {
+    const menu = (scope: string) =>
+      telegram.menus.filter((m) => m.scope === scope).at(-1)?.commands ?? [];
+    await vi.waitFor(() => expect(menu(`chat:${OWNER}`)).toContain("plans"));
+    expect(menu("all_private_chats")).not.toContain("plans");
+    expect(menu("all_group_chats")).not.toContain("plans");
+  });
+
   it("lists the runner's harness commands in the owner's menu while a runner takes them", async () => {
     await attachedSession("a");
     await request({
@@ -2073,9 +2082,9 @@ describe("switchboard with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
     expect(ownerMenu().slice(-11)).toEqual([
-      "jobs",
       "secretary",
       "grants",
+      "plans",
       "reload_plugins",
       "reload_skills",
       "model",
