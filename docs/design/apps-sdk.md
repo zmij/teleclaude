@@ -20,7 +20,7 @@ Telegram Mini Apps (buttons, direct links, the menu button) comes later, on top 
 
 This document fixes the pieces the parts build on: mounts, the manifest, publishing and the
 iteration loop, how people get access with and without Telegram, the client library, the server side
-(handlers, live updates), the session tools, external handlers, a security review, what Telegram
+(handlers, live updates), the session tools, server code, a security review, what Telegram
 allows for launching apps, and the order of work.
 
 ## Goals and non-goals
@@ -34,7 +34,7 @@ Goals, in order:
 3. **Arbitrary mount points,** chosen by the user or the controlling agent, validated by the switchboard.
 4. **Deterministic serving.** Static files and simple data operations never involve a model.
 5. **The app declares its routes.** Each route says who answers it: a built-in operation, a model
-   (triage, delegate, the session), and later an external handler.
+   (triage, delegate, the session), or the app's own server code.
 6. **Access per app and per route,** decided by the switchboard, never from anything the page says about
    itself; it works in a plain browser, not only inside Telegram.
 7. **Live updates** the session can push, including "reload, there is a new version".
@@ -169,28 +169,30 @@ config, so the same folder can be published twice at different mounts under diff
 
 ### Fields
 
-| Field       | Rules                                                                                                                                                                                                                                                                                                                                                                                    |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`        | 3-40 of `a-z`, `0-9`, `-`, starting with a letter; unique per bot; never reused while a discarded app's sessions could be alive. Default: the folder's name, normalised. The tool's `id` overrides it.                                                                                                                                                                                   |
-| `title`     | 1-64 characters; shown in tool results and on entry-link messages. People's text when shown back to the model.                                                                                                                                                                                                                                                                           |
-| `entry`     | The HTML file served at the mount itself. Default `index.html`.                                                                                                                                                                                                                                                                                                                          |
-| `files`     | Relative paths or simple globs (`*` within one folder). Each must resolve inside the folder; no `..`, no absolute paths, no dotfiles, no symlinks (refused, not followed), nothing starting with `_tc`. Extensions limited to `.html .js .mjs .css .json .svg .png .jpg .jpeg .gif .webp .ico .woff2 .txt .map`; the content type comes from the extension. Default: every allowed file. |
-| `expires`   | Optional duration (`30m` … `30d`) or ISO time. At expiry the app is discarded and the session told. Scratch apps default to 7 days without use (see "Lifetime").                                                                                                                                                                                                                         |
-| `csp`       | Extra origins per directive: `connect`, `img`, `media`, `font`, `style`, `script`, `frame`. HTTPS origins only, no wildcards beyond a leading `*.` subdomain, never `*` or `data:` for `script`. `inline-styles` (default true) and `inline-scripts` (default **false**) relax the policy.                                                                                               |
-| `access`    | Who may open it. See "Access". Default: owner only.                                                                                                                                                                                                                                                                                                                                      |
-| `isolation` | `path` (default), `sandbox` or `origin`. See "Isolation".                                                                                                                                                                                                                                                                                                                                |
-| `storage`   | Namespaces the page may use: `scope` (`app` shared, `user` per person, `chat` per Telegram `chat_instance`), `read` and `write` (`owner`, `access` = whoever may open the app, `none`), `max-keys`, `max-value` (default 4 KiB), `notify`.                                                                                                                                               |
-| `routes`    | Up to 50, each named `[a-z0-9-]{1,40}`, served at `<mount>_tc/api/<name>` (a trailing `/<rest>` is passed to the handler as `path`).                                                                                                                                                                                                                                                     |
+| Field          | Rules                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | 3-40 of `a-z`, `0-9`, `-`, starting with a letter; unique per bot; never reused while a discarded app's sessions could be alive. Default: the folder's name, normalised. The tool's `id` overrides it.                                                                                                                                                                                   |
+| `title`        | 1-64 characters; shown in tool results and on entry-link messages. People's text when shown back to the model.                                                                                                                                                                                                                                                                           |
+| `entry`        | The HTML file served at the mount itself. Default `index.html`.                                                                                                                                                                                                                                                                                                                          |
+| `files`        | Relative paths or simple globs (`*` within one folder). Each must resolve inside the folder; no `..`, no absolute paths, no dotfiles, no symlinks (refused, not followed), nothing starting with `_tc`. Extensions limited to `.html .js .mjs .css .json .svg .png .jpg .jpeg .gif .webp .ico .woff2 .txt .map`; the content type comes from the extension. Default: every allowed file. |
+| `expires`      | Optional duration (`30m` … `30d`) or ISO time. At expiry the app is discarded and the session told. Scratch apps default to 7 days without use (see "Lifetime").                                                                                                                                                                                                                         |
+| `csp`          | Extra origins per directive: `connect`, `img`, `media`, `font`, `style`, `script`, `frame`. HTTPS origins only, no wildcards beyond a leading `*.` subdomain, never `*` or `data:` for `script`. `inline-styles` (default true) and `inline-scripts` (default **false**) relax the policy.                                                                                               |
+| `access`       | Who may open it. See "Access". Default: owner only.                                                                                                                                                                                                                                                                                                                                      |
+| `isolation`    | `path` (default), `sandbox` or `origin`. See "Isolation".                                                                                                                                                                                                                                                                                                                                |
+| `storage`      | Namespaces the page may use: `scope` (`app` shared, `user` per person, `chat` per Telegram `chat_instance`), `read` and `write` (`owner`, `access` = whoever may open the app, `none`), `max-keys`, `max-value` (default 4 KiB), `notify`.                                                                                                                                               |
+| `routes`       | Up to 50, each named `[a-z0-9-]{1,40}`, served at `<mount>_tc/api/<name>` (a trailing `/<rest>` is passed to the handler as `path`).                                                                                                                                                                                                                                                     |
+| `server-files` | Patterns (as `files`) of files published for the server code only, never served (section 9). Only with a `code` route.                                                                                                                                                                                                                                                                   |
+| `send`         | The chats (`{"chat": id}`) and topics (`{"chat": id, "topic": thread}`) the server code may post to besides the chat the app was opened from (section 9). Only with a `code` route.                                                                                                                                                                                                      |
 
 A route:
 
-| Field     | Rules                                                                                                                                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `method`  | `GET` or `POST` (default `POST`). Others answer 405.                                                                                                                                                    |
-| `handler` | One of the handler types below.                                                                                                                                                                         |
-| `access`  | Narrows the app's access for this route: `owner`, a list of user ids, or `app` (default). Never wider than the app's; a `public` app's routes still need an identified person unless `GET static-json`. |
-| `limits`  | `body` (default 64 KiB, at most 1 MiB), `rate` per person (default `60/min`; model routes `6/min`), `timeout` (deterministic 5 s; model routes default 15 s, at most 120 s; `async` ignores it).        |
-| `mode`    | Model routes only: `sync` (default, the answer is the HTTP response) or `async` (202 at once with a request id; the answer arrives as an event).                                                        |
+| Field     | Rules                                                                                                                                                                                                                                    |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `method`  | `GET` or `POST` (default `POST`). Others answer 405.                                                                                                                                                                                     |
+| `handler` | One of the handler types below.                                                                                                                                                                                                          |
+| `access`  | Narrows the app's access for this route: `owner`, a list of user ids, or `app` (default). Never wider than the app's; a `public` app's routes still need an identified person unless `GET static-json`.                                  |
+| `limits`  | `body` (default 64 KiB, at most 1 MiB), `rate` per person (default `60/min`; model routes `6/min`; code routes `10/min`), `timeout` (deterministic 5 s; model routes default 15 s, code routes 60 s, at most 120 s; `async` ignores it). |
+| `mode`    | Model routes only: `sync` (default, the answer is the HTTP response) or `async` (202 at once with a request id; the answer arrives as an event).                                                                                         |
 
 Handler types:
 
@@ -203,9 +205,10 @@ Handler types:
   `instructions-file`, a file in the app folder) and `model`. See "Model routes".
 - **`method`**: a method an extension offers apps: `{ "type": "method", "extension": "github",
   "method": "open-items" }` ([Extensions](extensions.md#mini-apps-using-extensions)).
-- **`external`** (later, [#70](https://github.com/zmij/teleclaude/issues/70)): `{ "type": "external",
-  "handler": "<name>" }`, naming a handler declared in the private config, never a command. Refused
-  until #70 lands.
+- **`code`**: `{ "type": "code", "run": "server/main.mjs" }`, the app's own server code, published
+  with it. See section 9.
+- **`external`**: refused. The program the private config declared (the earlier section 9) gave
+  way to server code published with the app (section 9, the owner's decision of 2026-12-21).
 
 ### What is refused
 
@@ -214,7 +217,8 @@ type; the id clashes or is reserved; the mount isn't in normal form, is reserved
 or belongs to a permanent app; a file is missing, outside the folder, a symlink, a dotfile, of a
 refused extension, starts with `_tc`, or the version exceeds `max-app-bytes` or 500 files; a CSP
 origin isn't HTTPS or uses a refused wildcard; a route's access is wider than the app's; a limit
-exceeds its cap; an `external` handler is unknown; the bot already has `max-apps` apps; `live` is
+exceeds its cap; a handler is `external`, or a `code` route's `run` isn't one of the app's `.mjs`
+or `.js` files; `send` or `server-files` is given without a code route; the bot already has `max-apps` apps; `live` is
 asked for an app that isn't owner-only. Validation is a pure function with its own tests, shared by
 the switchboard and the plugin (the plugin validates before sending, so the session sees errors at once).
 
@@ -624,33 +628,45 @@ Only the attached main session uses these tools. Helper agents get `app_answer` 
 the apps whose routes they handle. Later (section 10), buttons in `send` and `edit` gain an `app`
 kind, and `apps` gains `action: menu`.
 
-## 9. External handlers (later, #70)
+## 9. Server code
 
-An `external` handler is a program declared in the **private config**, so a manifest (written by a
-model) can only name one, never introduce one:
+**Decision (the owner, 2026-12-21).** This section first described `external` handlers: programs
+declared in the private config, which a manifest could only name. That gave way to **server code
+that lives with the app**: a route's handler is `{ "type": "code", "run": "<file>" }`, a `.mjs` or
+`.js` file of the app's folder under the same rules as its other files (no `..`, no symlinks, no
+dotfiles), published with the app and run from its published copy. Nothing in the bot's config
+declares it, and there is no approval gate for now. `external` stays refused rather than folded in:
+its point was a program the manifest can't introduce, which no longer holds, and one way to write a
+handler is enough. The target state, the SDK limited to what the manifest declares and an OS
+sandbox, is [#552](https://github.com/zmij/teleclaude/issues/552).
 
-```yaml
-telegram:
-  tcldbot:
-    apps:
-      handlers:
-        repo-stats: { command: [~/bin/repo-stats], mode: persistent, timeout: 10s }
-```
-
-The switchboard starts it without a shell and speaks JSON lines on stdin/stdout:
-
-```text
-→ {"type":"request","id":"r1","app":"pr-review","route":"stats","method":"GET","path":"",
-   "user":{"id":41379474,"access":"owner"},"chat":null,"body":null}
-← {"type":"answer","id":"r1","status":200,"body":{"open":12}}
-← {"type":"push","app":"pr-review","channel":"app","event":"stats","data":{"open":12}}
-← {"type":"log","level":"info","message":"..."}
-```
-
-`mode: per-request` starts the program for each request; `persistent` keeps one running and restarts
-it with back-off. It gets no token, no message text and no store access beyond what the request
-carries; storage operations go through `{"type":"storage", ...}` lines the switchboard checks against the
-manifest. The same protocol serves widgets (#70). A local-HTTP variant can follow.
+- **Running it.** Like a code command ([commands](../commands.md)): one child process per
+  request, as the owner's OS user, with the switchboard's Node.js, its working folder the app's
+  published version, and a state folder of its own per app (`commands/<bot>/app-<id>`). The code
+  commands' runner runs it (`CodeCommands.appRequest`), with their bot-wide cap of 8 runs at
+  once, the route's `timeout` for the run (code commands' default 60 s, within the routes' cap of
+  120 s) and the route's `rate` per person (code commands' default 10/min). No OS sandbox yet.
+- **Files.** `server-files` (patterns, as `files`) adds files for the server code only; they and
+  the `run` files are published but never served.
+- **The invocation** is the code commands' first line with `kind: "app-request"`: `user` (the
+  person the switchboard verified: an entry link's session or Telegram's signed launch data), `app`
+  (id, title, version, URL, route, method, path, query, body, a request id, and for link launches
+  the chat type and chat instance) and `chat` (where the app was opened from, when the launch data
+  said: only attachment-menu launches carry it, so sessions keep it from schema 77).
+- **Answering.** `answer` (`{status, body}`, the model routes' statuses and size), once; the
+  page has it at once and the run may go on until its timeout. The SDK also answers with what the
+  `appRequest` handler returns. No answer: 500 (504 when the run was stopped), with the reason in
+  the owner's log.
+- **Storage.** `appStorage` runs the session's storage action on the app's own storage: the
+  app's id is set by the switchboard over anything the program names; every namespace and scope,
+  any person's keys (`user`); the namespaces' rights are the pages', their limits apply. No
+  path to the database is ever given.
+- **Live events.** `appPush`, the session's `app_push` on the app's own channels.
+- **Posting.** `send` and `media` (files as documents included) to the chat the app was opened
+  from when Telegram said, and to the chats and topics the manifest's `send` lists; anything else
+  is refused. Link, copy and app buttons only.
+- **Spans.** The route's request is a server span; the run is a `code app-request` span under it
+  (docs/observability.md#traces). No bodies or texts in either.
 
 ## 10. Telegram launch (later)
 
@@ -784,7 +800,7 @@ The order follows the priorities: scratch apps in a browser first, Telegram laun
 | [#157](https://github.com/zmij/teleclaude/issues/157) live         | `_tc/events`, ring buffer and replay, `app_push`, storage `notify`, `version` events (reload without polling), async answers over events; SDK `events`.                                                                                                                                                                                                                                                                             |
 | [#158](https://github.com/zmij/teleclaude/issues/158) apps         | The control panel and the PR diff viewer under `examples/apps/`, and the skill's guide to prototyping with apps.                                                                                                                                                                                                                                                                                                                    |
 | [#160](https://github.com/zmij/teleclaude/issues/160) Telegram     | `initData` auth, `_tc/auth`, the launcher, `app` buttons, `apps menu`, the direct link; `sandbox` isolation (most useful inside Telegram, where a reload relaunches).                                                                                                                                                                                                                                                               |
-| later                                                              | `origin` isolation (wildcard domain); `external` handlers with #70; Login Widget for permanent public sites.                                                                                                                                                                                                                                                                                                                        |
+| later                                                              | `origin` isolation (wildcard domain); Login Widget for permanent public sites. (`external` handlers gave way to server code, section 9; its sandbox is #552.)                                                                                                                                                                                                                                                                       |
 
 After #154 alone, the main loop works: publish, reload, iterate; permanent static sites too.
 
@@ -811,3 +827,10 @@ After #154 alone, the main loop works: publish, reload, iterate; permanent stati
 7. **`public`:** only for permanent apps declared in the config, at first.
 8. **Telegram launch:** the BotFather registrations (a direct-link short name, maybe the Main Mini
    App) are decided when that phase (#160) starts; one short name is probably enough.
+9. **Server code (2026-12-21):** code lives with the app (a `code` route's `run` file, published
+   with it), with no approval gate for now; it runs like a code command, as the owner's OS user in
+   the app's published folder, with code commands' limits; it has full access to its own app's
+   storage (every scope, any person) and never to another app's or the database; it posts only
+   where the app was opened from (when Telegram's launch data says) and where its manifest's
+   `send` lists; the verified caller is in the invocation, the body is the person's data. The SDK
+   limited to the manifest, and an OS sandbox, are [#552](https://github.com/zmij/teleclaude/issues/552).

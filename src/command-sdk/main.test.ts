@@ -240,4 +240,70 @@ describe("the command SDK", () => {
     toHandler.end();
     await expect(connecting).rejects.toThrow(/no call came/);
   });
+
+  const appRequest = {
+    v: 1,
+    kind: "app-request",
+    command: "app-game",
+    args: "",
+    user: { id: 5, access: "group" },
+    app: {
+      id: "game",
+      title: "Game",
+      version: 1,
+      url: "https://x/apps/game/",
+      route: "draw",
+      method: "POST",
+      request: "r1",
+    },
+    stateDir: "/tmp/state",
+  };
+
+  it("turns an app's server code's helpers into wire calls", async () => {
+    const { toHandler, fromHandler, written, answer } = pipes();
+    answer(appRequest);
+    const client = await connect(toHandler, fromHandler);
+    const set = client.app.storage.set("secret", "word", "cat", { user: 7 });
+    const listed = client.app.storage.list("secret", { prefix: "w" });
+    const pushed = client.app.push("app", "round", { n: 1 });
+    const answered = client.answer({ error: { code: "busy" } }, 422);
+    await expect.poll(() => written.length).toBe(4);
+    expect(written).toEqual([
+      {
+        id: 1,
+        call: "appStorage",
+        args: { op: "set", ns: "secret", key: "word", value: "cat", user: 7 },
+      },
+      { id: 2, call: "appStorage", args: { op: "list", ns: "secret", prefix: "w" } },
+      { id: 3, call: "appPush", args: { channel: "app", type: "round", data: { n: 1 } } },
+      { id: 4, call: "answer", args: { body: { error: { code: "busy" } }, status: 422 } },
+    ]);
+    for (const id of [1, 2, 3, 4]) {
+      answer({ id, ok: true, result: {} });
+    }
+    await Promise.all([set, listed, pushed, answered]);
+    client.close();
+  });
+
+  it("answers an app request with what its handler returns, unless it answered", async () => {
+    const { toHandler, fromHandler, written, answer } = pipes();
+    answer(appRequest);
+    const client = await connect(toHandler, fromHandler);
+    const done = dispatch(client, { appRequest: () => ({ word: "cat" }) });
+    await expect.poll(() => written.length).toBe(1);
+    expect(written[0]).toEqual({ id: 1, call: "answer", args: { body: { word: "cat" } } });
+    answer({ id: 1, ok: true, result: {} });
+    await done;
+
+    const again = dispatch(client, async (tc) => {
+      await tc.answer({ early: true });
+      return { late: true };
+    });
+    await expect.poll(() => written.length).toBe(2);
+    answer({ id: 2, ok: true, result: {} });
+    await expect.poll(() => written.length).toBe(3);
+    answer({ id: 3, ok: false, error: "the request was answered already" });
+    await again;
+    client.close();
+  });
 });

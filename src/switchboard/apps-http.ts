@@ -9,12 +9,14 @@ import type {
   AppRouteAnswer,
 } from "../extension-sdk/index.js";
 import {
+  type AnswerStatus,
   type AppRoute,
   AUTH_RATE,
   appCsp,
   checkAppId,
   contentTypeOf,
   EVENTS_CONNECT_RATE,
+  isServerFile,
   MAX_ROUTE_INSTRUCTIONS,
   type ModelHandler,
   REQUEST_ID,
@@ -31,7 +33,7 @@ import { routeNames } from "../shared/routes.js";
 import { type AppAnswer, answerResponse } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { StorageRequest } from "./app-storage.js";
-import type { AppRecord } from "./app-store.js";
+import type { AppLaunchChat, AppRecord } from "./app-store.js";
 import { bearerOf } from "./app-tokens.js";
 import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
 
@@ -77,6 +79,8 @@ interface Person {
   hash?: string;
   /** Signed in from a Telegram Mini App launch. */
   telegram?: boolean;
+  /** Where that launch opened the app from, as far as Telegram said. */
+  launch?: AppLaunchChat;
   /** A sandboxed app's bearer token: the version it was issued for. */
   version?: number;
 }
@@ -547,6 +551,7 @@ export class AppsHttp {
           ...(identified.session.param !== undefined && { param: identified.session.param }),
           hash: identified.hash,
           ...(identified.session.telegram === true && { telegram: true }),
+          ...(identified.session.launch !== undefined && { launch: identified.session.launch }),
           version: bearer.version,
         };
       }
@@ -560,6 +565,7 @@ export class AppsHttp {
           ...(identified.session.param !== undefined && { param: identified.session.param }),
           hash: identified.hash,
           ...(identified.session.telegram === true && { telegram: true }),
+          ...(identified.session.launch !== undefined && { launch: identified.session.launch }),
         };
       }
     }
@@ -671,7 +677,13 @@ export class AppsHttp {
     const type = contentType ?? contentTypeOf(rel);
     const root = this.#apps.versionDir(app);
     const absolute = path.join(root, rel);
-    if (file === undefined || type === undefined || !absolute.startsWith(`${root}${path.sep}`)) {
+    if (
+      file === undefined ||
+      type === undefined ||
+      !absolute.startsWith(`${root}${path.sep}`) ||
+      // The server code's files are published with the app, never served.
+      isServerFile(app.spec, rel)
+    ) {
       json(res, 404, headers, error("not_found", "no such file"));
       return;
     }
@@ -823,31 +835,22 @@ export class AppsHttp {
         });
         return;
       }
-      switch (route.handler.type) {
-        case "static-json":
-          if (restPath.length > 0) {
-            json(res, 404, headers, error("not_found", `${name} takes no path`));
-            return;
-          }
-          await this.#serveFile(
-            req,
-            res,
-            app,
-            route.handler.file,
-            headers,
-            "application/json; charset=utf-8",
-          );
-          return;
-        case "storage":
-          await this.#storageRoute(req, res, app, route, restPath, person, headers);
-          return;
-        case "extension":
-          await this.#extensionRoute(req, res, app, name, route, restPath, person, headers);
-          return;
-        default:
-          await this.#modelRoute(req, res, app, name, route, restPath, person, headers);
-          return;
-      }
+      // The route's server span (docs/observability.md#traces): a code route's run is its child.
+      const routePath = `${this.#apps.basePath}${app.mount}_tc/api/${name}`;
+      await this.#apps.serverSpan(
+        `${asked} ${routePath}`,
+        {
+          "http.request.method": asked,
+          "http.route": routePath,
+          "teleclaude.app": app.id,
+          "teleclaude.app.route": name,
+          "teleclaude.app.handler":
+            route.handler.type === "extension" ? route.handler.routeType : route.handler.type,
+        },
+        res,
+        () => this.#route(req, res, app, name, route, restPath, person, headers),
+      );
+      return;
     }
     if (sub === "events") {
       this.#events(req, res, app, person, headers);
@@ -858,6 +861,115 @@ export class AppsHttp {
       return;
     }
     json(res, 404, headers, error("not_found", "not found"));
+  }
+
+  /** Answers a request to one of an app's routes, by its handler's type. */
+  async #route(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    name: string,
+    route: AppRoute,
+    restPath: string[],
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    switch (route.handler.type) {
+      case "code":
+        await this.#codeRoute(req, res, app, name, route, restPath, person, headers);
+        return;
+      case "static-json":
+        if (restPath.length > 0) {
+          json(res, 404, headers, error("not_found", `${name} takes no path`));
+          return;
+        }
+        await this.#serveFile(
+          req,
+          res,
+          app,
+          route.handler.file,
+          headers,
+          "application/json; charset=utf-8",
+        );
+        return;
+      case "storage":
+        await this.#storageRoute(req, res, app, route, restPath, person, headers);
+        return;
+      case "extension":
+        await this.#extensionRoute(req, res, app, name, route, restPath, person, headers);
+        return;
+      default:
+        await this.#modelRoute(req, res, app, name, route, restPath, person, headers);
+        return;
+    }
+  }
+
+  /**
+   * A route the app's server code answers (docs/apps.md#server-code): a run
+   * of its `run` file with the request (the verified person, where Telegram
+   * said the app was opened from, what the page sent), whose answer is the
+   * response. A run that fails answers 500, one that is stopped 504; the
+   * reasons go to the switchboard's log, never to the page.
+   */
+  async #codeRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    app: AppRecord,
+    name: string,
+    route: AppRoute,
+    restPath: string[],
+    person: Person,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    if (person.userId === undefined) {
+      json(res, 403, headers, error("forbidden", "public visitors may only read"));
+      return;
+    }
+    let body: unknown;
+    if (route.method === "POST") {
+      const read = await readJson(req, route.limits.bodyBytes);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    const query = Object.fromEntries(queryOf(req));
+    const request = `r${randomBytes(12).toString("base64url")}`;
+    const outcome = await this.#apps.runCode(app, name, route, {
+      request,
+      method: route.method,
+      ...(restPath.length > 0 && { path: restPath.join("/") }),
+      ...(Object.keys(query).length > 0 && { query }),
+      ...(body !== undefined && { body }),
+      userId: person.userId,
+      access: person.access as OpenerAccess,
+      ...(person.launch !== undefined && { launch: person.launch }),
+    });
+    if (outcome === undefined) {
+      json(res, 503, headers, error("unavailable", "server code can't run on this switchboard"));
+      return;
+    }
+    if (!outcome.ok) {
+      this.#apps.events.warn("apps.code_failed", "an app's server code gave no answer", {
+        app: app.id,
+        route: name,
+        request,
+        reason: outcome.reason,
+        error: outcome.error,
+      });
+      if (outcome.reason === "busy") {
+        json(res, 503, headers, error("unavailable", "too much is running; try again"), {
+          "retry-after": "5",
+        });
+      } else if (outcome.reason === "timeout") {
+        json(res, 504, headers, error("timeout", "the server code took too long"));
+      } else {
+        json(res, 500, headers, error("internal", "the server code failed"));
+      }
+      return;
+    }
+    sendAnswer(res, headers, { status: outcome.status as AnswerStatus, body: outcome.body });
   }
 
   /**

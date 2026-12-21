@@ -2,7 +2,13 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { STORAGE_OPS, type StorageNamespace, type StorageOp } from "../shared/apps.js";
+import {
+  ANSWER_STATUSES,
+  MAX_ANSWER_BYTES,
+  STORAGE_OPS,
+  type StorageNamespace,
+  type StorageOp,
+} from "../shared/apps.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import {
   CHAT_ACTION_DEFAULT_MS,
@@ -12,6 +18,7 @@ import {
   isChatAction,
 } from "../shared/chat-actions.js";
 import {
+  type AppRequestInvocation,
   CODE_STORAGE_MAX_KEYS,
   CODE_STORAGE_MAX_VALUE,
   type CodeCommandSpec,
@@ -45,6 +52,7 @@ import {
 import { formatText, TEXT_FORMATS, type TextFormat } from "../shared/format.js";
 import { MAX_INLINE_CACHE_MS } from "../shared/inline.js";
 import type { Logger } from "../shared/telemetry/logger.js";
+import { type Tracer, traceContextOf } from "../shared/telemetry/traces.js";
 import { runStorage } from "./app-storage.js";
 import type { AppStore } from "./app-store.js";
 import type { TopicChoice } from "./command-topics.js";
@@ -75,6 +83,8 @@ export interface RunTarget {
   inline?: InlineSlot;
   /** A pick run (kind pick): where its one answer goes. */
   pick?: PickSlot;
+  /** An app-request run (kind app-request): its app, and where its one answer goes. */
+  app?: AppSlot;
   /** The last prompt (a send with forceReply) the run sent, kept by a dialog it opens later. */
   prompt?: number;
   /** The dialog the run is in (by id): a message or end run's, or one it opened. */
@@ -94,6 +104,58 @@ interface InlineSlot {
   /** Set once answered, or once too late to answer. */
   settled: boolean;
   deliver(answer: InlineRunAnswer): void;
+}
+
+/**
+ * What an app's server code may reach (docs/apps.md#server-code), which the
+ * apps' side builds for each run: its own app's storage and live events,
+ * and the chats it may post to.
+ */
+export interface AppRunContext {
+  /** A storage operation on the app's own storage (`apps` storage's arguments); throws why not. */
+  storage(args: Record<string, unknown>): Promise<unknown>;
+  /** An event to the app's open pages (`app_push`'s arguments); throws why not. */
+  push(args: Record<string, unknown>): Promise<unknown>;
+  /** Whether the run may post to a chat (and topic). */
+  maySend(chat: number, thread: number | undefined): boolean;
+  /** The chat the app was opened from, when Telegram said: where posts go by default. */
+  openedFrom?: number;
+}
+
+/** How an app-request run answered: the page's status and JSON body, or why there is none. */
+export type AppRunOutcome =
+  | { ok: true; status: number; body: unknown }
+  | { ok: false; reason: "busy" | "failed" | "timeout"; error: string };
+
+/** An app-request run's app and its one answer. */
+interface AppSlot {
+  context: AppRunContext;
+  /** Set once answered, or once the run ended without answering. */
+  settled: boolean;
+  deliver(status: number, body: unknown): void;
+}
+
+/**
+ * The calls an app's server code (kind app-request) may make: its answer, its
+ * app's storage and live events, posts where the app may post, and logs. No
+ * person is in a chat with it, so nothing that needs one (prompts, dialogues,
+ * callback buttons); nothing of the bot's beyond that.
+ */
+const APP_RUN_CALLS: readonly string[] = [
+  "answer",
+  "appStorage",
+  "appPush",
+  "send",
+  "media",
+  "log",
+];
+
+/** The calls only app-request runs make. */
+const APP_ONLY_CALLS: readonly string[] = ["answer", "appStorage", "appPush"];
+
+/** The name an app's server code runs under: its folder and logs (never a command's or a job's). */
+export function appRunName(app: string): string {
+  return `app-${app}`;
 }
 
 /** Who sent an inline query or posted a result, for an inline run's invocation. */
@@ -269,6 +331,8 @@ export interface CodeCommandsDeps {
   /** Open dialogs (docs/design/dialogs.md), when the switchboard keeps them. */
   dialogs?: Dialogs;
   events: Logger;
+  /** Spans of the runs (docs/observability.md#traces); none: no spans. */
+  tracer?: Tracer;
   now?: () => number;
   /** How processes are started (tests swap it). */
   spawn?: (
@@ -621,6 +685,85 @@ export class CodeCommands {
   }
 
   /**
+   * Runs an app's server code for a request to one of its routes (kind
+   * app-request, docs/apps.md#server-code) and resolves with its answer as
+   * soon as it gives one (the `answer` call), so the page has it while the run
+   * may go on (posting, say) until its timeout. Without an answer: `failed`
+   * when the run ended (or failed), `timeout` when it was stopped, `busy` when
+   * too much is running. The route's access and rate were checked by the apps'
+   * side; the program runs in `spec.handler.dir`, the app's published folder.
+   */
+  appRequest(
+    spec: CodeCommandSpec,
+    call: {
+      app: AppRequestInvocation;
+      user: Invocation["user"];
+      chat?: NonNullable<Invocation["chat"]>;
+    },
+    context: AppRunContext,
+  ): Promise<AppRunOutcome> {
+    if (this.#running >= MAX_CODE_RUNS) {
+      return Promise.resolve({
+        ok: false,
+        reason: "busy",
+        error: "too much is running; try again in a moment",
+      });
+    }
+    const name = appRunName(call.app.id);
+    const stateDir = path.join(this.#deps.stateRoot, name);
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const invocation: Invocation = {
+      v: 1,
+      kind: "app-request",
+      command: name,
+      args: "",
+      user: call.user,
+      ...(call.chat !== undefined && { chat: call.chat }),
+      app: call.app,
+      stateDir,
+    };
+    return new Promise<AppRunOutcome>((resolve) => {
+      const slot: AppSlot = {
+        context,
+        settled: false,
+        deliver: (status, body) => {
+          if (!slot.settled) {
+            slot.settled = true;
+            resolve({ ok: true, status, body });
+          }
+        },
+      };
+      const target: RunTarget = {
+        chatId: context.openedFrom ?? 0,
+        threadId: undefined,
+        userId: call.user.id,
+        replyToEphemeral: undefined,
+        by: `app ${call.app.id}/${call.app.route}`,
+        app: slot,
+      };
+      this.#running += 1;
+      void this.#runProcess(name, spec, invocation, target)
+        .then((outcome) => {
+          if (!slot.settled) {
+            slot.settled = true;
+            const timedOut = outcome.ok && outcome.timedOut;
+            resolve({
+              ok: false,
+              reason: timedOut ? "timeout" : "failed",
+              error:
+                outcome.ok && outcome.error !== undefined
+                  ? outcome.error
+                  : "the run ended without answering",
+            });
+          }
+        })
+        .finally(() => {
+          this.#running -= 1;
+        });
+    });
+  }
+
+  /**
    * Records a model's answer to a push, or (`error`) why it has none: a
    * waiting push is given up at once. Throws with why it can't be.
    */
@@ -799,17 +942,37 @@ export class CodeCommands {
     target: RunTarget,
     started?: (kill: () => void) => void,
   ): Promise<RunOutcome> {
+    // Each run is a span (docs/observability.md#traces), the child of what started it: never
+    // its words, only which program, what kind of call, and how it ended.
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start(`code ${invocation.kind}`, {
+      attributes: {
+        "teleclaude.code.program": name,
+        "teleclaude.code.kind": invocation.kind,
+        ...(invocation.app !== undefined && {
+          "teleclaude.app": invocation.app.id,
+          "teleclaude.app.route": invocation.app.route,
+          "teleclaude.app.request": invocation.app.request,
+        }),
+      },
+    });
+    const context = span === undefined ? undefined : traceContextOf(span);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       TELECLAUDE_COMMAND: name,
       TELECLAUDE_STATE_DIR: invocation.stateDir,
       ...(this.#deps.sdkPath !== undefined && { TELECLAUDE_SDK: this.#deps.sdkPath }),
+      // The program's own spans, if it writes any, are the run's children.
+      ...(context !== undefined && { TRACEPARENT: context.traceparent }),
+      ...(context?.tracestate !== undefined && { TRACESTATE: context.tracestate }),
     };
-    return new Promise<RunOutcome>((resolve) => {
+    const start = (resolve: (outcome: RunOutcome) => void): void => {
       let child: ChildProcessWithoutNullStreams;
       try {
         child = this.#spawn(spec, env);
       } catch (error) {
+        span?.fail((error as Error).message);
+        span?.end();
         resolve({
           ok: true,
           exitCode: null,
@@ -898,9 +1061,35 @@ export class CodeCommands {
             error,
           });
         }
+        if (span !== undefined) {
+          span.setAttributes({
+            "teleclaude.code.calls": calls,
+            ...(exitCode !== null && { "process.exit.code": exitCode }),
+            ...(timedOut && { "teleclaude.code.timed_out": true }),
+          });
+          if (error !== undefined) {
+            // The reason's start only: a failed run's standard error can hold anything.
+            span.fail(
+              timedOut
+                ? "timeout"
+                : spawnError !== undefined
+                  ? "spawn"
+                  : `exit ${exitCode ?? "signal"}`,
+            );
+          }
+          span.end();
+        }
         resolve({ ok: true, exitCode, timedOut, calls, ...(error !== undefined && { error }) });
       });
       write(invocation);
+    };
+    return new Promise<RunOutcome>((resolve) => {
+      if (tracer !== undefined && span !== undefined) {
+        // The run's calls (its sends' Telegram spans, say) are the span's children.
+        tracer.run(span, () => start(resolve));
+      } else {
+        start(resolve);
+      }
     });
   }
 
@@ -990,6 +1179,18 @@ export class CodeCommands {
     args: Record<string, unknown>,
     timeLeft: () => number,
   ): Promise<unknown> {
+    if (invocation.kind === "app-request") {
+      const slot = target.app;
+      if (!APP_RUN_CALLS.includes(call) || slot === undefined) {
+        throw new CallError(
+          `${call} is not for an app's server code: it may answer, use its app's storage and events (appStorage, appPush), send, media and log`,
+        );
+      }
+      return this.#appCall(name, target, slot, call, args);
+    }
+    if (APP_ONLY_CALLS.includes(call)) {
+      throw new CallError(`${call} is for an app's server code (kind app-request)`);
+    }
     const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen";
     if (inlineRun) {
       // A query names no chat: an inline run may answer it, keep its storage
@@ -1088,21 +1289,7 @@ export class CodeCommands {
         return {};
       }
       case "media": {
-        const files = args.files;
-        if (!Array.isArray(files) || files.length < 1 || files.length > 10) {
-          throw new CallError("files must list 1 to 10 files: {path, kind?}");
-        }
-        const parsed = files.map((file) => {
-          const entry =
-            typeof file === "string" ? { path: file } : (file as Record<string, unknown>);
-          if (typeof entry.path !== "string" || !path.isAbsolute(entry.path)) {
-            throw new CallError("each file needs an absolute path");
-          }
-          if (entry.kind !== undefined && typeof entry.kind !== "string") {
-            throw new CallError("kind must be photo, document, video, audio, voice or animation");
-          }
-          return { path: entry.path, ...(typeof entry.kind === "string" && { kind: entry.kind }) };
-        });
+        const parsed = filesOf(args);
         const caption =
           args.caption === undefined ? undefined : requireText(args.caption, "caption", 1024);
         const { where, choice } = await this.#topicTarget(name, target, args);
@@ -1157,6 +1344,128 @@ export class CodeCommands {
         return {};
       }
     }
+  }
+
+  /**
+   * A call of an app's server code: its answer to the page, its app's storage
+   * and live events (the apps' side checks them, for that app only), and
+   * posts to the chats the app may post to.
+   */
+  async #appCall(
+    name: string,
+    target: RunTarget,
+    slot: AppSlot,
+    call: WireCall,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    switch (call) {
+      case "answer": {
+        if (slot.settled) {
+          throw new CallError("the request was answered already (or its run took too long)");
+        }
+        const status = args.status ?? 200;
+        if (
+          typeof status !== "number" ||
+          !(ANSWER_STATUSES as readonly number[]).includes(status)
+        ) {
+          throw new CallError(`status must be one of ${ANSWER_STATUSES.join(", ")}`);
+        }
+        const body = args.body ?? {};
+        const size = Buffer.byteLength(JSON.stringify(body));
+        if (size > MAX_ANSWER_BYTES) {
+          throw new CallError(`body is ${size} bytes as JSON; at most ${MAX_ANSWER_BYTES}`);
+        }
+        slot.deliver(status, body);
+        return {};
+      }
+      case "appStorage":
+        return this.#appContext(() => slot.context.storage(args));
+      case "appPush":
+        return this.#appContext(() => slot.context.push(args));
+      case "log": {
+        const text = requireText(args.text, "text", 2000);
+        this.#deps.events.info("commands.log", text, { command: name });
+        return {};
+      }
+      case "send":
+      case "media": {
+        for (const key of ["to", "topic", "ephemeral", "forceReply", "once"]) {
+          if (args[key] !== undefined && args[key] !== false) {
+            throw new CallError(
+              `${key} is not for an app's server code: give chat and thread (a topic's id)`,
+            );
+          }
+        }
+        const where = this.#appWhere(target, slot, args);
+        const buttons = appButtonsOf(args);
+        const replyTo = args.reply === undefined ? undefined : requireId(args.reply, "reply");
+        if (call === "send") {
+          const text = requireText(args.text, "text", 4096 * 4);
+          return this.#deps.host.send(where, text, {
+            ...formatOf(args),
+            ...buttons,
+            ...(args.silent === true && { silent: true }),
+            ...(replyTo !== undefined && { replyTo }),
+          });
+        }
+        const files = filesOf(args);
+        const caption =
+          args.caption === undefined ? undefined : requireText(args.caption, "caption", 1024);
+        return this.#deps.host.media(where, files, {
+          ...(caption !== undefined && { caption }),
+          ...formatOf(args),
+          ...buttons,
+          ...(args.silent === true && { silent: true }),
+          ...(replyTo !== undefined && { replyTo }),
+        });
+      }
+      default:
+        throw new CallError(`${call} is not for an app's server code`);
+    }
+  }
+
+  /** Runs one of the apps' side's checks, its refusal as the call's error. */
+  async #appContext(fn: () => Promise<unknown>): Promise<unknown> {
+    try {
+      return await fn();
+    } catch (error) {
+      throw new CallError((error as Error).message);
+    }
+  }
+
+  /**
+   * Where an app's post goes: `chat` (default: the chat it was opened from,
+   * when Telegram said) and `thread`, if the app may post there.
+   */
+  #appWhere(target: RunTarget, slot: AppSlot, args: Record<string, unknown>): RunTarget {
+    const chat = args.chat ?? slot.context.openedFrom;
+    if (chat === undefined) {
+      throw new CallError(
+        "give chat: Telegram didn't say which chat the app was opened from (list the chats it posts to in its manifest's send)",
+      );
+    }
+    if (typeof chat !== "number" || !Number.isSafeInteger(chat) || chat === 0) {
+      throw new CallError("chat must be a Telegram chat id");
+    }
+    const thread = args.thread;
+    if (
+      thread !== undefined &&
+      (typeof thread !== "number" || !Number.isSafeInteger(thread) || thread <= 0)
+    ) {
+      throw new CallError("thread must be a topic's id");
+    }
+    if (!slot.context.maySend(chat, thread as number | undefined)) {
+      throw new CallError(
+        `this app may not post to ${chat}${thread === undefined ? "" : ` (topic ${thread})`}: only to the chat it was opened from, and the chats and topics its manifest's send lists`,
+      );
+    }
+    return {
+      chatId: chat,
+      threadId: thread as number | undefined,
+      userId: target.userId,
+      replyToEphemeral: undefined,
+      by: target.by,
+    };
   }
 
   /**
@@ -1846,6 +2155,50 @@ function buttonsOf(command: string, args: Record<string, unknown>): { buttons?: 
       ),
     ),
   };
+}
+
+/**
+ * An app's server code's buttons: links, copy buttons and app buttons only. A
+ * callback button would have nobody to answer it (no command, no session).
+ */
+function appButtonsOf(args: Record<string, unknown>): { buttons?: ButtonRows } {
+  if (args.buttons === undefined) {
+    return {};
+  }
+  let rows: ButtonRows;
+  try {
+    rows = parseButtons(args.buttons);
+  } catch (error) {
+    throw new CallError((error as Error).message);
+  }
+  for (const row of rows) {
+    for (const button of row) {
+      if (!("url" in button || "copy" in button || "app" in button)) {
+        throw new CallError(
+          "an app's server code may send link, copy and app buttons only: a pressed button would have nobody to answer it",
+        );
+      }
+    }
+  }
+  return { buttons: rows };
+}
+
+/** A media call's files: 1 to 10, by absolute path, each with an optional kind. */
+function filesOf(args: Record<string, unknown>): { path: string; kind?: string }[] {
+  const files = args.files;
+  if (!Array.isArray(files) || files.length < 1 || files.length > 10) {
+    throw new CallError("files must list 1 to 10 files: {path, kind?}");
+  }
+  return files.map((file) => {
+    const entry = typeof file === "string" ? { path: file } : (file as Record<string, unknown>);
+    if (typeof entry.path !== "string" || !path.isAbsolute(entry.path)) {
+      throw new CallError("each file needs an absolute path");
+    }
+    if (entry.kind !== undefined && typeof entry.kind !== "string") {
+      throw new CallError("kind must be photo, document, video, audio, voice or animation");
+    }
+    return { path: entry.path, ...(typeof entry.kind === "string" && { kind: entry.kind }) };
+  });
 }
 
 /** A topic's name: 1 to 128 characters on one line. */

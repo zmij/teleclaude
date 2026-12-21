@@ -32,6 +32,7 @@ import { APP_FILES_SCHEMA, AppFileStore } from "./app-files.js";
 import {
   APP_CHANNELS_SCHEMA,
   APP_DIRECT_LINKS_SCHEMA,
+  APP_SESSION_LAUNCH_COLUMNS,
   APP_STORAGE_SCHEMA,
   APPS_SCHEMA,
   AppStore,
@@ -143,7 +144,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 76;
+const SCHEMA_VERSION = 77;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1144,6 +1145,16 @@ export class MessageStore {
       // it (usage-store.ts); earlier rows keep none.
       const columns = db.prepare("PRAGMA table_info(usage_daily)").all() as { name: string }[];
       for (const [column, statement] of USAGE_MODALITY_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 77) {
+      // 76 → 77: where a Telegram launch opened an app from, for its server code
+      // (app-store.ts); sessions from before it know nothing of it.
+      const columns = db.prepare("PRAGMA table_info(app_sessions)").all() as { name: string }[];
+      for (const [column, statement] of APP_SESSION_LAUNCH_COLUMNS) {
         if (!columns.some((known) => known.name === column)) {
           db.exec(statement);
         }

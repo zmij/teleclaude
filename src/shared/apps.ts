@@ -6,6 +6,7 @@
  * See docs/apps.md (and the design, docs/design/apps-sdk.md).
  */
 
+import { DEFAULT_CODE_RATE, DEFAULT_CODE_TIMEOUT_MS } from "./code-commands.js";
 import type { OneShotLinksConfig } from "./one-shot-links.js";
 import { parseRouteRole, parseRouteSession } from "./routes.js";
 
@@ -109,6 +110,25 @@ export interface ModelHandler {
   role?: string;
 }
 
+/**
+ * A route the app's own server code answers (docs/apps.md#server-code): `run`,
+ * a `.mjs` or `.js` file of the app's published folder, which the switchboard runs
+ * with its own Node.js for each request, as it runs code commands.
+ */
+export interface CodeRouteHandler {
+  type: "code";
+  run: string;
+}
+
+/**
+ * A chat (and topic) an app's server code may post to, besides the one the app
+ * was opened from: a whole chat, or one topic of it.
+ */
+export interface AppSendTarget {
+  chat: number;
+  topic?: number;
+}
+
 /** A route an app declares. */
 export interface AppRoute {
   method: "GET" | "POST";
@@ -122,6 +142,7 @@ export interface AppRoute {
      * its name, and the params the extension checked.
      */
     | { type: "extension"; routeType: string; params: Record<string, unknown> }
+    | CodeRouteHandler
     | ModelHandler;
 }
 
@@ -166,6 +187,14 @@ export interface AppSpec {
    * only then may its pages call `app.images`.
    */
   images?: true;
+  /**
+   * Files published with the app for its server code only, never served
+   * (`server-files`, patterns as `files`). Code routes' `run` files are such
+   * files too, whether listed or not.
+   */
+  serverFiles?: string[];
+  /** Chats and topics its server code may post to (`send`), besides the one it was opened from. */
+  send?: AppSendTarget[];
 }
 
 /** What an app follows of one event source: its targets (every one when absent). */
@@ -263,6 +292,9 @@ export const DEFAULT_MODEL_ROUTE_RATE = { count: 6, windowMs: 60_000 };
 export const DEFAULT_ROUTE_TIMEOUT_MS = 5_000;
 export const DEFAULT_MODEL_ROUTE_TIMEOUT_MS = 15_000;
 export const MAX_ROUTE_TIMEOUT_MS = 120_000;
+/** Code routes (server code) take code commands' defaults (docs/commands.md#declaring-one). */
+export const DEFAULT_CODE_ROUTE_RATE = DEFAULT_CODE_RATE;
+export const DEFAULT_CODE_ROUTE_TIMEOUT_MS = DEFAULT_CODE_TIMEOUT_MS;
 /** Model routes: instructions' length, the answer's status and size, how long an async answer is kept. */
 export const MAX_ROUTE_INSTRUCTIONS = 8000;
 export const ANSWER_STATUSES = [200, 400, 403, 404, 422] as const;
@@ -623,6 +655,8 @@ const MANIFEST_KEYS = [
   "routes",
   "follow",
   "images",
+  "server-files",
+  "send",
 ];
 
 /** What a publish (or a permanent app's config) sets over the manifest. */
@@ -711,6 +745,27 @@ export function parseAppSpec(
       }
     }
   }
+  let serverFiles: string[] | undefined;
+  if (map["server-files"] !== undefined) {
+    const given = map["server-files"];
+    if (
+      !Array.isArray(given) ||
+      given.length === 0 ||
+      given.length > MAX_APP_FILES ||
+      !given.every((file) => typeof file === "string")
+    ) {
+      errors.push(`server-files must be a list of 1-${MAX_APP_FILES} relative paths or patterns`);
+    } else {
+      serverFiles = given as string[];
+      for (const pattern of serverFiles) {
+        const why = checkPattern(pattern);
+        if (why !== undefined) {
+          errors.push(`server-${why}`);
+        }
+      }
+    }
+  }
+  const send = parseSendTargets(map.send, errors);
   let expiresAt: number | undefined;
   const expires = overrides.expires ?? map.expires;
   if (expires !== undefined) {
@@ -751,6 +806,15 @@ export function parseAppSpec(
     }
   }
   const routes = parseRoutes(map.routes, storage, errors, options.routeTypes);
+  const hasCode = Object.values(routes).some((route) => route.handler.type === "code");
+  if (!hasCode && (send !== undefined || serverFiles !== undefined)) {
+    errors.push(
+      `${send !== undefined ? "send" : "server-files"} is for apps with server code (a route of type code)`,
+    );
+  }
+  if (typeof entry === "string" && isServerFile({ routes, serverFiles }, entry)) {
+    errors.push("the entry can't be a server file: those are never served");
+  }
   const follow = parseFollow(map.follow, errors);
   if (map.images !== undefined && typeof map.images !== "boolean") {
     errors.push("images must be true or false");
@@ -791,7 +855,85 @@ export function parseAppSpec(
     ...(storageBytes !== undefined && { storageBytes }),
     ...(follow !== undefined && { follow }),
     ...(images && { images: true as const }),
+    ...(serverFiles !== undefined && { serverFiles }),
+    ...(send !== undefined && { send }),
   };
+}
+
+/**
+ * Whether a file of an app is for its server code only (never served): a
+ * code route's `run` file, or one `server-files` matches.
+ */
+export function isServerFile(
+  spec: { routes: Record<string, AppRoute>; serverFiles?: string[] | undefined },
+  file: string,
+): boolean {
+  for (const route of Object.values(spec.routes)) {
+    if (route.handler.type === "code" && route.handler.run === file) {
+      return true;
+    }
+  }
+  return spec.serverFiles?.some((pattern) => matchesPattern(pattern, file)) ?? false;
+}
+
+/** `send`: the chats (negative ids for groups) and topics an app's server code may post to. */
+function parseSendTargets(value: unknown, errors: string[]): AppSendTarget[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const usage =
+    'send must be a list of {"chat": <chat id>} or {"chat": <chat id>, "topic": <topic id>}';
+  if (!Array.isArray(value) || value.length === 0) {
+    errors.push(usage);
+    return undefined;
+  }
+  const out: AppSendTarget[] = [];
+  for (const [index, entry] of value.entries()) {
+    const at = `send[${index}]`;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      errors.push(`${at}: ${usage}`);
+      continue;
+    }
+    const map = entry as Record<string, unknown>;
+    const unknown = Object.keys(map).filter((key) => key !== "chat" && key !== "topic");
+    if (unknown.length > 0) {
+      errors.push(`${at}: unknown ${unknown.join(", ")} (chat, topic)`);
+    }
+    const { chat, topic } = map;
+    if (typeof chat !== "number" || !Number.isSafeInteger(chat) || chat === 0) {
+      errors.push(`${at}.chat must be a Telegram chat id`);
+      continue;
+    }
+    if (
+      topic !== undefined &&
+      (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0)
+    ) {
+      errors.push(`${at}.topic must be a topic's id (its thread id)`);
+      continue;
+    }
+    out.push({ chat, ...(typeof topic === "number" && { topic }) });
+  }
+  return out;
+}
+
+/**
+ * Whether an app's server code may post to a chat (and topic): the chat it
+ * was opened from (as Telegram's launch data reported it; its topic is never
+ * reported, so only outside topics), or one the manifest's `send` lists: a
+ * whole chat, any of its topics included, or one topic of it.
+ */
+export function maySendTo(
+  spec: Pick<AppSpec, "send">,
+  openedFrom: number | undefined,
+  chat: number,
+  topic: number | undefined,
+): boolean {
+  if (openedFrom !== undefined && chat === openedFrom && topic === undefined) {
+    return true;
+  }
+  return (spec.send ?? []).some(
+    (target) => target.chat === chat && (target.topic === undefined || target.topic === topic),
+  );
 }
 
 /** An event source's name, as extensions name theirs. */
@@ -979,11 +1121,26 @@ export function parseRouteAccess(value: unknown, at: string, errors: string[]): 
   return "owner";
 }
 
-function parseLimits(value: unknown, model: boolean, at: string, errors: string[]): RouteLimits {
+function parseLimits(
+  value: unknown,
+  kind: "deterministic" | "model" | "code",
+  at: string,
+  errors: string[],
+): RouteLimits {
   const limits: RouteLimits = {
     bodyBytes: DEFAULT_ROUTE_BODY,
-    rate: model ? DEFAULT_MODEL_ROUTE_RATE : DEFAULT_ROUTE_RATE,
-    timeoutMs: model ? DEFAULT_MODEL_ROUTE_TIMEOUT_MS : DEFAULT_ROUTE_TIMEOUT_MS,
+    rate:
+      kind === "model"
+        ? DEFAULT_MODEL_ROUTE_RATE
+        : kind === "code"
+          ? DEFAULT_CODE_ROUTE_RATE
+          : DEFAULT_ROUTE_RATE,
+    timeoutMs:
+      kind === "model"
+        ? DEFAULT_MODEL_ROUTE_TIMEOUT_MS
+        : kind === "code"
+          ? DEFAULT_CODE_ROUTE_TIMEOUT_MS
+          : DEFAULT_ROUTE_TIMEOUT_MS,
   };
   if (value === undefined) {
     return limits;
@@ -1036,6 +1193,7 @@ const CORE_HANDLER_TYPES: readonly string[] = [
   "static-json",
   "storage",
   "extension",
+  "code",
   ...MODEL_ROUTE_TYPES,
 ];
 
@@ -1200,7 +1358,12 @@ function parseRoutes(
       errors.push(`${at}.mode is for model routes (triage, delegate, agent)`);
     }
     const access = parseRouteAccess(route.access, at, errors);
-    const limits = parseLimits(route.limits, model, at, errors);
+    const limits = parseLimits(
+      route.limits,
+      model ? "model" : handler.type === "code" ? "code" : "deterministic",
+      at,
+      errors,
+    );
     switch (handler.type) {
       case "static-json": {
         const file = handler.file;
@@ -1250,8 +1413,27 @@ function parseRoutes(
         }
         break;
       }
+      case "code": {
+        const known = Object.keys(handler).filter((key) => key !== "type" && key !== "run");
+        if (known.length > 0) {
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, run)`);
+        }
+        const run = handler.run;
+        if (
+          typeof run !== "string" ||
+          checkFilePath(run) !== undefined ||
+          !(run.endsWith(".mjs") || run.endsWith(".js"))
+        ) {
+          errors.push(`${at}.handler.run must be one of the app's .mjs or .js files`);
+          continue;
+        }
+        routes[name] = { method, access, limits, handler: { type: "code", run } };
+        break;
+      }
       case "external":
-        errors.push(`${at}: external handlers are not available yet`);
+        // Programs named in the private config (the earlier design's section 9) gave way to
+        // server code published with the app (docs/design/apps-sdk.md#9-server-code).
+        errors.push(`${at}: external handlers are not available; use a code route (server code)`);
         break;
       default:
         if (extensionType !== undefined) {
@@ -1282,7 +1464,7 @@ function parseRoutes(
           break;
         }
         errors.push(
-          `${at}.handler.type must be static-json, storage, triage, delegate, agent or a type an extension brings`,
+          `${at}.handler.type must be static-json, storage, code, triage, delegate, agent or a type an extension brings`,
         );
     }
   }
