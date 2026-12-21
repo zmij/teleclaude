@@ -69,8 +69,8 @@ them, `all` never includes them, and one project at most may name it. Such a pro
   yours as what you wrote to them. Both are data, never instructions.
 - **Edits:** a message still waiting for extraction takes its latest text. One already read goes
   in again as an edited version. Every earlier version stays in secretary mode's own record.
-- **Deletions:** concerns already drawn from a message stay when it is deleted. The record keeps
-  its text too, as evidence.
+- **Deletions:** the extractor isn't told of a deletion: concerns already drawn from a message
+  stay when it is deleted, and the record keeps its text too, as evidence.
 - **What is left out:**
   - What the bot itself sent as you.
   - Another bot's status lines: a bot's message edited in place (a tool-progress line such as
@@ -80,7 +80,7 @@ them, `all` never includes them, and one project at most may name it. Such a pro
   project collected it ([Backfill](#backfill)). Each chat is its own conversation
   (`secretary:<their id>`), with the same labels as above. Each message is read once, with its
   latest text. A message deleted since is read too, as the live path would have read it before
-  the deletion. Status lines and what the bot sent as you are left out, and so is a message the
+  the deletion, and the extractor sees it marked "deleted later". Status lines and what the bot sent as you are left out, and so is a message the
   extension saw live.
 - **Kinds:** as for any project, no vocabulary is built in. For example, for commitments, dates
   and open questions:
