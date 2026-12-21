@@ -103,6 +103,13 @@ export type TopicBacklogEvent = Extract<SessionEvent, { type: "backlog" }>;
 export class TopicQueue {
   readonly #deps: TopicQueueDeps;
   #flushing: Promise<void> | undefined;
+  /**
+   * Whether the store may hold some: unknown at start (an earlier switchboard
+   * may have left some), none once a hand-over took them all, until the next.
+   */
+  #mayHold = true;
+  /** Counts what was kept, so a hand-over sees what came while it ran. */
+  #kept = 0;
 
   constructor(deps: TopicQueueDeps) {
     this.#deps = deps;
@@ -119,6 +126,8 @@ export class TopicQueue {
   }
 
   #enqueue(chatId: number, threadId: number, item: Queued): void {
+    this.#mayHold = true;
+    this.#kept += 1;
     const dropped = this.#deps.store.enqueue(
       TOPIC_SOURCE,
       topicKey(chatId, threadId),
@@ -143,11 +152,14 @@ export class TopicQueue {
    * Hands what was queued to the session that attached: each message to its
    * route as the watch is now, except those older than stale-after, which
    * the main session gets as one backlog per topic; a topic no longer watched
-   * drops its queue.
+   * drops its queue. With nothing queued it doesn't touch the store.
    */
   async flush(): Promise<void> {
     if (this.#flushing !== undefined) {
       return this.#flushing;
+    }
+    if (!this.#mayHold) {
+      return;
     }
     this.#flushing = this.#flush().finally(() => {
       this.#flushing = undefined;
@@ -156,10 +168,19 @@ export class TopicQueue {
   }
 
   async #flush(): Promise<void> {
+    const kept = this.#kept;
+    if (await this.#handOver()) {
+      // All handed over (or dropped): none left, unless more came meanwhile.
+      this.#mayHold = this.#kept !== kept;
+    }
+  }
+
+  /** True when it took all that was queued; false when the session went first. */
+  async #handOver(): Promise<boolean> {
     const deps = this.#deps;
     const queued = deps.store.queued(TOPIC_SOURCE);
     if (queued.length === 0) {
-      return;
+      return true;
     }
     const watches = new Map(
       deps.watches().map((watch) => [topicKey(watch.chatId, watch.threadId), watch]),
@@ -211,7 +232,7 @@ export class TopicQueue {
         ids: group.messages.flatMap((m) => (m.messageId !== undefined ? [m.messageId] : [])),
       });
       if (!told) {
-        return;
+        return false;
       }
       deps.store.unqueue(group.ids);
       deps.events.info(
@@ -236,9 +257,10 @@ export class TopicQueue {
       }
       if (!delivered) {
         // Detached again: the rest waits for the next session.
-        return;
+        return false;
       }
       deps.store.unqueue([id]);
     }
+    return true;
   }
 }
