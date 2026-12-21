@@ -67,6 +67,19 @@
  *     timer: async (tc) => { ... },  // tc.invocation.timer: { id, name, data, scheduled, late }
  *   });
  *
+ * A Mini App's server code (docs/apps.md#server-code) answers its app's
+ * routes: each request runs it as kind `app-request`, with the verified
+ * person and what the page sent; it answers with `tc.answer` (or returns the
+ * answer), keeps its app's storage and posts where the app may post:
+ *
+ *   await run({
+ *     appRequest: async (tc) => {
+ *       const { body } = tc.invocation.app;          // the page's data
+ *       await tc.app.storage.incr("plays", "count");
+ *       return { ok: true };                         // 200 with this body
+ *     },
+ *   });
+ *
  * It speaks the wire protocol in docs/commands.md over the process's own
  * standard input and output, so a handler must not print anything else to
  * standard output: log with `tc.log` or to standard error.
@@ -74,6 +87,7 @@
 import { createInterface } from "node:readline";
 import type { ChatAction } from "../shared/chat-actions.js";
 import type {
+  AppRequestInvocation,
   CommandAnswer,
   DialogEndReason,
   DialogInvocation,
@@ -90,6 +104,7 @@ import type {
 import type { TimerOutcome, TimerView } from "../shared/timers.js";
 
 export type {
+  AppRequestInvocation,
   ChatAction,
   CommandAnswer,
   DialogEndReason,
@@ -218,6 +233,14 @@ export interface SendOptions {
    * with `buttons` or `ephemeral`.
    */
   forceReply?: boolean | { placeholder?: string };
+  /**
+   * An app's server code only (kind app-request): the chat to post to,
+   * default the chat the app was opened from (when Telegram said), and the
+   * topic (its thread id). Only that chat, and the chats and topics the app's
+   * manifest lists under `send`.
+   */
+  chat?: number;
+  thread?: number;
 }
 
 /** Options for `owner.send`: text only. */
@@ -232,6 +255,15 @@ export interface Sent {
 }
 
 export type StorageScope = "command" | "user";
+
+/**
+ * Whose keys an app's storage operation is on: for a namespace of scope
+ * `user`, the person's id (any person: the app sets its own bounds); for scope
+ * `app`, none. A `list` without `user` in a `user` namespace lists everyone's.
+ */
+export interface AppStorageOptions {
+  user?: number;
+}
 
 /** Options for `dialog.start`. */
 export interface DialogStartOptions {
@@ -373,6 +405,47 @@ export interface Client {
     list(): Promise<TimerOutcome>;
     cancel(timer: { id: string } | { name: string }): Promise<TimerOutcome>;
   };
+  /**
+   * An app's server code only (kind app-request): answers the page's request,
+   * once: `body` as JSON (default `{}`) with `status` (200, or 400, 403, 404,
+   * 422 for an error the page gets as `AppError`). The page has it at once;
+   * the run may go on (posting, say) until its timeout. Returning a value
+   * from the `appRequest` handler, without having answered, answers it with 200.
+   */
+  answer(body?: unknown, status?: number): Promise<void>;
+  /**
+   * An app's server code only: its own app's storage (every namespace the
+   * manifest declares, every scope; not bound by the namespaces' read and
+   * write rights, which are the pages'), and events to its open pages.
+   */
+  app: {
+    storage: {
+      get(ns: string, key: string, options?: AppStorageOptions): Promise<unknown>;
+      set(ns: string, key: string, value: unknown, options?: AppStorageOptions): Promise<unknown>;
+      delete(ns: string, key: string, options?: AppStorageOptions): Promise<unknown>;
+      list(
+        ns: string,
+        options?: AppStorageOptions & { prefix?: string; limit?: number },
+      ): Promise<unknown>;
+      incr(ns: string, key: string, by?: number, options?: AppStorageOptions): Promise<unknown>;
+      append(
+        ns: string,
+        key: string,
+        value: unknown,
+        options?: AppStorageOptions,
+      ): Promise<unknown>;
+    };
+    /**
+     * An event to the app's open pages, as `app_push`: on `app` (everyone),
+     * `user` (one person's pages: `user`) or a named channel (`access` when new).
+     */
+    push(
+      channel: string,
+      type: string,
+      data?: unknown,
+      options?: { user?: number; access?: "app" | "owner" | number[] },
+    ): Promise<unknown>;
+  };
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
   /**
@@ -456,8 +529,48 @@ export function connect(
   function makeClient(invocation: Invocation): Client {
     const storage = (op: string, args: Record<string, unknown>, scope?: StorageScope) =>
       call("storage", { op, ...args, ...(scope !== undefined && { scope }) });
+    const appStorage = (
+      op: string,
+      ns: string,
+      args: Record<string, unknown>,
+      options: AppStorageOptions = {},
+    ) =>
+      call("appStorage", {
+        op,
+        ns,
+        ...args,
+        ...(options.user !== undefined && { user: options.user }),
+      });
     return {
       invocation,
+      answer: async (body, status) => {
+        await call("answer", {
+          ...(body !== undefined && { body }),
+          ...(status !== undefined && { status }),
+        });
+      },
+      app: {
+        storage: {
+          get: (ns, key, options) => appStorage("get", ns, { key }, options),
+          set: (ns, key, value, options) => appStorage("set", ns, { key, value }, options),
+          delete: (ns, key, options) => appStorage("delete", ns, { key }, options),
+          list: (ns, options = {}) => {
+            const { user, ...rest } = options;
+            return appStorage("list", ns, rest, user === undefined ? {} : { user });
+          },
+          incr: (ns, key, by, options) =>
+            appStorage("incr", ns, { key, ...(by !== undefined && { by }) }, options),
+          append: (ns, key, value, options) => appStorage("append", ns, { key, value }, options),
+        },
+        push: (channel, type, data, options = {}) =>
+          call("appPush", {
+            channel,
+            type,
+            ...(data !== undefined && { data }),
+            ...(options.user !== undefined && { user: options.user }),
+            ...(options.access !== undefined && { access: options.access }),
+          }),
+      },
       send: (text, options = {}) => call("send", { text, ...options }) as Promise<Sent>,
       reply: (text, options = {}) =>
         call("send", { text, ...options, reply: true }) as Promise<Sent>,
@@ -558,7 +671,11 @@ export interface ReloadOutcome {
   restart: string[];
 }
 
-export type Handler = (client: Client) => Promise<void> | void;
+/**
+ * A handler. What it returns is ignored, but for an `appRequest` handler: a
+ * value other than undefined, when the run has not answered, is its answer (200).
+ */
+export type Handler = (client: Client) => unknown;
 
 /** A handler per kind of call; a kind without one is left unanswered (an inline query gets no results). */
 export interface Handlers {
@@ -582,6 +699,8 @@ export interface Handlers {
   job?: Handler;
   /** A timer this program set fired (`invocation.timer`: its id, name, data; docs/timers.md#timers-in-code). */
   timer?: Handler;
+  /** A request to a route of a Mini App's server code (`invocation.app`; docs/apps.md#server-code). */
+  appRequest?: Handler;
 }
 
 const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
@@ -595,6 +714,7 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
   restarted: "restarted",
   job: "job",
   timer: "timer",
+  "app-request": "appRequest",
 };
 
 /**
@@ -602,13 +722,22 @@ const HANDLER_OF: Record<InvocationKind, keyof Handlers> = {
  * its kind. An inline query with no `inline` handler gets an empty answer.
  */
 export async function dispatch(client: Client, handler: Handler | Handlers): Promise<void> {
-  if (typeof handler === "function") {
-    await handler(client);
-    return;
-  }
-  const chosen = handler[HANDLER_OF[client.invocation.kind] ?? "command"];
+  const chosen =
+    typeof handler === "function"
+      ? handler
+      : handler[HANDLER_OF[client.invocation.kind] ?? "command"];
   if (chosen !== undefined) {
-    await chosen(client);
+    const returned = await chosen(client);
+    if (client.invocation.kind === "app-request" && returned !== undefined) {
+      try {
+        await client.answer(returned);
+      } catch (error) {
+        // Answered already with tc.answer: what it returned is not an answer then.
+        if (!/answered already/.test((error as Error).message)) {
+          throw error;
+        }
+      }
+    }
   } else if (client.invocation.kind === "inline") {
     await client.inline.answer([]);
   }

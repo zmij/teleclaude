@@ -100,7 +100,8 @@ of standard error go to the switchboard's log when a run fails.
 - `kind`: `command`, or `button` when someone pressed a button a run of this command sent, or
   `inline` / `inline-chosen` (see [Answering inline](#answering-inline)), or `pick` (see
   [Choosing a role's holder](#choosing-a-roles-holder)), or `dialog-message` / `dialog-end` (see
-  [Dialogues](#dialogues)), or `timer` (see [Timers](#timers));
+  [Dialogues](#dialogues)), or `timer` (see [Timers](#timers)); a Mini App's server code runs
+  as `app-request` ([Server code](apps.md#server-code));
 - `command`, and `args` (the text after the command);
 - `chat` (`id`, `type`, `title`; absent for inline runs), `thread`, `message` (the command's message, or the message
   under which the button was pressed), `ephemeral`, `replyTo` (the message the command replied to);
@@ -642,7 +643,8 @@ can be written in any language:
    (`{op: "answer", results, cacheTime, nextOffset}`), `pick` (`{holder}`, pick runs only) and
    `dialog` (`{op: "start", state, timeout}`, `{op: "set", state}` or `{op: "end"}`), `timer`
    (`{op: "set", timer}`, `{op: "list"}`, `{op: "cancel", id | name}`), `restart`
-   and `reloadConfig` (owner's runs only);
+   and `reloadConfig` (owner's runs only), and for a Mini App's server code `answer`
+   (`{status, body}`), `appStorage` and `appPush` ([Server code](apps.md#server-code));
    `owner.send` is `send` with
    `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for
    several) and the storage operation as `op`.

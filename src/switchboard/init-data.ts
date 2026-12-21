@@ -27,6 +27,10 @@ export interface InitData {
   startParam?: string;
   /** For link launches: the kind of chat it was opened from. */
   chatType?: string;
+  /** For link launches: Telegram's id of the chat it was opened from (not the chat's id). */
+  chatInstance?: string;
+  /** The chat it was opened from, when Telegram says (attachment-menu launches in groups only). */
+  chat?: { id: number; type: string };
 }
 
 export type InitDataCheck = { ok: true; data: InitData } | { ok: false; reason: string };
@@ -91,6 +95,8 @@ export function checkInitData(raw: string, key: Buffer, nowMs: number): InitData
   }
   const startParam = fields.get("start_param");
   const chatType = fields.get("chat_type");
+  const chatInstance = fields.get("chat_instance");
+  const chat = chatOf(fields.get("chat"));
   const firstName = displayText((user as { first_name?: unknown }).first_name);
   const username = displayText((user as { username?: unknown }).username);
   return {
@@ -102,8 +108,31 @@ export function checkInitData(raw: string, key: Buffer, nowMs: number): InitData
       authDate,
       ...(startParam !== undefined && startParam !== "" && { startParam }),
       ...(chatType !== undefined && { chatType }),
+      ...(chatInstance !== undefined && /^-?\d{1,20}$/.test(chatInstance) && { chatInstance }),
+      ...(chat !== undefined && { chat }),
     },
   };
+}
+
+/** The launch's `chat` (signed with the rest): its id and type, when well formed. */
+function chatOf(json: string | undefined): { id: number; type: string } | undefined {
+  if (json === undefined) {
+    return undefined;
+  }
+  try {
+    const chat = JSON.parse(json) as { id?: unknown; type?: unknown } | null;
+    const id = chat?.id;
+    const type = chat?.type;
+    return typeof id === "number" &&
+      Number.isSafeInteger(id) &&
+      id !== 0 &&
+      typeof type === "string" &&
+      /^[a-z]{1,20}$/.test(type)
+      ? { id, type }
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A short display string (names are display data, never trusted for anything else). */

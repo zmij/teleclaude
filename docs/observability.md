@@ -162,6 +162,8 @@ an older callee ignores the context.
 | `ipc <type>`                    | server   | the switchboard                   | the caller's `ipc <type>` client span when it passed one, else a trace                           |
 | `telegram <method>`             | client   | the switchboard                   | the update or request that made the call (not `getUpdates`)                                      |
 | `transcribe`                    | internal | the switchboard                   | the request or update that asked for it                                                          |
+| `<METHOD> <route>`              | server   | the switchboard                   | starts a trace for each request to an app's route (`<mount>_tc/api/<name>`)                      |
+| `code <kind>`                   | internal | the switchboard                   | what started the run: a route's request (`app-request`), an update, a job, a timer               |
 | `admin <kind>`                  | internal | the switchboard                   | the request; it ends when the owner confirms or cancels                                          |
 | `generate_content [<model>]`    | client   | the switchboard                   | the request or update that asked for the model call, if any                                      |
 | `envoy login`                   | internal | the switchboard                   | starts a trace for each login from `/envoy`, to its end                                          |
@@ -198,6 +200,19 @@ an older callee ignores the context.
 | `teleclaude relay`              | server   | the relay (`relay-<bot>`)         | starts a trace for each connection it relays                                                     |
 | `teleclaude <command>`          | internal | a command (`cli`)                 | the span that ran it (`TRACEPARENT`), else a trace                                               |
 | `telegram <method>`             | client   | `teleclaude setup`                | its `teleclaude setup` span                                                                      |
+
+A request to a Mini App's route (`POST /apps/game/_tc/api/draw`) is a server span with
+`http.request.method`, `http.route`, `http.response.status_code` (an error from 500 up),
+`teleclaude.app`, `teleclaude.app.route` and `teleclaude.app.handler` (the route's type). Each run
+of a program the switchboard starts, a code command's or an app's
+[server code](apps.md#server-code), is a `code <kind>` span (`code command`, `code button`,
+`code app-request`, ...), the child of what started it, with `teleclaude.code.program` (the
+command, `job-<name>` or `app-<id>`), `teleclaude.code.kind`, `teleclaude.code.calls`,
+`process.exit.code`, `teleclaude.code.timed_out`, and for an app's run `teleclaude.app`,
+`teleclaude.app.route` and `teleclaude.app.request`; a failed run is an error of `exit <code>`,
+`timeout` or `spawn`. What the run asks for (its sends' `telegram` spans) is under it, and the
+program gets its context as `TRACEPARENT` (and `TRACESTATE`). Neither span holds a request's body,
+an answer or a message's text.
 
 Every process passes its context on with what it asks of another one: the switchboard with every
 event it writes (`traceparent` and `tracestate` beside the event), and with the model calls

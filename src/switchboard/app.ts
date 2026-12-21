@@ -5931,6 +5931,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     apps = new AppsService({
       config: bot.apps,
       basePath: bot.webhooks.basePath,
+      // Apps' server code runs as code commands do (docs/apps.md#server-code).
+      code: { appRequest: (spec, call, context) => codeCommands.appRequest(spec, call, context) },
+      tracer: telemetry.tracer,
       dir: deps.appsDir ?? path.join(dataDir(), "apps", bot.fileKey),
       files: new AppFiles(
         store.appFiles,
@@ -6581,6 +6584,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     stateRoot: deps.commandsDir ?? path.join(dataDir(), "commands", bot.fileKey),
     ...(deps.commandSdkPath !== undefined && { sdkPath: deps.commandSdkPath }),
     events: events.child("commands"),
+    tracer: telemetry.tracer,
     now,
     host: {
       restart: (command, reason, notice) =>

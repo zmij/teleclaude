@@ -81,6 +81,8 @@ export const CHAT_COLUMNS: readonly { table: string; column: string; keyed?: tru
   { table: "welcomes", column: "chat_id", keyed: true },
   { table: "welcome_messages", column: "chat_id", keyed: true },
   { table: "widgets", column: "chat_id" },
+  // Where a Telegram launch opened an app from: its server code posts there.
+  { table: "app_sessions", column: "chat_id" },
 ];
 
 /**
