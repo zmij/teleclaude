@@ -364,11 +364,17 @@ describe("answering the /plans dialogue for the custodian", () => {
 
   it("lists the plans, none without a custody.yaml (no custodian started)", async () => {
     expect(
-      await answerCustodyQuery({ what: "custody-plans" }, { ask, hasCustody: async () => false }),
+      await answerCustodyQuery(
+        { what: "custody-plans" },
+        { ask, wait: ask, hasCustody: async () => false },
+      ),
     ).toEqual({ plans: [], warnings: [] });
     expect(asked).toEqual([]);
     expect(
-      await answerCustodyQuery({ what: "custody-plans" }, { ask, hasCustody: async () => true }),
+      await answerCustodyQuery(
+        { what: "custody-plans" },
+        { ask, wait: ask, hasCustody: async () => true },
+      ),
     ).toEqual({
       plans: [{ name: "max", provider: "claude", kind: "setup-token" }],
       warnings: ["w"],
@@ -376,7 +382,7 @@ describe("answering the /plans dialogue for the custodian", () => {
   });
 
   it("deletes a plan and turns a model tool on, or says why not", async () => {
-    const deps = { ask, hasCustody: async () => true };
+    const deps = { ask, wait: ask, hasCustody: async () => true };
     expect(await answerCustodyQuery({ what: "custody-delete", plan: "max" }, deps)).toEqual({
       ok: true,
     });
@@ -389,6 +395,68 @@ describe("answering the /plans dialogue for the custodian", () => {
         deps,
       ),
     ).toEqual({ allow: ["images.generate"] });
+  });
+
+  it("runs a login: its start and end without a deadline, its code and cancel as usual", async () => {
+    const quick: string[] = [];
+    const long: string[] = [];
+    const reply = async (request: CustodianRequest): Promise<CustodianReply> => {
+      switch (request.type) {
+        case "login-start":
+          return {
+            id: request.id,
+            ok: true,
+            type: "login",
+            login: request.login,
+            url: "https://auth.example/device",
+            code: "ABCD-1234",
+          };
+        case "login-wait":
+          return {
+            id: request.id,
+            ok: true,
+            type: "login-done",
+            login: request.login,
+            plan: "chat",
+            provider: "codex",
+          };
+        case "login-code":
+          return { id: request.id, ok: true, type: "login-code", login: request.login };
+        case "login-cancel":
+          return { id: request.id, ok: false, error: "that login is over" };
+        default:
+          return { id: request.id, ok: false, error: "?" };
+      }
+    };
+    const deps = {
+      ask: async (request: CustodianRequest) => {
+        quick.push(request.type);
+        return reply(request);
+      },
+      wait: async (request: CustodianRequest) => {
+        long.push(request.type);
+        return reply(request);
+      },
+      hasCustody: async () => true,
+    };
+    expect(
+      await answerCustodyQuery(
+        { what: "custody-login-start", login: "l1", provider: "codex", plan: "chat" },
+        deps,
+      ),
+    ).toEqual({ url: "https://auth.example/device", code: "ABCD-1234" });
+    expect(
+      await answerCustodyQuery({ what: "custody-login-code", login: "l1", code: "x#y" }, deps),
+    ).toEqual({ ok: true });
+    expect(await answerCustodyQuery({ what: "custody-login-wait", login: "l1" }, deps)).toEqual({
+      plan: "chat",
+      provider: "codex",
+    });
+    await expect(
+      answerCustodyQuery({ what: "custody-login-cancel", login: "l1" }, deps),
+    ).rejects.toThrow("that login is over");
+    expect(long).toEqual(["login-start", "login-wait"]);
+    expect(quick).toEqual(["login-code", "login-cancel"]);
   });
 });
 

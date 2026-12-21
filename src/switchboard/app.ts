@@ -6603,6 +6603,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         dialogs.close(open.id, "refused");
         return false;
       }
+      if (command?.name !== "cancel" && form.awaitingSecret()) {
+        // A secret (a login's one-time code): out of the chat at once, never stored or routed.
+        void telegram
+          .callApi("deleteMessage", { chat_id: message.chat.id, message_id: message.message_id })
+          .catch((error: unknown) =>
+            log(`deleting a secret answer failed: ${(error as Error).message}`),
+          );
+        telemetry.routed("dialog");
+        dialogs.taken(open.id, message.message_id);
+        void form.answer(message.text ?? "");
+        return true;
+      }
       store.record(
         message,
         { action: "dialog", command: form.name },

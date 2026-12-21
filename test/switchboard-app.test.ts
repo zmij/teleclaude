@@ -7770,6 +7770,129 @@ lines.on("line", async (line) => {
       expect(formButtons().map((button) => button.text)).toEqual(["🟢 a", "↻ Refresh", "✖️ Cancel"]);
     });
 
+    it("logs in to a plan from /plans: the owner's code is deleted from the chat and never stored", async () => {
+      await restartWith();
+      const bridge = await SwitchboardConnection.connect(socketPath);
+      connections.push(bridge);
+      await bridge.request({ type: "register", sessionId: "a", label: "a" });
+      await bridge.request({ type: "attach", sessionId: "a", identity: { name: "a" } });
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      const queries: unknown[] = [];
+      link.onEvent((event) => {
+        if (event.type !== "spawn-query") {
+          return;
+        }
+        queries.push(event.query);
+        const answer = (value: unknown) =>
+          void link.request({
+            type: "spawn-query-answer",
+            sessionId: "a",
+            request: event.request,
+            answer: value,
+          });
+        switch (event.query.what) {
+          case "custody-plans":
+            answer({ plans: [], warnings: [] });
+            break;
+          case "custody-login-start":
+            answer({ url: "https://claude.ai/oauth/authorize?x=1" });
+            break;
+          case "custody-login-code":
+            answer({ ok: true });
+            break;
+          default:
+            // custody-login-wait: the login goes on.
+            break;
+        }
+      });
+      await link.request({ type: "runner", sessionId: "a", name: "a", spawnProtocol: 8 });
+      type Keyboard = { inline_keyboard?: { text: string; callback_data?: string }[][] };
+      // The form's newest message (sent, or sent again after a prompt), as last edited.
+      const lastForm = (): { message_id: number; reply_markup?: Keyboard } | undefined => {
+        const edits = telegram.apiCalls
+          .filter((call) => call.method === "editMessageText")
+          .map((call) => call.params as { message_id: number; reply_markup?: Keyboard });
+        const ids = [...telegram.keyboards.keys(), ...edits.map((edit) => edit.message_id)];
+        if (ids.length === 0) {
+          return undefined;
+        }
+        const id = Math.max(...ids);
+        const edit = edits.filter((entry) => entry.message_id === id).at(-1);
+        return edit ?? { message_id: id, reply_markup: telegram.keyboards.get(id) as Keyboard };
+      };
+      const formButtons = () => (lastForm()?.reply_markup?.inline_keyboard ?? []).flat();
+      let presses = 0;
+      // An answer in the topic the prompt went to.
+      const inPrompt = () => {
+        const thread = telegram.sent
+          .filter((sent) => sent.forceReply !== undefined)
+          .at(-1)?.threadId;
+        return thread === undefined ? {} : { message_thread_id: thread, is_topic_message: true };
+      };
+      const press = async (text: string): Promise<void> => {
+        const data = formButtons().find((button) => button.text === text)?.callback_data;
+        expect(data, `no button ${text}`).toBeDefined();
+        await telegram.press({
+          id: `cb-${presses++}`,
+          from: { id: OWNER, first_name: "owner" },
+          message: { message_id: Number(lastForm()?.message_id), chat: { id: OWNER } },
+          data: data ?? "",
+        });
+      };
+      await telegram.receive({
+        ...dm(OWNER, "/plans"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("➕ Log in to a new plan"),
+      );
+      await press("➕ Log in to a new plan");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("Claude"),
+      );
+      await press("Claude");
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(1),
+      );
+      await telegram.receive({ ...dm(OWNER, "work"), ...inPrompt() });
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✍️ Send the code"),
+      );
+      expect(queries).toContainEqual({
+        what: "custody-login-start",
+        login: expect.any(String),
+        provider: "claude",
+        plan: "work",
+      });
+      await press("✍️ Send the code");
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(2),
+      );
+      const secret = { ...dm(OWNER, "abc#def-123"), ...inPrompt() };
+      await telegram.receive(secret);
+      await vi.waitFor(() =>
+        expect(queries).toContainEqual({
+          what: "custody-login-code",
+          login: expect.any(String),
+          code: "abc#def-123",
+        }),
+      );
+      expect(telegram.apiCalls).toContainEqual(
+        expect.objectContaining({
+          method: "deleteMessage",
+          params: { chat_id: OWNER, message_id: secret.message_id },
+        }),
+      );
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "last", count: 50 },
+      });
+      expect(JSON.stringify(history)).not.toContain("abc#def-123");
+      expect(JSON.stringify(history)).toContain("work");
+    });
+
     it("removes ended spawns' folders on /spawn clean, asking first for a dirty one", async () => {
       await restartWith();
       const bridge = await SwitchboardConnection.connect(socketPath);
