@@ -75,6 +75,9 @@ export const USAGE = `Usage:
   teleclaude custodian status|stop|run
       The custodian that holds this OS user's plans (credential custody, opt-in);
       teleclaude custodian --help tells more.
+  teleclaude envoy login|logout|status|stop|install|run ...
+      The envoy that holds a user login to your own Telegram account (opt-in);
+      teleclaude envoy --help tells more.
   teleclaude migrate [--dry-run] [--no-stop] [<runner config>]...
       Rewrite configs from before the sidecar became the switchboard and the wrapper
       the runner, and stop an old sidecar still running; teleclaude migrate --help tells more.
@@ -188,6 +191,8 @@ export type Parsed =
   | { kind: "setup"; setup: SetupArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
   | { kind: "custodian"; action: CustodianAction }
+  /** `envoy ...`: handed over as they are to the envoy's own bundle, which parses them. */
+  | { kind: "envoy"; args: string[] }
   | { kind: "mcp"; mcp: McpArgs }
   | { kind: "migrate"; migrate: MigrateArgs };
 
@@ -764,6 +769,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "custodian") {
     return parseCustodianArgs(rest);
+  }
+  if (command === "envoy") {
+    return { kind: "envoy", args: [...rest] };
   }
   if (command === "mcp") {
     return parseMcpArgs(rest);

@@ -42,6 +42,7 @@ import {
   parseTimeout,
 } from "./code-commands.js";
 import { PLAN_NAME } from "./custody.js";
+import { ACCOUNT_NAME } from "./envoy.js";
 import { type ExcludeFilter, parseExclude } from "./exclude.js";
 import { type GrantsConfig, parseGrants } from "./grants.js";
 import {
@@ -526,6 +527,37 @@ export interface BotConfig {
    * user's custodian. Absent: each runner's own `custody.plans`, as before.
    */
   custody?: BotCustody;
+  /**
+   * The bot uses a Telegram account of its owner's through the envoy (`envoy: { account }`,
+   * docs/envoy.md): the envoy's link for that account is taken only when this names it. Absent:
+   * nothing of the account reaches the bot.
+   */
+  envoy?: BotEnvoy;
+}
+
+/** A bot's `envoy:`. */
+export interface BotEnvoy {
+  /** The account of the owner's `envoy.yaml` the bot uses. */
+  account: string;
+}
+
+/** `envoy: { account }` in a bot's section; undefined when absent. */
+export function parseBotEnvoy(value: unknown, where: string): BotEnvoy | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a mapping (account: <name>)`);
+  }
+  const entry = value as Record<string, unknown>;
+  rejectUnknownKeys(entry, ["account"], where);
+  const account = entry.account;
+  if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
+    throw new ConfigError(
+      `${where}.account must name an account of envoy.yaml (letters, digits, _ and -, at most 64)`,
+    );
+  }
+  return { account };
 }
 
 /** What happens to a message from someone without access that addresses the bot. */
@@ -1544,6 +1576,7 @@ function parseConfigBody(
             "sandboxes",
             "grants",
             "custody",
+            "envoy",
             "roles",
             "instructions",
             "instructions-file",
@@ -1828,6 +1861,7 @@ function parseConfigBody(
                 })`,
         });
         const custody = parseBotCustody(bot.custody, `${where}.custody`);
+        const envoy = parseBotEnvoy(bot.envoy, `${where}.envoy`);
         const parsedBot: BotConfig = {
           name: canonical,
           environment,
@@ -1900,6 +1934,7 @@ function parseConfigBody(
           ...(sandboxes !== undefined && { sandboxes }),
           ...(grants !== undefined && { grants }),
           ...(custody !== undefined && { custody }),
+          ...(envoy !== undefined && { envoy }),
           ...(managedBy.has(canonical) && { managedBy: managedBy.get(canonical) as string }),
         };
         checkTriageHandoff(parsedBot, where);

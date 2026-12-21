@@ -26,6 +26,7 @@ guides in this folder explain each feature in depth. Commands are listed in the
 - [Claude Code's commands in the menu](#claude-codes-commands-in-the-menu): the `/h_` entries a
   runner session offers, `commands:`
 - [Credential custody](#credential-custody): plans for runner sessions, `custody.yaml`
+- [The envoy](#the-envoy): a Telegram user login for your bots, `envoy.yaml`, a bot's `envoy:`
 
 ## The config file
 
@@ -1354,3 +1355,39 @@ once one of its sessions ran into the limit, until the reset it names. A plan su
 says is used up isn't offered, nor switched to by `/plans` or `on-limit: switch` (you're told
 until when). The custodian keeps readings in memory, from its sessions' turns and model calls
 only: it doesn't poll plans nothing uses yet.
+
+## The envoy
+
+Opt-in: the **envoy** logs in to your own Telegram account over MTProto, as Telegram's apps do,
+for your bots (the guide: [envoy.md](envoy.md); [design](design/user-login.md)). Nothing uses it
+yet: it is the groundwork of a later history backfill.
+
+The accounts are in `~/.config/teleclaude/envoy.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name,
+with no secret:
+
+```yaml
+accounts:
+  personal: # the account's name: letters, digits, _ and -
+    api-id: 1234567 # your app's api_id, from my.telegram.org
+    bots: [mybot] # the bots this account serves (their names in config.yaml)
+```
+
+Each account's files are in its own folder, `envoy/<account>/`: `api-hash` (your app's api_hash,
+asked at the first login), `session.sqlite` (the login's key and the envoy's cache) and
+`audit.jsonl` (what the envoy did on the account). The envoy checks them when it starts an account
+and refuses one whose files could be read or swapped by another user: `envoy.yaml` and `envoy/`
+yours and writable by you alone, each `envoy/<account>/` mode 700, its files mode 600 and not links.
+A bot served by two accounts is refused; keys the file doesn't know are ignored with a warning.
+
+**A bot opts in** too, in its config (its settings file, where the bot has one); both sides must
+say so, and the account must be the bot's `owner-id`:
+
+```yaml
+bots:
+  mybot:
+    envoy:
+      account: personal # an account of envoy.yaml that names this bot
+```
+
+Changes to `envoy:` apply on reload. The envoy reads `envoy.yaml` when it starts and on
+`teleclaude envoy status`, `login` and `logout`.

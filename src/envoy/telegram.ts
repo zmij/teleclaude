@@ -1,0 +1,101 @@
+/**
+ * The envoy's narrow view of an MTProto client (docs/design/user-login.md#the-library): what it
+ * asks of one account's connection to Telegram. The real one is mtcute's (mtcute.ts), loaded
+ * only in the envoy's process; tests give a fake, so nothing here reaches Telegram.
+ *
+ * Secrets (the api_hash, the phone number, a login code, the 2FA password) pass in as
+ * {@link Secret}s and are revealed only to the library. Errors carry Telegram's error code
+ * (`SESSION_REVOKED`, `FLOOD_WAIT_30`), never what was sent.
+ */
+import type { Secret } from "../shared/config.js";
+import type { LoginAsk } from "../shared/envoy.js";
+
+/** The account's own user. */
+export interface TelegramUser {
+  id: number;
+}
+
+/** A call Telegram answered with an error: its code only (`SESSION_PASSWORD_NEEDED`, `FLOOD_WAIT_30`). */
+export class TelegramCallError extends Error {
+  override name = "TelegramCallError";
+
+  constructor(readonly code: string) {
+    super(`Telegram answered ${code}`);
+  }
+}
+
+/** Telegram's error code of a failure, when it is one ({@link TelegramCallError}). */
+export function telegramCode(error: unknown): string | undefined {
+  return error instanceof TelegramCallError ? error.code : undefined;
+}
+
+/** What a login asks of the person, through the envoy (no code passes a chat). */
+export interface LoginPrompts {
+  /** Show this `tg://login` link as a QR code until `expires` (ms since the epoch). */
+  qr(url: string, expires: number): void;
+  /**
+   * Ask the person: the phone number, the code Telegram sent (`hint`: how it was sent), the 2FA
+   * password (`hint`: its hint). `retry`: the last answer was wrong.
+   */
+  ask(ask: Exclude<LoginAsk, "api-hash">, hint?: string, retry?: boolean): Promise<Secret>;
+  /** Aborted when the login is cancelled. */
+  signal: AbortSignal;
+}
+
+/**
+ * One MTProto call as the envoy traces it: begun before the call goes out, told of the flood
+ * waits the library sleeps through, ended with its outcome (`ok`, or Telegram's error code).
+ */
+export interface CallRecord {
+  floodWait(seconds: number): void;
+  end(outcome: string): void;
+}
+
+/** Traces each MTProto call (`method`: the TL method's name, such as `users.getFullUser`). */
+export type CallTracer = (method: string) => CallRecord;
+
+/** A synchronous SQLite database, as better-sqlite3 and node:sqlite both are. */
+export interface SqlDatabase {
+  exec(sql: string): void;
+  prepare(sql: string): SqlStatement;
+}
+
+export interface SqlStatement {
+  run(...params: unknown[]): unknown;
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+}
+
+/** One account's MTProto client. */
+export interface TelegramClient {
+  /**
+   * The user it is logged in as (`users.getFullUser` of itself); rejects with a
+   * {@link TelegramCallError} when Telegram refuses (`AUTH_KEY_UNREGISTERED` when it isn't
+   * logged in or the session was ended).
+   */
+  me(): Promise<TelegramUser>;
+  /** The QR login flow; resolves once logged in. */
+  loginQr(prompts: LoginPrompts): Promise<TelegramUser>;
+  /** The phone, code and (if the account has one) 2FA password flow; never signs up a new account. */
+  loginPhone(prompts: LoginPrompts): Promise<TelegramUser>;
+  /** `auth.logOut`: the session ends on Telegram's side. */
+  logOut(): Promise<void>;
+  /** The account's database (the library's own): the envoy's cache keeps its tables there. */
+  database(): Promise<SqlDatabase>;
+  /** Closes the connection and the database. */
+  close(): Promise<void>;
+}
+
+export interface TelegramClientOptions {
+  apiId: number;
+  apiHash: Secret;
+  /** The account's SQLite database file. */
+  database: string;
+  calls: CallTracer;
+  log(line: string): void;
+}
+
+/** Makes an account's client: the library, loaded. */
+export interface TelegramLibrary {
+  open(options: TelegramClientOptions): TelegramClient;
+}

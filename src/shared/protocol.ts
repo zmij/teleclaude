@@ -33,6 +33,14 @@ import {
 } from "./config.js";
 import { PLAN_NAME } from "./custody.js";
 import {
+  ACCOUNT_NAME,
+  ACCOUNT_STATES,
+  type AccountStateName,
+  ENVOY_LINK_KEY,
+  envoyLinkKey,
+  isAccountState,
+} from "./envoy.js";
+import {
   CALL_ID,
   CHANNEL_NAME,
   type ChannelAnswer,
@@ -1278,6 +1286,30 @@ type RequestKind =
       models?: ProviderModels[];
       modelFacts?: ModelFacts;
       endedSpawns?: string[];
+    }
+  /**
+   * The envoy (docs/design/user-login.md#the-service-and-its-wiring) links one of its OS user's
+   * Telegram accounts to the bot: taken only on the owner's private socket, only when the bot's
+   * config names the account (`envoy: { account }`) and the account is the bot's owner
+   * (`userId`). `sessionId` is the link's key, `envoy:<account>` ({@link ENVOY_LINK_KEY}). Ends
+   * when the connection closes. An older switchboard refuses it as unknown.
+   */
+  | {
+      id: number;
+      type: "envoy";
+      sessionId: string;
+      account: string;
+      userId: number;
+      version: string;
+    }
+  /** The linked account's state, once linked and at each change: only from its envoy link. */
+  | {
+      id: number;
+      type: "account-state";
+      sessionId: string;
+      account: string;
+      state: AccountStateName;
+      until?: number;
     }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
@@ -2957,7 +2989,22 @@ export type ErrorCode =
   /** A spawn answer to a request that is not waiting for it (unknown, answered, too late). */
   | "spawn-unknown"
   /** A timer was refused: its time, its route, or one to cancel that is not the session's. */
-  | "timer-failed";
+  | "timer-failed"
+  /**
+   * An envoy's link was refused: the bot's config doesn't name the account, or the account isn't
+   * the bot's owner (docs/design/user-login.md#a-bot-opts-in).
+   */
+  | "envoy-refused";
+
+/** An envoy's account as the switchboard knows it (`status`). */
+export interface EnvoyLinkStatus {
+  account: string;
+  /** Its last state the envoy told; absent: none told yet. */
+  state?: AccountStateName;
+  until?: number;
+  /** Its envoy's link is up now. */
+  linked: boolean;
+}
 
 /**
  * A session attached to a bot (#225), as status and `sessions` list them.
@@ -3051,6 +3098,11 @@ export interface SandboxHealth {
 export interface StatusResult {
   registered: boolean;
   attached: boolean;
+  /**
+   * The envoy's account links (docs/envoy.md), for the owner's own sessions: each account, its
+   * last state, and whether its envoy is linked now.
+   */
+  envoys?: EnvoyLinkStatus[];
   /** This session's facts, when it is attached (docs/design/session-metadata.md). */
   facts?: SessionFacts;
   /** The facts as lines, with their ages, as ctl adds them for the plugin to show. */
@@ -4033,6 +4085,38 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(modelFacts !== undefined && { modelFacts }),
         ...(ended !== undefined && ended.length > 0 && { endedSpawns: ended }),
       };
+    }
+    case "envoy":
+    case "account-state": {
+      const account = record.account;
+      if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
+        throw new ProtocolError("account must be an account's name");
+      }
+      if (!ENVOY_LINK_KEY.test(sessionId) || sessionId !== envoyLinkKey(account)) {
+        throw new ProtocolError("an envoy's link names its key, envoy:<account>");
+      }
+      if (type === "envoy") {
+        const { userId } = record;
+        if (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0) {
+          throw new ProtocolError("userId must be a Telegram user id");
+        }
+        return {
+          id,
+          type,
+          sessionId,
+          account,
+          userId,
+          version: field(record, "version", LIMITS.label),
+        };
+      }
+      const { state, until } = record;
+      if (!isAccountState(state)) {
+        throw new ProtocolError(`state must be one of ${ACCOUNT_STATES.join(", ")}`);
+      }
+      if (until !== undefined && (typeof until !== "number" || !Number.isSafeInteger(until))) {
+        throw new ProtocolError("until must be a time in ms since epoch");
+      }
+      return { id, type, sessionId, account, state, ...(until !== undefined && { until }) };
     }
     case "model-capabilities": {
       const facts = parseModelFacts(record.facts);

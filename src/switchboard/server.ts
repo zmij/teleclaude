@@ -36,6 +36,7 @@ import type {
   PickWork,
 } from "../shared/code-commands.js";
 import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config.js";
+import type { AccountState } from "../shared/envoy.js";
 import type { Formatted } from "../shared/format.js";
 import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
@@ -299,7 +300,7 @@ import {
   newMulticastId,
   roleTargetLabel,
 } from "./multicast.js";
-import { type NoticeKind, noticeSilent } from "./notices.js";
+import { envoyStateNotice, type NoticeKind, noticeSilent } from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import type { PlanFact } from "./plan-facts.js";
 import { type RefusalOutcome, sendRefusal } from "./refusal.js";
@@ -789,6 +790,11 @@ export interface SwitchboardServerOptions {
   botPlans?: () => Promise<string[] | undefined>;
   /** Keeps a session's usage reading as its plan's fact (docs/design/credential-custody.md#usage-and-limits). */
   planFact?: (fact: PlanFact) => void;
+  /**
+   * The account the bot uses through the envoy (`envoy.account`, read when a link comes); none:
+   * the bot uses none, and envoy links are refused.
+   */
+  envoyAccount?: () => Promise<string | undefined>;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -1883,6 +1889,14 @@ export class SwitchboardServer {
    * by identity and name, not by its harness id), then dropped.
    */
   readonly #leftIdentities = new Map<string, { id: string; name: string }>();
+  /**
+   * The envoy's account links (docs/design/user-login.md#the-service-and-its-wiring), by account:
+   * the connection while linked, and the account's last state, kept when the link closes.
+   */
+  readonly #envoys = new Map<
+    string,
+    { connection?: ConnectionId; userId?: number; state?: AccountState }
+  >();
   /** Sessions run by the runner: its connection, and the owner's-chat topic it takes. */
   readonly #runners = new Map<
     string,
@@ -6921,6 +6935,13 @@ export class SwitchboardServer {
           }
         }
       }
+      for (const [account, link] of this.#envoys) {
+        if (link.connection === connection) {
+          // Its last state stays, for the status and the next link's notices.
+          delete link.connection;
+          this.#log(`envoy link for account ${account} closed`);
+        }
+      }
       const sandboxClaim = this.#sandboxRunners.get(connection);
       if (sandboxClaim !== undefined) {
         this.#sandboxRunners.delete(connection);
@@ -7038,6 +7059,20 @@ export class SwitchboardServer {
     }
     if (principal.kind === "sandbox") {
       return this.#gateSandbox(connection, request, principal.profile);
+    }
+    if (
+      (request.type === "envoy" || request.type === "account-state") &&
+      principal.kind !== "local"
+    ) {
+      // The account is the owner's, and the switchboard runs as the owner: trusted or not, no
+      // other OS user's (nor another host's) connection links one.
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "an envoy links on the owner's private socket only, not another OS user's",
+      );
+      return undefined;
     }
     const owner = principal.kind === "local" ? "local" : `user:${principal.user}`;
     const holder = this.#sessionOwners.get(sessionId);
@@ -9231,6 +9266,68 @@ export class SwitchboardServer {
         this.#shareBusy();
         return;
       }
+      case "envoy": {
+        // Only on the owner's private socket (#gate); the bot opts in by naming the account, and
+        // the account must be the bot's owner (docs/design/user-login.md#a-bot-opts-in).
+        const named = await this.#options.envoyAccount?.();
+        if (named !== request.account) {
+          this.#log(`envoy link for account ${request.account} refused: the bot doesn't use it`);
+          this.#respond(
+            connection,
+            id,
+            "envoy-refused",
+            named === undefined
+              ? "this bot uses no envoy account (envoy: in its config)"
+              : `this bot uses account ${named}, not ${request.account} (envoy: in its config)`,
+          );
+          return;
+        }
+        if (request.userId !== this.#options.ownerChatId) {
+          this.#log(`envoy link for account ${request.account} refused: not the bot's owner`);
+          this.#respond(
+            connection,
+            id,
+            "envoy-refused",
+            `account ${request.account} is not this bot's owner (owner-id)`,
+          );
+          return;
+        }
+        const held = this.#envoys.get(request.account);
+        if (
+          held?.connection !== undefined &&
+          held.connection !== connection &&
+          this.#connections.has(held.connection)
+        ) {
+          this.#respond(connection, id, "bad-request", "another envoy links that account");
+          return;
+        }
+        this.#envoys.set(request.account, { ...held, connection, userId: request.userId });
+        this.#log(`envoy ${request.version} linked account ${request.account}`);
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "account-state": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        const state: AccountState = {
+          state: request.state,
+          ...(request.until !== undefined && { until: request.until }),
+        };
+        const before = link.state;
+        link.state = state;
+        this.#write(connection, { type: "response", id, ok: true });
+        if (before?.state !== state.state) {
+          this.#log(`envoy account ${request.account}: ${state.state}`);
+          const text = envoyStateNotice(request.account, state.state, before?.state);
+          if (text !== undefined) {
+            void this.#notice("envoy", this.#options.ownerChatId, text);
+          }
+        }
+        return;
+      }
       case "model-call-result": {
         const runner = this.#runners.get(sessionId);
         if (runner === undefined || runner.connection !== connection) {
@@ -9764,6 +9861,15 @@ export class SwitchboardServer {
             }),
             ...(allWatch.watched.length + allWatch.off.length > 0 && { allWatch }),
             ...(transcription !== undefined && { transcription }),
+            ...(this.#principalOf(connection).kind === "local" &&
+              this.#envoys.size > 0 && {
+                envoys: [...this.#envoys].map(([account, link]) => ({
+                  account,
+                  ...(link.state !== undefined && { state: link.state.state }),
+                  ...(link.state?.until !== undefined && { until: link.state.until }),
+                  linked: link.connection !== undefined,
+                })),
+              }),
             connections: this.#connections.size,
             sessions: this.#attachments.size,
           },

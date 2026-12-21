@@ -6,6 +6,7 @@
  * Silent (Telegram's `disable_notification`) still delivers the message, the
  * banner and the unread badge; it only drops the sound and vibration.
  */
+import type { AccountStateName } from "../shared/envoy.js";
 export type NoticeKind =
   /** A session attached (by request, or taking the bot over). */
   | "attached"
@@ -50,7 +51,9 @@ export type NoticeKind =
   /** A group became a supergroup with a new id; the config may still name the old one. */
   | "chat-migrated"
   /** An account connected the bot through Chat Automation (secretary mode), or changed or ended it. */
-  | "secretary-connection";
+  | "secretary-connection"
+  /** The envoy's account the bot uses changed state: logged in or out, its login ended elsewhere, frozen. */
+  | "envoy";
 
 export interface NoticePolicy {
   /**
@@ -88,7 +91,42 @@ export const NOTICE_POLICY: Readonly<Record<NoticeKind, NoticePolicy>> = {
   "handoff-unavailable": { quiet: false },
   "chat-migrated": { quiet: false },
   "secretary-connection": { quiet: true },
+  // The owner's own Telegram account: a login ended elsewhere or a frozen account is theirs to act on.
+  envoy: { quiet: false },
 };
+
+/**
+ * What the owner is told when the envoy's account changes state (docs/envoy.md): `before` is the
+ * last state this switchboard knew, none after it started. A flood wait goes unsaid (the status
+ * shows it), and so does an account found logged in as it was.
+ */
+export function envoyStateNotice(
+  account: string,
+  state: AccountStateName,
+  before: AccountStateName | undefined,
+): string | undefined {
+  if (state === before || state === "flood-wait") {
+    return undefined;
+  }
+  switch (state) {
+    case "logged-in":
+      return before === undefined || before === "flood-wait"
+        ? undefined
+        : `🔑 The envoy is logged in to your Telegram account (${account}).`;
+    case "logged-out":
+      return before === undefined
+        ? undefined
+        : `🔑 The envoy logged out of your Telegram account (${account}).`;
+    case "revoked":
+      return `⚠️ The envoy's login to your Telegram account (${account}) was ended (from another device, or it expired). Log in again on the host: teleclaude envoy login ${account}`;
+    case "deactivated":
+      return `⚠️ Telegram says your account (${account}) is deleted: the envoy stopped using it.`;
+    case "frozen":
+      return `⚠️ Telegram froze your account (${account}): it is read-only. See Telegram's notice in your apps.`;
+    case "unavailable":
+      return `⚠️ The envoy can't use your Telegram account (${account}): teleclaude envoy status on the host says why.`;
+  }
+}
 
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */
 export function noticeSilent(kind: NoticeKind, quietNotices: boolean): boolean {

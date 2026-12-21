@@ -78,6 +78,11 @@ export function custodianTracesFilePath(dir: string): string {
   return path.join(dir, "custodian.traces.jsonl");
 }
 
+/** The envoy's traces file (one envoy per OS user). */
+export function envoyTracesFilePath(dir: string): string {
+  return path.join(dir, "envoy.traces.jsonl");
+}
+
 /**
  * The telemetry section whose traces a process that serves several bots writes by (a runner,
  * the custodian): the first of theirs that writes traces; none: it writes none.

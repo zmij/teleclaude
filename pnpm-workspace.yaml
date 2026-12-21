@@ -1,2 +1,5 @@
 allowBuilds:
+  # The envoy's SQLite (a native addon, through @mtcute/node): its install script fetches a
+  # prebuilt binary for this Node or builds it.
+  better-sqlite3: true
   esbuild: true

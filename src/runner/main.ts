@@ -124,6 +124,7 @@ import {
 } from "./custody.js";
 import type { DeliveryBot } from "./delivery.js";
 import { DraftBudget } from "./draft-budget.js";
+import { botsUseEnvoy, runEnvoyCommand } from "./envoy.js";
 import { RunnerExtensions } from "./extensions.js";
 import { gitTokensRoot } from "./git-tokens.js";
 import { githubApp } from "./github-app.js";
@@ -596,6 +597,23 @@ async function runRunner(run: RunArgs): Promise<number> {
     log(`the bot's plan list: ${asked.error}; going on with the runner config's custody`);
   }
   const botList = asked.ok ? asked.plans : undefined;
+  // The envoy, for bots that use an account of the owner's (envoy: in their config): made sure
+  // to run, of this version, as the custodian is (docs/envoy.md). Not waited for.
+  void (async () => {
+    const config = await loadConfig(defaultConfigPath());
+    const own = (await resolveTarget(cwd, bot)).bot.name;
+    if (!botsUseEnvoy(config, [own, ...others.map((other) => other.bot)])) {
+      return;
+    }
+    const trace = tracer.currentContext();
+    const code = await runEnvoyCommand(["ensure"], {
+      quiet: true,
+      ...(trace !== undefined && { trace }),
+    });
+    if (code !== 0) {
+      log("the envoy couldn't be started (teleclaude envoy status tells more)");
+    }
+  })().catch((error: Error) => log(`checking whether the bots use the envoy: ${error.message}`));
   // Custody is on with the runner config's custody: or the bot's list; a list the bot gets later
   // (a plan made in /plans) turns it on then, for the sessions spawned from then on.
   let custodian: CustodianClient | undefined =
@@ -2406,6 +2424,9 @@ async function commandTracing(
         return undefined;
       }
       break;
+    case "envoy":
+      // The envoy's bundle writes its own spans (`cli` for its commands, `envoy` for the envoy).
+      return undefined;
     case "mcp": {
       if (parsed.mcp.action === "list") {
         return undefined;
@@ -2622,6 +2643,9 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
         out: (line) => process.stdout.write(`${line}\n`),
         err: (line) => process.stderr.write(`${line}\n`),
       });
+    case "envoy":
+      // Its environment passes on the span it was started for, if any (TRACEPARENT).
+      return runEnvoyCommand(parsed.args);
     case "migrate":
       return migrate(parsed.migrate, migrateDeps());
     case "join": {

@@ -36,7 +36,7 @@ pnpm lint          # biome check (lint + format check)
 pnpm format        # biome check --write
 pnpm test          # vitest run
 pnpm check         # typecheck + lint + test
-pnpm build         # bundle src/{switchboard,bridge,ctl,command-sdk,runner}/main.ts into dist/*.mjs
+pnpm build         # bundle src/{switchboard,bridge,ctl,command-sdk,runner,envoy}/main.ts into dist/*.mjs
 ```
 
 Before declaring a task done, run `pnpm check` (and `pnpm build` if entry points changed),
@@ -62,6 +62,11 @@ and report the real results.
 - `src/custodian/` — the custodian of an OS user's plans (credential custody), run as
   `teleclaude custodian run` from the runner's bundle and started on demand by the runner
   (`src/runner/custody.ts`); see `docs/design/credential-custody.md`.
+- `src/envoy/` — the envoy, an OS user's Telegram user logins over MTProto (mtcute), in a bundle
+  of its own (`dist/envoy.mjs`, run as `teleclaude envoy ...`), the only code that loads a native
+  module (`better-sqlite3`, installed per user by `teleclaude envoy install`); it links to its
+  bots' switchboards as a client. MTProto stays behind `src/envoy/telegram.ts`, faked in tests;
+  see `docs/envoy.md` and `docs/design/user-login.md`.
 - `src/command-sdk/` — the SDK that programs answering bot commands import (`TELECLAUDE_SDK`);
   see `docs/commands.md`.
 - `src/runner-sdk/` — the SDK of extensions' runner parts (`extensions/<name>/runner.ts`,
