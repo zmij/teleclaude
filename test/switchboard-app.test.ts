@@ -8796,6 +8796,48 @@ lines.on("line", async (line) => {
       ]);
     });
 
+    it("records the runner and the plan behind each meter, and nothing it doesn't know", async () => {
+      await restartWithTelemetry(false);
+      await attachedSession("a");
+      await attachedSession("b");
+      await attachedSession("c");
+      // One runner process runs a (its own session) and b (a spawn); c runs under no runner.
+      const busy = (seq: number) => ({ instance: "proc-1", runner: "a", seq, folders: [] });
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      await link.request({ type: "runner", sessionId: "a", name: "a", busy: busy(1) });
+      const spawnLink = await SwitchboardConnection.connect(socketPath);
+      connections.push(spawnLink);
+      await spawnLink.request({ type: "runner", sessionId: "b", name: "b", busy: busy(2) });
+      const meter = (output: number, plan?: string) => ({
+        route: "agent" as const,
+        models: [{ model: "claude-opus-5-5", input: 1, output, cacheRead: 0, cacheWrite: 0 }],
+        ...(plan !== undefined && { plan }),
+      });
+      await request({ type: "meter", sessionId: "a", meter: meter(100, "max1") });
+      await request({ type: "meter", sessionId: "b", meter: meter(50, "max2") });
+      await request({ type: "meter", sessionId: "c", meter: meter(5) });
+
+      const runnerId = store.sessions.identitiesNamed("a")[0]?.id as string;
+      expect(runnerId).toBeDefined();
+      const byRunner = await request({
+        type: "usage",
+        sessionId: "ctl",
+        range: "today",
+        by: "runner",
+      });
+      expect(byRunner.usage?.rows.map((row) => [row.key, row.label, row.output])).toEqual([
+        [runnerId, `a (${runnerId})`, 150],
+        ["", undefined, 5],
+      ]);
+      const byPlan = await request({ type: "usage", sessionId: "ctl", range: "today", by: "plan" });
+      expect(byPlan.usage?.rows.map((row) => [row.key, row.output])).toEqual([
+        ["max1", 100],
+        ["max2", 50],
+        ["", 5],
+      ]);
+    });
+
     it("puts usage down to what started the work: held messages start nothing until released", async () => {
       await restartWithTelemetry(false);
       store.grant({ id: FRIEND, name: "Friend", username: "friend" }, "dm");

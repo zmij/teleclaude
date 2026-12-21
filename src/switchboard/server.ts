@@ -330,6 +330,7 @@ import {
 import { setterRef, type Timers, timerView } from "./timers.js";
 import { Transfers } from "./transfers.js";
 import { excerptOf, UnansweredPeers } from "./unanswered-peers.js";
+import type { MeterSource } from "./usage-store.js";
 import { messageKey, triggerOf, UsageTriggers } from "./usage-triggers.js";
 import { workRoleOf, workStartOf } from "./work-attribution.js";
 
@@ -638,7 +639,8 @@ export interface SwitchboardServerOptions {
   /**
    * A request carried a meter (what its session spent since its previous
    * metered request): `label` is the session's when it is the attached one,
-   * `message` whether the request makes a message (not a turn's end).
+   * `message` whether the request makes a message (not a turn's end), `source`
+   * the runner and the custody plan it was spent under (docs/metering.md).
    */
   meter?: (
     sessionId: string,
@@ -646,6 +648,7 @@ export interface SwitchboardServerOptions {
     meter: Meter,
     message: boolean,
     trigger: UsageTrigger,
+    source: MeterSource,
   ) => void;
   /** The bot's token roll-up for `usage` requests. */
   usage?: (range: UsageRange, by: UsageBy) => UsageReport;
@@ -8731,6 +8734,10 @@ export class SwitchboardServer {
         request.meter,
         request.type !== "meter",
         this.#usageTriggers.of(sessionId, request.meter.work),
+        {
+          ...this.#meterRunner(sessionId),
+          ...(request.meter.plan !== undefined && { plan: request.meter.plan }),
+        },
       );
     }
     if (this.#options.setupMode !== undefined && !SETUP_MODE_REQUESTS.has(request.type)) {
@@ -11699,6 +11706,37 @@ export class SwitchboardServer {
       };
     }
     return { user: this.#ownUser() ?? "", host: this.#ownHost(), owner: true };
+  }
+
+  /**
+   * The runner a session's meter is put down to (docs/metering.md#where-it-goes), as the
+   * switchboard knows it: a sandbox session's by its runner's claim (`sandbox:<profile>`, with
+   * `:<creator>` for a claim of one creator's sessions); a runner session's by its runner's link,
+   * as the channel names the runner (the identity of the runner's own session, else of the link
+   * that speaks for it). None: no runner claims or links the session now.
+   */
+  #meterRunner(sessionId: string): { runner?: string } {
+    const sandbox = this.#sandboxSessions.get(sessionId);
+    if (sandbox !== undefined) {
+      for (const claim of this.#sandboxRunners.values()) {
+        if (
+          claim.profile === sandbox.profile &&
+          (claim.creator === undefined || claim.creator === sandbox.creator)
+        ) {
+          return { runner: sandboxHeldKey(claim.profile, claim.creator) };
+        }
+      }
+      return {};
+    }
+    if (!this.#runners.has(sessionId)) {
+      return {};
+    }
+    const links = this.#channelLinks();
+    const own = links.find((link) => link.hosted === sessionId);
+    const speaks = peerLinks(links).find((link) =>
+      own?.instance === undefined ? link.hosted === sessionId : link.instance === own.instance,
+    );
+    return speaks === undefined ? {} : { runner: speaks.identity ?? speaks.hosted };
   }
 
   /** The runners' links, in the order they linked, for the channel. */

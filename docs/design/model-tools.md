@@ -808,11 +808,14 @@ private chat, built on the switchboard's own owner forms (`src/switchboard/form-
 Every call is counted, with what started it, as tokens are ([Metering](../metering.md)):
 
 - **A daily roll-up** in the bot's store (a migration step): per UTC day, provider, model, caller
-  (a session by name, or an app by id), the person and trigger behind it, the chat it came from:
-  the number of calls, of images, their sizes, edits apart from new images, denials, refusals and
-  failures, and whatever the provider reported spending (`usage`). Kept for `usage-retention`.
+  (a session by name, or an app by id), the person and trigger behind it, the chat it came from,
+  and the runner and custody plan the call ran under (schema 72,
+  [Metering](../metering.md#the-runner-and-the-plan); empty while the switchboard makes the calls
+  itself, filled once they [run in runners](#where-model-calls-run)): the number of calls, of
+  images, their sizes, edits apart from new images, denials, refusals and failures, and whatever
+  the provider reported spending (`usage`). Kept for `usage-retention`.
 - **Read** with `/usage` and the `usage` tool: an `images` view (`/usage 7d images`, grouped by
-  `user`, `session`, `model`, `day` as the token views are).
+  `user`, `session`, `model`, `day`, `runner`, `plan` as the token views are).
 - **OpenTelemetry:** `teleclaude.images.calls` and `teleclaude.images.generated`, and the prompt
   waits as `teleclaude.permission.*` with the capability as an attribute. Logs carry ids, sizes,
   counts and timings, never prompts or images.

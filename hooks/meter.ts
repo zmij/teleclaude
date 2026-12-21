@@ -41,6 +41,8 @@ export interface Meter {
   route: MeterRoute;
   models: MeterModel[];
   work?: MeterWork;
+  /** The custody plan the session runs on (its runner's `TELECLAUDE_PLAN`); none: its own login. */
+  plan?: string;
 }
 
 /** At most this many models in one meter (the switchboard's limit). */
@@ -126,7 +128,21 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
-/** The ctl option carrying a meter, or none. */
-export function meterArgs(meter: Meter | undefined): string[] {
-  return meter === undefined ? [] : [`--meter=${JSON.stringify(meter)}`];
+/** A custody plan's name, as the switchboard takes it (src/shared/custody.ts PLAN_NAME). */
+const PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * The plan a meter names: the one the session's runner launched it on (`TELECLAUDE_PLAN`), when
+ * it is a plan's name; none (the harness's own login) otherwise.
+ */
+export function meterPlan(env: string | undefined): string | undefined {
+  return env !== undefined && PLAN_NAME.test(env) ? env : undefined;
+}
+
+/** The ctl option carrying a meter, with the plan it was spent on, or none. */
+export function meterArgs(meter: Meter | undefined, plan?: string): string[] {
+  if (meter === undefined) {
+    return [];
+  }
+  return [`--meter=${JSON.stringify(plan === undefined ? meter : { ...meter, plan })}`];
 }
