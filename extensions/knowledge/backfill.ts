@@ -9,6 +9,7 @@ import type {
   StoredCursor,
   StoredMessage,
   StoredMessagesQuery,
+  StoredNote,
   StoredSecretaryCursor,
   StoredSecretaryMessage,
   StoredSecretaryMessagesQuery,
@@ -47,7 +48,9 @@ import {
  * choice in the plan, one without a transcript yet is transcribed (by the
  * bot's transcriber, once, the transcript kept) before its batch goes to the
  * extractor. One that can't be is read as it would be without: counted, never
- * retried here.
+ * retried here. The secretary chats' notes the same, where secretary mode's
+ * record keeps their file (it does since schema 75); the ones recorded before
+ * are read by their kind, and the plan counts them apart.
  */
 
 /**
@@ -178,6 +181,8 @@ export interface NoteTranscription {
   state: () => Promise<string>;
   /** A stored note's transcript: the stored one, else transcribed once. Rejects with why not. */
   transcribe: (chatId: number, messageId: number) => Promise<string>;
+  /** The same for a note of the secretary chats (`sdk.history.transcribeSecretary`). */
+  transcribeSecretary: (chatId: number, messageId: number) => Promise<string>;
 }
 
 export interface BackfillDeps {
@@ -211,8 +216,10 @@ interface Survey {
   earliest?: number;
   /** Voice notes in the chats with no transcript yet (read only when transcribed). */
   notes?: number;
-  /** Voice notes in the secretary chats (the record keeps no file to transcribe). */
+  /** Voice notes in the secretary chats with no transcript yet whose file the record keeps. */
   secretaryNotes?: number;
+  /** Voice notes in the secretary chats recorded before the record kept files (read by kind). */
+  secretaryNoFile?: number;
 }
 
 interface Plan extends Survey {
@@ -304,10 +311,36 @@ function readable(message: StoredMessage, transcribe: boolean): boolean {
   );
 }
 
-/** Whether a secretary chat's message is a voice or video note. */
-function isNoteKind(kind: string | undefined): boolean {
-  return kind === "voice" || kind === "video_note";
+/** A secretary chat's voice note with no transcript yet, no failed attempt, and its file kept. */
+function untranscribedSecretary(message: StoredSecretaryMessage): boolean {
+  const note = message.note;
+  return (
+    note !== undefined &&
+    note.transcript === undefined &&
+    note.failed !== true &&
+    note.noFile !== true
+  );
 }
+
+/** A secretary chat's voice note recorded before the record kept files, never transcribed. */
+function filelessSecretary(message: StoredSecretaryMessage): boolean {
+  return message.note?.noFile === true && message.note.transcript === undefined;
+}
+
+/** A note's text as sessions see it: any caption, then `[voice message 0:12, transcribed] …`. */
+function noteText(caption: string, note: StoredNote, transcript: string): string {
+  return [
+    caption.trim(),
+    `[${note.kind === "video_note" ? "video note" : "voice message"}${
+      note.duration === undefined ? "" : ` ${formatSeconds(note.duration)}`
+    }, transcribed] ${transcript.trim() || "(no speech recognised)"}`,
+  ]
+    .filter((part) => part !== "")
+    .join("\n");
+}
+
+/** How a transcript's sender is labelled: their words, in a voice note. */
+const TRANSCRIPT_LABEL = ", in a voice note: the transcript of their words";
 
 function pendingOf(message: StoredMessage): HistoryMessage {
   const own = message.via === "own";
@@ -332,22 +365,35 @@ function pendingOf(message: StoredMessage): HistoryMessage {
   const text =
     note === undefined || transcript === undefined
       ? message.text
-      : [
-          message.text.trim(),
-          `[${note.kind === "video_note" ? "video note" : "voice message"}${
-            note.duration === undefined ? "" : ` ${formatSeconds(note.duration)}`
-          }, transcribed] ${transcript.trim() || "(no speech recognised)"}`,
-        ]
-          .filter((part) => part !== "")
-          .join("\n");
+      : noteText(message.text, note, transcript);
   return {
     id: `${message.chatId}:${message.messageId}`,
     party,
     label:
       `${who}${message.forwarded === true ? " (forwarding someone else's words)" : ""}` +
-      `${transcript === undefined ? "" : ", in a voice note: the transcript of their words"}`,
+      `${transcript === undefined ? "" : TRANSCRIPT_LABEL}`,
     text,
     at: message.at,
+  };
+}
+
+/**
+ * A secretary chat's message for the extractor, as the live path notes one;
+ * a voice note with a stored transcript as its transcript, marked as one
+ * (its kind, `(voice)`, stands in for no caption).
+ */
+function pendingOfSecretary(host: BackfillHost, message: StoredSecretaryMessage): HistoryMessage {
+  const pending = host.secretaryMessage(message);
+  const note = message.note;
+  const transcript = note?.transcript;
+  if (note === undefined || transcript === undefined) {
+    return pending;
+  }
+  const caption = message.text === `(${message.kind})` ? "" : message.text;
+  return {
+    ...pending,
+    label: `${pending.label}${TRANSCRIPT_LABEL}`,
+    text: noteText(caption, note, transcript),
   };
 }
 
@@ -566,6 +612,7 @@ export class Backfill {
     let earliest: number | undefined;
     let notes = 0;
     let secretaryNotes = 0;
+    let secretaryNoFile = 0;
     let after: StoredCursor | undefined;
     for (;;) {
       if (!collectsChats(project)) {
@@ -628,8 +675,10 @@ export class Backfill {
       });
       for (const message of page) {
         if (this.#takesSecretary(project, message, live, done)) {
-          if (isNoteKind(message.kind)) {
+          if (untranscribedSecretary(message)) {
             secretaryNotes += 1;
+          } else if (filelessSecretary(message)) {
+            secretaryNoFile += 1;
           }
           const key = this.#deps.host.secretaryConversation(message.chatId);
           counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -655,6 +704,7 @@ export class Backfill {
       ...(earliest !== undefined && { earliest }),
       ...(notes > 0 && { notes }),
       ...(secretaryNotes > 0 && { secretaryNotes }),
+      ...(secretaryNoFile > 0 && { secretaryNoFile }),
     };
   }
 
@@ -698,7 +748,7 @@ export class Backfill {
         : `the stored history since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")} UTC`;
     // Voice notes with no transcript yet are read only when transcribed: it has to be able to.
     const transcription =
-      survey.notes === undefined
+      survey.notes === undefined && survey.secretaryNotes === undefined
         ? undefined
         : ((await this.#deps.transcription?.state()) ?? "not-configured");
     if (survey.messages === 0 && transcription !== "ready") {
@@ -729,9 +779,9 @@ export class Backfill {
         `Project ${project.name} has no kinds yet: the model can only propose kinds, and nothing is registered until you adopt some.`,
       );
     }
-    if (survey.secretaryNotes !== undefined) {
+    if (survey.secretaryNoFile !== undefined) {
       lines.push(
-        `${survey.secretaryNotes} voice note(s) in your secretary chats are read as they are (by their kind only): secretary mode's record keeps no file to transcribe.`,
+        `${survey.secretaryNoFile} voice note(s) in your secretary chats were recorded before secretary mode kept their files: they are read as they are (by any caption, else their kind), never transcribed.`,
       );
     }
     const id = randomBytes(6).toString("base64url");
@@ -763,9 +813,18 @@ export class Backfill {
   /** The plan's text, with its line about the voice notes as the owner chose. */
   #planText(plan: Plan): string {
     const lines = [plan.text ?? ""];
-    const notes = plan.notes;
-    if (notes !== undefined) {
-      const head = `${notes} voice note(s) in the chats have no transcript yet`;
+    const where = [
+      ...(plan.notes === undefined ? [] : [`${plan.notes} voice note(s) in the chats`]),
+      ...(plan.secretaryNotes === undefined
+        ? []
+        : [
+            plan.notes === undefined
+              ? `${plan.secretaryNotes} voice note(s) in your secretary chats`
+              : `${plan.secretaryNotes} in your secretary chats`,
+          ]),
+    ];
+    if (where.length > 0) {
+      const head = `${where.join(" and ")} have no transcript yet`;
       if (plan.transcription !== "ready") {
         lines.push(
           plan.transcription === "not-configured" || plan.transcription === undefined
@@ -787,7 +846,10 @@ export class Backfill {
     const rows = [
       [this.#deps.button("Start", `bs:${id}`), this.#deps.button("Cancel", `bc:${id}`)],
     ];
-    if (plan.notes !== undefined && plan.transcription === "ready") {
+    if (
+      (plan.notes !== undefined || plan.secretaryNotes !== undefined) &&
+      plan.transcription === "ready"
+    ) {
       rows.push([
         this.#deps.button(
           `Transcribe voice notes: ${plan.transcribe === true ? "on" : "off"}`,
@@ -1200,11 +1262,15 @@ export class Backfill {
             conversationOf: (message) => this.#deps.host.secretaryConversation(message.chatId),
             cursorOf: (message) => message.cursor,
             takes: (message) => this.#takesSecretary(project, message, live, done),
+            ...(job.transcribe === true && {
+              prepare: (batch: StoredSecretaryMessage[]) =>
+                this.#transcribeSecretaryNotes(job, batch),
+            }),
             extract: (conversation, batch) =>
               this.#deps.host.extract(
                 job.project,
                 conversation,
-                batch.map((message) => this.#deps.host.secretaryMessage(message)),
+                batch.map((message) => pendingOfSecretary(this.#deps.host, message)),
               ),
           },
         );
@@ -1295,34 +1361,12 @@ export class Backfill {
         ready.push(message);
         continue;
       }
-      const key = `${message.chatId}:${message.messageId}`;
-      let transcript: string | undefined;
-      if (this.#notes.has(key)) {
-        transcript = this.#notes.get(key);
-      } else {
-        try {
-          const transcription = this.#deps.transcription;
-          if (transcription === undefined) {
-            throw new Error("transcription is not set up for this bot");
-          }
-          transcript = await transcription.transcribe(message.chatId, message.messageId);
-          job.done.transcribed = (job.done.transcribed ?? 0) + 1;
-        } catch (error) {
-          job.done.skipped = (job.done.skipped ?? 0) + 1;
-          this.#deps.log.warn(
-            "knowledge.backfill_transcribe_failed",
-            "a voice note could not be transcribed: read as it is",
-            {
-              project: job.project,
-              chatId: message.chatId,
-              messageId: message.messageId,
-              kind: note.kind,
-              error: (error as Error).message,
-            },
-          );
-        }
-        this.#notes.set(key, transcript);
-      }
+      const transcript = await this.#transcribeOne(
+        job,
+        `${message.chatId}:${message.messageId}`,
+        { chatId: message.chatId, messageId: message.messageId, kind: note.kind },
+        (transcription) => transcription.transcribe(message.chatId, message.messageId),
+      );
       if (transcript !== undefined) {
         const read: StoredMessage = { ...message, note: { ...note, transcript } };
         if (readable(read, false)) {
@@ -1335,6 +1379,69 @@ export class Backfill {
     return ready;
   }
 
+  /**
+   * A batch of the secretary chats' with its voice notes that have no
+   * transcript yet (and whose file the record keeps) transcribed, once. One
+   * that can't be is read as it is (its caption, else its kind), and counted.
+   */
+  async #transcribeSecretaryNotes(
+    job: Job,
+    batch: StoredSecretaryMessage[],
+  ): Promise<StoredSecretaryMessage[]> {
+    const ready: StoredSecretaryMessage[] = [];
+    for (const message of batch) {
+      const note = message.note;
+      if (note === undefined || !untranscribedSecretary(message)) {
+        ready.push(message);
+        continue;
+      }
+      const transcript = await this.#transcribeOne(
+        job,
+        `secretary:${message.chatId}:${message.messageId}`,
+        { chatId: message.chatId, messageId: message.messageId, kind: note.kind, secretary: true },
+        (transcription) => transcription.transcribeSecretary(message.chatId, message.messageId),
+      );
+      ready.push(
+        transcript === undefined ? message : { ...message, note: { ...note, transcript } },
+      );
+    }
+    return ready;
+  }
+
+  /**
+   * One note's transcript, asked once per run (by `key`): counted as
+   * transcribed, or as skipped with the reason logged. Undefined when it
+   * couldn't be.
+   */
+  async #transcribeOne(
+    job: Job,
+    key: string,
+    about: { chatId: number; messageId: number; kind: string; secretary?: boolean },
+    call: (transcription: NoteTranscription) => Promise<string>,
+  ): Promise<string | undefined> {
+    if (this.#notes.has(key)) {
+      return this.#notes.get(key);
+    }
+    let transcript: string | undefined;
+    try {
+      const transcription = this.#deps.transcription;
+      if (transcription === undefined) {
+        throw new Error("transcription is not set up for this bot");
+      }
+      transcript = await call(transcription);
+      job.done.transcribed = (job.done.transcribed ?? 0) + 1;
+    } catch (error) {
+      job.done.skipped = (job.done.skipped ?? 0) + 1;
+      this.#deps.log.warn(
+        "knowledge.backfill_transcribe_failed",
+        "a voice note could not be transcribed: read as it is",
+        { project: job.project, ...about, error: (error as Error).message },
+      );
+    }
+    this.#notes.set(key, transcript);
+    return transcript;
+  }
+
   /** What the run's transcription did, when it is on. */
   #transcribedText(job: Job): string {
     if (job.transcribe !== true) {
@@ -1342,7 +1449,7 @@ export class Backfill {
     }
     const skipped = job.done.skipped ?? 0;
     return (
-      `, ${job.done.transcribed ?? 0} of ${job.total.notes ?? 0} voice note(s) transcribed` +
+      `, ${job.done.transcribed ?? 0} of ${(job.total.notes ?? 0) + (job.total.secretaryNotes ?? 0)} voice note(s) transcribed` +
       (skipped === 0 ? "" : `, ${skipped} could not be (read as they were)`)
     );
   }

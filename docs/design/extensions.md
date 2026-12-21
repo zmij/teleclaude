@@ -214,7 +214,11 @@ does: the stored one, else the note is downloaded and transcribed once, and the 
 stored for later reads, with the transcriber's own checks and limits; it rejects with why it
 could not be, and it takes only a stored message from the owner or someone with access.
 `history.transcription()` says whether transcription is `ready` (or `not-configured`, or why not).
-A transcript is the sender's words: the same untrusted data.
+A voice or video note in `history.secretaryMessages` carries the same `note` (its text stays its
+caption, else its kind), marked `noFile` when the record keeps no file for it (it was recorded
+before schema 75); `history.transcribeSecretary(chat, message)` transcribes one that has a file the
+same way, the transcript stored in secretary mode's record. It refuses a note `secretary.exclude`
+now names. A transcript is the sender's words: the same untrusted data.
 
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).

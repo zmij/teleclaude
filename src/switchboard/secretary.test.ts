@@ -324,6 +324,135 @@ describe("Secretary", () => {
     ).toEqual([]);
   });
 
+  /** A voice note from the friend, as Telegram sends it. */
+  const voice = (messageId: number, file = `file-${messageId}`, edited = false) => {
+    const update = businessUpdateOf({
+      update_id: 1,
+      [edited ? "edited_business_message" : "business_message"]: {
+        ...messageRaw({ message_id: messageId }),
+        text: undefined,
+        voice: {
+          file_id: file,
+          file_unique_id: `u-${file}`,
+          duration: 12,
+          file_size: 9000,
+          mime_type: "audio/ogg",
+        },
+      },
+    });
+    if (update === undefined || update === "invalid") {
+      throw new Error("test voice did not parse");
+    }
+    return update;
+  };
+
+  it("keeps a voice note's file and stored transcript, for transcribing it later", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    const update = voice(5);
+    expect(update.kind === "message" && update.message.note).toEqual({
+      kind: "voice",
+      fileId: "file-5",
+      fileUniqueId: "u-file-5",
+      size: 9000,
+      mime: "audio/ogg",
+      duration: 12,
+    });
+    await secretary.onUpdate(update);
+    await secretary.onUpdate(message({ message_id: 6, text: "words" }));
+    expect(store.business.note(FRIEND, 5)).toEqual({
+      chatId: FRIEND,
+      messageId: 5,
+      chatUsername: "friend",
+      outgoing: false,
+      fromBot: false,
+      ownerId: OWNER,
+      media: {
+        kind: "voice",
+        fileId: "file-5",
+        fileUniqueId: "u-file-5",
+        mime: "audio/ogg",
+        size: 9000,
+        duration: 12,
+      },
+    });
+    expect(store.business.note(FRIEND, 6)).toBeUndefined();
+    expect(store.business.saveTranscript(FRIEND, 5, { ok: true, text: "spoken" })).toBe(true);
+    expect(store.business.saveTranscript(FRIEND, 6, { ok: true, text: "no" })).toBe(false);
+    // An edit with the same file keeps the transcript; another file drops it.
+    await secretary.onUpdate(voice(5, "file-5", true));
+    expect(store.business.note(FRIEND, 5)?.media.transcript).toEqual({ ok: true, text: "spoken" });
+    const read = () =>
+      readSecretaryHistory(
+        { secretaryHistory: (query) => store.business.stored(query) },
+        {
+          limit: 10,
+        },
+      ).map((row) => [row.text, row.note]);
+    expect(read()).toEqual([
+      ["(voice)", { kind: "voice", duration: 12, transcript: "spoken" }],
+      ["words", undefined],
+    ]);
+    await secretary.onUpdate(voice(5, "file-5b", true));
+    expect(store.business.note(FRIEND, 5)?.media).toMatchObject({ fileId: "file-5b" });
+    expect(store.business.note(FRIEND, 5)?.media.transcript).toBeUndefined();
+    store.business.saveTranscript(FRIEND, 5, { ok: false, error: "the transcriber failed" });
+    expect(read()[0]).toEqual(["(voice)", { kind: "voice", duration: 12, failed: true }]);
+  });
+
+  it("upgrades a schema 74 store: notes recorded before keep no file", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    await secretary.onUpdate(voice(1));
+    store.close();
+    const file = path.join(dir, "bot.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec(
+      `${[
+        "file_id",
+        "file_unique_id",
+        "file_size",
+        "mime",
+        "duration",
+        "transcript",
+        "transcript_status",
+        "transcribed_at",
+      ]
+        .map((column) => `ALTER TABLE business_messages DROP COLUMN ${column};`)
+        .join(" ")} PRAGMA user_version = 74;`,
+    );
+    db.close();
+    store = MessageStore.open(file);
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
+    check.close();
+    store.business.record(
+      {
+        connectionId: "conn-1",
+        chatId: FRIEND,
+        messageId: 2,
+        outgoing: false,
+        byBot: false,
+        from: { id: FRIEND },
+        kind: "voice",
+        date: 1_700_000_200_000,
+        note: { kind: "voice", fileId: "file-2", fileUniqueId: "u-file-2", duration: 4 },
+      },
+      clock,
+    );
+    expect(store.business.note(FRIEND, 1)).toBeUndefined();
+    expect(store.business.note(FRIEND, 2)?.media.fileId).toBe("file-2");
+    expect(
+      readSecretaryHistory(
+        { secretaryHistory: (query) => store.business.stored(query) },
+        { limit: 10 },
+      ).map((row) => row.note),
+    ).toEqual([
+      { kind: "voice", noFile: true },
+      { kind: "voice", duration: 4 },
+    ]);
+  });
+
   it("never records, observes or routes what secretary.exclude names", async () => {
     const OTHER = 78;
     config = {
@@ -792,7 +921,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 74 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

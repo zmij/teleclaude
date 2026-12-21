@@ -103,6 +103,8 @@ export function knowledgeExtension(
         transcription: {
           state: () => sdk.history.transcription(),
           transcribe: (chatId, messageId) => sdk.history.transcribe(chatId, messageId),
+          transcribeSecretary: (chatId, messageId) =>
+            sdk.history.transcribeSecretary(chatId, messageId),
         },
         button: (text, data) => sdk.buttons.callback(text, data),
         writeKind: async (project, kind, kindConfig) => {

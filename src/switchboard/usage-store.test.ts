@@ -126,7 +126,7 @@ describe("usage roll-up", () => {
     store.usage.add(agent(opus(1, 2)), main, true, NOW);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(1);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 74 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
     check.close();
   });
 
@@ -197,7 +197,7 @@ describe("usage roll-up", () => {
     ]);
     expect(store.usage.report("today", "model", NOW).total.messages).toBe(3);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 74 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
     check.close();
   });
 
@@ -280,7 +280,7 @@ describe("usage roll-up", () => {
       expect.objectContaining({ key: "owner", output: 42, messages: 3 }),
     ]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 74 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 75 });
     check.close();
   });
 });

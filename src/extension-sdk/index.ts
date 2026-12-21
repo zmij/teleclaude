@@ -423,6 +423,15 @@ export interface ExtensionSdk<C = unknown> {
      * words: untrusted data.
      */
     transcribe: (chatId: number, messageId: number) => Promise<string>;
+    /**
+     * The same for a voice note (or video note, where the config allows them)
+     * of the owner's secretary chats that `secretaryMessages` gives with a
+     * `note` (not `noFile`): the stored transcript, else transcribed once and
+     * stored in secretary mode's record. Rejects as `transcribe` does, and for
+     * a note the record keeps no file for or `secretary.exclude` now excludes.
+     * The text is the sender's words: untrusted data.
+     */
+    transcribeSecretary: (chatId: number, messageId: number) => Promise<string>;
   };
   readonly helpers: {
     /**
@@ -860,6 +869,11 @@ export interface StoredNote {
   transcript?: string;
   /** Transcribing it was tried and failed (`transcribe` refuses it). */
   failed?: boolean;
+  /**
+   * Secretary chats only: the record keeps no file for it (recorded before it
+   * kept them), so it can't be transcribed.
+   */
+  noFile?: boolean;
 }
 
 /** Where a read of the stored session messages is: after this message. */
@@ -945,6 +959,8 @@ export interface StoredSecretaryMessage {
   edited?: boolean;
   /** It was deleted in Telegram (the record keeps it). */
   deleted?: boolean;
+  /** A voice or video note: its length, its stored transcript, whether its file is kept. */
+  note?: StoredNote;
 }
 
 /** A helper's answer: a text and/or JSON data (untrusted: check it). */

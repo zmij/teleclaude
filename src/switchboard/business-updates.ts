@@ -33,6 +33,20 @@ export interface BusinessMessageUpdate {
   kind: string;
   /** It was forwarded: someone else's words (its edits are recorded, never passed on). */
   forwarded?: boolean;
+  /** A voice or video note's file, kept to transcribe it later (docs/transcription.md). */
+  note?: BusinessNoteFile;
+}
+
+/** A business voice or video note's file, as Telegram describes it. */
+export interface BusinessNoteFile {
+  kind: "voice" | "video_note";
+  fileId: string;
+  fileUniqueId: string;
+  /** Bytes. */
+  size?: number;
+  mime?: string;
+  /** Seconds. */
+  duration?: number;
 }
 
 export type BusinessUpdate =
@@ -65,6 +79,28 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+/** A voice or video note's file in a message; undefined when it has none, or it can't be read. */
+function noteFileOf(r: Record<string, unknown>, kind: string): BusinessNoteFile | undefined {
+  if (kind !== "voice" && kind !== "video_note") {
+    return undefined;
+  }
+  const file = record(r[kind]);
+  const fileId = str(file?.file_id);
+  const fileUniqueId = str(file?.file_unique_id);
+  if (file === undefined || fileId === undefined || fileUniqueId === undefined) {
+    return undefined;
+  }
+  const mime = str(file.mime_type);
+  return {
+    kind,
+    fileId,
+    fileUniqueId,
+    ...(isId(file.file_size) && file.file_size >= 0 && { size: file.file_size }),
+    ...(mime !== undefined && { mime }),
+    ...(isId(file.duration) && file.duration >= 0 && { duration: file.duration }),
+  };
 }
 
 /** A business_connection object; undefined when it can't be read. */
@@ -126,6 +162,7 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
   const sender = record(r.sender_business_bot);
   const text = str(r.text) ?? str(r.caption);
   const kind = messageKind(r);
+  const note = noteFileOf(r, kind);
   return {
     connectionId,
     chat: {
@@ -150,6 +187,7 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
     ...(text !== undefined && { text }),
     kind,
     ...(r.forward_origin !== undefined && { forwarded: true }),
+    ...(note !== undefined && { note }),
   };
 }
 

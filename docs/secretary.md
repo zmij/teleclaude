@@ -30,7 +30,9 @@ Without a `secretary:` section in the bot's config, nothing else happens: no cha
 
 With it, every message of your connection is **recorded**, with edits and deletions, in tables
 of their own in the bot's store, for the secretary role to read and analyse. That alone is a
-useful setup: record your conversations now, analyse them later.
+useful setup: record your conversations now, analyse them later. A voice note (or video note)
+is recorded with its file, so it can be [transcribed](transcription.md) later, such as by the
+[knowledge backfill](knowledge.md#backfill) on your choice; nothing is transcribed as it arrives.
 
 Nothing recorded is overwritten: an edited message keeps every earlier version, and a deleted
 one keeps its text, marked deleted, until retention removes it. That makes the record useful as

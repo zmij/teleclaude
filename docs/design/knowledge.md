@@ -288,8 +288,10 @@ extensions:
      chats, such as the owner's own account, can be added later. On the owner's choice in the
      plan, the chats' voice notes with no transcript yet are transcribed first
      (`history.transcribe`, the bot's own transcriber, transcribed once and stored); stored
-     transcripts are read either way. The secretary record keeps no file of a voice note, so
-     those are read by their kind only.
+     transcripts are read either way. The secretary chats' notes the same way, through
+     `history.transcribeSecretary` (the transcript stored in secretary mode's record, which keeps
+     a note's file from schema 75 on); the ones recorded before keep no file, so they are read by
+     their kind only, and the plan counts them apart.
 2. **Dogfooding** on teleclaude's own bot: its sessions work on several things at once, in
    different repositories and words. Record the misses (related concerns not found) and the noise
    (unrelated ones found), and refine the kinds, the text's granularity and the reference rules.

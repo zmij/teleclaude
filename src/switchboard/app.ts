@@ -40,7 +40,7 @@ import {
   type StrangersConfig,
   strangerRules,
 } from "../shared/config.js";
-import { messageKind } from "../shared/exclude.js";
+import { excludedBy, messageKind } from "../shared/exclude.js";
 import {
   FormatError,
   type Formatted,
@@ -1047,6 +1047,29 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         media.kind === "video_note" ? "record_video_note" : "record_voice",
       );
     }
+    try {
+      const text = await runTranscriber(chatId, messageId, media, (outcome) =>
+        store.saveTranscript(chatId, messageId, outcome),
+      );
+      return result(text, false);
+    } finally {
+      if (!quiet) {
+        recording.stop(chatId, threadId);
+      }
+    }
+  };
+
+  /**
+   * Runs the transcriber on a note (its own checks and limits first) and
+   * stores the outcome through `save`: the text, or the error of a run that
+   * failed (a refusal before any run is not stored).
+   */
+  const runTranscriber = async (
+    chatId: number,
+    messageId: number,
+    media: MediaInfo,
+    save: (outcome: { ok: true; text: string } | { ok: false; error: string }) => void,
+  ): Promise<string> => {
     const started = performance.now();
     try {
       const text = await telemetry.tracer.withSpan(
@@ -1055,19 +1078,55 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         () => transcriber.transcribe(media),
       );
       telemetry.transcription("ok", (performance.now() - started) / 1000);
-      store.saveTranscript(chatId, messageId, { ok: true, text });
-      return result(text, false);
+      save({ ok: true, text });
+      return text;
     } catch (error) {
       if (error instanceof TranscribeError && error.ran) {
         telemetry.transcription("failed", (performance.now() - started) / 1000);
-        store.saveTranscript(chatId, messageId, { ok: false, error: error.message });
+        save({ ok: false, error: error.message });
       }
       throw error;
-    } finally {
-      if (!quiet) {
-        recording.stop(chatId, threadId);
-      }
     }
+  };
+
+  /**
+   * The text of a voice or video note in the owner's secretary chats, as
+   * secretary mode recorded it (docs/secretary.md): the stored transcript,
+   * else one run of the transcriber, stored (a failed attempt is not tried
+   * again). Never one the record keeps no file for, one the bot sent as the
+   * owner, or one `secretary.exclude` now excludes. Nothing shows in the chat.
+   */
+  const transcribeSecretaryNote = async (chatId: number, messageId: number): Promise<string> => {
+    const note = store.business.note(chatId, messageId);
+    if (note === undefined || (note.ownerId !== undefined && note.ownerId !== bot.ownerId)) {
+      throw new TranscribeError(
+        `message ${messageId} in secretary chat ${chatId} is not a recorded voice or video note with its file`,
+      );
+    }
+    const config = liveSecretary;
+    if (
+      config === undefined ||
+      excludedBy(config.exclude, {
+        chatId,
+        chatUsername: note.chatUsername,
+        fromBot: note.fromBot,
+        kind: note.media.kind,
+      }) !== undefined
+    ) {
+      throw new TranscribeError(
+        `message ${messageId} in secretary chat ${chatId} is excluded from secretary mode's record`,
+      );
+    }
+    const transcript = note.media.transcript;
+    if (transcript?.ok === true) {
+      return transcript.text;
+    }
+    if (transcript?.ok === false) {
+      throw new TranscribeError(`transcribing it failed before (${transcript.error})`);
+    }
+    return runTranscriber(chatId, messageId, note.media, (outcome) =>
+      store.business.saveTranscript(chatId, messageId, outcome),
+    );
   };
 
   /**
@@ -5475,6 +5534,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       }
       return (await transcribeNote(chatId, messageId, false, undefined, true)).text;
     },
+    // Only a note of secretary mode's record of the owner's chats.
+    transcribeSecretary: (chatId, messageId) => transcribeSecretaryNote(chatId, messageId),
   });
   /**
    * The hand-over of what was queued while no session was attached: it runs
