@@ -839,6 +839,7 @@ telegram:
           default: # every chat no other project names; takes no chats
             collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent, secretary (the owner's secretary-mode chats: never part of all, one project at most); default [addressed, watch, agent]
             max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
+            exclude-categories: ["one-time codes and passwords"] # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
             kinds: # the vocabulary: none built in; adopted proposals are written here
               decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d
           family:

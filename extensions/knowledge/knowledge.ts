@@ -203,6 +203,7 @@ export class Knowledge {
     batches: 0,
     failed: 0,
     refused: 0,
+    excluded: 0,
     lastError: undefined as string | undefined,
   };
 
@@ -840,7 +841,7 @@ export class Knowledge {
     const mayPropose = vocabulary.size + this.#pending(project).length < config.maxKinds;
     const answer = await this.#deps.ask({
       task: EXTRACTOR_TASK,
-      data: extractorData(vocabulary, live, batch, mayPropose),
+      data: extractorData(vocabulary, live, batch, mayPropose, config.excludeCategories),
       model: this.#config.model,
       side: true,
     });
@@ -850,6 +851,7 @@ export class Knowledge {
       live,
       refs: batch.map((entry) => entry.ref),
       mayPropose,
+      excludedCategories: config.excludeCategories,
     });
     const now = history ? latest : this.#deps.now();
     // The sessions on the conversation now were not on it then.
@@ -909,6 +911,19 @@ export class Knowledge {
         registry.touch(id, { at: now, messages: ids, parties });
       }
     });
+    if (extraction.excluded.length > 0) {
+      // The owner's categories, never the concerns' content.
+      this.#stats.excluded += extraction.excluded.length;
+      this.#deps.log.info(
+        "knowledge.category_excluded",
+        "concerns in excluded categories were refused",
+        {
+          project,
+          refused: extraction.excluded.length,
+          categories: [...new Set(extraction.excluded)].join(", "),
+        },
+      );
+    }
     this.#stats.refused += extraction.refused.length;
     if (extraction.refused.length > 0) {
       this.#deps.log.info("knowledge.refused", "parts of the extractor's answer were refused", {
@@ -1529,7 +1544,7 @@ export class Knowledge {
     const lines = [
       `projects: ${[...this.#config.projects.keys()].join(", ")}; model ${this.#config.model}`,
       `concerns: ${counts.live} live, ${counts.superseded} superseded, ${counts.ended} ended`,
-      `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused; ${this.waiting} conversation(s) waiting`,
+      `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused${this.#stats.excluded > 0 ? `, ${this.#stats.excluded} concern(s) in excluded categories` : ""}; ${this.waiting} conversation(s) waiting`,
     ];
     const backfill = this.backfill.statusLine();
     if (backfill !== undefined) {
