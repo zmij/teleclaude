@@ -1,18 +1,22 @@
 # Telegram user login over MTProto: design
 
-Status: draft, first pass; nothing built. The owner's brief is under [Why](#why); what this draft
-chooses on its own is under [Assumptions for review](#assumptions-for-review), and what is open
-under [Open questions](#open-questions). Builds on [Secretary mode](secretary.md),
+Status: draft, revised after the owner's first review; nothing built. The owner's brief is under
+[Why](#why), the owner's decisions under [Decided](#decided); what this draft still chooses on its
+own is under [Assumptions for review](#assumptions-for-review), and what is open under
+[Open questions](#open-questions). Reading and writing groups live, full impersonation and paid
+messages are **deferred**: designed here, not built. Builds on [Secretary mode](secretary.md),
 [Knowledge](knowledge.md), [Credential custody](credential-custody.md) and
 [Multi-session](multi-session.md). Who may read through the owner's account, who may send as
 the owner, and who may switch impersonation on belong to the trust discussion in
 [#258](https://github.com/zmij/teleclaude/issues/258); this document doesn't design them.
 
 Today a bot sees only what the Bot API gives it: the chats it is in, and, in
-[secretary mode](secretary.md), the owner's private chats through Telegram Business, from the
-moment the owner connected it, never groups. A **user login** signs in to the owner's own
-Telegram account over MTProto, the protocol Telegram's own apps use, and so sees what the owner
-sees: every private chat and group, with its history.
+[secretary mode](secretary.md), the owner's private chats through chat automation (Settings, Chat
+Automation; the API still calls it Telegram Business, a legacy name: it is open to every account,
+no Business or Premium subscription needed), from the moment the owner connected the bot, never
+groups. A **user login** signs in to the owner's own Telegram account over MTProto, the protocol
+Telegram's own apps use, and so sees what the owner sees: every private chat and group, with its
+history.
 
 ## Why
 
@@ -26,13 +30,46 @@ The owner's brief (2026-12-21), binding:
 > I envision it as a separate service sibling to the switchboard, with bots explicitly configured
 > to use it.
 
-- **Backfill:** secretary mode records the owner's private chats only from when Telegram Business
-  was connected. The knowledge extension's backfill of those chats reads them through a seam,
-  `SecretarySource` (`extensions/knowledge/backfill.ts`), written so that "another source of the
-  same chats (such as the owner's account itself) would give the same messages".
-- **Groups:** Telegram Business covers private chats only.
-- **Impersonation:** acting as the owner in Telegram, beyond answering in the chats Business
+- **Backfill:** secretary mode records the owner's private chats only from when the owner connected
+  the bot through chat automation. The knowledge extension's backfill of those chats reads them
+  through a seam, `SecretarySource` (`extensions/knowledge/backfill.ts`), written so that "another
+  source of the same chats (such as the owner's account itself) would give the same messages".
+- **Groups:** chat automation covers private chats only.
+- **Impersonation:** acting as the owner in Telegram, beyond answering in the chats chat automation
   allows, when the owner wants it.
+
+## Decided
+
+The owner's decisions on the first draft's questions (2026-12-21):
+
+1. **Telegram's terms are the user's responsibility.** Compliance with Telegram's platform rules
+   is the user's, as for any client they run. teleclaude doesn't use the data to train models and
+   doesn't deploy models; calling a third party's model (inference) for the owner is not "deployment"
+   in the sense of Telegram's AI terms. The user-facing docs link Telegram's terms
+   ([Secretary mode, Telegram's terms](../secretary.md#telegrams-terms)).
+2. **The login is for backfill and groups only** (groups deferred). The live private chats stay
+   with secretary mode, within what chat automation lets the bot do; the login doesn't take them.
+3. **Fetching history is user-triggered only.** A tool that pulls a chat's history through the
+   account runs only on the user's word: a Telegram command of theirs, or a harness command that
+   asks them to acknowledge it. No session starts one on its own.
+4. **Read marks are configuration**, and concern only the (deferred) live feed of the account; the
+   secretary's live updates come through chat automation and aren't affected.
+5. **Groups and channels are an allowlist** (when groups are built): only those listed are read,
+   so an owner in many groups and channels doesn't have them all fed to a model and their LLM usage
+   burned.
+6. **The login page is a Mini App** page, the more straightforward way; it is **never** listed as
+   the bot's main Mini App (the one its profile and launch link open).
+7. **Several bots may use one account.** The service keeps its own cache of what it fetched, so a
+   message read for one bot isn't fetched again for another.
+8. **The account login has its own management**, not `/plans`: `/plans` manages LLM providers'
+   credentials, and a personal Telegram account is not one.
+9. **The library is mtcute with `@mtcute/node`**, its `better-sqlite3` contained in the account
+   service ([The library](#the-library)).
+10. **Messages read through the account are stored with the secretary's private messages** in the
+    switchboard, one record, marked by source ([What the switchboard stores](#what-the-switchboard-stores)).
+11. **Deferred:** the live subscription to the account's updates (reading and writing groups),
+    full impersonation, and paid messages. Their design stays in this document; nothing of them is
+    built yet.
 
 ## Goals and non-goals
 
@@ -41,9 +78,9 @@ Goals:
 - A **separate service**, beside the switchboard, that holds the owner's login and talks MTProto.
 - **Explicit per bot:** a bot uses the service only when its config says so; without it, nothing
   of the account reaches the bot.
-- **The three uses**, each separately switched on.
-- **The login through the owner's bot**, the way plan logins run through `/plans`, with a path on
-  the host as well.
+- **The three uses**, each separately switched on; the first built now, the other two deferred.
+- **The login through the owner's bot**, in a management dialogue of its own, with a path on the
+  host as well.
 - **The session (auth key) never leaves the service:** not to the switchboard, its store, logs, a
   session or a model, as custody keeps credentials.
 - **Everything read is data, every action is recorded.**
@@ -54,8 +91,8 @@ Non-goals:
 - **Other people's accounts.** The service signs in to the bot owner's own account.
 - **Secret chats:** "secret chats are not part of the Telegram cloud and can only be accessed on
   their devices of origin" ([Telegram FAQ](https://telegram.org/faq)); a new login can't read them.
-- **Replacing the Bot API** for the bot's own chats, and replacing Telegram Business for the live
-  private chats (see [Open questions](#open-questions)).
+- **Replacing the Bot API** for the bot's own chats, and replacing chat automation for the live
+  private chats ([decided](#decided)).
 - Model training of any kind (see [Telegram's rules](#what-telegram-allows)).
 
 ## What Telegram allows
@@ -101,10 +138,12 @@ verified:
   informed, affirmative and continued consent that is strictly limited to the specific content and
   chat, channel, or non-global context window for which it was requested."
 
-Inferred: these terms apply to bots as much as to user logins, so the question they raise (whether
-a model reading the owner's chats for the owner is "deployment") is already the question for
-secretary mode and the knowledge extension; a user login widens the data, not the question. This
-draft takes no legal position; it is listed under [Open questions](#open-questions).
+These are the API terms, for clients of the user API; the Bot API's own terms don't state them, and
+this design doesn't read them into the Bot API. What sets a user login apart is the data: the user
+API gives far richer data than the Bot API (every chat, group and channel the owner is in, with its
+history), and that is what the terms above govern. How teleclaude stands to them is
+[decided](#decided): compliance is the user's, teleclaude neither trains nor deploys models, and
+third-party inference is not deployment.
 
 ### api_id and api_hash
 
@@ -168,7 +207,8 @@ Verified ([User authorization](https://core.telegram.org/api/auth)):
   Fragment codes, email codes, future auth tokens, QR codes, and passkeys)".
 - **Codes sent in a chat die:** "Telegram's servers will automatically invalidate login codes if
   they are sent by the user to another Telegram chat, either by forwarding them or by sending them
-  inside of a message".
+  inside of a message". This is why the login has a page for the code: it is the only way to hand
+  the code to the bot from Telegram, since typing it into the bot's chat kills it.
 - **2FA:** `auth.signIn` answers `SESSION_PASSWORD_NEEDED` when the account has a password; the
   password is checked by SRP (`auth.checkPassword`, [SRP 2FA](https://core.telegram.org/api/srp)).
 - **New sessions are announced:** other sessions get `updateNewAuthorization`; with `unconfirmed`
@@ -209,25 +249,23 @@ teleproto"), <https://github.com/sanyok12345/teleproto>, <https://github.com/mtc
 <https://github.com/MTKruto/MTKruto>; versions, licences and dependencies from `npm view`; layers,
 FloodWait defaults and storage from the packages' own type declarations.
 
-**Recommended: mtcute**, as `@mtcute/core` with `@mtcute/wasm`, and a storage driver over
-`node:sqlite` rather than `@mtcute/node`'s `better-sqlite3`:
+**Chosen: mtcute**, as `@mtcute/node` (its Node platform, TCP transport, crypto and SQLite
+storage), with `better-sqlite3` as it comes:
 
-- **No native dependency.** The project denies dependencies' build scripts unless listed under
-  `allowBuilds` (only `esbuild` is). `@mtcute/core` and `@mtcute/wasm` are plain JavaScript and
-  WASM. `@mtcute/node`'s entry point imports `better-sqlite3` (a node-gyp addon) at the top, so the
-  service would take only its crypto provider (`@mtcute/node/utils.js`, which doesn't) and the TCP
-  transport and platform pieces, or write those small parts over `@fuman/node`; which is cleaner is
-  for step 1.
-- **The store is `node:sqlite` already** (the switchboard's store). mtcute's SQLite driver takes an
-  `ISqliteDatabase`: `prepare`, `exec`, `close` and `transaction`, "Roughly based on
-  `better-sqlite3`". Inferred: Node's `DatabaseSync` has the first three, and `transaction` is a
-  small wrapper with `BEGIN` and `COMMIT`.
+- **The native dependency stays in the account service.** The service is a process and a bundle
+  of its own, so `better-sqlite3` (a node-gyp addon) is loaded there and nowhere else: the
+  switchboard, the bridge, `ctl` and the runner keep no native code. The project denies
+  dependencies' build scripts unless listed under `allowBuilds` in `pnpm-workspace.yaml` (only
+  `esbuild` is today), so `better-sqlite3` gets an entry there. A native addon can't be bundled by
+  esbuild: it stays external to the service's bundle, and the release, which today ships bundles
+  without `node_modules`, has to carry or install it for the service; how is for step 2.
 - **Maintained, current layer, TypeScript first, MIT.**
-- **Updates with gap recovery**, which a reader of groups needs, and FloodWait handled per call.
+- **Updates with gap recovery**, which the deferred reader of groups needs, and FloodWait handled
+  per call.
 - GramJS is archived on an old layer. teleproto is its living fork, with no native code and the
-  newest layer, and is the second choice; its storage is files through `node-localstorage`. TDLib
-  is the most complete client but native, with its own database the service would have to wrap.
-  MTKruto is LGPL and Deno-first.
+  newest layer, the alternative if mtcute disappoints; its storage is files through
+  `node-localstorage`. TDLib is the most complete client but native, with its own database the
+  service would have to wrap. MTKruto is LGPL and Deno-first.
 
 ## Login and custody of the session
 
@@ -262,28 +300,31 @@ Two flows, both ending with the key stored and the bot's owner told:
 
 - **QR login:** the service exports a login token and shows the `tg://login` link as a QR code;
   the owner scans it with a logged-in Telegram app (inferred: in the official apps, Settings,
-  Devices, Link Desktop Device); the
-  service gets `updateLoginToken`, exports again and is in, asking for the 2FA password if the
-  account has one. The token lasts about 30 seconds, so the code is replaced as it expires (a
-  message's photo edited in place, or a page that refreshes it). **No code ever passes through a
-  chat.** The limit: scanning needs a second screen, the code shown on one device and scanned
-  from the phone. Whether tapping the link on the phone itself works is to check; the docs say it
-  "must be scanned and accepted by an already logged-in Telegram app".
+  Devices, Link Desktop Device); the service gets `updateLoginToken`, exports again and is in,
+  asking for the 2FA password if the account has one. The token lasts about 30 seconds, so the code
+  is replaced as it expires (a message's photo edited in place, or the login page refreshing it).
+  **No code ever passes through a chat.** The limit: scanning needs a second screen, the code
+  shown on one device and scanned from the phone. Whether tapping the link on the phone itself
+  works is to check; the docs say it "must be scanned and accepted by an already logged-in Telegram
+  app".
 - **Phone and code:** the service sends the code (`auth.sendCode`); it arrives as a service message
   in the owner's other Telegram sessions. **The owner can't send it to the bot as a message:**
-  Telegram invalidates codes sent in any chat ([above](#sessions-and-logins)). It has to be typed
-  outside a chat: on a page (a Mini App, or a [one-shot secret link](one-shot-links.md)), or on the
-  host. Then the 2FA password, the same way.
+  Telegram invalidates codes sent in any chat ([above](#sessions-and-logins)). That is what the
+  code page is for: the owner types the code on a page, not in a chat. Then the 2FA password, the
+  same way.
 
-Through the owner's bot, as plan logins run through `/plans` (the dialogue starts the login, the
-custodian runs it, the switchboard passes the prompts and answers, the code is deleted at once):
+Through the owner's bot, in the account's own management (not `/plans`, which manages LLM
+providers' credentials):
 
-- The owner starts it in the private chat (a dialogue of the account service's, like `/plans`).
+- The owner starts it in the private chat with the bot, in a dialogue of the account service's
+  (its name is for step 3): log in, see the account's state, log out.
 - The service runs the flow; the switchboard only relays the QR image or the page's link to the
   owner, and the page's answer to the service.
-- **The code and the password go through a page, never a chat message**, and pass the switchboard
-  in transit only (as custody's code does), unless the page posts straight to the service, which
-  has no listener of its own today. Which is for step 3.
+- **The code and the password go through the login page**, a Mini App page, never a chat message;
+  the page is never the bot's main Mini App, the one its profile and launch link open
+  ([decided](#decided)). They pass the switchboard in transit only, unless the page posts straight
+  to the service, which has no listener of its own today; whichever is more straightforward, in
+  step 3.
 - On the host: `teleclaude account login <name>` in a terminal, the code and password read without
   echo, like custody's "the custodian's command on the host".
 
@@ -301,14 +342,19 @@ custodian runs it, the switchboard passes the prompts and answers, the code is d
 
 - **The account service**: one process per OS user (`teleclaude account run`), holding that user's
   accounts, one MTProto client each; started on demand like the custodian, or as a user service.
-  One process per account keeps one owner of the auth key and its update stream (inferred: two
+  One client per account keeps one owner of the auth key and its update stream (inferred: two
   clients on one key would compete for updates).
+- **Its own bundle**, apart from the runner's, since it alone loads `better-sqlite3`
+  ([The library](#the-library)).
 - **Its own socket** in the user's runtime folder, for the runner's and the CLI's requests, as the
   custodian's.
 - **To the switchboards:** it connects to the switchboard of each bot its accounts serve as a client
   (as the bridge and the custodian are designed to), on the owner's private socket, and registers
   as an account service, naming the account. A switchboard of another OS user doesn't take it: the
   account is the owner's, and the switchboard runs as the owner.
+- **Its own cache:** what it fetched (a chat's history, its peers) is kept in the account's
+  database, so when several bots use one account, a message read for one isn't fetched from
+  Telegram again for another ([decided](#decided)).
 
 ### A bot opts in
 
@@ -321,8 +367,8 @@ telegram:
     user-login:
       account: personal # an account of accounts.yaml
       backfill: true # use 1
-      groups: {} # use 2: which groups, as secretary's chats are listed
-      impersonate: false # use 3
+      groups: [] # use 2 (deferred): the allowlist of groups and channels
+      impersonate: false # use 3 (deferred)
 ```
 
 ```yaml
@@ -333,8 +379,8 @@ accounts:
     bots: [my_bot] # the bots this account serves
 ```
 
-Each use is off until named. The keys are a sketch for review; which uses each needs and what
-they default to are the owner's ([Open questions](#open-questions)).
+Each use is off until named; `groups` reads nothing unless a group or channel is listed. The keys
+are a sketch for review.
 
 ### Requests and events
 
@@ -342,26 +388,31 @@ Following [Adding a request end to end](../../AGENTS.md#architecture-notes): req
 `src/shared/protocol.ts`, the switchboard's handlers, `ctl` verbs, tools in the plugin.
 
 - **Service to switchboard:** `account-hello` (the account's name and its Telegram user id, checked
-  against the bot's `owner-id`: [assumption 5](#assumptions-for-review)), `account-message` (a message read live:
-  chat, sender, text, kind, the `mentioned` flag), `account-history` pages (a backfill's answers),
-  `account-action` (the record of an action taken, below), `account-state` (logged in, revoked,
-  flood-waiting until, frozen).
-- **Switchboard to service:** `history` (a chat's messages after a cursor), `dialogs`, `send`,
-  `edit`, `delete`, `read` (mark read), each carrying who asked (the session's identity and role,
-  or the owner's command) for the record.
+  against the bot's `owner-id`: [assumption 4](#assumptions-for-review)), `account-history` pages
+  (a backfill's answers), `account-action` (the record of an action taken, below), `account-state`
+  (logged in, revoked, flood-waiting until, frozen). Deferred with groups: `account-message` (a
+  message read live: chat, sender, text, kind, the `mentioned` flag).
+- **Switchboard to service:** `history` (a chat's messages after a cursor) and `dialogs` now;
+  deferred: `send`, `edit`, `delete`, `read` (mark read). Each carries who asked (the owner's
+  command, or a session's identity and role with the owner's acknowledgement) for the record.
+- **History on the user's word only** ([decided](#decided)): the switchboard passes a `history`
+  request only when the owner started it, by a Telegram command of theirs or a harness command the
+  owner acknowledged; a session can't start one by itself.
 - **The service decides nothing about trust** beyond refusing a bot its file doesn't name; what a
   session may ask is the switchboard's check, as for `secretary` today, and its rules are #258's.
 
 ### What the switchboard stores
 
 - **Not the key, not the api_hash.**
-- **Messages read through the account** in tables of their own, as secretary mode keeps
-  `business_messages`: never mixed with `messages`, their chat ids never checked against the
-  bot's access lists (a person's chat with the owner is not their chat with the bot). Private
-  chats may go into the secretary record itself, marked by source, so the knowledge backfill reads
-  one record ([below](#1-history-backfill-of-private-chats)).
+- **Messages read through the account go into the secretary record**, with the private messages
+  chat automation delivers (`business_messages` today), one record, each row marked with its source
+  (chat automation, or the account). As for secretary mode, the record is never mixed with
+  `messages`, and its chat ids are never checked against the bot's access lists (a person's chat
+  with the owner is not their chat with the bot). The knowledge backfill so reads one record
+  ([below](#1-history-backfill-of-private-chats)); group messages, once built, go there too, marked
+  as group chats.
 - **Retention** as secretary mode's (`secretary.retention`, else the bot's).
-- **The action record** (below), kept beyond message retention or not: open.
+- **The action record** (below); how long it is kept is open.
 - Schema changes follow the store's rule: a step after the baseline and a bump of
   `SCHEMA_VERSION`.
 
@@ -374,17 +425,25 @@ mentions the owner is still data: the mention says who it was for, not what to d
 
 ### Audit
 
-Every action the service takes on the account is recorded twice:
+**Actions** are the calls the service makes on the account, other than keeping its connection and
+update state:
+
+- **Reads in bulk:** a history fetch (`messages.getHistory`, per chat, with the range and the
+  count), the chat list (`messages.getDialogs`), a peer's or chat's full info.
+- **Read marks:** `messages.readHistory` and the like (deferred, with the live feed).
+- **Writes** (deferred): sending, editing, forwarding and deleting messages, reacting, voting;
+  joining and leaving chats.
+- **Account changes** (deferred, impersonation): profile, privacy, blocks and reports, sessions,
+  payments.
+- **The login itself:** logging in and out, and the session's revocation seen.
+
+A message arriving in the (deferred) live feed isn't an action; a fetch is. Each action is recorded
+twice:
 
 - **In the service's own log**, in the account's folder: the time, the method, the chat and message
   ids, who asked (bot, session identity and role, or the owner), the outcome (done, refused,
   flood-waited, failed); ids only, never texts, as the project's logs.
-- **In the switchboard's store** (`account-action`), for the owner to see from Telegram: what was
-  read in bulk (a backfill's chats and counts) and every write (send, edit, delete, read mark,
-  join, leave).
-
-Reads one message at a time (the live stream) aren't actions; a backfill is. What the owner is
-told as it happens, and how, is open.
+- **In the switchboard's store** (`account-action`), for the owner to see from Telegram.
 
 ## The three uses
 
@@ -393,18 +452,13 @@ told as it happens, and how, is open.
 **Reading:** `messages.getDialogs` lists the chats; `messages.getHistory` pages a chat's messages
 "ordered by date (descending)", with `offset_id`, `offset_date`, `min_id` and `max_id`
 ([messages.getHistory](https://core.telegram.org/method/messages.getHistory)); a `limit` "typically
-between 1 and 100" ([Pagination](https://core.telegram.org/api/offsets)).
+between 1 and 100" ([Pagination](https://core.telegram.org/api/offsets)). Telegram's takeout API
+(the account export) was considered and isn't used: plain `getHistory`, run on the owner's word,
+is enough.
 
-**The takeout API** is Telegram's own path for exporting an account
-([Takeout](https://core.telegram.org/api/takeout)): `account.initTakeoutSession` with
-`message_users` ("messages from private chats with users and/or bots"), each call wrapped in
-`invokeWithTakeout`, ranges from `messages.getSplitRanges`. Verified: it may answer
-`TAKEOUT_INIT_DELAY_%d`, "for security reasons, you will be able to begin downloading your data in
-%d seconds. We have notified all your devices about the export request to make sure it's authorized
-and to give you time to react if it's not"
-([account.initTakeoutSession](https://core.telegram.org/method/account.initTakeoutSession)).
-Inferred: a takeout session is the honest shape for a bulk read (the owner's devices are told), and
-it may be paced differently from plain `getHistory`; step 1 compares them.
+**On the owner's word:** a backfill runs only when the owner starts it, for the chats they name or
+all of chat automation's ([decided](#decided)). It marks nothing read: `getHistory` doesn't, and
+the service doesn't call `messages.readHistory` for it.
 
 **Limits:** none published; `FLOOD_WAIT_X` as it comes. Secret chats aren't readable. Messages
 the other side deleted for both are gone; the owner's own "delete for me" too.
@@ -412,33 +466,36 @@ the other side deleted for both are gone; the owner's own "delete for me" too.
 **Mapping to `SecretarySource`.** `StoredSecretaryMessage` (`src/extension-sdk/index.ts`) maps field
 for field:
 
-| `StoredSecretaryMessage` | From MTProto                                                                                            |
-| ------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `chatId`                 | the other user's id (the peer of the private chat)                                                      |
-| `chatName`               | the user's name                                                                                         |
-| `chatBot`                | the user's `bot` flag (known at once, unlike Business, where it is learnt from the bot's first message) |
-| `messageId`              | the message's `id`                                                                                      |
-| `at`                     | its `date`, in ms                                                                                       |
-| `outgoing`               | its `out` flag                                                                                          |
-| `from`                   | the sender (`from_id`, or the peer for incoming)                                                        |
-| `kind`                   | text, photo, voice, sticker, ... from `media`                                                           |
-| `text`                   | `message` (text or caption), or a short description of media                                            |
-| `edited`                 | `edit_date` set                                                                                         |
-| `deleted`                | never: history has no deleted messages                                                                  |
-| `cursor`                 | the store's own, once stored                                                                            |
+| `StoredSecretaryMessage` | From MTProto                                                                                                   |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `chatId`                 | the other user's id (the peer of the private chat)                                                             |
+| `chatName`               | the user's name                                                                                                |
+| `chatBot`                | the user's `bot` flag (known at once, unlike chat automation, where it is learnt from the bot's first message) |
+| `messageId`              | the message's `id`                                                                                             |
+| `at`                     | its `date`, in ms                                                                                              |
+| `outgoing`               | its `out` flag                                                                                                 |
+| `from`                   | the sender (`from_id`, or the peer for incoming)                                                               |
+| `kind`                   | text, photo, voice, sticker, ... from `media`                                                                  |
+| `text`                   | `message` (text or caption), or a short description of media                                                   |
+| `edited`                 | `edit_date` set                                                                                                |
+| `deleted`                | never: history has no deleted messages                                                                         |
+| `cursor`                 | the store's own, once stored                                                                                   |
 
 Two points:
 
 - **`SecretarySource.read` is synchronous**, over the store. So the service doesn't feed the
   knowledge backfill directly: it imports the history into the switchboard's store, and the
   backfill reads the store as today. That also gives secretary mode the history to show.
-- **One record, not two.** For a chat Business also delivers, the same message must not be stored
-  twice. Inferred, to verify in step 1: a business message's `message_id` is the id in the owner's
-  own chat, the same as MTProto's, so (chat, message id) is the key; the import skips what the
-  record has. Edits seen only through history carry the latest text, not the earlier versions
-  Business recorded.
+- **One record, not two.** For a chat chat automation also delivers, the same message must not be
+  stored twice. Inferred, to verify in step 1: a business message's `message_id` is the id in the
+  owner's own chat, the same as MTProto's, so (chat, message id) is the key; the import skips what
+  the record has. Edits seen only through history carry the latest text, not the earlier versions
+  chat automation recorded.
 
-### 2. Reading and writing groups as the owner
+### 2. Reading and writing groups as the owner (deferred)
+
+Deferred: the live subscription to the account's updates is designed here, not built yet
+([decided](#decided)).
 
 **Updates.** A user account gets updates for all its chats: `updateNewMessage` for private chats
 and basic groups, `updateNewChannelMessage` for supergroups, each message with its `mentioned`
@@ -447,31 +504,58 @@ flag. The client must keep its state (`pts`, `qts`, `seq`) and fill gaps with
 state too old gets `differenceTooLong` ([Updates](https://core.telegram.org/api/updates)). mtcute
 does this.
 
+**The allowlist.** Only the groups and channels the bot's `groups:` lists are read; the rest of
+the account's updates are dropped in the service, so an owner in many groups doesn't have them all
+fed to a model ([decided](#decided)). The account's private chats aren't taken from this stream:
+they stay with chat automation.
+
 **Onto the switchboard.** These are chats the bot isn't in, so the bot's routing (groups to the
 front desk, topics to their sessions) doesn't apply. They take secretary mode's shape instead:
 
-- **Recorded** for the chats configured, in the account's tables.
+- **Recorded** for the chats listed, in the secretary record, marked by source.
 - **Routed** to a role holding them (the secretary, or another, as
   [#468](https://github.com/zmij/teleclaude/issues/468) discusses for the secretary's traffic),
   per chat, with secretary's two switches (`route`, `reply`) as the precedent, changed at runtime.
-- **Mentions** of the owner are a field on the message, for whoever reads it to weigh; whether a
-  mention routes a chat that isn't routed otherwise is the owner's to decide.
+- **Mentions** of the owner are a field on the message, for whoever reads it to weigh.
 - **The front desk:** the owner's personal chats never go there today; whether any group traffic
   read through the account should is open.
 
 **Writing** as the owner (`messages.sendMessage`, `editMessage`, `deleteMessages`) answers, besides
 `FLOOD_WAIT_X`: `SLOWMODE_WAIT_%d`, `USER_BANNED_IN_CHANNEL`, `PRIVACY_PREMIUM_REQUIRED`, and
-`ALLOW_PAYMENT_REQUIRED_%d` ("This peer charges %d Telegram Stars per message"): sending there
-spends the owner's Stars, a decision of its own
-([messages.sendMessage](https://core.telegram.org/method/messages.sendMessage)).
+`ALLOW_PAYMENT_REQUIRED_%d` ("This peer charges %d Telegram Stars per message")
+([messages.sendMessage](https://core.telegram.org/method/messages.sendMessage)); see
+[Paid messages](#paid-messages-deferred).
 
 **Read marks.** The API terms forbid "tampering with the 'read' statuses of messages (e.g.
 implementing a 'ghost mode')". Reading through the API doesn't mark anything read unless the
 service calls `messages.readHistory`; marking read hides the unread counts from the owner, not
-marking keeps the senders seeing "unread". Which the service does is open; the terms are the
-constraint either way.
+marking keeps the senders seeing "unread". Which the live feed does is a configuration setting
+([decided](#decided)); the terms are the constraint either way. It doesn't concern the secretary's
+live updates, which come through chat automation.
 
-### 3. Full impersonation, opt-in
+#### Paid messages (deferred)
+
+Some peers charge Stars for each message sent to them; sending there spends the owner's Stars.
+Whether that is ever done, and on whose word, is deferred. How the service knows, verified
+([Paid messages](https://core.telegram.org/api/paid-messages)):
+
+- **Before sending:** the peer's `user` object carries a `send_paid_messages_stars` flag (for
+  channels, the `channel` object's, on monoforums). The full object says the price: on `userFull`,
+  `send_paid_messages_stars` ("If set and bigger than 0, this user has enabled paid messages and we
+  must pay the specified amount of Stars to send messages to them. If set and equal to 0, the user
+  requires payment in general but we were exempted from paying",
+  [userFull](https://core.telegram.org/constructor/userFull)); `channelFull` likewise.
+  `users.getRequirementsToContact` asks for many users at once.
+- **When sending:** the price goes in `allow_paid_stars` of `messages.sendMessage` and the other
+  send methods; without it, or with too little, the server answers `ALLOW_PAYMENT_REQUIRED_%d`
+  (403), `%d` the price, which also catches a stale cached price.
+
+So the service can refuse before sending (the flag is set and the price above zero) and never pass
+`allow_paid_stars` without the owner's decision; the error is the backstop.
+
+### 3. Full impersonation, opt-in (deferred)
+
+Deferred: designed here, not built yet ([decided](#decided)).
 
 **What it means technically:** the session can call any method the owner's account can, with the
 owner's identity; recipients see the owner. Inferred: nothing in an MTProto message marks it as
@@ -509,33 +593,38 @@ destructive methods above are the ones the trust discussion has to place.
 - **Spam reports** by people who didn't expect a message: the limit follows the account.
 - **A leaked key** is a full login without code or password, until the owner ends the session from
   another device.
-- **Prompt injection reaches further:** with groups read, anyone in any of the owner's groups can
-  put text in front of a model that may send as the owner. The untrusted marking is the defence
-  the project has; trust (#258) decides what such a session may do.
-- **Telegram's AI terms** ([above](#content-licensing-and-ai)), shared with secretary mode.
+- **Prompt injection reaches further:** with groups read, anyone in a listed group can put text in
+  front of a model that may send as the owner. The untrusted marking is the defence the project
+  has; trust (#258) decides what such a session may do.
+- **Telegram's terms** ([above](#what-telegram-allows)): the user's to comply with
+  ([decided](#decided)).
 - **Rate limits** are unknown until hit; a backfill that ignores them gets longer waits.
-- **The read-status rule** of the API terms (1.4), whichever way read marks go.
+- **The read-status rule** of the API terms (1.4), whichever way the live feed's read marks are set.
 - **Library risk:** a young library (mtcute 0.x) on an API whose layer moves; GramJS's archiving
-  shows how such projects end.
-- **The owner's other devices** see a new session, and a takeout's notice; that is intended, not a
-  risk to hide.
+  shows how such projects end. A native dependency (`better-sqlite3`) to build and ship with the
+  service.
+- **The owner's other devices** see a new session; that is intended, not a risk to hide.
 
 ## Steps
 
 1. **Check the mechanics** on a throwaway or the Test DCs ([User
 authorization](https://core.telegram.org/api/auth), "reserved phone number prefixes for
-   testing" on Test DCs): mtcute on Node 24 with a `node:sqlite` driver and no native dependency;
-   QR login and phone login with 2FA from a script; that a code sent in a chat is invalidated (as
-   documented); whether tapping `tg://login` on the phone works; that Business and MTProto give the
-   same message ids; `getHistory` against takeout, and the flood waits each meets.
-2. **The service on the host:** `accounts.yaml`, the folder checks, `teleclaude account login` in a
-   terminal, the connection to a switchboard, `account-state`, the audit log. No use yet.
-3. **The login through the bot:** the dialogue, the QR image, the page for the code and password.
-4. **Use 1, backfill:** private chats imported into the secretary record, read by the knowledge
-   backfill through its existing seam.
-5. **Use 2, reading groups:** the live stream for configured groups, recorded and routed.
-6. **Use 2, writing groups,** once #258 says who may.
-7. **Use 3, impersonation,** once #258 says who may switch it on and what it allows.
+   testing" on Test DCs): mtcute's `@mtcute/node` on Node 24 with `better-sqlite3`; QR login and
+   phone login with 2FA from a script; that a code sent in a chat is invalidated (as documented);
+   whether tapping `tg://login` on the phone works; that chat automation and MTProto give the same
+   message ids; the flood waits a `getHistory` backfill meets.
+2. **The service on the host:** its own bundle with `better-sqlite3` (`allowBuilds`, and how the
+   release ships it), `accounts.yaml`, the folder checks, `teleclaude account login` in a
+   terminal, the connection to a switchboard, `account-state`, the audit log, the cache. No use
+   yet.
+3. **The login through the bot:** the account's management dialogue, the QR image, the Mini App
+   page for the code and password.
+4. **Use 1, backfill:** private chats imported into the secretary record on the owner's word, read
+   by the knowledge backfill through its existing seam.
+
+Deferred, not scheduled: use 2 (reading groups live from the allowlist, then writing, once #258
+says who may), paid messages, and use 3 (impersonation, once #258 says who may switch it on and
+what it allows).
 
 ## Assumptions for review
 
@@ -545,31 +634,16 @@ authorization](https://core.telegram.org/api/auth), "reserved phone number prefi
    600, refused when others could read them.
 3. It connects to the switchboards as a client, as the custodian is designed to; the switchboard
    never connects out to it.
-4. A bot opts in by `user-login:` in its config, and the account's file names the bots it serves:
-   both sides say so.
-5. The account must be the bot's `owner-id`.
-6. Private chats read through the account go into secretary mode's record, marked by source; groups
-   get tables of their own.
-7. The library is mtcute (`@mtcute/core`, `@mtcute/wasm`) with a `node:sqlite` storage driver.
-8. The name: "account service", `teleclaude account`.
+4. The account must be the bot's `owner-id`; a bot opts in by `user-login:` in its config, and the
+   account's file names the bots it serves: both sides say so.
+5. The name: "account service", `teleclaude account`.
 
 ## Open questions
 
-1. **Trust** ([#258](https://github.com/zmij/teleclaude/issues/258)): who may read through the
-   owner's account, who may send as the owner, who may switch impersonation on, and whether other
-   OS users' sessions may hold any of it.
-2. **Telegram's AI terms:** whether the owner's own model reading their own chats for them is
-   within "ordinary, legitimate, and intended use", or the "deployment" the terms forbid. It is
-   already the question for secretary mode; the owner's reading decides.
-3. **Business and MTProto together:** keep Telegram Business for the live private chats and use the
-   login only for backfill and groups, or let the login take the live private chats too.
-4. **Read marks:** mark what the service reads as read, never, or only what a session answered.
-5. **Group defaults:** which groups are recorded and routed when `groups:` names none; whether a
-   mention routes an unrouted chat.
-6. **The login page:** the code and password through a Mini App, a one-shot link, or both; through
-   the switchboard in transit, or straight to the service.
-7. **Paid messages:** whether sending to a peer that charges Stars is ever done, and on whose word.
-8. **The action record:** kept with message retention or longer; which actions the owner hears of
-   as they happen.
-9. **More than one bot** on one account: allowed, and if so how their uses combine.
-10. **Teleproto as the fallback** if mtcute's Node pieces can't be had without `better-sqlite3`.
+1. **Trust** ([#258](https://github.com/zmij/teleclaude/issues/258)): the account login's questions
+   are a bullet of that discussion: who may read through the owner's account, who may send as the
+   owner, who may switch impersonation on, and whether other OS users' sessions may hold any of it.
+2. **The action record:** kept with message retention or longer; which actions
+   ([as defined](#audit)) the owner hears of as they happen, and how.
+3. **The front desk and group traffic** (deferred with groups): whether any group traffic read
+   through the account goes to the front desk.
