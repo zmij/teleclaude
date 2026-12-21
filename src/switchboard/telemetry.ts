@@ -617,7 +617,8 @@ export class SwitchboardTelemetry {
    * (strictly positive measurements only, as the conventions ask), and the
    * request itself, with what started its work; that goes on the request's
    * span too (the span current when it is recorded). The modality is
-   * `unknown`: usage reports don't split it.
+   * `text`: a turn is text unless it says otherwise (`unknown` is kept for what
+   * isn't known, such as audio or video).
    */
   metered(
     meter: Meter,
@@ -636,7 +637,7 @@ export class SwitchboardTelemetry {
       const attributes = {
         "gen_ai.operation.name": "chat",
         "gen_ai.provider.name": "anthropic",
-        "gen_ai.token.modality": "unknown",
+        "gen_ai.token.modality": "text",
         "gen_ai.response.model": model.model,
         "teleclaude.session": session,
         "teleclaude.route": meter.route,
@@ -710,8 +711,9 @@ export class SwitchboardTelemetry {
 
   /**
    * A model call's tokens on the GenAI usage counters, one measurement per modality as the
-   * conventions ask (`gen_ai.token.modality`: `text`, `image`, and `unknown` for what a total
-   * holds beyond its split), strictly positive ones only, with what started it.
+   * conventions ask (`gen_ai.token.modality`: `image` for the provider's image parts, `text` for
+   * the rest, cache reads included: tokens are text unless the provider says otherwise), strictly
+   * positive ones only, with what started it.
    */
   meteredModelCall(call: MeteredModelCall): void {
     const { tokens } = call;
@@ -727,11 +729,11 @@ export class SwitchboardTelemetry {
     const counts: [Counter, string, number][] = [
       [this.#tokens.input, "text", tokens.inputText],
       [this.#tokens.input, "image", tokens.inputImage],
-      [this.#tokens.input, "unknown", tokens.input - tokens.inputText - tokens.inputImage],
+      [this.#tokens.input, "text", tokens.input - tokens.inputText - tokens.inputImage],
       [this.#tokens.output, "text", tokens.outputText],
       [this.#tokens.output, "image", tokens.outputImage],
-      [this.#tokens.output, "unknown", tokens.output - tokens.outputText - tokens.outputImage],
-      [this.#tokens.cacheRead, "unknown", tokens.cacheRead],
+      [this.#tokens.output, "text", tokens.output - tokens.outputText - tokens.outputImage],
+      [this.#tokens.cacheRead, "text", tokens.cacheRead],
     ];
     for (const [counter, modality, count] of counts) {
       if (count > 0) {

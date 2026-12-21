@@ -111,7 +111,7 @@ describe("a model call's span", () => {
     expect(spans[0]?.parentSpanId).toBeUndefined();
   });
 
-  it("counts a cache read as of no known modality on the cache counter", () => {
+  it("counts a cache read as text on the cache counter", () => {
     const telemetry = new SwitchboardTelemetry();
     telemetry.meteredModelCall({
       route: "images.generate",
@@ -136,7 +136,7 @@ describe("a model call's span", () => {
       expect.objectContaining({
         value: 5,
         attributes: expect.objectContaining({
-          "gen_ai.token.modality": "unknown",
+          "gen_ai.token.modality": "text",
           "teleclaude.app": "board",
           "teleclaude.caller": "app",
           "teleclaude.trigger.name": "board",
