@@ -23,24 +23,29 @@ import {
   idFromFolder,
   isModelHandler,
   LINKS_PER_HOUR,
+  maySendTo,
   mergePatch,
   mountsOverlap,
   OWNER_LINKS_PER_HOUR,
   type PermanentAppConfig,
   parseAppSpec,
+  parseAppsAction,
   SESSION_IDLE_MS,
   SESSION_MAX_MS,
   STORAGE_WRITES,
   TC_SEGMENT,
   TICKET_TTL_MS,
 } from "../shared/apps.js";
+import type { CodeCommandSpec } from "../shared/code-commands.js";
 import type { SenderAccess } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
+import type { Attributes } from "../shared/telemetry/otlp.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
 import { AppEvents, type EventAudience } from "./app-events.js";
 import type { AppFiles } from "./app-files.js";
 import { AppRequests, answerResponse } from "./app-requests.js";
 import { runStorage, type StorageAnswer, type StorageRequest } from "./app-storage.js";
-import type { AppFile, AppRecord, AppSession, AppStore } from "./app-store.js";
+import type { AppFile, AppLaunchChat, AppRecord, AppSession, AppStore } from "./app-store.js";
 import {
   type Bearer,
   fileCapability,
@@ -58,6 +63,7 @@ import {
   versionDigest,
   writeProvidedFiles,
 } from "./apps-snapshot.js";
+import type { AppRunContext, AppRunOutcome, CodeCommands } from "./code-commands.js";
 import { type InitDataCheck, splitStartParam, startParamOf } from "./init-data.js";
 import type { AppButtonTarget } from "./store.js";
 
@@ -172,6 +178,26 @@ export interface AppsDeps {
   home?: string;
   /** How often open event streams get a keep-alive line (tests shorten it). */
   heartbeatMs?: number;
+  /**
+   * Runs apps' server code (docs/apps.md#server-code): the code commands'
+   * runner. Without it, code routes answer 503.
+   */
+  code?: Pick<CodeCommands, "appRequest">;
+  /** The routes' server spans (docs/observability.md#traces); none: no spans. */
+  tracer?: Tracer;
+}
+
+/** A request to a code route, as the HTTP side checked it. */
+export interface CodeRequest {
+  request: string;
+  method: "GET" | "POST";
+  path?: string;
+  query?: Record<string, string>;
+  body?: unknown;
+  /** The verified person (an entry link's session, or Telegram's signed launch data). */
+  userId: number;
+  access: OpenerAccess;
+  launch?: AppLaunchChat;
 }
 
 /** How long a discarded app answers 410 before it is forgotten. */
@@ -418,6 +444,109 @@ export class AppsService {
           throw new AppsError((error as Error).message);
         }
     }
+  }
+
+  /**
+   * Runs `fn` in an HTTP server span (a route's request), its status code set
+   * from the response when it is done. Without a tracer, a plain call.
+   */
+  async serverSpan(
+    name: string,
+    attributes: Attributes,
+    res: { statusCode: number },
+    fn: () => Promise<void>,
+  ): Promise<void> {
+    const tracer = this.#deps.tracer;
+    if (tracer === undefined || !tracer.enabled) {
+      await fn();
+      return;
+    }
+    await tracer.withSpan(name, { kind: "server", attributes }, async (span) => {
+      await fn();
+      span.setAttribute("http.response.status_code", res.statusCode);
+      if (res.statusCode >= 500) {
+        span.fail(String(res.statusCode));
+      }
+    });
+  }
+
+  /**
+   * Runs an app's server code for a request to a code route
+   * (docs/apps.md#server-code), in the app's published folder: it reaches its
+   * own app's storage (every namespace and scope) and live events, and posts
+   * where the app was opened from (when Telegram said) or where its manifest's
+   * `send` lists. Undefined when this switchboard runs no server code.
+   */
+  async runCode(
+    app: AppRecord,
+    route: string,
+    spec: AppSpec["routes"][string],
+    request: CodeRequest,
+  ): Promise<AppRunOutcome | undefined> {
+    const code = this.#deps.code;
+    if (code === undefined || spec.handler.type !== "code") {
+      return undefined;
+    }
+    const by = `app ${app.id}/${route}`;
+    const run: CodeCommandSpec = {
+      handler: { type: "code", dir: this.versionDir(app), run: spec.handler.run, args: [] },
+      access: "access",
+      limits: {
+        rate: spec.limits.rate,
+        timeoutMs: spec.limits.timeoutMs,
+        storageBytes: this.storageCap(app),
+      },
+    };
+    const openedFrom = request.launch?.chatId;
+    const context: AppRunContext = {
+      // Its own app's only: the app's id is put over anything the code names.
+      storage: async (args) => {
+        const action = parseAppsAction({ ...args, kind: "storage", app: app.id });
+        return (await this.run(action as AppsAction, by)).storage;
+      },
+      push: async (args) => {
+        const action = parseAppsAction({ ...args, kind: "push", app: app.id });
+        return (await this.run(action as AppsAction, by)).event;
+      },
+      maySend: (chat, thread) => maySendTo(app.spec, openedFrom, chat, thread),
+      ...(openedFrom !== undefined && { openedFrom }),
+    };
+    const names = this.nameOf(request.userId);
+    const launch = request.launch;
+    this.#deps.events.info("apps.code_request", "an app's server code runs", {
+      app: app.id,
+      route,
+      request: request.request,
+    });
+    return code.appRequest(
+      run,
+      {
+        app: {
+          id: app.id,
+          title: app.title,
+          version: app.version,
+          url: this.url(app),
+          route,
+          method: request.method,
+          ...(request.path !== undefined && { path: request.path }),
+          ...(request.query !== undefined && { query: request.query }),
+          ...(request.body !== undefined && { body: request.body }),
+          request: request.request,
+          ...(launch?.chatType !== undefined && { chatType: launch.chatType }),
+          ...(launch?.chatInstance !== undefined && { chatInstance: launch.chatInstance }),
+        },
+        user: {
+          id: request.userId,
+          ...(names?.firstName !== undefined && { name: names.firstName }),
+          ...(names?.username !== undefined && { username: names.username }),
+          access: request.access,
+        },
+        ...(openedFrom !== undefined && {
+          chat: { id: openedFrom, type: launch?.chatType ?? "group" },
+        }),
+      },
+      context,
+    );
   }
 
   /** The bytes an app's storage may hold: the config's cap, or the app's own lower one. */
@@ -866,6 +995,14 @@ export class AppsService {
     if (modelRoutes.length > 0) {
       notes.push(
         `model routes ${modelRoutes.map(([name]) => name).join(", ")} come to this session (or its helpers) as app requests; answer each with app_answer. They answer 503 while no session is attached`,
+      );
+    }
+    const codeRoutes = Object.entries(spec.routes).filter(
+      ([, route]) => route.handler.type === "code",
+    );
+    if (codeRoutes.length > 0) {
+      notes.push(
+        `code routes ${codeRoutes.map(([name]) => name).join(", ")} run the app's server code from this version, as the owner's OS user (docs/apps.md#server-code); its files are never served`,
       );
     }
     if (moved) {
@@ -1505,8 +1642,14 @@ export class AppsService {
         message: `launch data refused: ${checked.reason}`,
       };
     }
-    const { userId, startParam } = checked.data;
+    const { userId, startParam, chat, chatType, chatInstance } = checked.data;
     this.noteUser({ id: userId, ...nameFields(checked.data) });
+    const kind = chatType ?? chat?.type;
+    const launch: AppLaunchChat = {
+      ...(chat !== undefined && { chatId: chat.id }),
+      ...(kind !== undefined && { chatType: kind }),
+      ...(chatInstance !== undefined && { chatInstance }),
+    };
     let param: string | undefined;
     if (startParam !== undefined && startParamIs === "param") {
       param = /^[A-Za-z0-9_-]{1,64}$/.test(startParam) ? startParam : undefined;
@@ -1534,6 +1677,7 @@ export class AppsService {
       createdAt: now,
       lastAt: now,
       telegram: true,
+      ...(Object.keys(launch).length > 0 && { launch }),
     });
     this.touch(app);
     this.#deps.events.info("apps.launched", "a Mini App launch signed someone in", {

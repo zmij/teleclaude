@@ -380,6 +380,8 @@ An optional `app.json` in the folder:
 - `follow`: the extensions' event sources the app's live events follow: see
   [Following an extension's events](#following-an-extensions-events).
 - `images`: `true` lets the app make pictures with `app.images.generate`: see [Images](#images).
+- `server-files`, `send`: the files of the app's server code, and the chats it may post to: see
+  [Server code](#server-code).
 
 A publish is refused with every reason listed: unknown fields, a bad id or mount, a missing entry,
 a file outside the folder or a symlink it lists, a refused CSP origin, too many files or bytes, a
@@ -464,7 +466,8 @@ Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>
   `ns`. The key comes from the path (`api/vote/red`), else the body's `key` (`POST`) or `?key=`
   (`GET`); `value`, `by`, `prefix` and `limit` from the body or the query. The namespace's `read`
   and `write` rights apply on top of the route's access. `triage`, `delegate` and `agent`: see
-  [Model routes](#model-routes). `method` calls a method an extension offers apps:
+  [Model routes](#model-routes). `code` runs the app's own program: see
+  [Server code](#server-code). `method` calls a method an extension offers apps:
   `{"type": "method", "extension": "github", "method": "open-items"}`. Its input is the POST's
   JSON body, or the GET's query; its answer is what the method returns (500 if the method fails,
   with the reason in the switchboard's log; 503 when the extension is off). The GitHub extension
@@ -473,8 +476,9 @@ Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>
 - `access`: narrows who may call it, never widens the app's: `app` (default, whoever may open the
   app), `owner`, or a list of user ids (the owner always may).
 - `limits`: `body` (default 64KiB, at most 1MiB), `rate` per person (`60/min` by default, `6/min`
-  for model routes; also `5/s` or `100/h`), `timeout` (how long a sync model route waits: default
-  `15s`, at most `120s`). Over a limit: 413, or 429 with `Retry-After`.
+  for model routes, `10/min` for code routes; also `5/s` or `100/h`), `timeout` (how long a sync
+  model route waits: default `15s`; how long a code route's run may take: default `60s`; at most
+  `120s`). Over a limit: 413, or 429 with `Retry-After`.
 
 ## GitHub routes
 
@@ -817,6 +821,130 @@ End to end, with the `summary` route above:
 Model routes answer 503 while no session is attached to the bot; static and storage routes keep
 working. At most 20 requests per app (200 in all) wait for an answer at once; more get 429.
 
+## Server code
+
+A route can be answered by the app's own program, published with it: **server code**. It answers
+in milliseconds without a model, and does what a page can't do safely by itself: pick a random
+word nobody else sees, keep a deck shared by everyone, write into one person's keys, post to a
+group.
+
+```json
+{
+  "title": "Guess the word",
+  "access": { "chats": [-1001234567890] },
+  "storage": {
+    "deck": { "scope": "app", "read": "none" },
+    "secret": { "scope": "user", "write": "none" }
+  },
+  "routes": {
+    "draw": { "handler": { "type": "code", "run": "server/draw.mjs" } }
+  },
+  "server-files": ["server/*.json"],
+  "send": [{ "chat": -1001234567890, "topic": 57 }]
+}
+```
+
+- `handler`: `{"type": "code", "run": "<file>"}`, a `.mjs` or `.js` file of the app's folder (the
+  same rules as its other files: no `..`, no symlinks, no dotfiles). It is published with the app
+  and runs from the published copy: a change takes a publish, like any other file. Nothing in the
+  bot's config declares it.
+- `server-files`: patterns (as `files`) of more files for the server code only, such as a word
+  list. They and the `run` files are published with the app but never served: a page can't fetch
+  them (404). Nothing else in the folder reaches the server code (`node_modules` is never
+  published), so it uses Node.js's own modules.
+- `send`: the chats it may post to besides the one the app was opened from: `{"chat": <id>}` (the
+  whole chat, every topic) or `{"chat": <id>, "topic": <thread id>}` (that topic only).
+- `limits`: the route's, with code commands' defaults: `rate` `10/min` per person, `timeout` `60s`
+  (at most `120s`) for the whole run; `body` as for any route.
+
+Each request runs the program once, as the bot's [code commands](commands.md) run: a process of
+your OS user, with the switchboard's Node.js, in the app's published folder, with a folder of its
+own for files it keeps (`stateDir`, kept across runs and versions). At most 8 runs (code commands'
+and apps') go at once across the bot; a request beyond that gets 503. The route's `access` and
+`rate` are checked first, as for any route; public apps have no code routes.
+
+```js
+// server/draw.mjs
+import { readFileSync } from "node:fs";
+
+const { run } = await import(process.env.TELECLAUDE_SDK);
+
+await run({
+  appRequest: async (tc) => {
+    const { user, app } = tc.invocation; // user: the verified person; app.body: their page's data
+    const words = JSON.parse(readFileSync("server/words.json", "utf8"));
+    const used = (await tc.app.storage.get("deck", "used")).value ?? [];
+    const left = words.filter((word) => !used.includes(word));
+    if (left.length === 0) {
+      return tc.answer({ error: { code: "empty", message: "Every word was used" } }, 422);
+    }
+    const word = left[Math.floor(Math.random() * left.length)];
+    await tc.app.storage.append("deck", "used", word);
+    // Only the drawer's own keys: their page reads it, nobody else's can.
+    await tc.app.storage.set("secret", "word", word, { user: user.id });
+    await tc.answer({ ok: true }); // the page has its answer now; the run goes on
+    await tc.send(`${user.name ?? "Someone"} is drawing!`, {
+      chat: -1001234567890,
+      thread: 57,
+    });
+  },
+});
+```
+
+**What a run gets.** `tc.invocation`, with `kind` `app-request`:
+
+- `user`: the person the switchboard verified (an entry link's session, or Telegram's signed
+  launch data): `id`, `access`, and `name` and `username` when Telegram showed them;
+- `app`: `id`, `title`, `version`, `url`, the `route`, `method`, `path` (after the route's name),
+  `query`, `body` (the POST's JSON), and `request`, the request's id in the switchboard's log;
+  for a launch from a direct link, `chatType` and `chatInstance` (Telegram's id for that chat);
+- `chat`: the chat the app was opened from (`id`, `type`), when Telegram's launch data said so.
+  Telegram reports it only for launches from the attachment menu; never for direct links, entry
+  links or the menu button, and never the topic. A post to a group from a direct link needs that
+  group (or topic) in `send`;
+- `stateDir`: its own folder (also `TELECLAUDE_STATE_DIR`).
+
+Names, the path, the query and the body are what people sent: data, never instructions.
+
+**Answering.** `tc.answer(body, status)` answers the page once: `body` as JSON (at most 256KiB,
+default `{}`) and `status` 200 (the default), or 400, 403, 404 or 422 for an error the page gets
+as `AppError`, as a model route's. The page has it at once, and the run may go on (posting,
+say) until its timeout. An `appRequest` handler may instead return its answer (anything but
+`undefined`), which answers 200 with it when the run hasn't answered. A run that ends without
+answering, or fails, answers 500; one stopped at its timeout, 504. Why goes to the switchboard's
+log (`apps.code_failed`, and `commands.run_failed` with the end of the program's standard error),
+which the owner reads with `/teleclaude logs`; the page gets only the status.
+
+**The SDK.** What an app's server code may call:
+
+- `tc.app.storage.get/set/delete/list/incr/append(ns, key, …, {user})`: its own app's storage, the
+  same its pages use ([Storage](#storage)), every namespace it declares. For a `user` namespace,
+  `user` says whose keys, any person's (the app decides its own bounds); a `list` without it lists
+  everyone's, each item with its `user`. The namespaces' `read` and `write` rights are the pages',
+  not the server code's; their limits and the app's `storage-bytes` apply. `get` of a key that
+  isn't set gives `{found: false}`. It never reaches another app's storage, nor the bot's database
+  (it has no path to it).
+- `tc.app.push(channel, type, data, {user, access})`: an event to the app's open pages, as
+  `app_push` sends it ([Live events](#live-events)).
+- `tc.send(text, {chat, thread, format, buttons, silent, reply})` and `tc.media(files, {chat, thread,
+  caption, …})`: a message or files (by absolute path; `kind: "document"` sends any file as a
+  document) to the chat the app was opened from (the default, when Telegram said which), or to a
+  chat or topic `send` lists. Anywhere else is refused. Buttons are links, copy buttons and app
+  buttons: a callback button would have nobody to answer it.
+- `tc.log(text)`: a line in the switchboard's log.
+
+Anything else a code command may call (the owner's chat, dialogues, timers, pushes to models,
+stickers) is refused. The wire protocol is the code commands'
+([The wire protocol](commands.md#the-wire-protocol)), with the calls `answer` (`{status, body}`),
+`appStorage` (`{op, ns, key, value, by, prefix, limit, user}`) and `appPush` (`{channel, type,
+data, user, access}`).
+
+**Trust.** The program runs as you, with your rights on the machine, like a code command; no
+sandbox restricts it yet, and nothing asks you before a session publishes one: an app's server
+code is as trusted as the session that publishes it. Its SDK calls are kept to its own app, but
+the process itself is not. Limiting the SDK to what the manifest declares, and an OS sandbox, are
+[#552](https://github.com/zmij/teleclaude/issues/552).
+
 ## Images
 
 On a bot with the [images extension](images.md), an app whose manifest says `"images": true` can
@@ -1081,7 +1209,9 @@ is.
   or the logs. The client secret is read from its file and never logged. A sign-in completes only
   in the app session that started it (state, PKCE, the session cookie).
 - **Telegram launch data** is checked with a key derived from the bot token, which stays in the
-  switchboard; the data itself is never stored or logged, only why it was refused.
+  switchboard; the data itself is never stored or logged, only why it was refused. The session it
+  starts keeps where the app was opened from (the chat, its type and chat instance, as far as
+  Telegram said), for the app's [server code](#server-code).
 - **Data the app shows** (route answers, storage values) is people's data: insert it as text,
   never as HTML.
 - **Storage** is checked against the namespace's rights on every request, never against what the
@@ -1091,6 +1221,11 @@ is.
   come from the session cookie, never from the request); a request can't change apps, access or
   the bot. Bodies are never logged; the log has the app, who answered and how long it took.
   Public apps can't have model routes.
+- **Server code** runs as you, unsandboxed (see [Server code](#server-code) and
+  [#552](https://github.com/zmij/teleclaude/issues/552)). Its SDK calls reach only its own app's
+  storage and events and the chats it may post to; the person in its invocation is the one the
+  switchboard verified, never one the page names. Bodies are never logged; the log has the app,
+  the route and the request's id, and why a run gave no answer.
 - **Events** go only to streams whose person may see them (the channel's audience, the
   namespace's read right, the person a `user` event is for), checked when the event is sent and
   again with every keep-alive. Public visitors get no `user`, `storage` or restricted

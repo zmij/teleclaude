@@ -24,7 +24,8 @@ const PUBLISH_DEFINITION: Definition = {
     "Default mount /apps/<id>/. Owner only unless access says otherwise. The result gives " +
     "the plain URL (no secret): send the person an entry link with app_link once; later " +
     "versions need only a reload. Static files, static-json and storage routes are served " +
-    "by the switchboard; requests to triage, delegate and agent routes come as app requests, " +
+    "by the switchboard, and code routes by the app's own server code (published with it); " +
+    "requests to triage, delegate and agent routes come as app requests, " +
     "answered with app_answer (agent routes by you). app_push sends live events to open " +
     "pages.",
   inputSchema: {

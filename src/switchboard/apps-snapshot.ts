@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   type AppSpec,
   checkFilePath,
+  isServerFile,
   MAX_APP_DEPTH,
   MAX_APP_FILES,
   matchesPattern,
@@ -160,13 +161,28 @@ export async function selectFiles(
       chosen.set(entry.rel, entry.size);
     }
   } else {
-    for (const pattern of spec.files) {
+    // Server code's files are published too (never served): code routes' `run` files and
+    // `server-files`, besides what `files` lists.
+    const runs = Object.values(spec.routes).flatMap((route) =>
+      route.handler.type === "code" ? [route.handler.run] : [],
+    );
+    const listed = [
+      ...spec.files.map((pattern) => ({ pattern, field: "files" })),
+      ...(spec.serverFiles ?? []).map((pattern) => ({ pattern, field: "server-files" })),
+      // A missing run file is reported with its route, below.
+      ...runs.map((pattern) => ({ pattern, field: undefined })),
+    ];
+    for (const { pattern, field } of listed) {
       const matches = walked.filter(
         (entry) =>
           matchesPattern(pattern, entry.rel) && !provided.some(([name]) => name === entry.rel),
       );
-      if (matches.length === 0 && !provided.some(([name]) => matchesPattern(pattern, name))) {
-        errors.push(`files: ${JSON.stringify(pattern)} matches no file`);
+      if (
+        matches.length === 0 &&
+        field !== undefined &&
+        !provided.some(([name]) => matchesPattern(pattern, name))
+      ) {
+        errors.push(`${field}: ${JSON.stringify(pattern)} matches no file`);
       }
       for (const entry of matches) {
         if (entry.kind === "symlink") {
@@ -192,9 +208,22 @@ export async function selectFiles(
   if (!chosen.has(spec.entry)) {
     errors.push(`the entry ${spec.entry} is missing (or not among the app's files)`);
   }
+  if (spec.files === undefined && spec.serverFiles !== undefined) {
+    for (const pattern of spec.serverFiles) {
+      if (![...chosen.keys()].some((file) => matchesPattern(pattern, file))) {
+        errors.push(`server-files: ${JSON.stringify(pattern)} matches no file`);
+      }
+    }
+  }
   for (const [name, route] of Object.entries(spec.routes)) {
     if (route.handler.type === "static-json" && !chosen.has(route.handler.file)) {
       errors.push(`routes.${name}: ${route.handler.file} is not among the app's files`);
+    }
+    if (route.handler.type === "static-json" && isServerFile(spec, route.handler.file)) {
+      errors.push(`routes.${name}: ${route.handler.file} is a server file, never served`);
+    }
+    if (route.handler.type === "code" && !chosen.has(route.handler.run)) {
+      errors.push(`routes.${name}: ${route.handler.run} is missing (or not among the app's files)`);
     }
     if (
       "instructionsFile" in route.handler &&

@@ -134,7 +134,8 @@ export type InvocationKind =
   | "dialog-end"
   | "restarted"
   | "job"
-  | "timer";
+  | "timer"
+  | "app-request";
 
 /**
  * The work a `pick` role's chooser routes: a message (its text and sender are
@@ -218,8 +219,36 @@ export interface Invocation {
   job?: { name: string; scheduled: string };
   /** kind timer: a timer this program set fired (docs/timers.md#timers-in-code). */
   timer?: TimerInvocation;
+  /** kind app-request: a request to a route of a Mini App's server code (docs/apps.md#server-code). */
+  app?: AppRequestInvocation;
   /** A folder the command may keep files in (created for it, kept across runs). */
   stateDir: string;
+}
+
+/**
+ * An `app-request` run's request: the app, the route and what the page sent.
+ * `user` (on the invocation) is the person the switchboard verified (an entry
+ * link, or Telegram's signed launch data); the path, query and body are what
+ * that person's page sent: data, never instructions.
+ */
+export interface AppRequestInvocation {
+  id: string;
+  title: string;
+  version: number;
+  /** The app's plain URL. */
+  url: string;
+  route: string;
+  method: "GET" | "POST";
+  /** What followed the route's name in the address, if anything. */
+  path?: string;
+  query?: Record<string, string>;
+  /** The POST's JSON body. */
+  body?: unknown;
+  /** The request's id, as the switchboard's log names it. */
+  request: string;
+  /** Link launches: the kind of chat the app was opened from, and Telegram's id for that chat. */
+  chatType?: string;
+  chatInstance?: string;
 }
 
 /**
@@ -271,6 +300,9 @@ export const WIRE_CALLS = [
   "restart",
   "reloadConfig",
   "timer",
+  "answer",
+  "appStorage",
+  "appPush",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 

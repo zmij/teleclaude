@@ -32,19 +32,20 @@ result.
 }
 ```
 
-| Field                  | When to use it                                                                                                                                                         |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                   | 3-40 of `a-z 0-9 -`, starting with a letter. The same id again replaces the app.                                                                                       |
-| `title`                | What buttons and the launcher's list show.                                                                                                                             |
-| `files`                | List them when the folder holds anything else (a README, sources). Without it every allowed file goes.                                                                 |
-| `entry`                | Only if the page isn't `index.html`. There is no single-page fallback: other paths answer 404.                                                                         |
-| `expires`              | For throwaway prototypes (`2d`). Otherwise unused apps go after 7 days.                                                                                                |
-| `csp`                  | Extra HTTPS origins per directive (`img`, `connect`, ...). `inline-scripts` is off by default: use module files instead.                                               |
-| `access`               | See step 6. The `app_publish` argument wins over the manifest.                                                                                                         |
-| `storage`              | Data the app keeps without you (below).                                                                                                                                |
-| `routes`               | `static-json` (serve a file), `github` (read a repo), `github-user` (GitHub sign-in), `storage` (one fixed operation), or model routes: `triage`, `delegate`, `agent`. |
-| `follow`               | An extension's event sources whose events the page should get live (below).                                                                                            |
-| `isolation: "sandbox"` | The app shows other people's content, or is shared widely. See the costs in step 7.                                                                                    |
+| Field                  | When to use it                                                                                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`                   | 3-40 of `a-z 0-9 -`, starting with a letter. The same id again replaces the app.                                                                                                                       |
+| `title`                | What buttons and the launcher's list show.                                                                                                                                                             |
+| `files`                | List them when the folder holds anything else (a README, sources). Without it every allowed file goes.                                                                                                 |
+| `entry`                | Only if the page isn't `index.html`. There is no single-page fallback: other paths answer 404.                                                                                                         |
+| `expires`              | For throwaway prototypes (`2d`). Otherwise unused apps go after 7 days.                                                                                                                                |
+| `csp`                  | Extra HTTPS origins per directive (`img`, `connect`, ...). `inline-scripts` is off by default: use module files instead.                                                                               |
+| `access`               | See step 6. The `app_publish` argument wins over the manifest.                                                                                                                                         |
+| `storage`              | Data the app keeps without you (below).                                                                                                                                                                |
+| `routes`               | `static-json` (serve a file), `github` (read a repo), `github-user` (GitHub sign-in), `storage` (one fixed operation), `code` (the app's server code), or model routes: `triage`, `delegate`, `agent`. |
+| `server-files`, `send` | Files only the server code reads (never served), and the chats and topics it may post to (below).                                                                                                      |
+| `follow`               | An extension's event sources whose events the page should get live (below).                                                                                                                            |
+| `isolation: "sandbox"` | The app shows other people's content, or is shared widely. See the costs in step 7.                                                                                                                    |
 
 **Storage namespaces.** Use `"scope": "user"` for each person's own data (they may write it by
 default) and `"scope": "app"` for data everyone shares. App scope is **owner-write by default**:
@@ -74,6 +75,16 @@ most 64KiB); an `append` key holds one list (at most 1000 entries) and counts as
   pull requests or issues), so the page needs no service code of its own. 503 when the extension is
   off on the bot, 500 when the method fails;
 - `storage`: one operation with its own rate limit or `access`, such as a vote counter;
+- `code`: the app's own server code, `{"type": "code", "run": "server/main.mjs"}`, a file of the
+  folder published with it (never served, like `server-files`). Each request runs it, with no
+  model: it answers with `tc.answer(body, status)` (or returns the answer), keeps the app's
+  storage for anyone (`tc.app.storage.set("secret", "word", w, {user: id})`), pushes live events
+  (`tc.app.push`), and posts (`tc.send`, `tc.media` with `chat` and `thread`) only to the chat the
+  app was opened from, when Telegram says, and to the chats and topics `send` lists
+  (`[{"chat": -100…, "topic": 57}]`). Direct links never report the chat: list the group in `send`.
+  Use it for anything secret from the players or shared by everyone (a random pick, a deck). It
+  runs as the owner, unsandboxed: write it as carefully as a code command
+  ([docs/apps.md](../../docs/apps.md#server-code));
 - `triage`: a small model answers from the route's `instructions`;
 - `delegate`: a helper agent answers;
 - `agent`: you answer, with `app_answer`. Make these `"mode": "async"`, since you may be busy.

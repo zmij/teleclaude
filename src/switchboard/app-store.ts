@@ -100,6 +100,28 @@ export const APP_DIRECT_LINKS_SCHEMA = `
   );
 `;
 
+/**
+ * Schema 77: where a Telegram launch opened an app from, as its launch data
+ * said, for the app's server code (docs/apps.md#server-code): the chat (only
+ * attachment-menu launches report it), its type and Telegram's chat instance.
+ * Sessions from before it, and entry links, know none.
+ */
+export const APP_SESSION_LAUNCH_COLUMNS: readonly (readonly [string, string])[] = [
+  ["chat_id", "ALTER TABLE app_sessions ADD COLUMN chat_id INTEGER"],
+  ["chat_type", "ALTER TABLE app_sessions ADD COLUMN chat_type TEXT"],
+  ["chat_instance", "ALTER TABLE app_sessions ADD COLUMN chat_instance TEXT"],
+];
+
+/** Where a Telegram launch opened an app from, as far as its launch data said. */
+export interface AppLaunchChat {
+  /** The chat's id: only attachment-menu launches report it. */
+  chatId?: number;
+  /** `sender`, `private`, `group`, `supergroup` or `channel` (link launches). */
+  chatType?: string;
+  /** Telegram's id of that chat for this bot's Mini Apps (link launches). */
+  chatInstance?: string;
+}
+
 /** A recorded direct link: BotFather's short name and the app it opens. */
 export interface DirectLinkRecord {
   name: string;
@@ -149,6 +171,8 @@ export interface AppSession {
   lastAt: number;
   /** Started from a Telegram Mini App launch (initData), not an entry link. */
   telegram?: boolean;
+  /** Where that launch opened it from, when its launch data said. */
+  launch?: AppLaunchChat;
 }
 
 interface AppRow {
@@ -485,7 +509,7 @@ export class AppStore {
   addSession(hash: string, session: AppSession): void {
     this.#db
       .prepare(
-        "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at, via) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at, via, chat_id, chat_type, chat_instance) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         hash,
@@ -495,13 +519,16 @@ export class AppStore {
         session.createdAt,
         session.lastAt,
         session.telegram === true ? "telegram" : null,
+        session.launch?.chatId ?? null,
+        session.launch?.chatType ?? null,
+        session.launch?.chatInstance ?? null,
       );
   }
 
   session(hash: string): AppSession | undefined {
     const row = this.#db
       .prepare(
-        "SELECT app, user_id, param, created_at, last_at, via FROM app_sessions WHERE token_hash = ?",
+        "SELECT app, user_id, param, created_at, last_at, via, chat_id, chat_type, chat_instance FROM app_sessions WHERE token_hash = ?",
       )
       .get(hash) as
       | {
@@ -511,18 +538,28 @@ export class AppStore {
           created_at: number;
           last_at: number;
           via: string | null;
+          chat_id: number | null;
+          chat_type: string | null;
+          chat_instance: string | null;
         }
       | undefined;
-    return row === undefined
-      ? undefined
-      : {
-          app: row.app,
-          userId: row.user_id,
-          ...(row.param !== null && { param: row.param }),
-          createdAt: row.created_at,
-          lastAt: row.last_at,
-          ...(row.via === "telegram" && { telegram: true }),
-        };
+    if (row === undefined) {
+      return undefined;
+    }
+    const launch: AppLaunchChat = {
+      ...(row.chat_id !== null && { chatId: row.chat_id }),
+      ...(row.chat_type !== null && { chatType: row.chat_type }),
+      ...(row.chat_instance !== null && { chatInstance: row.chat_instance }),
+    };
+    return {
+      app: row.app,
+      userId: row.user_id,
+      ...(row.param !== null && { param: row.param }),
+      createdAt: row.created_at,
+      lastAt: row.last_at,
+      ...(row.via === "telegram" && { telegram: true }),
+      ...(Object.keys(launch).length > 0 && { launch }),
+    };
   }
 
   slideSession(hash: string, at: number): void {
