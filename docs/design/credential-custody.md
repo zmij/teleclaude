@@ -2,7 +2,8 @@
 
 Status: steps 2 and 3 built (the custodian, `custody.yaml`, the runner's launch on a plan,
 switching; see [Steps](#steps)), step 4 begun with [the `/plans` dialogue](#the-plans-dialogue)
-(the bot's plan list, plan facts, detach, delete, a plan's model tools); the rest is a sketch;
+(the bot's plan list, plan facts, detach, delete, a plan's model tools), step 5 built (logins to
+new Claude and Codex plans from the dialogue); the rest is a sketch;
 sixth pass. The owner's brief and answers are under
 [Decided](#decided), deferred work under [Follow-ups](#follow-ups); what this sketch chooses on
 its own is under [Assumptions for review](#assumptions-for-review), and what is still open under
@@ -346,7 +347,17 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    on, and the switchboard keeps the newest reading per custodian and plan in its store
    (`plan_facts`), for [the `/plans` dialogue](#the-plans-dialogue). The polls for plans no turn
    reads are not built.
-5. **Adding Claude plans** through Telegram.
+5. **Adding Claude plans** through Telegram. Built in [the `/plans` dialogue](#the-plans-dialogue)
+   (spawn protocol 8, `custody-login-*` queries; the custodian's `login-start`, `login-code`,
+   `login-wait`, `login-cancel`): `claude setup-token` under `script` in a throwaway
+   `CLAUDE_CONFIG_DIR` (in a 4000-column terminal, so the address and the token aren't wrapped),
+   the owner's code as a secret form answer (deleted at once, never stored), the code typed, then
+   Enter once the prompt shows the code back as it draws it (a `*` per character before `#`, the
+   rest plain; no timed pause). A code Claude refuses ("OAuth error", "Press Enter to retry") ends
+   the login as failed, without a retry: the owner starts a new one. Also the Codex device login (`codex login --device-auth`, `CODEX_HOME` the
+   plan's folder), which makes a `codex-home` plan. A login has no deadline; it ends with the plan,
+   the process's failure, ✖ Cancel, a new `/plans`, the custodian stopping, or the connection
+   waiting for it closing (its runner gone).
 6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
    `proxy.json` goes), the conversion of an existing sign-in, the device login.
 7. Then the [follow-ups](#follow-ups).
@@ -450,14 +461,13 @@ The owner's answers:
 - **Attach** in the `/plans` dialogue: add a plan a custodian already has to the bot's list. Left
   for the trust discussion: which users' custodians may offer plans to which bots.
 - **Usage details** in the `/plans` dialogue (TBD; probably an app showing the metrics).
-- **Logins from the `/plans` dialogue** (step 5, and the Codex device login).
 - Plan lists naming custodians, for plans of the same name on several custodians.
 - Telling every linked runner at once when a plan's `allow:` changes (today the one that carried
   it re-checks; the others at their next start or spawn).
 - `/plans` in the chat's command menu: the menu is the switchboard's, one list for every runner
   session, and `/plans` means something only in sessions on plans.
 - Logins through the switchboard (callback, paste page).
-- Codex sign-in through Telegram.
+- Codex sign-in through Telegram for a proxy plan (step 6); the `codex-home` device login is built.
 - API-key plans.
 - Logins started by sessions.
 - Moving and sharing plans between custodians.

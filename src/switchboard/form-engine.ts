@@ -78,6 +78,11 @@ export interface TypedField<S> {
   placeholder: string;
   /** Takes the answer into the state; a refusal (the reason) asks again. May be async. */
   take: (text: string, ctx: FormContext<S>) => Promise<string | undefined> | string | undefined;
+  /**
+   * The answer is a secret (a login's one-time code): the switchboard deletes it from the chat
+   * at once and stores none of it. A refusal never repeats it.
+   */
+  secret?: true;
 }
 
 /** A field of the form: its line, and what its button does. */
@@ -470,6 +475,11 @@ export class FormEngine<S, I> {
       void this.#enqueue(live, () => this.#run(live, run));
     }
     return { handled: true };
+  }
+
+  /** Whether the answer the form waits for is a secret (deleted at once, never stored). */
+  awaitingSecret(): boolean {
+    return this.#live?.awaiting?.secret === true;
   }
 
   /** The owner's typed answer, which the form's dialogue took. */
@@ -955,6 +965,8 @@ export interface AnyFormEngine {
   readonly name: string;
   readonly dialogName: string;
   press(data: string | undefined, fromId: number): { handled: boolean; toast?: string };
+  /** Whether the answer it waits for is a secret: deleted from the chat at once, never stored. */
+  awaitingSecret(): boolean;
   answer(text: string): Promise<void>;
   dialogEnded(id: number, reason: string): Promise<void>;
   /** The switchboard stops: the live form ends without its buttons. */
