@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { FolderProvider } from "../runner-sdk/index.js";
 import {
   parseChoicePage,
+  parseCustodyAllow,
+  parseCustodyPlans,
   parseResolved,
   parseSpawnOptions,
   parseSpawnQuery,
@@ -176,6 +178,47 @@ describe("answerSpawnQuery", () => {
       }),
     ).rejects.toThrow(/no github extension/);
     await expect(answerSpawnQuery(deps([]), { what: "list" })).rejects.toThrow();
+  });
+});
+
+describe("the custody queries (the /plans dialogue)", () => {
+  it("are checked, then handed to the custodian's answerer", async () => {
+    expect(parseSpawnQuery({ what: "custody-plans" })).toEqual({ what: "custody-plans" });
+    expect(() => parseSpawnQuery({ what: "custody-delete", plan: "../x" })).toThrow(/plan/);
+    expect(() =>
+      parseSpawnQuery({ what: "custody-allow", plan: "max", capability: "shell", on: true }),
+    ).toThrow(/model tool/);
+    const seen: unknown[] = [];
+    const answer = await answerSpawnQuery(
+      {
+        ...deps([]),
+        custody: async (query) => {
+          seen.push(query);
+          return { ok: true };
+        },
+      },
+      { what: "custody-delete", plan: "max" },
+    );
+    expect(answer).toEqual({ ok: true });
+    expect(seen).toEqual([{ what: "custody-delete", plan: "max" }]);
+    await expect(answerSpawnQuery(deps([]), { what: "custody-plans" })).rejects.toThrow(
+      /custodian/,
+    );
+  });
+
+  it("checks the answers: plans without a secret, an allow list", () => {
+    expect(
+      parseCustodyPlans({
+        plans: [{ name: "max", provider: "claude", kind: "setup-token", token: "never" }],
+        warnings: ["w", 3],
+      }),
+    ).toEqual({
+      plans: [{ name: "max", provider: "claude", kind: "setup-token" }],
+      warnings: ["w"],
+    });
+    expect(() => parseCustodyPlans({ plans: [{ name: "a b", provider: "claude" }] })).toThrow();
+    expect(parseCustodyAllow({ allow: ["images.generate"] })).toEqual(["images.generate"]);
+    expect(() => parseCustodyAllow({ allow: ["shell"] })).toThrow();
   });
 });
 

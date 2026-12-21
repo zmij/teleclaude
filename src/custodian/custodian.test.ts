@@ -50,6 +50,17 @@ function fakeFiles(
   return {
     read: async (file) => texts[file],
     facts: async (file) => facts[file],
+    write: async (file, text) => {
+      texts[file] = text;
+    },
+    remove: async (dir) => {
+      for (const key of [...Object.keys(texts), ...Object.keys(facts)]) {
+        if (key === dir || key.startsWith(`${dir}/`)) {
+          delete texts[key];
+          delete facts[key];
+        }
+      }
+    },
   };
 }
 
@@ -236,6 +247,63 @@ describe("Custodian", () => {
       plans: [{ name: "images", problem: `there is no ${home}/auth.json` }],
     });
   });
+
+  it("deletes a plan: its entry first, keeping the file's comments, then its folder", async () => {
+    const files = fakeFiles();
+    const logs: string[] = [];
+    expect(await custodian(files, logs).handle({ id: 1, type: "delete", plan: "sfp" })).toEqual({
+      id: 1,
+      ok: true,
+      type: "deleted",
+      plan: "sfp",
+    });
+    const text = (await files.read(PATHS.file)) ?? "";
+    expect(text).not.toContain("sfp");
+    expect(text).toContain("codexy:");
+    expect(await files.read(`${PATHS.dir}/sfp/setup-token`)).toBeUndefined();
+    expect(await files.facts(`${PATHS.dir}/sfp`)).toBeUndefined();
+    expect(logs).toEqual(["removed plan sfp"]);
+    expect(await custodian(files).handle({ id: 2, type: "delete", plan: "sfp" })).toEqual({
+      id: 2,
+      ok: false,
+      error: `there is no plan sfp in ${PATHS.file}`,
+    });
+  });
+
+  it("turns a model tool on and off in a plan's allow:, keeping comments", async () => {
+    const files = fakeFiles();
+    expect(
+      await custodian(files).handle({
+        id: 1,
+        type: "allow",
+        plan: "sfp",
+        capability: "images.generate",
+        on: true,
+      }),
+    ).toEqual({ id: 1, ok: true, type: "allowed", plan: "sfp", allow: ["images.generate"] });
+    const on = (await files.read(PATHS.file)) ?? "";
+    expect(on).toContain("allow: [images.generate]");
+    expect(on).toContain("# custody/sfp/setup-token");
+    expect(
+      await custodian(files).handle({
+        id: 2,
+        type: "allow",
+        plan: "sfp",
+        capability: "images.generate",
+        on: false,
+      }),
+    ).toEqual({ id: 2, ok: true, type: "allowed", plan: "sfp", allow: [] });
+    expect(await files.read(PATHS.file)).not.toContain("allow");
+    expect(
+      await custodian(files).handle({
+        id: 3,
+        type: "allow",
+        plan: "nope",
+        capability: "images.generate",
+        on: true,
+      }),
+    ).toMatchObject({ ok: false });
+  });
 });
 
 describe("the custodian's socket", () => {
@@ -310,7 +378,7 @@ describe("the custodian's socket", () => {
     });
     const files = fakeFiles();
     const slow: CustodyFiles = {
-      facts: files.facts,
+      ...files,
       read: async (file) => {
         if (file.endsWith("setup-token")) {
           await gate;

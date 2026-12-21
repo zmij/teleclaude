@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CustodianReply, CustodianRequest } from "../shared/custody.js";
 import { parseArgs } from "./args.js";
 import {
+  answerCustodyQuery,
   CODEX_HOME_ENV,
   CustodianClient,
   type CustodyChoice,
@@ -17,6 +18,7 @@ import {
   planProblem,
   plansFor,
   planText,
+  withBotPlans,
 } from "./custody.js";
 
 const CHOICE: CustodyChoice = {
@@ -41,6 +43,20 @@ describe("plansFor", () => {
     // An empty list: the session runs without custody, and so do its spawns.
     expect(plansFor(CHOICE, "connectors")).toEqual([]);
     expect(plansFor(CHOICE, "spawned", [])).toEqual([]);
+  });
+
+  it("takes the bot's list in place of the runner's, its sessions' lists kept to it", () => {
+    const bot = withBotPlans(CHOICE, ["max", "work", "chatgpt"], new Set(["max", "work", "sfp"]));
+    // The bot's Codex plan (model tools only) is no plan for sessions.
+    expect(bot?.plans).toEqual(["max", "work"]);
+    expect(plansFor(bot, "main")).toEqual(["max", "work"]);
+    expect(plansFor(bot, "docs")).toEqual(["work"]);
+    expect(plansFor(bot, "spawned", ["sfp", "max"])).toEqual(["max"]);
+    expect(plansFor(bot, "connectors")).toEqual([]);
+    // No list on the bot: the runner's own, as before.
+    expect(withBotPlans(CHOICE, undefined)).toBe(CHOICE);
+    // A runner without custody: the bot's list alone.
+    expect(plansFor(withBotPlans(undefined, ["max"]), "main")).toEqual(["max"]);
   });
 
   it("runs a session on the first of its plans", () => {
@@ -313,6 +329,66 @@ describe("CustodianClient", () => {
     });
     await Promise.all([1, 2, 3].map((id) => client.ask({ id, type: "plans" })));
     expect(most).toBe(1);
+  });
+});
+
+describe("answering the /plans dialogue for the custodian", () => {
+  const asked: CustodianRequest[] = [];
+  const ask = async (request: CustodianRequest): Promise<CustodianReply> => {
+    asked.push(request);
+    switch (request.type) {
+      case "plans":
+        return {
+          id: request.id,
+          ok: true,
+          type: "plans",
+          plans: [{ name: "max", provider: "claude", kind: "setup-token" }],
+          warnings: ["w"],
+        };
+      case "delete":
+        return request.plan === "max"
+          ? { id: request.id, ok: true, type: "deleted", plan: "max" }
+          : { id: request.id, ok: false, error: "there is no plan nope" };
+      case "allow":
+        return {
+          id: request.id,
+          ok: true,
+          type: "allowed",
+          plan: request.plan,
+          allow: request.on ? [request.capability] : [],
+        };
+      default:
+        return { id: request.id, ok: false, error: "?" };
+    }
+  };
+
+  it("lists the plans, none without a custody.yaml (no custodian started)", async () => {
+    expect(
+      await answerCustodyQuery({ what: "custody-plans" }, { ask, hasCustody: async () => false }),
+    ).toEqual({ plans: [], warnings: [] });
+    expect(asked).toEqual([]);
+    expect(
+      await answerCustodyQuery({ what: "custody-plans" }, { ask, hasCustody: async () => true }),
+    ).toEqual({
+      plans: [{ name: "max", provider: "claude", kind: "setup-token" }],
+      warnings: ["w"],
+    });
+  });
+
+  it("deletes a plan and turns a model tool on, or says why not", async () => {
+    const deps = { ask, hasCustody: async () => true };
+    expect(await answerCustodyQuery({ what: "custody-delete", plan: "max" }, deps)).toEqual({
+      ok: true,
+    });
+    await expect(
+      answerCustodyQuery({ what: "custody-delete", plan: "nope" }, deps),
+    ).rejects.toThrow("there is no plan nope");
+    expect(
+      await answerCustodyQuery(
+        { what: "custody-allow", plan: "max", capability: "images.generate", on: true },
+        deps,
+      ),
+    ).toEqual({ allow: ["images.generate"] });
   });
 });
 
