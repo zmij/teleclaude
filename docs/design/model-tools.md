@@ -843,8 +843,8 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
   `user`, `session`, `model`, `day`, `runner`, `plan` as the token views are).
 - **OpenTelemetry:** `teleclaude.images.calls` and `teleclaude.images.generated`, and the prompt
   waits as `teleclaude.permission.*` with the capability as an attribute. Each call's tokens go
-  on the GenAI token counters, one point per `gen_ai.token.modality` (`text`, `image`,
-  `unknown`), with `gen_ai.operation.name` `generate_content` (the conventions have no image
+  on the GenAI token counters, one point per `gen_ai.token.modality` (`image` for the
+  provider's image parts, `text` for the rest), with `gen_ai.operation.name` `generate_content` (the conventions have no image
   operation) and the provider as they name it (`openai`). Each call is a client span
   (`generate_content [<model>]`) from its dispatch to its result, the child of the request that
   asked for it, with its runner, plan, outcome and tokens (totals and

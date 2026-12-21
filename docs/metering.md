@@ -152,7 +152,7 @@ are under `teleclaude.`.
 | `teleclaude.meters`                                      | counter | `{request}` | Meters received, by route, `teleclaude.message` and `teleclaude.trigger` |
 
 The token counters carry `gen_ai.operation.name` (`chat`), `gen_ai.provider.name` (`anthropic`),
-`gen_ai.token.modality` (`unknown`), `gen_ai.response.model`, `teleclaude.session` (the session's
+`gen_ai.token.modality` (`text`), `gen_ai.response.model`, `teleclaude.session` (the session's
 label), `teleclaude.route` (`agent`, `triage` or `delegate`) and what started the work
 ([above](#what-started-it)):
 
@@ -170,9 +170,9 @@ A [model call](#model-calls)'s tokens go on the same counters with `gen_ai.opera
 conventions name it (`openai` for Codex), `gen_ai.response.model`, `teleclaude.route` (the
 capability, `images.generate`), `teleclaude.caller` (`session` or `app`) with
 `teleclaude.session` (a session's name) or `teleclaude.app` (an app's id), and what started the
-work as above. They are split by `gen_ai.token.modality`, one measurement per modality: `text`,
-`image`, and `unknown` for what a total holds beyond its split (a provider's cached input
-tokens, on the cache-read counter, are `unknown` too). The call's own span carries its tokens
+work as above. They are split by `gen_ai.token.modality`, one measurement per modality: `image`
+for the provider's image parts and `text` for the rest, what a total holds beyond its split and
+cached input tokens included: tokens are text unless the provider says otherwise. The call's own span carries its tokens
 ([Observability](observability.md#traces)).
 
 With traces on, the `ipc <type>` span of a metered request carries `gen_ai.provider.name`,
@@ -189,8 +189,9 @@ switch).
 - The `gen_ai.client.inference.operation.*` histograms (duration, per-operation tokens): a meter
   sums many requests, so there is no single operation to time or size.
 - `gen_ai.request.model`: Claude Code reports the model that answered, not the one asked for.
-- A session's `gen_ai.token.modality` is `unknown`: Claude Code's usage reports do not split text
-  from images. Model calls' are split.
+- A session's `gen_ai.token.modality` is `text`: tokens are text unless a report says otherwise,
+  and Claude Code's usage reports don't split them. Model calls' are split: the provider's image
+  parts are `image`, the rest `text`. `unknown` is left for what isn't known, such as audio or video.
 - Triage's model is the configured name (such as `haiku`), not the full model id.
 
 ## Gaps
