@@ -113,6 +113,7 @@ function harness(
         throw new Error("no config file");
       }
       h.written.push({ project, kind });
+      return { files: ["/config/bot.yaml"], backups: ["/config/bot.yaml.bak"] };
     },
     now: () => h.clock.now,
     setTimer: (ms, run) => {
@@ -503,13 +504,74 @@ describe("vocabulary proposals", () => {
       h.knowledge.onPress({ data, chatId: OWNER, messageId: 1, user: { id: userId } });
     expect(await press(7, adopt.data)).toMatchObject({ toast: expect.stringMatching(/owner/) });
     expect(h.written).toEqual([]);
-    expect(await press(OWNER, adopt.data)).toMatchObject({
-      toast: expect.stringMatching(/Adopted/),
-    });
+    // The outcome replaces the question, and the buttons go.
+    const outcome =
+      'Adopted "question": written to the bot\'s config ' +
+      "(/config/bot.yaml; backup /config/bot.yaml.bak; not committed).";
+    const adopted = await press(OWNER, adopt.data);
+    expect(adopted?.toast).toBe(outcome);
+    expect(adopted?.edit?.buttons).toBeUndefined();
+    const asked = h.owner[0]?.text ?? "";
+    expect(asked).toMatch(/ Adopt it into the vocabulary\?$/);
+    expect(adopted?.edit?.text).toBe(
+      `${asked.replace(/ Adopt it into the vocabulary\?$/, "")}\n\n${outcome}`,
+    );
     expect(h.written).toEqual([{ project: "default", kind: "question" }]);
-    expect(await press(OWNER, adopt.data)).toMatchObject({
-      toast: expect.stringMatching(/already/),
+    // A stale press removes the buttons and leaves the text.
+    expect(await press(OWNER, adopt.data)).toEqual({
+      toast: "This was already answered.",
+      edit: {},
     });
+  });
+
+  it("says each outcome in the proposal's message", async () => {
+    const h = harness();
+    message(h, 1, "x");
+    h.answers.push({
+      data: {
+        propose: [
+          { kind: "question", description: "Something unresolved" },
+          { kind: "chore", description: "Routine work" },
+        ],
+      },
+    });
+    await h.fire();
+    const data = (i: number, j: number) =>
+      (h.owner[i]?.options?.buttons?.[0]?.[j] as { data: string } | undefined)?.data ?? "";
+    const press = (d: string) =>
+      h.knowledge.onPress({ data: d, chatId: OWNER, messageId: 1, user: { id: OWNER } });
+    const discarded = await press(data(0, 1));
+    expect(discarded?.toast).toBe('Discarded "question".');
+    expect(discarded?.edit?.text).toMatch(/\n\nDiscarded "question"\.$/);
+    // The project is gone by the time the owner answers.
+    h.config.current = parseKnowledgeSection(
+      { projects: { other: { chats: [-3003], kinds: {} } } },
+      { where: "extensions.knowledge" },
+    );
+    const gone = await press(data(1, 0));
+    expect(gone).toMatchObject({ alert: true });
+    expect(gone?.edit?.text).toMatch(/Not adopted: project default is no longer configured\.$/);
+    expect(h.written).toEqual([]);
+  });
+
+  it("says a full vocabulary in the proposal's message", async () => {
+    const h = harness({ projects: { default: { "max-kinds": 2, kinds: {} } } });
+    message(h, 1, "x");
+    h.answers.push({ data: { propose: [{ kind: "a", description: "A" }] } });
+    await h.fire();
+    const adopt =
+      (h.owner[0]?.options?.buttons?.[0]?.[0] as { data: string } | undefined)?.data ?? "";
+    // Two kinds adopted elsewhere meanwhile fill it.
+    h.storage.set("adopted:default:x", { description: "X", lifetime: "judged" });
+    h.storage.set("adopted:default:y", { description: "Y", lifetime: "judged" });
+    const full = await h.knowledge.onPress({
+      data: adopt,
+      chatId: OWNER,
+      messageId: 1,
+      user: { id: OWNER },
+    });
+    expect(full).toMatchObject({ alert: true });
+    expect(full?.edit?.text).toMatch(/Not adopted: the vocabulary is full \(max-kinds 2\)/);
   });
 
   it("keeps an adopted kind itself when the config can't be written, and remembers discards", async () => {
@@ -527,12 +589,13 @@ describe("vocabulary proposals", () => {
     expect(h.owner).toHaveLength(2);
     const data = (i: number, j: number) =>
       (h.owner[i]?.options?.buttons?.[0]?.[j] as { data: string } | undefined)?.data ?? "";
-    await h.knowledge.onPress({
+    const kept = await h.knowledge.onPress({
       data: data(0, 0),
       chatId: OWNER,
       messageId: 1,
       user: { id: OWNER },
     });
+    expect(kept?.edit?.text).toMatch(/\n\nAdopted "question" \(kept by the extension/);
     expect(h.knowledge.vocabulary("default").has("question")).toBe(true);
     await h.knowledge.onPress({
       data: data(1, 1),

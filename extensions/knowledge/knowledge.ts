@@ -99,8 +99,11 @@ export interface KnowledgeDeps {
    */
   transcription?: NoteTranscription;
   button: (text: string, data: string) => ExtensionButton;
-  /** Writes an adopted kind into the bot's config (rejects when it can't). */
-  writeKind: (project: string, kind: string, config: KindConfig) => Promise<void>;
+  /**
+   * Writes an adopted kind into the bot's config (rejects when it can't): the
+   * files written and their backups, in the same order (none: nothing changed).
+   */
+  writeKind: (project: string, kind: string, config: KindConfig) => Promise<WrittenKind>;
   /**
    * Opens the `/concerns` dialogue in a chat (on a project, when named). None
    * (a host without forms): `/concerns` answers with the text list instead.
@@ -174,6 +177,12 @@ interface NoteJob {
   pending: Pending;
   /** Its caption alone ("" when it has none). */
   caption: string;
+}
+
+/** Where an adopted kind was written: the files and their backups, in the same order. */
+export interface WrittenKind {
+  files: string[];
+  backups: string[];
 }
 
 interface StoredProposal {
@@ -1306,11 +1315,7 @@ export class Knowledge {
       at: this.#deps.now(),
     };
     this.#deps.storage.set(`proposal:${id}`, stored);
-    const where = this.#config.projects.size > 1 ? ` in project ${project}` : "";
-    const text =
-      `Knowledge${where} proposes a new kind of concern, "${proposal.kind}": ` +
-      `${proposal.description} (lifetime: ${stored.lifetime}). ` +
-      "The model wrote this from the conversations it reads. Adopt it into the vocabulary?";
+    const text = `${this.#proposalText(stored)} Adopt it into the vocabulary?`;
     this.#own(text);
     try {
       await this.#deps.owner(text, {
@@ -1323,6 +1328,26 @@ export class Knowledge {
         error: (error as Error).message,
       });
     }
+  }
+
+  /** A proposal's message, without its question (which the outcome replaces once answered). */
+  #proposalText(proposal: StoredProposal): string {
+    const where = this.#config.projects.size > 1 ? ` in project ${proposal.project}` : "";
+    return (
+      `Knowledge${where} proposes a new kind of concern, "${proposal.kind}": ` +
+      `${proposal.description} (lifetime: ${proposal.lifetime}). ` +
+      "The model wrote this from the conversations it reads."
+    );
+  }
+
+  /**
+   * A press's answer: the toast, and the proposal's message with the outcome
+   * in place of its question, its buttons gone (the proposal is answered).
+   */
+  #answered(proposal: StoredProposal, outcome: string, alert = false): ButtonAnswer {
+    const text = `${this.#proposalText(proposal)}\n\n${outcome}`;
+    this.#own(text);
+    return { toast: outcome, ...(alert && { alert: true }), edit: { text } };
   }
 
   /** The owner's Adopt or Discard. */
@@ -1340,7 +1365,8 @@ export class Knowledge {
     const key = `proposal:${match[2]}`;
     const proposal = this.#deps.storage.get(key) as StoredProposal | undefined;
     if (proposal === undefined) {
-      return { toast: "This was already answered." };
+      // Answered already (or gone): the buttons go, the text stays.
+      return { toast: "This was already answered.", edit: {} };
     }
     this.#deps.storage.delete(key);
     if (match[1] === "d") {
@@ -1349,29 +1375,34 @@ export class Knowledge {
       for (const old of discarded.slice(0, Math.max(0, discarded.length - MAX_DISCARDED))) {
         this.#deps.storage.delete(old);
       }
-      return { toast: `Discarded "${proposal.kind}".` };
+      return this.#answered(proposal, `Discarded "${proposal.kind}".`);
     }
     const config = this.#config.projects.get(proposal.project);
     const vocabulary = this.vocabulary(proposal.project);
     if (config === undefined) {
-      return { toast: `Project ${proposal.project} is no longer configured.`, alert: true };
+      return this.#answered(
+        proposal,
+        `Not adopted: project ${proposal.project} is no longer configured.`,
+        true,
+      );
     }
     if (vocabulary.has(proposal.kind)) {
-      return { toast: `"${proposal.kind}" is in the vocabulary already.` };
+      return this.#answered(proposal, `"${proposal.kind}" is in the vocabulary already.`);
     }
     if (vocabulary.size >= config.maxKinds) {
-      return {
-        toast: `The vocabulary is full (max-kinds ${config.maxKinds}): retire a kind first.`,
-        alert: true,
-      };
+      return this.#answered(
+        proposal,
+        `Not adopted: the vocabulary is full (max-kinds ${config.maxKinds}): retire a kind first.`,
+        true,
+      );
     }
     const kind: KindConfig = {
       description: proposal.description,
       lifetime: parseLifetime(proposal.lifetime, "lifetime"),
     };
     try {
-      await this.#deps.writeKind(proposal.project, proposal.kind, kind);
-      return { toast: `Adopted "${proposal.kind}": written to the bot's config.` };
+      const written = await this.#deps.writeKind(proposal.project, proposal.kind, kind);
+      return this.#answered(proposal, adoptedText(proposal.kind, written));
     } catch (error) {
       // The config can't be written (a managed bot, a refusal): kept by the extension instead.
       this.#deps.storage.set(`adopted:${proposal.project}:${proposal.kind}`, {
@@ -1382,10 +1413,11 @@ export class Knowledge {
         project: proposal.project,
         error: (error as Error).message,
       });
-      return {
-        toast: `Adopted "${proposal.kind}" (kept by the extension: the config could not be written).`,
-        alert: true,
-      };
+      return this.#answered(
+        proposal,
+        `Adopted "${proposal.kind}" (kept by the extension: the config could not be written).`,
+        true,
+      );
     }
   }
 
@@ -1953,4 +1985,20 @@ export class Knowledge {
       go();
     }
   }
+}
+
+/**
+ * An adoption's outcome: where the kind was written, each file with its
+ * backup, and that the change is not committed anywhere (the extension
+ * never commits a settings file, wherever it lives).
+ */
+export function adoptedText(kind: string, written: WrittenKind): string {
+  if (written.files.length === 0) {
+    return `Adopted "${kind}": the bot's config has it already.`;
+  }
+  const files = written.files.map((file, index) => {
+    const backup = written.backups[index];
+    return backup === undefined ? file : `${file}; backup ${backup}`;
+  });
+  return `Adopted "${kind}": written to the bot's config (${files.join("; ")}; not committed).`;
 }

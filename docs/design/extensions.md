@@ -229,6 +229,13 @@ now names. A transcript is the sender's words: the same untrusted data.
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).
 
+A press's answer (`buttons.onPress`) can edit the message whose button was pressed, and only that
+one: `edit: { text, format, buttons }`, done before the toast. No text keeps the message's text;
+no buttons removes them all. A one-shot question uses it to say its outcome in place of the
+question, so it is plain that the press was handled, and a stale press (`edit: {}`) takes the dead
+buttons away. An edit that fails (the message is gone, or is one only the presser sees) is logged
+as `extension.press_edit_failed`, and the toast still answers.
+
 ### App route types
 
 An extension registers **route types** that a Mini App's manifest can name, the way endpoints are

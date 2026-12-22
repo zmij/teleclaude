@@ -1381,12 +1381,29 @@ export interface ButtonPress {
   user: { id: number; username?: string };
 }
 
-/** A toast for the presser. */
+/** A toast for the presser, and what becomes of the pressed message. */
 export interface ButtonAnswer {
   toast?: string;
   alert?: boolean;
   /** A message only the presser sees, sent before the toast (a link to sign in, say). */
   ephemeral?: { text: string; buttons?: ExtensionButton[][] };
+  /**
+   * Edits the message whose button was pressed (and only that one), before
+   * the toast: its new text (none keeps the text) and buttons (none removes
+   * them). A one-shot question says its outcome this way, so it is plain
+   * that the press was handled. An edit that fails is logged; the toast
+   * still answers.
+   */
+  edit?: ButtonEdit;
+}
+
+/** What a pressed message becomes (`ButtonAnswer.edit`). */
+export interface ButtonEdit {
+  /** The new text; none keeps the text and changes only the buttons. */
+  text?: string;
+  format?: "plain" | "markdown" | "html";
+  /** The buttons it keeps or gets; none removes them all. */
+  buttons?: ExtensionButton[][];
 }
 
 export interface SendOptions {

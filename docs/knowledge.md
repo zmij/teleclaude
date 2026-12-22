@@ -257,7 +257,10 @@ Each project defines its own kinds in the config; none is built in. The extracto
 a kind the vocabulary lacks: you get a message in your private chat with **Adopt** and
 **Discard**. Only your press counts. Adopting writes the kind into the bot's config (as a settings
 edit, keeping your comments, with a backup), and the config is reloaded; where the config can't be
-written (a managed bot), the extension keeps the kind itself. A discarded kind is not proposed
+written (a managed bot), the extension keeps the kind itself. Once you press, the buttons go and
+the message says the outcome in place of its question: adopted (with the file written, its backup,
+and that the change is not committed), kept by the extension, discarded, or why it could not be
+adopted (the vocabulary is full, the project is gone). A discarded kind is not proposed
 again. Nothing is proposed once the vocabulary and the proposals waiting reach `max-kinds` (16 by
 default): retire a kind before adding one.
 

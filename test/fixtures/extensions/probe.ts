@@ -102,6 +102,16 @@ export default defineExtension<ProbeConfig>({
     });
     sdk.buttons.onPress(async (press) => {
       probe.presses.push(press.data);
+      // Answered: the pressed message says so (with a button left), or only loses its buttons.
+      if (press.data === "answer") {
+        return {
+          toast: `pressed ${press.data}`,
+          edit: { text: "answered", buttons: [[sdk.buttons.callback("Undo", "undo")]] },
+        };
+      }
+      if (press.data === "close") {
+        return { toast: `pressed ${press.data}`, edit: {} };
+      }
       return { toast: `pressed ${press.data}` };
     });
     sdk.status(() => ({ ok: true, lines: [`greeting: ${config.greeting}`] }));
