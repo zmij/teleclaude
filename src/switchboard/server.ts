@@ -166,6 +166,7 @@ import type {
   BusinessChatSummary,
   BusinessConnectionInfo,
   BusinessMessageEvent,
+  SecretaryHistoryPage,
   SecretaryResult,
 } from "../shared/secretary.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
@@ -993,8 +994,14 @@ export interface SwitchboardServerOptions {
     role(): string | undefined;
     connections(): BusinessConnectionInfo[];
     chats(): BusinessChatSummary[];
-    history(chatId: number, limit: number): SecretaryResult;
+    /** A page of one chat's record (both sources), oldest first. */
+    history(chatId: number, page: SecretaryHistoryPage): SecretaryResult | Promise<SecretaryResult>;
     reply(chatId: number, text: string): Promise<number>;
+    /**
+     * Transcribes a recorded voice or video note (live or backfilled) with the bot's
+     * transcriber, storing the transcript in the record; the stored one when there is one.
+     */
+    transcribe?(chatId: number, messageId: number, retry: boolean): Promise<SecretaryResult>;
     /** Changes a chat's switches at runtime (kept in the store over the config). */
     set(chat: string, change: { route?: boolean; reply?: boolean }): SecretaryResult;
   };
@@ -15314,12 +15321,41 @@ export class SwitchboardServer {
             type: "response",
             id,
             ok: true,
-            secretary: secretary.history(
-              request.chatId as number,
-              Math.min(request.limit ?? MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES),
-            ),
+            secretary: await secretary.history(request.chatId as number, {
+              limit: Math.min(request.limit ?? MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES),
+              ...(request.before !== undefined && { before: request.before }),
+              ...(request.after !== undefined && { after: request.after }),
+              ...(request.since !== undefined && { since: request.since }),
+              ...(request.until !== undefined && { until: request.until }),
+            }),
           });
           return;
+        case "transcribe": {
+          if (secretary.transcribe === undefined) {
+            this.#respond(
+              connection,
+              id,
+              "transcribe-failed",
+              "this switchboard does not transcribe",
+            );
+            return;
+          }
+          try {
+            this.#write(connection, {
+              type: "response",
+              id,
+              ok: true,
+              secretary: await secretary.transcribe(
+                request.chatId as number,
+                request.messageId as number,
+                request.retry === true,
+              ),
+            });
+          } catch (error) {
+            this.#respond(connection, id, "transcribe-failed", error as Error);
+          }
+          return;
+        }
         case "reply": {
           const messageId = await secretary.reply(request.chatId as number, request.text ?? "");
           this.#write(connection, {

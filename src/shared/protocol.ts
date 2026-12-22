@@ -2196,6 +2196,16 @@ type RequestKind =
       /** `set`: the chat as an `@username` (else `chatId`). */
       chat?: string;
       limit?: number;
+      /** `history`: before or after a message of the chat (its id). */
+      before?: number;
+      after?: number;
+      /** `history`: sent since, until these times (ms since epoch). */
+      since?: number;
+      until?: number;
+      /** `transcribe`: the voice or video note's message id. */
+      messageId?: number;
+      /** `transcribe`: try again after a failed attempt. */
+      retry?: boolean;
       text?: string;
       /** `set`: the chat's switches to change (at least one). */
       route?: boolean;
@@ -5227,7 +5237,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         typeof action !== "string" ||
         !(SECRETARY_ACTIONS as readonly string[]).includes(action)
       ) {
-        throw new ProtocolError("action must be connections, chats, history, reply or set");
+        throw new ProtocolError(
+          "action must be connections, chats, history, reply, set or transcribe",
+        );
       }
       const chatId = optionalInteger(record, "chatId");
       const chat = record.chat;
@@ -5256,12 +5268,36 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (limit !== undefined && limit < 1) {
         throw new ProtocolError("limit must be a positive integer");
       }
-      if ((action === "history" || action === "reply") && chatId === undefined) {
+      if (
+        (action === "history" || action === "reply" || action === "transcribe") &&
+        chatId === undefined
+      ) {
         throw new ProtocolError(`${action} needs chatId`);
       }
       const text = record.text;
       if (action === "reply" && (typeof text !== "string" || text.trim() === "")) {
         throw new ProtocolError("reply needs a text");
+      }
+      // history's page: around a message (ids), within a time window (ms).
+      const page: { before?: number; after?: number; since?: number; until?: number } = {};
+      for (const key of ["before", "after", "since", "until"] as const) {
+        const value = optionalInteger(record, key);
+        if (value !== undefined) {
+          if (value < 1) {
+            throw new ProtocolError(`${key} must be a positive integer`);
+          }
+          page[key] = value;
+        }
+      }
+      if (page.since !== undefined && page.until !== undefined && page.since > page.until) {
+        throw new ProtocolError("since must not be later than until");
+      }
+      const messageId = optionalInteger(record, "messageId");
+      if (action === "transcribe" && (messageId === undefined || messageId < 1)) {
+        throw new ProtocolError("transcribe needs messageId");
+      }
+      if (record.retry !== undefined && typeof record.retry !== "boolean") {
+        throw new ProtocolError("retry must be true or false");
       }
       return {
         id,
@@ -5271,6 +5307,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(chatId !== undefined && { chatId }),
         ...(action === "set" && typeof chat === "string" && { chat }),
         ...(limit !== undefined && { limit }),
+        ...(action === "history" && page),
+        ...(action === "transcribe" && { messageId: messageId as number }),
+        ...(action === "transcribe" && record.retry === true && { retry: true }),
         ...(action === "reply" && { text: text as string }),
         ...(action === "set" && switches),
       };

@@ -217,12 +217,14 @@ imports into, kept for secretary mode's `retention`, counted from the import. In
   backfilled copy.
 - **`secretary.exclude` applies**, as to what chat automation records.
 - **Marked by source:** the backfilled messages are stored as the account's, not a business
-  connection's. The [knowledge backfill](knowledge.md) reads them with the rest of the record;
-  `/secretary`'s chat list and the secretary role's history of a chat show chat automation's
-  messages only. They're the other side's words, and reach a session as untrusted data, like the
-  rest of the record.
+  connection's. The [knowledge backfill](knowledge.md) reads them with the rest of the record, and
+  so does the secretary role: its `chats` list includes the chats only the backfill knows (marked
+  so), and its history of a chat gives both sources together, each message marked `live` or
+  `backfill` ([the record for the role](secretary.md#the-record-for-the-role)). `/secretary`
+  counts the backfill-only chats on one line. They're the other side's words, and reach a session
+  as untrusted data, like the rest of the record.
 - **Voice and video notes** are recorded with their length, and their file is fetched through the
-  envoy when one is transcribed (the knowledge backfill transcribes the secretary chats' notes when
+  envoy when one is transcribed (the secretary role's `transcribe`, or the knowledge backfill when
   asked): nothing is downloaded until then. The Bot API's 20 MB limit doesn't apply to them.
 
 How it reads:

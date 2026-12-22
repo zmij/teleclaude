@@ -132,7 +132,7 @@ import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { withAttribution } from "./attribution.js";
 import { backfillForm, CHOOSE_PEOPLE, PICK_AT_ONCE } from "./backfill-form.js";
 import { BoostService } from "./boosts.js";
-import { parseEnvoyNoteFileId } from "./business-store.js";
+import { type BusinessNote, parseEnvoyNoteFileId } from "./business-store.js";
 import {
   ChatMigrations,
   configMentions,
@@ -1243,7 +1243,20 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    * again). Never one the record keeps no file for, one the bot sent as the
    * owner, or one `secretary.exclude` now excludes. Nothing shows in the chat.
    */
-  const transcribeSecretaryNote = async (chatId: number, messageId: number): Promise<string> => {
+  const transcribeSecretaryNote = async (chatId: number, messageId: number): Promise<string> =>
+    (await secretaryNoteTranscript(chatId, messageId, false)).text;
+
+  /**
+   * A secretary note's transcript as {@link transcribeSecretaryNote} gets it, for the secretary
+   * role's request (the `secretary` tool's transcribe): with the note, and whether the record held
+   * it already; `retry` runs the transcriber again after a failed attempt. A backfilled note's
+   * file comes through the envoy (the transcriber's download).
+   */
+  const secretaryNoteTranscript = async (
+    chatId: number,
+    messageId: number,
+    retry: boolean,
+  ): Promise<{ note: BusinessNote; text: string; stored: boolean }> => {
     const note = store.business.note(chatId, messageId);
     if (note === undefined || (note.ownerId !== undefined && note.ownerId !== bot.ownerId)) {
       throw new TranscribeError(
@@ -1266,14 +1279,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     const transcript = note.media.transcript;
     if (transcript?.ok === true) {
-      return transcript.text;
+      return { note, text: transcript.text, stored: true };
     }
-    if (transcript?.ok === false) {
+    if (transcript?.ok === false && !retry) {
       throw new TranscribeError(`transcribing it failed before (${transcript.error})`);
     }
-    return runTranscriber(chatId, messageId, note.media, (outcome) =>
+    const text = await runTranscriber(chatId, messageId, note.media, (outcome) =>
       store.business.saveTranscript(chatId, messageId, outcome),
     );
+    return { note, text, stored: false };
   };
 
   /**
@@ -8627,9 +8641,52 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       role: () => liveSecretary?.role,
       connections: () => secretary.connections(),
       chats: () => secretary.chats(),
-      history: (chatId, limit) => secretary.history(chatId, limit),
+      history: (chatId, page) =>
+        telemetry.tracer.withSpan(
+          "secretary history",
+          {
+            attributes: {
+              chat_id: chatId,
+              "secretary.page.limit": page.limit,
+              "secretary.page.cursor":
+                page.before !== undefined ? "before" : page.after !== undefined ? "after" : "none",
+              "secretary.page.window": page.since !== undefined || page.until !== undefined,
+            },
+          },
+          async (span) => {
+            const result = secretary.history(chatId, page);
+            span.setAttributes({
+              "secretary.messages": result.messages.length,
+              "secretary.messages.backfilled": result.messages.filter(
+                (message) => message.backfilled === true,
+              ).length,
+              "secretary.more": result.more === true,
+            });
+            return result;
+          },
+        ),
       reply: (chatId, text) => secretary.reply(chatId, text),
       set: (chat, change) => secretary.setChat(chat, change),
+      // The role's own request: a note of the record, live or backfilled; nothing shows in the chat.
+      transcribe: async (chatId, messageId, retry) => {
+        const { note, text, stored } = await secretaryNoteTranscript(chatId, messageId, retry);
+        events.info("secretary.transcribed", "the secretary role had a recorded note transcribed", {
+          chat_id: chatId,
+          message_id: messageId,
+          stored,
+          backfilled: parseEnvoyNoteFileId(note.media.fileId) !== undefined,
+        });
+        return {
+          action: "transcribe",
+          chatId,
+          messageId,
+          kind: note.media.kind === "video_note" ? "video_note" : "voice",
+          ...(note.media.duration !== undefined && { duration: note.media.duration }),
+          outgoing: note.outgoing,
+          text,
+          stored,
+        };
+      },
     },
     topics: (chatId) => ({
       chatId,

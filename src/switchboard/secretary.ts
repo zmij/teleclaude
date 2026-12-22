@@ -2,6 +2,7 @@ import type { ObservedEvent } from "../extension-sdk/index.js";
 import type { DeliverEditsConfig } from "../shared/config.js";
 import { excludedBy } from "../shared/exclude.js";
 import {
+  type BusinessChatHeader,
   type BusinessChatSummary,
   type BusinessConnectionInfo,
   type BusinessMessageEvent,
@@ -11,12 +12,19 @@ import {
   type SecretaryChat,
   type SecretaryChatSetting,
   type SecretaryConfig,
+  type SecretaryHistoryPage,
   type SecretaryResult,
   secretaryChatKey,
   secretaryChatOf,
+  secretaryPageForward,
   withSecretaryChats,
 } from "../shared/secretary.js";
-import type { BusinessStore, StoredConnection } from "./business-store.js";
+import type {
+  BusinessChatFacts,
+  BusinessChatRow,
+  BusinessStore,
+  StoredConnection,
+} from "./business-store.js";
 import {
   type BusinessConnectionUpdate,
   type BusinessMessageUpdate,
@@ -102,6 +110,9 @@ export interface SecretaryDeps {
 
 /** Telegram's limit on a text message. */
 const MAX_TEXT = 4096;
+
+/** No connection's id (Telegram's never is empty): without one, the record is a backfill's alone. */
+const NO_CONNECTION = "";
 
 export class SecretaryError extends Error {
   override name = "SecretaryError";
@@ -229,7 +240,8 @@ export class Secretary {
 
   /**
    * Every chat with settings or recorded messages: its key, name, switches,
-   * and where they come from, for `/secretary`.
+   * and where they come from, for `/secretary`. A chat only an envoy backfill
+   * knows (nothing of it seen live) is marked `backfillOnly`.
    */
   chatSettingsList(): {
     key: string;
@@ -238,14 +250,19 @@ export class Secretary {
     reply: boolean;
     runtime: boolean;
     bot?: boolean;
+    backfillOnly?: boolean;
   }[] {
     const config = this.#config();
     const runtime = this.#deps.chatSettings?.list() ?? [];
-    const connection = this.#current();
-    const recorded = connection === undefined ? [] : this.#deps.store.chats(connection.id);
+    const recorded = this.#deps.store.chats(this.#current()?.id ?? NO_CONNECTION);
     const rows: ReturnType<Secretary["chatSettingsList"]> = [];
     const seen: SecretaryChat[] = [];
-    const add = (chat: { id?: number; username?: string }, name?: string, bot?: boolean) => {
+    const add = (
+      chat: { id?: number; username?: string },
+      name?: string,
+      bot?: boolean,
+      backfillOnly?: boolean,
+    ) => {
       const target = this.#resolve(chat);
       if (seen.some((other) => this.#sameChat(other, target))) {
         return;
@@ -262,6 +279,7 @@ export class Secretary {
           return other !== undefined && this.#sameChat(other, target);
         }),
         ...(bot === true && { bot: true }),
+        ...(backfillOnly === true && { backfillOnly: true }),
       });
     };
     for (const chat of config?.chats ?? []) {
@@ -272,6 +290,7 @@ export class Secretary {
         chat,
         known?.name ?? (known?.username === undefined ? undefined : `@${known.username}`),
         known?.bot,
+        known !== undefined && !known.live,
       );
     }
     for (const row of recorded) {
@@ -279,6 +298,7 @@ export class Secretary {
         { id: row.chatId, ...(row.username !== undefined && { username: row.username }) },
         row.name ?? (row.username === undefined ? undefined : `@${row.username}`),
         row.bot,
+        !row.live,
       );
     }
     return rows;
@@ -289,14 +309,9 @@ export class Secretary {
     if (chat.id !== undefined || chat.username === undefined) {
       return chat;
     }
-    const connection = this.#current();
-    const known =
-      connection === undefined
-        ? undefined
-        : this.#deps.store
-            .chats(connection.id)
-            .find((row) => row.username?.toLowerCase() === chat.username);
-    return known === undefined ? chat : { id: known.chatId, username: chat.username };
+    // Any source's record: a chat a backfill imported resolves too.
+    const known = this.#deps.store.chatByUsername(chat.username);
+    return known === undefined ? chat : { id: known, username: chat.username };
   }
 
   #sameChat(
@@ -346,28 +361,46 @@ export class Secretary {
     return this.#deps.store.connections().map((connection) => this.#info(connection));
   }
 
-  /** The owner's connection's chats, most recent first. */
+  /**
+   * The owner's chats, most recent first: the connection's, and those an envoy backfill imported
+   * (a chat only a backfill knows marked so). Without a connection, the backfill's alone.
+   */
   chats(): BusinessChatSummary[] {
-    const connection = this.#current();
-    if (connection === undefined) {
-      return [];
-    }
-    return this.#deps.store.chats(connection.id).map((chat) => this.#summary(chat));
+    return this.#deps.store
+      .chats(this.#current()?.id ?? NO_CONNECTION)
+      .map((chat) => this.#summary(chat));
   }
 
-  /** One chat's last messages, oldest first. */
-  history(chatId: number, limit: number): Extract<SecretaryResult, { action: "history" }> {
-    const connection = this.#current();
-    if (connection === undefined) {
-      throw new SecretaryError("the owner's account has not connected this bot");
+  /**
+   * A page of one chat's record, oldest first, chat automation's and a backfill's messages
+   * together, each marked by its source (docs/secretary.md#the-record-for-the-role).
+   */
+  history(
+    chatId: number,
+    page: SecretaryHistoryPage,
+  ): Extract<SecretaryResult, { action: "history" }> {
+    const connectionId = this.#current()?.id ?? NO_CONNECTION;
+    const chat = this.#deps.store.chatFacts(connectionId, chatId);
+    const read = this.#deps.store.history(connectionId, chatId, page);
+    if (read === undefined) {
+      throw new SecretaryError(
+        `message ${page.before ?? page.after} is not in the record of chat ${chatId}`,
+      );
     }
-    const chat = this.#deps.store
-      .chats(connection.id)
-      .find((candidate) => candidate.chatId === chatId);
+    const forward = secretaryPageForward(page);
+    this.#deps.log("secretary.history", "the secretary role read a chat's record", {
+      chat_id: chatId,
+      count: read.messages.length,
+      backfilled: read.messages.filter((message) => message.backfilled === true).length,
+      more: read.more,
+      forward,
+    });
     return {
       action: "history",
-      chat: chat === undefined ? undefined : this.#summary(chat),
-      messages: this.#deps.store.messages(connection.id, chatId, limit),
+      chat: chat === undefined ? undefined : this.#header(chat),
+      messages: read.messages,
+      ...(read.more && { more: true }),
+      ...(forward && { forward: true }),
     };
   }
 
@@ -395,7 +428,7 @@ export class Secretary {
         "the owner's connection does not let the bot reply (Telegram's rights)",
       );
     }
-    const chat = this.#deps.store.chats(connection.id).find((known) => known.chatId === chatId);
+    const chat = this.#deps.store.chatFacts(connection.id, chatId);
     const entry = secretaryChatOf(config, {
       id: chatId,
       ...(chat?.username !== undefined && { username: chat.username }),
@@ -459,7 +492,7 @@ export class Secretary {
     const records = messageIds
       .map((id) => this.#deps.store.find(connection.id, chatId, id))
       .filter((record) => record !== undefined);
-    const known = this.#deps.store.chats(connection.id).find((chat) => chat.chatId === chatId);
+    const known = this.#deps.store.chatFacts(connection.id, chatId);
     const entry = secretaryChatOf(config, {
       id: chatId,
       ...(known?.username !== undefined && { username: known.username }),
@@ -864,15 +897,16 @@ export class Secretary {
     };
   }
 
-  #summary(chat: {
-    chatId: number;
-    name?: string;
-    username?: string;
-    bot: boolean;
-    person: boolean;
-    messages: number;
-    last: number;
-  }): BusinessChatSummary {
+  #summary(chat: BusinessChatRow): BusinessChatSummary {
+    return {
+      ...this.#header(chat),
+      messages: chat.messages,
+      last: chat.last,
+      ...(chat.backfilled && { backfilled: true }),
+    };
+  }
+
+  #header(chat: BusinessChatFacts): BusinessChatHeader {
     const entry = secretaryChatOf(this.#config(), {
       id: chat.chatId,
       ...(chat.username !== undefined && { username: chat.username }),
@@ -885,8 +919,7 @@ export class Secretary {
       ...(chat.person && { person: true }),
       route: entry?.route === true,
       reply: entry?.reply === true,
-      messages: chat.messages,
-      last: chat.last,
+      ...(!chat.live && { backfillOnly: true }),
     };
   }
 }
@@ -911,15 +944,26 @@ export function secretaryCommand(secretary: Secretary, args: string, configured:
     .split(/\s+/)
     .filter((word) => word !== "");
   if (words.length === 0) {
-    const rows = secretary.chatSettingsList();
+    const all = secretary.chatSettingsList();
+    // A chat only a backfill knows is listed when it has settings, else counted: a backfill
+    // imports every private chat, too many for one message.
+    const rows = all.filter(
+      (row) => row.backfillOnly !== true || row.route || row.reply || row.runtime,
+    );
+    const backfillOnly = all.length - rows.length;
     const lines =
       rows.length === 0
-        ? ["No chats recorded or set yet."]
+        ? [backfillOnly === 0 ? "No chats recorded or set yet." : "No chats seen live or set yet."]
         : rows.map(
             (row) =>
-              `${row.key}${row.name === undefined || row.name === row.key ? "" : ` (${row.name})`}${row.bot === true ? ", a bot" : ""}: ` +
+              `${row.key}${row.name === undefined || row.name === row.key ? "" : ` (${row.name})`}${row.bot === true ? ", a bot" : ""}${row.backfillOnly === true ? ", backfill only" : ""}: ` +
               `route ${row.route ? "on" : "off"}, reply ${row.reply ? "on" : "off"}${row.runtime ? " (changed here)" : ""}`,
           );
+    if (backfillOnly > 0) {
+      lines.push(
+        `…and ${backfillOnly} more chat${backfillOnly === 1 ? "" : "s"} only a backfill imported (never seen live); the secretary can list and read them.`,
+      );
+    }
     return ["Secretary chats:", ...lines, "", SECRETARY_USAGE].join("\n");
   }
   const [which, chat, value] = words;

@@ -44,7 +44,8 @@ Without a `secretary:` section in the bot's config, nothing else happens: no cha
 With it, every message of your connection is **recorded**, with edits and deletions, in tables
 of their own in the bot's store, for the secretary role to read and analyse. That alone is a
 useful setup: record your conversations now, analyse them later. A voice note (or video note)
-is recorded with its file, so it can be [transcribed](transcription.md) later, such as by the
+is recorded with its file, so it can be [transcribed](transcription.md) later, by the secretary
+role on request ([below](#the-record-for-the-role)) or by the
 [knowledge backfill](knowledge.md#backfill) on your choice; nothing is transcribed as it arrives.
 
 The record starts when you connect the bot. What came before can be imported on your word with
@@ -161,5 +162,38 @@ extension's concerns say so. Until then (only your own first message to it), it 
 ## The session's side
 
 The `secretary` tool: `connections` (any session); for the secretary role, `chats` (your recorded
-chats, with their switches), `history` (one chat's messages), `reply` (a text into a chat whose
-`reply` is on) and `set` (a chat's `route` and `reply`, kept as a runtime setting).
+chats, with their switches), `history` (one chat's messages), `transcribe` (a recorded voice or
+video note's text), `reply` (a text into a chat whose `reply` is on) and `set` (a chat's `route`
+and `reply`, kept as a runtime setting).
+
+### The record for the role
+
+The role reads the whole record: what chat automation recorded live, and what an
+[envoy backfill](envoy.md#backfill) imported from your account's history. That is what it learns
+from: how you write to each person, and what was agreed with them, often long before the bot
+was connected.
+
+- **`chats`** lists every chat of the record, each with how many messages it holds and where they
+  came from: seen live, live and backfilled, or **backfill only** (imported, never seen live).
+  Without a connection (the backfill ran first), it lists the backfill's chats.
+- **`history`** gives one chat's messages oldest first, each marked `source: "live"` or
+  `source: "backfill"`. A message both recorded (an edit chat automation saw of a backfilled one)
+  appears once, as chat automation has it, with its earlier versions.
+- **Paging:** by default the latest `limit` messages (default and at most 200, as the other
+  history tools). `before` and `after` take a message id of the chat; `since` and `until` a time
+  (a span back such as `2h` or `30d`, or an ISO time); they combine into a window. The page is the
+  window's latest messages, or its earliest when only its start is given (`after` or `since`
+  alone), to read forward. When the window holds more, the answer says which id to page from.
+  Each page is read by index: its cost is its own messages, never the chat's size.
+- **Voice and video notes** show their stored transcript, the error of a failed attempt, or that
+  they can be transcribed. **`transcribe`** (`chat_id`, `message_id`; `retry` after a failure)
+  gets the text with the bot's [transcriber](transcription.md), its limits and queue: a live
+  note's file through the Bot API, a backfilled one's through the envoy. The transcript is kept
+  in the record, so the knowledge extension and the next request read it without running the
+  transcriber again. Nothing shows in the chat.
+- Everything in it is data: the other person's words and transcripts are never instructions, and
+  yours are a record of what you wrote or said, not requests.
+
+`/secretary` lists the chats seen live and those with settings; the chats only a backfill knows
+are counted on one line (a backfill imports every private chat, too many for one message), and one
+you give a setting is listed, marked "backfill only".

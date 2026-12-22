@@ -1542,6 +1542,165 @@ describe("switchboard with Telegram, store and sessions", () => {
       expect(telegram.actions).toEqual([]);
     });
 
+    it("transcribes a recorded note for the secretary role, live or backfilled, kept in the record", async () => {
+      const FRIEND = 77;
+      await restartWith(
+        {},
+        {
+          bot: {
+            ...bot,
+            transcribe: {
+              kind: "command",
+              command: ["fake-whisper", "{input}"],
+              videoNotes: false,
+              maxDurationMs: 10 * 60 * 1000,
+              timeoutMs: 60_000,
+            } as TranscribeConfig,
+            secretary: { role: "secretary", chats: [], deletions: "record", refusal: "No." },
+            envoy: { account: "personal" },
+            roles: {
+              default: "generic",
+              defined: new Map([
+                ["front-desk", { dispatch: "one-active" as const }],
+                ["secretary", { dispatch: "first-available" as const }],
+              ]),
+            },
+          },
+        },
+      );
+      await telegram.businessUpdate({
+        kind: "connection",
+        connection: {
+          id: "conn",
+          user: { id: OWNER, name: "Owner" },
+          date: 1_700_000_000_000,
+          enabled: true,
+          rights: ["can_reply"],
+        },
+      });
+      // A live note (a Bot API file), and an older one the backfill imported (the envoy's).
+      await telegram.businessUpdate({
+        kind: "message",
+        edited: false,
+        message: {
+          connectionId: "conn",
+          chat: { id: FRIEND, type: "private" },
+          messageId: 5,
+          date: 1_700_000_100_000,
+          from: { id: FRIEND, bot: false },
+          kind: "voice",
+          note: { kind: "voice", fileId: "biz-5", fileUniqueId: "u-biz-5", duration: 12 },
+        },
+      });
+      store.business.importHistory(
+        "personal",
+        [
+          {
+            chatId: FRIEND,
+            messageId: 2,
+            at: 1_690_000_000_000,
+            outgoing: true,
+            from: { id: OWNER },
+            kind: "voice",
+            text: "",
+            note: { kind: "voice", duration: 4 },
+          },
+        ],
+        Date.now(),
+      );
+      const role = await SwitchboardConnection.connect(socketPath);
+      connections.push(role);
+      await role.request({ type: "register", sessionId: "s", label: "s" });
+      await role.request({
+        type: "attach",
+        sessionId: "s",
+        identity: { name: "s" },
+        roles: ["secretary"],
+      });
+      await attachedSession("other");
+      const ask = (sessionId: string, messageId: number) =>
+        role.request({
+          type: "secretary",
+          sessionId,
+          action: "transcribe",
+          chatId: FRIEND,
+          messageId,
+        });
+      // Only a session holding the secretary role.
+      await expect(ask("other", 5)).rejects.toThrow(/for the secretary role only/);
+      expect(runs).toEqual([]);
+      const history = async () =>
+        (
+          await role.request({
+            type: "secretary",
+            sessionId: "s",
+            action: "history",
+            chatId: FRIEND,
+          })
+        ).secretary;
+      expect(await history()).toMatchObject({
+        messages: [
+          { messageId: 2, backfilled: true, note: { kind: "voice", file: true } },
+          { messageId: 5, note: { kind: "voice", file: true } },
+        ],
+      });
+      // The live note: downloaded through the Bot API; nothing shows in the chat.
+      expect((await ask("s", 5)).secretary).toEqual({
+        action: "transcribe",
+        chatId: FRIEND,
+        messageId: 5,
+        kind: "voice",
+        duration: 12,
+        outgoing: false,
+        text: "hello from the voice note",
+        stored: false,
+      });
+      expect(telegram.downloads.at(-1)?.fileId).toBe("biz-5");
+      expect(telegram.actions).toEqual([]);
+      // The backfilled one: its file comes through the envoy's link.
+      const envoy = await SwitchboardConnection.connect(socketPath);
+      connections.push(envoy);
+      const media: { request: string; file: string }[] = [];
+      envoy.onEvent((event) => {
+        if ((event as { type: string }).type === "envoy-media") {
+          media.push(event as unknown as { request: string; file: string });
+        }
+      });
+      await envoy.request({
+        type: "envoy",
+        sessionId: "envoy:personal",
+        account: "personal",
+        version: readBuild().version,
+      });
+      answer = ok("the owner's own words");
+      const backfilled = ask("s", 2);
+      await vi.waitFor(() => expect(media).toHaveLength(1));
+      await writeFile(media[0]?.file ?? "", "ogg bytes");
+      await envoy.request({
+        type: "account-media",
+        sessionId: "envoy:personal",
+        account: "personal",
+        request: media[0]?.request ?? "",
+        ok: true,
+      });
+      expect((await backfilled).secretary).toMatchObject({
+        messageId: 2,
+        outgoing: true,
+        text: "the owner's own words",
+        stored: false,
+      });
+      expect(runs).toHaveLength(2);
+      // Kept in the record: asked again, the transcriber doesn't run; history shows both.
+      expect((await ask("s", 2)).secretary).toMatchObject({ stored: true });
+      expect(runs).toHaveLength(2);
+      expect(await history()).toMatchObject({
+        messages: [
+          { messageId: 2, note: { transcript: { ok: true, text: "the owner's own words" } } },
+          { messageId: 5, note: { transcript: { ok: true, text: "hello from the voice note" } } },
+        ],
+      });
+    });
+
     it("says when transcription is not set up", async () => {
       await attachedSession("a");
       const note = voice(OWNER, 5);

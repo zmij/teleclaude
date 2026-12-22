@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { BusinessMessageRecord } from "../shared/secretary.js";
+import {
+  type BusinessMessageRecord,
+  type SecretaryHistoryPage,
+  secretaryPageForward,
+} from "../shared/secretary.js";
 import type { BusinessNoteFile } from "./business-updates.js";
 import type { MediaInfo } from "./media.js";
 
@@ -247,6 +251,98 @@ export interface BusinessChatRow {
   person: boolean;
   messages: number;
   last: number;
+  /** Chat automation recorded messages of it on the connection. */
+  live: boolean;
+  /** An envoy backfill imported messages of it. */
+  backfilled: boolean;
+}
+
+/** A page of one chat's record for the secretary role ({@link BusinessStore.history}). */
+export type SecretaryHistoryQuery = SecretaryHistoryPage;
+
+/**
+ * The query {@link BusinessStore.history} runs, with its parameters; `position` finds a cursor
+ * message (undefined: none such, and so no query). Every part is read by index: the chat's
+ * rows by send time (schema 80), whether chat automation recorded a backfilled message too by
+ * the primary key. The page goes one way along the index, never sorting the chat.
+ */
+export function secretaryHistoryQuery(
+  connectionId: string,
+  chatId: number,
+  query: SecretaryHistoryQuery,
+  position: (messageId: number) => { at: number; seq: number } | undefined,
+): { sql: string; params: (number | string)[]; ascending: boolean } | undefined {
+  // A backfilled message chat automation recorded too is read once, as chat automation has it.
+  const where = [
+    "m.chat_id = ?",
+    "(m.connection_id = ? OR m.source = 'envoy')",
+    `NOT (m.source = 'envoy' AND EXISTS (SELECT 1 FROM business_messages s
+         WHERE s.connection_id = ? AND s.chat_id = m.chat_id AND s.message_id = m.message_id))`,
+  ];
+  const params: (number | string)[] = [chatId, connectionId, connectionId];
+  if (query.since !== undefined) {
+    where.push("m.date >= ?");
+    params.push(query.since);
+  }
+  if (query.until !== undefined) {
+    where.push("m.date <= ?");
+    params.push(query.until);
+  }
+  for (const [id, op] of [
+    [query.before, "<"],
+    [query.after, ">"],
+  ] as const) {
+    if (id === undefined) {
+      continue;
+    }
+    const at = position(id);
+    if (at === undefined) {
+      return undefined;
+    }
+    // The send time bounds the index's range; the row breaks a tie within one millisecond.
+    where.push(`m.date ${op}= ? AND (m.date ${op} ? OR m.rowid ${op} ?)`);
+    params.push(at.at, at.at, at.seq);
+  }
+  const ascending = secretaryPageForward(query);
+  const order = ascending ? "" : " DESC";
+  // One more than the page: whether the window goes on past it.
+  params.push(Math.max(1, query.limit) + 1);
+  return {
+    sql: `SELECT m.rowid AS seq, m.connection_id, m.chat_id, m.message_id, m.outgoing, m.by_bot,
+                m.from_id, m.from_name, m.from_username, m.from_bot, m.kind, m.text, m.date,
+                m.edited_at, m.deleted_at, m.source, m.duration, m.file_id IS NOT NULL AS has_file,
+                m.transcript, m.transcript_status
+         FROM business_messages m
+         WHERE ${where.join(" AND ")}
+         ORDER BY m.date${order}, m.rowid${order} LIMIT ?`,
+    params,
+    ascending,
+  };
+}
+
+/** What one chat's work needs of it ({@link BusinessStore.chatFacts}). */
+export type BusinessChatFacts = Omit<BusinessChatRow, "messages" | "last" | "backfilled">;
+
+/**
+ * {@link BusinessStore.chatFacts}'s query (its parameters: {@link chatFactsParams}). Each part
+ * is one lookup by index: the primary key, the chat by send time, username and sender (schema 80).
+ */
+export const CHAT_FACTS_SQL = `
+  SELECT live,
+    -- Asked only of a chat not seen live: its rows are then a backfill's, the first one found.
+    CASE WHEN live THEN 1 ELSE EXISTS (SELECT 1 FROM business_messages
+      WHERE chat_id = ? AND source = 'envoy') END AS recorded,
+    (SELECT chat_name FROM business_messages WHERE chat_id = ? ORDER BY date DESC LIMIT 1) AS name,
+    (SELECT MAX(chat_username) FROM business_messages WHERE chat_id = ?) AS username,
+    EXISTS (SELECT 1 FROM business_messages
+            WHERE chat_id = ? AND from_bot = 1 AND outgoing = 0) AS bot,
+    EXISTS (SELECT 1 FROM business_messages
+            WHERE chat_id = ? AND from_bot = 0 AND outgoing = 0) AS person
+  FROM (SELECT EXISTS (SELECT 1 FROM business_messages
+          WHERE connection_id = ? AND chat_id = ?) AS live)`;
+
+export function chatFactsParams(connectionId: string, chatId: number): (string | number)[] {
+  return [chatId, chatId, chatId, chatId, chatId, connectionId, chatId];
 }
 
 /** A query of {@link BusinessStore.stored}. */
@@ -814,17 +910,24 @@ export class BusinessStore {
     );
   }
 
-  /** The connection's chats, most recent first. */
+  /**
+   * The owner's chats, most recent first: those of the connection (chat automation, live) and
+   * those an envoy backfill imported (docs/envoy.md#backfill), a chat only a backfill knows
+   * included. A message both recorded counts once. One aggregate over the record, for a list
+   * asked for; what one chat's work needs is {@link chatFacts}, by index.
+   */
   chats(connectionId: string): BusinessChatRow[] {
     const rows = this.#db
       .prepare(
         `SELECT chat_id, MAX(chat_name) AS name, MAX(chat_username) AS username,
                 MAX(CASE WHEN outgoing = 0 THEN from_bot ELSE 0 END) AS bot,
                 MAX(CASE WHEN outgoing = 0 AND from_bot = 0 THEN 1 ELSE 0 END) AS person,
-                COUNT(*) AS messages, MAX(date) AS last
-         FROM business_messages WHERE connection_id = ? GROUP BY chat_id ORDER BY last DESC`,
+                COUNT(DISTINCT message_id) AS messages, MAX(date) AS last,
+                MAX(connection_id = ?) AS live, MAX(source = 'envoy') AS backfilled
+         FROM business_messages WHERE connection_id = ? OR source = 'envoy'
+         GROUP BY chat_id ORDER BY last DESC`,
       )
-      .all(connectionId) as unknown as {
+      .all(connectionId, connectionId) as unknown as {
       chat_id: number;
       name: string | null;
       username: string | null;
@@ -832,6 +935,8 @@ export class BusinessStore {
       person: number;
       messages: number;
       last: number;
+      live: number;
+      backfilled: number;
     }[];
     return rows.map((row) => ({
       chatId: row.chat_id,
@@ -841,27 +946,121 @@ export class BusinessStore {
       person: row.bot !== 1 && row.person === 1,
       messages: row.messages,
       last: row.last,
+      live: row.live === 1,
+      backfilled: row.backfilled === 1,
     }));
   }
 
-  /** A chat's last `limit` messages, oldest first. */
-  messages(connectionId: string, chatId: number, limit: number): BusinessMessageRecord[] {
-    const rows = this.#db
-      .prepare(
-        `SELECT * FROM (SELECT chat_id, message_id, outgoing, by_bot, from_id, from_name, from_username, from_bot,
-                  kind, text, date, edited_at, deleted_at
-           FROM business_messages WHERE connection_id = ? AND chat_id = ?
-           ORDER BY date DESC, message_id DESC LIMIT ?) ORDER BY date, message_id`,
-      )
-      .all(connectionId, chatId, limit) as unknown as MessageRowShape[];
-    return rows.map((row) => {
-      const record = recordOf(row);
+  /**
+   * What one chat's work needs of it (history's header, a reply, a deletion's notice): its name
+   * (the latest message's), username, who wrote there, and whether chat automation recorded it
+   * on the connection (else only a backfill knows it). Every part a lookup by index, never the
+   * chat's rows; undefined when the record holds nothing of it.
+   */
+  chatFacts(connectionId: string, chatId: number): BusinessChatFacts | undefined {
+    const row = this.#db.prepare(CHAT_FACTS_SQL).get(...chatFactsParams(connectionId, chatId)) as {
+      live: number;
+      /** Recorded at all: seen live, else imported. */
+      recorded: number;
+      name: string | null;
+      username: string | null;
+      bot: number;
+      person: number;
+    };
+    if (row.recorded !== 1) {
+      return undefined;
+    }
+    return {
+      chatId,
+      ...(row.name !== null && { name: row.name }),
+      ...(row.username !== null && { username: row.username }),
+      bot: row.bot === 1,
+      person: row.bot !== 1 && row.person === 1,
+      live: row.live === 1,
+    };
+  }
+
+  /**
+   * A page of one chat's record for the secretary role (the `secretary` tool's history), oldest
+   * first: chat automation's messages on the connection and what an envoy backfill imported,
+   * each marked by its source; a message both recorded is read once, as chat automation has it.
+   * The window is `since`..`until` (send times), before and after a message of the chat; the
+   * page is its latest `limit`, or its earliest when only its start is given (paging forward).
+   * `more`: the window holds more past the page's far end. Read by index (schema 80): a page
+   * costs its own rows, never the chat's size. Undefined when `before` or `after` names no
+   * message of the chat's record.
+   */
+  history(
+    connectionId: string,
+    chatId: number,
+    query: SecretaryHistoryQuery,
+  ): { messages: BusinessMessageRecord[]; more: boolean } | undefined {
+    const plan = secretaryHistoryQuery(connectionId, chatId, query, (messageId) =>
+      this.#position(connectionId, chatId, messageId),
+    );
+    if (plan === undefined) {
+      return undefined;
+    }
+    const rows = this.#db.prepare(plan.sql).all(...plan.params) as unknown as (MessageRowShape & {
+      connection_id: string;
+      source: string;
+      duration: number | null;
+      has_file: number;
+      transcript: string | null;
+      transcript_status: string | null;
+    })[];
+    const limit = Math.max(1, query.limit);
+    const more = rows.length > limit;
+    const page = rows.slice(0, limit);
+    if (!plan.ascending) {
+      page.reverse();
+    }
+    const messages = page.map((row): BusinessMessageRecord => {
+      const transcript = transcriptOf(row.transcript_status, row.transcript);
+      const record: BusinessMessageRecord = {
+        ...recordOf(row),
+        ...(row.source === "envoy" && { backfilled: true }),
+        ...((row.kind === "voice" || row.kind === "video_note") && {
+          note: {
+            kind: row.kind,
+            ...(row.duration !== null && { duration: row.duration }),
+            file: row.has_file === 1,
+            ...(transcript !== undefined && { transcript }),
+          },
+        }),
+      };
       if (row.edited_at === null) {
         return record;
       }
-      const versions = this.versions(connectionId, chatId, row.message_id);
+      // Earlier versions are kept for what chat automation saw edited (a backfill has none).
+      const versions = this.versions(row.connection_id, chatId, row.message_id);
       return versions.length === 0 ? record : { ...record, versions };
     });
+    return { messages, more };
+  }
+
+  /** Where a message of a chat's record sits in it (send time, row), as history reads it. */
+  #position(
+    connectionId: string,
+    chatId: number,
+    messageId: number,
+  ): { at: number; seq: number } | undefined {
+    // Chat automation's row first: the one history shows when both recorded the message.
+    const row = this.#db
+      .prepare(
+        `SELECT date, rowid AS seq FROM business_messages
+         WHERE chat_id = ? AND message_id = ? AND (connection_id = ? OR source = 'envoy')
+         ORDER BY connection_id = ? DESC LIMIT 1`,
+      )
+      .get(chatId, messageId, connectionId, connectionId) as
+      | { date: number; seq: number }
+      | undefined;
+    return row === undefined ? undefined : { at: row.date, seq: row.seq };
+  }
+
+  /** A chat's last `limit` messages, oldest first (both sources, as {@link history}). */
+  messages(connectionId: string, chatId: number, limit: number): BusinessMessageRecord[] {
+    return this.history(connectionId, chatId, { limit })?.messages ?? [];
   }
 
   /**

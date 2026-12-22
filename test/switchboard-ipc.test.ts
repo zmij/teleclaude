@@ -8,7 +8,7 @@ import { ChannelError } from "../src/shared/extension-channel.js";
 import { isUuid } from "../src/shared/identity.js";
 import type { SessionEvent } from "../src/shared/protocol.js";
 import type { RoleDefinition } from "../src/shared/roles.js";
-import type { BusinessMessageEvent } from "../src/shared/secretary.js";
+import type { BusinessMessageEvent, SecretaryHistoryPage } from "../src/shared/secretary.js";
 import { type SpanRecord, type TraceContext, Tracer } from "../src/shared/telemetry/traces.js";
 import {
   type DraftRequest,
@@ -3764,6 +3764,8 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
 
   it("gives secretary mode's chats only to the secretary role (secretary)", async () => {
     const replies: [number, string][] = [];
+    const pages: [number, SecretaryHistoryPage][] = [];
+    const transcribed: [number, number, boolean][] = [];
     await start(undefined, {
       roles: {
         default: "generic",
@@ -3776,12 +3778,27 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
         role: () => "secretary",
         connections: () => [],
         chats: () => [],
-        history: () => ({ action: "history", chat: undefined, messages: [] }),
+        history: (chatId, page) => {
+          pages.push([chatId, page]);
+          return { action: "history", chat: undefined, messages: [] };
+        },
         reply: async (chatId, text) => {
           replies.push([chatId, text]);
           return 7;
         },
         set: () => ({ action: "set", chat: "1", route: false, reply: false, source: "config" }),
+        transcribe: async (chatId, messageId, retry) => {
+          transcribed.push([chatId, messageId, retry]);
+          return {
+            action: "transcribe",
+            chatId,
+            messageId,
+            kind: "voice",
+            outgoing: false,
+            text: "spoken",
+            stored: false,
+          };
+        },
       },
     });
     const a = await session("a");
@@ -3820,6 +3837,37 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     });
     expect(sent.secretary).toEqual({ action: "reply", messageId: 7 });
     expect(replies).toEqual([[77, "hi"]]);
+    // History's page and a note's transcript: the role's too; the page's limit at most 200.
+    await expect(
+      ctl({ type: "secretary", sessionId: "a", action: "history", chatId: 77 }),
+    ).rejects.toThrow(/for the secretary role only/);
+    await expect(
+      ctl({ type: "secretary", sessionId: "a", action: "transcribe", chatId: 77, messageId: 5 }),
+    ).rejects.toThrow(/for the secretary role only/);
+    expect(transcribed).toEqual([]);
+    await ctl({
+      type: "secretary",
+      sessionId: "b",
+      action: "history",
+      chatId: 77,
+      limit: 5_000,
+      before: 40,
+      since: 1_000,
+    });
+    expect(pages).toEqual([[77, { limit: 200, before: 40, since: 1_000 }]]);
+    const heard = await ctl({
+      type: "secretary",
+      sessionId: "b",
+      action: "transcribe",
+      chatId: 77,
+      messageId: 5,
+      retry: true,
+    });
+    expect(heard.secretary).toMatchObject({ action: "transcribe", text: "spoken" });
+    expect(transcribed).toEqual([[77, 5, true]]);
+    await expect(
+      ctl({ type: "secretary", sessionId: "b", action: "transcribe", chatId: 77 }),
+    ).rejects.toThrow(/transcribe needs messageId/);
   });
 
   it("gives the owner's DM to the secretary role when one is attached, else the front desk", async () => {

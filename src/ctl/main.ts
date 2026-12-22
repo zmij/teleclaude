@@ -121,7 +121,7 @@
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
 //   node ctl.mjs logs --session <id> [--bot <name>]  < query JSON ({"since":"1h","level":"warn","mode":"summary"}; see src/shared/telemetry/query.ts)
 //   node ctl.mjs topics --session <id> [--bot <name>] [--chat <id>]   (topics the bot has seen, with links)
-//   node ctl.mjs secretary --session <id> [--bot <name>] [--action=connections|chats|history|reply|set] [--chat <id>] [--username @name] [--limit <n>] [--route on|off] [--reply on|off]
+//   node ctl.mjs secretary --session <id> [--bot <name>] [--action=connections|chats|history|reply|set|transcribe] [--chat <id>] [--username @name] [--limit <n>] [--before-id <id>] [--after-id <id>] [--since <span|ISO>] [--until <span|ISO>] [--message <id>] [--retry] [--route on|off] [--reply on|off]
 //                                         (secretary mode; a reply's text on stdin)
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
@@ -305,6 +305,9 @@ const options = {
   resume: { type: "boolean" },
   last: { type: "string" },
   "since-id": { type: "string" },
+  // secretary history: before or after a message of the chat (its id).
+  "before-id": { type: "string" },
+  "after-id": { type: "string" },
   ids: { type: "string" },
   "after-instruction": { type: "boolean" },
   unread: { type: "boolean" },
@@ -1135,18 +1138,29 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: "topics", sessionId, ...(chatId !== undefined && { chatId }) };
     }
     case "secretary": {
-      // Secretary mode: --action=connections|chats|history|reply|set; a reply's text on stdin.
-      // set: --chat=<id> or --username=@name, --route=on|off and/or --reply=on|off.
+      // Secretary mode: --action=connections|chats|history|reply|set|transcribe; a reply's text
+      // on stdin. set: --chat=<id> or --username=@name, --route=on|off and/or --reply=on|off.
+      // history: --before-id/--after-id (message ids), --since/--until (a span back or ISO).
+      // transcribe: --chat=<id> --message=<id> [--retry].
       const action = values.action ?? "connections";
       if (
         action !== "connections" &&
         action !== "chats" &&
         action !== "history" &&
         action !== "reply" &&
-        action !== "set"
+        action !== "set" &&
+        action !== "transcribe"
       ) {
-        throw new Error("--action must be connections, chats, history, reply or set");
+        throw new Error("--action must be connections, chats, history, reply, set or transcribe");
       }
+      const now = Date.now();
+      const before = integer("before-id", values["before-id"]);
+      const after = integer("after-id", values["after-id"]);
+      const since =
+        values.since === undefined ? undefined : parseTimePoint(values.since, now, "since");
+      const until =
+        values.until === undefined ? undefined : parseTimePoint(values.until, now, "until");
+      const messageId = integer("message", values.message);
       const chatId = integer("chat", values.chat);
       const onOff = (name: string, value: string | undefined): boolean | undefined => {
         if (value === undefined) {
@@ -1168,6 +1182,12 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(chatId !== undefined && { chatId }),
         ...(values.username !== undefined && { chat: values.username }),
         ...(limit !== undefined && { limit }),
+        ...(before !== undefined && { before }),
+        ...(after !== undefined && { after }),
+        ...(since !== undefined && { since }),
+        ...(until !== undefined && { until }),
+        ...(messageId !== undefined && { messageId }),
+        ...(values.retry === true && { retry: true }),
         ...(text !== undefined && { text }),
         ...(route !== undefined && { route }),
         ...(reply !== undefined && { reply }),

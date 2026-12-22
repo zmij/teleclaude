@@ -377,8 +377,9 @@ describe("the owner's backfill, on the switchboard", () => {
     store.business.recordBackfilled("personal", 8, undefined, 2_000);
     store.business.recordBackfilled("anna", 7, 800, 3_000);
     store.business.renameEnvoyAccount("personal", "anna");
-    expect(store.business.messages(envoyConnectionId("personal"), 7, 10)).toEqual([]);
-    expect(store.business.messages(envoyConnectionId("anna"), 7, 10)).toHaveLength(1);
+    // The message's connection is the new name's (`live` reads "of this connection").
+    expect(store.business.chatFacts(envoyConnectionId("personal"), 7)?.live).toBe(false);
+    expect(store.business.chatFacts(envoyConnectionId("anna"), 7)).toMatchObject({ live: true });
     expect(store.business.note(7, 1)?.media.fileId).toBe(envoyNoteFileId("anna", 7, 1));
     expect(store.business.backfilledChats("personal").size).toBe(0);
     // The earlier of the two reads is kept; a whole history stays whole.

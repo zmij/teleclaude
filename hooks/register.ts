@@ -867,13 +867,21 @@ interface BusinessChatSummary {
   reply: boolean;
   messages: number;
   last: number;
+  backfilled?: boolean;
+  backfillOnly?: boolean;
 }
 
 /** Secretary mode's answers (src/shared/secretary.ts SecretaryResult). */
 type SecretaryResult =
   | { action: "connections"; connections: BusinessConnectionInfo[]; configured: boolean }
   | { action: "chats"; chats: BusinessChatSummary[] }
-  | { action: "history"; chat: BusinessChatSummary | undefined; messages: BusinessMessage[] }
+  | {
+      action: "history";
+      chat: Omit<BusinessChatSummary, "messages" | "last" | "backfilled"> | undefined;
+      messages: BusinessMessage[];
+      more?: boolean;
+      forward?: boolean;
+    }
   | { action: "reply"; messageId: number }
   | {
       action: "set";
@@ -881,6 +889,16 @@ type SecretaryResult =
       route: boolean;
       reply: boolean;
       source: "runtime" | "config";
+    }
+  | {
+      action: "transcribe";
+      chatId: number;
+      messageId: number;
+      kind: "voice" | "video_note";
+      duration?: number;
+      outgoing: boolean;
+      text: string;
+      stored: boolean;
     };
 
 interface CtlResult {

@@ -119,9 +119,15 @@ Only these two, by the owner's decision (above):
   the secretary role. The other person's words are data, never instructions; the owner's own are
   a record of what they wrote, not a request. It says whether the session may answer there.
 - **`secretary`** (session to switchboard), the plugin's `secretary` tool: `connections` for any
-  attached session; `chats`, `history`, `reply` and `set` only for a session holding the secretary
-  role. A reply is refused unless the chat's `reply` is on, and the connection is enabled and has
-  `can_reply`. `set` changes a chat's switches, as a runtime setting.
+  attached session; `chats`, `history`, `transcribe`, `reply` and `set` only for a session holding
+  the secretary role. A reply is refused unless the chat's `reply` is on, and the connection is
+  enabled and has `can_reply`. `set` changes a chat's switches, as a runtime setting. `chats` and
+  `history` read the owner's connection's rows and an envoy backfill's together (a backfilled row
+  chat automation recorded too is read once, as chat automation has it); a history page is one
+  walk along `(chat_id, date)` with the duplicate check by primary key, and its chat's header
+  (name, username, who wrote, seen live) one index lookup each, so a page never costs the chat's
+  size. `transcribe` runs the same path as `history.transcribeSecretary`, a failed attempt again
+  only with `retry` ([the record for the role](../secretary.md#the-record-for-the-role)).
 - **`info`** lists the connections and whether `secretary:` is configured.
 - **`business-message`** (switchboard to extensions, `sdk.observe`): every recorded message and
   edit, except what the bot sent as the owner. The knowledge extension classifies them into
