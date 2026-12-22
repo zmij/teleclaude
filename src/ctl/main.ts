@@ -1136,7 +1136,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     case "secretary": {
       // Secretary mode: --action=connections|chats|history|reply|set; a reply's text on stdin.
-      // set: --chat=<id> or --username=@name, --route=on|off and/or --reply=on|off.
+      // set: --chat=<id> or --username=@name (or * for the default), --route=on|off and/or --reply=on|off.
       const action = values.action ?? "connections";
       if (
         action !== "connections" &&

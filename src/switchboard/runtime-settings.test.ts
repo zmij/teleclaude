@@ -268,6 +268,7 @@ describe("RuntimeSettings", () => {
           secretary = written;
         },
         overrides: () => overrides,
+        defaultOverride: () => undefined,
         clear: () => {
           overrides = [];
         },
@@ -308,6 +309,80 @@ describe("RuntimeSettings", () => {
       { id: 77, route: false, reply: true },
       { id: 88, route: false, reply: true },
     ]);
+  });
+
+  it("lists and saves the secretary default, keeping a chat with both switches off listed", async () => {
+    await writeFile(
+      file,
+      [
+        "telegram:",
+        "  alpha_bot:",
+        `    api-key: "${TOKEN}"`,
+        "    owner-id: 1001",
+        "    roles:",
+        "      secretary: { dispatch: first-available }",
+        "    secretary:",
+        "      chats:",
+        "        - 77",
+        "",
+      ].join("\n"),
+      { mode: 0o600 },
+    );
+    let secretary = (await loadConfig(file)).bots.get("alpha_bot")?.secretary;
+    expect(secretary?.default).toBeUndefined();
+    let runtimeDefault: { route: boolean; reply: boolean } | undefined = {
+      route: false,
+      reply: true,
+    };
+    let overrides: SecretaryChatSetting[] = [
+      // Off on its own: with replies on by default, it must stay listed to stay off.
+      { key: "77", route: false, reply: false },
+      // What the default gives it once saved: not an override.
+      { key: "88", route: false, reply: true },
+    ];
+    const settings = new RuntimeSettings({
+      bot: BOT,
+      configFile: file,
+      allWatch: new AllWatch([], new MemoryAllWatches()),
+      budgetAlert: budget(false),
+      secretaryChats: {
+        configured: () => secretary,
+        adoptConfig: (written) => {
+          secretary = written;
+        },
+        overrides: () => overrides,
+        defaultOverride: () => runtimeDefault,
+        clear: () => {
+          overrides = [];
+          runtimeDefault = undefined;
+        },
+      },
+      now: () => T,
+    });
+    const report = await settings.report();
+    expect(report.overrides).toEqual([
+      {
+        setting: "secretary.default",
+        by: "/secretary",
+        config: "not set",
+        runtime: "route off, reply on",
+      },
+      {
+        setting: "secretary.chats.77",
+        by: "/secretary",
+        config: "route on, reply off",
+        runtime: "route off, reply off",
+      },
+    ]);
+    await settings.save(report.fingerprint);
+    const written = parse(await readFile(file, "utf8")).telegram.alpha_bot.secretary;
+    expect(written.default).toEqual({ route: false, reply: true });
+    expect(written.chats).toEqual([{ chat: 77, route: false, reply: false }]);
+    expect(runtimeDefault).toBeUndefined();
+    expect(overrides).toEqual([]);
+    expect(secretary?.default).toEqual({ route: false, reply: true });
+    // Once saved, the config alone says it: nothing is left to save.
+    expect(settings.overrides()).toEqual([]);
   });
 
   it("can't save a managed bot's settings: it has no section of its own", async () => {
