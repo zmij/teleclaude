@@ -13,6 +13,7 @@ import {
   type AppRouteAnswer,
   type AppRouteTypeDefinition,
   type ButtonAnswer,
+  type ButtonEdit,
   type ButtonPress,
   type Caller,
   COMMAND_NAME,
@@ -1727,6 +1728,11 @@ export class ExtensionHost {
     answer: (text?: string, alert?: boolean) => Promise<void>,
     /** Sends a message only the presser sees (before the press is answered). */
     ephemeral?: (text: string, keyboard: InlineKeyboard | undefined) => Promise<void>,
+    /**
+     * Edits the message whose button was pressed (`ButtonAnswer.edit`): its
+     * text (none keeps it) and its buttons (an empty keyboard removes them).
+     */
+    edit?: (change: PressedMessageEdit) => Promise<void>,
   ): Promise<boolean> {
     if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
       return false;
@@ -1747,6 +1753,9 @@ export class ExtensionHost {
           buttons === undefined ? undefined : extensionKeyboard(prefixed(loaded.name, buttons)),
         );
       }
+      if (result?.edit !== undefined) {
+        await this.#editPressed(loaded.name, result.edit, edit);
+      }
       await answer(result?.toast, result?.alert);
     } catch (error) {
       this.#deps.events.warn("extension.press_failed", "an extension's button press failed", {
@@ -1756,6 +1765,35 @@ export class ExtensionHost {
       await answer();
     }
     return true;
+  }
+
+  /** A press's `edit` of its own message: done, or logged when it can't be (the toast still goes). */
+  async #editPressed(
+    extension: string,
+    change: ButtonEdit,
+    edit: ((change: PressedMessageEdit) => Promise<void>) | undefined,
+  ): Promise<void> {
+    if (edit === undefined) {
+      this.#deps.events.warn(
+        "extension.press_edit_failed",
+        "an extension's pressed message could not be edited",
+        { extension, error: "this bot can't edit pressed messages" },
+      );
+      return;
+    }
+    try {
+      await edit({
+        ...(change.text !== undefined && { text: change.text }),
+        ...(change.format !== undefined && { format: change.format }),
+        keyboard: extensionKeyboard(prefixed(extension, change.buttons ?? [])),
+      });
+    } catch (error) {
+      this.#deps.events.warn(
+        "extension.press_edit_failed",
+        "an extension's pressed message could not be edited",
+        { extension, error: (error as Error).message },
+      );
+    }
   }
 
   /** Status lines: each extension, on or why off, with its own lines. */
@@ -1980,6 +2018,15 @@ export function readSecretaryHistory(
 }
 
 /** Telegram's keyboard for an extension's buttons (their data already prefixed). */
+/** What a pressed message becomes (an extension's `ButtonAnswer.edit`, its buttons prefixed). */
+export interface PressedMessageEdit {
+  /** The new text; none keeps the text. */
+  text?: string;
+  format?: "plain" | "markdown" | "html";
+  /** Its buttons; an empty keyboard removes them. */
+  keyboard: InlineKeyboard;
+}
+
 export function extensionKeyboard(rows: ExtensionButton[][]): InlineKeyboard {
   return {
     inline_keyboard: rows.map((row) =>

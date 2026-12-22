@@ -294,7 +294,7 @@ function harness(
     ...(secretaryMessages !== undefined && { secretary: fakeSecretary(secretaryMessages) }),
     ...(transcription !== undefined && { transcription }),
     button: (text, data) => ({ text, data }),
-    writeKind: async () => {},
+    writeKind: async () => ({ files: [], backups: [] }),
     now: () => h.clock.now,
     setTimer: (ms, run) => {
       const timer = { ms, run, cancelled: false };
@@ -551,6 +551,23 @@ describe("/concerns backfill", () => {
     expect(await h.command("2026-11-01")).toBeUndefined();
     await h.press(startData(h));
     expect(await h.command("")).toMatch(/A backfill is running already/);
+  });
+
+  it("closes a second plan started while one runs", async () => {
+    const h = harness(conversation(CHAT, 5, 40, 3));
+    await h.command("");
+    const first = startData(h);
+    await h.command("");
+    const second = startData(h);
+    await h.press(first);
+    const edits = h.edits.length;
+    expect(await h.press(second)).toMatchObject({ toast: "A backfill is running already." });
+    expect(h.edits.slice(edits)).toEqual([
+      expect.objectContaining({
+        text: "Backfill of project default: not started, a backfill is running already.",
+        options: { buttons: [] },
+      }),
+    ]);
   });
 
   it("stops on the owner's Stop, keeping what was read", async () => {

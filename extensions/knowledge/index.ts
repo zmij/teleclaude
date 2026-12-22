@@ -120,12 +120,13 @@ export function knowledgeExtension(
         },
         button: (text, data) => sdk.buttons.callback(text, data),
         writeKind: async (project, kind, kindConfig) => {
-          await sdk.settings.edit("owner", [
+          const outcome = await sdk.settings.edit("owner", [
             {
               path: ["projects", project, "kinds", kind],
               value: formatKind(kindConfig),
             },
           ]);
+          return { files: outcome.files, backups: outcome.backups };
         },
         openDialogue: async (params) => {
           await dialogue?.open({

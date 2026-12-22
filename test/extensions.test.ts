@@ -14,6 +14,7 @@ import {
   type BundledManifest,
   ExtensionHost,
   extensionKeyboard,
+  type PressedMessageEdit,
   readHistory,
   withExtensionPaths,
   withPathManifests,
@@ -441,6 +442,52 @@ describe("ExtensionHost", () => {
         async () => {},
       ),
     ).toBe(false);
+    await extensions.stop();
+  });
+
+  it("edits the pressed message as a press answers, and logs an edit that fails", async () => {
+    const { extensions } = await host({ probe: {} });
+    const answers: (string | undefined)[] = [];
+    const edits: PressedMessageEdit[] = [];
+    const press = (data: string, edit?: (change: PressedMessageEdit) => Promise<void>) =>
+      extensions.onPress(
+        `x:probe:${data}`,
+        { chatId: -100, messageId: 9, user: { id: 7 } },
+        async (text) => void answers.push(text),
+        undefined,
+        edit,
+      );
+    const record = async (change: PressedMessageEdit) => void edits.push(change);
+    expect(await press("answer", record)).toBe(true);
+    expect(await press("close", record)).toBe(true);
+    // A press that edits nothing leaves the message alone.
+    expect(await press("ack", record)).toBe(true);
+    expect(edits).toEqual([
+      {
+        text: "answered",
+        keyboard: { inline_keyboard: [[{ text: "Undo", callback_data: "x:probe:undo" }]] },
+      },
+      // No text: the text stays; no buttons: they all go.
+      { keyboard: { inline_keyboard: [] } },
+    ]);
+    expect(answers).toEqual(["pressed answer", "pressed close", "pressed ack"]);
+    // A failed edit is logged, and the toast still answers.
+    expect(
+      await press("answer", async () => {
+        throw new Error("message to edit not found");
+      }),
+    ).toBe(true);
+    expect(answers.at(-1)).toBe("pressed answer");
+    expect(
+      logs.some(
+        (line) =>
+          line.includes("extension.press_edit_failed") &&
+          line.includes("message to edit not found"),
+      ),
+    ).toBe(true);
+    // A host that can't edit logs that too, and still answers.
+    expect(await press("close")).toBe(true);
+    expect(answers.at(-1)).toBe("pressed close");
     await extensions.stop();
   });
 

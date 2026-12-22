@@ -12158,6 +12158,67 @@ lines.on("line", async (line) => {
     });
   });
 
+  it("edits the message whose extension button was pressed, as the press answers", async () => {
+    await switchboard.stop();
+    switchboard = await startSwitchboard({
+      bot: { ...bot, extensions: [{ name: "asker", value: {}, where: "test" }] },
+      telegram,
+      store,
+      socketPath,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      log: () => {},
+      extensionDataDir: path.join(dir, "ext-asker"),
+      loadExtension: async (name) =>
+        name === "asker"
+          ? {
+              name: "asker",
+              activate: (sdk) => {
+                sdk.buttons.onPress(async (press) =>
+                  press.data === "yes"
+                    ? { toast: "Done.", edit: { text: "Question?\n\nDone." } }
+                    : { toast: "Already answered.", edit: {} },
+                );
+              },
+            }
+          : undefined,
+    });
+    const press = (id: string, data: string, messageId: number) =>
+      telegram.press({
+        id,
+        from: { id: OWNER, first_name: "x" },
+        message: { message_id: messageId, chat: { id: OWNER } },
+        data: `x:asker:${data}`,
+      });
+    const callsBefore = telegram.apiCalls.length;
+    await press("cb-yes", "yes", 41);
+    await press("cb-stale", "stale", 42);
+    expect(telegram.apiCalls.slice(callsBefore)).toEqual([
+      {
+        method: "editMessageText",
+        params: {
+          chat_id: OWNER,
+          message_id: 41,
+          text: "Question?\n\nDone.",
+          reply_markup: { inline_keyboard: [] },
+        },
+      },
+      {
+        method: "editMessageReplyMarkup",
+        params: { chat_id: OWNER, message_id: 42, reply_markup: { inline_keyboard: [] } },
+      },
+    ]);
+    expect(telegram.answered.slice(-2)).toEqual([
+      { id: "cb-yes", text: "Done." },
+      { id: "cb-stale", text: "Already answered." },
+    ]);
+    // An edit Telegram refuses still lets the toast answer.
+    telegram.apiErrors.set("editMessageText", "Bad Request: message to edit not found");
+    await press("cb-again", "yes", 43);
+    expect(telegram.answered.at(-1)).toEqual({ id: "cb-again", text: "Done." });
+    telegram.apiErrors.delete("editMessageText");
+  });
+
   it("tells an extension that observes what the bot sees, never of strangers", async () => {
     await switchboard.stop();
     const seen: unknown[] = [];

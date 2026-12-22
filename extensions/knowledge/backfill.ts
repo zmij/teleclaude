@@ -979,6 +979,10 @@ export class Backfill {
       return { toast: "Cancelled." };
     }
     if (this.#job !== undefined) {
+      // The plan is used up: its buttons go, so it is plain it did not start.
+      await close(
+        `Backfill of project ${plan.project}: not started, a backfill is running already.`,
+      );
       return { toast: "A backfill is running already.", alert: true };
     }
     const config = this.#deps.host.config().projects.get(plan.project);

@@ -4793,6 +4793,40 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           log(`sending a message to a presser failed: ${(error as Error).message}`);
         }
       },
+      // The pressed message itself, and no other: the press says which it is.
+      async (change) => {
+        if (message.ephemeral_message_id !== undefined) {
+          throw new Error("a message only one person sees can't be edited here");
+        }
+        try {
+          if (change.text === undefined) {
+            await telegram.callApi("editMessageReplyMarkup", {
+              chat_id: message.chat.id,
+              message_id: message.message_id,
+              reply_markup: change.keyboard,
+            });
+            return;
+          }
+          const formatted = formatText(change.text, change.format);
+          await telegram.callApi("editMessageText", {
+            chat_id: message.chat.id,
+            message_id: message.message_id,
+            text: formatted.text,
+            ...(formatted.entities !== undefined &&
+              formatted.entities.length > 0 && { entities: formatted.entities }),
+            reply_markup: change.keyboard,
+          });
+          const own = store.ownMessage(message.chat.id, { messageId: message.message_id });
+          if (own !== undefined) {
+            store.recordEdit(own, formatted.text, "switchboard");
+          }
+        } catch (error) {
+          // A second press on a message already edited: nothing left to change.
+          if (!/message is not modified/i.test((error as Error).message)) {
+            throw error;
+          }
+        }
+      },
     );
   };
 
