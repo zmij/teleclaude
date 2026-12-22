@@ -4,6 +4,7 @@ import type { Secret } from "../shared/config.js";
 import {
   type AccountState,
   accountFiles,
+  type DialogEntry,
   type EnvoyReply,
   type EnvoyRequest,
   envoyPaths,
@@ -160,6 +161,13 @@ class FakeClient implements TelegramClient {
   }
   async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
     this.downloads.push({ chatId, messageId, file });
+  }
+  /** The account's private chats with people, as Telegram lists them. */
+  readonly dialogList: DialogEntry[] = [];
+  async dialogs(): Promise<DialogEntry[]> {
+    const call = this.options.calls("messages.getDialogs");
+    call.end("ok");
+    return this.dialogList;
   }
   async database(): Promise<SqlDatabase> {
     return this.db as unknown as SqlDatabase;
@@ -1093,5 +1101,54 @@ describe("a backfill from the bot", () => {
       },
     ]);
     expect(fs.entries.get(files.audit)?.text).toContain('"action":"upload.getFile","chatId":7');
+  });
+});
+
+describe("the chat list for the bot", () => {
+  it("tells the account's private chats a page at a time, with a span of counts only", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, library, links } = make(setUp(), { tracer });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    for (let id = 1; id <= 250; id += 1) {
+      client.dialogList.push({ chatId: id, name: `Person ${id}`, lastAt: 1000 - id });
+    }
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-dialogs",
+      account: "personal",
+      request: "d1",
+    });
+    const pages = () =>
+      links.requests
+        .map((each) => each.body as { type: string; dialogs: DialogEntry[]; done: boolean })
+        .filter((body) => body.type === "account-dialogs");
+    for (let i = 0; i < 100 && !pages().some((page) => page.done); i += 1) {
+      await flush(2);
+    }
+    expect(pages().map((page) => [page.dialogs.length, page.done])).toEqual([
+      [200, false],
+      [50, true],
+    ]);
+    const span = spans.find((each) => each.name === "dialogs");
+    expect(span?.attributes).toMatchObject({ "teleclaude.envoy.dialogs": 250 });
+    expect(JSON.stringify(spans)).not.toContain("Person");
+  });
+
+  it("tells why when the account isn't logged in", async () => {
+    const { envoy, links } = make(new FakeFiles().file(paths.file, YAML));
+    await envoy.sync();
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-dialogs",
+      account: "personal",
+      request: "d1",
+    });
+    await flush(5);
+    expect(links.requests.at(-1)?.body).toMatchObject({
+      type: "account-dialogs",
+      dialogs: [],
+      done: true,
+      error: expect.stringContaining("isn't logged in"),
+    });
   });
 });

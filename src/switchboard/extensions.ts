@@ -1770,6 +1770,29 @@ export class ExtensionHost {
     });
   }
 
+  /**
+   * What the extensions do with history imported into secretary mode's record
+   * (their status's `imports`), for `/backfill`: what follows an import, and
+   * how that work stands now.
+   */
+  importFollowUps(): { follows: string[]; progress: string[] } {
+    const follows: string[] = [];
+    const progress: string[] = [];
+    for (const loaded of this.#loaded.values()) {
+      if (loaded.error !== undefined || loaded.status === undefined) {
+        continue;
+      }
+      const imports = this.#statusOf(loaded).imports;
+      if (typeof imports?.follows === "string") {
+        follows.push(imports.follows);
+      }
+      if (typeof imports?.progress === "string") {
+        progress.push(imports.progress);
+      }
+    }
+    return { follows, progress };
+  }
+
   /** Each extension's health, for doctor. */
   health(): { extension: string; ok: boolean; message: string }[] {
     return [...this.#loaded.values()].map((loaded) => {
@@ -1924,6 +1947,9 @@ export function readSecretaryHistory(
       since: query.since,
       until: query.until,
       after: query.after,
+      ...(Array.isArray(query.chats) && {
+        chats: query.chats.filter((chat) => Number.isSafeInteger(chat)),
+      }),
       limit: query.limit,
     })
     .map((row) => ({

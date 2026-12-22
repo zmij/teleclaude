@@ -47,6 +47,7 @@ import {
   BUSINESS_SOURCE_COLUMNS,
   BUSINESS_SOURCE_INDEX,
   BusinessStore,
+  ENVOY_BACKFILLED_SCHEMA,
 } from "./business-store.js";
 import { rekeyChat, storedChatTitle } from "./chat-migration.js";
 import { DIALOGS_SCHEMA, DialogStore } from "./dialogs.js";
@@ -146,7 +147,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 78;
+const SCHEMA_VERSION = 79;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1174,6 +1175,11 @@ export class MessageStore {
         }
       }
       db.exec(BUSINESS_SOURCE_INDEX);
+    }
+    if (version < 79) {
+      // 78 → 79: the chats an envoy backfill read, and how far back (business-store.ts), so a
+      // lazy backfill runs once per chat; none before it.
+      db.exec(ENVOY_BACKFILLED_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

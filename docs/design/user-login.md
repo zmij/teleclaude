@@ -52,7 +52,11 @@ The owner's decisions on the first draft's questions (2026-12-21):
    with secretary mode, within what chat automation lets the bot do; the login doesn't take them.
 3. **Fetching history is user-triggered only.** A tool that pulls a chat's history through the
    account runs only on the user's word: a Telegram command of theirs, or a harness command that
-   asks them to acknowledge it. No session starts one on its own.
+   asks them to acknowledge it. No session starts one on its own. _Changed 2026-12-22 (the
+   owner's decision):_ the owner's **lazy backfill** setting is such a word: with it on (in
+   `/backfill`, or the config's `envoy.lazy-backfill`), a person's first message in a private chat
+   no backfill read yet starts a backfill of that chat, as far back as the owner chose. The
+   owner turns it on; a session still never starts one.
 4. **Read marks are configuration**, and concern only the (deferred) live feed of the account; the
    secretary's live updates come through chat automation and aren't affected.
 5. **Groups and channels are an allowlist** (when groups are built): only those listed are read,
@@ -507,7 +511,7 @@ between 1 and 100" ([Pagination](https://core.telegram.org/api/offsets)). Telegr
 is enough.
 
 **On the owner's word:** a backfill runs only when the owner starts it, for the chats they name or
-all of chat automation's ([decided](#decided)). It marks nothing read: `getHistory` doesn't, and
+all of chat automation's, or by the owner's lazy backfill setting ([decided](#decided), 3). It marks nothing read: `getHistory` doesn't, and
 the service doesn't call `messages.readHistory` for it.
 
 **Limits:** none published; `FLOOD_WAIT_X` as it comes. Secret chats aren't readable. Messages
@@ -544,11 +548,37 @@ Two points:
 
 #### The backfill, as built
 
-- **The owner's word:** `/envoy`'s 📥 Backfill (the record's chats, all their history, after a
-  confirmation) or `/envoy backfill [span] [chat ...]`, in the owner's private chat. No session
-  tool or harness command starts one; the harness command acknowledged by the owner is not built.
-  Without `secretary:` there is no record to import into, and the backfill doesn't start. No
-  `backfill:` key in the bot's config: the owner's press is the opt-in.
+- **The owner's word:** `/backfill` (`src/switchboard/backfill-form.ts`), a dialogue in the
+  owner's private chat: the chats chosen from the account's chat list (the envoy's
+  `messages.getDialogs`, asked with `envoy-dialogs` and told back in pages of 200 with
+  `account-dialogs`, people only, newest first; the record's chats marked, all of them at one
+  press, a typed search), the span (1, 3 or 6 months, 1 year, the full history, or typed), a
+  confirmation, then the run, whose progress and stop the dialogue shows; or
+  `/backfill [span] [chat ...]` at once. `/envoy` only opens it. No session tool or harness command
+  starts one; the harness command acknowledged by the owner is not built. Without `secretary:`
+  there is no record to import into, and the backfill doesn't start. No `backfill:` key in the
+  bot's config: the owner's press is the opt-in.
+- **The lazy backfill** (decided 3, changed 2026-12-22): the owner's setting in `/backfill` (the
+  bot-settings store's `envoy-lazy-backfill`), or the config's `envoy.lazy-backfill`, which wins:
+  off (the default), or a span (1 year when turned on without one) or the full history. Secretary
+  mode tells the backfill of a person's new message (not the owner's, not an edit, not a bot's);
+  a chat no backfill read (the store's `envoy_backfilled`, schema 79: each chat a run read, with
+  how far back; a longer run later extends it) and not taken since the switchboard started waits
+  for the next lazy run. Batched: whatever waits when a run can start goes in one run (one in
+  flight, one trailing), with no timer and no cap. An owner's backfill asked while a lazy one runs
+  waits for it, ahead of the lazy chats. Quiet: no progress message; the owner hears only of a
+  failure (the same failure twice in a row once).
+- **What follows:** each chat's import is handed on to the extensions as an observed
+  `secretary-imported` event (the chats, `since`, `until`; never a text), as each chat is done, and
+  for a chat read only in part at the run's end. The knowledge extension reads it through its
+  backfill's job (an import job: its project that collects `secretary`, only those chats, that
+  span; `sdk.history.secretaryMessages` takes `chats`), not a second pipeline: the job already
+  reads the record chat by chat, at its pace, skipping what was seen live or read, and transcribes
+  the notes first (with `transcribe-live`). One job at a time; imports told meanwhile wait as one
+  trailing job. The hand-off is a span under the run's, and the extensions are told inside it, so
+  the work they start from it is traced under the run. The extensions say what follows an import
+  and how it stands through their status (`imports`), which `/backfill` shows; model calls stay in
+  the extension.
 - **The wire:** the switchboard pushes `envoy-history` (the run, the chats, `since`) and
   `envoy-history-cancel` on the account's link; the envoy answers with `account-history` requests
   (a page of a chat's messages, a chat done or failed, a flood wait, done or failed), the next one

@@ -51,6 +51,15 @@ import {
  * retried here. The secretary chats' notes the same, where secretary mode's
  * record keeps their file (it does since schema 75); the ones recorded before
  * are read by their kind, and the plan counts them apart.
+ *
+ * History imported into secretary mode's record from the owner's own account
+ * (an envoy backfill, `secretary-imported`) is read the same way, by the same
+ * job, without a plan: an import job of the project that collects `secretary`,
+ * limited to the imported chats and span, its notes transcribed when
+ * `transcribe-live` is on. One job runs at a time; imports told while one runs
+ * wait as one trailing import job (their chats and spans merged), which starts
+ * when it ends. The owner hears of an import job only when it ends otherwise
+ * than done.
  */
 
 /**
@@ -77,6 +86,8 @@ const MAX_SPANS = 200;
 
 const LIVE_KEY = "live-spans";
 const JOB_KEY = "backfill-job";
+/** The import job waiting behind the running job (`secretary-imported`). */
+const TRAILING_KEY = "backfill-import-trailing";
 const PLAN_PREFIX = "backfill-plan:";
 const DONE_PREFIX = "backfilled:";
 
@@ -252,6 +263,8 @@ interface Job {
   conversation?: string;
   /** Voice notes with no transcript yet are transcribed before their batch is read. */
   transcribe?: boolean;
+  /** An import job: only these secretary chats, no plan, no progress message. */
+  import?: { chats: number[] };
   done: {
     conversations: number;
     messages: number;
@@ -269,6 +282,14 @@ interface Job {
 
 type Phase = "chats" | "agent" | "secretary";
 const PHASES: readonly Phase[] = ["chats", "agent", "secretary"];
+
+/** Imported history waiting for the running job to end. */
+interface TrailingImport {
+  chats: number[];
+  /** None: a chat's whole history. */
+  since?: number;
+  until: number;
+}
 
 /** How one phase reads its messages, a page at a time. */
 interface Reader<M, C extends { at: number }> {
@@ -608,6 +629,8 @@ export class Backfill {
     since: number | undefined,
     until: number,
     transcribe = false,
+    /** Only these secretary chats (an import job): nothing else is read. */
+    chats?: number[],
   ): Survey {
     const live = this.#liveSpans();
     const done = this.#done(project.name);
@@ -619,7 +642,7 @@ export class Backfill {
     let secretaryNoFile = 0;
     let after: StoredCursor | undefined;
     for (;;) {
-      if (!collectsChats(project)) {
+      if (!collectsChats(project) || chats !== undefined) {
         break;
       }
       const page = this.#deps.history({
@@ -648,7 +671,7 @@ export class Backfill {
     }
     const sessionHistory = this.#deps.sessionHistory;
     let agentAfter: StoredSessionCursor | undefined;
-    while (collectsAgent(project) && sessionHistory !== undefined) {
+    while (collectsAgent(project) && sessionHistory !== undefined && chats === undefined) {
       const page = sessionHistory({
         ...(since !== undefined && { since }),
         until,
@@ -675,6 +698,7 @@ export class Backfill {
         ...(since !== undefined && { since }),
         until,
         ...(secretaryAfter !== undefined && { after: secretaryAfter }),
+        ...(chats !== undefined && { chats }),
         limit: PAGE,
       });
       for (const message of page) {
@@ -1007,11 +1031,122 @@ export class Backfill {
     return { toast: "Started." };
   }
 
+  // ---- Imported history -----------------------------------------------------------
+
+  /**
+   * History imported into secretary mode's record (`secretary-imported`): read
+   * by an import job of the project that collects `secretary`, now when no job
+   * runs, else as the one trailing import job (merged with any waiting). No
+   * such project, or no record to read: nothing.
+   */
+  imported(chats: readonly number[], since: number | undefined, until: number): void {
+    const project = this.#importProject();
+    const ids = chats.filter((chat) => Number.isSafeInteger(chat));
+    if (project === undefined || ids.length === 0 || this.#stopped) {
+      return;
+    }
+    if (this.#job !== undefined) {
+      const waiting = this.#trailing();
+      const full = since === undefined || (waiting !== undefined && waiting.since === undefined);
+      const merged: TrailingImport = {
+        chats: [...new Set([...(waiting?.chats ?? []), ...ids])],
+        ...(!full && { since: Math.min(since, waiting?.since ?? since) }),
+        until: Math.max(until, waiting?.until ?? until),
+      };
+      this.#deps.storage.set(TRAILING_KEY, merged);
+      return;
+    }
+    this.#startImport(project, { chats: ids, ...(since !== undefined && { since }), until });
+  }
+
+  /** The project an import job reads for: the one collecting `secretary`, with a record to read. */
+  #importProject(): ProjectConfig | undefined {
+    if (this.#deps.secretary === undefined) {
+      return undefined;
+    }
+    for (const project of this.#deps.host.config().projects.values()) {
+      if (collectsSecretary(project)) {
+        return project;
+      }
+    }
+    return undefined;
+  }
+
+  #trailing(): TrailingImport | undefined {
+    const stored = this.#deps.storage.get(TRAILING_KEY) as TrailingImport | undefined;
+    return stored !== undefined && Array.isArray(stored.chats) && typeof stored.until === "number"
+      ? stored
+      : undefined;
+  }
+
+  /** Whether an import job transcribes its voice notes: `transcribe-live`, with a transcriber. */
+  #importTranscribes(): boolean {
+    return this.#deps.host.config().transcribeLive && this.#deps.transcription !== undefined;
+  }
+
+  #startImport(project: ProjectConfig, wanted: TrailingImport): void {
+    const transcribe = this.#importTranscribes();
+    const job: Job = {
+      id: randomBytes(6).toString("base64url"),
+      project: project.name,
+      ...(wanted.since !== undefined && { since: wanted.since }),
+      until: wanted.until,
+      phase: "secretary",
+      import: { chats: wanted.chats },
+      total: this.survey(project, wanted.since, wanted.until, transcribe, wanted.chats),
+      ...(transcribe && { transcribe }),
+      done: {
+        conversations: 0,
+        messages: 0,
+        calls: 0,
+        concerns: 0,
+        ...(transcribe && { transcribed: 0, skipped: 0 }),
+      },
+      startedAt: this.#deps.now(),
+    };
+    this.#notes.clear();
+    this.#job = job;
+    this.#save();
+    this.#deps.log.info("knowledge.backfill_started", "an import backfill started", {
+      project: job.project,
+      import: true,
+      chats: wanted.chats.length,
+      messages: job.total.messages,
+      transcribe,
+    });
+    void this.#run();
+  }
+
+  /** What follows an import (for `/backfill`), or nothing when no project collects `secretary`. */
+  importFollows(): string | undefined {
+    const project = this.#importProject();
+    if (project === undefined) {
+      return undefined;
+    }
+    return (
+      `Knowledge then reads the imported messages for concerns (project ${project.name}, ` +
+      `the small model ${this.#modelName()}, a call per ${BACKFILL_BATCH} messages at most every ${BACKFILL_PACE_MS / 1000} s)` +
+      `${this.#importTranscribes() ? ", their voice notes transcribed first by the bot's transcriber" : ""}: ` +
+      "this spends model usage, metered as the extension's side work."
+    );
+  }
+
+  /** How the import work stands now, if any runs or waits. */
+  importProgress(): string | undefined {
+    const job = this.#job;
+    const waiting = this.#trailing() !== undefined;
+    if (job?.import !== undefined) {
+      return `${this.#progressText(job)}${waiting ? " More imported history waits for it." : ""}`;
+    }
+    return waiting ? "Imported history waits for the running knowledge backfill." : undefined;
+  }
+
   // ---- Running ------------------------------------------------------------------
 
   /** After a restart: the stored job goes on, once a session had time to attach. */
   resume(): void {
     if (this.#job === undefined) {
+      this.#next();
       return;
     }
     const job = this.#job;
@@ -1120,6 +1255,7 @@ export class Backfill {
       }
     } finally {
       this.#running = false;
+      this.#next();
     }
   }
 
@@ -1261,6 +1397,7 @@ export class Backfill {
                 ...(job.since !== undefined && { since: job.since }),
                 until: job.until,
                 ...(after !== undefined && { after }),
+                ...(job.import !== undefined && { chats: job.import.chats }),
                 limit: PAGE,
               }),
             conversationOf: (message) => this.#deps.host.secretaryConversation(message.chatId),
@@ -1459,7 +1596,9 @@ export class Backfill {
   }
 
   #progressText(job: Job, note?: string): string {
-    const from = job.since === undefined ? "the whole stored history" : `since ${day(job.since)}`;
+    const from =
+      (job.import === undefined ? "" : `imported history of ${job.import.chats.length} chat(s), `) +
+      (job.since === undefined ? "the whole stored history" : `since ${day(job.since)}`);
     return (
       `Backfilling knowledge for project ${job.project} (${from})${note === undefined ? "" : `, ${note}`}: ` +
       `${job.done.conversations} of ${job.total.conversations} conversation(s), ` +
@@ -1518,7 +1657,9 @@ export class Backfill {
       }),
     });
     try {
-      if (job.progress === undefined) {
+      if (job.import !== undefined && how === "done") {
+        // Quiet: /backfill's status shows it.
+      } else if (job.progress === undefined) {
         this.#deps.host.own(text);
         await this.#deps.owner(text);
       } else {
@@ -1532,6 +1673,19 @@ export class Backfill {
           error: (error as Error).message,
         },
       );
+    }
+  }
+
+  /** After a job: the trailing import job, if one waits. */
+  #next(): void {
+    const waiting = this.#trailing();
+    if (waiting === undefined || this.#job !== undefined || this.#stopped) {
+      return;
+    }
+    this.#deps.storage.delete(TRAILING_KEY);
+    const project = this.#importProject();
+    if (project !== undefined) {
+      this.#startImport(project, waiting);
     }
   }
 

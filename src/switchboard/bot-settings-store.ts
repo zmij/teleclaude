@@ -49,6 +49,18 @@ export class BotSettingsStore {
     return value === undefined ? undefined : value === "on";
   }
 
+  /**
+   * The owner's lazy backfill through the envoy (docs/envoy.md#lazy-backfill), as `/backfill`
+   * set it: `off`, `full` (the whole history), or a span (`1y`); undefined: never set.
+   */
+  lazyBackfill(): string | undefined {
+    return this.#get("envoy-lazy-backfill");
+  }
+
+  setLazyBackfill(value: string, now = Date.now()): void {
+    this.#set("envoy-lazy-backfill", value, now);
+  }
+
   setBudgetAlert(on: boolean, now = Date.now()): void {
     this.#set("budget-alert", on ? "on" : "off", now);
   }

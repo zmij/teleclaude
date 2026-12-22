@@ -465,6 +465,11 @@ export class Knowledge {
       case "business-message":
         this.#onBusinessMessage(event);
         return;
+      case "secretary-imported":
+        // History secretary mode's record took from the owner's account: read
+        // by the backfill's job, as `/concerns backfill` reads the record.
+        this.backfill.imported(event.chats, event.since, event.until);
+        return;
       case "topic-closed": {
         const project = this.projectOfChat(event.chatId);
         if (project === undefined) {
@@ -1771,9 +1776,24 @@ export class Knowledge {
     if (backfill !== undefined) {
       lines.push(backfill);
     }
+    const follows = this.backfill.importFollows();
+    const progress = this.backfill.importProgress();
+    const imports =
+      follows === undefined && progress === undefined
+        ? {}
+        : {
+            imports: {
+              ...(follows !== undefined && { follows }),
+              ...(progress !== undefined && { progress }),
+            },
+          };
     return this.#stats.lastError === undefined
-      ? { ok: true, lines }
-      : { ok: true, lines: [...lines, `last extraction failed: ${this.#stats.lastError}`] };
+      ? { ok: true, lines, ...imports }
+      : {
+          ok: true,
+          lines: [...lines, `last extraction failed: ${this.#stats.lastError}`],
+          ...imports,
+        };
   }
 
   /** The live voice notes' line, with `transcribe-live`. */

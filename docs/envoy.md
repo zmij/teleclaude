@@ -6,8 +6,8 @@ account over MTProto, the protocol Telegram's own apps use, and so can see what 
 history.
 
 Its use so far is the [backfill](#backfill): your private chats' history imported into
-[secretary mode](secretary.md)'s record, on your word, where the
-[knowledge backfill](knowledge.md) reads it. You log it in on the host or
+[secretary mode](secretary.md)'s record, on your word or [lazily](#lazy-backfill), where the
+[knowledge extension](knowledge.md#secretary-chats) reads it. You log it in on the host or
 [from the bot](#logging-in-from-the-bot). The design, and the uses after this one, are in
 [design/user-login.md](design/user-login.md).
 
@@ -122,13 +122,26 @@ in on the envoy until you log it out on the host (`teleclaude envoy logout <acco
 Secretary mode records your private chats from the moment you connect the bot to your account.
 A **backfill** brings in what came before: the envoy reads the chats' history through your account
 and the bot imports it into the same record. Only you start one, from your private chat with the
-bot; no session can.
+bot, or turn on the [lazy backfill](#lazy-backfill); no session can.
 
-- **`/envoy`, 📥 Backfill:** the whole history of every chat secretary mode has recorded, after
-  you confirm. While it runs, the button stops it.
-- **`/envoy backfill [span] [chat ...]`:** a span back, as the config's durations (`3m`, `1y`),
-  and chats by user id or by an `@username` the record knows; without chats, the record's chats.
-  For example `/envoy backfill 1y @a_friend`.
+- **`/backfill`:** a dialogue in your private chat (also from `/envoy`'s 📥 Backfill… button; in
+  your menu once the bot has an envoy account and `secretary:`):
+  - **💬 Chats:** your account's private chats with people, newest first, with their names,
+    usernames and last messages' dates, a page at a time, each a toggle. 📒 marks the chats
+    secretary mode has recorded, and **📒 All chats in the record** chooses them all; 📥 says how
+    far a backfill read a chat already. **🔎 Search** narrows the list to the names with a part you
+    type. The names are shown only there, in your private chat: never in a log, a span or a session.
+  - **🗓 How far back:** 1 month, 3 months, 6 months, 1 year (the default), the full history, or
+    another span typed as the config's durations (`2w`, `45d`, `2m`).
+  - **⚡ Lazy backfill:** its setting ([below](#lazy-backfill)).
+  - **➡️ Review and start:** what it will do (the chats, the span, how it reads, and what
+    [follows the import](#what-follows-an-import)), then **📥 Start**. While it runs, the
+    dialogue shows how far it got, and **⏹ Stop the backfill** stops it.
+- **`/backfill [span] [chat ...]`:** at once, without the dialogue: a span back, as the config's
+  durations (`3m`, `1y`), and chats by user id or by an `@username` the record knows; without
+  chats, the record's chats. For example `/backfill 1y @a_friend`.
+
+Without `secretary:`, `/backfill` says so; without an envoy account, it points to `/envoy`.
 
 It needs `secretary:` in the bot's config ([secretary mode](secretary.md)): that is the record it
 imports into, kept for secretary mode's `retention`, counted from the import. In the record:
@@ -148,6 +161,10 @@ imports into, kept for secretary mode's `retention`, counted from the import. In
 
 How it reads:
 
+- **In pages:** the envoy reads a chat's history a page of up to 100 messages at a time (one
+  `messages.getHistory`), and hands each page to the bot, which imports it into the record and
+  acknowledges it before the envoy asks for the next. A backfill stopped between pages has lost
+  nothing: what was acknowledged is in the record, and the rest comes from the cache next time.
 - **Nothing is marked read**, and nothing is sent.
 - **Its cache:** the envoy keeps what it fetched in the account's database, so another bot's
   backfill, or the next one, reads it from there and asks Telegram only for what is newer, and for
@@ -156,9 +173,39 @@ How it reads:
 - **Flood waits:** Telegram asks a client that reads fast to wait. The envoy waits as long as it
   says, then goes on; the progress message shows the wait.
 - **One at a time** per account. A message in your chat shows how far it got: the chats done, the
-  messages new in the record and those it had already.
+  messages new in the record and those it had already. A backfill you start while a
+  [lazy](#lazy-backfill) one runs starts after it, ahead of the chats waiting for the next lazy one.
+- **Remembered:** each chat a backfill read is recorded with how far back it read it (a longer
+  backfill later extends that), so a lazy backfill never reads a chat again.
 - **The audit log** records each page read: the chat, how many messages and their ids' range,
   never a text.
+
+### Lazy backfill
+
+With the **lazy backfill** on, the first message a person writes in one of your private chats
+that no backfill read yet (as secretary mode records it) has that chat backfilled too, as far
+back as you chose: once per chat.
+
+- **Off** until you turn it on, in `/backfill`'s ⚡ Lazy backfill: off, or on with a span (1 year
+  when you just turn it on; 1, 3 or 6 months, or the full history). The bot's config can set it
+  instead, and then wins: `envoy: { lazy-backfill: 1y }` (`off`, `full`, or a span;
+  [configuration](configuration.md#envoy)).
+- **Who counts:** a person's new message, not yours, not an edit, not a bot's.
+- **Batched:** the chats that come up while a backfill runs wait, and the next run takes every one
+  waiting at once: one run in flight, one waiting, with no timer.
+- **Quiet:** no progress message; `/backfill` shows a lazy run and the chats waiting. You hear of
+  it only when one fails (the same failure again in a row isn't repeated). A chat it took is not
+  tried again until the bot restarts, even when its run failed: back it up by hand then.
+
+### What follows an import
+
+When the [knowledge extension](knowledge.md#secretary-chats) collects your secretary chats (a
+project with `collect: [secretary]`), what a backfill imported (yours or a lazy one) is read for
+concerns next, through the knowledge backfill's own job, at its pace: each chat as it is done, and
+a chat read only in part when the backfill ends. With its `transcribe-live`, the voice notes are
+transcribed first, their files fetched through the envoy. This spends model usage, metered as the
+extension's side work; `/backfill`'s confirmation says so, and the dialogue shows how that work
+stands. Without such a project, nothing follows.
 
 ## Running
 

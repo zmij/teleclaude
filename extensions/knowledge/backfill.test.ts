@@ -136,6 +136,7 @@ function fakeSecretary(stored: StoredSecretaryMessage[]) {
           (m) =>
             (query.since === undefined || m.at >= query.since) &&
             (query.until === undefined || m.at <= query.until) &&
+            (query.chats === undefined || query.chats.includes(m.chatId)) &&
             (query.after === undefined ||
               after(key(m), [query.after.chatId, query.after.at, query.after.seq])),
         )
@@ -1231,5 +1232,135 @@ describe("/concerns backfill", () => {
         );
       });
     });
+  });
+});
+
+describe("history imported into secretary mode's record (an envoy backfill)", () => {
+  const PERSONAL = {
+    projects: {
+      default: { collect: ["addressed"], kinds: SECTION.projects.default.kinds },
+      personal: {
+        collect: ["secretary"],
+        kinds: { commitment: { description: "Something promised", lifetime: "judged" } },
+      },
+    },
+  };
+  const ANN = 601;
+  const BOB = 602;
+  const CAROL = 603;
+
+  /** A transcriber of the record's notes, as `sdk.history` has it: what it was asked. */
+  const transcriber = (calls: number[]): NoteTranscription => ({
+    state: async () => "ready",
+    transcribe: async () => {
+      throw new Error("not a chat's note");
+    },
+    transcribeSecretary: async (_chatId, messageId) => {
+      calls.push(messageId);
+      return `spoken words ${messageId}`;
+    },
+  });
+
+  it("reads the imported chats only, for the project collecting secretary, quietly", async () => {
+    const record = [
+      secretaryMessage(ANN, NOW - 40 * DAY, "the contract is due on the 5th"),
+      secretaryMessage(BOB, NOW - 40 * DAY, "see you at the dentist"),
+      // Before the span imported: not read.
+      secretaryMessage(ANN, NOW - 400 * DAY, "an old message"),
+    ];
+    const h = harness([], undefined, PERSONAL, undefined, record);
+    h.knowledge.observe({
+      type: "secretary-imported",
+      chats: [ANN],
+      since: NOW - 60 * DAY,
+      until: NOW,
+      at: NOW,
+    });
+    await settle();
+    expect(h.asks).toHaveLength(1);
+    expect(batchOf(h, 0).map((m) => m.text)).toEqual(["the contract is due on the 5th"]);
+    expect(h.knowledge.status().imports?.follows).toMatch(/project personal/);
+    await h.fire();
+    // Done: nothing said to the owner, no plan, no progress message.
+    expect(h.owner).toEqual([]);
+    expect(h.sent).toEqual([]);
+    expect(h.knowledge.status().imports?.progress).toBeUndefined();
+  });
+
+  it("transcribes the imported voice notes first with transcribe-live", async () => {
+    const record = [
+      secretaryMessage(ANN, NOW - 3 * DAY, "", {
+        kind: "voice",
+        text: "(voice)",
+        note: { kind: "voice", duration: 12 },
+      }),
+    ];
+    const calls: number[] = [];
+    const h = harness(
+      [],
+      undefined,
+      { ...PERSONAL, "transcribe-live": true },
+      undefined,
+      record,
+      transcriber(calls),
+    );
+    h.knowledge.observe({ type: "secretary-imported", chats: [ANN], until: NOW, at: NOW });
+    await settle();
+    expect(calls).toEqual([record[0]?.messageId]);
+    expect(batchOf(h, 0)[0]?.text).toContain(`spoken words ${record[0]?.messageId}`);
+  });
+
+  it("doesn't transcribe without transcribe-live", async () => {
+    const record = [
+      secretaryMessage(ANN, NOW - 3 * DAY, "", {
+        kind: "voice",
+        text: "(voice)",
+        note: { kind: "voice", duration: 12 },
+      }),
+    ];
+    const calls: number[] = [];
+    const h = harness([], undefined, PERSONAL, undefined, record, transcriber(calls));
+    h.knowledge.observe({ type: "secretary-imported", chats: [ANN], until: NOW, at: NOW });
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it("does nothing when no project collects secretary chats", async () => {
+    const record = [secretaryMessage(ANN, NOW - 3 * DAY, "the contract is due")];
+    const h = harness([], undefined, SECTION, undefined, record);
+    h.knowledge.observe({ type: "secretary-imported", chats: [ANN], until: NOW, at: NOW });
+    await settle();
+    expect(h.asks).toEqual([]);
+    expect(h.knowledge.status().imports).toBeUndefined();
+  });
+
+  it("keeps imports told while one runs as one trailing job, which starts after it", async () => {
+    // Ann's chat takes two batches: the job waits its pace between them.
+    const record = [
+      ...Array.from({ length: BACKFILL_BATCH + 1 }, (_, i) =>
+        secretaryMessage(ANN, NOW - 3 * DAY + i * 1000, `contract note ${i}`),
+      ),
+      secretaryMessage(BOB, NOW - 3 * DAY, "dentist on Monday"),
+      secretaryMessage(CAROL, NOW - 3 * DAY, "the car is ready"),
+    ];
+    const h = harness([], undefined, PERSONAL, undefined, record);
+    h.knowledge.observe({ type: "secretary-imported", chats: [ANN], until: NOW, at: NOW });
+    await settle();
+    expect(h.asks).toHaveLength(1);
+    h.knowledge.observe({ type: "secretary-imported", chats: [BOB], until: NOW, at: NOW });
+    h.knowledge.observe({ type: "secretary-imported", chats: [CAROL], until: NOW, at: NOW });
+    await settle();
+    expect(h.asks).toHaveLength(1);
+    expect(h.knowledge.status().imports?.progress).toMatch(/More imported history waits for it/);
+    // The first job reads its second batch and ends; the trailing one reads both chats.
+    for (let round = 0; round < 4; round++) {
+      await h.fire();
+    }
+    expect(h.asks).toHaveLength(4);
+    expect(batchOf(h, 1).map((m) => m.text)).toEqual([`contract note ${BACKFILL_BATCH}`]);
+    expect([...batchOf(h, 2), ...batchOf(h, 3)].map((m) => m.text)).toEqual([
+      "dentist on Monday",
+      "the car is ready",
+    ]);
   });
 });

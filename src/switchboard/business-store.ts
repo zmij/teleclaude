@@ -108,6 +108,22 @@ export const BUSINESS_SOURCE_INDEX = `
   CREATE INDEX IF NOT EXISTS business_messages_by_message ON business_messages (chat_id, message_id);
 `;
 
+/**
+ * Schema 79: the chats an envoy account's backfill read, and how far back (`since`, ms; NULL: the
+ * whole history), so a lazy backfill never runs twice for a chat (docs/envoy.md#lazy-backfill). A
+ * later, longer backfill moves `since` back; a shorter one leaves it. Kept past retention: what
+ * is imported is the record's, what was asked of the envoy is this.
+ */
+export const ENVOY_BACKFILLED_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS envoy_backfilled (
+    account TEXT NOT NULL,
+    chat_id INTEGER NOT NULL,
+    since   INTEGER,           -- ms since epoch; NULL: the whole history
+    at      INTEGER NOT NULL,  -- ms since epoch, when it was done
+    PRIMARY KEY (account, chat_id)
+  );
+`;
+
 /** The connection id an envoy account's backfill records its messages under. */
 export function envoyConnectionId(account: string): string {
   return `envoy:${account}`;
@@ -226,6 +242,8 @@ export interface StoredBusinessQuery {
   until?: number | undefined;
   /** After this message: its chat, send time and row. */
   after?: { chatId: number; at: number; seq: number } | undefined;
+  /** Only these chats; none: every chat. */
+  chats?: readonly number[] | undefined;
   limit: number;
 }
 
@@ -495,6 +513,41 @@ export class BusinessStore {
     }));
   }
 
+  /**
+   * How far back an account's backfill read a chat: `null` for the whole history, a time (ms) for
+   * since then; undefined when no backfill read it.
+   */
+  backfilledSince(account: string, chatId: number): number | null | undefined {
+    const row = this.#db
+      .prepare("SELECT since FROM envoy_backfilled WHERE account = ? AND chat_id = ?")
+      .get(account, chatId) as { since: number | null } | undefined;
+    return row === undefined ? undefined : row.since;
+  }
+
+  /** The chats an account's backfill read, by chat id. */
+  backfilledChats(account: string): Set<number> {
+    const rows = this.#db
+      .prepare("SELECT chat_id FROM envoy_backfilled WHERE account = ?")
+      .all(account) as unknown as { chat_id: number }[];
+    return new Set(rows.map((row) => row.chat_id));
+  }
+
+  /**
+   * Records that a backfill read a chat back to `since` (undefined: the whole history), keeping
+   * the earlier of the two when it read it before.
+   */
+  recordBackfilled(account: string, chatId: number, since: number | undefined, at: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO envoy_backfilled (account, chat_id, since, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (account, chat_id) DO UPDATE SET
+           since = CASE WHEN envoy_backfilled.since IS NULL OR excluded.since IS NULL THEN NULL
+                        ELSE MIN(envoy_backfilled.since, excluded.since) END,
+           at = excluded.at`,
+      )
+      .run(account, chatId, since ?? null, at);
+  }
+
   /** A chat of the record by its username (any source), for naming one to backfill. */
   chatByUsername(username: string): number | undefined {
     const row = this.#db
@@ -751,6 +804,10 @@ export class BusinessStore {
       where.push("(m.chat_id, m.date, m.rowid) > (?, ?, ?)");
       params.push(query.after.chatId, query.after.at, query.after.seq);
     }
+    const chats = query.chats === undefined ? [] : [JSON.stringify(query.chats)];
+    if (query.chats !== undefined) {
+      where.push("m.chat_id IN (SELECT value FROM json_each(?))");
+    }
     const rows = this.#db
       .prepare(
         `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
@@ -765,7 +822,7 @@ export class BusinessStore {
          WHERE ${where.join(" AND ")}
          ORDER BY m.chat_id, m.date, m.rowid LIMIT ?`,
       )
-      .all(...params, Math.max(1, Math.min(query.limit, 1000))) as unknown as {
+      .all(...params, ...chats, Math.max(1, Math.min(query.limit, 1000))) as unknown as {
       seq: number;
       chat_id: number;
       message_id: number;

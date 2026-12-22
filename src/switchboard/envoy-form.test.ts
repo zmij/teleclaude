@@ -15,21 +15,12 @@ import { FormEngine, type FormMessage, type FormPort } from "./form-engine.js";
 const OWNER = 7;
 const NOW = 1_800_000_000_000;
 
-/** A fake backfill: it records what it was asked, and runs until stopped. */
-function backfillOf(fake: { chats: number[] | undefined; started: string[] }) {
-  let running: string | undefined;
+/** A fake backfill: it records where /backfill was opened, and shows a run under way. */
+function backfillOf(fake: { running?: string; opened: string[] }) {
   return {
-    chats: () => fake.chats,
-    running: () => running,
-    start: (account: string, chats: number[], threadId: number | undefined) => {
-      fake.started.push(`${account} ${chats.join(",")} in ${threadId ?? "-"}`);
-      running = `📥 Backfill of ${chats.length} chat(s)`;
-      return undefined;
-    },
-    stop: () => {
-      const was = running !== undefined;
-      running = undefined;
-      return was;
+    running: () => fake.running,
+    open: (threadId: number | undefined) => {
+      fake.opened.push(`in ${threadId ?? "-"}`);
     },
   };
 }
@@ -39,7 +30,7 @@ function setup(
     link?: EnvoyLinkView;
     pages?: boolean;
     account?: string | undefined;
-    backfill?: { chats: number[] | undefined; started: string[] };
+    backfill?: { running?: string; opened: string[] };
     setup?: SetupFake;
   } = {},
 ) {
@@ -383,35 +374,19 @@ describe("the account's state", () => {
 });
 
 describe("/envoy's backfill", () => {
-  it("offers a backfill of the record's chats on the owner's word, and a stop while it runs", async () => {
-    const started: string[] = [];
+  it("opens /backfill from a logged-in account, and shows a run under way", async () => {
+    const backfill: { running?: string; opened: string[] } = { opened: [] };
     const dialogue = setup({
       link: { linked: true, state: { state: "logged-in" }, userId: OWNER },
-      backfill: { chats: [11, 12], started },
+      backfill,
     });
     await dialogue.open(5);
-    await dialogue.press("📥 Backfill");
-    expect(dialogue.text()).toContain("<b>2</b> private chat(s)");
-    expect(started).toEqual([]);
-    await dialogue.press("📥 Yes, backfill");
-    expect(started).toEqual(["personal 11,12 in 5"]);
-    expect(dialogue.text()).toContain("The backfill started");
+    await dialogue.press("📥 Backfill…");
+    expect(backfill.opened).toEqual(["in 5"]);
+    expect(dialogue.text()).toContain("/backfill opened below");
+    backfill.running = "📥 Backfill of 2 chat(s)";
+    await dialogue.press("↻ Refresh");
     expect(dialogue.text()).toContain("📥 Backfill of 2 chat(s)");
-    await dialogue.press("⏹ Stop the backfill");
-    expect(dialogue.text()).toContain("The backfill is stopped");
-    expect(dialogue.buttons()).toContain("📥 Backfill");
-  });
-
-  it("says a bot without a secretary record has nothing to backfill into", async () => {
-    const started: string[] = [];
-    const dialogue = setup({
-      link: { linked: true, state: { state: "logged-in" }, userId: OWNER },
-      backfill: { chats: undefined, started },
-    });
-    await dialogue.open();
-    await dialogue.press("📥 Backfill");
-    expect(dialogue.text()).toContain("set <code>secretary:</code>");
-    expect(dialogue.buttons()).not.toContain("📥 Yes, backfill");
   });
 });
 

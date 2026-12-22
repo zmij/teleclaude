@@ -10743,6 +10743,100 @@ lines.on("line", async (line) => {
       expect(JSON.stringify(history ?? "")).not.toContain(HASH);
       expect(JSON.stringify(storedActions())).not.toContain(HASH);
     });
+
+    it("/backfill lists the account's chats from the envoy, and starts what the owner confirmed", async () => {
+      await switchboard.stop();
+      await writeFile(
+        configFile,
+        `telegram:\n  test_bot:\n    api-key: "111111:${"A".repeat(35)}"\n    owner-id: ${OWNER}\n    envoy:\n      account: personal\n`,
+        { mode: 0o600 },
+      );
+      switchboard = await startSwitchboard({
+        bot: {
+          ...bot,
+          envoy: { account: "personal" },
+          secretary: { role: "secretary", chats: [], deletions: "record", refusal: "No." },
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        configFile,
+      });
+      // The account's envoy, linked: it answers the chat list.
+      const version = readBuild().version;
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      const events: { type: string; request?: string; chats?: number[]; since?: number }[] = [];
+      link.onEvent((event) => {
+        const told = event as unknown as { type: string; request?: string };
+        events.push(told);
+        if (told.type === "envoy-dialogs") {
+          void link.request({
+            type: "account-dialogs",
+            sessionId: "envoy:personal",
+            account: "personal",
+            request: told.request ?? "",
+            dialogs: [
+              { chatId: 501, name: "Anna", username: "anna", lastAt: 1_700_000_000_000 },
+              { chatId: 502, name: "Boris" },
+            ],
+            done: true,
+          });
+        }
+      });
+      await link.request({
+        type: "envoy",
+        sessionId: "envoy:personal",
+        account: "personal",
+        version,
+      });
+      await link.request({
+        type: "account-state",
+        sessionId: "envoy:personal",
+        account: "personal",
+        state: "logged-in",
+      });
+      // A stranger's /backfill opens nothing.
+      await telegram.receive({
+        ...dm(STRANGER, "/backfill"),
+        entities: [{ type: "bot_command", offset: 0, length: 9 }],
+      });
+      await telegram.receive({
+        ...dm(OWNER, "/backfill"),
+        entities: [{ type: "bot_command", offset: 0, length: 9 }],
+      });
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("💬 Chats: 0"),
+      );
+      expect(events.filter((event) => event.type === "envoy-dialogs")).toHaveLength(1);
+      await press("💬 Chats: 0");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("▫️ Anna"),
+      );
+      await press("▫️ Boris");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✅ Boris"),
+      );
+      await press("⬅️ Done");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("➡️ Review and start"),
+      );
+      await press("➡️ Review and start");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("📥 Start"),
+      );
+      await press("📥 Start");
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: "envoy-history", chats: [502] }),
+        ),
+      );
+      const history = events.find((event) => event.type === "envoy-history");
+      expect(typeof history?.since).toBe("number");
+    });
   });
 
   describe("managed bots", () => {

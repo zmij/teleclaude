@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -40,16 +41,19 @@ import {
   dmRoute,
   dmSession,
   ENVIRONMENT_SECTIONS,
+  formatLazyBackfill,
   invalidBotError,
   isReservedCommand,
   type JobConfig,
+  type LazyBackfill,
   loadConfig,
   managedBotsPath,
+  parseLazyBackfill,
   type Secret,
   type StrangersConfig,
   strangerRules,
 } from "../shared/config.js";
-import { envoyPaths, parseEnvoyFile } from "../shared/envoy.js";
+import { type DialogEntry, envoyPaths, parseEnvoyFile } from "../shared/envoy.js";
 import { excludedBy, messageKind } from "../shared/exclude.js";
 import {
   FormatError,
@@ -126,6 +130,7 @@ import { appTokenKey } from "./app-tokens.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { withAttribution } from "./attribution.js";
+import { backfillForm } from "./backfill-form.js";
 import { BoostService } from "./boosts.js";
 import { parseEnvoyNoteFileId } from "./business-store.js";
 import {
@@ -421,7 +426,19 @@ export const MAX_MENU_COMMANDS = 100;
 export const OWNER_MENU_COMMANDS: readonly MenuCommand[] = [
   { command: "plans", description: "The bot's plans: usage, log in, capabilities" },
   { command: "envoy", description: "Your Telegram account the envoy logs in to" },
+  { command: "backfill", description: "Import your private chats' history into the record" },
 ];
+
+/**
+ * The owner's menu commands for this bot: `/backfill` only when it has an envoy account and
+ * keeps secretary mode's record (it still answers without them, saying what is missing).
+ */
+export function ownerMenuCommands(bot: Pick<BotConfig, "envoy" | "secretary">): MenuCommand[] {
+  return OWNER_MENU_COMMANDS.filter(
+    ({ command }) =>
+      command !== "backfill" || (bot.envoy?.account !== undefined && bot.secretary !== undefined),
+  );
+}
 
 export function runnerMenu(base: readonly MenuCommand[], runner: RunnerMenu): MenuCommand[] {
   const taken = new Set(base.map(({ command }) => command));
@@ -483,7 +500,7 @@ async function publishMenus(
   const ownerBase = [
     ...configured(false, true),
     ...toMenu(entries, false),
-    ...OWNER_MENU_COMMANDS.filter(({ command }) => !commands.has(command)),
+    ...ownerMenuCommands(bot).filter(({ command }) => !commands.has(command)),
   ];
   const harness = runnerMenu(ownerBase, {
     ...runner,
@@ -1071,7 +1088,90 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     log,
     tracer: telemetry.tracer,
     now,
+    // The config's `envoy.lazy-backfill` wins over the owner's setting (`/backfill`); off until set.
+    lazySetting: () => {
+      const configured = reloader.current.envoy?.lazyBackfill;
+      return configured ?? storedLazyBackfill();
+    },
+    backfilled: {
+      since: (account, chatId) => store.business.backfilledSince(account, chatId),
+      record: (account, chatId, since, at) =>
+        store.business.recordBackfilled(account, chatId, since, at),
+    },
+    notify: async (html) => {
+      await telegram.callApi("sendMessage", {
+        chat_id: bot.ownerId,
+        text: html,
+        parse_mode: "HTML",
+        disable_notification: noticeSilent("envoy", bot.quietNotices),
+      });
+    },
+    includeUserIds: bot.telemetry.includeUserIds,
+    // What a run imported goes on to the extensions (knowledge reads it for concerns).
+    imported: (chats, since, until) =>
+      observe?.({
+        type: "secretary-imported",
+        chats,
+        ...(since !== undefined && { since }),
+        until,
+        at: now(),
+      }),
   });
+  /** The owner's lazy backfill setting as `/backfill` stored it; off when never set or unreadable. */
+  const storedLazyBackfill = (): LazyBackfill => {
+    const stored = store.settings.lazyBackfill();
+    if (stored === undefined) {
+      return { on: false };
+    }
+    try {
+      return parseLazyBackfill(stored, "the stored lazy backfill");
+    } catch (error) {
+      log(`the stored lazy backfill is unreadable (${(error as Error).message}): off`);
+      return { on: false };
+    }
+  };
+  // The owner's chat list, asked of the envoy for /backfill: its pages, by request.
+  const envoyDialogRequests = new Map<
+    string,
+    {
+      account: string;
+      dialogs: DialogEntry[];
+      resolve: (dialogs: DialogEntry[]) => void;
+      reject: (error: Error) => void;
+    }
+  >();
+  const envoyDialogs = (account: string): Promise<DialogEntry[]> => {
+    const request = randomUUID();
+    const span = telemetry.tracer.start("envoy dialogs", {
+      kind: "client",
+      attributes: { "teleclaude.envoy.account": account },
+    });
+    const listed = new Promise<DialogEntry[]>((resolve, reject) => {
+      envoyDialogRequests.set(request, { account, dialogs: [], resolve, reject });
+    });
+    // Sent in the span: the envoy's span of it is its child.
+    const sent = telemetry.tracer.run(span, () =>
+      server.sendEnvoy(account, { type: "envoy-dialogs", account, request }),
+    );
+    if (!sent) {
+      envoyDialogRequests.delete(request);
+      span.fail("not-linked");
+      span.end();
+      return Promise.reject(new Error("the envoy isn't linked to this bot now: is it running?"));
+    }
+    return listed.then(
+      (dialogs) => {
+        span.setAttribute("teleclaude.envoy.dialogs", dialogs.length);
+        span.end();
+        return dialogs;
+      },
+      (error: unknown) => {
+        span.fail((error as Error).message.slice(0, 80));
+        span.end();
+        throw error;
+      },
+    );
+  };
   const transcriber = new Transcriber({
     config: bot.transcribe,
     state: () => transcription.state(),
@@ -2549,9 +2649,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ) {
       return false;
     }
-    const command = /^\/envoy(?:@([A-Za-z0-9_]+))?(?:\s+backfill\b(.*))?\s*$/s.exec(
-      message.text ?? "",
-    );
+    const command = /^\/envoy(?:@([A-Za-z0-9_]+))?\s*$/.exec(message.text ?? "");
     if (
       command === null ||
       (command[1] !== undefined &&
@@ -2560,37 +2658,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return false;
     }
     const threadId = threadOf(message);
-    if (command[2] !== undefined) {
-      // `/envoy backfill [duration] [chat ...]`: the owner's word for a backfill.
-      const answer = (text: string) =>
-        telegram
-          .send(message.chat.id, text, { threadId })
-          .catch((error: unknown) => log(`/envoy backfill: ${(error as Error).message}`));
-      const parsed = parseBackfillArgs(command[2], (username) =>
-        store.business.chatByUsername(username),
-      );
-      if ("error" in parsed) {
-        await answer(parsed.error);
-        return true;
-      }
-      const account = await readBotEnvoy();
-      if (account === undefined) {
-        await answer("This bot uses no Telegram account through the envoy (envoy: in its config).");
-        return true;
-      }
-      const chats =
-        parsed.chats.length > 0
-          ? parsed.chats
-          : store.business.businessChats().map((chat) => chat.chatId);
-      const error = envoyBackfills.start(account, chats, {
-        since: parsed.sinceMs === undefined ? undefined : now() - parsed.sinceMs,
-        threadId,
-      });
-      if (error !== undefined) {
-        await answer(`The backfill didn't start: ${error}`);
-      }
-      return true;
-    }
     void envoyForms
       .open({
         chatId: message.chat.id,
@@ -2598,6 +2665,68 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         input: threadId === undefined ? {} : { threadId },
       })
       .catch((error: unknown) => log(`/envoy failed: ${(error as Error).message}`));
+    return true;
+  };
+
+  /**
+   * The owner's `/backfill` in their private chat (docs/envoy.md#backfill): bare, the dialogue;
+   * with words (`/backfill 1y @someone`), a backfill of those chats at once. False when the
+   * message is no such command.
+   */
+  const backfillCommand = async (message: TgMessage): Promise<boolean> => {
+    if (
+      message.chat.type !== "private" ||
+      message.chat.id !== bot.ownerId ||
+      message.from?.id !== bot.ownerId
+    ) {
+      return false;
+    }
+    const command = /^\/backfill(?:@([A-Za-z0-9_]+))?(?:\s+(.*))?\s*$/s.exec(message.text ?? "");
+    if (
+      command === null ||
+      (command[1] !== undefined &&
+        command[1].toLowerCase() !== (identity.username ?? "").toLowerCase())
+    ) {
+      return false;
+    }
+    const threadId = threadOf(message);
+    const words = command[2]?.trim() ?? "";
+    if (words === "") {
+      void backfillForms
+        .open({
+          chatId: message.chat.id,
+          threadId,
+          input: threadId === undefined ? {} : { threadId },
+        })
+        .catch((error: unknown) => log(`/backfill failed: ${(error as Error).message}`));
+      return true;
+    }
+    // `/backfill [span] [chat ...]`: the owner's word for a backfill, at once.
+    const answer = (text: string) =>
+      telegram
+        .send(message.chat.id, text, { threadId })
+        .catch((error: unknown) => log(`/backfill: ${(error as Error).message}`));
+    const parsed = parseBackfillArgs(words, (username) => store.business.chatByUsername(username));
+    if ("error" in parsed) {
+      await answer(parsed.error);
+      return true;
+    }
+    const account = await readBotEnvoy();
+    if (account === undefined) {
+      await answer("This bot uses no Telegram account through the envoy: set it up with /envoy.");
+      return true;
+    }
+    const chats =
+      parsed.chats.length > 0
+        ? parsed.chats
+        : store.business.businessChats().map((chat) => chat.chatId);
+    const error = envoyBackfills.start(account, chats, {
+      since: parsed.sinceMs === undefined ? undefined : now() - parsed.sinceMs,
+      threadId,
+    });
+    if (error !== undefined) {
+      await answer(`The backfill didn't start: ${error}`);
+    }
     return true;
   };
 
@@ -3707,6 +3836,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     observe: (event) => observe?.(event),
     log: (event, text, attributes) => events.info(event, text, attributes),
     deliverEdits: () => bot.deliverEdits,
+    // A person's message: with the lazy backfill on, a chat no backfill read yet is read back.
+    personMessage: (chatId) => {
+      const account = reloader.current.envoy?.account;
+      if (account !== undefined) {
+        envoyBackfills.lazy(account, chatId);
+      }
+    },
     now,
   });
 
@@ -4062,6 +4198,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     // The owner's /envoy: the dialogue of the account the bot uses through the envoy.
     if (fresh && (await envoyCommand(received))) {
+      return;
+    }
+    // The owner's /backfill: the backfill through the envoy, and the lazy backfill's setting.
+    if (fresh && (await backfillCommand(received))) {
       return;
     }
     const message = await moveTagged(withMovedReply(received));
@@ -6635,18 +6775,55 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       now,
       setup: envoySetup,
       backfill: {
-        chats: () =>
-          liveSecretary === undefined
-            ? undefined
-            : store.business.businessChats().map((chat) => chat.chatId),
         running: () => envoyBackfills.running(),
-        start: (account, chats, threadId) => envoyBackfills.start(account, chats, { threadId }),
-        stop: () => envoyBackfills.stop(),
+        open: (threadId) => {
+          void backfillForms
+            .open({
+              chatId: bot.ownerId,
+              threadId,
+              input: threadId === undefined ? {} : { threadId },
+            })
+            .catch((error: unknown) => log(`/backfill failed: ${(error as Error).message}`));
+        },
       },
     }),
     formPort,
   );
   forms.add(envoyForms);
+  // /backfill: the owner's backfill through the envoy, and the lazy backfill's setting.
+  const backfillForms = new FormEngine(
+    backfillForm({
+      account: readBotEnvoy,
+      secretary: () => liveSecretary !== undefined,
+      dialogs: envoyDialogs,
+      recordChats: () => store.business.businessChats().map((chat) => chat.chatId),
+      backfilled: (account) => {
+        const read = new Map<number, number | null>();
+        for (const chat of store.business.backfilledChats(account)) {
+          read.set(chat, store.business.backfilledSince(account, chat) ?? null);
+        }
+        return read;
+      },
+      running: () => envoyBackfills.running(),
+      ownRun: () => envoyBackfills.ownRun,
+      start: (account, chats, since, threadId) =>
+        envoyBackfills.start(account, chats, { since, threadId }),
+      stop: () => envoyBackfills.stop(),
+      lazy: {
+        configured: () => reloader.current.envoy?.lazyBackfill,
+        stored: storedLazyBackfill,
+        set: (value) => {
+          store.settings.setLazyBackfill(formatLazyBackfill(value), now());
+          log(`the lazy backfill set to ${formatLazyBackfill(value)} by the owner`);
+        },
+        waiting: () => envoyBackfills.waiting(),
+      },
+      followUps: () => extensions.importFollowUps(),
+      now,
+    }),
+    formPort,
+  );
+  forms.add(backfillForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
@@ -8233,6 +8410,27 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }
       }
       envoyBackfills.linkClosed(account, why);
+      for (const [request, asked] of envoyDialogRequests) {
+        if (asked.account === account) {
+          envoyDialogRequests.delete(request);
+          asked.reject(new Error(why ?? "the envoy's link to this bot closed"));
+        }
+      }
+    },
+    // The owner's chat list for /backfill, a page at a time.
+    envoyDialogs: (account, request, page) => {
+      const asked = envoyDialogRequests.get(request);
+      if (asked?.account !== account) {
+        return;
+      }
+      asked.dialogs.push(...page.dialogs);
+      if (page.error !== undefined) {
+        envoyDialogRequests.delete(request);
+        asked.reject(new Error(page.error));
+      } else if (page.done) {
+        envoyDialogRequests.delete(request);
+        asked.resolve(asked.dialogs);
+      }
     },
     // The owner's backfill: its pages imported into the secretary record, its notes' downloads.
     envoyHistory: (account, run, step) => envoyBackfills.step(account, run, step),

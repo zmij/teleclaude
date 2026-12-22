@@ -15,8 +15,8 @@
  * Each login is a span (`envoy login`), from its start to its end, with a span per step it
  * showed; the envoy's own login span is its child (the start's event carries its context).
  *
- * On a logged-in account it also starts and stops the owner's backfill (envoy-backfill.ts,
- * docs/envoy.md#backfill), after a confirmation.
+ * On a logged-in account it also opens `/backfill`, the owner's backfill (backfill-form.ts,
+ * docs/envoy.md#backfill), and shows a backfill under way.
  *
  * A bot that uses no account yet gets the setup walkthrough instead (docs/envoy.md#setting-it-up):
  * how to register an app at my.telegram.org, the api_id typed in the chat (deleted from it at
@@ -92,15 +92,12 @@ export interface EnvoyFormDeps {
   loginId?: () => string;
   /** The setup walkthrough's work (docs/envoy.md#setting-it-up); none: the dialogue offers none. */
   setup?: EnvoySetupDeps;
-  /** The owner's backfill (envoy-backfill.ts); none: the dialogue offers none. */
+  /** The owner's backfill (`/backfill`, backfill-form.ts); none: the dialogue offers none. */
   backfill?: {
-    /** The chats a backfill reads: chat automation's of the record; undefined: no record kept. */
-    chats(): number[] | undefined;
     /** The run under way, as a line; none: none. */
     running(): string | undefined;
-    /** Starts one; an error's text when it can't. */
-    start(account: string, chats: number[], threadId: number | undefined): string | undefined;
-    stop(): boolean;
+    /** Opens the `/backfill` dialogue. */
+    open(threadId: number | undefined): void;
   };
 }
 
@@ -693,40 +690,6 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       ],
       back: "⬅️ Back",
     }),
-    backfill: (ctx) => {
-      const chats = deps.backfill?.chats();
-      const account = ctx.state.account ?? "";
-      if (chats === undefined) {
-        return {
-          html: `${head("Backfill")}\n\nA backfill imports your private chats' history into secretary mode's record, and this bot keeps none: set <code>secretary:</code> in its config first (docs/secretary.md).`,
-          rows: [],
-          back: "⬅️ Back",
-        };
-      }
-      return {
-        html: `${head(`Backfill through ${esc(account)}?`)}\n\nThe envoy reads the whole history of the <b>${chats.length}</b> private chat(s) in secretary mode's record and imports it there, beside what chat automation recorded: one record per message, <code>secretary.exclude</code> applied, nothing marked read. It reads what an earlier backfill fetched from its cache, and goes on where a stopped one ended. Telegram may ask it to wait between pages (a flood wait); it waits and goes on. A message here shows how far it got.\n\nFor some chats or a shorter span: <code>/envoy backfill [3m] [@chat or id ...]</code>.`,
-        rows: [
-          [
-            {
-              text: "📥 Yes, backfill",
-              run: pressed((c) => {
-                const name = c.state.account;
-                const error =
-                  name === undefined
-                    ? "this bot uses no account"
-                    : deps.backfill?.start(name, chats, c.state.threadId);
-                c.state.done =
-                  error === undefined
-                    ? "📥 The backfill started: a message shows how far it got."
-                    : `The backfill didn't start: ${esc(error)}`;
-                c.home();
-              }),
-            },
-          ],
-        ],
-        back: "⬅️ Back",
-      };
-    },
   };
 
   const fields = (state: EnvoyState): FormField<EnvoyState>[] => {
@@ -855,17 +818,13 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       const rows: FormButton<EnvoyState>[][] = [];
       if (backfill !== undefined) {
         rows.push([
-          backfill.running() === undefined
-            ? { text: "📥 Backfill", run: pressed((c) => c.open({ id: "backfill" })) }
-            : {
-                text: "⏹ Stop the backfill",
-                run: pressed((c) => {
-                  c.state.done = backfill.stop()
-                    ? "⏹ The backfill is stopped; what it imported stays."
-                    : "No backfill is under way.";
-                  c.home();
-                }),
-              },
+          {
+            text: "📥 Backfill…",
+            run: pressed((c) => {
+              c.state.done = "📥 /backfill opened below.";
+              backfill.open(c.state.threadId);
+            }),
+          },
         ]);
       }
       rows.push([{ text: "🚪 Log out", run: pressed((c) => c.open({ id: "logout" })) }]);

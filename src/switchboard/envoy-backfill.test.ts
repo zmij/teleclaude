@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EnvoyLinkEvent, HistoryMessage } from "../shared/envoy.js";
 import type { ExcludeFilter } from "../shared/exclude.js";
 import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
-import { EnvoyBackfills, parseBackfillArgs } from "./envoy-backfill.js";
+import { type EnvoyBackfillDeps, EnvoyBackfills, parseBackfillArgs } from "./envoy-backfill.js";
 import { MessageStore } from "./store.js";
 
 const message = (over: Partial<HistoryMessage> & { messageId: number }): HistoryMessage => ({
@@ -29,7 +29,7 @@ describe("the owner's backfill, on the switchboard", () => {
   let linked: boolean;
   let ids: number;
 
-  const make = () =>
+  const make = (extra: Partial<EnvoyBackfillDeps> = {}) =>
     new EnvoyBackfills({
       send: (_account, event) => {
         if (linked) {
@@ -47,7 +47,28 @@ describe("the owner's backfill, on the switchboard", () => {
       tracer: new Tracer({ enabled: true, sink: (span) => spans.push(span) }),
       now: () => 5_000,
       newId: () => `id${ids++}`,
+      ...extra,
     });
+
+  /** A backfill with the lazy setting, the store's record of what was read, and its hand-offs. */
+  const lazyMake = (setting: { on: false } | { on: true; spanMs?: number }) => {
+    const told: string[] = [];
+    const handed: { chats: number[]; since?: number; until: number }[] = [];
+    const backfills = make({
+      lazySetting: () => setting,
+      backfilled: {
+        since: (account, chatId) => store.business.backfilledSince(account, chatId),
+        record: (account, chatId, since, at) =>
+          store.business.recordBackfilled(account, chatId, since, at),
+      },
+      notify: async (html) => {
+        told.push(html);
+      },
+      imported: (chats, since, until) =>
+        handed.push({ chats, ...(since !== undefined && { since }), until }),
+    });
+    return { backfills, told, handed };
+  };
 
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-backfill-"));
@@ -177,6 +198,150 @@ describe("the owner's backfill, on the switchboard", () => {
     await expect(backfills.step("personal", "id2", { kind: "done" })).rejects.toThrow();
   });
 
+  it("backs a chat up lazily on a person's first message, with the set span, once", async () => {
+    const { backfills, told, handed } = lazyMake({ on: true, spanMs: 1_000 });
+    backfills.lazy("personal", 7);
+    expect(sent).toEqual([
+      { type: "envoy-history", account: "personal", run: "id1", chats: [7], since: 4_000 },
+    ]);
+    expect(backfills.running()).toContain("⚡ Lazy backfill of 1 chat(s)");
+    // Quiet: no progress message.
+    expect(shown).toEqual([]);
+    // A later message of the same chat, while it runs: nothing more.
+    backfills.lazy("personal", 7);
+    await backfills.step("personal", "id1", {
+      kind: "messages",
+      chatId: 7,
+      messages: [message({ messageId: 1, at: 4_500 })],
+      cached: false,
+    });
+    await backfills.step("personal", "id1", {
+      kind: "chat-done",
+      chatId: 7,
+      cached: 0,
+      fetched: 1,
+    });
+    await backfills.step("personal", "id1", { kind: "done" });
+    expect(store.business.backfilledSince("personal", 7)).toBe(4_000);
+    // What it imported goes on to knowledge, as a manual run's does.
+    expect(handed).toEqual([{ chats: [7], since: 4_000, until: 5_000 }]);
+    // And after it: the chat was read.
+    backfills.lazy("personal", 7);
+    expect(sent).toHaveLength(1);
+    expect(told).toEqual([]);
+    const span = spans.find((each) => each.name === "envoy backfill");
+    expect(span?.attributes["teleclaude.envoy.backfill.lazy"]).toBe(true);
+    expect(span?.attributes["teleclaude.envoy.backfill.chat_ids"]).toBeUndefined();
+  });
+
+  it("does nothing lazily while the setting is off, or for a chat a backfill read", () => {
+    const off = lazyMake({ on: false });
+    off.backfills.lazy("personal", 7);
+    expect(sent).toEqual([]);
+    store.business.recordBackfilled("personal", 8, undefined, 1);
+    const on = lazyMake({ on: true });
+    on.backfills.lazy("personal", 8);
+    expect(sent).toEqual([]);
+    // The full history: no since.
+    on.backfills.lazy("personal", 9);
+    expect(sent).toEqual([{ type: "envoy-history", account: "personal", run: "id1", chats: [9] }]);
+  });
+
+  it("queues lazy chats behind a run, and takes all that wait in one run", async () => {
+    const { backfills } = lazyMake({ on: true });
+    expect(backfills.start("personal", [1])).toBeUndefined();
+    backfills.lazy("personal", 7);
+    backfills.lazy("personal", 8);
+    expect(sent).toHaveLength(1);
+    expect(backfills.waiting()).toBe(2);
+    await backfills.step("personal", "id1", { kind: "done" });
+    expect(sent.at(-1)).toEqual({
+      type: "envoy-history",
+      account: "personal",
+      run: "id2",
+      chats: [7, 8],
+    });
+    expect(backfills.waiting()).toBe(0);
+    // The owner's backfill asked meanwhile waits for the lazy run, ahead of new lazy chats.
+    expect(backfills.start("personal", [2])).toBeUndefined();
+    expect(backfills.running()).toContain("Your backfill of 1 chat(s) starts after it");
+    backfills.lazy("personal", 9);
+    await backfills.step("personal", "id2", { kind: "done" });
+    expect(sent.at(-1)).toMatchObject({ run: "id3", chats: [2] });
+    await backfills.step("personal", "id3", { kind: "done" });
+    expect(sent.at(-1)).toMatchObject({ run: "id4", chats: [9] });
+  });
+
+  it("tells the owner of a lazy run's failure, not of its success", async () => {
+    const { backfills, told } = lazyMake({ on: true });
+    backfills.lazy("personal", 7);
+    await backfills.step("personal", "id1", { kind: "failed", error: "frozen" });
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain("frozen");
+    linked = false;
+    backfills.lazy("personal", 8);
+    expect(told).toHaveLength(2);
+    expect(told[1]).toContain("isn't linked");
+  });
+
+  it("hands each finished chat's import on, under the run's span, and a partly read chat at its end", async () => {
+    const { backfills, handed } = lazyMake({ on: false });
+    expect(backfills.start("personal", [7, 8], { since: 100 })).toBeUndefined();
+    await backfills.step("personal", "id1", {
+      kind: "messages",
+      chatId: 7,
+      messages: [message({ messageId: 1 })],
+      cached: false,
+    });
+    expect(handed).toEqual([]);
+    await backfills.step("personal", "id1", {
+      kind: "chat-done",
+      chatId: 7,
+      cached: 0,
+      fetched: 1,
+    });
+    expect(handed).toEqual([{ chats: [7], since: 100, until: 5_000 }]);
+    await backfills.step("personal", "id1", {
+      kind: "messages",
+      chatId: 8,
+      messages: [message({ messageId: 2, chatId: 8, from: { id: 8 } })],
+      cached: false,
+    });
+    backfills.stop();
+    expect(handed).toEqual([
+      { chats: [7], since: 100, until: 5_000 },
+      { chats: [8], since: 100, until: 5_000 },
+    ]);
+    const run = spans.find((each) => each.name === "envoy backfill");
+    const handOffs = spans.filter((each) => each.name === "envoy backfill hand-off");
+    expect(handOffs).toHaveLength(2);
+    for (const handOff of handOffs) {
+      expect(handOff.traceId).toBe(run?.traceId);
+      expect(handOff.parentSpanId).toBe(run?.spanId);
+      expect(handOff.attributes["teleclaude.envoy.backfill.chats"]).toBe(1);
+    }
+  });
+
+  it("hands nothing on for a chat with nothing new", async () => {
+    const { backfills, handed } = lazyMake({ on: false });
+    store.business.importHistory("personal", [message({ messageId: 1 })], 1);
+    expect(backfills.start("personal", [7])).toBeUndefined();
+    await backfills.step("personal", "id1", {
+      kind: "messages",
+      chatId: 7,
+      messages: [message({ messageId: 1 })],
+      cached: true,
+    });
+    await backfills.step("personal", "id1", {
+      kind: "chat-done",
+      chatId: 7,
+      cached: 1,
+      fetched: 0,
+    });
+    await backfills.step("personal", "id1", { kind: "done" });
+    expect(handed).toEqual([]);
+  });
+
   it("downloads a backfilled note's file through the envoy", async () => {
     const backfills = make();
     const file = path.join(dir, "note.ogg");
@@ -201,7 +366,7 @@ describe("the owner's backfill, on the switchboard", () => {
   });
 });
 
-describe("/envoy backfill's words", () => {
+describe("/backfill's words", () => {
   const byUsername = (name: string) => (name.toLowerCase() === "ann_k" ? 7 : undefined);
 
   it("takes a span back and chats by id or a username the record knows", () => {

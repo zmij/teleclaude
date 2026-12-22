@@ -1393,6 +1393,7 @@ bots:
   mybot:
     envoy:
       account: personal # an account of envoy.yaml that names this bot
+      lazy-backfill: 1y # optional: off, full, or a span; wins over the owner's /backfill setting
 ```
 
 Changes to `envoy:` apply on reload. The envoy reads `envoy.yaml` when it starts and on
@@ -1407,5 +1408,12 @@ The owner's command menu always has **`/envoy`**: without `envoy:` the setup abo
 the phone number, the code, the 2FA password) goes on a Mini App page, never in the chat, so
 asking needs the bot's `apps: { public-url: ... }` ([Mini Apps](#mini-apps-and-github-routes)); the page lasts 30
 minutes and counts towards the owner's one-shot links per hour, as a secret link does. The
-dialogue's 📥 Backfill, and `/envoy backfill [span] [chat ...]`, start a [backfill](envoy.md#backfill):
+dialogue's 📥 Backfill… opens **`/backfill`** (in the owner's menu once the bot has `envoy:` and
+`secretary:`), and `/backfill [span] [chat ...]` starts a [backfill](envoy.md#backfill) at once:
 it needs `secretary:` (the record it imports into), and nothing else to set.
+
+**`lazy-backfill`** (optional) is the [lazy backfill](envoy.md#lazy-backfill): `off`, `full` (a
+chat's whole history) or a span (`3m`, `1y`) read back when a person first writes in a private chat
+no backfill read yet. Without it, the owner's setting in `/backfill` counts (off until set; 1 year
+when turned on without a span); with it, the config wins and the dialogue says so. It applies on
+reload.
