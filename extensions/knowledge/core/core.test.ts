@@ -298,6 +298,59 @@ describe("Registry", () => {
     expect(registry.counts()).toEqual({ live: 0, superseded: 0, ended: 1 });
   });
 
+  it("ends what was not seen since a time, and lists what was seen since one", () => {
+    const registry = open();
+    const stale = add(registry, "Stale date", { concern: { kind: "date", text: "Stale date" } });
+    const seen = add(registry, "Seen date", { concern: { kind: "date", text: "Seen date" } });
+    registry.touch(seen.id, { at: 8000 });
+    const other = add(registry, "Other kind", { at: 1000 });
+    expect(registry.live("default", { since: 5000 }).map((r) => r.id)).toEqual([seen.id]);
+    const find = (options: { since?: number; sort?: "recent" }) =>
+      registry
+        .find("default", { concerns: [{ kind: "date", text: "stale date" }] }, options)
+        .map((m) => m.record.id);
+    // The best first (more words shared), or the latest seen first; since filters on last seen.
+    expect(find({})).toEqual([stale.id, seen.id]);
+    expect(find({ sort: "recent" })).toEqual([seen.id, stale.id]);
+    expect(find({ since: 5000 })).toEqual([seen.id]);
+    expect(find({ since: 9000 })).toEqual([]);
+    expect(registry.endUnseen("default", "date", 5000, "not seen for 1d", 9000)).toBe(1);
+    expect(registry.get(stale.id)).toMatchObject({
+      state: "ended",
+      endedReason: "not seen for 1d",
+      endedAt: 9000,
+    });
+    expect(registry.get(seen.id)?.state).toBe("live");
+    expect(registry.get(other.id)?.state).toBe("live");
+  });
+
+  it("reads the latest seen by index, and adds the index to an older file", () => {
+    const db = new DatabaseSync(":memory:");
+    // A file as the first version wrote it: no concerns_seen.
+    new Registry(db);
+    db.exec("DROP INDEX concerns_seen");
+    new Registry(db);
+    const plan = (sql: string) =>
+      (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("p", 0, 10) as { detail: string }[])
+        .map((row) => row.detail)
+        .join("; ");
+    const live = plan(
+      "SELECT c.* FROM concerns c WHERE c.project = ? AND c.state = 'live' AND c.last_seen >= ? ORDER BY c.last_seen DESC, c.id DESC LIMIT ?",
+    );
+    expect(live).toMatch(/USING INDEX concerns_seen/);
+    expect(live).not.toMatch(/TEMP B-TREE/);
+    const unseen = (
+      db
+        .prepare(
+          "EXPLAIN QUERY PLAN UPDATE concerns SET state = 'ended' WHERE project = ? AND state = 'live' AND last_seen < ? AND kind = ?",
+        )
+        .all("p", 0, "k") as { detail: string }[]
+    )
+      .map((row) => row.detail)
+      .join("; ");
+    expect(unseen).toMatch(/USING INDEX concerns_seen/);
+  });
+
   it("refuses a database written by a newer version", () => {
     const db = new DatabaseSync(":memory:");
     db.exec("PRAGMA user_version = 99");
