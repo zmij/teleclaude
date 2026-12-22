@@ -611,6 +611,24 @@ export interface StoredRow {
   screen?: ScreenMark;
 }
 
+/** A stranger's stored message as {@link MessageStore.strangerAttempts} gives it. */
+export interface SenderMessageRow {
+  chatId: number;
+  chatType: string;
+  chatUsername?: string;
+  threadId?: number;
+  messageId: number;
+  at: number;
+  senderName?: string;
+  senderUsername?: string;
+  senderBot?: boolean;
+  text: string;
+  forwarded?: boolean;
+  /** Its kind: its media's, else text. */
+  kind: string;
+  screen?: ScreenMark;
+}
+
 /** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
 export type KeepQuery = Omit<HistoryQuery, "limit" | "kept" | "pinned" | "tag"> & {
   /** An ephemeral message (message id 0) by its ephemeral id. */
@@ -1367,6 +1385,61 @@ export class MessageStore {
       countInChat: count.n,
       ...(joined?.at !== null && joined?.at !== undefined && { joinedAt: joined.at }),
     };
+  }
+
+  /**
+   * A stranger's messages that tried to reach the bot or a model, the latest version of each:
+   * those that addressed it (refused, or ignored as not allowed) and those a watched tag or
+   * topic took. For a label given through the core (the access request's 🚫 Spam): what the
+   * store keeps of them, which is less than an update carries (no entities).
+   */
+  strangerAttempts(senderId: number): SenderMessageRow[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT m.chat_id, m.chat_type, m.chat_username, m.thread_id, m.message_id, m.sent_at,
+                m.sender_name, m.sender_username, m.sender_bot, m.text, m.forward_from,
+                coalesce(md.kind, 'text') AS kind,
+                m.screen, m.screen_score, m.screen_model, m.screen_label
+         FROM messages m LEFT JOIN media md ON md.message_row = m.id
+         WHERE m.id IN (SELECT max(id) FROM messages
+                        WHERE sender_id = ? AND ephemeral_id IS NULL AND chat_type <> 'channel'
+                          AND (action IN ('refuse', 'tagged')
+                               OR (action = 'ignore' AND reason = 'not-allowed'))
+                        GROUP BY chat_id, message_id)
+         ORDER BY m.id`,
+      )
+      .all(senderId) as unknown as (ScreenColumns & {
+      chat_id: number;
+      chat_type: string;
+      chat_username: string | null;
+      thread_id: number | null;
+      message_id: number;
+      sent_at: number;
+      sender_name: string | null;
+      sender_username: string | null;
+      sender_bot: number | null;
+      text: string | null;
+      forward_from: string | null;
+      kind: string;
+    })[];
+    return rows.map((row) => {
+      const mark = markOfColumns(row);
+      return {
+        chatId: row.chat_id,
+        chatType: row.chat_type,
+        ...(row.chat_username !== null && { chatUsername: row.chat_username }),
+        ...(row.thread_id !== null && { threadId: row.thread_id }),
+        messageId: row.message_id,
+        at: row.sent_at,
+        ...(row.sender_name !== null && { senderName: row.sender_name }),
+        ...(row.sender_username !== null && { senderUsername: row.sender_username }),
+        ...(row.sender_bot === 1 && { senderBot: true }),
+        text: row.text ?? "",
+        ...(row.forward_from !== null && { forwarded: true }),
+        kind: row.kind,
+        ...(mark !== undefined && { screen: mark }),
+      };
+    });
   }
 
   #saveMedia(row: number, media: MediaInfo): void {

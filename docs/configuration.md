@@ -836,6 +836,13 @@ telegram:
         debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
         idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
         transcribe-live: false # optional: true transcribes the voice and video notes collected live, one at a time, before they are read (needs transcribe:; does nothing without it); see docs/knowledge.md#voice-notes; default false
+        spam: # optional: the bot-wide spam settings (docs/knowledge.md#strangers-messages)
+          routing: true # optional: screen strangers' messages on every path that hands them to a model outside knowledge (tag and topic watches, dms: helpers, the front desk, routed secretary chats), and offer 🚫 Spam on access requests; needs no project; true for the defaults below; default off
+          # routing: # the long form
+          #   spam: hold # optional: what a stranger's spam gets: hold (handed over once labelled not spam), drop (kept, never handed over) or mark (handed over, marked); default hold
+          #   label-unsure: off # optional: the only value so far; default off
+          #   access-requests: as-usual # optional: the only value so far; default as-usual
+          #   with-access: mark # optional: people with access on watch paths are marked, never held; the only value; default mark
         exclude: # optional: never extracted, in any project, live or by a backfill; applies from when it is set
           chats: [-1001234567890, "@some_group"] # chat ids or @usernames
           senders: [bots] # messages sent by bots

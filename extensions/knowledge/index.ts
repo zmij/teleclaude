@@ -109,6 +109,7 @@ export function knowledgeExtension(
         projectOfChat: (chatId) => knowledge?.projectOfChat(chatId),
         secretaryProject: () =>
           [...config.projects.values()].find((project) => project.collect.has("secretary")),
+        routing: () => config.spam?.routing,
         excluded: (subject) => knowledge?.excluded(subject) ?? false,
         classifier: () => {
           classifier ??= new SpamClassifier(new SqliteSpamStorage(spamDb));
@@ -172,9 +173,12 @@ export function knowledgeExtension(
       // /concerns alone (or with a project) browses the registry in a dialogue (dialogue.ts).
       dialogue = sdk.forms.register(running.concernsDialogue());
       sdk.observe.on((event) => running.observe(event));
-      // Screening: a project with `spam:` screens what it collects, as it arrives.
+      // Screening: a project with `spam:` screens what it collects, as it arrives, and
+      // `spam.routing` strangers' messages on their way to a model.
       sdk.screen.covers((place) => screener.covers(place));
       sdk.screen.on((input) => screener.screen(input));
+      // The owner's labels given through the core: the access request's 🚫 Spam.
+      sdk.screen.onLabel((label) => screener.label(label));
       sdk.onConfigChanged((next) => {
         config = next;
         return undefined;

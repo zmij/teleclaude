@@ -9,7 +9,10 @@
  * access (the person then gets a reply saying what they may do), or deny it:
  * the message stays as the record with "Allow after all" and "Forget", the
  * denial is stored, and the person keeps getting the same refusal without
- * being told, and without the owner being asked again.
+ * being told, and without the owner being asked again. With the bot's spam
+ * filter taking labels, 🚫 Spam denies them and labels their messages spam
+ * for the filter (docs/design/spam-filter.md#labels-on-these-paths); ✅ Not
+ * spam takes that back.
  */
 
 import type { AccessRequest, AccessScope, Grantee, MessageStore } from "./store.js";
@@ -84,11 +87,29 @@ export interface AccessRequestsDeps {
   replyToUser: (request: AccessRequest, text: string) => Promise<void>;
   log: (line: string) => void;
   now?: () => number;
+  /**
+   * The spam filter's labels (docs/design/spam-filter.md#labels-on-these-paths): absent, no
+   * 🚫 Spam button.
+   */
+  spam?: SpamLabels;
+}
+
+/**
+ * Where a request stands with the spam filter: `offer` (the filter takes labels: 🚫 Spam is
+ * offered), `labelled` (the owner labelled their messages spam: ✅ Not spam undoes it), or
+ * undefined (no button).
+ */
+export type SpamState = "offer" | "labelled" | undefined;
+
+export interface SpamLabels {
+  state: (request: AccessRequest) => SpamState;
+  /** Labels the person's stored attempts (src/switchboard/store.ts); how many were labelled. */
+  label: (request: AccessRequest, label: "spam" | "ham") => number;
 }
 
 type Grant = "dm" | "group" | "both";
 
-const PRESS = /^s:(\d{1,15}):(dm|group|both|deny|forget)$/;
+const PRESS = /^s:(\d{1,15}):(dm|group|both|deny|forget|spam|ham)$/;
 
 export class AccessRequests {
   readonly #deps: AccessRequestsDeps;
@@ -117,10 +138,11 @@ export class AccessRequests {
       messageId: attempt.messageId,
       at: this.#now(),
     });
-    const text = requestText(request, attempt.text);
+    const spam = this.#spamState(request);
+    const text = requestText(request, attempt.text, spam);
     if (request.ownerMessageId === undefined) {
       try {
-        const id = await this.#deps.sendToOwner(text, keyboardFor(request));
+        const id = await this.#deps.sendToOwner(text, keyboardFor(request, spam));
         this.#deps.store.setAccessRequestMessage(request.userId, id);
       } catch (error) {
         this.#deps.log(`asking the owner about access failed: ${(error as Error).message}`);
@@ -130,7 +152,16 @@ export class AccessRequests {
     if (!update) {
       return;
     }
-    await this.#edit(request.ownerMessageId, text, keyboardFor(request));
+    await this.#edit(request.ownerMessageId, text, keyboardFor(request, spam));
+  }
+
+  #spamState(request: AccessRequest): SpamState {
+    try {
+      return this.#deps.spam?.state(request);
+    } catch (error) {
+      this.#deps.log(`reading an access request's spam labels failed: ${(error as Error).message}`);
+      return undefined;
+    }
   }
 
   /**
@@ -148,7 +179,7 @@ export class AccessRequests {
       return true;
     }
     const userId = Number(match[1]);
-    const choice = match[2] as Grant | "deny" | "forget";
+    const choice = match[2] as Grant | "deny" | "forget" | "spam" | "ham";
     const request = this.#deps.store.accessRequest(userId);
     if (request === undefined) {
       await this.#deps.answerPress(press.id, "This request is no longer open.");
@@ -165,7 +196,44 @@ export class AccessRequests {
       const denied = this.#deps.store.accessRequest(userId) ?? request;
       await this.#deps.answerPress(press.id, "Denied. They are not told.");
       if (messageId !== undefined) {
-        await this.#edit(messageId, requestText(denied), keyboardFor(denied));
+        const spam = this.#spamState(denied);
+        await this.#edit(
+          messageId,
+          requestText(denied, undefined, spam),
+          keyboardFor(denied, spam),
+        );
+      }
+      return true;
+    }
+    if (choice === "spam" || choice === "ham") {
+      const labels = this.#deps.spam;
+      if (labels === undefined) {
+        await this.#deps.answerPress(press.id, "The spam filter takes no labels now.");
+        return true;
+      }
+      // 🚫 Spam denies them too; ✅ Not spam only takes the label back (they stay denied).
+      if (choice === "spam" && request.status !== "denied") {
+        this.#deps.store.denyAccessRequest(userId, at);
+      }
+      let labelled: number;
+      try {
+        labelled = labels.label(request, choice);
+      } catch (error) {
+        this.#deps.log(`labelling a stranger's messages failed: ${(error as Error).message}`);
+        await this.#deps.answerPress(press.id, "Labelling their messages failed.");
+        return true;
+      }
+      const after = this.#deps.store.accessRequest(userId) ?? request;
+      const toast =
+        labelled === 0
+          ? "None of their messages are stored to label."
+          : choice === "spam"
+            ? `Denied, and ${count(labelled)} labelled spam for the filter.`
+            : `${capitalized(count(labelled))} labelled not spam for the filter.`;
+      await this.#deps.answerPress(press.id, toast);
+      if (messageId !== undefined) {
+        const spam = this.#spamState(after);
+        await this.#edit(messageId, requestText(after, undefined, spam), keyboardFor(after, spam));
       }
       return true;
     }
@@ -237,8 +305,16 @@ const GRANT_NOTICE: Record<Grant, string> = {
     "and mention it or reply to it in groups.",
 };
 
+function count(messages: number): string {
+  return messages === 1 ? "one message" : `${messages} messages`;
+}
+
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** The owner's request message, as of now. */
-export function requestText(request: AccessRequest, preview?: string): string {
+export function requestText(request: AccessRequest, preview?: string, spam?: SpamState): string {
   const times = request.count === 1 ? "once" : `${request.count} times`;
   const where =
     request.lastChatType === "private"
@@ -256,6 +332,9 @@ export function requestText(request: AccessRequest, preview?: string): string {
           asked,
         ]
       : [`🙋 Access request: ${who(request)}`, asked];
+  if (spam === "labelled") {
+    lines.push("🚫 Labelled spam: the spam filter learned from their messages.");
+  }
   const quoted = preview?.trim();
   if (quoted !== undefined && quoted !== "") {
     const short = quoted.length > PREVIEW_CHARS ? `${quoted.slice(0, PREVIEW_CHARS - 1)}…` : quoted;
@@ -264,10 +343,19 @@ export function requestText(request: AccessRequest, preview?: string): string {
   return lines.join("\n");
 }
 
-/** The buttons for a request: grant or deny, or, once denied, reconsider or forget. */
-export function keyboardFor(request: AccessRequest): InlineKeyboard {
+/**
+ * The buttons for a request: grant, deny or (with the spam filter) label spam; once denied,
+ * reconsider, forget, or label spam (or take the label back).
+ */
+export function keyboardFor(request: AccessRequest, spam?: SpamState): InlineKeyboard {
   const id = request.userId;
   const scope: Grant = request.lastChatType === "private" ? "dm" : "group";
+  const spamButton =
+    spam === "offer"
+      ? [{ text: "🚫 Spam", callback_data: `s:${id}:spam` }]
+      : spam === "labelled"
+        ? [{ text: "✅ Not spam", callback_data: `s:${id}:ham` }]
+        : [];
   if (request.status === "denied") {
     return {
       inline_keyboard: [
@@ -275,6 +363,7 @@ export function keyboardFor(request: AccessRequest): InlineKeyboard {
           { text: "✅ Allow after all", callback_data: `s:${id}:${scope}` },
           { text: "🗑 Forget", callback_data: `s:${id}:forget` },
         ],
+        ...(spamButton.length > 0 ? [spamButton] : []),
       ],
     };
   }
@@ -287,7 +376,7 @@ export function keyboardFor(request: AccessRequest): InlineKeyboard {
         },
         { text: "✅ Both", callback_data: `s:${id}:both` },
       ],
-      [{ text: "⛔ Deny", callback_data: `s:${id}:deny` }],
+      [{ text: "⛔ Deny", callback_data: `s:${id}:deny` }, ...spamButton],
     ],
   };
 }

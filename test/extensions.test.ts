@@ -8,6 +8,7 @@ import type {
   ExtensionSdk,
   ScreenAnswer,
   ScreenInput,
+  ScreenMark,
   SendOptions,
 } from "../src/extension-sdk/index.js";
 import { parseAppSpec } from "../src/shared/apps.js";
@@ -1161,6 +1162,42 @@ describe("ExtensionHost: screening, metrics and spans (docs/design/spam-filter.m
         { path: "tags", other: "x" },
       ),
     ).toEqual({ path: "other" });
+    await extensions.stop();
+  });
+
+  it("passes a drop on, and the owner's labels to the screener's onLabel", async () => {
+    let answer: unknown = { verdict: "spam", score: 0.95, drop: true };
+    let labelled: unknown = { verdict: "spam", score: 0.95, label: "spam" };
+    const logs: string[] = [];
+    const { extensions } = await host(
+      {
+        screener: {
+          name: "screener",
+          activate: (given) => {
+            given.screen.on(() => answer as ScreenAnswer);
+            given.screen.onLabel(() => {
+              if (labelled === "throw") {
+                throw new Error("broken");
+              }
+              return labelled as ScreenMark;
+            });
+          },
+        },
+      },
+      logs,
+    );
+    expect(extensions.screen(input)).toEqual({ verdict: "spam", score: 0.95, drop: true });
+    // A hold wins over a drop.
+    answer = { verdict: "spam", score: 0.95, drop: true, hold: true };
+    expect(extensions.screen(input)).toEqual({ verdict: "spam", score: 0.95, hold: true });
+    expect(extensions.screenTakesLabels).toBe(true);
+    const label = { input, label: "spam", by: 1001, source: "owner" } as const;
+    expect(extensions.screenLabel(label)).toEqual({ verdict: "spam", score: 0.95, label: "spam" });
+    labelled = { verdict: "odd" };
+    expect(extensions.screenLabel(label)).toBeUndefined();
+    labelled = "throw";
+    expect(extensions.screenLabel(label)).toBeUndefined();
+    expect(logs.join("\n")).toMatch(/failed to take a label/);
     await extensions.stop();
   });
 });

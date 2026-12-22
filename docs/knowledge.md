@@ -426,7 +426,8 @@ projects:
 
 - **What is screened:** what the project collects, from anyone but you: people with access, bots,
   posts on behalf of a channel or by an anonymous administrator. Not strangers' messages (they
-  never reach knowledge), not the linked channel's automatic forwards, not what
+  never reach knowledge; [`spam.routing`](#strangers-messages) screens them on their way to a
+  model), not the linked channel's automatic forwards, not what
   [excludes](#excludes) keep out. In [secretary chats](#secretary-chats), the other side's
   messages, when the project collecting `secretary` has `spam:`.
 - **The mark:** the verdict (`spam`, `unsure` or `clean`) and its score are stored with the message
@@ -438,11 +439,51 @@ projects:
 - **Holding:** once you have labelled spam, a message marked spam on its way to a session or a
   helper from someone without access waits until it is labelled otherwise. People with access are
   marked, never held.
-- **Labelling** by the extraction model and by you comes in a later step; `spam:`'s other keys in
-  the design are refused until they are built.
+- **Labelling** by the extraction model comes in a later step; `spam:`'s other keys in the
+  design are refused until they are built. You label strangers' messages from their access
+  request ([below](#strangers-messages)).
 
 `/teleclaude status` adds a line: whether each screening project's classifier is trained, the
 labels it holds, and whether holding has started.
+
+### Strangers' messages
+
+`spam.routing`, one flag for the whole bot, screens strangers' messages on every path that hands
+them to a model outside knowledge, with the same classifier. It needs the extension on, not a
+project collecting or screening anything. Off unless you turn it on.
+
+```yaml
+knowledge:
+  spam:
+    routing: true # or the long form, with these defaults:
+    # routing:
+    #   spam: hold # or drop (kept, never handed over), or mark (handed over, marked)
+    #   label-unsure: off # the only value so far
+    #   access-requests: as-usual # the only value so far
+    #   with-access: mark # people with access on watch paths: marked, never held
+```
+
+- **Who is a stranger:** in the bot's chats, someone with no access to it (not you, not a person
+  you gave access, not a peer bot you allowed); the linked channel's posts that Telegram forwards
+  into its discussion group count too. In [secretary chats](#secretary-chats), the other side of a
+  chat you never wrote in and that `secretary.chats` doesn't list, unless you labelled them not
+  spam. Bots and posts on behalf of a channel are left to the projects' `spam:`.
+- **The paths:** a watched hashtag's helper (a tag's `stranger:` route, or a `triage` tag's own
+  helper), a watched topic's `stranger:` route, the triage and delegate helpers of `dms:`, the
+  front desk and other sessions, and secretary chats routed to the secretary role. A stranger's
+  message that reaches no model (one that only raises an access request, say) isn't screened.
+- **What happens:** spam is held, once you have labelled spam at least once, as in a project: kept
+  and marked, handed over when labelled not spam. `drop` keeps it and never hands it over; `mark`
+  hands it over marked. `unsure` goes on marked. Until the classifier holds 50 weighted labels of
+  each class (thresholds 0.9 and 0.2, a project's defaults), nothing is marked.
+- **People with access** on a watch path (`from: all`) are screened and marked, never held or
+  dropped; on other paths they aren't screened by this flag.
+- **🚫 Spam on the access request:** the request a stranger's message raises gains 🚫 Spam beside
+  Deny, while the flag is on (or a project screens the chat the request came from). One press
+  denies them and labels their attempts spam for the classifier: the messages that addressed the
+  bot and those a watched tag or topic took, as the store keeps them (without Telegram's entities,
+  so links count only as words). The request then says so, and ✅ Not spam takes the label back,
+  handing over a message the label held.
 
 ## Configuration
 
@@ -455,6 +496,8 @@ telegram:
         debounce: 1m # a conversation is read once quiet this long (90s, 2m, 1h)
         idle-after: 7d # an until-closed concern ends when its conversation is idle this long
         transcribe-live: false # true: voice notes are transcribed before they are read (see Voice notes)
+        spam:
+          routing: true # screen strangers' messages before a model reads them (see Strangers' messages); default off
         exclude: # never extracted, in any project (see Excludes)
           chats: ["@some_group"]
           senders: [bots]

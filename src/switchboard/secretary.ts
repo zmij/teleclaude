@@ -851,15 +851,17 @@ export class Secretary {
         // Screening (docs/design/spam-filter.md#the-screening-hook): the other side's
         // messages, after the record kept them and before they are observed and routed. An
         // edit is screened again: the mark follows the latest version.
-        const routed = edited
-          ? before?.routed === true
-          : secretarySwitchesOf(config, message.chat).route;
+        const switches = secretarySwitchesOf(config, message.chat);
+        const routed = edited ? before?.routed === true : switches.route;
+        const access = this.#deps.hasAccess?.(message.chat.id) ?? false;
         screened = this.#deps.screen({
           kind: "message",
           message: event,
           ...(edited && { edited: true }),
-          access: this.#deps.hasAccess?.(message.chat.id) ?? false,
-          stranger: false,
+          access,
+          // A chat `secretary.chats` doesn't list, from someone without access to the bot: a
+          // stranger once the record shows the owner never wrote there (the caller's check).
+          stranger: switches.byDefault && !access,
           ...(routed && { handOver: "secretary-routes" as const }),
         });
         const mark = markOf(screened);
@@ -875,7 +877,7 @@ export class Secretary {
     if (edited) {
       // Recorded above, the earlier version kept. Passed on only as the bot's
       // own edits are (`deliver-edits`), and only for a message the role got.
-      if (screened?.hold === true) {
+      if (screened?.hold === true || screened?.drop === true) {
         this.#deps.log("secretary.edit_held", "an edit marked spam is not passed on", ids);
         return;
       }
@@ -916,6 +918,11 @@ export class Secretary {
       ...(mark !== undefined && { screen: mark }),
     };
     const event = this.#event(connection, message, config, entry.reply, botChat, record);
+    if (screened?.drop === true) {
+      // Dropped (`spam.routing: { spam: drop }`): kept and marked, never handed to the role.
+      this.#deps.log("secretary.dropped", "a business message marked spam is dropped", ids);
+      return;
+    }
     if (screened?.hold === true) {
       // Held (docs/design/spam-filter.md#what-follows-a-verdict): kept, marked, and handed to
       // the role only once a label says it isn't spam.

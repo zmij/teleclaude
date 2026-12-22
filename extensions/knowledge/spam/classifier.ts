@@ -307,6 +307,13 @@ export class SpamClassifier {
     this.#totals.ham = 0;
   }
 
+  /** Whether the owner gave any of a sender's messages in a chat this label. */
+  ownerLabelled(chat: number, sender: number, label: SpamClass): boolean {
+    return this.#storage
+      .labels({ chat, sender, source: "owner" })
+      .some((stored) => stored.label === label);
+  }
+
   /** The label a message holds, if any. */
   labelOf(chat: number, message: number): StoredLabel | undefined {
     return this.#storage.label(chat, message);
