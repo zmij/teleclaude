@@ -21,9 +21,14 @@ breaks them can be limited or banned.
 
 ## Setting it up
 
-First, once and after each upgrade of teleclaude, **install the library** the envoy runs on
-(mtcute, with a native SQLite module) for your Node, on the bot's machine:
-`teleclaude envoy install`. It goes to `~/.local/share/teleclaude/envoy-library`, with npm.
+The envoy runs on a library (mtcute, with a native SQLite module) that it **installs by itself**
+for your Node, with npm, into `~/.local/share/teleclaude/envoy-library`: when it starts and can't
+load it, or finds there other versions than its own or a build for another Node (after an upgrade
+of teleclaude or of Node). npm must be on the machine (it comes with Node). It tries once each time
+it starts, and writes how it went in its log; if that install fails, the account is unavailable
+and `teleclaude envoy status` says why (npm's output is in the envoy's log).
+`teleclaude envoy install` installs it by hand, with npm's output on your terminal; the envoy
+picks it up at its next use of the account.
 
 ### From the bot
 
@@ -327,7 +332,8 @@ The envoy is a process per OS user, like the [custodian](configuration.md#creden
 the login on the host starts it, and so do `/envoy`'s setup and a runner whose bots use an account
 (each restarts one of another version). It links to each bot's
 switchboard on your own socket, and the bot tells you in Telegram when the account's login changes
-(logged in or out, revoked from another device, deactivated, frozen, or the envoy can't reach it).
+(logged in or out, revoked from another device, deactivated, frozen, or the envoy can't reach it);
+when several bots use the account, one of them tells you, not each.
 
 - `teleclaude envoy status`: whether it runs, each account's state and its links to the bots.
 - `teleclaude envoy stop`: stops it.

@@ -9579,7 +9579,11 @@ export class SwitchboardServer {
         this.#write(connection, { type: "response", id, ok: true });
         if (before?.state !== state.state) {
           this.#log(`envoy account ${request.account}: ${state.state}`);
-          const text = envoyStateNotice(request.account, state.state, before?.state);
+          // One notice per account: the envoy marks the states another of its bots told.
+          const text =
+            request.toldElsewhere === true
+              ? undefined
+              : envoyStateNotice(request.account, state.state, before?.state);
           if (text !== undefined) {
             void this.#notice("envoy", this.#options.ownerChatId, text);
           }

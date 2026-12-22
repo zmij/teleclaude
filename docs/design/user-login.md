@@ -295,9 +295,16 @@ storage), with `better-sqlite3` as it comes:
   dependencies' build scripts unless listed under `allowBuilds` in `pnpm-workspace.yaml` (only
   `esbuild` is today), so `better-sqlite3` gets an entry there. A native addon can't be bundled by
   esbuild: it stays external to the envoy's bundle (`dist/envoy.mjs`). The release still ships
-  bundles without `node_modules`: `teleclaude envoy install` installs the library (`@mtcute/node`
-  and `better-sqlite3`, the versions the bundle was built with) with npm into the user's data
-  folder (`~/.local/share/teleclaude/envoy-library`), where the envoy loads it; a checkout loads
+  bundles without `node_modules`: the library (`@mtcute/node` and `better-sqlite3`, the versions
+  the bundle was built with) is installed with npm into the user's data folder
+  (`~/.local/share/teleclaude/envoy-library`), where the envoy loads it. The envoy installs it by
+  itself, once per start, when it can't load it or the folder holds other versions or a native part
+  built for another Node (the folder records the Node's ABI it was installed for, and the native
+  part is tried in a Node of its own, since one loaded in the envoy couldn't be loaded again after
+  an install); a lock file in the folder keeps two installs apart. `teleclaude envoy install` does
+  the same by hand. The envoy, not the runner, installs it: the envoy is started by several paths
+  (a runner, a login, the setup from the bot, a user service) and is the only process that loads
+  the library, so the check sits where the load is. A checkout loads
   its own `node_modules`.
 - **Maintained, current layer, TypeScript first, MIT.**
 - **Updates with gap recovery**, which the deferred reader of groups needs, and FloodWait handled
@@ -525,7 +532,9 @@ Following [Adding a request end to end](../../AGENTS.md#architecture-notes): req
   against the bot's `owner-id`: [assumption 4](#assumptions-for-review)), `account-history` pages
   (a backfill's answers), `account-action` (the record of an action taken, below), `account-state`
   (built: logged in or out, revoked, deactivated, frozen, flood-waiting until, unavailable; the
-  owner hears of the changes as notices). Deferred with groups: `account-message` (a message read
+  owner hears of the changes as notices: once per account, not once per bot, as the envoy tells
+  each state on its links in turn and marks it `toldElsewhere` after the first link that took it,
+  so the other switchboards keep it without a notice). Deferred with groups: `account-message` (a message read
   live: chat, sender, text, kind, the `mentioned` flag).
 - **Switchboard to service:** `history` (a chat's messages after a cursor) now (no `dialogs`:
   the backfill reads no chat list);
