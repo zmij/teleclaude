@@ -2899,14 +2899,18 @@ describe("direct links", () => {
         threadId: 7,
         text: expect.stringMatching(/open it here in Telegram/),
         button: "Open demo",
-        url: "https://t.me/test_bot/apps?startapp=demo",
+        url: expect.stringMatching(
+          /^https:\/\/t\.me\/test_bot\/apps\?startapp=demo__tc[0-9a-f]{32}$/,
+        ),
       },
     ]);
     await h.service.run(
       { kind: "link", app: "demo", chatId: -100, shared: true, param: "line_42" },
       "s",
     );
-    expect(h.shared.at(-1)?.url).toBe("https://t.me/test_bot/apps?startapp=demo__line_42");
+    expect(h.shared.at(-1)?.url).toMatch(
+      /^https:\/\/t\.me\/test_bot\/apps\?startapp=demo__tc[0-9a-f]{32}__line_42$/,
+    );
     // No entry link (ticket) was made for anyone.
     expect(h.links).toEqual([]);
   });
@@ -2919,7 +2923,9 @@ describe("direct links", () => {
       "https://t.me/test_bot?startapp=demo__line_42",
     );
     await h.service.run({ kind: "link", app: "demo", chatId: -100, shared: true }, "s");
-    expect(h.shared.at(-1)?.url).toBe("https://t.me/test_bot?startapp=demo");
+    expect(h.shared.at(-1)?.url).toMatch(
+      /^https:\/\/t\.me\/test_bot\?startapp=demo__tc[0-9a-f]{32}$/,
+    );
     // The launcher is the same: it serves its page and signs in from the launch data.
     const page = await fetch(`${h.base}/tlc/_tc/launch`);
     expect(page.status).toBe(200);
@@ -3094,9 +3100,11 @@ describe("an app's own direct links", () => {
     expect(h.service.directLink({ id: "demo" }, "line_42")).toBe(
       "https://t.me/test_bot/demo_board?startapp=line_42",
     );
-    expect(h.service.appButton("demo", -100)).toEqual({ url: "https://t.me/test_bot/demo_board" });
+    // Links posted in a chat carry its link token: the whole start parameter here.
+    const button = h.service.appButton("demo", -100) as { url: string };
+    expect(button.url).toMatch(/^https:\/\/t\.me\/test_bot\/demo_board\?startapp=tc[0-9a-f]{32}$/);
     await h.service.run({ kind: "link", app: "demo", chatId: -100, shared: true }, "s");
-    expect(h.shared.at(-1)?.url).toBe("https://t.me/test_bot/demo_board");
+    expect(h.shared.at(-1)?.url).toBe(button.url);
     // A second name for the same app: listed, but the first stays in use.
     const second = await h.service.run(
       { kind: "direct_link_set", app: "demo", name: "board2" },
@@ -3279,7 +3287,9 @@ describe("app buttons and menu buttons", () => {
     await withDirectLink();
     await publish(await folder("demo", { "index.html": "x" }));
     expect(h.service.appButton("demo", -100)).toEqual({
-      url: "https://t.me/test_bot/apps?startapp=demo",
+      url: expect.stringMatching(
+        /^https:\/\/t\.me\/test_bot\/apps\?startapp=demo__tc[0-9a-f]{32}$/,
+      ),
     });
     // Private chats still open the app from its own button.
     expect(h.service.appButton("demo", OWNER)).toEqual({
@@ -3358,7 +3368,7 @@ describe("app buttons and menu buttons", () => {
       web_app: { url: `${PUBLIC_URL}/apps/sbx/` },
     });
     expect(h.service.appButton("sbx", -100)).toEqual({
-      url: "https://t.me/test_bot/apps?startapp=sbx",
+      url: expect.stringMatching(/^https:\/\/t\.me\/test_bot\/apps\?startapp=sbx__tc[0-9a-f]{32}$/),
     });
     await h.service.run({ kind: "menu", app: "sbx" }, "s");
     expect(h.menus.at(-1)?.app?.url).toBe(`${PUBLIC_URL}/apps/sbx/`);
@@ -3388,7 +3398,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
     check.close();
   });
 
@@ -3404,7 +3414,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
     check.close();
   });
 
@@ -3420,7 +3430,7 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
     check.close();
   });
 
@@ -3447,7 +3457,7 @@ describe("the store", () => {
     expect(store.apps.session("t")?.telegram).toBe(true);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
     check.close();
   });
 
@@ -3464,7 +3474,7 @@ describe("the store", () => {
     expect(store.apps.directLinkOf("demo")).toBe("demo_board");
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
     check.close();
   });
 
@@ -3482,7 +3492,7 @@ describe("the store", () => {
     expect(
       check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'github_users'").get(),
     ).toEqual({ n: 0 });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
     check.close();
   });
 

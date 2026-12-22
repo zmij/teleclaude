@@ -210,7 +210,10 @@ an older callee ignores the context.
 
 A request to a Mini App's route (`POST /apps/game/_tc/api/draw`) is a server span with
 `http.request.method`, `http.route`, `http.response.status_code` (an error from 500 up),
-`teleclaude.app`, `teleclaude.app.route` and `teleclaude.app.handler` (the route's type). Each run
+`teleclaude.app`, `teleclaude.app.route`, `teleclaude.app.handler` (the route's type) and
+`teleclaude.app.chat_via`: where the chat the app was opened from came from, `link` (a
+[link token](apps.md#links-that-know-their-chat)), `telegram` (the launch data) or `none` (never
+the chat itself). Each run
 of a program the switchboard starts, a code command's or an app's
 [server code](apps.md#server-code), is a `code <kind>` span (`code command`, `code button`,
 `code app-request`, ...), the child of what started it, with `teleclaude.code.program` (the
