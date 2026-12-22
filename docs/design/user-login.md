@@ -635,10 +635,11 @@ Two points:
 - **The owner's word:** `/backfill` (`src/switchboard/backfill-form.ts`), a dialogue in the
   owner's private chat: the people chosen with Telegram's own user picker (a request-users
   keyboard, up to 10 a press, the picks adding up; `users_shared` brings their ids, names and
-  usernames at no cost to the account) and the record's chats (by the record's names, all of them
-  at one press; an unnamed one shown as its id, "(unknown)"), the span (1, 3 or 6 months, 1 year, the full history, or typed), a
-  confirmation, then the run, whose progress and stop the dialogue shows; or
-  `/backfill [span] [chat ...]` at once. `/envoy` only opens it. No session tool or harness command
+  usernames at no cost to the account; the picker is the only way in, no list of chats, not even
+  the record's: the owner's ruling; the prompt, the owner's `users_shared` message and the
+  keyboard are deleted once the pick is taken), the span (1, 3 or 6 months, 1 year, the full
+  history, or typed), a confirmation, then the run, whose progress and stop the dialogue shows; or
+  `/backfill [span] [chat ...]` at once (no chats named: it says to choose them). `/envoy` only opens it. No session tool or harness command
   starts one; the harness command acknowledged by the owner is not built. Without `secretary:`
   there is no record to import into, and the backfill doesn't start. No `backfill:` key in the
   bot's config: the owner's press is the opt-in.

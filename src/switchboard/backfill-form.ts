@@ -8,11 +8,11 @@
  *
  * The owner picks the people with Telegram's own user picker (a request-users keyboard, answered
  * with `users_shared`: ids, names and usernames from Telegram, at no cost to the account), as
- * often as they like, the picks adding up; the chats of secretary mode's record are listed too,
- * by the names the record has, and one button chooses all of them. Nothing here asks the envoy
- * or Telegram anything: no chat list, no contacts, no user lookup (the owner's ruling). A person
- * with no name in either shows as their id, "(unknown)". Names and usernames are shown only here,
- * in the owner's private chat: never in a log, a span or a session.
+ * often as they like, the picks adding up; a press on one drops them. The picker is the only way
+ * in: no list of chats, not even secretary mode's record (the owner's ruling). Nothing here asks
+ * the envoy or Telegram anything: no chat list, no contacts, no user lookup. A person Telegram
+ * shares with no name shows as their id, "(unknown)". Names and usernames are shown only here, in
+ * the owner's private chat: never in a log, a span or a session.
  *
  * On the switchboard's form engine, as `/envoy` and `/plans` are.
  */
@@ -46,13 +46,16 @@ export interface BackfillFormDeps {
   account(): Promise<string | undefined>;
   /** Whether the bot keeps secretary mode's record (`secretary:`). */
   secretary(): boolean;
-  /** The chats of secretary mode's record (chat automation's), with the names it has. */
-  recordChats(): BackfillPerson[];
   /**
    * Sends the owner Telegram's user picker (a request-users keyboard) in the dialogue's thread;
    * `take` gets the people they pick, once they pick. Rejects when it can't be sent.
    */
   pickPeople(threadId: number | undefined, take: (users: SharedUserRef[]) => void): Promise<void>;
+  /**
+   * Closes the pickers still open (the form ended, or a new one is sent): their prompts and the
+   * reply keyboard go, and a late pick is no longer taken.
+   */
+  closePickers(): Promise<void>;
   /** The chats a backfill read already, and how far back (null: all of it). */
   backfilled(account: string): Map<number, number | null>;
   /** The run under way (and one waiting), as a line; none: none. */
@@ -89,13 +92,10 @@ export interface BackfillSpan {
 export interface BackfillState {
   account: string;
   threadId?: number;
-  /** The people the owner picked with Telegram's picker, the latest first. */
+  /** The people the owner picked with Telegram's picker, the latest first: those to backfill. */
   picked: BackfillPerson[];
-  /** The chats of secretary mode's record, newest first. */
-  record: BackfillPerson[];
   /** The chats a backfill read already: how far back (null: all of it). */
   backfilled: [number, number | null][];
-  chosen: number[];
   span: BackfillSpan;
   /** What the last step did (shown under the title). */
   done?: string;
@@ -166,19 +166,17 @@ export function sharedPerson(user: SharedUserRef): BackfillPerson {
   };
 }
 
-/** The people the picker lists: those picked (latest first), then the record's chats. */
-export function listed(state: BackfillState): BackfillPerson[] {
-  const picked = new Set(state.picked.map((person) => person.chatId));
-  return [...state.picked, ...state.record.filter((person) => !picked.has(person.chatId))];
+/** The chats to backfill: the people picked, latest first. */
+export function chosen(state: BackfillState): number[] {
+  return state.picked.map((person) => person.chatId);
 }
 
-/** Adds the people the picker shared: chosen, their names kept; how many were new. */
+/** Adds the people the picker shared, their names kept; how many were new. */
 export function addPicked(state: BackfillState, users: readonly SharedUserRef[]): number {
   const people = users.map(sharedPerson);
   const ids = new Set(people.map((person) => person.chatId));
-  const before = new Set(state.chosen);
+  const before = new Set(chosen(state));
   state.picked = [...people, ...state.picked.filter((person) => !ids.has(person.chatId))];
-  state.chosen = [...new Set([...state.chosen, ...ids])];
   return [...ids].filter((id) => !before.has(id)).length;
 }
 
@@ -193,7 +191,7 @@ export function backfillForm(
     };
 
   const names = (state: BackfillState, chats: readonly number[]): string => {
-    const byId = new Map(listed(state).map((person) => [person.chatId, person]));
+    const byId = new Map(state.picked.map((person) => [person.chatId, person]));
     const shown = chats
       .slice(0, 10)
       .map((chat) => esc(personText(byId.get(chat) ?? { chatId: chat })));
@@ -203,6 +201,7 @@ export function backfillForm(
   /** Sends Telegram's user picker; what the owner picks comes back into the form, chosen. */
   const choosePeople = async (ctx: FormContext<BackfillState>): Promise<void> => {
     const later = ctx.later;
+    await deps.closePickers();
     try {
       await deps.pickPeople(ctx.state.threadId, (users) =>
         later((c) => {
@@ -248,13 +247,9 @@ export function backfillForm(
   > = {
     chats: (ref, ctx) => {
       const state = ctx.state;
-      const all = listed(state);
-      const { items, page, pages } = pageOf(all, ref.page ?? 0);
-      const record = new Set(state.record.map((person) => person.chatId));
-      const chosen = new Set(state.chosen);
+      const { items, page, pages } = pageOf(state.picked, ref.page ?? 0);
       const read = new Map(state.backfilled);
       const lines = items.map((person) => {
-        const marks = `${chosen.has(person.chatId) ? "✅" : "▫️"}${record.has(person.chatId) ? " 📒" : ""}`;
         const username =
           person.username === undefined || person.name === undefined
             ? ""
@@ -264,25 +259,19 @@ export function backfillForm(
           since === undefined
             ? ""
             : ` · 📥 ${since === null ? "all read" : `read since ${day(since)}`}`;
-        return `${marks} ${esc(personText(person))}${username}${done}`;
+        return `✅ ${esc(personText(person))}${username}${done}`;
       });
-      const toggles: FormButton<BackfillState>[] = items.map((person) => ({
-        text: `${chosen.has(person.chatId) ? "✅" : "▫️"} ${personLabel(person)}`,
+      const drops: FormButton<BackfillState>[] = items.map((person) => ({
+        text: `✖️ ${personLabel(person)}`,
         run: pressed((c) => {
-          const set = new Set(c.state.chosen);
-          if (set.has(person.chatId)) {
-            set.delete(person.chatId);
-          } else {
-            set.add(person.chatId);
-          }
-          c.state.chosen = [...set];
+          c.state.picked = c.state.picked.filter((each) => each.chatId !== person.chatId);
           c.replace({ id: "chats", page });
         }),
       }));
       const html = [
         head("People to backfill"),
-        `Pick people with “${CHOOSE_PEOPLE}” (Telegram's own picker, ${PICK_AT_ONCE} at a time, as often as you like). Below them, the ${state.record.length} chat(s) of secretary mode's record (📒); 📥 shows how far a backfill read one.`,
-        `<b>${state.chosen.length}</b> chosen.`,
+        `Pick people with “${CHOOSE_PEOPLE}” (Telegram's own picker, ${PICK_AT_ONCE} at a time, as often as you like); press one below to drop them. 📥 shows how far a backfill read a chat.`,
+        `<b>${state.picked.length}</b> chosen.`,
         "",
         ...(lines.length === 0 ? ["<i>Nobody yet: pick people.</i>"] : lines),
       ].join("\n");
@@ -291,29 +280,11 @@ export function backfillForm(
         rows: [
           [{ text: CHOOSE_PEOPLE, run: pressed(choosePeople) }],
           ...pagedRows(
-            toggles,
+            drops,
             pager(page, pages, page + 1 < pages, (next, c) =>
               c.replace({ id: "chats", page: next }),
             ),
           ),
-          [
-            {
-              text: "📒 All chats in the record",
-              run: pressed((c) => {
-                c.state.chosen = [
-                  ...new Set([...c.state.chosen, ...c.state.record.map((person) => person.chatId)]),
-                ];
-                c.replace({ id: "chats", page });
-              }),
-            },
-            {
-              text: "🧹 None",
-              run: pressed((c) => {
-                c.state.chosen = [];
-                c.replace({ id: "chats", page });
-              }),
-            },
-          ],
         ],
         back: "⬅️ Done",
       };
@@ -389,7 +360,7 @@ export function backfillForm(
       const html = [
         head(`Backfill through ${esc(state.account)}?`),
         "",
-        `<b>People</b> (${state.chosen.length}): ${names(state, state.chosen)}`,
+        `<b>People</b> (${state.picked.length}): ${names(state, chosen(state))}`,
         `<b>How far back</b>: ${spanText(state.span)}`,
         "",
         "The envoy reads each chat's history in pages of up to 100 messages, and each page is imported into secretary mode's record before it asks for the next: one record per message, <code>secretary.exclude</code> applied, nothing marked read. What an earlier backfill fetched comes from its cache, and a stopped backfill goes on where it ended. Telegram may ask it to wait between pages (a flood wait); it waits and goes on. A message here shows how far it got.",
@@ -404,7 +375,7 @@ export function backfillForm(
               run: pressed((c) => {
                 const since =
                   c.state.span.ms === undefined ? undefined : deps.now() - c.state.span.ms;
-                const error = deps.start(c.state.account, c.state.chosen, since, c.state.threadId);
+                const error = deps.start(c.state.account, chosen(c.state), since, c.state.threadId);
                 c.state.done =
                   error === undefined
                     ? "📥 The backfill started: a message shows how far it got."
@@ -423,8 +394,8 @@ export function backfillForm(
     const { setting, configured } = lazyNow();
     return [
       {
-        button: `👥 People: ${state.chosen.length}`,
-        line: `<b>People</b>: ${state.chosen.length === 0 ? "<i>none chosen</i>" : names(state, state.chosen)}`,
+        button: `👥 People: ${state.picked.length}`,
+        line: `<b>People</b>: ${state.picked.length === 0 ? "<i>none chosen</i>" : names(state, chosen(state))}`,
         open: { id: "chats", page: 0 },
       },
       {
@@ -444,6 +415,9 @@ export function backfillForm(
     name: "backfill",
     loading: `${head("Backfill")}\n\n<i>Opening…</i>`,
     cancelled: "📥 Closed: nothing was started.",
+    closed: () => {
+      void deps.closePickers();
+    },
     title: (state) => {
       const lines = [
         head("Backfill"),
@@ -481,7 +455,7 @@ export function backfillForm(
             ],
           ]
         : [],
-    missing: (state) => (state.chosen.length === 0 ? "Choose the people first." : undefined),
+    missing: (state) => (state.picked.length === 0 ? "Choose the people first." : undefined),
     view: (ref, ctx) => {
       const draw = views[ref.id];
       return draw === undefined ? { html: "?", rows: [] } : draw(ref, ctx);
@@ -507,9 +481,7 @@ export function backfillForm(
           account,
           ...(input.threadId !== undefined && { threadId: input.threadId }),
           picked: [],
-          record: deps.recordChats(),
           backfilled: [...deps.backfilled(account)],
-          chosen: [],
           span: { ms: parseDuration("1y") },
         },
       };

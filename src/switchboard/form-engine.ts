@@ -169,6 +169,8 @@ export interface FormDefinition<S, I> {
   /** Shown while `init` works. */
   loading?: string;
   cancelled?: string;
+  /** Called once when the form ends, however it ends: to clear up what it left in the chat. */
+  closed?: (state: S) => void;
 }
 
 /** What a button's run and a typed field's take can do. */
@@ -574,6 +576,15 @@ export class FormEngine<S, I> {
   }
 
   #close(live: Live<S>): void {
+    if (!live.closed) {
+      try {
+        this.#definition.closed?.(live.state);
+      } catch (error) {
+        this.#port.log(
+          `the /${this.#definition.name} form's clear-up failed: ${(error as Error).message}`,
+        );
+      }
+    }
     live.closed = true;
     if (this.#live === live) {
       this.#live = undefined;

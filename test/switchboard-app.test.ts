@@ -10925,13 +10925,30 @@ lines.on("line", async (line) => {
           from: { id: OWNER, first_name: "Owner" },
           users_shared: { request_id: requestId, users },
         });
+      const prompt = offered?.messageId as number;
+      const sentBefore = telegram.sent.length;
       await pick(picker?.request_users.request_id as number, [
         { user_id: 501, first_name: "Anna", username: "anna" },
       ]);
       await vi.waitFor(() =>
-        expect(formButtons().map((button) => button.text)).toContain("✅ Anna"),
+        expect(formButtons().map((button) => button.text)).toContain("✖️ Anna"),
       );
-      expect(telegram.replyKeyboards.at(-1)?.keyboard).toEqual({ remove_keyboard: true });
+      // Taken into the form: the keyboard goes, and the prompt, the owner's shared-users message
+      // and the keyboard's removal are deleted; no note is sent.
+      const removal = telegram.replyKeyboards.at(-1);
+      expect(removal?.keyboard).toEqual({ remove_keyboard: true });
+      await vi.waitFor(() =>
+        expect(
+          telegram.apiCalls
+            .filter((call) => call.method === "deleteMessage")
+            .map((call) => call.params.message_id),
+        ).toEqual(expect.arrayContaining([prompt, 9001, removal?.messageId])),
+      );
+      expect(
+        telegram.sent
+          .slice(sentBefore)
+          .filter((sent) => sent.chatId === OWNER && sent.text.includes("added")),
+      ).toEqual([]);
       // Again: the picks add up.
       await press("👥 Choose people");
       await vi.waitFor(() => expect(telegram.replyKeyboards.length).toBe(keyboards + 3));
@@ -10945,12 +10962,12 @@ lines.on("line", async (line) => {
         { user_id: 503, first_name: "Vera", last_name: "K" },
       ]);
       await vi.waitFor(() =>
-        expect(formButtons().map((button) => button.text)).toContain("✅ Vera K"),
+        expect(formButtons().map((button) => button.text)).toContain("✖️ Vera K"),
       );
-      expect(formButtons().map((button) => button.text)).toContain("✅ Anna");
-      await press("✅ Anna");
+      expect(formButtons().map((button) => button.text)).toContain("✖️ Anna");
+      await press("✖️ Anna");
       await vi.waitFor(() =>
-        expect(formButtons().map((button) => button.text)).toContain("▫️ Anna"),
+        expect(formButtons().map((button) => button.text)).not.toContain("✖️ Anna"),
       );
       // Picking asked the envoy nothing (so no MTProto call).
       expect(events).toEqual([]);
