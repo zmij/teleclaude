@@ -672,6 +672,105 @@ describe("Secretary", () => {
     expect(secretaryCommand(secretary, "mute 1", true)).toMatch(/^\/secretary route/);
   });
 
+  it("finds the chats only a backfill imported: listed for the role, counted in /secretary", async () => {
+    config = { ...BASE, chats: [] };
+    const imported = (chatId: number, messageId: number, name: string) => ({
+      chatId,
+      messageId,
+      at: 1_600_000_000_000 + messageId,
+      outgoing: false,
+      chatName: name,
+      from: { id: chatId },
+      kind: "text",
+      text: `from ${name}`,
+    });
+    // Before the owner connected the bot: the backfill's record alone.
+    store.business.importHistory(
+      "personal",
+      [imported(201, 1, "Old"), imported(202, 2, "Older")],
+      5,
+    );
+    expect(secretary.chats().map((chat) => [chat.chatId, chat.backfillOnly])).toEqual([
+      [202, true],
+      [201, true],
+    ]);
+    expect(secretary.history(201, { limit: 10 })).toMatchObject({
+      chat: { chatId: 201, name: "Old", backfillOnly: true },
+      messages: [{ messageId: 1, text: "from Old", backfilled: true }],
+    });
+    await connect();
+    await secretary.onUpdate(message({ message_id: 3, text: "live" }));
+    expect(secretary.chats()).toEqual([
+      expect.objectContaining({ chatId: FRIEND, messages: 1 }),
+      expect.objectContaining({ chatId: 202, backfilled: true, backfillOnly: true }),
+      expect.objectContaining({ chatId: 201, backfilled: true, backfillOnly: true }),
+    ]);
+    expect(secretary.chats()[0]?.backfillOnly).toBeUndefined();
+    // /secretary: too many for one message once a whole account is imported, so counted;
+    // one with settings is listed, marked.
+    let list = secretaryCommand(secretary, "", true);
+    expect(list).toMatch(new RegExp(`${FRIEND} \\(Friend\\): route off, reply off`));
+    expect(list).not.toMatch(/\b201\b/);
+    expect(list).toMatch(/and 2 more chats only a backfill imported \(never seen live\)/);
+    secretaryCommand(secretary, "route 201 on", true);
+    list = secretaryCommand(secretary, "", true);
+    expect(list).toMatch(/201 \(Old\), backfill only: route on, reply off \(changed here\)/);
+    expect(list).toMatch(/and 1 more chat only a backfill imported/);
+    // A cursor the record doesn't hold is refused.
+    expect(() => secretary.history(201, { limit: 10, before: 99 })).toThrow(SecretaryError);
+  });
+
+  it("gives a chat only a backfill imported the default's switches, as any recorded chat", async () => {
+    config = { ...BASE, chats: [], default: { route: true, reply: true } };
+    await connect();
+    store.business.importHistory(
+      "personal",
+      [
+        {
+          chatId: 201,
+          messageId: 1,
+          at: 1_600_000_000_000,
+          outgoing: false,
+          chatName: "Old",
+          from: { id: 201 },
+          kind: "text",
+          text: "from Old",
+        },
+      ],
+      5,
+    );
+    // Listed for the role with the default's switches, marked as such.
+    expect(secretary.chats()).toEqual([
+      expect.objectContaining({
+        chatId: 201,
+        route: true,
+        reply: true,
+        byDefault: true,
+        backfillOnly: true,
+      }),
+    ]);
+    expect(secretary.history(201, { limit: 10 }).chat).toMatchObject({
+      reply: true,
+      byDefault: true,
+      backfillOnly: true,
+    });
+    // /secretary counts it, on the default; set on its own, it is listed.
+    expect(secretaryCommand(secretary, "", true)).toMatch(
+      /and 1 more chat only a backfill imported \(never seen live\), on the default/,
+    );
+    secretaryCommand(secretary, "reply 201 off", true);
+    expect(secretaryCommand(secretary, "", true)).toMatch(
+      /201 \(Old\), backfill only: route on, reply off \(changed here\)/,
+    );
+    await expect(secretary.reply(201, "x")).rejects.toThrow(/replies are off/);
+    // Back on the default (reply on): the role may answer there, as in any chat not listed;
+    // its answer is then chat automation's record, so the chat is no longer backfill-only.
+    secretaryCommand(secretary, "reply 201 on", true);
+    await secretary.reply(201, "answered by default");
+    expect(calls.at(-1)).toMatchObject({ method: "sendMessage", params: { chat_id: 201 } });
+    expect(secretary.chats()[0]?.backfillOnly).toBeUndefined();
+  });
+
   it("applies secretary.default to chats not listed, new ones included; a listed chat keeps its own", async () => {
     const STRANGER = 88;
     const stranger = { id: STRANGER, type: "private", first_name: "New", username: "newcomer" };
@@ -823,7 +922,7 @@ describe("Secretary", () => {
         messages: 1,
       }),
     ]);
-    expect(secretary.history(FRIEND, 10).messages).toMatchObject([
+    expect(secretary.history(FRIEND, { limit: 10 }).messages).toMatchObject([
       { messageId: 50, deletedAt: 1_700_000_500_000 },
     ]);
   });
@@ -900,7 +999,7 @@ describe("Secretary: edits, deletions and others' connections", () => {
     await secretary.onUpdate(message({ message_id: 7, text: "I never said that" }, true));
     fire();
     expect(delivered.map((event) => event.message.text)).toEqual(["I'll pay 100"]);
-    const [kept] = secretary.history(FRIEND, 10).messages;
+    const [kept] = secretary.history(FRIEND, { limit: 10 }).messages;
     expect(kept?.text).toBe("I never said that");
     expect(kept?.versions?.map((version) => version.text)).toEqual(["I'll pay 100", "I'll pay 10"]);
   });
@@ -934,7 +1033,7 @@ describe("Secretary: edits, deletions and others' connections", () => {
     await secretary.onUpdate(message({ message_id: 9, text: "b" }, true));
     fire();
     expect(delivered).toEqual([]);
-    expect(secretary.history(FRIEND, 10).messages[0]?.versions).toHaveLength(1);
+    expect(secretary.history(FRIEND, { limit: 10 }).messages[0]?.versions).toHaveLength(1);
   });
 
   it("records deletions only, unless deletions: notify", async () => {

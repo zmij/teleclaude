@@ -195,6 +195,18 @@ export interface BusinessMessageRecord {
   deletedAt?: number;
   /** An edited message's earlier versions, oldest first (kept as a record, never overwritten). */
   versions?: { kind: string; text?: string; validFrom: number; replacedAt: number }[];
+  /** An envoy backfill imported it (docs/envoy.md#backfill); absent: chat automation, live. */
+  backfilled?: boolean;
+  /**
+   * A voice or video note (history): its length, whether the record keeps its file (so it can be
+   * transcribed), and its stored transcript or the error of a failed attempt.
+   */
+  note?: {
+    kind: "voice" | "video_note";
+    duration?: number;
+    file: boolean;
+    transcript?: { ok: true; text: string } | { ok: false; error: string };
+  };
 }
 
 /** A chat of the connection, as the history lists them. */
@@ -211,12 +223,20 @@ export interface BusinessChatSummary {
   reply: boolean;
   /** Not listed in `secretary.chats` nor changed on its own: its switches are the default's. */
   byDefault?: boolean;
+  /** Its recorded messages, a message both sources recorded counted once. */
   messages: number;
   last: number;
+  /** An envoy backfill imported messages of it. */
+  backfilled?: boolean;
+  /** Only a backfill knows it: chat automation recorded nothing of it on the connection. */
+  backfillOnly?: boolean;
 }
 
+/** A chat as history's header gives it: what an index tells, no counts. */
+export type BusinessChatHeader = Omit<BusinessChatSummary, "messages" | "last" | "backfilled">;
+
 /** The secretary request's actions. */
-export type SecretaryAction = "connections" | "chats" | "history" | "reply" | "set";
+export type SecretaryAction = "connections" | "chats" | "history" | "reply" | "set" | "transcribe";
 
 export const SECRETARY_ACTIONS: readonly SecretaryAction[] = [
   "connections",
@@ -224,7 +244,29 @@ export const SECRETARY_ACTIONS: readonly SecretaryAction[] = [
   "history",
   "reply",
   "set",
+  "transcribe",
 ];
+
+/**
+ * A page of one chat's history: the window `since`..`until` (ms) before and after a message (its
+ * id); its latest `limit`, or its earliest when only its start is given (paging forward).
+ */
+export interface SecretaryHistoryPage {
+  limit: number;
+  before?: number;
+  after?: number;
+  since?: number;
+  until?: number;
+}
+
+/** Whether a history page goes forward: only its window's start is given. */
+export function secretaryPageForward(page: Omit<SecretaryHistoryPage, "limit">): boolean {
+  return (
+    (page.after !== undefined || page.since !== undefined) &&
+    page.before === undefined &&
+    page.until === undefined
+  );
+}
 
 export type SecretaryResult =
   | { action: "connections"; connections: BusinessConnectionInfo[]; configured: boolean }
@@ -234,7 +276,16 @@ export type SecretaryResult =
       /** The switches of every chat not listed (`secretary.default`, or the owner's runtime one). */
       default?: SecretarySwitches;
     }
-  | { action: "history"; chat: BusinessChatSummary | undefined; messages: BusinessMessageRecord[] }
+  | {
+      action: "history";
+      /** The chat, as far as an index tells (no counts); none: nothing of it is recorded. */
+      chat: BusinessChatHeader | undefined;
+      messages: BusinessMessageRecord[];
+      /** The window holds more past the page's far end: later ones when `forward`, else earlier. */
+      more?: boolean;
+      /** The page is its window's earliest messages (only its start was given). */
+      forward?: boolean;
+    }
   | { action: "reply"; messageId: number }
   | {
       action: "set";
@@ -244,6 +295,20 @@ export type SecretaryResult =
       reply: boolean;
       /** `runtime`: kept in the store over the config; `config`: what the config says again. */
       source: "runtime" | "config";
+    }
+  | {
+      action: "transcribe";
+      chatId: number;
+      messageId: number;
+      kind: "voice" | "video_note";
+      /** Seconds. */
+      duration?: number;
+      /** The owner's own note (else the other side's). */
+      outgoing: boolean;
+      /** Machine transcription: data, with the trust of whoever spoke. */
+      text: string;
+      /** The record held it already (else the transcriber ran now). */
+      stored: boolean;
     };
 
 /**

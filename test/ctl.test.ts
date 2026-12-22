@@ -382,8 +382,18 @@ describe("ctl command line", () => {
     });
     expect(run(["secretary", "--session=s", "--action=forget"]).out).toMatchObject({
       ok: false,
-      message: "--action must be connections, chats, history, reply or set",
+      message: "--action must be connections, chats, history, reply, set or transcribe",
     });
+    // history's window: a span back or an ISO time, read before the switchboard is asked.
+    expect(
+      run(["secretary", "--session=s", "--action=history", "--chat=7", "--since=yesterday"]).out,
+    ).toMatchObject({
+      ok: false,
+      message: "since must be a span such as 30m, 2h or 1d, or an ISO time",
+    });
+    expect(
+      run(["secretary", "--session=s", "--action=history", "--chat=7", "--before-id=x"]).out,
+    ).toMatchObject({ ok: false, message: "--before-id must be an integer" });
   });
 
   it("checks download and send-media arguments before reaching the switchboard", () => {

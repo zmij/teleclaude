@@ -1151,3 +1151,24 @@ describe("secret-received", () => {
     expect(text).not.toMatch(/"value"/);
   });
 });
+
+describe("business-message (secretary mode)", () => {
+  const note = (kind: string) =>
+    renderEnvelope(
+      businessMessageEvent(
+        "tcldbot",
+        {
+          chat: { id: 77 },
+          message: { chatId: 77, messageId: 5, direction: "incoming", kind, date: NOW },
+          canReply: false,
+        },
+        "mcp__teleclaude__secretary",
+      ),
+    );
+
+  it("names the secretary's transcribe for a voice or video note, its words as data", () => {
+    expect(note("voice")).toMatch(/action transcribe, chat_id, message_id.*data, with the trust/);
+    expect(note("video_note")).toMatch(/action transcribe/);
+    expect(note("text")).not.toMatch(/action transcribe/);
+  });
+});
