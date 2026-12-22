@@ -362,7 +362,11 @@ class MtcuteClient implements TelegramClient {
     }
   }
 
-  async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
+  async downloadMedia(
+    chatId: number,
+    messageId: number,
+    file: string,
+  ): Promise<{ mime?: string; fileName?: string }> {
     await this.#connect();
     const peer = await this.#peer(chatId);
     let media: Message["media"];
@@ -372,9 +376,31 @@ class MtcuteClient implements TelegramClient {
     } catch (error) {
       throw mapped(error);
     }
-    if (media === null || !(media.type === "voice" || (media.type === "video" && media.isRound))) {
-      throw new Error(`message ${messageId} in chat ${chatId} has no voice or video note`);
+    if (
+      media === null ||
+      !(
+        media.type === "photo" ||
+        media.type === "document" ||
+        media.type === "video" ||
+        media.type === "audio" ||
+        media.type === "voice" ||
+        media.type === "sticker"
+      )
+    ) {
+      throw new Error(`message ${messageId} in chat ${chatId} has no file to download`);
     }
+    // A photo downloads as its largest size; Telegram gives photos no MIME type.
+    const described = media as { mimeType?: unknown; fileName?: unknown };
+    const mime =
+      media.type === "photo"
+        ? "image/jpeg"
+        : typeof described.mimeType === "string" && described.mimeType !== ""
+          ? described.mimeType
+          : undefined;
+    const fileName =
+      typeof described.fileName === "string" && described.fileName !== ""
+        ? described.fileName
+        : undefined;
     // Created, never replaced (a file already there, a link included, refuses).
     const out = await open(file, "wx", 0o600);
     try {
@@ -385,6 +411,10 @@ class MtcuteClient implements TelegramClient {
     } finally {
       await out.close().catch(() => undefined);
     }
+    return {
+      ...(mime !== undefined && { mime }),
+      ...(fileName !== undefined && { fileName }),
+    };
   }
 
   async database(): Promise<SqlDatabase> {

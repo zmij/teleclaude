@@ -1407,6 +1407,10 @@ type RequestKind =
       request: string;
       ok: boolean;
       error?: string;
+      /** The downloaded file's MIME type, as Telegram reported it. */
+      mime?: string;
+      /** Its file name as the sender's client reported it: display only, never a path. */
+      fileName?: string;
     }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
@@ -2371,6 +2375,13 @@ export type DownloadRequest = {
    * (`fetch`), for sessions that share no filesystem with it.
    */
   contents?: boolean;
+  /**
+   * The message is in the owner's recorded chats (secretary mode, docs/secretary.md#files): for
+   * the session holding the secretary role. Without it the role's download still takes a chat
+   * the bot's own rules don't reach, or a message the bot's own store has no media for, from the
+   * record; this says so when a chat is both.
+   */
+  secretary?: boolean;
 };
 
 /**
@@ -2693,6 +2704,9 @@ export interface OutgoingFile {
 }
 
 /** Upper bounds for send-media requests, checked again against Telegram's limits when sending. */
+/** A MIME type as Telegram reports one (`type/subtype`, parameters left out). */
+const MIME_TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,127}$/;
+
 export const SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 } as const;
 
 export interface DownloadResult {
@@ -4286,6 +4300,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         if (error !== undefined && typeof error !== "string") {
           throw new ProtocolError("error must be a text");
         }
+        const { mime, fileName } = record;
+        if (mime !== undefined && (typeof mime !== "string" || !MIME_TYPE.test(mime))) {
+          throw new ProtocolError("mime must be a MIME type");
+        }
+        if (fileName !== undefined && typeof fileName !== "string") {
+          throw new ProtocolError("fileName must be a text");
+        }
         return {
           id,
           type,
@@ -4294,6 +4315,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           request,
           ok,
           ...(typeof error === "string" && { error: error.slice(0, 500) }),
+          ...(typeof mime === "string" && { mime: mime.toLowerCase() }),
+          ...(typeof fileName === "string" &&
+            fileName !== "" && { fileName: fileName.slice(0, 256) }),
         };
       }
       const { state, until, toldElsewhere } = record;
@@ -4991,6 +5015,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(record.contents === true
           ? { contents: true }
           : { dir: field(record, "dir", SEND_MEDIA_LIMITS.path) }),
+        ...(record.secretary === true && { secretary: true }),
       };
     }
     case "transcribe": {

@@ -815,6 +815,8 @@ export class Secretary {
         date: message.date,
         // A voice or video note's file, to transcribe it later (on request, never here).
         note: message.note,
+        // Any other file, for the secretary role's download (on request, never here).
+        file: message.file,
       },
       this.#now(),
       edited ? (message.editDate ?? this.#now()) : undefined,

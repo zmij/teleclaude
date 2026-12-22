@@ -240,6 +240,12 @@ imports into, kept for secretary mode's `retention`, counted from the import. In
   envoy when one is transcribed (the backfill's own [transcription](#transcribing-the-notes), the
   secretary role's `transcribe`, or the knowledge backfill when asked): nothing is downloaded until
   then. The Bot API's 20 MB limit doesn't apply to them.
+- **Photos, documents and other files** (videos, audio, GIFs, stickers) are recorded by their kind
+  only; the secretary role's [`download`](secretary.md#files) fetches one's file through the envoy
+  when it asks for it, nothing before. The envoy downloads only a message its backfill fetched (its
+  cache has it), notes each download in the account's audit log (`upload.getFile`), and tells the
+  file's type and name back, for the generated file name's extension. An envoy from before this
+  downloads notes only, and refuses the rest.
 
 How it reads:
 

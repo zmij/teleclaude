@@ -820,8 +820,10 @@ export type EnvoyLinkEvent =
   | { type: "envoy-history"; account: string; run: string; chats: number[]; since?: number }
   | { type: "envoy-history-cancel"; run: string }
   /**
-   * A voice or video note a backfill fetched, downloaded into `file` (an absolute path the
-   * switchboard made for it; created, never replaced), told back with `account-media`.
+   * A file of a message a backfill fetched (a voice or video note to transcribe; a photo,
+   * document, video, audio, animation or sticker for the secretary role's download: the kinds
+   * {@link ENVOY_MEDIA_KINDS}), downloaded into `file` (an absolute path the switchboard made for
+   * it; created, never replaced), told back with `account-media`.
    */
   | {
       type: "envoy-media";
@@ -831,6 +833,18 @@ export type EnvoyLinkEvent =
       messageId: number;
       file: string;
     };
+
+/** The kinds of message whose file the envoy downloads (`envoy-media`), as secretary mode names kinds. */
+export const ENVOY_MEDIA_KINDS: readonly string[] = [
+  "photo",
+  "document",
+  "video",
+  "audio",
+  "voice",
+  "video_note",
+  "animation",
+  "sticker",
+];
 
 /** A backfill's or a download's id (`run`, `request`): as a login's. */
 export const RUN_ID = LOGIN_ID;
