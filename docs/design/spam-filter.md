@@ -3,11 +3,15 @@
 Status: draft for the owner's review; nothing built. Revised after the owner's direction
 (2026-12-22): "Probably the spam filter should be a part of knowledge extension and it may be
 turned on on top of knowledge collection. The haiku classifier can actually train the Bayesian
-classifier, reaching out to the owner only when unsure." Three parts: a **spam filter** inside the
-[knowledge](knowledge.md) extension, switched on per project on top of its collection: a local
-naive Bayes classifier that screens each collected message as it arrives, trained by the labels
-of the small model knowledge already calls and by the owner's, the owner asked only when the two
-are unsure or disagree; **acting on spam in the bot's chats** through the Bot API; and **blocking
+classifier, reaching out to the owner only when unsure." And: "Also a spam filter should be
+applied for stranger routing if it reaches a model (regular routing, mentions, replies etc). Opt
+in." Three parts: a **spam filter** inside the [knowledge](knowledge.md) extension: a local naive
+Bayes classifier, one per bot, that screens messages as they arrive, switched on per project on
+top of knowledge's collection, and, opted into separately and independent of collection, for
+**strangers' messages on every path that hands them to a model** ([Strangers'
+messages](#strangers-messages-before-they-reach-a-model)); trained by the labels of the small
+model knowledge already calls and by the owner's, the owner asked only when the two are unsure or
+disagree; **acting on spam in the bot's chats** through the Bot API; and **blocking
 and reporting spam in secretary mode** through the [envoy](user-login.md). Every policy default
 (which projects screen, when the model is asked, thresholds, who labels, where flags go, anything
 done automatically) is an [open question](#open-questions) with a recommendation, not a decision.
@@ -52,6 +56,11 @@ Goals:
 - **Part of knowledge, on top of collection:** a project that collects a chat can screen it; the
   filter needs no section, config or command family of its own, and knows the same chats, senders
   and conversations the extractor does.
+- **Strangers' messages screened before a model reads them** (opt-in): a triage helper answering
+  a tag or a topic watch, a secretary chat routed to the role, and every other path that hands a
+  stranger's text to a model, scored by the same classifier before the hand-over, with spam
+  handled as the owner chooses. The owner's messages, and those of people the owner gave access,
+  are never screened on these paths.
 - **A cheap local verdict first:** a naive Bayes classifier over tokens and structural signals,
   scored on arrival in microseconds, so delivery and extraction never wait for a model.
 - **Trained by the small model, corrected by the owner:** the small model the extractor already
@@ -75,7 +84,8 @@ Non-goals:
 - **Model calls in the switchboard.** The switchboard makes none of its own
   ([Model tools](model-tools.md)): the classifier's model labels go the way the extractor's calls
   go ([The model's labels](#the-models-labels)).
-- **Screening what knowledge doesn't collect,** for now ([open question 2](#open-questions)).
+- **Screening what neither knowledge collects nor a model reads:** a stranger's message that is
+  only stored, in a chat no project collects, isn't screened ([open question 2](#open-questions)).
 - **A shared or downloaded classifier.** Each bot learns from its own labels alone.
 - **Replacing the guard.** Join requests are the [guard](../guard.md)'s; the filter judges
   messages, and a newcomer's name only as part of their messages ([signals](#signals)).
@@ -288,11 +298,144 @@ screened", not "clean".
   `spam:` on. Never the owner's own, never what the bot sent as the owner, never what an envoy
   backfill imported (history: no one is waiting on it; its messages are labelled as the knowledge
   backfill reads them, [Backfill](#backfill)).
-- **Chats no project collects** are not screened: out of scope for now
-  ([open question 2](#open-questions) weighs a later "screen without extracting" option).
+- **Chats no project collects** are screened only where a stranger's message there would reach a
+  model and the owner opted in ([next](#strangers-messages-before-they-reach-a-model)); otherwise
+  not ([open question 2](#open-questions) weighs a later "screen without extracting" option).
+- **People with access** are screened under a project's `spam:` (a hijacked member's account is a
+  common source of group spam), but what follows for them is
+  [open question 32](#open-questions).
 
 The case that matters most is a group a project collects with `all`: its spam would otherwise
 become concerns other sessions find.
+
+### Strangers' messages before they reach a model
+
+Opted into with one flag per bot ([below](#where-the-opt-in-lives)), separately from any project's
+`spam:` and independent of what knowledge collects:
+before a stranger's message is handed to a model, on any of the paths below, the classifier scores
+it, and spam is handled as the owner chose for that path.
+
+#### The paths found
+
+Where a stranger's words can reach a model today, as the docs and the code have it
+(`src/switchboard/app.ts`, `routing.ts`, the `strangers:`, `tags:`, `watch:`, `welcome:`, `guard:`
+and `secretary:` sections of `src/shared/config.ts`, and their guides):
+
+| Path                                                                                                 | Who is the stranger                           | What reaches a model                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Regular routing** (a private message; in a group, a mention, a reply to the bot, a command for it) | no access to the bot                          | **Nothing:** the switchboard refuses or ignores them itself (`strangers:`), "no model reads what they wrote", and `strangers.route` can't be `agent`, `triage` or `delegate` ([People without access](../messages.md#people-without-access)). The owner gets an access request with a short quote, and no model reads it. |
+| **Delegation, triage, the front desk and other sessions** (`delegation:`, `dms:`, routing)           | no access                                     | **Nothing today:** a stranger's message never reaches them. The flag covers them anyway, so a route that lets strangers in later is screened from the start.                                                                                                                                                              |
+| **A watched hashtag** (`tags:`)                                                                      | no access                                     | A tag's `stranger: { route: triage }` hands their tagged messages to a triage helper; **without `stranger:`, a `triage` tag's own helper takes them** ([Hashtag watch](../tags.md#people-without-access)). Never the session.                                                                                             |
+| **A topic watch** (`watch:` topics)                                                                  | no access                                     | `stranger: { route: triage }` hands their messages to a triage helper; dropped by default ([Watches](../watch.md)).                                                                                                                                                                                                       |
+| **Secretary mode, routed chats**                                                                     | anyone the owner hasn't written to: see below | A chat with `route` on, by its entry or by `secretary.default`, goes to the secretary role, a session, as it comes; with `deliver-edits`, a small model judges their edits too ([Secretary mode](../secretary.md)).                                                                                                       |
+| **Knowledge, secretary chats**                                                                       | the same                                      | A project that collects `secretary` sends every chat's messages to its extractor (covered by the project's own `spam:`, [above](#coverage)).                                                                                                                                                                              |
+| **The guard** (`guard:`)                                                                             | standing `stranger`                           | A `triage` route reads a join request: the applicant's name, username, bio, language ([The guard](../guard.md#routes)). A profile, not a message.                                                                                                                                                                         |
+| **Welcomes** (`welcome:`)                                                                            | standing `stranger`                           | A `triage`, `delegate` or `agent` route writes the welcome from the newcomer's names and username ([Welcome messages](../welcome.md)). A profile, not a message.                                                                                                                                                          |
+| **Reading back**                                                                                     | no access                                     | A session's history tools read strangers' stored group messages, and `poll_results` their option comments, when a session asks: pulled, not pushed, and marked.                                                                                                                                                           |
+| **A reply's context** (to check)                                                                     | no access                                     | Whether a message from someone with access that replies to a stranger's carries the replied-to text to the session is for step 1 to check.                                                                                                                                                                                |
+
+Watches a session sets itself (`tag_watch`, `topic_watch`) deliver group messages to that
+session, `from: all` included; a session can't set `stranger:`, so strangers' messages reach it
+only where the owner's config gives them a helper. Both kinds of watch are covered by the flag, and
+their messages from people with access are [open question 33](#open-questions).
+
+Not strangers' paths: the owner's own private chat with the bot, people with access (`dms:`,
+groups), peer bots the owner allowed, creators and their sandboxes, inline queries (only people
+with access), poll votes (choices, not text), Mini App visitors (not Telegram messages).
+
+#### Who is a stranger
+
+- **In the bot's chats:** a person with no access to the bot: not the owner, not given DM or group
+  access, not a creator, not a peer bot the owner allowed (the `stranger` test in `app.ts`). A
+  bot's message isn't a stranger's there (bots are let in as peers or not at all), and a post on
+  behalf of a channel comes from Telegram's service bot: both are left to the projects' `spam:`
+  ([open question 31](#open-questions)).
+- **In secretary chats,** which have no access lists: the other side of a chat the owner never
+  wrote in, that `secretary.chats` doesn't list, and whose sender no owner label called ham; with
+  the envoy's peer settings (if [open question 15](#open-questions) allows), a non-contact too.
+  Telegram's chat automation leaves non-contacts to the owner's choice of chats, so a routed
+  default (`secretary.default: { route: true }`) is where they reach the role.
+- **For the guard and welcomes:** the standing `stranger`, as those features already define it.
+- **Never screened on these paths:** the owner, people with access, allowed peer bots, and in
+  secretary chats anyone the owner wrote to, listed or labelled ham.
+
+#### The screen
+
+The [screening hook](#the-screening-hook) already runs after `route()` and before the hand-over,
+so the classifier's verdict is there when the switchboard decides whether to give the message to a
+helper, a session or the role. With the flag on, on every such path:
+
+- **`spam`:** the flag's action ([open question 25](#open-questions)): `mark`
+  (handed over, marked), `hold` (stored, not handed over now; handed over if a label says it isn't
+  spam) or `drop` (stored, never handed over, no answer). There is no action until the owner opts
+  in, and nothing beyond what they choose.
+- **`unsure`:** handed over, marked.
+- **`clean`, `untrained`, not screened:** handed over as today.
+- **The access request** a stranger's message raises for the owner, and the refusal they get: what
+  follows for a stranger marked spam is [open question 29](#open-questions).
+- **Edits** of a held or dropped message are not relayed.
+
+No model is asked on arrival: the verdict is the classifier's alone, from counts in memory, so the
+hand-over waits for nothing.
+
+#### Labels on these paths
+
+In chats no project collects, no extraction pass labels anything. Where the labels can come from:
+
+- **The owner:** a flag, or the access request the stranger's message raises anyway, which gains
+  🚫 **Spam** beside Allow and Deny: one press labels the stranger's messages and denies them.
+  Free, and no model reads anything for it.
+- **The receiving helper** (the triage model, the secretary role) reads the message anyway; its
+  answer could carry a label. Cheapest in tokens, but the label would come from the very reading
+  the stranger's text is written to steer, mixed into an answer that isn't constrained, from a
+  helper that may have tools (the secretary role does).
+- **A separate classifier call** on the unsure band only: the knowledge extension's `SPAM_TASK`
+  ([Combined with extraction](#combined-with-extraction)), side work, no tools, a constrained
+  answer, batched; it costs a call per batch of unsure messages and sends them to the provider
+  once more.
+
+_Recommended_ ([open question 28](#open-questions)): the owner's labels, through the access
+request's button and the flags; the separate constrained call on the unsure band as an opt-in;
+never the receiving helper's answer. Model labels from these paths train the one classifier with
+the same weight and the same per-sender bound as extraction's.
+
+#### Where the opt-in lives
+
+The owner's words (2026-12-22): "The tag and topic watch should get the option too. Probably we
+need a single opt in flag to turn on spam filter on all non knowledge routing paths, including
+delegation and triage." So **one flag per bot** turns the screen on for every path that is not
+knowledge's: regular routing (private messages, mentions, replies, commands), tag and topic
+watches (`from: all` included), the triage and delegate helpers, the front desk and other
+sessions, routed secretary chats, and any path added later that hands a stranger's message to a
+model. Knowledge keeps its own per-project `spam:`.
+
+The classifier is the knowledge extension's, one per bot, shared by the projects' `spam:` and this
+screen ([open question 27](#open-questions)): the same counts learn from both. So the flag sits in
+the knowledge section, bot-wide, and needs the extension on but no project collecting:
+
+```yaml
+extensions:
+  knowledge:
+    spam:
+      routing: true # opt-in: screen strangers' messages on every non-knowledge path; absent or false: none
+```
+
+The long form names what the flag does, for the owner who wants other than the recommended
+answers; each key is one of the open questions, not a decided default:
+
+```yaml
+extensions:
+  knowledge:
+    spam:
+      routing:
+        spam: hold # mark, hold or drop (question 25)
+        label-unsure: off # off or model: a constrained model call on the unsure band (question 28)
+        access-requests: as-usual # as-usual or quiet, for strangers marked spam (question 29)
+        with-access: mark # people with access on watch paths: off or mark (question 33)
+```
+
+Finer settings, per path or per chat, are [open question 26](#open-questions); the first version
+has none.
 
 ### The classifier
 
@@ -606,25 +749,30 @@ text anywhere.
 
 - **Logs** (ids only, never text): `knowledge.spam.screened` (debug: chat, message, verdict,
   score), `knowledge.spam.labelled` (chat, message, source, label, confidence),
-  `knowledge.spam.disagreed`, `knowledge.spam.held`, `knowledge.spam.flagged`,
+  `knowledge.spam.disagreed`, `knowledge.spam.held` (with its path and outcome), `knowledge.spam.flagged`,
   `knowledge.spam.action` (chat, action, outcome, missing right), `knowledge.spam.refused` (an
   invalid label entry), `knowledge.spam.screen_failed` (warn), `knowledge.spam.reset`.
 - **Metrics:**
 
-  | Metric                                        | Type      | Attributes           | What                                                       |
-  | --------------------------------------------- | --------- | -------------------- | ---------------------------------------------------------- |
-  | `teleclaude.knowledge.spam.screened`          | counter   | `context`, `verdict` | Messages screened (`group`, `private`, `secretary`)        |
-  | `teleclaude.knowledge.spam.score`             | histogram | `context`            | Scores                                                     |
-  | `teleclaude.knowledge.spam.screen.duration`   | histogram | `context`            | Time spent screening (s)                                   |
-  | `teleclaude.knowledge.spam.skipped`           | counter   | `context`            | Messages kept out of extraction                            |
-  | `teleclaude.knowledge.spam.held`              | counter   | `context`            | Messages held from sessions                                |
-  | `teleclaude.knowledge.spam.model.calls`       | counter   | `mode`, `outcome`    | Label asks (`combined`, `separate`; `ok`, `refused`, …)    |
-  | `teleclaude.knowledge.spam.model.labels`      | counter   | `label`              | Model labels (`spam`, `ham`, `unsure`)                     |
-  | `teleclaude.knowledge.spam.agreement`         | counter   | `verdict`, `label`   | Classifier verdicts against model labels (agreement rate)  |
-  | `teleclaude.knowledge.spam.overrides`         | counter   | `of`, `label`        | Owner labels that overrode the model's or the classifier's |
-  | `teleclaude.knowledge.spam.flags`             | counter   | `reason`             | Flags sent (`unsure`, `disagreement`, `drift`)             |
-  | `teleclaude.knowledge.spam.actions`           | counter   | `action`, `outcome`  | Deletes, bans, restricts, blocks, reports                  |
-  | `teleclaude.knowledge.spam.classifier.labels` | gauge     | `class`, `source`    | Weighted labels in the classifier                          |
+  | Metric                                        | Type      | Attributes                   | What                                                                                |
+  | --------------------------------------------- | --------- | ---------------------------- | ----------------------------------------------------------------------------------- |
+  | `teleclaude.knowledge.spam.screened`          | counter   | `context`, `path`, `verdict` | Messages screened (`group`, `private`, `secretary`; `path` below)                   |
+  | `teleclaude.knowledge.spam.score`             | histogram | `context`                    | Scores                                                                              |
+  | `teleclaude.knowledge.spam.screen.duration`   | histogram | `context`                    | Time spent screening (s)                                                            |
+  | `teleclaude.knowledge.spam.skipped`           | counter   | `context`                    | Messages kept out of extraction                                                     |
+  | `teleclaude.knowledge.spam.held`              | counter   | `context`, `path`, `outcome` | Messages held or dropped before a session or helper (`held`, `dropped`, `released`) |
+  | `teleclaude.knowledge.spam.model.calls`       | counter   | `mode`, `outcome`            | Label asks (`combined`, `separate`; `ok`, `refused`, …)                             |
+  | `teleclaude.knowledge.spam.model.labels`      | counter   | `label`                      | Model labels (`spam`, `ham`, `unsure`)                                              |
+  | `teleclaude.knowledge.spam.agreement`         | counter   | `verdict`, `label`           | Classifier verdicts against model labels (agreement rate)                           |
+  | `teleclaude.knowledge.spam.overrides`         | counter   | `of`, `label`                | Owner labels that overrode the model's or the classifier's                          |
+  | `teleclaude.knowledge.spam.flags`             | counter   | `reason`, `path`             | Flags sent (`unsure`, `disagreement`, `drift`), and access-request labels           |
+  | `teleclaude.knowledge.spam.actions`           | counter   | `action`, `outcome`          | Deletes, bans, restricts, blocks, reports                                           |
+  | `teleclaude.knowledge.spam.classifier.labels` | gauge     | `class`, `source`            | Weighted labels in the classifier                                                   |
+
+  `path` is where the screen was asked from: `knowledge` (a project's collection), or a routing
+  path: `addressed` (private messages, mentions, replies, commands), `tags`, `topic-watches`,
+  `helpers` (triage, delegate), `secretary-routes`; a bounded set. It is what would show that a
+  path needs settings of its own ([open question 26](#open-questions)).
 
   The model's tokens are the existing metering's (`gen_ai.client.inference.usage.*`, attributed to
   knowledge); a separate call's are told apart from extraction's by its task.
@@ -643,7 +791,8 @@ the owner's bot without their knowledge.
   same calls. A screening project sends nothing more, and once its classifier is trained, less
   (spam it marks is no longer batched). The one addition is the drift sample of messages the
   classifier marked spam, off unless the owner turns it on ([open question 3](#open-questions)),
-  and from those projects' chats only.
+  and from those projects' chats only. On strangers' paths, the screen itself sends nothing; the
+  constrained call on the unsure band, if the owner opts in, sends those messages once more.
 - **No text in the classifier.** Features are kept as keyed hashes (HMAC-SHA-256 with a key of the
   bot's, made on first use, in the extension's storage), truncated to 64 bits. That stops a casual
   read of the database; it doesn't stop a dictionary attack by someone who has the key too, which
@@ -668,6 +817,8 @@ telegram:
     extensions:
       knowledge:
         model: haiku # the extractor's model; it labels spam too
+        spam: # bot-wide: the one classifier, and the strangers' screen
+          routing: true # opt-in: strangers' messages on every non-knowledge path (questions 25 to 33)
         projects:
           family:
             chats: [-1001234567890]
@@ -872,18 +1023,22 @@ it ran) is checked in step 1; [open question 23](#open-questions) covers the res
      and against the owner's; the tokens a label adds per message; the share of `unsure`;
    - on a test account, what `deleteBusinessMessages` deletes for the other side, what
      `messages.reportSpam` answers without `report_spam`, whether a block changes the peer
-     settings, whether a running mtcute client keeps the peers of updates it receives.
+     settings, whether a running mtcute client keeps the peers of updates it receives;
+   - whether a reply to a stranger's message carries the replied-to text to the session.
 2. **The classifier core** with its tests: tokenisation (Russian, English, mixed scripts, emoji,
    numbers), weighted counts, scores, overrides, relabelling, forgetting; its learning curve on
    the step 1 sample, prefixes, bigrams and a per-chat prior kept only where they help.
-3. **Screening and marks:** the `screen` hook on both paths, the store's migration step
+3. **Screening and marks:** the `screen` hook on both entry paths, the store's migration step
    (`messages` and `business_messages`), the mark on events, reads and deliveries, holding.
-4. **Labels in the extraction pass:** the task's addition, the checker's, concerns from spam
+4. **The strangers' screen:** the opt-in, the paths (tags, topic watches, secretary routes first),
+   mark, hold and drop before the hand-over, and the access request's 🚫 Spam button. It needs only
+   the local classifier and the owner's labels, so it comes before any model labels.
+5. **Labels in the extraction pass:** the task's addition, the checker's, concerns from spam
    refused, the classifier trained, flags on unsure and disagreement, the `/concerns` Spam page,
    telemetry; the backfill's labels.
-5. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks.
-6. **Secretary chats:** their signals and flags, delete through chat automation.
-7. **Block and report** through the envoy: the request, its checks, its audit, the button.
+6. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks.
+7. **Secretary chats:** their signals and flags, delete through chat automation.
+8. **Block and report** through the envoy: the request, its checks, its audit, the button.
 
 ## Open questions
 
@@ -967,6 +1122,49 @@ Each with a recommendation; none is decided.
     `contacts.resolveUsername` where there is a username, if the owner allows that one lookup.
 24. **Labels' lifetime:** kept as long as the classifier, or pruned with the store's retention.
     _Recommended:_ kept, hashed, until forgotten or reset.
+
+25. **New: what the routing flag does with a stranger's spam:** `mark`, `hold` or `drop`, one
+    answer for every path. _Recommended:_ `hold`: nothing is lost, the owner's Not spam hands a
+    wrongly held message over late, and a helper path can skip a late answer that no longer makes
+    sense; `drop` only if the owner finds the held ones never worth releasing. `unsure` is handed
+    over marked. Nothing happens until the owner turns the flag on.
+26. **New: finer settings than the one flag:** per path (tags, topic watches, helpers,
+    secretary routes), per chat, or both, in knowledge's section or in each path's own config (a
+    tag's or topic watch's `stranger:`, `secretary.default`). _Recommended:_ none in the first
+    version: the one flag, with one action for spam, as the owner asked; overrides only once the
+    metrics' `path` attribute shows a path or a chat that needs a different answer.
+27. **New: one classifier for both screens,** or one for collection and one for strangers.
+    _Recommended:_ one per bot, owned by the knowledge extension, the context and path as features
+    so the counts learn where they differ; the strangers' screen needs the extension on, not any
+    project collecting. The alternative, a classifier in the core, would let the screen run
+    without the knowledge extension, at the cost of moving the classifier and its labels out of it.
+28. **New: labels for chats knowledge doesn't collect.** _Recommended:_ the owner's, through the
+    access request's 🚫 Spam and the flags; a separate constrained model call on the unsure band
+    only as an opt-in (`label-unsure: model`); never the receiving helper's answer, which the
+    stranger's text is written to steer.
+29. **New: access requests and refusals for a stranger marked spam:** as usual, or quiet (no
+    access request, counted on the open one instead; no refusal sent). _Recommended:_ as usual
+    until the classifier is trained and the owner has seen its agreement, then quiet as an option
+    the owner turns on: the owner's attention is what join-and-post spam costs most.
+30. **New: the guard's and welcomes' paths:** screen the applicant's or newcomer's profile (names,
+    username, bio) with the same classifier, or leave them out. _Recommended:_ out at first: the
+    classifier learns from messages, a profile is a different text, and the guard already decides
+    with its own settings; join spam is caught at its first message.
+31. **New: bots and channel posts on strangers' paths:** a bot's message isn't a stranger's in the
+    bot's chats, so the strangers' screen doesn't see it. _Recommended:_ leave them to the
+    projects' `spam:` and knowledge's `exclude: senders: [bots]`; revisit if step 1 shows a bot's
+    message reaching a helper by a path that hands strangers' messages over.
+32. **New: people with access under a project's `spam:`** (a hijacked account): marked and kept
+    out of knowledge like anyone, but held from sessions too? _Recommended:_ marked and kept out of
+    knowledge, never held (they are people the owner trusts; a mark tells the session), and flagged
+    to the owner only when the classifier and the model agree on spam.
+
+33. **New: people with access on watch paths with `from: all`:** tag and topic watches deliver
+    group messages from everyone, people with group access among them, who aren't strangers but
+    aren't necessarily people the owner knows well. Should the flag screen them too?
+    _Recommended:_ screen and mark them (cheap, and a hijacked account is a common source of group
+    spam), but never hold or drop them on the flag alone: a mark tells the session; holding is for
+    strangers. The same answer as question 32 gives under knowledge.
 
 ### Settled by this revision
 
