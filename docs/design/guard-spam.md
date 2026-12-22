@@ -1,9 +1,8 @@
 # The guard and the spam filter: design
 
 Status: the owner's decisions are in (2026-12-22), recorded under [Decisions](#decisions); not
-built. Still open: [question 7](#decisions) (the labels from the guard's outcomes, which keeps its
-recommendation), whether a probation covers joins the guard didn't decide (decision 5, recommended
-yes), and the values the steps measure or the owner sets. It follows the owner's words
+built. Still open: whether a probation covers joins the guard didn't decide (decision 5,
+recommended yes), and the values the steps measure or the owner sets. It follows the owner's words
 (2026-12-22): "In a group the spam filter can also be used for the guardian mode", and "The guard
 mode goes to a separate design as it is an extension functionality." It depends on
 [the spam filter](spam-filter.md): its classifier, its
@@ -91,6 +90,26 @@ Read from `src/switchboard/guard.ts` and [The guard](../guard.md):
   filter: spam, 0.97") and a 🚫 **Spam** button beside Approve and Decline
   ([Labels from the guard's outcomes](#labels-from-the-guards-outcomes)). The session's notice of
   the request carries the verdict too, marked as the filter's.
+- **The doubts:** when the verdict queues a request (an `unsure` verdict, or `spam` below the
+  group's `decline-at`), the notice also says why the classifier didn't decide: the verdict and the
+  score, then the strongest evidence each way, a few features that pushed most towards spam and a
+  few that pushed most towards clean, in readable words ([decision 9](#decisions)):
+
+  > spam filter: unsure, 0.62\
+  > towards spam: the bio has a link; the name mixes scripts; bio word "crypto"\
+  > towards clean: has a username; bio word "photographer"
+
+  They come from the classifier's own per-feature probabilities: a screening already names its
+  most telling features (`clues`, at most `explain` of them, 5 to start), so the change is that it
+  names the most telling few on each side (a feature above 0.5 pushes towards spam, below it towards
+  clean) and that `sdk.screen.ask` hands them to the guard. The screening is given the profile's
+  features in plain text and hashes them only to look up the counts, so nothing is mapped back from
+  a hash: a signal is shown by a fixed phrase of the guard's (`#bio-link`: "the bio has a link",
+  `#mixed-script`: "the name mixes scripts", `#no-username`: "no username"), and a word is shown
+  only as one of this profile's own (its bio or its names), quoted as the applicant's words. The
+  doubts are written into the notice and kept nowhere else: the stored request keeps the verdict
+  and the score only, as the filter's [Privacy](spam-filter.md#privacy) has for clues. Like the
+  rest of the notice, they are data for the owner, never instructions.
 - **Recorded:** the `guard.decision` log and the stored request gain the verdict (`screen`,
   `screen_score`), so the decisions it changed can be counted.
 
@@ -114,11 +133,12 @@ verdict is final. A group's guard is in one of two phases, the owner's switch
   - `spam` with a score at or above the group's **decline level** (`decline-at`): **decline**;
   - `spam` below it, or with no level set for the group: **queue**, a person decides
     ([decision 3](#decisions));
-  - `unsure`: **queue**, as a weaker spam verdict;
+  - `unsure`: **queue**, as a weaker spam verdict, with the doubts on the notice
+    ([decision 9](#decisions));
   - `clean`: the group's `clean` setting: `approve`, or `route`, the standing's configured
     `decision` (what the triage route falls back to today when the model can't answer; unset is
     `queue`). `route` is the default, so turning the model off approves no one the settings didn't
-    already approve;
+    already approve ([decision 10](#decisions));
   - `untrained`, or no verdict (a failed screen): the standing's `decision`, as when the model
     can't answer today.
 
@@ -130,6 +150,12 @@ the other standings' requests where their route says `triage`.
 starting point instead of training from zero. That is a design of its own.
 
 ## Probation
+
+Probation is teleclaude's own, not a Telegram feature: Telegram has no probation for new members.
+What Telegram has near it is join requests (which the guard answers), restricting a member until a
+date, slow mode for a whole group, and its own aggressive anti-spam, which administrators of large
+groups can turn on; the probation uses the second for its `restrict` action and works alongside
+the others.
 
 **What it is, in short:** when someone joins a group where probation is turned on, the bot watches
 their first messages more closely than a member's. Probation lasts for their first so many
@@ -171,8 +197,8 @@ anyone else's, or not at all where the filter doesn't screen that group.
 ## Labels from the guard's outcomes
 
 Profiles train the classifier as messages do, through `sdk.screen.label`, with the filter's
-weights and per-sender bound. What each outcome is worth as a label is still
-[open (question 7)](#decisions); recommended:
+weights and per-sender bound. The guard's outcomes are labels, as this table gives them
+([decision 7](#decisions)):
 
 | Outcome                                                                         | Label                                                                                  |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -196,7 +222,9 @@ weights and per-sender bound. What each outcome is worth as a label is still
 - **Bans are an outcome, not a label:** a member banned within the probation, by anyone, is counted
   against the verdict their profile had (`guard.spam.outcomes`), which shows how well profile
   verdicts predict. It trains nothing, since bans have many reasons; a ban from a flag's ⛔ is
-  already a spam label on the messages, and through them on the profile.
+  already a spam label on the messages, and through them on the profile. A ban within the
+  probation becomes a weak spam label only once the `outcomes` counts show bans there are almost
+  always spam, and by the owner's choice then.
 - **Administrators** label a probation's flags as any of their group's flags
   ([Group administrators](spam-filter.md#group-administrators)). The guard's queued-request
   notices stay the owner's, as today; sending them to the group's admins' chat too, where
@@ -282,8 +310,8 @@ only the local classifier and the owner's labels:
 
 ## Decisions
 
-The owner answered the draft's open questions on 2026-12-22. Each keeps its number; question 7 is
-still open, with its recommendation.
+The owner answered the draft's open questions on 2026-12-22. Each keeps its number; 9 and 10 came
+with the later answers the same day.
 
 1. **Where the guard lives:** move it into an extension first (`extensions/guard/`, its settings
    under `extensions.guard`), as its own change with its behaviour unchanged, then build this on
@@ -307,11 +335,20 @@ still open, with its recommendation.
    action is opted into by name (`automatic: [delete]`, for probation messages the classifier calls
    spam; `restrict`, a restriction until the probation ends). An automatic ban isn't offered, as
    the filter's [decision 19](spam-filter.md#decisions) rules it out.
-7. **Labels from the guard's outcomes** (still open): as the table in
-   [Labels from the guard's outcomes](#labels-from-the-guards-outcomes). _Recommended:_ that
-   table; a ban within the probation becomes a weak spam label only if the `outcomes` counts show
-   bans there are almost always spam.
+7. **Labels from the guard's outcomes:** the guard's outcomes become training labels, as the
+   table in [Labels from the guard's outcomes](#labels-from-the-guards-outcomes) gives them. A ban
+   within the probation stays an outcome, not a label, until the `outcomes` counts show bans there
+   are almost always spam; then it may become a weak spam label.
 8. **Administrators and the guard's notices:** an opt-in per group (`admin-notices`), off by
    default: the queued-request notices also go to the group's admins' chat (the filter's
    decision 13), where administrators with `can_invite_users` may Approve, Decline and 🚫 Spam.
    The owner's notices stay as today.
+9. **Unsure verdicts and their doubts:** once the classifier decides alone, an `unsure` verdict
+   queues the request for a person, and the notice carries the doubts: the verdict and the score,
+   and the strongest evidence both ways in readable words, from the classifier's per-feature
+   probabilities ([The doubts](#scoring-the-profile)). Signals are shown by fixed phrases, words only
+   as the profile's own, nothing stored beyond the verdict and the score; they are data for the
+   owner, never instructions.
+10. **A clean verdict's answer:** `clean: route` is the default: with `decides: classifier`, a
+    clean verdict answers the standing's configured `decision`, so turning the model off approves
+    no one the settings didn't already approve; `clean: approve` is the owner's choice per group.
