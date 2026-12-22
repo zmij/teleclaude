@@ -185,7 +185,9 @@ describe("the /github_app form", () => {
     const html = t.last().html;
     expect(html).toContain("GitHub will ask you to be signed in as <code>zmij</code>.");
     expect(html).toContain("📛 <b>Name</b>: <code>alpha-bot-sessions</code> ✅");
-    expect(html).toContain("👤 <b>Owner</b>: your account, <code>zmij</code>");
+    expect(html).toContain(
+      "👤 <b>Owner</b>: your account, <code>zmij</code> <i>(or an organization you administer)</i>",
+    );
     expect(html).toContain("🎯 <b>Purpose</b>: sessions");
     expect(html).toContain("📦 <b>For</b>: the bot");
     expect(html).toContain("📚 <b>Repositories</b>: <code>zmij/one</code>, <code>zmij/two</code>");
@@ -194,7 +196,7 @@ describe("the /github_app form", () => {
     expect(html).toContain("🛠 <b>How to create</b>: through the bot");
     expect(t.buttons().map((b) => b.text)).toEqual([
       "📛 Name",
-      "👤 Owner",
+      "👤 Owner: you",
       "🎯 Purpose",
       "📦 For",
       "📚 Repositories",
@@ -335,11 +337,16 @@ describe("the /github_app form", () => {
   it("picks an organization for the owner, and names it as the account GitHub expects", async () => {
     const t = setup({ login: "zmij" });
     await t.open();
-    await t.press("👤 Owner");
+    await t.press("👤 Owner: you");
+    expect(t.last().html).toContain("press ✍️ Organization and type its login");
+    expect(t.buttons()[0]?.text).toBe("👤 zmij (you)");
+    expect(t.buttons()[1]?.text).toBe("✍️ Organization");
     expect(await t.press("🔒 🏢 alice")).toMatch(/alice is a user's account/);
     await t.press("🏢 zmij-org");
     expect(t.last().html).toContain("👤 <b>Owner</b>: the organization <code>zmij-org</code>");
+    expect(t.last().html).not.toContain("or an organization you administer");
     expect(t.last().html).toContain("signed in as an admin of <code>zmij-org</code>");
+    expect(t.buttons().map((b) => b.text)).toContain("👤 Owner: zmij-org");
     await t.press("🐙 Create on GitHub");
     expect(t.started[0]).toMatchObject({ org: "zmij-org", expectedOwner: "zmij-org" });
   });

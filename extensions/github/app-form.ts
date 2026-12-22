@@ -407,7 +407,11 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
     const modeProblem = deps.creator.modeProblem(state.mode);
     return [
       { button: "📛 Name", line: nameLine(state), open: { id: "name" } },
-      { button: "👤 Owner", line: `👤 <b>Owner</b>: ${owner}`, open: (ctx) => openOwner(ctx) },
+      {
+        button: state.owner.kind === "org" ? `👤 Owner: ${state.owner.org}` : "👤 Owner: you",
+        line: `👤 <b>Owner</b>: ${owner}${state.owner.kind === "org" ? "" : " <i>(or an organization you administer)</i>"}`,
+        open: (ctx) => openOwner(ctx),
+      },
       {
         button: "🎯 Purpose",
         line: `🎯 <b>Purpose</b>: ${state.presets.join(", ")}`,
@@ -524,6 +528,8 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
           head("Who owns the App"),
           "",
           "Your own account, or an organization you administer. GitHub's page must be signed in as that account (or an admin of it).",
+          "",
+          "An organization that isn't listed: press ✍️ Organization and type its login.",
           ...(state.login === undefined
             ? [
                 "",
@@ -540,12 +546,10 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
                 c.home();
               },
             },
-          ],
-          ...pagedRows(orgs, []),
-          [
-            { text: "✍️ My login", run: (c) => c.ask(typedLogin) },
             { text: "✍️ Organization", run: (c) => c.ask(typedOrg) },
           ],
+          ...pagedRows(orgs, []),
+          [{ text: "✍️ My login", run: (c) => c.ask(typedLogin) }],
         ],
       };
     },
