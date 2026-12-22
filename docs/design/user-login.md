@@ -532,7 +532,9 @@ Following [Adding a request end to end](../../AGENTS.md#architecture-notes): req
   against the bot's `owner-id`: [assumption 4](#assumptions-for-review)), `account-history` pages
   (a backfill's answers), `account-action` (the record of an action taken, below), `account-state`
   (built: logged in or out, revoked, deactivated, frozen, flood-waiting until, unavailable; the
-  owner hears of the changes as notices). Deferred with groups: `account-message` (a message read
+  owner hears of the changes as notices: once per account, not once per bot, as the envoy tells
+  each state on its links in turn and marks it `toldElsewhere` after the first link that took it,
+  so the other switchboards keep it without a notice). Deferred with groups: `account-message` (a message read
   live: chat, sender, text, kind, the `mentioned` flag).
 - **Switchboard to service:** `history` (a chat's messages after a cursor) now (no `dialogs`:
   the backfill reads no chat list);

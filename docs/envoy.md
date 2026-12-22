@@ -332,7 +332,8 @@ The envoy is a process per OS user, like the [custodian](configuration.md#creden
 the login on the host starts it, and so do `/envoy`'s setup and a runner whose bots use an account
 (each restarts one of another version). It links to each bot's
 switchboard on your own socket, and the bot tells you in Telegram when the account's login changes
-(logged in or out, revoked from another device, deactivated, frozen, or the envoy can't reach it).
+(logged in or out, revoked from another device, deactivated, frozen, or the envoy can't reach it);
+when several bots use the account, one of them tells you, not each.
 
 - `teleclaude envoy status`: whether it runs, each account's state and its links to the bots.
 - `teleclaude envoy stop`: stops it.
