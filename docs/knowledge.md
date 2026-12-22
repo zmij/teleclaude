@@ -181,6 +181,9 @@ sessions with your rights.
 
 A small model (`model`, `haiku` by default) reads each conversation's new messages once the
 conversation has been quiet for `debounce` (1 minute by default), or at once when 30 are waiting.
+A batch is at most what the model is shown in full (32 KiB of data, with the vocabulary and the
+live concerns): when long messages make 30 too many, it takes the first ones that fit and the rest
+go in the next batch, right after it.
 It is given the vocabulary and the conversation's live concerns, and returns concerns to add, ones
 that supersede live ones, ones that ended (only of kinds whose lifetime is `judged`), and kinds to
 propose. Its answer is checked before anything is stored.
@@ -385,8 +388,9 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   A note in a chat that `secretary.exclude` now names is never fetched either.
 - **How:** one conversation (a chat's topic or thread, the sessions a message is between, or
   one of your secretary chats) at a
-  time, its messages in time order, in batches of 30, through the same extractor, vocabulary and
-  checks as the live path. The parties are the messages' senders: for the bot's own messages, the
+  time, its messages in time order, in batches of 30 (split, one part after another, when long
+  messages make them more than the model is shown in full), through the same extractor,
+  vocabulary and checks as the live path. The parties are the messages' senders: for the bot's own messages, the
   session it sent them for (recorded with them since schema 64; older ones are the bot's), and for
   a message between sessions its recipients and the roles it went to as well. Everything is noted at the messages' own times: a concern is
   first and last seen when its messages were sent, and the lifetimes run as they would have then

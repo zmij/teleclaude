@@ -53,6 +53,7 @@ import {
   checkExtraction,
   extractorData,
   extractorTask,
+  fittingCount,
   type Proposal,
 } from "./extractor.js";
 import type { SpamSubject } from "./screening.js";
@@ -1074,11 +1075,18 @@ export class Knowledge {
     }
     let messages: Pending[] = [];
     let failed = false;
+    let rest = false;
     try {
       if (!this.#stopped) {
         messages = batch.messages.splice(0, MAX_BATCH);
-        await this.#extract(batch.project, batch.conversation, messages);
+        const { taken } = await this.#extract(batch.project, batch.conversation, messages);
         this.#stats.batches += 1;
+        // What didn't fit in what the helper is shown goes first in the next
+        // batch, at once.
+        if (taken < messages.length) {
+          batch.messages.unshift(...messages.slice(taken));
+          rest = true;
+        }
       }
     } catch (error) {
       // No session to ask, or it couldn't answer: the messages wait for the next try.
@@ -1107,7 +1115,7 @@ export class Knowledge {
         // stop() dropped the batches already.
       } else if (batch.messages.length === 0 && batch.timer === undefined) {
         this.#batches.delete(key);
-      } else if (!failed && (batch.messages.length >= MAX_BATCH || again)) {
+      } else if (!failed && (batch.messages.length >= MAX_BATCH || again || rest)) {
         void this.flush(key);
       }
     }
@@ -1146,54 +1154,69 @@ export class Knowledge {
    * at the time it happens; from history (`backfill`), at the messages' own
    * times: a concern was first seen in the earliest message it came from, and
    * the lifetimes are swept as of the batch's last message (`max-age` as of
-   * its first: the batch may see the concern again). How many concerns it
-   * added or replaced.
+   * its first: the batch may see the concern again). The batch is sized to
+   * what the helper is shown in full (`HELPER_SHOWN_DATA`): it takes the
+   * first messages that fit, and says how many (`taken`), the rest left to
+   * the caller. How many concerns it added or replaced.
    */
   async #extract(
     project: string,
     conversation: string,
-    messages: Pending[],
+    given: Pending[],
     history = false,
-  ): Promise<number> {
+  ): Promise<{ changed: number; taken: number }> {
     const registry = this.#deps.registry;
     const config = this.#config.projects.get(project);
     if (config === undefined) {
-      return 0; // the project left the config meanwhile
-    }
-    const latest = Math.max(...messages.map((message) => message.at));
-    if (history) {
-      this.#sweepAt(project, latest, Math.min(...messages.map((message) => message.at)));
-    } else {
-      this.#sweep(project);
+      return { changed: 0, taken: given.length }; // the project left the config meanwhile
     }
     const vocabulary = this.vocabulary(project);
-    const live = registry.live(project, { conversation, limit: 100 });
-    const batch: BatchMessage[] = messages.map((message, index) => ({
-      ref: `m${index + 1}`,
-      from: message.label,
-      text: message.text,
-    }));
-    const byRef = new Map(batch.map((entry, index) => [entry.ref, messages[index] as Pending]));
     const mayPropose = vocabulary.size + this.#pending(project).length < config.maxKinds;
     // The project's screened messages are labelled for spam in the same pass
     // (docs/design/spam-filter.md#combined-with-extraction).
     const labels = config.spam === undefined ? undefined : this.#deps.spam?.labels;
-    const spamRefs =
-      labels === undefined
-        ? []
-        : batch.filter((entry) => byRef.get(entry.ref)?.spam !== undefined).map((e) => e.ref);
+    const ask = (messages: readonly Pending[], live: readonly ConcernRecord[]) => {
+      const batch: BatchMessage[] = messages.map((message, index) => ({
+        ref: `m${index + 1}`,
+        from: message.label,
+        text: message.text,
+      }));
+      const spamRefs =
+        labels === undefined
+          ? []
+          : batch.filter((_, index) => messages[index]?.spam !== undefined).map((e) => e.ref);
+      const data = extractorData(
+        vocabulary,
+        live,
+        batch,
+        mayPropose,
+        config.excludeCategories,
+        spamRefs,
+      );
+      return { batch, spamRefs, data };
+    };
+    const liveNow = () => registry.live(project, { conversation, limit: 100 });
+    // Sized before the sweep (which sweeps as of the messages taken), and again
+    // after it, since what it ended may let older live concerns in.
+    const before = liveNow();
+    let taken = fittingCount(given.length, (n) => ask(given.slice(0, n), before).data);
+    if (history) {
+      const times = given.slice(0, taken).map((message) => message.at);
+      this.#sweepAt(project, Math.max(...times), Math.min(...times));
+    } else {
+      this.#sweep(project);
+    }
+    const live = liveNow();
+    taken = fittingCount(taken, (n) => ask(given.slice(0, n), live).data);
+    const messages = given.slice(0, taken);
+    const latest = Math.max(...messages.map((message) => message.at));
+    const { batch, spamRefs, data } = ask(messages, live);
+    const byRef = new Map(batch.map((entry, index) => [entry.ref, messages[index] as Pending]));
     let answer: HelperAnswer;
     try {
       answer = await this.#deps.ask({
         task: extractorTask(spamRefs.length > 0),
-        data: extractorData(
-          vocabulary,
-          live,
-          batch,
-          mayPropose,
-          config.excludeCategories,
-          spamRefs,
-        ),
+        data,
         model: this.#config.model,
         side: true,
       });
@@ -1319,7 +1342,7 @@ export class Knowledge {
     for (const proposal of extraction.propose) {
       await this.#propose(project, proposal);
     }
-    return changed;
+    return { changed, taken };
   }
 
   /**
@@ -1342,8 +1365,17 @@ export class Knowledge {
       if (this.#stopped) {
         throw new Error("the knowledge extension stopped");
       }
-      const changed = await this.#extract(project, conversation, messages, true);
-      this.#stats.batches += 1;
+      // A batch the helper isn't shown in full goes in parts, one after another.
+      let changed = 0;
+      for (let at = 0; at < messages.length; ) {
+        if (at > 0 && this.#stopped) {
+          throw new Error("the knowledge extension stopped");
+        }
+        const done = await this.#extract(project, conversation, messages.slice(at), true);
+        this.#stats.batches += 1;
+        changed += done.changed;
+        at += done.taken;
+      }
       return changed;
     } finally {
       this.#endTurn(project);

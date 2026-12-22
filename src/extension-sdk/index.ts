@@ -777,6 +777,15 @@ export interface FormHandle<I> {
   open: (params: { chatId: number; threadId?: number; input: I }) => Promise<void>;
 }
 
+/**
+ * Characters of a helper ask's `data`, as JSON (`JSON.stringify(data).length`),
+ * that the helper is shown; the plugin cuts the rest (and says so). An
+ * extension that sends many items sizes its asks to fit rather than rely on
+ * the cut. The same number as the plugin's `MAX_SHOWN_BODY` (hooks/envelope.ts,
+ * which can't import it: a test keeps them equal).
+ */
+export const HELPER_SHOWN_DATA = 32 * 1024;
+
 /** A task for a helper model. */
 export interface HelperAsk {
   task: string;

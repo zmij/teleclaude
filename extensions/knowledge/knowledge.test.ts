@@ -7,6 +7,7 @@ import type {
   HelperAsk,
   SendOptions,
 } from "../../src/extension-sdk/index.js";
+import { HELPER_SHOWN_DATA } from "../../src/extension-sdk/index.js";
 import type { NoteTranscription } from "./backfill.js";
 import {
   formatKind,
@@ -15,7 +16,8 @@ import {
   parseKnowledgeSection,
 } from "./config.js";
 import { Registry } from "./core/registry.js";
-import { Knowledge, type KnowledgeDeps } from "./knowledge.js";
+import { fittingCount, MAX_MESSAGE_TEXT } from "./extractor.js";
+import { Knowledge, type KnowledgeDeps, MAX_BATCH } from "./knowledge.js";
 
 const OWNER = 100;
 const DAY = 24 * 60 * 60 * 1000;
@@ -1500,5 +1502,59 @@ describe("live voice notes", () => {
     await settle();
     expect(fake.calls.map((c) => c.messageId)).toEqual([1]);
     expect(h.knowledge.waiting).toBe(0);
+  });
+});
+
+describe("batches sized to what the helper is shown", () => {
+  // 30 messages of 2,000 characters each: some 60,000 characters of data, past the 32 KiB shown.
+  const long = (n: number) => `${String(n).padStart(3, "0")} ${"x".repeat(MAX_MESSAGE_TEXT - 4)}`;
+  const sentTexts = (asks: HelperAsk[]) =>
+    asks.flatMap((ask) =>
+      (ask.data as { messages: { text: string }[] }).messages.map((m) => m.text),
+    );
+
+  it("takes the most messages that fit, and one that alone doesn't goes alone", () => {
+    const dataOf = (n: number) => ({ items: Array.from({ length: n }, () => "y".repeat(90)) });
+    // Each item adds 93 characters to `{"items":[]}` (12): 10 make 941, 11 make 1,034.
+    expect(fittingCount(30, dataOf, 1000)).toBe(10);
+    expect(fittingCount(5, dataOf, 1000)).toBe(5);
+    expect(fittingCount(3, dataOf, 50)).toBe(1);
+    expect(fittingCount(0, dataOf, 50)).toBe(0);
+  });
+
+  it("splits a full batch of long messages live, keeping all of them in order", async () => {
+    const h = harness();
+    for (let n = 1; n <= MAX_BATCH; n += 1) {
+      message(h, n, long(n));
+    }
+    // A full batch flushes at once; the rest of it follows right after.
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(h.asks.length).toBeGreaterThan(1);
+    for (const ask of h.asks) {
+      expect(JSON.stringify(ask.data).length).toBeLessThanOrEqual(HELPER_SHOWN_DATA);
+      const refs = (ask.data as { messages: { ref: string }[] }).messages.map((m) => m.ref);
+      expect(refs).toEqual(refs.map((_, index) => `m${index + 1}`));
+    }
+    expect(sentTexts(h.asks)).toEqual(Array.from({ length: MAX_BATCH }, (_, i) => long(i + 1)));
+    expect(h.knowledge.waiting).toBe(0);
+  });
+
+  it("splits a backfill's batch the same way", async () => {
+    const h = harness();
+    const messages = Array.from({ length: MAX_BATCH }, (_, i) => ({
+      id: `${CHAT}:${i + 1}`,
+      party: { kind: "person" as const, id: "7" },
+      label: "Ann",
+      text: long(i + 1),
+      at: 1000 + i,
+    }));
+    await h.knowledge.extractHistory("default", `chat:${CHAT}:5`, messages);
+    expect(h.asks.length).toBeGreaterThan(1);
+    for (const ask of h.asks) {
+      expect(JSON.stringify(ask.data).length).toBeLessThanOrEqual(HELPER_SHOWN_DATA);
+    }
+    expect(sentTexts(h.asks)).toEqual(messages.map((m) => m.text));
   });
 });

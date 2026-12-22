@@ -5,6 +5,7 @@ import {
   buttonPressEnvelope,
   type EnvelopeTools,
   envelopeAttributes,
+  MAX_SHOWN_BODY,
   messageEnvelope,
   renderEnvelope,
   roleGuidanceLine,
@@ -12,6 +13,7 @@ import {
   withRole,
   withRoleStanding,
 } from "../hooks/envelope.js";
+import { HELPER_SHOWN_DATA } from "../src/extension-sdk/index.js";
 
 const TOOLS: EnvelopeTools = {
   send: "mcp__teleclaude__send",
@@ -624,5 +626,11 @@ describe("a message another session's triage handed to a role", () => {
     expect(attributes).toContain(' access="owner"');
     expect(comment).toMatch(/still the person's own message/);
     expect(payload.handed_off_by).toEqual({ role: "artist", session: "alpha" });
+  });
+});
+
+describe("the data shown", () => {
+  it("is the size extensions are told to fit their helper asks in", () => {
+    expect(HELPER_SHOWN_DATA).toBe(MAX_SHOWN_BODY);
   });
 });
