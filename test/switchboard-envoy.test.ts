@@ -26,6 +26,7 @@ describe("an envoy's link", () => {
   let closed: { account: string; why?: string }[];
   let history: { account: string; run: string; step: unknown }[];
   let media: { account: string; request: string; ok: boolean; error?: string }[];
+  let renames: { from: string; to: string; merged: boolean }[];
   const open: SwitchboardConnection[] = [];
 
   beforeEach(async () => {
@@ -37,6 +38,7 @@ describe("an envoy's link", () => {
     closed = [];
     history = [];
     media = [];
+    renames = [];
     server = new SwitchboardServer({
       messenger,
       ownerChatId: OWNER,
@@ -55,6 +57,17 @@ describe("an envoy's link", () => {
       },
       envoyMedia: (name, request, ok, error) =>
         media.push({ account: name, request, ok, ...(error !== undefined && { error }) }),
+      // As the app writes the config: the bot names the new account from then on.
+      envoyRenamed: async (from, to, merged) => {
+        if (to === "unwritable") {
+          throw new Error("the config can't be written");
+        }
+        renames.push({ from, to, merged });
+        account = to;
+      },
+      envoyRemoved: async () => {
+        account = undefined;
+      },
     });
     await server.listen(socketPath);
   });
@@ -120,6 +133,82 @@ describe("an envoy's link", () => {
     envoy.close();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await status()).toEqual([{ account: "personal", state: "revoked", linked: false }]);
+  });
+
+  it("takes a rename on the old link: the config follows, the state moves, the owner hears", async () => {
+    const envoy = await connect();
+    await envoy.request(link());
+    await envoy.request({
+      type: "account-state",
+      sessionId: "envoy:personal",
+      account: "personal",
+      state: "logged-in",
+    });
+    await envoy.request({
+      type: "account-renamed",
+      sessionId: "envoy:personal",
+      account: "anna",
+      from: "personal",
+    });
+    expect(renames).toEqual([{ from: "personal", to: "anna", merged: false }]);
+    // The old link closing ends nothing: its state is the new name's, waiting for its link.
+    envoy.close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(closed).toEqual([]);
+    expect(await status()).toEqual([{ account: "anna", state: "logged-in", linked: false }]);
+    const renamed = await connect();
+    await renamed.request(link(OWNER, "anna"));
+    expect(await status()).toEqual([{ account: "anna", state: "logged-in", linked: true }]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(messenger.sent.map((each) => each.text)).toEqual([
+      expect.stringContaining("renamed the account personal to anna"),
+    ]);
+  });
+
+  it("takes a rename before a new link registers, and once more as told", async () => {
+    const envoy = await connect();
+    const rename = {
+      type: "account-renamed" as const,
+      sessionId: "envoy:anna",
+      account: "anna",
+      from: "personal",
+      merged: true,
+    };
+    await envoy.request(rename);
+    await envoy.request(link(OWNER, "anna"));
+    // The bot names anna now: told again, it changes nothing.
+    await envoy.request(rename);
+    expect(renames).toEqual([{ from: "personal", to: "anna", merged: true }]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(messenger.sent[0]?.text).toContain("merged into anna");
+  });
+
+  it("refuses a rename its config can't take: the bot names the old account still", async () => {
+    const envoy = await connect();
+    const error = await refusal(
+      envoy.request({
+        type: "account-renamed",
+        sessionId: "envoy:personal",
+        account: "unwritable",
+        from: "personal",
+      }),
+    );
+    expect(error.code).toBe("envoy-refused");
+    expect(account).toBe("personal");
+  });
+
+  it("stops naming an account the envoy removed", async () => {
+    const envoy = await connect();
+    await envoy.request(link());
+    await envoy.request({
+      type: "account-removed",
+      sessionId: "envoy:personal",
+      account: "personal",
+    });
+    expect(account).toBeUndefined();
+    expect(await status()).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(messenger.sent[0]?.text).toContain("was removed from envoy.yaml");
   });
 
   it("refuses an account the bot doesn't name, or none", async () => {

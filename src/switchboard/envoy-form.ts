@@ -24,14 +24,20 @@
  * how to register an app at my.telegram.org, the api_id typed in the chat (deleted from it at
  * once, in case the api_hash is pasted instead), or an account `envoy.yaml` has already; then the
  * bot's side written into its config, the envoy (started when none runs) asked to add the account
- * with this bot, and the login started: its first question is the api_hash, on a page. A new
- * account is named without asking (`personal`, else `personal-2`, ...): another name is an edit of
- * `envoy.yaml` (docs/envoy.md#the-accounts-name). Each step is a span (`envoy setup ...`); none
- * carries the api_hash.
+ * with this bot, and the login started: its first question is the api_hash, on a page.
+ *
+ * `envoy.yaml` is one registry of the OS user's accounts, one per Telegram user, shared by its
+ * bots (docs/envoy.md#accounts-and-bots): the walkthrough offers every entry ("Use account ..."),
+ * a logged-in one with no new login. A new account is named without asking (`personal`, else
+ * `personal-2`, ...), provisionally: the envoy renames it after the Telegram username once logged
+ * in, or merges it into the user's account if there is one (docs/envoy.md#the-accounts-name). An
+ * entry not logged in is reused by a fresh setup with the same api_id, and can be removed from
+ * here. Each step is a span (`envoy setup ...`); none carries the api_hash.
  */
 import { randomUUID } from "node:crypto";
 import {
   type AccountState,
+  type AccountStateName,
   API_HASH,
   type EnvoyLinkEvent,
   type LinkInfo,
@@ -106,11 +112,30 @@ export interface EnvoyFormDeps {
   };
 }
 
-/** An account `envoy.yaml` names, as the walkthrough offers it to join (never a secret). */
+/**
+ * An entry of the envoy's registry (`envoy.yaml`), as the walkthrough offers it to join (never a
+ * secret): its state and its user's username when the envoy runs and says them.
+ */
 export interface EnvoyAccountView {
   name: string;
   apiId: number;
   bots: string[];
+  /** As the envoy's status says it; none: the envoy doesn't run (only the file was read). */
+  state?: AccountStateName;
+  username?: string;
+}
+
+/** Whether an entry is a logged-in Telegram user (a flood wait is a pause of one). */
+function loggedIn(view: Pick<EnvoyAccountView, "state">): boolean {
+  return view.state === "logged-in" || view.state === "flood-wait";
+}
+
+/** An entry as a button names it: `name (@username)`, or `name (not logged in)`. */
+function entryLabel(view: EnvoyAccountView): string {
+  if (loggedIn(view)) {
+    return view.username === undefined ? view.name : `${view.name} (@${view.username})`;
+  }
+  return view.state === undefined ? view.name : `${view.name} (not logged in)`;
 }
 
 /** What the setup walkthrough asks of the switchboard. */
@@ -131,6 +156,12 @@ export interface EnvoySetupDeps {
     account: string,
     apiId: number | undefined,
   ): Promise<{ created: boolean; link: LinkInfo } | { error: string }>;
+  /**
+   * Has the envoy remove an entry that isn't logged in (its folder and its key in `envoy.yaml`;
+   * the bots naming it are told), and this bot's config stop naming it; an error's text when it
+   * can't.
+   */
+  removeAccount(account: string): Promise<string | undefined>;
 }
 
 /** The walkthrough under way: what the owner gave so far. */
@@ -425,13 +456,29 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
         return;
       }
       case "done": {
-        stepSpan("envoy login done", { "teleclaude.envoy.login.step": "done" });
+        stepSpan("envoy login done", {
+          "teleclaude.envoy.login.step": "done",
+          "teleclaude.envoy.renamed": step.account !== undefined && !step.merged,
+          "teleclaude.envoy.merged": step.merged === true,
+        });
         await endActive("done", false);
         delete c.state.login;
+        // Renamed after the user's username, or merged into the user's account: the bot's
+        // config names that one now (the envoy told the switchboard before this step).
+        const now = step.account ?? login.account;
+        c.state.account = now;
+        const named =
+          step.merged === true
+            ? `✅ You were logged in already, as ${code(now)}: one account per Telegram user, so ${code(login.account)} is merged into it (its new session logged out) and this bot uses ${code(now)}.`
+            : step.account !== undefined && step.account !== login.account
+              ? `✅ The envoy is logged in to ${code(now)} (named after your Telegram username; it was ${code(login.account)}).`
+              : step.kept === "taken"
+                ? `✅ The envoy is logged in to ${code(now)}. It keeps that name: another account in envoy.yaml has your username's.`
+                : `✅ The envoy is logged in to ${code(now)}.`;
         c.state.done =
           step.userId === deps.ownerId
-            ? `✅ The envoy is logged in to ${code(login.account)}.`
-            : `⚠️ The envoy logged in to ${code(login.account)} as Telegram user ${step.userId}, not as you (the bot's owner): this bot won't use it. Log it out on the host (<code>teleclaude envoy logout ${esc(login.account)}</code>) and log in with your own account.`;
+            ? named
+            : `⚠️ The envoy logged in to ${code(now)} as Telegram user ${step.userId}, not as you (the bot's owner): this bot won't use it. Log it out on the host (<code>teleclaude envoy logout ${esc(now)}</code>) and log in with your own account.`;
         c.home();
         return;
       }
@@ -563,6 +610,14 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       if (setup === undefined) {
         return undefined;
       }
+      // One entry per user: an entry with this api_id that isn't logged in (a login never
+      // finished, maybe from another bot) is taken up again rather than another added.
+      const pending = setup.accounts.find(
+        (account) => account.apiId === apiId && !loggedIn(account),
+      );
+      if (pending !== undefined) {
+        setup.name = pending.name;
+      }
       const held = setup.accounts.find((account) => account.name === setup.name);
       if (held !== undefined && held.apiId !== apiId) {
         // A name taken with another api_id: the account gets a free one.
@@ -656,6 +711,19 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
     );
   };
 
+  /** Joins an entry of the registry: its api_id is known, so the next step is the last. */
+  const useEntry = (c: FormContext<EnvoyState>, account: EnvoyAccountView): void => {
+    const held = c.state.setup;
+    if (held === undefined) {
+      return;
+    }
+    setupSpan("existing", { "teleclaude.envoy.setup.logged_in": loggedIn(account) });
+    held.name = account.name;
+    held.apiId = account.apiId;
+    held.existing = true;
+    held.stage = "details";
+  };
+
   const pressed =
     (run: (ctx: FormContext<EnvoyState>) => void | Promise<void>) =>
     (ctx: FormContext<EnvoyState>): void | Promise<void> => {
@@ -663,7 +731,54 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       return run(ctx);
     };
 
-  const views: Record<string, (ctx: FormContext<EnvoyState>) => FormView<EnvoyState>> = {
+  /** Removes an entry that isn't logged in, through the envoy; the dialogue says how it went. */
+  const removeEntry = async (c: FormContext<EnvoyState>, name: string): Promise<void> => {
+    const work = deps.setup;
+    if (work === undefined) {
+      c.home();
+      return;
+    }
+    const error = await work.removeAccount(name);
+    setupSpan("remove", { "teleclaude.envoy.setup.removed": error === undefined });
+    if (error !== undefined) {
+      c.state.done = `⚠️ ${code(name)} wasn't removed: ${esc(error)}`;
+      c.home();
+      return;
+    }
+    c.state.done = `🗑 ${code(name)} is removed from envoy.yaml.`;
+    if (c.state.account === name) {
+      delete c.state.account;
+    }
+    const account = await deps.account();
+    if (account === undefined) {
+      c.state.setup = await newSetup();
+    } else {
+      c.state.account = account;
+    }
+    c.home();
+  };
+
+  const views: Record<
+    string,
+    (ctx: FormContext<EnvoyState>, ref: ViewRef) => FormView<EnvoyState>
+  > = {
+    remove: (_ctx, ref) => {
+      const name = typeof ref.data === "string" ? ref.data : "";
+      return {
+        html: `${head(`Remove ${esc(name)}?`)}
+
+The entry isn't logged in: the envoy removes it from <code>envoy.yaml</code> with its folder (its api_hash and its audit log), and every bot that names it stops naming it. You can set an account up again here.`,
+        rows: [
+          [
+            {
+              text: `🗑 Yes, remove ${name}`,
+              run: pressed((c) => removeEntry(c, name)),
+            },
+          ],
+        ],
+        back: "⬅️ Back",
+      };
+    },
     login: (ctx) => {
       const login = ctx.state.login;
       if (login === undefined) {
@@ -820,31 +935,52 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
             { text: "📖 docs/envoy.md", url: ENVOY_DOCS },
           ],
           [{ text: "🔢 Enter the api_id", run: pressed((c) => c.ask(apiIdField)) }],
+          // Every entry of the registry, whichever bots it serves: joining one adds this bot.
           ...setup.accounts.map((account) => [
             {
-              text: `🔗 Use account ${account.name}`,
-              run: pressed((c) => {
-                const held = c.state.setup;
-                if (held === undefined) {
-                  return;
-                }
-                setupSpan("existing");
-                held.name = account.name;
-                held.apiId = account.apiId;
-                held.existing = true;
-                held.stage = "details";
-              }),
+              text: `🔗 Use account ${entryLabel(account)}`,
+              run: pressed((c) => useEntry(c, account)),
             },
+            ...(account.state !== undefined && !loggedIn(account)
+              ? [
+                  {
+                    text: `🗑 Remove ${account.name}`,
+                    run: pressed((c) => c.open({ id: "remove", data: account.name })),
+                  },
+                ]
+              : []),
           ]),
         ];
       }
+      // A logged-in entry with the api_id typed: likely the owner's own, offered to join.
+      const same = setup.accounts.filter(
+        (account) =>
+          setup.existing !== true &&
+          account.apiId === setup.apiId &&
+          account.name !== setup.name &&
+          loggedIn(account),
+      );
+      const joined = setup.accounts.find((account) => account.name === setup.name);
       return [
-        [
-          { text: "📷 Set up, log in by QR code", run: pressed((c) => finishSetup(c, "qr")) },
-          ...(deps.pages !== undefined
-            ? [{ text: "📱 Set up, log in by phone", run: pressed((c) => finishSetup(c, "phone")) }]
-            : []),
-        ],
+        ...same.map((account) => [
+          {
+            text: `🔗 Use account ${entryLabel(account)} instead`,
+            run: pressed((c) => useEntry(c, account)),
+          },
+        ]),
+        setup.existing === true && joined !== undefined && loggedIn(joined)
+          ? [{ text: "🔗 Use this account", run: pressed((c) => finishSetup(c, "qr")) }]
+          : [
+              { text: "📷 Set up, log in by QR code", run: pressed((c) => finishSetup(c, "qr")) },
+              ...(deps.pages !== undefined
+                ? [
+                    {
+                      text: "📱 Set up, log in by phone",
+                      run: pressed((c) => finishSetup(c, "phone")),
+                    },
+                  ]
+                : []),
+            ],
         [
           {
             text: "⬅️ The instructions",
@@ -900,8 +1036,19 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       rows.push([{ text: "🚪 Log out", run: pressed((c) => c.open({ id: "logout" })) }]);
       return rows;
     }
+    const remove: FormButton<EnvoyState>[][] =
+      deps.setup !== undefined && account !== undefined
+        ? [
+            [
+              {
+                text: "🗑 Remove this account",
+                run: pressed((c) => c.open({ id: "remove", data: account })),
+              },
+            ],
+          ]
+        : [];
     if (link.state?.state === "unavailable") {
-      return [];
+      return remove;
     }
     return [
       [
@@ -910,6 +1057,7 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
           ? [{ text: "📱 Log in by phone", run: pressed((c) => startLogin(c, "phone")) }]
           : []),
       ],
+      ...remove,
     ];
   };
 
@@ -923,7 +1071,7 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
     extraRows,
     view: (ref: ViewRef, ctx) => {
       const draw = views[ref.id];
-      return draw === undefined ? { html: "?", rows: [] } : draw(ctx);
+      return draw === undefined ? { html: "?", rows: [] } : draw(ctx, ref);
     },
     action: {
       button: "↻ Refresh",

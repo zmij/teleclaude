@@ -78,6 +78,11 @@ function userOf(peer: Peer): { name?: string; username?: string; bot?: boolean }
   };
 }
 
+/** The account's own user: its id, and its username when it has one (the account's name). */
+function userOfMe(user: { id: number; username: string | null }): TelegramUser {
+  return { id: user.id, ...(user.username !== null && { username: user.username }) };
+}
+
 /** A message's kind, as secretary mode names kinds (MESSAGE_KINDS), from its media. */
 export function kindOfMedia(
   media: { type: string; isRound?: boolean; isAnimation?: boolean } | null,
@@ -213,7 +218,7 @@ class MtcuteClient implements TelegramClient {
     await this.#connect();
     try {
       const user = await this.#tg.getMe();
-      return { id: user.id };
+      return userOfMe(user);
     } catch (error) {
       throw mapped(error);
     }
@@ -237,7 +242,7 @@ class MtcuteClient implements TelegramClient {
         },
         abortSignal: prompts.signal,
       });
-      return { id: user.id };
+      return userOfMe(user);
     } catch (error) {
       throw mapped(error);
     }
@@ -252,7 +257,7 @@ class MtcuteClient implements TelegramClient {
     });
     if (!("phoneCodeHash" in sent)) {
       // Logged in already by a future auth token.
-      return { id: sent.id };
+      return userOfMe(sent);
     }
     let retry = false;
     for (;;) {
@@ -264,7 +269,7 @@ class MtcuteClient implements TelegramClient {
           phoneCode: code,
           abortSignal: signal,
         });
-        return { id: user.id };
+        return userOfMe(user);
       } catch (error) {
         const text = rpcText(error);
         if (text === "PHONE_CODE_INVALID") {
@@ -282,7 +287,7 @@ class MtcuteClient implements TelegramClient {
       const password = await this.#password(prompts, retry);
       try {
         const user = await this.#tg.checkPassword({ password, abortSignal: signal });
-        return { id: user.id };
+        return userOfMe(user);
       } catch (error) {
         if (rpcText(error) === "PASSWORD_HASH_INVALID") {
           retry = true;

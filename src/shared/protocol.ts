@@ -1370,6 +1370,27 @@ type RequestKind =
       done: boolean;
       error?: string;
     }
+  /**
+   * The envoy renamed account `from` to `account` (to its Telegram user's username, once logged
+   * in), or merged it into `account`, that user's other account (`merged`):
+   * docs/design/user-login.md#one-account-per-telegram-user. A bot whose config names `from` names
+   * `account` from then on; one that names `account` already takes it as told. Sent on `from`'s
+   * link while it is up, else on `account`'s new link before it registers (`sessionId` is either
+   * key), on the owner's private socket only.
+   */
+  | {
+      id: number;
+      type: "account-renamed";
+      sessionId: string;
+      account: string;
+      from: string;
+      merged?: boolean;
+    }
+  /**
+   * The owner removed the account (it was never logged in) from `envoy.yaml`: a bot whose config
+   * names it names none from then on. On the account's link, on the owner's private socket only.
+   */
+  | { id: number; type: "account-removed"; sessionId: string; account: string }
   /** How an `envoy-media` download ended. Only from the account's envoy link. */
   | {
       id: number;
@@ -4160,10 +4181,25 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "account-login":
     case "account-history":
     case "account-dialogs":
-    case "account-media": {
+    case "account-media":
+    case "account-renamed":
+    case "account-removed": {
       const account = record.account;
       if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
         throw new ProtocolError("account must be an account's name");
+      }
+      if (type === "account-renamed") {
+        const { from, merged } = record;
+        if (typeof from !== "string" || !ACCOUNT_NAME.test(from) || from === account) {
+          throw new ProtocolError("from must be another account's name");
+        }
+        if (sessionId !== envoyLinkKey(account) && sessionId !== envoyLinkKey(from)) {
+          throw new ProtocolError("a rename goes on the link of either name, envoy:<account>");
+        }
+        if (merged !== undefined && typeof merged !== "boolean") {
+          throw new ProtocolError("merged must be true or false");
+        }
+        return { id, type, sessionId, account, from, ...(merged === true && { merged: true }) };
       }
       if (!ENVOY_LINK_KEY.test(sessionId) || sessionId !== envoyLinkKey(account)) {
         throw new ProtocolError("an envoy's link names its key, envoy:<account>");
@@ -4238,6 +4274,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           done,
           ...(typeof error === "string" && { error: error.slice(0, 500) }),
         };
+      }
+      if (type === "account-removed") {
+        return { id, type, sessionId, account };
       }
       if (type === "account-media") {
         const { request, ok, error } = record;

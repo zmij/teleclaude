@@ -180,6 +180,8 @@ interface SetupFake {
   recordError?: string;
   link?: LinkInfo;
   addError?: string;
+  removed?: string[];
+  removeError?: string;
 }
 
 function setupOf(fake: SetupFake) {
@@ -191,6 +193,17 @@ function setupOf(fake: SetupFake) {
       }
       fake.recorded.push(account);
       fake.named = account;
+      return undefined;
+    },
+    removeAccount: async (account: string) => {
+      if (fake.removeError !== undefined) {
+        return fake.removeError;
+      }
+      fake.removed = [...(fake.removed ?? []), account];
+      fake.accounts = fake.accounts.filter((each) => each.name !== account);
+      if (fake.named === account) {
+        delete fake.named;
+      }
       return undefined;
     },
     addAccount: async (account: string, apiId: number | undefined) => {
@@ -576,5 +589,114 @@ describe("/envoy", () => {
     expect(dialogue.sent).toEqual([{ type: "envoy-logout", account: "personal" }]);
     expect(dialogue.text()).toContain("logging the account out");
     expect(dialogue.spans.some((span) => span.name === "envoy logout")).toBe(true);
+  });
+});
+
+describe("/envoy and the registry of accounts", () => {
+  const registry = (): EnvoyAccountView[] => [
+    { name: "anna", apiId: 5, bots: ["other_bot"], state: "logged-in", username: "anna" },
+    { name: "personal", apiId: 7, bots: ["staging_bot"], state: "logged-out" },
+  ];
+
+  it("offers every entry, whichever bots it serves: logged-in ones by username", async () => {
+    const fake: SetupFake = { accounts: registry(), recorded: [], added: [] };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    expect(dialogue.buttons()).toEqual(
+      expect.arrayContaining([
+        "🔗 Use account anna (@anna)",
+        "🔗 Use account personal (not logged in)",
+        "🗑 Remove personal",
+      ]),
+    );
+    expect(dialogue.buttons()).not.toContain("🗑 Remove anna");
+    await dialogue.press("🔗 Use account anna (@anna)");
+    dialogue.setLink({ linked: true, state: { state: "logged-in" }, userId: OWNER });
+    // Logged in already: joining it needs no login.
+    await dialogue.press("🔗 Use this account");
+    expect(fake.recorded).toEqual(["anna"]);
+    expect(fake.added).toEqual([{ account: "anna" }]);
+    expect(dialogue.sent).toEqual([]);
+    expect(dialogue.text()).toContain("logged in to already");
+  });
+
+  it("takes up an entry with the typed api_id that never logged in, rather than adding one", async () => {
+    const fake: SetupFake = { accounts: registry(), recorded: [], added: [] };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    await dialogue.press("🔢 Enter the api_id");
+    await dialogue.engine.answer("7");
+    expect(dialogue.text()).toContain("<code>personal</code>");
+    expect(dialogue.text()).toContain("in envoy.yaml already");
+    await dialogue.press("📷 Set up, log in by QR code");
+    expect(fake.added).toEqual([{ account: "personal" }]);
+  });
+
+  it("offers a logged-in entry with the typed api_id instead of a new one", async () => {
+    const fake: SetupFake = { accounts: registry(), recorded: [], added: [] };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    await dialogue.press("🔢 Enter the api_id");
+    await dialogue.engine.answer("5");
+    expect(dialogue.text()).toContain("<code>personal-2</code>");
+    await dialogue.press("🔗 Use account anna (@anna) instead");
+    expect(dialogue.text()).toContain("<code>anna</code>");
+    expect(dialogue.buttons()).toContain("🔗 Use this account");
+  });
+
+  it("removes an entry that never logged in, after asking", async () => {
+    const fake: SetupFake = { accounts: registry(), recorded: [], added: [] };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    await dialogue.press("🗑 Remove personal");
+    expect(dialogue.text()).toContain("Remove personal?");
+    await dialogue.press("🗑 Yes, remove personal");
+    expect(fake.removed).toEqual(["personal"]);
+    expect(dialogue.text()).toContain("is removed from envoy.yaml");
+    expect(dialogue.buttons()).not.toContain("🗑 Remove personal");
+    expect(
+      dialogue.spans.find((span) => span.name === "envoy setup remove")?.attributes,
+    ).toMatchObject({ "teleclaude.envoy.setup.removed": true });
+  });
+
+  it("offers to remove the bot's own account while it isn't logged in", async () => {
+    const fake: SetupFake = {
+      accounts: [{ name: "personal", apiId: 7, bots: ["my_bot"], state: "logged-out" }],
+      named: "personal",
+      recorded: [],
+      added: [],
+    };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    await dialogue.press("🗑 Remove this account");
+    await dialogue.press("🗑 Yes, remove personal");
+    expect(fake.removed).toEqual(["personal"]);
+    // The bot names none now: the walkthrough is back.
+    expect(dialogue.text()).toContain("step 1 of 2");
+  });
+
+  it("shows the name the login ended under: renamed after the username, or merged", async () => {
+    let dialogue = setup();
+    await dialogue.open();
+    await dialogue.press("📷 Log in with a QR code");
+    await dialogue.step({ kind: "done", userId: OWNER, account: "anna" });
+    expect(dialogue.text()).toContain("<b>Account</b>: <code>anna</code>");
+    expect(dialogue.text()).toContain("named after your Telegram username");
+    expect(
+      dialogue.spans.find((span) => span.name === "envoy login done")?.attributes,
+    ).toMatchObject({ "teleclaude.envoy.renamed": true, "teleclaude.envoy.merged": false });
+
+    dialogue = setup();
+    await dialogue.open();
+    await dialogue.press("📷 Log in with a QR code");
+    await dialogue.step({ kind: "done", userId: OWNER, account: "anna", merged: true });
+    expect(dialogue.text()).toContain("one account per Telegram user");
+    expect(dialogue.text()).toContain("<b>Account</b>: <code>anna</code>");
+
+    dialogue = setup();
+    await dialogue.open();
+    await dialogue.press("📷 Log in with a QR code");
+    await dialogue.step({ kind: "done", userId: OWNER, kept: "taken" });
+    expect(dialogue.text()).toContain("another account in envoy.yaml has your username's");
   });
 });

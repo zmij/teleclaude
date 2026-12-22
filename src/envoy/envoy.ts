@@ -26,6 +26,7 @@ import {
   type AccountStateName,
   API_HASH,
   accountFiles,
+  accountNameOf,
   addAccountToEnvoyFile,
   DIALOGS_PAGE,
   type DialogEntry,
@@ -38,13 +39,20 @@ import {
   type EnvoyRequest,
   envoyLine,
   envoyLinkKey,
+  formatRenames,
   type HistoryStep,
   type LinkInfo,
   type LoginMethod,
   type LoginStep,
+  mergeAccountInEnvoyFile,
   parseEnvoyFile,
   parseEnvoyLinkEvent,
   parseEnvoyRequest,
+  parseRenames,
+  type RenameRecord,
+  removeAccountFromEnvoyFile,
+  renameAccountInEnvoyFile,
+  renamesFile,
   unknownEnvoyRequestOf,
 } from "../shared/envoy.js";
 import { NdjsonDecoder } from "../shared/ndjson.js";
@@ -58,7 +66,7 @@ import {
 import { type AuditBy, type AuditEntry, auditLine } from "./audit.js";
 import { runBackfill } from "./backfill.js";
 import { HistoryCache } from "./cache.js";
-import type { Links } from "./links.js";
+import type { Links, PendingRename } from "./links.js";
 import { type LoginChannel, Logins } from "./logins.js";
 import {
   type CallTracer,
@@ -89,12 +97,25 @@ export interface EnvoyFiles {
   remove(file: string): Promise<void>;
   /** Makes a folder and its parents, mode 700 (one already there is left as it is). */
   mkdir(dir: string): Promise<void>;
+  /** Renames a folder; rejects when something is at `to` already. */
+  rename(from: string, to: string): Promise<void>;
+  /** Removes a folder and what is in it; nothing when it isn't there. */
+  removeTree(dir: string): Promise<void>;
 }
 
 /** The account's links to switchboards, as the envoy drives them ({@link Links}). */
 export type EnvoyLinks = Pick<
   Links,
-  "set" | "state" | "info" | "retry" | "close" | "request" | "settled"
+  | "set"
+  | "state"
+  | "info"
+  | "retry"
+  | "close"
+  | "request"
+  | "settled"
+  | "renaming"
+  | "renamed"
+  | "removed"
 >;
 
 export interface EnvoyDeps {
@@ -157,6 +178,8 @@ interface Account {
   state: AccountState;
   problem?: string;
   userId?: number;
+  /** Its user's username, when it has one. */
+  username?: string;
   client?: TelegramClient;
   cache?: HistoryCache;
   /** An account start, login or logout under way: the next waits for it. */
@@ -177,6 +200,10 @@ export class Envoy {
   #warnings: string[] = [];
   #library: string | undefined;
   #sync: Promise<void> = Promise.resolve();
+  /** The rename journal's edits, one at a time. */
+  #journal: Promise<unknown> = Promise.resolve();
+  /** The accounts whose links were handed pending renames. */
+  #renaming = new Set<string>();
   #stopped = false;
 
   constructor(deps: EnvoyDeps) {
@@ -200,6 +227,17 @@ export class Envoy {
   async #syncNow(): Promise<void> {
     if (this.#stopped) {
       return;
+    }
+    // A rename or merge an envoy stopped in the middle of: its files' steps are finished first.
+    try {
+      await this.#journalEdit(async (records) => {
+        for (const record of records) {
+          await this.#finishFiles(record);
+        }
+        return records;
+      });
+    } catch (error) {
+      this.#deps.log(`finishing a rename: ${(error as Error).message}`);
     }
     let file: EnvoyFile;
     try {
@@ -338,6 +376,7 @@ export class Envoy {
     delete account.client;
     delete account.cache;
     delete account.userId;
+    delete account.username;
     delete account.problem;
     const files = accountFiles(this.#deps.paths, name);
     // Never logged in (no database): its folder may not be there yet; the login makes it.
@@ -366,6 +405,11 @@ export class Envoy {
         const me = await client.me();
         account.client = client;
         account.userId = me.id;
+        if (me.username === undefined) {
+          delete account.username;
+        } else {
+          account.username = me.username;
+        }
         account.cache = new HistoryCache(await client.database());
         this.#setState(account, { state: "logged-in" });
       } catch (error) {
@@ -561,6 +605,7 @@ export class Envoy {
       state: account.state.state,
       ...(account.state.until !== undefined && { until: account.state.until }),
       ...(account.userId !== undefined && { userId: account.userId }),
+      ...(account.username !== undefined && { username: account.username }),
       ...(account.problem !== undefined && { problem: account.problem }),
       links: this.#deps.links?.info(account.config.name) ?? [],
     }));
@@ -631,6 +676,11 @@ export class Envoy {
           method === "qr" ? await client.loginQr(prompts) : await client.loginPhone(prompts);
         account.client = client;
         account.userId = user.id;
+        if (user.username === undefined) {
+          delete account.username;
+        } else {
+          account.username = user.username;
+        }
         delete account.problem;
         account.cache = new HistoryCache(await client.database());
       } catch (error) {
@@ -1146,7 +1196,7 @@ export class Envoy {
       this.#logins.start(login, name, (channel) =>
         this.#run(account, () =>
           this.#login(account, method, channel, parent, { kind: "bot", bot }),
-        ),
+        ).then((step) => this.#identify(account, step, { kind: "bot", bot }, parent)),
       );
     } catch (error) {
       failed((error as Error).message);
@@ -1157,6 +1207,18 @@ export class Envoy {
       for (;;) {
         const step = await this.#logins.next(login);
         try {
+          if (step.kind === "done" && step.account !== undefined && step.account !== name) {
+            // Renamed, or merged: told on the new name's link, once it is made.
+            await this.#deps.links?.settled(step.account, bot);
+            await this.#deps.links?.request(step.account, bot, {
+              type: "account-login",
+              sessionId: envoyLinkKey(step.account),
+              account: step.account,
+              login,
+              step,
+            });
+            return;
+          }
           await tell(step);
         } catch (error) {
           this.#deps.log(
@@ -1175,6 +1237,354 @@ export class Envoy {
     } finally {
       this.#botLogins.delete(login);
     }
+  }
+
+  /**
+   * After a login (docs/design/user-login.md#one-account-per-telegram-user): one account per
+   * Telegram user, named by its username. A login as a user another logged-in account holds
+   * merges into that one; else the account takes its user's username, lowercased, unless it has
+   * none or the name is taken. In turn with the syncs, then the account's own work; a failure
+   * leaves the login as it was (logged).
+   */
+  #identify(
+    account: Account,
+    step: LoginStep,
+    by: AuditBy,
+    parent: Span | SpanContext | undefined,
+  ): Promise<LoginStep> {
+    if (step.kind !== "done") {
+      return Promise.resolve(step);
+    }
+    const next = this.#sync.then(() =>
+      this.#run(account, () => this.#identifyNow(account, step, by, parent)),
+    );
+    this.#sync = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next.catch((error: unknown) => {
+      this.#deps.log(
+        `account ${account.config.name}: after the login: ${(error as Error).message}`,
+      );
+      return step;
+    });
+  }
+
+  async #identifyNow(
+    account: Account,
+    step: Extract<LoginStep, { kind: "done" }>,
+    by: AuditBy,
+    parent: Span | SpanContext | undefined,
+  ): Promise<LoginStep> {
+    const name = account.config.name;
+    if (
+      this.#stopped ||
+      this.#accounts.get(name) !== account ||
+      account.state.state !== "logged-in" ||
+      account.userId !== step.userId
+    ) {
+      return step;
+    }
+    const other = [...this.#accounts.values()].find(
+      (each) =>
+        each !== account &&
+        each.userId === step.userId &&
+        (each.state.state === "logged-in" || each.state.state === "flood-wait"),
+    );
+    if (other !== undefined) {
+      const into = other.config.name;
+      await this.#traced("account merge", name, into, by, parent, () =>
+        this.#merge(account, other, by),
+      );
+      return { ...step, account: into, merged: true };
+    }
+    const to = accountNameOf(account.username);
+    if (to === undefined) {
+      this.#deps.log(`account ${name}: its Telegram user has no username; it keeps its name`);
+      return { ...step, kept: "no-username" };
+    }
+    if (to === name) {
+      return step;
+    }
+    if (await this.#taken(to)) {
+      this.#deps.log(`account ${name}: ${to} is taken by another account; it keeps its name`);
+      return { ...step, kept: "taken" };
+    }
+    await this.#traced("account rename", name, to, by, parent, () => this.#rename(account, to, by));
+    return { ...step, account: to };
+  }
+
+  /** A rename's or a merge's span: the names (never a user id), who asked, how it ended. */
+  async #traced(
+    spanName: string,
+    from: string,
+    to: string,
+    by: AuditBy,
+    parent: Span | SpanContext | undefined,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    const tracer = this.#deps.tracer;
+    if (tracer === undefined || !tracer.enabled) {
+      await work();
+      return;
+    }
+    await tracer.withSpan(
+      spanName,
+      {
+        kind: "internal",
+        ...(parent !== undefined && { parent }),
+        attributes: {
+          "teleclaude.envoy.account": from,
+          "teleclaude.envoy.account.to": to,
+          "teleclaude.envoy.by": by.kind,
+          ...(by.kind === "bot" && { "teleclaude.bot": by.bot }),
+        },
+      },
+      async (span) => {
+        try {
+          await work();
+          span.setAttribute("teleclaude.outcome", "done");
+        } catch (error) {
+          span.setAttributes({ "teleclaude.outcome": "failed", "error.type": "failed" });
+          span.fail("failed");
+          throw error;
+        }
+      },
+    );
+  }
+
+  /** Whether an account name is taken: by an account, `envoy.yaml`, or a folder left there. */
+  async #taken(name: string): Promise<boolean> {
+    if (this.#accounts.has(name)) {
+      return true;
+    }
+    const file = await this.#readFile();
+    return (
+      file.accounts.has(name) ||
+      (await this.#deps.files.facts(accountFiles(this.#deps.paths, name).dir)) !== undefined
+    );
+  }
+
+  /**
+   * Renames a logged-in account: journaled first, then its client stopped, its folder and its key
+   * in `envoy.yaml` renamed, the rename audited, the switchboards its links are up to told (on the
+   * old links), its client started again under the new name, whose new links tell the bots not
+   * told yet before they register. An envoy stopped midway finishes it from the journal.
+   */
+  async #rename(account: Account, to: string, by: AuditBy): Promise<void> {
+    const from = account.config.name;
+    const record: RenameRecord = { from, to, merged: false, bots: [...account.config.bots] };
+    await this.#journalEdit((records) => [...records.filter((each) => each.from !== from), record]);
+    await this.#stopBackfills(from);
+    await account.client?.close().catch(() => undefined);
+    delete account.client;
+    delete account.cache;
+    await this.#finishFiles(record);
+    await this.#audit(to, { action: "rename", from, to, by, outcome: "done" });
+    await this.#deps.links?.renamed(from, to, false);
+    this.#deps.links?.set(from, [], undefined, { state: "logged-out" });
+    this.#accounts.delete(from);
+    account.config = { ...account.config, name: to };
+    this.#accounts.set(to, account);
+    // The journal's edits for the bots told are in: the new links tell the rest.
+    await this.#journalEdit((records) => records);
+    await this.#start(account);
+    this.#deps.log(`account ${from}: renamed to ${to}, after its Telegram username`);
+  }
+
+  /**
+   * Merges a fresh login's account into the account its Telegram user has already: journaled
+   * first, then the new session logged out, `envoy.yaml` edited (the account gone, its bots added
+   * to the other's), its folder removed, the merge audited in the other's log, and the switchboards
+   * told; the other account's links then reach its new bots.
+   */
+  async #merge(account: Account, into: Account, by: AuditBy): Promise<void> {
+    const from = account.config.name;
+    const to = into.config.name;
+    const record: RenameRecord = { from, to, merged: true, bots: [...account.config.bots] };
+    await this.#journalEdit((records) => [...records.filter((each) => each.from !== from), record]);
+    await this.#stopBackfills(from);
+    let outcome = "done";
+    try {
+      await account.client?.logOut();
+    } catch (error) {
+      outcome = telegramCode(error) ?? "failed";
+    }
+    await account.client?.close().catch(() => undefined);
+    delete account.client;
+    delete account.cache;
+    await this.#finishFiles(record);
+    await this.#audit(to, { action: "merge", from, to, by, outcome });
+    await this.#deps.links?.renamed(from, to, true);
+    this.#deps.links?.set(from, [], undefined, { state: "logged-out" });
+    this.#accounts.delete(from);
+    const merged = (await this.#readFile()).accounts.get(to);
+    if (merged !== undefined) {
+      into.config = merged;
+    }
+    await this.#journalEdit((records) => records);
+    this.#deps.links?.set(to, into.config.bots, linkedUser(into), into.state);
+    this.#deps.log(
+      `account ${from}: logged in as the Telegram user of ${to}; merged into it (its session logged out: ${outcome})`,
+    );
+  }
+
+  /**
+   * A rename's or merge's steps on the files, each done only when it isn't yet (so it finishes
+   * one an envoy stopped in the middle of): the folder renamed (or a merged account's removed),
+   * the key in `envoy.yaml` renamed (or merged).
+   */
+  async #finishFiles(record: RenameRecord): Promise<void> {
+    const from = accountFiles(this.#deps.paths, record.from);
+    const to = accountFiles(this.#deps.paths, record.to);
+    const fromThere = (await this.#deps.files.facts(from.dir)) !== undefined;
+    if (record.merged) {
+      await this.#editFile((text, file) =>
+        parseEnvoyFile(text, file).accounts.has(record.to)
+          ? mergeAccountInEnvoyFile(text, file, record.from, record.to)
+          : text,
+      );
+      if (fromThere) {
+        if (
+          (await this.#deps.files.facts(from.database)) !== undefined &&
+          !this.#accounts.has(record.from)
+        ) {
+          this.#deps.log(
+            `account ${record.from}: its folder goes with a session that may still be logged in: end it in Telegram (Settings, Devices)`,
+          );
+        }
+        await this.#deps.files.removeTree(from.dir);
+      }
+      return;
+    }
+    if (fromThere && (await this.#deps.files.facts(to.dir)) === undefined) {
+      await this.#deps.files.rename(from.dir, to.dir);
+    }
+    await this.#editFile((text, file) => {
+      const accounts = parseEnvoyFile(text, file).accounts;
+      return accounts.has(record.from) && !accounts.has(record.to)
+        ? renameAccountInEnvoyFile(text, file, record.from, record.to)
+        : text;
+    });
+  }
+
+  /** `envoy.yaml` edited, after checking that only its user can change it; written when changed. */
+  async #editFile(edit: (text: string, file: string) => string): Promise<void> {
+    const { file } = this.#deps.paths;
+    const facts = await this.#deps.files.facts(file);
+    if (facts === undefined) {
+      return;
+    }
+    const loose = this.#loose(facts, "file", 0o022);
+    if (loose !== undefined) {
+      throw new EnvoyError(`${file} ${loose} (chmod 600 ${file})`);
+    }
+    const text = (await this.#deps.files.read(file)) ?? "";
+    const edited = edit(text, file);
+    if (edited !== text) {
+      await this.#deps.files.write(file, edited);
+    }
+  }
+
+  /** Edits the rename journal, one edit at a time; the links get the renames pending. */
+  #journalEdit(
+    edit: (records: RenameRecord[]) => RenameRecord[] | Promise<RenameRecord[]>,
+  ): Promise<RenameRecord[]> {
+    const next = this.#journal.then(async () => {
+      const file = renamesFile(this.#deps.paths);
+      const text = await this.#deps.files.read(file);
+      const before = text === undefined ? [] : parseRenames(text);
+      const records = await edit(before);
+      if (records.length === 0) {
+        if (text !== undefined) {
+          await this.#deps.files.remove(file);
+        }
+      } else if (formatRenames(records) !== text) {
+        await this.#deps.files.mkdir(this.#deps.paths.dir);
+        await this.#deps.files.write(file, formatRenames(records));
+      }
+      this.#pendingToLinks(records);
+      return records;
+    });
+    this.#journal = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Each account's renames not told to every bot yet, handed to its links. */
+  #pendingToLinks(records: readonly RenameRecord[]): void {
+    const links = this.#deps.links;
+    if (links === undefined) {
+      return;
+    }
+    const pending = new Map<string, PendingRename[]>();
+    for (const record of records) {
+      const list = pending.get(record.to) ?? [];
+      list.push({ from: record.from, merged: record.merged, bots: record.bots });
+      pending.set(record.to, list);
+    }
+    for (const account of this.#renaming) {
+      if (!pending.has(account)) {
+        links.renaming(account, []);
+      }
+    }
+    for (const [account, list] of pending) {
+      links.renaming(account, list);
+    }
+    this.#renaming = new Set(pending.keys());
+  }
+
+  /** A bot's switchboard took an account's rename: the journal drops that bot from it. */
+  renameTold(account: string, from: string, bot: string): void {
+    void this.#journalEdit((records) =>
+      records
+        .map((record) =>
+          record.to === account && record.from === from
+            ? { ...record, bots: record.bots.filter((each) => each !== bot) }
+            : record,
+        )
+        .filter((record) => record.bots.length > 0),
+    ).catch((error: unknown) => this.#deps.log(`the rename journal: ${(error as Error).message}`));
+  }
+
+  /**
+   * The owner's removal of an account that isn't logged in (a login never finished) from a bot's
+   * `/envoy`: the switchboards its links are up to told (each stops naming it), then its folder
+   * removed, then its entry in `envoy.yaml` (a crash between leaves an entry without a folder: as
+   * one never logged in). Refused while it is logged in or a login of it is under way.
+   */
+  async removeAccount(name: string, bot: string): Promise<void> {
+    if (this.#stopped) {
+      throw new EnvoyError("the envoy is stopping");
+    }
+    const work = this.#sync.then(async () => {
+      const file = await this.#readFile();
+      if (!file.accounts.has(name)) {
+        throw new EnvoyError(`there is no account ${name} in ${this.#deps.paths.file}`);
+      }
+      const held = this.#accounts.get(name);
+      if (held?.state.state === "logged-in" || held?.state.state === "flood-wait") {
+        throw new EnvoyError(`account ${name} is logged in: log it out first`);
+      }
+      if (this.#logins.busy(name)) {
+        throw new EnvoyError(`a login of account ${name} is under way`);
+      }
+      const remove = async (): Promise<void> => {
+        await this.#stopBackfills(name);
+        await this.#deps.links?.removed(name);
+        await held?.client?.close().catch(() => undefined);
+        await this.#deps.files.removeTree(accountFiles(this.#deps.paths, name).dir);
+        await this.#editFile((text, path) => removeAccountFromEnvoyFile(text, path, name));
+        this.#deps.links?.set(name, [], undefined, { state: "logged-out" });
+        this.#accounts.delete(name);
+      };
+      await (held === undefined ? remove() : this.#run(held, remove));
+      this.#deps.log(`account ${name}: removed from ${bot}'s /envoy`);
+    });
+    this.#sync = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    await work;
   }
 
   /** The envoy stops: logins end, links close, clients close. */
@@ -1259,7 +1669,7 @@ export class Envoy {
           this.#logins.start(request.login, request.account, (channel) =>
             this.#run(account, () =>
               this.#login(account, request.method, channel, span, { kind: "host" }),
-            ),
+            ).then((step) => this.#identify(account, step, { kind: "host" }, span)),
           );
           const step = await this.#logins.next(request.login);
           return { id, ok: true, type: "login-step", login: request.login, step };
@@ -1303,6 +1713,10 @@ export class Envoy {
             link: added.link,
           };
         }
+        case "account-remove":
+          span?.setAttribute("teleclaude.bot", request.bot);
+          await this.removeAccount(request.account, request.bot);
+          return { id, ok: true, type: "account-removed", account: request.account };
       }
     } catch (error) {
       // Errors here are about files, accounts and logins, never a secret's text.

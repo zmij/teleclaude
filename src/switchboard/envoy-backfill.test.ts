@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EnvoyLinkEvent, HistoryMessage } from "../shared/envoy.js";
 import type { ExcludeFilter } from "../shared/exclude.js";
 import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
+import { envoyConnectionId, envoyNoteFileId } from "./business-store.js";
 import { type EnvoyBackfillDeps, EnvoyBackfills, parseBackfillArgs } from "./envoy-backfill.js";
 import { MessageStore } from "./store.js";
 
@@ -363,6 +364,26 @@ describe("the owner's backfill, on the switchboard", () => {
     await expect(backfills.download("personal", 7, 6, path.join(dir, "z.ogg"))).rejects.toThrow(
       /isn't linked/,
     );
+  });
+
+  it("moves what an account's backfills recorded to its new name", () => {
+    const message = { chatId: 7, outgoing: false, kind: "voice", text: "" } as const;
+    store.business.importHistory(
+      "personal",
+      [{ ...message, messageId: 1, at: 1_000, note: { kind: "voice", duration: 2 } }],
+      2_000,
+    );
+    store.business.recordBackfilled("personal", 7, 500, 2_000);
+    store.business.recordBackfilled("personal", 8, undefined, 2_000);
+    store.business.recordBackfilled("anna", 7, 800, 3_000);
+    store.business.renameEnvoyAccount("personal", "anna");
+    expect(store.business.messages(envoyConnectionId("personal"), 7, 10)).toEqual([]);
+    expect(store.business.messages(envoyConnectionId("anna"), 7, 10)).toHaveLength(1);
+    expect(store.business.note(7, 1)?.media.fileId).toBe(envoyNoteFileId("anna", 7, 1));
+    expect(store.business.backfilledChats("personal").size).toBe(0);
+    // The earlier of the two reads is kept; a whole history stays whole.
+    expect(store.business.backfilledSince("anna", 7)).toBe(500);
+    expect(store.business.backfilledSince("anna", 8)).toBe(null);
   });
 });
 

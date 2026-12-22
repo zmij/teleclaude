@@ -208,6 +208,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "account-history": refuse("a sandbox link is no envoy"),
   "account-media": refuse("a sandbox link is no envoy"),
   "account-dialogs": refuse("a sandbox link is no envoy"),
+  "account-renamed": refuse("a sandbox link is no envoy"),
+  "account-removed": refuse("a sandbox link is no envoy"),
   "runner-status": refuse("a sandbox link takes no runner topic"),
   "runner-check": refuse("a sandbox link takes no runner topic"),
   "runner-redact": refuse("a sandbox link takes no runner topic"),

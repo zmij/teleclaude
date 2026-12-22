@@ -40,8 +40,11 @@ uses no account, it walks you through the setup, in one message that changes as 
    known glitch: turn a VPN or an ad blocker off, try another browser, or a plain, short title.
    Send the api_id when it asks (digits only). Your answer is taken by the dialogue, deleted from
    the chat at once (in case the api_hash is pasted instead) and never passed to a session or a
-   model. Or join an account `envoy.yaml` has already (another bot's): it is offered as a button,
-   and joining it asks no api_id.
+   model. Or use an account `envoy.yaml` has already (another bot's): each is offered as
+   **🔗 Use account _name_ (@username)**, and using one asks no api_id; one that is logged in needs
+   no new login either (see [accounts and bots](#accounts-and-bots)). An api_id that an account not
+   logged in has already reuses that account rather than adding another, and one that a logged-in
+   account has offers that account instead.
 2. **Set up and log in**, by a QR code or by phone: the bot names the account in its config
    (`envoy: { account }`, in its section of `config.yaml` or its settings file, as `/plans` writes
    its plans), then asks the envoy, which it starts when none runs, to add the account to
@@ -49,9 +52,9 @@ uses no account, it walks you through the setup, in one message that changes as 
    accounts stay), waits for the account's link to the bot, and starts the
    [login](#logging-in-from-the-bot): the api_hash first, on a page of its own, never in a chat.
 
-A new account is named without asking: `personal`, or `personal-2` (and so on) when `envoy.yaml`
-has a `personal` already. The name is only the account's key in `envoy.yaml` and the name of its
-folder; see [the account's name](#the-accounts-name) to choose another.
+A new account is named without asking, for now: `personal`, or `personal-2` (and so on) when
+`envoy.yaml` has a `personal` already. Once it logs in, the envoy renames it after your Telegram
+username; see [the account's name](#the-accounts-name).
 
 Your actions in this dialogue are both sides' opt-in. Its first message says how the login's
 secrets will go, as [Logging in from the bot](#logging-in-from-the-bot) describes: on pages of
@@ -90,14 +93,47 @@ which runs the same steps for that account (and so starts the envoy).
 
 Your other devices show the new session; that is the envoy.
 
+### Accounts and bots
+
+`envoy.yaml` is one registry of your Telegram accounts, shared by all the bots of your OS user:
+**one entry per Telegram user** that logged in, whichever bot (or terminal) it logged in from. A bot
+refers to an entry by its name (`envoy: { account }`), and the entry lists the bots it serves
+(`bots`); several bots can use one account, and a bot uses one account at most. So an account
+logged in once serves another bot without a second login: in that bot's `/envoy`, choose
+**🔗 Use account _name_**, and the envoy adds the bot to the entry and links to it, and the bot
+names the account in its config.
+
+An entry that never logged in (a setup left midway) is provisional: `/envoy` lists it as not logged
+in, with **🗑 Remove**, which asks the envoy to drop the entry and its folder (for the bot's owner
+only; a logged-in account is logged out first, with 🚪 Log out). A bot whose config named it names
+none from then on.
+
 ### The account's name
 
 The account's name is its key under `accounts:` in `envoy.yaml`, the name of its folder
-(`~/.config/teleclaude/envoy/<account>/`) and what each bot's `envoy: { account }` names. To rename
-it, stop the envoy (`teleclaude envoy stop`), then change all three to the new name: the key in
-`envoy.yaml`, the folder (its login and api_hash move with it), and `envoy.account` in the config
-of every bot listed under the account's `bots`. The envoy starts again with the next login or
-`/envoy`.
+(`~/.config/teleclaude/envoy/<account>/`) and what each bot's `envoy: { account }` names. Once an
+account logs in (from the bot or on the host), the envoy names it after the Telegram user:
+
+- **Renamed after the username**, lowercased (`@Anna_K` becomes `anna_k`). The envoy stops the
+  account's client, renames the key in `envoy.yaml` (its comments and the rest of the file stay as
+  they are) and the folder, notes it in the account's [audit log](#what-it-keeps), starts the client
+  again and tells every bot the account serves, each of which rewrites `envoy.account` in its own
+  config (only that line changes) and links again. `/envoy` shows the new name. A rename that
+  stopped midway (the envoy stopped, a bot not running) is finished when the envoy starts, and a bot
+  hears of it on its next link.
+- **Kept as it is** when the user has no username (no other name is made up), or when the
+  username's name is taken already (by another entry or a folder); the login says so.
+- **Merged** when the user is logged in already under another account: one Telegram user, one
+  account. The new account's bots are added to the existing account, whose session stays; the new
+  session is logged out of Telegram and its folder removed, and each bot is told, rewriting
+  `envoy.account` as for a rename. It loses nothing (the merged session was made a moment before),
+  so it asks nothing; the login's end says so.
+
+A name you gave by hand is renamed the same way at the next login. To rename by hand (a user
+without a username, say), stop the envoy (`teleclaude envoy stop`), then change all three to the new
+name: the key in `envoy.yaml`, the folder (its login and api_hash move with it), and `envoy.account`
+in the config of every bot listed under the account's `bots`. The envoy starts again with the next
+login or `/envoy`.
 
 ## Logging in from the bot
 
