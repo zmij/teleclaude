@@ -327,7 +327,8 @@ h1.act-h { font-size: clamp(2rem, 5.4vw, 3.4rem); }
 .shape-fig .lbl { font-size: 14px; }
 .chat .me > b { display: block; font-family: var(--mono); font-size: .75rem; color: #9fd3b5; font-weight: 500; }
 
-/* feature pages: comms, commands, apps, routing */
+/* feature pages */
+@media (min-width: 960px) { .features-grid { grid-template-columns: repeat(3, 1fr); } }
 .callout { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; border: 1px solid var(--acc); border-radius: 14px; padding: 1.2rem 1.5rem; background: var(--panel); }
 .callout p { margin: 0; color: #c3ccc6; max-width: 44rem; }
 .callout b { color: var(--ink); }
