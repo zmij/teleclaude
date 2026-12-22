@@ -9,7 +9,7 @@
  * chat's first message is in it. Its schema is versioned in `envoy_meta`; a database a newer envoy
  * wrote is refused rather than written into.
  */
-import type { HistoryMessage, HistoryNote } from "../shared/envoy.js";
+import { ENVOY_MEDIA_KINDS, type HistoryMessage, type HistoryNote } from "../shared/envoy.js";
 import type { SqlDatabase } from "./telegram.js";
 
 /** The cache's schema version. */
@@ -191,6 +191,17 @@ export class HistoryCache {
       )
       .get(chatId, messageId) as MessageRow | undefined;
     return row === undefined ? undefined : messageOf(row).note;
+  }
+
+  /**
+   * A cached message's kind when it is one whose file the envoy downloads
+   * ({@link ENVOY_MEDIA_KINDS}); undefined when the cache has no such message.
+   */
+  media(chatId: number, messageId: number): string | undefined {
+    const row = this.#db
+      .prepare("SELECT kind FROM envoy_messages WHERE chat_id = ? AND message_id = ?")
+      .get(chatId, messageId) as { kind: string } | undefined;
+    return row !== undefined && ENVOY_MEDIA_KINDS.includes(row.kind) ? row.kind : undefined;
   }
 
   /** A chat's fetched span; undefined when nothing of it was fetched yet. */

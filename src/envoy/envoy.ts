@@ -853,7 +853,7 @@ export class Envoy {
       }
       case "envoy-media":
         if (event.account === account) {
-          void this.#downloadNote(account, bot, event, parent);
+          void this.#downloadMedia(account, bot, event, parent);
         }
         return;
       case "envoy-peer-action":
@@ -1019,7 +1019,14 @@ export class Envoy {
     bot: string,
     body:
       | { type: "account-history"; run: string; step: HistoryStep }
-      | { type: "account-media"; request: string; ok: boolean; error?: string }
+      | {
+          type: "account-media";
+          request: string;
+          ok: boolean;
+          error?: string;
+          mime?: string;
+          fileName?: string;
+        }
       | {
           type: "account-peer-action";
           request: string;
@@ -1149,10 +1156,12 @@ export class Envoy {
   }
 
   /**
-   * Downloads a voice or video note a backfill fetched (the cache has it) for a bot, into the
-   * file the switchboard named; told back with `account-media`. Nothing else is downloaded.
+   * Downloads the file of a message a backfill fetched (the cache has it, of a kind
+   * {@link ENVOY_MEDIA_KINDS} names: a note to transcribe, or a photo, document and so on for the
+   * secretary role) for a bot, into the file the switchboard named; told back with
+   * `account-media`, with the file's MIME type and name. Nothing else is downloaded.
    */
-  async #downloadNote(
+  async #downloadMedia(
     name: string,
     bot: string,
     event: Extract<EnvoyLinkEvent, { type: "envoy-media" }>,
@@ -1160,7 +1169,7 @@ export class Envoy {
   ): Promise<void> {
     const account = this.#accounts.get(name);
     const tracer = this.#deps.tracer;
-    const span = tracer?.start("download note", {
+    const span = tracer?.start("download media", {
       kind: "server",
       parent: parent ?? null,
       attributes: {
@@ -1171,6 +1180,7 @@ export class Envoy {
     });
     let outcome = "done";
     let error: string | undefined;
+    let file: { mime?: string; fileName?: string } = {};
     try {
       if (account === undefined || !account.config.bots.includes(bot)) {
         throw new Error(`there is no account ${name} for ${bot}`);
@@ -1179,13 +1189,15 @@ export class Envoy {
       if (account.state.state !== "logged-in" || client === undefined) {
         throw new Error(`account ${name} isn't logged in (${account.state.state})`);
       }
-      if (account.cache?.note(event.chatId, event.messageId) === undefined) {
+      const kind = account.cache?.media(event.chatId, event.messageId);
+      if (kind === undefined) {
         throw new Error(
-          `message ${event.messageId} in chat ${event.chatId} is no voice or video note a backfill fetched`,
+          `message ${event.messageId} in chat ${event.chatId} is no message with a file a backfill fetched`,
         );
       }
-      const work = () => client.downloadNote(event.chatId, event.messageId, event.file);
-      await (span === undefined || tracer === undefined ? work() : tracer.run(span, work));
+      span?.setAttribute("teleclaude.media.kind", kind);
+      const work = () => client.downloadMedia(event.chatId, event.messageId, event.file);
+      file = await (span === undefined || tracer === undefined ? work() : tracer.run(span, work));
     } catch (failure) {
       outcome = telegramCode(failure) ?? "failed";
       error = telegramCode(failure) ?? (failure as Error).message;
@@ -1206,6 +1218,8 @@ export class Envoy {
       request: event.request,
       ok: error === undefined,
       ...(error !== undefined && { error }),
+      ...(error === undefined && file.mime !== undefined && { mime: file.mime }),
+      ...(error === undefined && file.fileName !== undefined && { fileName: file.fileName }),
     }).catch((failure: unknown) =>
       this.#deps.log(
         `account ${name}: a download's end couldn't be told to ${bot}: ${(failure as Error).message}`,

@@ -144,6 +144,29 @@ describe("an envoy's link", () => {
     expect(await status()).toEqual([{ account: "personal", state: "revoked", linked: false }]);
   });
 
+  it("keeps a state another bot told the owner of, without a notice of its own", async () => {
+    const envoy = await connect();
+    await envoy.request(link());
+    const state = (name: "logged-in" | "unavailable", toldElsewhere: boolean) =>
+      envoy.request({
+        type: "account-state",
+        sessionId: "envoy:personal",
+        account: "personal",
+        state: name,
+        ...(toldElsewhere && { toldElsewhere: true as const }),
+      });
+    await state("unavailable", true);
+    await state("logged-in", true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(messenger.sent).toEqual([]);
+    expect(await status()).toEqual([{ account: "personal", state: "logged-in", linked: true }]);
+    await state("unavailable", false);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(messenger.sent.map((each) => each.text)).toEqual([
+      expect.stringContaining("can't use your Telegram account (personal)"),
+    ]);
+  });
+
   it("takes a rename on the old link: the config follows, the state moves, the owner hears", async () => {
     const envoy = await connect();
     await envoy.request(link());

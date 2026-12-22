@@ -1,7 +1,9 @@
-import { lstat, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import type { TgEntity } from "../shared/format.js";
 import type { DownloadRequest, DownloadResult, SendMediaRequest } from "../shared/protocol.js";
+import { type BusinessMediaMessage, parseEnvoyNoteFileId } from "./business-store.js";
 import {
   albumProblem,
   DOWNLOADABLE,
@@ -11,6 +13,7 @@ import {
   MAX_CAPTION_LENGTH,
   MAX_DOWNLOAD_BYTES,
   MAX_UPLOAD_BYTES,
+  type MediaKind,
   type SendKind,
 } from "./media.js";
 import type { MessageStore } from "./store.js";
@@ -48,7 +51,22 @@ export async function downloadMedia(
       `the file is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB. ${TOO_LARGE_HINT}`,
     );
   }
-  const dir = request.dir;
+  const dir = await downloadDir(request.dir);
+  const destination = await downloadTarget(
+    dir,
+    downloadName(request.chatId, request.messageId, media),
+  );
+  const size = await botApiDownload(telegram, media.fileId, destination);
+  return {
+    path: destination,
+    size,
+    kind: media.kind,
+    ...(media.mime !== undefined && { mime: media.mime }),
+  };
+}
+
+/** The directory a download goes into: absolute, and a directory. */
+async function downloadDir(dir: string | undefined): Promise<string> {
   if (dir === undefined || !path.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
   }
@@ -56,14 +74,27 @@ export async function downloadMedia(
   if (info === undefined || !info.isDirectory()) {
     throw new Error(`${dir} is not a directory`);
   }
-  const destination = path.join(dir, downloadName(request.chatId, request.messageId, media));
+  return dir;
+}
+
+/** A download's file in `dir`, refused when a symbolic link is there. */
+async function downloadTarget(dir: string, name: string): Promise<string> {
+  const destination = path.join(dir, name);
   // A link at the destination would redirect the write elsewhere.
   if ((await lstat(destination).catch(() => undefined))?.isSymbolicLink()) {
     throw new Error(`${destination} is a symbolic link`);
   }
-  let size: number;
+  return destination;
+}
+
+/** Downloads a file by its Bot API file id; Telegram's size refusal comes with the hint. */
+async function botApiDownload(
+  telegram: Pick<TelegramPort, "downloadFile">,
+  fileId: string,
+  destination: string,
+): Promise<number> {
   try {
-    size = await telegram.downloadFile(media.fileId, destination);
+    return await telegram.downloadFile(fileId, destination);
   } catch (error) {
     const message = (error as Error).message;
     // Telegram's own refusal ("file is too big"), or the size found out only now.
@@ -72,12 +103,91 @@ export async function downloadMedia(
     }
     throw error;
   }
-  return {
-    path: destination,
-    size,
-    kind: media.kind,
-    ...(media.mime !== undefined && { mime: media.mime }),
-  };
+}
+
+/** How the secretary role's download reaches a file: the Bot API, or an account's envoy. */
+export interface RecordedMediaDeps {
+  telegram: Pick<TelegramPort, "downloadFile">;
+  /**
+   * Downloads a backfilled message's file through the account's envoy into `file` (which it
+   * creates); its size, MIME type and name as the envoy reports them.
+   */
+  envoy(
+    account: string,
+    chatId: number,
+    messageId: number,
+    file: string,
+  ): Promise<{ size: number; mime?: string; fileName?: string }>;
+}
+
+/**
+ * Downloads the file of a message of the owner's recorded chats (secretary mode,
+ * docs/secretary.md#files) into the request's directory, under a generated name, as
+ * {@link downloadMedia} does: a live one by its Bot API file id (20 MB at most), a backfilled one
+ * through the envoy that fetched it. The checks of who may (the role, an excluded chat) are the
+ * caller's.
+ */
+export async function downloadRecordedMedia(
+  media: BusinessMediaMessage,
+  request: DownloadRequest & { chatId: number },
+  deps: RecordedMediaDeps,
+): Promise<DownloadResult> {
+  const where = `message ${request.messageId} in secretary chat ${request.chatId}`;
+  if (!(DOWNLOADABLE as readonly string[]).includes(media.kind)) {
+    throw new Error(
+      media.kind === "video_note"
+        ? `${where} is a video note: it can be transcribed (the secretary tool's transcribe), not downloaded`
+        : `${where} carries no file (a ${media.kind} message)`,
+    );
+  }
+  const kind = media.kind as MediaKind;
+  const envoyFile = media.fileId === undefined || parseEnvoyNoteFileId(media.fileId) !== undefined;
+  if (!envoyFile && media.fileId !== undefined) {
+    if (media.size !== undefined && media.size > MAX_DOWNLOAD_BYTES) {
+      throw new Error(
+        `the file is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`,
+      );
+    }
+    const dir = await downloadDir(request.dir);
+    const destination = await downloadTarget(
+      dir,
+      downloadName(request.chatId, request.messageId, {
+        kind,
+        ...(media.mime !== undefined && { mime: media.mime }),
+      }),
+    );
+    const size = await botApiDownload(deps.telegram, media.fileId, destination);
+    return {
+      path: destination,
+      size,
+      kind,
+      ...(media.mime !== undefined && { mime: media.mime }),
+    };
+  }
+  if (media.account === undefined) {
+    throw new Error(
+      `the record keeps no file for ${where} (recorded before secretary mode kept files)`,
+    );
+  }
+  const dir = await downloadDir(request.dir);
+  // The envoy creates the file (never replaces one); its name waits for the type it reports.
+  const part = path.join(dir, `.telegram-download-${randomUUID()}.part`);
+  try {
+    const got = await deps.envoy(media.account, request.chatId, request.messageId, part);
+    const mime = got.mime ?? media.mime;
+    const destination = await downloadTarget(
+      dir,
+      downloadName(request.chatId, request.messageId, {
+        kind,
+        ...(mime !== undefined && { mime }),
+        ...(got.fileName !== undefined && { fileName: got.fileName }),
+      }),
+    );
+    await rename(part, destination);
+    return { path: destination, size: got.size, kind, ...(mime !== undefined && { mime }) };
+  } finally {
+    await rm(part, { force: true });
+  }
 }
 
 /** Checks the files and sends them; returns the sent message ids. */
