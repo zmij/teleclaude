@@ -424,7 +424,7 @@ describe("Secretary", () => {
     db.close();
     store = MessageStore.open(file);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 77 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 78 });
     check.close();
     store.business.record(
       {
@@ -921,8 +921,72 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 77 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 78 });
       check.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("upgrades a schema 76 store: what it recorded is chat automation's; a backfill joins it once", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-business-store-"));
+    const file = path.join(dir, "bot.sqlite");
+    try {
+      const before = MessageStore.open(file);
+      const live = {
+        connectionId: "c",
+        chatId: 2,
+        messageId: 3,
+        outgoing: false,
+        byBot: false,
+        from: { id: 2 },
+        kind: "text",
+        text: "live",
+        date: 10,
+      };
+      before.business.record(live, 11);
+      before.close();
+      const db = new DatabaseSync(file);
+      db.exec(
+        "DROP INDEX business_messages_by_message; ALTER TABLE business_messages DROP COLUMN source; PRAGMA user_version = 76",
+      );
+      db.close();
+      const store = MessageStore.open(file);
+      expect(store.business.businessChats()).toEqual([{ chatId: 2 }]);
+      // The backfill brings message 3 again (left as chat automation has it), and older ones.
+      const imported = store.business.importHistory(
+        "personal",
+        [
+          { chatId: 2, messageId: 3, at: 10, outgoing: false, kind: "text", text: "fetched" },
+          {
+            chatId: 2,
+            messageId: 2,
+            at: 5,
+            outgoing: true,
+            from: { id: 1 },
+            kind: "text",
+            text: "older",
+          },
+        ],
+        20,
+      );
+      expect(imported).toBe(1);
+      expect(store.business.stored({ limit: 10 }).map((row) => [row.messageId, row.text])).toEqual([
+        [2, "older"],
+        [3, "live"],
+      ]);
+      // An edit chat automation sees live of a backfilled message: one record, chat automation's.
+      store.business.record(
+        { ...live, messageId: 2, outgoing: true, text: "edited", date: 5 },
+        30,
+        30,
+      );
+      expect(store.business.stored({ limit: 10 }).map((row) => [row.messageId, row.text])).toEqual([
+        [2, "edited"],
+        [3, "live"],
+      ]);
+      expect(store.business.businessChats()).toEqual([{ chatId: 2 }]);
+      store.close();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

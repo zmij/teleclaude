@@ -8,7 +8,7 @@
  * (`SESSION_REVOKED`, `FLOOD_WAIT_30`), never what was sent.
  */
 import type { Secret } from "../shared/config.js";
-import type { LoginAsk } from "../shared/envoy.js";
+import type { HistoryMessage, LoginAsk } from "../shared/envoy.js";
 
 /** The account's own user. */
 export interface TelegramUser {
@@ -66,6 +66,26 @@ export interface SqlStatement {
   all(...params: unknown[]): unknown[];
 }
 
+/** Which page of a chat's history: see {@link TelegramClient.history}. */
+export interface HistoryPageQuery {
+  beforeId?: number;
+  afterId?: number;
+  /** How many messages Telegram is asked for. */
+  limit: number;
+}
+
+/** A page of a chat's history. */
+export interface HistoryPage {
+  /** Newest first, without service messages. */
+  messages: HistoryMessage[];
+  /** The oldest message id of the page, service messages counted; none: an empty page. */
+  oldestId?: number;
+  /** When it was sent, ms since the epoch. */
+  oldestAt?: number;
+  /** Telegram has more after this page. */
+  more: boolean;
+}
+
 /** One account's MTProto client. */
 export interface TelegramClient {
   /**
@@ -80,6 +100,18 @@ export interface TelegramClient {
   loginPhone(prompts: LoginPrompts): Promise<TelegramUser>;
   /** `auth.logOut`: the session ends on Telegram's side. */
   logOut(): Promise<void>;
+  /**
+   * A page of a private chat's history (`messages.getHistory`), newest first: older than
+   * `beforeId` (none: from the newest), newer than `afterId` (none: down to the first). The chat
+   * is the other user's id; when the library doesn't know it yet, it reads the chat list
+   * (`messages.getDialogs`) once to learn it. Service messages are left out of `messages`.
+   */
+  history(chatId: number, page: HistoryPageQuery): Promise<HistoryPage>;
+  /**
+   * Downloads a message's voice or video note into `file`, created (never replaced) mode 600;
+   * rejects when the message has no such note.
+   */
+  downloadNote(chatId: number, messageId: number, file: string): Promise<void>;
   /** The account's database (the library's own): the envoy's cache keeps its tables there. */
   database(): Promise<SqlDatabase>;
   /** Closes the connection and the database. */

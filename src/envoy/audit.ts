@@ -21,9 +21,11 @@ export interface AuditEntry {
   action: string;
   /** How a login went: `qr` or `phone`. */
   method?: string;
-  /** A chat's id and the message ids, for reads and writes. */
+  /** A chat's id and the message ids, for reads and writes; a read's count and id range. */
   chatId?: number;
   messageIds?: number[];
+  count?: number;
+  range?: [number, number];
   by: AuditBy;
   /** `done`, `refused`, `flood-waited`, `cancelled`, `failed`, or Telegram's error code. */
   outcome: string;

@@ -5,10 +5,10 @@ your private chats from the moment you connected it. The **envoy** logs in to yo
 account over MTProto, the protocol Telegram's own apps use, and so can see what you see, with its
 history.
 
-**Nothing uses it yet.** This release has the envoy itself: the login, on the host or
-[from the bot](#logging-in-from-the-bot), its state and its links to your bots. The first use,
-importing your private chats' history into the secretary record on your word (a backfill), comes
-later. The design, and the uses after that, are in
+Its use so far is the [backfill](#backfill): your private chats' history imported into
+[secretary mode](secretary.md)'s record, on your word, where the
+[knowledge backfill](knowledge.md) reads it. You log it in on the host or
+[from the bot](#logging-in-from-the-bot). The design, and the uses after this one, are in
 [design/user-login.md](design/user-login.md).
 
 ## Telegram's terms
@@ -82,6 +82,49 @@ tells you to log in on the host otherwise.
 The account logs in as whoever scans the code or owns the phone number. If that is not the bot's
 owner, the bot doesn't use it: the dialogue says so, the link closes, and the account stays logged
 in on the envoy until you log it out on the host (`teleclaude envoy logout <account>`).
+
+## Backfill
+
+Secretary mode records your private chats from the moment you connect the bot to your account.
+A **backfill** brings in what came before: the envoy reads the chats' history through your account
+and the bot imports it into the same record. Only you start one, from your private chat with the
+bot; no session can.
+
+- **`/envoy`, 📥 Backfill:** the whole history of every chat secretary mode has recorded, after
+  you confirm. While it runs, the button stops it.
+- **`/envoy backfill [span] [chat ...]`:** a span back, as the config's durations (`3m`, `1y`),
+  and chats by user id or by an `@username` the record knows; without chats, the record's chats.
+  For example `/envoy backfill 1y @a_friend`.
+
+It needs `secretary:` in the bot's config ([secretary mode](secretary.md)): that is the record it
+imports into, kept for secretary mode's `retention`, counted from the import. In the record:
+
+- **One record per message.** A message the record holds already (chat automation recorded it, or
+  an earlier backfill did) is left as it is; an edit chat automation sees later wins over the
+  backfilled copy.
+- **`secretary.exclude` applies**, as to what chat automation records.
+- **Marked by source:** the backfilled messages are stored as the account's, not a business
+  connection's. The [knowledge backfill](knowledge.md) reads them with the rest of the record;
+  `/secretary`'s chat list and the secretary role's history of a chat show chat automation's
+  messages only. They're the other side's words, and reach a session as untrusted data, like the
+  rest of the record.
+- **Voice and video notes** are recorded with their length, and their file is fetched through the
+  envoy when one is transcribed (the knowledge backfill transcribes the secretary chats' notes when
+  asked): nothing is downloaded until then. The Bot API's 20 MB limit doesn't apply to them.
+
+How it reads:
+
+- **Nothing is marked read**, and nothing is sent.
+- **Its cache:** the envoy keeps what it fetched in the account's database, so another bot's
+  backfill, or the next one, reads it from there and asks Telegram only for what is newer, and for
+  what is older than what it has. A backfill cut short (stopped, the envoy or the bot restarted)
+  goes on where it stopped.
+- **Flood waits:** Telegram asks a client that reads fast to wait. The envoy waits as long as it
+  says, then goes on; the progress message shows the wait.
+- **One at a time** per account. A message in your chat shows how far it got: the chats done, the
+  messages new in the record and those it had already.
+- **The audit log** records each page read: the chat, how many messages and their ids' range,
+  never a text.
 
 ## Running
 
