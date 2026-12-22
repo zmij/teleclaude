@@ -116,6 +116,11 @@ export interface AppRunContext {
   storage(args: Record<string, unknown>): Promise<unknown>;
   /** An event to the app's open pages (`app_push`'s arguments); throws why not. */
   push(args: Record<string, unknown>): Promise<unknown>;
+  /**
+   * The path of the app's own kept model result's file (`index` 0-based), for `media`;
+   * undefined when there is none: another app's, unknown, no longer kept, or out of range.
+   */
+  resultFile(result: string, index: number): string | undefined;
   /** Whether the run may post to a chat (and topic). */
   maySend(chat: number, thread: number | undefined): boolean;
   /**
@@ -1415,7 +1420,7 @@ export class CodeCommands {
             ...(replyTo !== undefined && { replyTo }),
           });
         }
-        const files = filesOf(args);
+        const files = appFilesOf(args, slot.context);
         const caption =
           args.caption === undefined ? undefined : requireText(args.caption, "caption", 1024);
         return this.#deps.host.media(where, files, {
@@ -2207,6 +2212,46 @@ function filesOf(args: Record<string, unknown>): { path: string; kind?: string }
       throw new CallError("kind must be photo, document, video, audio, voice or animation");
     }
     return { path: entry.path, ...(typeof entry.kind === "string" && { kind: entry.kind }) };
+  });
+}
+
+/**
+ * An app's server code's files: absolute paths, as `filesOf` takes them, or `{ result, index }`
+ * of its own app's kept model results (the index 0-based, as images inputs take it), resolved
+ * here so the program never learns where they are kept.
+ */
+function appFilesOf(
+  args: Record<string, unknown>,
+  context: AppRunContext,
+): { path: string; kind?: string }[] {
+  const files = args.files;
+  if (!Array.isArray(files) || files.length < 1 || files.length > 10) {
+    throw new CallError("files must list 1 to 10 files: {path, kind?} or {result, index, kind?}");
+  }
+  return files.map((file) => {
+    if (typeof file !== "object" || file === null || !("result" in file)) {
+      return filesOf({ files: [file] })[0] as { path: string; kind?: string };
+    }
+    const entry = file as Record<string, unknown>;
+    if (entry.path !== undefined) {
+      throw new CallError("a file is either a path or a { result, index }, not both");
+    }
+    if (typeof entry.result !== "string" || entry.result === "") {
+      throw new CallError("result must be the id of one of the app's results");
+    }
+    if (typeof entry.index !== "number" || !Number.isSafeInteger(entry.index) || entry.index < 0) {
+      throw new CallError("index must be an image's position in its result, from 0");
+    }
+    if (entry.kind !== undefined && typeof entry.kind !== "string") {
+      throw new CallError("kind must be photo, document, video, audio, voice or animation");
+    }
+    const found = context.resultFile(entry.result, entry.index);
+    if (found === undefined) {
+      throw new CallError(
+        `no image ${entry.index} in the app's result ${entry.result} (or it is no longer kept)`,
+      );
+    }
+    return { path: found, ...(typeof entry.kind === "string" && { kind: entry.kind }) };
   });
 }
 
