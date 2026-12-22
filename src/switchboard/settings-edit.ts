@@ -128,7 +128,7 @@ export class SettingsEditor {
     }
     const plan = [...files.values()];
     for (const edit of plan) {
-      edit.text = documentText(edit.doc);
+      edit.text = documentText(edit.doc, edit.original);
     }
     const changed = plan
       .filter((edit) => edit.text !== edit.original)

@@ -17,6 +17,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { LOGIN_CODE, PLAN_NAME, type PlanInfo, type PlanProvider } from "../shared/custody.js";
+import { escapeMarkdown } from "../shared/format.js";
 import { CAPABILITIES, type Capability } from "../shared/grants.js";
 import type { LimitWindow } from "../shared/protocol.js";
 import { SPAWN_CUSTODY_PROTOCOL, SPAWN_LOGIN_PROTOCOL } from "../shared/spawn.js";
@@ -356,7 +357,7 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
 
   /** The new plan's name, asked in the dialogue; the login starts once it is taken. */
   const nameField = (custodian: string, provider: PlanProvider): TypedField<PlansState> => ({
-    ask: `The new ${PROVIDER_NAMES[provider]} plan's name in ${custodian}: letters, digits, _ and -.`,
+    ask: `The new ${PROVIDER_NAMES[provider]} plan's name in ${escapeMarkdown(custodian)}: letters, digits, _ and -.`,
     placeholder: "work",
     take: (text, ctx) => {
       if (!PLAN_NAME.test(text)) {

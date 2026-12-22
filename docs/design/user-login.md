@@ -77,6 +77,36 @@ The owner's decisions on the first draft's questions (2026-12-21):
     built yet.
 12. **The service is the envoy** (`teleclaude envoy`, `envoy.yaml`, a bot's `envoy:`): it acts on
     the owner's account for the owner's bots.
+13. **Secrets in the chat without a web server** (2026-12-22): a bot with no Mini App pages (no
+    `apps.public-url`) takes the api_hash and the 2FA password in the chat, as the dialogue's
+    secret answers: deleted the moment they arrive, stored nowhere (not in the message history
+    either), passed to the envoy alone. The phone login is offered only with the page: Telegram
+    invalidates a code sent in any chat, so without pages the login is by QR code only. `/envoy`
+    says up front which way the secrets go, so nothing fails halfway.
+14. **No account name step** (2026-12-22): the setup names a new account itself (`personal`, else
+    `personal-2`, ...), provisionally: decision 15 renames it once it logs in.
+15. **One account per Telegram user, named after its username** (2026-12-22;
+    [as built](#one-account-per-telegram-user)):
+    - `envoy.yaml` is **one registry** of the OS user's accounts, shared by all its bots: one entry
+      per logged-in Telegram user, keyed by the username once logged in. Bots refer to an entry
+      (`envoy: { account }`); an entry lists the bots it serves.
+    - **Renamed after login** to the Telegram username, lowercased and within the account name's
+      rules. With no username the name stays (no other derivation); when the name is taken, it
+      stays and the login says so.
+    - **The rename is coordinated:** the client stopped, the key renamed in `envoy.yaml` (comments
+      kept), the folder renamed, an audit entry, the client started again, and every linked
+      switchboard told (`account-renamed`), each rewriting its bot's `envoy.account` as the setup
+      writes it and linking again. Crash-safe.
+    - **A duplicate is merged** into the user's existing account: the bot added to its `bots`, its
+      session kept, the duplicate's session logged out and its folder removed, the owner told.
+    - **Provisional entries** (`personal`, `personal-N`, never logged in) are listed in `/envoy` as
+      not logged in, with a way to remove them (through the envoy, the owner only); a fresh setup
+      reuses one with the same api_id.
+    - **The walkthrough offers every existing account** ("🔗 Use account X (@username)"): choosing
+      one adds the bot to it through the envoy and writes the bot's side, with no new login if the
+      account is logged in.
+    - **Every programmatic write** to a config, settings or `envoy.yaml` file changes only the key
+      it sets; the rest stays byte for byte, comments in place.
 
 ## Goals and non-goals
 
@@ -334,7 +364,8 @@ providers' credentials):
   owner, and the page's answer to the service.
 - **The code and the password go through the login page**, a Mini App page, never a chat message;
   the page is never the bot's main Mini App, the one its profile and launch link open
-  ([decided](#decided)). They pass the switchboard in transit only, unless the page posts straight
+  ([decided](#decided)). _Changed 2026-12-22 (decided 13):_ a bot without pages takes the api_hash
+  and the password in the chat as secret answers, deleted at once, and offers the QR login only. They pass the switchboard in transit only, unless the page posts straight
   to the service, which has no listener of its own today; whichever is more straightforward, in
   step 3.
 - On the host: `teleclaude envoy login <name>` in a terminal, the code and password read without
@@ -367,8 +398,8 @@ providers' credentials):
 - **The setup from the bot.** `/envoy` is in the owner's menu whether or not the bot names an
   account; without one it walks the owner through registering an app at my.telegram.org, takes
   the api_id in the chat (a typed answer of the dialogue, deleted from the chat at once in case the
-  api_hash is pasted, never stored or routed), and the account's name (or an account of
-  `envoy.yaml` to join). Its end writes both sides, the owner's actions being the opt-in: the
+  api_hash is pasted, never stored or routed), or an account of `envoy.yaml` to join; a new
+  account is named without asking (`personal`, else `personal-2`, ...). Its end writes both sides, the owner's actions being the opt-in: the
   bot's `envoy: { account }` by the switchboard, into its config as `/plans` writes its plan list
   (a config key, no runtime setting beside it; a managed bot, with no section, is refused), then
   `account-add` on the envoy's **socket** (there is no link before the account exists): the envoy
@@ -377,7 +408,8 @@ providers' credentials):
   account's folder (700) and records the addition in its audit log, syncs, and answers once the
   link to the bot is made or refused. The switchboard starts the envoy for it when none runs, and
   restarts one of another version, as a runner does (`ensure`), as it already starts the
-  custodian. The login then starts at once; its first question is the api_hash, on its page.
+  custodian. The login then starts at once; its first question is the api_hash, on its page (without
+  pages: in the chat, as a secret answer, and the login by QR code only).
 
 ### Ending a login
 
@@ -387,6 +419,56 @@ providers' credentials):
   `AUTH_KEY_UNREGISTERED`, stops the account and tells the owner.
 - **The new session's announcement** (`updateNewAuthorization`, possibly unconfirmed) is the owner's
   to answer in their own apps; the service doesn't confirm itself.
+
+### One account per Telegram user
+
+As built ([decided](#decided), 15). After every login that ends (`done`), from the bot or the
+host, the envoy identifies the account, on its sync chain and then under the account's lock, as
+every other change of `envoy.yaml`:
+
+- **Another account of the envoy is logged in as the same Telegram user** (or flood-waiting): this
+  one is merged into it.
+- **Otherwise**, the name becomes the username, lowercased, if it is a valid account name and no
+  `envoy.yaml` entry, account the envoy holds or leftover folder has it; else the name is kept
+  (`kept: "no-username"` or `"taken"` on the login's end, which the dialogue and the CLI show).
+
+**The order of a rename**, chosen so that a stop at any point is finished by the next start:
+
+1. **The journal** (`envoy/renames.json`: `from`, `to`, `merged`, the bots still to tell) is written
+   first. Every later step is idempotent and checks the files' state rather than trusting memory.
+2. The account's backfills stop and its client closes, so nothing writes the folder.
+3. **The folder** is renamed, if `from`'s exists and `to`'s doesn't.
+4. **The key** is renamed in `envoy.yaml`, if `from` is there and `to` isn't, as a text edit of the
+   key alone.
+5. The audit entry (`rename`, with `from` and `to`), in the account's log.
+6. **The switchboards** are told on `from`'s links (`account-renamed`); each rewrites its bot's
+   `envoy.account` (a no-op when it names `to` already) and moves what its store keeps under the
+   old name (the record's connection, the notes' file ids, the chats backfilled). A bot that
+   answered is dropped from the journal.
+7. `from`'s links close; the account is held as `to` and its client starts again; its new links
+   tell each bot still in the journal before they register.
+
+Each sync of the envoy (at start, and after each change of `envoy.yaml`) re-reads the journal and
+finishes steps 3 and 4 for each record, and the links hand the pending bots their rename when they
+connect; a record goes once every bot took it. A stop before step 1 leaves the old name, which
+the next login renames again.
+
+**A merge** follows the same journal: the duplicate's session is logged out of Telegram (so it
+doesn't linger under Devices), its client closed, its bots added to the existing account's `bots`
+and its entry removed in one write of `envoy.yaml`, its folder removed, an audit entry (`merge`)
+in the existing account's log, and the switchboards told with `merged: true`. Recovery finishes
+the file steps; a leftover folder with a session in it is removed and the log says to end that
+session under Devices, since its logout was not certain. The merge asks no confirmation: it loses
+nothing, the merged session having been made a moment before, and the owner is told on the
+login's end and by each bot's notice.
+
+**Removing a provisional entry** (`account-remove`, the owner from `/envoy`) is refused while the
+account is logged in, flood-waiting or logging in; otherwise the links are told
+(`account-removed`, each bot dropping its `envoy:`), then the folder goes, then the entry: a stop
+in between leaves an entry without a folder, the same as one never logged in.
+
+Spans `account rename` and `account merge` (the envoy) and `envoy account renamed` (the switchboard)
+carry the account names (the username, once renamed) but no user id.
 
 ## The service and its wiring
 
@@ -445,7 +527,8 @@ Following [Adding a request end to end](../../AGENTS.md#architecture-notes): req
   (built: logged in or out, revoked, deactivated, frozen, flood-waiting until, unavailable; the
   owner hears of the changes as notices). Deferred with groups: `account-message` (a message read
   live: chat, sender, text, kind, the `mentioned` flag).
-- **Switchboard to service:** `history` (a chat's messages after a cursor) and `dialogs` now;
+- **Switchboard to service:** `history` (a chat's messages after a cursor) now (no `dialogs`:
+  the backfill reads no chat list);
   deferred: `send`, `edit`, `delete`, `read` (mark read). Each carries who asked (the owner's
   command, or a session's identity and role with the owner's acknowledgement) for the record.
 - **History on the user's word only** ([decided](#decided)): the switchboard passes a `history`
@@ -482,7 +565,8 @@ mentions the owner is still data: the mention says who it was for, not what to d
 update state:
 
 - **Reads in bulk:** a history fetch (`messages.getHistory`, per chat, with the range and the
-  count), the chat list (`messages.getDialogs`), a peer's or chat's full info.
+  count), a peer's or chat's full info. The backfill reads nothing but the history (no chat
+  list, no contacts, no user lookup; see [the backfill, as built](#the-backfill-as-built)).
 - **Read marks:** `messages.readHistory` and the like (deferred, with the live feed).
 - **Writes** (deferred): sending, editing, forwarding and deleting messages, reacting, voting;
   joining and leaving chats.
@@ -503,7 +587,7 @@ twice:
 
 ### 1. History backfill of private chats
 
-**Reading:** `messages.getDialogs` lists the chats; `messages.getHistory` pages a chat's messages
+**Reading:** `messages.getHistory` pages a chat's messages
 "ordered by date (descending)", with `offset_id`, `offset_date`, `min_id` and `max_id`
 ([messages.getHistory](https://core.telegram.org/method/messages.getHistory)); a `limit` "typically
 between 1 and 100" ([Pagination](https://core.telegram.org/api/offsets)). Telegram's takeout API
@@ -549,12 +633,13 @@ Two points:
 #### The backfill, as built
 
 - **The owner's word:** `/backfill` (`src/switchboard/backfill-form.ts`), a dialogue in the
-  owner's private chat: the chats chosen from the account's chat list (the envoy's
-  `messages.getDialogs`, asked with `envoy-dialogs` and told back in pages of 200 with
-  `account-dialogs`, people only, newest first; the record's chats marked, all of them at one
-  press, a typed search), the span (1, 3 or 6 months, 1 year, the full history, or typed), a
-  confirmation, then the run, whose progress and stop the dialogue shows; or
-  `/backfill [span] [chat ...]` at once. `/envoy` only opens it. No session tool or harness command
+  owner's private chat: the people chosen with Telegram's own user picker (a request-users
+  keyboard, up to 10 a press, the picks adding up; `users_shared` brings their ids, names and
+  usernames at no cost to the account; the picker is the only way in, no list of chats, not even
+  the record's: the owner's ruling; the prompt, the owner's `users_shared` message and the
+  keyboard are deleted once the pick is taken), the span (1, 3 or 6 months, 1 year, the full
+  history, or typed), a confirmation, then the run, whose progress and stop the dialogue shows; or
+  `/backfill [span] [chat ...]` at once (no chats named: it says to choose them). `/envoy` only opens it. No session tool or harness command
   starts one; the harness command acknowledged by the owner is not built. Without `secretary:`
   there is no record to import into, and the backfill doesn't start. No `backfill:` key in the
   bot's config: the owner's press is the opt-in.
@@ -583,8 +668,11 @@ Two points:
   `envoy-history-cancel` on the account's link; the envoy answers with `account-history` requests
   (a page of a chat's messages, a chat done or failed, a flood wait, done or failed), the next one
   sent once the switchboard answered the last (the page is imported by then). The chats are user
-  ids; the envoy reads the chat list once (`messages.getDialogs`) when the library doesn't know a
-  chat's peer yet. One backfill per account at a time.
+  ids, taken as they are: the peer comes from the library's own session storage, and a chat whose
+  peer it doesn't have fails with that reason; nothing is fetched to learn it (no chat list, no
+  `users.getUsers`, no username lookup: the owner's ruling, as an account with a thousand
+  contacts would only meet flood waits). Picking costs no MTProto call; a run's only calls are
+  its `messages.getHistory` pages. One backfill per account at a time.
 - **The cache (decided 7):** each fetched message, and each chat's fetched span (contiguous, from
   its oldest to its newest message, and whether it reaches the chat's start). A backfill tells
   the cached span first, fetches what is newer, then what is older down to `since` or the start;

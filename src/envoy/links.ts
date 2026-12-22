@@ -40,6 +40,15 @@ export interface LinksDeps {
   onEvent?(account: string, bot: string, event: unknown, trace?: TraceContext): void;
   /** An account's link to a bot closed (a login under way through it ends). */
   onClose?(account: string, bot: string): void;
+  /** A bot's switchboard took an account's rename (`account-renamed`): it names `account` now. */
+  onRenamed?(account: string, from: string, bot: string): void;
+}
+
+/** A rename a new link of an account tells first, to these bots, before it registers. */
+export interface PendingRename {
+  from: string;
+  merged: boolean;
+  bots: readonly string[];
 }
 
 interface Link {
@@ -60,6 +69,8 @@ interface AccountLinks {
 export class Links {
   readonly #deps: LinksDeps;
   readonly #accounts = new Map<string, AccountLinks>();
+  /** The renames each account's new links tell first (docs/design/user-login.md). */
+  readonly #renames = new Map<string, PendingRename[]>();
 
   constructor(deps: LinksDeps) {
     this.#deps = deps;
@@ -121,6 +132,76 @@ export class Links {
         void this.#open(account, entry, link);
       }
     }
+  }
+
+  /**
+   * The renames an account's links tell before registering, to the bots each lists (the envoy's
+   * journal, until every bot took it); none: nothing to tell.
+   */
+  renaming(account: string, renames: readonly PendingRename[]): void {
+    if (renames.length === 0) {
+      this.#renames.delete(account);
+    } else {
+      this.#renames.set(account, [...renames]);
+    }
+  }
+
+  /**
+   * Tells the switchboards an account's links are up to that it is renamed (or merged into `to`):
+   * on `from`'s links, while they are up. The bots that took it.
+   */
+  async renamed(from: string, to: string, merged: boolean): Promise<string[]> {
+    const told: string[] = [];
+    for (const link of this.#accounts.get(from)?.links.values() ?? []) {
+      if (
+        link.connection !== undefined &&
+        (await this.#tellRename(link, link.connection, from, to, merged, from))
+      ) {
+        told.push(link.bot);
+      }
+    }
+    return told;
+  }
+
+  /** Tells the switchboards an account's links are up to that it is removed (best effort). */
+  async removed(account: string): Promise<void> {
+    for (const link of this.#accounts.get(account)?.links.values() ?? []) {
+      await link.connection
+        ?.request({ type: "account-removed", sessionId: envoyLinkKey(account), account })
+        .catch((error: unknown) =>
+          this.#deps.log(
+            `account ${account}: telling ${link.bot} of its removal failed: ${(error as Error).message}`,
+          ),
+        );
+    }
+  }
+
+  /** One `account-renamed` on a connection, on the link of `on`; whether it was taken. */
+  async #tellRename(
+    link: Link,
+    connection: LinkConnection,
+    from: string,
+    to: string,
+    merged: boolean,
+    on: string,
+  ): Promise<boolean> {
+    try {
+      await connection.request({
+        type: "account-renamed",
+        sessionId: envoyLinkKey(on),
+        account: to,
+        from,
+        ...(merged && { merged: true }),
+      });
+    } catch (error) {
+      this.#deps.log(
+        `account ${to}: telling ${link.bot} of the rename from ${from} failed: ${(error as Error).message}`,
+      );
+      return false;
+    }
+    this.#deps.log(`account ${to}: ${link.bot} took the rename from ${from}`);
+    this.#deps.onRenamed?.(to, from, link.bot);
+    return true;
   }
 
   /** The account's state changed: told on each of its links. */
@@ -211,6 +292,12 @@ export class Links {
         deps.onEvent?.(account, link.bot, event, trace);
       }
     });
+    // A rename the bot wasn't told yet goes first: its switchboard takes the new name only then.
+    for (const rename of this.#renames.get(account) ?? []) {
+      if (rename.bots.includes(link.bot)) {
+        await this.#tellRename(link, connection, rename.from, account, rename.merged, account);
+      }
+    }
     if (!(await this.#register(account, entry, link, connection))) {
       return;
     }

@@ -10600,6 +10600,7 @@ lines.on("line", async (line) => {
     let configFile: string;
     let envoyRequests: EnvoyRequest[];
     let linkEvents: unknown[];
+    let envoyLink: SwitchboardConnection | undefined;
 
     beforeEach(async () => {
       await switchboard.stop();
@@ -10622,6 +10623,7 @@ lines.on("line", async (line) => {
             const link = await SwitchboardConnection.connect(socketPath);
             connections.push(link);
             link.onEvent((event) => linkEvents.push(event));
+            envoyLink = link;
             await link.request({
               type: "envoy",
               sessionId: `envoy:${request.account}`,
@@ -10742,9 +10744,105 @@ lines.on("line", async (line) => {
       }).catch(() => undefined);
       expect(JSON.stringify(history ?? "")).not.toContain(HASH);
       expect(JSON.stringify(storedActions())).not.toContain(HASH);
+
+      // No Mini App pages here: the login's api_hash is a secret answer in the chat.
+      const started = linkEvents.find(
+        (event) => (event as { type: string }).type === "envoy-login",
+      ) as { login: string };
+      await envoyLink?.request({
+        type: "account-login",
+        sessionId: "envoy:personal",
+        account: "personal",
+        login: started.login,
+        step: { kind: "ask", ask: "api-hash" },
+      });
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(3),
+      );
+      const asked = telegram.sent.filter((sent) => sent.forceReply !== undefined).at(-1);
+      expect(asked?.text).toContain("deleted from the chat at once");
+      // Its markdown is formatted, not shown raw.
+      expect(asked?.text).not.toContain("**");
+      // A malformed api_hash: deleted, refused without being repeated, never stored.
+      const wrong = dm(OWNER, "not-a-hash-but-secret");
+      await telegram.receive(wrong);
+      await vi.waitFor(() =>
+        expect(telegram.apiCalls).toContainEqual(
+          expect.objectContaining({
+            method: "deleteMessage",
+            params: { chat_id: OWNER, message_id: wrong.message_id },
+          }),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(4),
+      );
+      expect(telegram.sent.at(-1)?.text).toContain("isn't an api_hash");
+      const answer = dm(OWNER, HASH);
+      await telegram.receive(answer);
+      await vi.waitFor(() =>
+        expect(linkEvents).toContainEqual({
+          type: "envoy-login-answer",
+          login: started.login,
+          answer: HASH,
+        }),
+      );
+      expect(telegram.apiCalls).toContainEqual(
+        expect.objectContaining({
+          method: "deleteMessage",
+          params: { chat_id: OWNER, message_id: answer.message_id },
+        }),
+      );
+      const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+      const stored = JSON.stringify(db.prepare("SELECT * FROM messages").all());
+      db.close();
+      for (const secret of [HASH, "not-a-hash-but-secret"]) {
+        expect(JSON.stringify(telegram.sent)).not.toContain(secret);
+        expect(stored).not.toContain(secret);
+      }
     });
 
-    it("/backfill lists the account's chats from the envoy, and starts what the owner confirmed", async () => {
+    it("follows a rename of its account: envoy.account rewritten alone, the record moved", async () => {
+      await switchboard.stop();
+      const before = `# the owner's config\ntelegram:\n  test_bot:\n    api-key: "111111:${"A".repeat(35)}"\n    owner-id: ${OWNER}       # me\n    envoy:\n      account: personal     # the phone\n    strangers:\n      refusal: >-\n        Sorry,\n        not now.\n`;
+      await writeFile(configFile, before, { mode: 0o600 });
+      store.business.recordBackfilled("personal", 501, undefined, 1_000);
+      switchboard = await startSwitchboard({
+        bot: { ...bot, envoy: { account: "personal" } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        configFile,
+      });
+      // The envoy tells it on the old name's link, before it registers under the new one.
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      await link.request({
+        type: "account-renamed",
+        sessionId: "envoy:personal",
+        account: "anna",
+        from: "personal",
+      });
+      const after = await readFile(configFile, "utf8");
+      expect(after).toBe(
+        before.replace("account: personal     # the phone", "account: anna     # the phone"),
+      );
+      expect(store.business.backfilledSince("anna", 501)).toBe(null);
+      expect(store.business.backfilledChats("personal").size).toBe(0);
+      // Told again (an envoy that stopped before it heard the answer): nothing more to do.
+      await link.request({
+        type: "account-renamed",
+        sessionId: "envoy:anna",
+        account: "anna",
+        from: "personal",
+      });
+      expect(await readFile(configFile, "utf8")).toBe(after);
+    });
+
+    it("/backfill takes people from Telegram's picker, asks the envoy nothing, and starts what the owner confirmed", async () => {
       await switchboard.stop();
       await writeFile(
         configFile,
@@ -10765,27 +10863,13 @@ lines.on("line", async (line) => {
         log: () => {},
         configFile,
       });
-      // The account's envoy, linked: it answers the chat list.
+      // The account's envoy, linked: everything it is told is kept.
       const version = readBuild().version;
       const link = await SwitchboardConnection.connect(socketPath);
       connections.push(link);
       const events: { type: string; request?: string; chats?: number[]; since?: number }[] = [];
       link.onEvent((event) => {
-        const told = event as unknown as { type: string; request?: string };
-        events.push(told);
-        if (told.type === "envoy-dialogs") {
-          void link.request({
-            type: "account-dialogs",
-            sessionId: "envoy:personal",
-            account: "personal",
-            request: told.request ?? "",
-            dialogs: [
-              { chatId: 501, name: "Anna", username: "anna", lastAt: 1_700_000_000_000 },
-              { chatId: 502, name: "Boris" },
-            ],
-            done: true,
-          });
-        }
+        events.push(event as unknown as { type: string });
       });
       await link.request({
         type: "envoy",
@@ -10809,17 +10893,84 @@ lines.on("line", async (line) => {
         entities: [{ type: "bot_command", offset: 0, length: 9 }],
       });
       await vi.waitFor(() =>
-        expect(formButtons().map((button) => button.text)).toContain("💬 Chats: 0"),
+        expect(formButtons().map((button) => button.text)).toContain("👥 People: 0"),
       );
-      expect(events.filter((event) => event.type === "envoy-dialogs")).toHaveLength(1);
-      await press("💬 Chats: 0");
+      await press("👥 People: 0");
       await vi.waitFor(() =>
-        expect(formButtons().map((button) => button.text)).toContain("▫️ Anna"),
+        expect(formButtons().map((button) => button.text)).toContain("👥 Choose people"),
       );
-      await press("▫️ Boris");
+      // The picker: Telegram's request-users keyboard, people only, ten at a time.
+      const keyboards = telegram.replyKeyboards.length;
+      await press("👥 Choose people");
+      await vi.waitFor(() => expect(telegram.replyKeyboards.length).toBe(keyboards + 1));
+      const offered = telegram.replyKeyboards.at(-1);
+      expect(offered?.chatId).toBe(OWNER);
+      const [picker] = (
+        (offered?.keyboard ?? { keyboard: [] }) as {
+          keyboard: { text: string; request_users: Record<string, unknown> }[][];
+        }
+      ).keyboard.flat();
+      expect(picker?.text).toBe("👥 Choose people");
+      expect(picker?.request_users).toMatchObject({
+        user_is_bot: false,
+        max_quantity: 10,
+        request_name: true,
+        request_username: true,
+      });
+      const pick = async (requestId: number, users: Record<string, unknown>[]) =>
+        telegram.receive({
+          message_id: 9000 + users.length,
+          date: 1_700_000_000,
+          chat: { id: OWNER, type: "private" },
+          from: { id: OWNER, first_name: "Owner" },
+          users_shared: { request_id: requestId, users },
+        });
+      const prompt = offered?.messageId as number;
+      const sentBefore = telegram.sent.length;
+      await pick(picker?.request_users.request_id as number, [
+        { user_id: 501, first_name: "Anna", username: "anna" },
+      ]);
       await vi.waitFor(() =>
-        expect(formButtons().map((button) => button.text)).toContain("✅ Boris"),
+        expect(formButtons().map((button) => button.text)).toContain("✖️ Anna"),
       );
+      // Taken into the form: the keyboard goes, and the prompt, the owner's shared-users message
+      // and the keyboard's removal are deleted; no note is sent.
+      const removal = telegram.replyKeyboards.at(-1);
+      expect(removal?.keyboard).toEqual({ remove_keyboard: true });
+      await vi.waitFor(() =>
+        expect(
+          telegram.apiCalls
+            .filter((call) => call.method === "deleteMessage")
+            .map((call) => call.params.message_id),
+        ).toEqual(expect.arrayContaining([prompt, 9001, removal?.messageId])),
+      );
+      expect(
+        telegram.sent
+          .slice(sentBefore)
+          .filter((sent) => sent.chatId === OWNER && sent.text.includes("added")),
+      ).toEqual([]);
+      // Again: the picks add up.
+      await press("👥 Choose people");
+      await vi.waitFor(() => expect(telegram.replyKeyboards.length).toBe(keyboards + 3));
+      const [again] = (
+        (telegram.replyKeyboards.at(-1)?.keyboard ?? { keyboard: [] }) as {
+          keyboard: { request_users: { request_id: number } }[][];
+        }
+      ).keyboard.flat();
+      await pick(again?.request_users.request_id as number, [
+        { user_id: 502, first_name: "Boris" },
+        { user_id: 503, first_name: "Vera", last_name: "K" },
+      ]);
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✖️ Vera K"),
+      );
+      expect(formButtons().map((button) => button.text)).toContain("✖️ Anna");
+      await press("✖️ Anna");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).not.toContain("✖️ Anna"),
+      );
+      // Picking asked the envoy nothing (so no MTProto call).
+      expect(events).toEqual([]);
       await press("⬅️ Done");
       await vi.waitFor(() =>
         expect(formButtons().map((button) => button.text)).toContain("➡️ Review and start"),
@@ -10831,11 +10982,13 @@ lines.on("line", async (line) => {
       await press("📥 Start");
       await vi.waitFor(() =>
         expect(events).toContainEqual(
-          expect.objectContaining({ type: "envoy-history", chats: [502] }),
+          expect.objectContaining({ type: "envoy-history", chats: [502, 503] }),
         ),
       );
       const history = events.find((event) => event.type === "envoy-history");
       expect(typeof history?.since).toBe("number");
+      // The backfill itself is all the envoy is asked.
+      expect(events.map((event) => event.type)).toEqual(["envoy-history"]);
     });
   });
 

@@ -369,7 +369,7 @@ export async function addGithubApp(input: AddAppInput): Promise<AddAppResult> {
     mapAt(holder, at).set("github-app", entry.name);
   }
   for (const edit of edits) {
-    edit.text = documentText(edit.doc);
+    edit.text = documentText(edit.doc, edit.original);
   }
   const [main, settings] = edits as [FileEdit, FileEdit | undefined];
   const settingsText =

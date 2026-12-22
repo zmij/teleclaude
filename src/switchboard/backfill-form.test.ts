@@ -1,24 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { type LazyBackfill, parseDuration } from "../shared/config.js";
-import type { DialogEntry } from "../shared/envoy.js";
+import type { SharedUserRef } from "../shared/user-requests.js";
 import { type BackfillFormDeps, type BackfillState, backfillForm } from "./backfill-form.js";
 import { FormEngine, type FormMessage, type FormPort } from "./form-engine.js";
 
 const OWNER = 7;
 const NOW = 1_800_000_000_000;
 
-/** Twelve chats, newest first; 11 and 12 are in secretary mode's record. */
-const DIALOGS: DialogEntry[] = Array.from({ length: 12 }, (_, at) => ({
-  chatId: 11 + at,
-  name: at === 3 ? "Anna Petrova" : `Person ${11 + at}`,
-  ...(at === 3 && { username: "annap" }),
-  lastAt: NOW - at * 86_400_000,
-}));
-
 interface Fake {
   secretary: boolean;
   account?: string | undefined;
-  dialogs: DialogEntry[] | Error;
+  /** The pickers sent, by thread, and how to answer each. */
+  pickers: { threadId: number | undefined; take: (users: SharedUserRef[]) => void }[];
+  pickerFails?: Error;
+  /** How often the open pickers were closed. */
+  closed: number;
   started: { account: string; chats: number[]; since?: number; threadId?: number }[];
   running?: string;
   lazy: LazyBackfill;
@@ -31,7 +27,8 @@ function setup(overrides: Partial<Fake> = {}) {
   const fake: Fake = {
     secretary: true,
     account: "personal",
-    dialogs: DIALOGS,
+    pickers: [],
+    closed: 0,
     started: [],
     lazy: { on: false },
     follows: [],
@@ -52,7 +49,7 @@ function setup(overrides: Partial<Fake> = {}) {
       messages.set(id, message);
     },
     prompt: async (_chat, _thread, text) => {
-      prompts.push(text);
+      prompts.push(text.text);
       return next++;
     },
     delete: async (_chat, id) => {
@@ -66,13 +63,15 @@ function setup(overrides: Partial<Fake> = {}) {
   const deps: BackfillFormDeps = {
     account: async () => fake.account,
     secretary: () => fake.secretary,
-    dialogs: async () => {
-      if (fake.dialogs instanceof Error) {
-        throw fake.dialogs;
+    pickPeople: async (threadId, take) => {
+      if (fake.pickerFails !== undefined) {
+        throw fake.pickerFails;
       }
-      return fake.dialogs;
+      fake.pickers.push({ threadId, take });
     },
-    recordChats: () => [11, 12],
+    closePickers: async () => {
+      fake.closed += 1;
+    },
     backfilled: () => new Map([[12, null]]),
     running: () => fake.running,
     ownRun: () => fake.running !== undefined,
@@ -125,8 +124,17 @@ function setup(overrides: Partial<Fake> = {}) {
       await engine.idle();
     }
   };
+  /** The owner picks these people in Telegram's picker (the latest one sent). */
+  const pick = async (users: SharedUserRef[]): Promise<void> => {
+    fake.pickers.at(-1)?.take(users);
+    for (let round = 0; round < 5; round++) {
+      await new Promise((resolve) => setImmediate(resolve));
+      await engine.idle();
+    }
+  };
   return {
     fake,
+    pick,
     open: async (threadId?: number) => {
       await engine.open({
         chatId: OWNER,
@@ -145,50 +153,75 @@ function setup(overrides: Partial<Fake> = {}) {
 }
 
 describe("/backfill", () => {
-  it("lists the account's chats newest first, a page at a time, the record's marked", async () => {
+  it("offers only Telegram's picker: no list of chats, none chosen", async () => {
     const dialogue = setup();
     await dialogue.open();
-    await dialogue.press("💬 Chats: 0");
-    expect(dialogue.text()).toContain("Your private chats, newest first: 12");
-    expect(dialogue.text()).toContain("▫️ 📒 Person 11");
-    expect(dialogue.text()).toContain("@annap");
-    expect(dialogue.text()).toContain("📥 all read");
-    expect(dialogue.buttons()).toContain("▫️ Person 11");
-    expect(dialogue.buttons()).not.toContain("▫️ Person 19");
-    expect(dialogue.buttons()).toContain("1/2");
-    await dialogue.press("›");
-    expect(dialogue.buttons()).toContain("▫️ Person 19");
-    expect(dialogue.buttons()).toContain("2/2");
+    await dialogue.press("👥 People: 0");
+    expect(dialogue.text()).toContain("Nobody yet: pick people.");
+    expect(dialogue.text()).not.toContain("record (📒)");
+    expect(dialogue.buttons()).toEqual(["👥 Choose people", "⬅️ Done"]);
   });
 
-  it("toggles chats, and chooses all of the record's at once", async () => {
+  it("takes people from Telegram's picker, the picks adding up, chosen at once", async () => {
     const dialogue = setup();
-    await dialogue.open();
-    await dialogue.press("💬 Chats: 0");
-    await dialogue.press("▫️ Person 13");
-    expect(dialogue.buttons()).toContain("✅ Person 13");
-    await dialogue.press("✅ Person 13");
-    expect(dialogue.buttons()).toContain("▫️ Person 13");
-    await dialogue.press("📒 All chats in the record");
+    await dialogue.open(5);
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    expect(dialogue.fake.pickers.map((picker) => picker.threadId)).toEqual([5]);
+    expect(dialogue.text()).toContain("up to 10 at a time");
+    await dialogue.pick([{ id: 501, firstName: "Anna", lastName: "Petrova", username: "annap" }]);
+    expect(dialogue.text()).toContain("👥 Picked: Anna Petrova.");
+    expect(dialogue.text()).toContain("✅ Anna Petrova @annap");
+    expect(dialogue.text()).toContain("<b>1</b> chosen");
+    expect(dialogue.fake.closed).toBe(1);
+    await dialogue.press("👥 Choose people");
+    // A new picker closes the one before it.
+    expect(dialogue.fake.closed).toBe(2);
+    await dialogue.pick([
+      { id: 502, username: "boris" },
+      { id: 503 },
+      { id: 501, firstName: "Anna" },
+    ]);
+    expect(dialogue.text()).toContain("<b>3</b> chosen");
+    expect(dialogue.text()).toContain("(1 chosen already)");
+    // The latest picks first; a press drops one.
+    expect(dialogue.buttons().slice(1, 4)).toEqual(["✖️ @boris", "✖️ 503 (unknown)", "✖️ Anna"]);
+    await dialogue.press("✖️ @boris");
     expect(dialogue.text()).toContain("<b>2</b> chosen");
-    expect(dialogue.buttons()).toContain("✅ Person 11");
-    expect(dialogue.buttons()).toContain("✅ Person 12");
-    await dialogue.press("🧹 None");
-    expect(dialogue.text()).toContain("<b>0</b> chosen");
+    expect(dialogue.buttons()).not.toContain("✖️ @boris");
   });
 
-  it("narrows the list by a typed part of a name", async () => {
+  it("closes the open pickers when the form ends", async () => {
     const dialogue = setup();
     await dialogue.open();
-    await dialogue.press("💬 Chats: 0");
-    await dialogue.press("🔎 Search");
-    expect(dialogue.prompts.at(-1)).toContain("a part of a name");
-    await dialogue.answer("anna");
-    expect(dialogue.text()).toContain("with “anna” in the name: 1");
-    expect(dialogue.buttons()).toContain("▫️ Anna Petrova");
-    expect(dialogue.buttons()).not.toContain("▫️ Person 11");
-    await dialogue.press("✖ All chats");
-    expect(dialogue.buttons()).toContain("▫️ Person 11");
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    const before = dialogue.fake.closed;
+    await dialogue.press("⬅️ Done");
+    await dialogue.press("✖️ Cancel");
+    expect(dialogue.fake.closed).toBe(before + 1);
+  });
+
+  it("says so when the picker can't be sent", async () => {
+    const dialogue = setup({ pickerFails: new Error("Telegram said no") });
+    await dialogue.open();
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    expect(dialogue.text()).toContain("The picker couldn't be sent: Telegram said no");
+  });
+
+  it("never shows a raw %d", async () => {
+    const dialogue = setup({
+      running: "📥 Backfill of 1 chat(s) · ⏳ Telegram asked to wait 28 s",
+    });
+    await dialogue.open();
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    await dialogue.pick([{ id: 501 }]);
+    expect(dialogue.text()).not.toContain("%d");
+    await dialogue.press("⬅️ Done");
+    expect(dialogue.text()).toContain("Telegram asked to wait 28 s");
+    expect(dialogue.text()).not.toContain("%d");
   });
 
   it("takes a span from the choices, or typed", async () => {
@@ -213,15 +246,17 @@ describe("/backfill", () => {
     const dialogue = setup({ follows: ["Knowledge then reads the imported messages."] });
     await dialogue.open(5);
     await dialogue.press("➡️ Review and start");
-    expect(dialogue.text()).toContain("Choose the chats first");
-    await dialogue.press("💬 Chats: 0");
-    await dialogue.press("▫️ Person 11");
-    await dialogue.press("▫️ Anna Petrova");
+    expect(dialogue.text()).toContain("Choose the people first");
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    await dialogue.pick([{ id: 11, firstName: "Person", lastName: "11" }]);
+    await dialogue.press("👥 Choose people");
+    await dialogue.pick([{ id: 501, firstName: "Anna", lastName: "Petrova" }]);
     await dialogue.press("⬅️ Done");
     await dialogue.press("🗓 How far back");
     await dialogue.press("6 months");
     await dialogue.press("➡️ Review and start");
-    expect(dialogue.text()).toContain("<b>Chats</b> (2): Person 11, Anna Petrova");
+    expect(dialogue.text()).toContain("<b>People</b> (2): Anna Petrova, Person 11");
     expect(dialogue.text()).toContain("pages of up to 100 messages");
     expect(dialogue.text()).toContain("<code>secretary.exclude</code> applied");
     expect(dialogue.text()).toContain("from its cache");
@@ -229,7 +264,7 @@ describe("/backfill", () => {
     expect(dialogue.fake.started).toEqual([]);
     await dialogue.press("📥 Start");
     expect(dialogue.fake.started).toEqual([
-      { account: "personal", chats: [11, 14], since: NOW - parseDuration("6m"), threadId: 5 },
+      { account: "personal", chats: [501, 11], since: NOW - parseDuration("6m"), threadId: 5 },
     ]);
     expect(dialogue.text()).toContain("The backfill started");
     expect(dialogue.text()).toContain("📥 Backfill of 2 chat(s)");
@@ -246,9 +281,9 @@ describe("/backfill", () => {
   it("refuses a press of anyone but the owner", async () => {
     const dialogue = setup();
     await dialogue.open();
-    const answer = await dialogue.press("💬 Chats: 0", 99);
+    const answer = await dialogue.press("👥 People: 0", 99);
     expect(answer.toast).toContain("Only the bot's owner");
-    expect(dialogue.text()).not.toContain("newest first");
+    expect(dialogue.text()).not.toContain("People to backfill");
   });
 
   it("keeps the explanation when the bot keeps no secretary record", async () => {
@@ -261,14 +296,6 @@ describe("/backfill", () => {
     const dialogue = setup({ account: undefined });
     await dialogue.open();
     expect(dialogue.text()).toContain("/envoy");
-  });
-
-  it("offers the record's chats when the chat list can't be read", async () => {
-    const dialogue = setup({ dialogs: new Error("the envoy isn't linked") });
-    await dialogue.open();
-    await dialogue.press("💬 Chats: 0");
-    expect(dialogue.text()).toContain("couldn't be read (the envoy isn't linked)");
-    expect(dialogue.buttons()).toContain("▫️ 11");
   });
 
   it("sets the lazy backfill, 1 year by default; the config's wins", async () => {

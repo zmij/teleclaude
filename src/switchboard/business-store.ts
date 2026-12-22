@@ -499,20 +499,6 @@ export class BusinessStore {
     return added;
   }
 
-  /** The chats of chat automation's record (across the owner's connections), for a backfill. */
-  businessChats(): { chatId: number; username?: string }[] {
-    const rows = this.#db
-      .prepare(
-        `SELECT chat_id, MAX(chat_username) AS username FROM business_messages
-         WHERE source = 'business' GROUP BY chat_id ORDER BY MAX(date) DESC`,
-      )
-      .all() as unknown as { chat_id: number; username: string | null }[];
-    return rows.map((row) => ({
-      chatId: row.chat_id,
-      ...(row.username !== null && { username: row.username }),
-    }));
-  }
-
   /**
    * How far back an account's backfill read a chat: `null` for the whole history, a time (ms) for
    * since then; undefined when no backfill read it.
@@ -546,6 +532,46 @@ export class BusinessStore {
            at = excluded.at`,
       )
       .run(account, chatId, since ?? null, at);
+  }
+
+  /**
+   * An envoy account renamed, or merged into another (docs/envoy.md#the-accounts-name): what its
+   * backfills recorded follows it, the messages' connection and note file ids, and the chats read
+   * with how far back (the earlier of the two kept when both read a chat). A message both names
+   * hold stays under the old one. In one transaction.
+   */
+  renameEnvoyAccount(from: string, to: string): void {
+    const oldConnection = envoyConnectionId(from);
+    const newConnection = envoyConnectionId(to);
+    const oldPrefix = `${oldConnection}:`;
+    this.#db.exec("BEGIN");
+    try {
+      for (const table of ["business_messages", "business_message_edits"]) {
+        this.#db
+          .prepare(`UPDATE OR IGNORE ${table} SET connection_id = ? WHERE connection_id = ?`)
+          .run(newConnection, oldConnection);
+      }
+      this.#db
+        .prepare(
+          "UPDATE business_messages SET file_id = ? || substr(file_id, ?) WHERE substr(file_id, 1, ?) = ?",
+        )
+        .run(`${newConnection}:`, oldPrefix.length + 1, oldPrefix.length, oldPrefix);
+      this.#db
+        .prepare(
+          `INSERT INTO envoy_backfilled (account, chat_id, since, at)
+             SELECT ?, chat_id, since, at FROM envoy_backfilled WHERE account = ?
+           ON CONFLICT (account, chat_id) DO UPDATE SET
+             since = CASE WHEN envoy_backfilled.since IS NULL OR excluded.since IS NULL THEN NULL
+                          ELSE MIN(envoy_backfilled.since, excluded.since) END,
+             at = MAX(envoy_backfilled.at, excluded.at)`,
+        )
+        .run(to, from);
+      this.#db.prepare("DELETE FROM envoy_backfilled WHERE account = ?").run(from);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** A chat of the record by its username (any source), for naming one to backfill. */

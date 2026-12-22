@@ -36,8 +36,6 @@ import {
   ACCOUNT_NAME,
   ACCOUNT_STATES,
   type AccountStateName,
-  DIALOGS_PAGE,
-  type DialogEntry,
   ENVOY_LINK_KEY,
   type EnvoyLinkEvent,
   envoyLinkKey,
@@ -46,7 +44,6 @@ import {
   isLoginStep,
   LOGIN_ID,
   type LoginStep,
-  parseDialogEntry,
   parseHistoryStep,
   RUN_ID,
 } from "./envoy.js";
@@ -1356,20 +1353,26 @@ type RequestKind =
       step: HistoryStep;
     }
   /**
-   * A page of the owner's chat list (an `envoy-dialogs` event): private chats with people,
-   * newest first (untrusted names); `done` on the last, or the error that ended it. Only from the
-   * account's envoy link.
+   * The envoy renamed account `from` to `account` (to its Telegram user's username, once logged
+   * in), or merged it into `account`, that user's other account (`merged`):
+   * docs/design/user-login.md#one-account-per-telegram-user. A bot whose config names `from` names
+   * `account` from then on; one that names `account` already takes it as told. Sent on `from`'s
+   * link while it is up, else on `account`'s new link before it registers (`sessionId` is either
+   * key), on the owner's private socket only.
    */
   | {
       id: number;
-      type: "account-dialogs";
+      type: "account-renamed";
       sessionId: string;
       account: string;
-      request: string;
-      dialogs: DialogEntry[];
-      done: boolean;
-      error?: string;
+      from: string;
+      merged?: boolean;
     }
+  /**
+   * The owner removed the account (it was never logged in) from `envoy.yaml`: a bot whose config
+   * names it names none from then on. On the account's link, on the owner's private socket only.
+   */
+  | { id: number; type: "account-removed"; sessionId: string; account: string }
   /** How an `envoy-media` download ended. Only from the account's envoy link. */
   | {
       id: number;
@@ -4159,11 +4162,25 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "account-state":
     case "account-login":
     case "account-history":
-    case "account-dialogs":
-    case "account-media": {
+    case "account-media":
+    case "account-renamed":
+    case "account-removed": {
       const account = record.account;
       if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
         throw new ProtocolError("account must be an account's name");
+      }
+      if (type === "account-renamed") {
+        const { from, merged } = record;
+        if (typeof from !== "string" || !ACCOUNT_NAME.test(from) || from === account) {
+          throw new ProtocolError("from must be another account's name");
+        }
+        if (sessionId !== envoyLinkKey(account) && sessionId !== envoyLinkKey(from)) {
+          throw new ProtocolError("a rename goes on the link of either name, envoy:<account>");
+        }
+        if (merged !== undefined && typeof merged !== "boolean") {
+          throw new ProtocolError("merged must be true or false");
+        }
+        return { id, type, sessionId, account, from, ...(merged === true && { merged: true }) };
       }
       if (!ENVOY_LINK_KEY.test(sessionId) || sessionId !== envoyLinkKey(account)) {
         throw new ProtocolError("an envoy's link names its key, envoy:<account>");
@@ -4206,38 +4223,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         }
         return { id, type, sessionId, account, run, step };
       }
-      if (type === "account-dialogs") {
-        const { request, dialogs, done, error } = record;
-        if (typeof request !== "string" || !RUN_ID.test(request)) {
-          throw new ProtocolError("request must be a chat list's id");
-        }
-        if (!Array.isArray(dialogs) || dialogs.length > DIALOGS_PAGE) {
-          throw new ProtocolError(`dialogs must be a list of at most ${DIALOGS_PAGE} chats`);
-        }
-        const entries: DialogEntry[] = [];
-        for (const item of dialogs) {
-          const entry = parseDialogEntry(item);
-          if (entry === undefined) {
-            throw new ProtocolError("dialogs must be chats of the chat list");
-          }
-          entries.push(entry);
-        }
-        if (typeof done !== "boolean") {
-          throw new ProtocolError("done must be true or false");
-        }
-        if (error !== undefined && typeof error !== "string") {
-          throw new ProtocolError("error must be a text");
-        }
-        return {
-          id,
-          type,
-          sessionId,
-          account,
-          request,
-          dialogs: entries,
-          done,
-          ...(typeof error === "string" && { error: error.slice(0, 500) }),
-        };
+      if (type === "account-removed") {
+        return { id, type, sessionId, account };
       }
       if (type === "account-media") {
         const { request, ok, error } = record;

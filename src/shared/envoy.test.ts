@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   accountFiles,
+  addAccountToEnvoyFile,
   envoyLine,
   envoyPaths,
   envoyRuntimePaths,
+  mergeAccountInEnvoyFile,
   parseEnvoyFile,
   parseEnvoyReply,
   parseEnvoyRequest,
+  removeAccountFromEnvoyFile,
+  renameAccountInEnvoyFile,
   unknownEnvoyRequestOf,
 } from "./envoy.js";
 
@@ -157,5 +161,70 @@ describe("the envoy's protocol", () => {
         warnings: [],
       }),
     ).toBe(undefined);
+  });
+});
+
+describe("envoy.yaml, written back", () => {
+  // As a person keeps it: padded flow lists, aligned comments, comments on keys, a folded text.
+  const ENVOY = `# my accounts
+accounts:
+  personal:                  # the phone's
+    api-id: 12345
+    bots: [ alpha_bot ]      # served
+    note: >-
+      kept as
+      it is.
+  work:                      # the laptop's
+    api-id: 67890
+    bots: [ beta_bot ]
+`;
+  const changed = (before: string, after: string) => {
+    const a = before.split("\n");
+    const b = after.split("\n");
+    return { removed: a.filter((l) => !b.includes(l)), added: b.filter((l) => !a.includes(l)) };
+  };
+
+  it("adds a bot to an account's list, and nothing else", () => {
+    const { text } = addAccountToEnvoyFile(ENVOY, "envoy.yaml", {
+      account: "personal",
+      bot: "gamma_bot",
+    });
+    expect(changed(ENVOY, text)).toEqual({
+      removed: ["    bots: [ alpha_bot ]      # served"],
+      added: ["    bots: [ alpha_bot, gamma_bot ]      # served"],
+    });
+  });
+
+  it("adds an account at the end, the rest as it was", () => {
+    const { text } = addAccountToEnvoyFile(ENVOY, "envoy.yaml", {
+      account: "third",
+      bot: "gamma_bot",
+      apiId: 1,
+    });
+    expect(text.startsWith(ENVOY)).toBe(true);
+  });
+
+  it("renames an account's key alone, its comment kept", () => {
+    const text = renameAccountInEnvoyFile(ENVOY, "envoy.yaml", "personal", "anna");
+    expect(changed(ENVOY, text)).toEqual({
+      removed: ["  personal:                  # the phone's"],
+      added: ["  anna:                  # the phone's"],
+    });
+  });
+
+  it("removes an account's lines only, and merges one into another", () => {
+    expect(removeAccountFromEnvoyFile(ENVOY, "envoy.yaml", "work")).toBe(
+      ENVOY.slice(0, ENVOY.indexOf("  work:")),
+    );
+    const merged = mergeAccountInEnvoyFile(ENVOY, "envoy.yaml", "work", "personal");
+    expect(changed(ENVOY, merged)).toEqual({
+      removed: [
+        "    bots: [ alpha_bot ]      # served",
+        "  work:                      # the laptop's",
+        "    api-id: 67890",
+        "    bots: [ beta_bot ]",
+      ],
+      added: ["    bots: [ alpha_bot, beta_bot ]      # served"],
+    });
   });
 });

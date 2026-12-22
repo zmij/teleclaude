@@ -4,7 +4,6 @@ import type { Secret } from "../shared/config.js";
 import {
   type AccountState,
   accountFiles,
-  type DialogEntry,
   type EnvoyReply,
   type EnvoyRequest,
   envoyPaths,
@@ -12,9 +11,11 @@ import {
   type HistoryStep,
   type LinkInfo,
   type LoginStep,
+  renamesFile,
 } from "../shared/envoy.js";
 import { type SpanRecord, Tracer, traceContextOf } from "../shared/telemetry/traces.js";
 import { Envoy, type EnvoyFiles, type EnvoyLinks, type PathFacts } from "./envoy.js";
+import type { PendingRename } from "./links.js";
 import {
   type HistoryPage,
   type HistoryPageQuery,
@@ -24,6 +25,8 @@ import {
   type TelegramClient,
   type TelegramClientOptions,
   type TelegramLibrary,
+  type TelegramUser,
+  UnknownPeerError,
 } from "./telegram.js";
 
 const UID = 1000;
@@ -69,6 +72,30 @@ class FakeFiles implements EnvoyFiles {
       this.dir(dir);
     }
   }
+  /** Fails the next rename (a crash midway), once. */
+  failRename = false;
+  async rename(from: string, to: string): Promise<void> {
+    if (this.failRename) {
+      this.failRename = false;
+      throw new Error("the envoy stopped");
+    }
+    if (this.entries.has(to)) {
+      throw new Error(`${to} is there already`);
+    }
+    for (const [path, entry] of [...this.entries]) {
+      if (path === from || path.startsWith(`${from}/`)) {
+        this.entries.delete(path);
+        this.entries.set(to + path.slice(from.length), entry);
+      }
+    }
+  }
+  async removeTree(dir: string): Promise<void> {
+    for (const path of [...this.entries.keys()]) {
+      if (path === dir || path.startsWith(`${dir}/`)) {
+        this.entries.delete(path);
+      }
+    }
+  }
 }
 
 const YAML = "accounts:\n  personal:\n    api-id: 1234567\n    bots: [my_bot]\n";
@@ -87,12 +114,14 @@ class FakeClient implements TelegramClient {
   readonly db = new DatabaseSync(":memory:");
   closed = false;
   loggedOut = false;
-  me_: () => Promise<{ id: number }> = async () => ({ id: 42 });
+  me_: () => Promise<TelegramUser> = async () => ({ id: 42 });
+  /** Who a login logs in as. */
+  user: TelegramUser = { id: 42 };
   readonly options: TelegramClientOptions;
   constructor(options: TelegramClientOptions) {
     this.options = options;
   }
-  async me(): Promise<{ id: number }> {
+  async me(): Promise<TelegramUser> {
     const call = this.options.calls("users.getFullUser");
     try {
       const user = await this.me_();
@@ -103,15 +132,15 @@ class FakeClient implements TelegramClient {
       throw error;
     }
   }
-  async loginQr(prompts: LoginPrompts): Promise<{ id: number }> {
+  async loginQr(prompts: LoginPrompts): Promise<TelegramUser> {
     prompts.qr("tg://login?token=one", 1000);
     prompts.qr("tg://login?token=two", 2000);
     await new Promise((resolve) => setTimeout(resolve, 5));
     const password = await prompts.ask("password", "the hint");
     expect(password.reveal()).toBe(PASSWORD);
-    return { id: 42 };
+    return this.user;
   }
-  async loginPhone(prompts: LoginPrompts): Promise<{ id: number }> {
+  async loginPhone(prompts: LoginPrompts): Promise<TelegramUser> {
     const phone = await prompts.ask("phone");
     expect(phone.reveal()).toBe(PHONE);
     const call = this.options.calls("auth.sendCode");
@@ -124,7 +153,7 @@ class FakeClient implements TelegramClient {
     expect(code.reveal()).toBe(CODE);
     const password = await prompts.ask("password", "the hint");
     expect(password.reveal()).toBe(PASSWORD);
-    return { id: 42 };
+    return this.user;
   }
   async logOut(): Promise<void> {
     this.loggedOut = true;
@@ -135,7 +164,13 @@ class FakeClient implements TelegramClient {
   readonly failures: string[] = [];
   readonly historyCalls: { chatId: number; query: HistoryPageQuery }[] = [];
   readonly downloads: { chatId: number; messageId: number; file: string }[] = [];
+  /** Chats whose peer the session storage doesn't have (mtcute's storage, faked). */
+  readonly unknownPeers = new Set<number>();
   async history(chatId: number, query: HistoryPageQuery): Promise<HistoryPage> {
+    if (this.unknownPeers.has(chatId)) {
+      // As the real client: the storage is asked, no call goes to Telegram.
+      throw new UnknownPeerError(chatId);
+    }
     this.historyCalls.push({ chatId, query });
     const call = this.options.calls("messages.getHistory");
     const failure = this.failures.shift();
@@ -162,13 +197,6 @@ class FakeClient implements TelegramClient {
   async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
     this.downloads.push({ chatId, messageId, file });
   }
-  /** The account's private chats with people, as Telegram lists them. */
-  readonly dialogList: DialogEntry[] = [];
-  async dialogs(): Promise<DialogEntry[]> {
-    const call = this.options.calls("messages.getDialogs");
-    call.end("ok");
-    return this.dialogList;
-  }
   async database(): Promise<SqlDatabase> {
     return this.db as unknown as SqlDatabase;
   }
@@ -179,10 +207,22 @@ class FakeClient implements TelegramClient {
 
 class FakeLibrary implements TelegramLibrary {
   readonly clients: FakeClient[] = [];
-  me: (() => Promise<{ id: number }>) | undefined;
+  me: (() => Promise<TelegramUser>) | undefined;
+  /** Who its clients are logged in as (a login, and `me`). */
+  user: TelegramUser | undefined;
+  /** The files its clients make their database in, as the library does; none: no file. */
+  files: FakeFiles | undefined;
   apiHashes: Secret[] = [];
   open(options: TelegramClientOptions): TelegramClient {
     const client = new FakeClient(options);
+    if (this.files !== undefined && !this.files.entries.has(options.database)) {
+      this.files.file(options.database, "");
+    }
+    const user = this.user;
+    if (user !== undefined) {
+      client.user = user;
+      client.me_ = async () => user;
+    }
     if (this.me !== undefined) {
       client.me_ = this.me;
     }
@@ -206,6 +246,32 @@ class FakeLinks implements EnvoyLinks {
   }
   retry(): void {}
   close(): void {}
+  /** The renames each account's new links tell first. */
+  readonly renames = new Map<string, PendingRename[]>();
+  renaming(account: string, renames: readonly PendingRename[]): void {
+    if (renames.length === 0) {
+      this.renames.delete(account);
+    } else {
+      this.renames.set(account, [...renames]);
+    }
+  }
+  /** The bots whose switchboards run (told a rename on the old links); default: all. */
+  up: ((bot: string) => boolean) | undefined;
+  onRenamed: ((account: string, from: string, bot: string) => void) | undefined;
+  readonly told: { from: string; to: string; merged: boolean; bot: string }[] = [];
+  async renamed(from: string, to: string, merged: boolean): Promise<string[]> {
+    const last = this.sets.filter((each) => each.account === from).at(-1);
+    const bots = (last?.bots ?? []).filter((bot) => this.up?.(bot) ?? true);
+    for (const bot of bots) {
+      this.told.push({ from, to, merged, bot });
+      this.onRenamed?.(to, from, bot);
+    }
+    return [...bots];
+  }
+  readonly removedAccounts: string[] = [];
+  async removed(account: string): Promise<void> {
+    this.removedAccounts.push(account);
+  }
   /** How each link settles (`account bot`); default: linked when the last set names the bot. */
   readonly settles = new Map<string, LinkInfo>();
   async settled(account: string, bot: string): Promise<LinkInfo | undefined> {
@@ -252,6 +318,7 @@ function make(
     ...(options.sleep !== undefined && { sleep: options.sleep }),
     now: () => 1_000_000,
   });
+  links.onRenamed = (account, from, bot) => envoy.renameTold(account, from, bot);
   return { envoy, library, links, logs };
 }
 
@@ -407,7 +474,7 @@ describe("a login", () => {
     expect(step).toEqual({ kind: "ask", ask: "password", hint: "the hint" });
     await ask(envoy, { type: "login-answer", login, answer: PASSWORD });
     step = stepOf(await ask(envoy, { type: "login-next", login }));
-    expect(step).toEqual({ kind: "done", userId: 42 });
+    expect(step).toEqual({ kind: "done", userId: 42, kept: "no-username" });
 
     // The api_hash went to its file (mode 600) and to the library as a secret.
     expect(fs.entries.get(files.apiHash)).toEqual({
@@ -476,6 +543,7 @@ describe("a login", () => {
     expect(stepOf(await ask(envoy, { type: "login-next", login }))).toEqual({
       kind: "done",
       userId: 42,
+      kept: "no-username",
     });
   });
 
@@ -718,7 +786,7 @@ describe("a login from the bot", () => {
     answer(CODE);
     expect(await nextStep(links, 4)).toEqual({ kind: "ask", ask: "password", hint: "the hint" });
     answer(PASSWORD);
-    expect(await nextStep(links, 5)).toEqual({ kind: "done", userId: 42 });
+    expect(await nextStep(links, 5)).toEqual({ kind: "done", userId: 42, kept: "no-username" });
     expect(envoy.status().accounts[0]).toMatchObject({ state: "logged-in", userId: 42 });
     expect(JSON.parse(fs.entries.get(files.audit)?.text ?? "{}")).toMatchObject({
       action: "login",
@@ -931,6 +999,37 @@ describe("a backfill from the bot", () => {
     expect(client.historyCalls.map((call) => call.query)).toEqual([{ afterId: 250, limit: 100 }]);
   });
 
+  it("asks Telegram for nothing but getHistory, and fails a chat whose peer the session lacks", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, library, links } = make(setUp(), { tracer });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(7, chatOf(7, 150));
+    client.unknownPeers.add(9);
+    spans.length = 0;
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [9, 7],
+    });
+    await untilStep(links, "done");
+    const steps = historySteps(links);
+    expect(steps.find((step) => step.kind === "chat-failed")).toEqual({
+      kind: "chat-failed",
+      chatId: 9,
+      error: expect.stringContaining("doesn't know chat 9 yet"),
+    });
+    expect(steps.find((step) => step.kind === "chat-done")).toMatchObject({ chatId: 7 });
+    // Only the history's own calls: no chat list, no user lookup to learn chat 9.
+    const calls = spans.filter((span) => span.name.startsWith("mtproto "));
+    expect(calls.map((span) => span.name)).toEqual([
+      "mtproto messages.getHistory",
+      "mtproto messages.getHistory",
+    ]);
+  });
+
   it("stops at `since`, and a later run with an earlier one goes on below", async () => {
     const { envoy, library, links } = make(setUp());
     await envoy.sync();
@@ -1104,51 +1203,233 @@ describe("a backfill from the bot", () => {
   });
 });
 
-describe("the chat list for the bot", () => {
-  it("tells the account's private chats a page at a time, with a span of counts only", async () => {
+describe("one account per Telegram user", () => {
+  const NAMED =
+    "# my accounts\naccounts:\n  personal: # set up from the bot\n    api-id: 1234567\n    bots: [my_bot]\n";
+  const renamed = accountFiles(paths, "anna_k");
+
+  /** An account set up, never logged in: its folder and api_hash, no database. */
+  function provisional(yaml = NAMED): FakeFiles {
+    return new FakeFiles()
+      .file(paths.file, yaml)
+      .dir(paths.dir)
+      .dir(files.dir)
+      .file(files.apiHash, `${HASH}\n`);
+  }
+
+  /** A QR login of `personal` from the host, to its last step. */
+  async function qrLogin(envoy: Envoy, login: string): Promise<LoginStep> {
+    await ask(envoy, { type: "login-start", login, account: "personal", method: "qr" });
+    await ask(envoy, { type: "login-next", login });
+    await ask(envoy, { type: "login-next", login });
+    await ask(envoy, { type: "login-answer", login, answer: PASSWORD });
+    return stepOf(await ask(envoy, { type: "login-next", login }));
+  }
+
+  it("renames the account after its user's username once logged in, keeping everything", async () => {
+    const fs = provisional();
+    const library = new FakeLibrary();
+    library.user = { id: 42, username: "Anna_K" };
+    library.files = fs;
     const spans: SpanRecord[] = [];
     const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
-    const { envoy, library, links } = make(setUp(), { tracer });
+    const { envoy, links } = make(fs, { library, tracer });
     await envoy.sync();
-    const client = library.clients[0] as FakeClient;
-    for (let id = 1; id <= 250; id += 1) {
-      client.dialogList.push({ chatId: id, name: `Person ${id}`, lastAt: 1000 - id });
-    }
-    envoy.linkEvent("personal", "my_bot", {
-      type: "envoy-dialogs",
-      account: "personal",
-      request: "d1",
-    });
-    const pages = () =>
-      links.requests
-        .map((each) => each.body as { type: string; dialogs: DialogEntry[]; done: boolean })
-        .filter((body) => body.type === "account-dialogs");
-    for (let i = 0; i < 100 && !pages().some((page) => page.done); i += 1) {
-      await flush(2);
-    }
-    expect(pages().map((page) => [page.dialogs.length, page.done])).toEqual([
-      [200, false],
-      [50, true],
+    expect(await qrLogin(envoy, "r1")).toEqual({ kind: "done", userId: 42, account: "anna_k" });
+    // envoy.yaml: the key renamed, its comments kept.
+    expect(fs.entries.get(paths.file)?.text).toBe(NAMED.replace("personal:", "anna_k:"));
+    // The folder moved, with the session, the api_hash and the audit log.
+    expect(fs.entries.has(files.dir)).toBe(false);
+    expect(fs.entries.get(renamed.apiHash)?.text).toBe(`${HASH}\n`);
+    expect(fs.entries.has(renamed.database)).toBe(true);
+    const audit = (fs.entries.get(renamed.audit)?.text ?? "").trim().split("\n");
+    expect(audit.map((line) => JSON.parse(line).action)).toEqual(["login", "rename"]);
+    expect(JSON.parse(audit[1] ?? "{}")).toMatchObject({ from: "personal", to: "anna_k" });
+    // The client was stopped, then started again under the new name.
+    expect(library.clients).toHaveLength(2);
+    expect(library.clients[0]?.closed).toBe(true);
+    expect(library.clients[1]?.options.database).toBe(renamed.database);
+    expect(envoy.status().accounts).toMatchObject([
+      { name: "anna_k", state: "logged-in", userId: 42, username: "Anna_K" },
     ]);
-    const span = spans.find((each) => each.name === "dialogs");
-    expect(span?.attributes).toMatchObject({ "teleclaude.envoy.dialogs": 250 });
-    expect(JSON.stringify(spans)).not.toContain("Person");
+    // The switchboard was told on the old link, which closed; the new name links.
+    expect(links.told).toEqual([{ from: "personal", to: "anna_k", merged: false, bot: "my_bot" }]);
+    expect(links.sets.at(-1)).toEqual({ account: "anna_k", bots: ["my_bot"], userId: 42 });
+    expect(links.sets).toContainEqual({ account: "personal", bots: [] });
+    await flush(4);
+    // Told every bot: the journal is gone.
+    expect(fs.entries.has(renamesFile(paths))).toBe(false);
+    expect(links.renames.size).toBe(0);
+    const span = spans.find((each) => each.name === "account rename");
+    expect(span?.attributes).toMatchObject({
+      "teleclaude.envoy.account": "personal",
+      "teleclaude.envoy.account.to": "anna_k",
+      "teleclaude.outcome": "done",
+    });
+    expect(JSON.stringify(span?.attributes)).not.toContain("42");
   });
 
-  it("tells why when the account isn't logged in", async () => {
-    const { envoy, links } = make(new FakeFiles().file(paths.file, YAML));
+  it("keeps the name without a username, or when the username's is taken", async () => {
+    const plain = make(provisional());
+    await plain.envoy.sync();
+    expect(await qrLogin(plain.envoy, "r2")).toMatchObject({ kept: "no-username" });
+    expect(plain.envoy.status().accounts[0]?.name).toBe("personal");
+
+    const taken = `${NAMED}  anna_k:\n    api-id: 7\n    bots: [other_bot]\n`;
+    const library = new FakeLibrary();
+    library.user = { id: 42, username: "anna_k" };
+    const held = make(provisional(taken), { library });
+    await held.envoy.sync();
+    const step = await qrLogin(held.envoy, "r3");
+    expect(step).toEqual({ kind: "done", userId: 42, kept: "taken" });
+    expect(held.logs.join("\n")).toContain("anna_k is taken by another account");
+  });
+
+  it("finishes a rename the envoy stopped in the middle of, and tells the bots it missed", async () => {
+    const fs = provisional();
+    const library = new FakeLibrary();
+    library.user = { id: 42, username: "anna_k" };
+    library.files = fs;
+    const first = make(fs, { library });
+    await first.envoy.sync();
+    fs.failRename = true;
+    // The folder's rename fails: the login stands under the old name.
+    expect(await qrLogin(first.envoy, "r4")).toEqual({ kind: "done", userId: 42 });
+    expect(JSON.parse(fs.entries.get(renamesFile(paths))?.text ?? "{}")).toEqual({
+      renames: [{ from: "personal", to: "anna_k", merged: false, bots: ["my_bot"] }],
+    });
+    await first.envoy.stop();
+    // The next envoy finishes the files' steps, and its new links tell the bot first.
+    const second = make(fs, { library });
+    await second.envoy.sync();
+    expect(fs.entries.get(paths.file)?.text).toContain("anna_k:");
+    expect(fs.entries.has(renamed.database)).toBe(true);
+    expect(second.envoy.status().accounts).toMatchObject([{ name: "anna_k", state: "logged-in" }]);
+    expect(second.links.renames.get("anna_k")).toEqual([
+      { from: "personal", merged: false, bots: ["my_bot"] },
+    ]);
+    second.envoy.renameTold("anna_k", "personal", "my_bot");
+    await flush(4);
+    expect(fs.entries.has(renamesFile(paths))).toBe(false);
+    expect(second.links.renames.size).toBe(0);
+  });
+
+  it("keeps a rename for a bot whose switchboard isn't running until it links", async () => {
+    const fs = provisional();
+    const library = new FakeLibrary();
+    library.user = { id: 42, username: "anna_k" };
+    library.files = fs;
+    const { envoy, links } = make(fs, { library });
+    links.up = () => false;
+    await envoy.sync();
+    expect(await qrLogin(envoy, "r5")).toMatchObject({ account: "anna_k" });
+    await flush(4);
+    expect(links.renames.get("anna_k")).toEqual([
+      { from: "personal", merged: false, bots: ["my_bot"] },
+    ]);
+    expect(fs.entries.has(renamesFile(paths))).toBe(true);
+  });
+
+  it("merges a second login of the same Telegram user into its account", async () => {
+    const yaml = `${NAMED}  anna:\n    api-id: 1234567\n    bots: [other_bot]\n`;
+    const anna = accountFiles(paths, "anna");
+    const fs = provisional(yaml)
+      .dir(anna.dir)
+      .file(anna.apiHash, `${HASH}\n`)
+      .file(anna.database, "");
+    const library = new FakeLibrary();
+    library.user = { id: 42, username: "anna" };
+    library.files = fs;
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, links } = make(fs, { library, tracer });
+    await envoy.sync();
+    expect(envoy.status().accounts.find((each) => each.name === "anna")?.state).toBe("logged-in");
+    expect(await qrLogin(envoy, "m1")).toEqual({
+      kind: "done",
+      userId: 42,
+      account: "anna",
+      merged: true,
+    });
+    // The duplicate's session was logged out, its folder dropped; the account kept its own.
+    const duplicate = library.clients.find((client) => client.options.database === files.database);
+    expect(duplicate?.loggedOut).toBe(true);
+    expect(fs.entries.has(files.dir)).toBe(false);
+    expect(fs.entries.has(anna.database)).toBe(true);
+    expect(fs.entries.get(paths.file)?.text).toBe(
+      "# my accounts\naccounts:\n  anna:\n    api-id: 1234567\n    bots: [other_bot, my_bot]\n",
+    );
+    expect(envoy.status().accounts).toMatchObject([
+      { name: "anna", bots: ["other_bot", "my_bot"], state: "logged-in" },
+    ]);
+    expect(links.told).toEqual([{ from: "personal", to: "anna", merged: true, bot: "my_bot" }]);
+    expect(links.sets.at(-1)).toEqual({
+      account: "anna",
+      bots: ["other_bot", "my_bot"],
+      userId: 42,
+    });
+    const audit = (fs.entries.get(anna.audit)?.text ?? "")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(audit.at(-1)).toMatchObject({
+      action: "merge",
+      from: "personal",
+      to: "anna",
+      outcome: "done",
+    });
+    expect(spans.find((each) => each.name === "account merge")?.attributes).toMatchObject({
+      "teleclaude.envoy.account": "personal",
+      "teleclaude.envoy.account.to": "anna",
+    });
+  });
+
+  it("tells a bot's login its end on the new name's link", async () => {
+    const fs = provisional();
+    const library = new FakeLibrary();
+    library.user = { id: 42, username: "anna_k" };
+    library.files = fs;
+    const { envoy, links } = make(fs, { library });
     await envoy.sync();
     envoy.linkEvent("personal", "my_bot", {
-      type: "envoy-dialogs",
+      type: "envoy-login",
       account: "personal",
-      request: "d1",
+      login: "b9",
+      method: "qr",
     });
-    await flush(5);
-    expect(links.requests.at(-1)?.body).toMatchObject({
-      type: "account-dialogs",
-      dialogs: [],
-      done: true,
-      error: expect.stringContaining("isn't logged in"),
+    await nextStep(links, 2);
+    expect(await nextStep(links, 3)).toMatchObject({ kind: "ask", ask: "password" });
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-login-answer",
+      login: "b9",
+      answer: PASSWORD,
     });
+    expect(await nextStep(links, 4)).toEqual({ kind: "done", userId: 42, account: "anna_k" });
+    expect(links.requests.at(-1)).toMatchObject({
+      account: "anna_k",
+      bot: "my_bot",
+      body: { type: "account-login", sessionId: "envoy:anna_k", account: "anna_k" },
+    });
+  });
+
+  it("removes an account never logged in, and refuses a logged-in one", async () => {
+    const fs = provisional(`${NAMED}  other:\n    api-id: 5\n    bots: [other_bot]\n`);
+    const { envoy, links } = make(fs);
+    await envoy.sync();
+    const reply = await ask(envoy, { type: "account-remove", account: "personal", bot: "my_bot" });
+    expect(reply).toMatchObject({ ok: true, type: "account-removed", account: "personal" });
+    expect(links.removedAccounts).toEqual(["personal"]);
+    expect(fs.entries.has(files.dir)).toBe(false);
+    expect(fs.entries.has(files.apiHash)).toBe(false);
+    expect(fs.entries.get(paths.file)?.text).toBe(
+      "# my accounts\naccounts:\n  other:\n    api-id: 5\n    bots: [other_bot]\n",
+    );
+    expect(envoy.status().accounts.map((each) => each.name)).toEqual(["other"]);
+
+    const live = make(setUp());
+    await live.envoy.sync();
+    expect(
+      await ask(live.envoy, { type: "account-remove", account: "personal", bot: "my_bot" }),
+    ).toMatchObject({ ok: false, error: "account personal is logged in: log it out first" });
   });
 });

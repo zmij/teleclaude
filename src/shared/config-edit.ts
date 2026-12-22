@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, open, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { type Document, parseDocument } from "yaml";
+import { preservingText } from "./yaml-preserve.js";
 
 /** A refusal: the file was left as it was (or put back); the message says why. */
 export class ConfigEditError extends Error {}
@@ -79,9 +80,12 @@ export async function readConfigDocument(
   return { original, mode: info.mode, doc };
 }
 
-/** A document's text as teleclaude writes it back: no line folding, `{a: 1}` flow maps. */
-export function documentText(doc: Document): string {
-  return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+/**
+ * An edited document's text as teleclaude writes it back: the file as it was read (`original`)
+ * with only the edit's changes spliced in, the rest byte for byte (yaml-preserve.ts).
+ */
+export function documentText(doc: Document, original: string): string {
+  return preservingText(original, doc);
 }
 
 export interface WriteConfigInput {

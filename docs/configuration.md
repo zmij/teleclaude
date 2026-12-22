@@ -120,7 +120,9 @@ handlers) is the session's, not the bot's, and stays out of this.
 terminal) lists the runtime settings next to what the config says. `/settings save` (or
 `teleclaude settings save --bot=<bot>`) shows the same and asks: on your Save (`--yes`, or `y` at
 the terminal's question), the switchboard writes them into the bot's section of `config.yaml`, or
-into its settings file for a key kept there, keeping the files' comments and layout. It writes a
+into its settings file for a key kept there, keeping the files' comments and layout: only the lines
+of the keys it sets change, the rest stays as you wrote it (as for every write of teleclaude's to
+`config.yaml`, a settings file or `envoy.yaml`: `/plans`, `/envoy`, an account's rename). It writes a
 backup first (`config.yaml.bak-<time>`, readable by you only), reads the file back, and puts the
 backup back when it doesn't load or doesn't say what was saved. Then it drops the runtime
 settings from the store and takes the written values as the config in force: the config alone

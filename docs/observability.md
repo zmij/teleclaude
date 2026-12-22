@@ -156,57 +156,57 @@ the same trace id with the caller's span as its parent, so a collector that read
 joins them into one trace. A callee given no context (an older caller) starts a trace of its own;
 an older callee ignores the context.
 
-| Span                            | Kind     | Written by                        | Parent                                                                                           |
-| ------------------------------- | -------- | --------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `telegram update`               | consumer | the switchboard (`<bot>`)         | starts a trace for each update received                                                          |
-| `ipc <type>`                    | server   | the switchboard                   | the caller's `ipc <type>` client span when it passed one, else a trace                           |
-| `telegram <method>`             | client   | the switchboard                   | the update or request that made the call (not `getUpdates`)                                      |
-| `transcribe`                    | internal | the switchboard                   | the request or update that asked for it                                                          |
-| `<METHOD> <route>`              | server   | the switchboard                   | starts a trace for each request to an app's route (`<mount>_tc/api/<name>`)                      |
-| `code <kind>`                   | internal | the switchboard                   | what started the run: a route's request (`app-request`), an update, a job, a timer               |
-| `admin <kind>`                  | internal | the switchboard                   | the request; it ends when the owner confirms or cancels                                          |
-| `generate_content [<model>]`    | client   | the switchboard                   | the request or update that asked for the model call, if any                                      |
-| `envoy login`                   | internal | the switchboard                   | starts a trace for each login from `/envoy`, to its end                                          |
-| `envoy login <step>`            | internal | the switchboard                   | its `envoy login` span: one per step (`qr`, `ask`, `answered`, `done`, `failed`)                 |
-| `envoy logout`                  | internal | the switchboard                   | starts a trace for a logout from `/envoy`                                                        |
-| `envoy backfill`                | internal | the switchboard                   | starts a trace for each backfill (`/backfill`, or a lazy one), to its end                        |
-| `envoy backfill hand-off`       | producer | the switchboard                   | its `envoy backfill` span: what a chat's import hands on to the extensions (knowledge)           |
-| `envoy dialogs`                 | client   | the switchboard                   | the span current when `/backfill` asked the envoy for the account's chat list                    |
-| `envoy setup <step>`            | internal | the switchboard                   | starts a trace for each step of `/envoy`'s setup (`guide`, `api-id`, `name`, `existing`)         |
-| `envoy setup`                   | internal | the switchboard                   | starts a trace for the setup's end: the bot's side, the envoy's `account-add`, the login's start |
-| `envoy setup bot`               | internal | the switchboard                   | its `envoy setup` span: the bot's `envoy: { account }` written into its config                   |
-| `account-add`                   | client   | the switchboard                   | its `envoy setup` span: the request to the envoy (the envoy's server span is its child)          |
-| `ipc <type>`                    | client   | every other process               | the span current when it asked: one per request to a switchboard                                 |
-| `event <type>`                  | consumer | a runner, a bridge                | the switchboard's span the event was written in (none: a trace)                                  |
-| `generate_content <model>`      | server   | a runner                          | the switchboard's `generate_content` span of the call                                            |
-| `POST`, `GET`                   | client   | a runner, a command               | a runner's `generate_content` span (a provider request), else the span current                   |
-| `codex app-server`              | client   | a runner, a bridge, the custodian | the span current when it started the process (a call, a check, a read, a poll)                   |
-| `<method>` (JSON-RPC)           | client   | a runner, a bridge, the custodian | its `codex app-server` span: one per request to the process                                      |
-| `read-limits`, `plans`, ...     | client   | a runner, a command               | the span current when it asked: one per request to the custodian                                 |
-| `read-limits`, `plans`, ...     | server   | the custodian (`custodian`)       | the runner's client span of the request                                                          |
-| `login <provider>`              | client   | the custodian                     | its `login-start` span: the login's process, to the login's end                                  |
-| `status`, `login-start`, ...    | client   | a command (`cli`)                 | the span current when it asked: one per request to the envoy                                     |
-| `status`, `login-start`, ...    | server   | the envoy (`envoy`)               | the command's client span of the request, else a trace                                           |
-| `account start`                 | internal | the envoy                         | starts a trace for each account's start (its database opened, `getMe`)                           |
-| `login <method>`                | internal | the envoy                         | its `login-start` span, or the switchboard's `envoy login` span: the login, to its end           |
-| `logout`                        | server   | the envoy                         | the switchboard's `envoy logout` span                                                            |
-| `backfill`                      | server   | the envoy                         | the switchboard's `envoy backfill` span: the run, to its end; its MTProto calls are its children |
-| `dialogs`                       | server   | the envoy                         | the switchboard's `envoy dialogs` span: the chat list read (`messages.getDialogs` its children)  |
-| `download note`                 | server   | the envoy                         | the transcription's span that asked for a backfilled note's file                                 |
-| `mtproto <method>`              | client   | the envoy                         | the span current when it called: one per MTProto call to Telegram                                |
-| `spawn`                         | server   | a runner                          | the switchboard's span that asked for the spawn                                                  |
-| `invoke_agent [<session>]`      | client   | a runner                          | the span the input that started the turn was written in, else a trace                            |
-| `execute_tool <tool>`           | internal | a runner                          | its turn's `invoke_agent` span                                                                   |
-| `model capabilities`            | internal | a runner                          | starts a trace for each check of its model tools                                                 |
-| `sign-in codex`                 | client   | a runner                          | starts a trace: the Codex proxy's device login                                                   |
-| `session start`                 | internal | a sandbox runner                  | starts a trace for each of its sessions' starts                                                  |
-| `git <subcommand>`              | client   | a sandbox runner                  | its `session start` span (a clone, a fetch, a worktree, a config)                                |
-| `claude /usage`                 | client   | a runner, a bridge                | a poll of a Claude plan's limits (`claude -p /usage`): the event that asked, else a trace        |
-| `ctl <verb>`                    | internal | ctl (`ctl-<bot>`)                 | the span that ran it (`TRACEPARENT`: an MCP server's call), else a trace                         |
-| `tools/call <tool>`, `<method>` | server   | the MCP server (`mcp-<session>`)  | the client's span (`_meta.traceparent`), else a trace                                            |
-| `teleclaude relay`              | server   | the relay (`relay-<bot>`)         | starts a trace for each connection it relays                                                     |
-| `teleclaude <command>`          | internal | a command (`cli`)                 | the span that ran it (`TRACEPARENT`), else a trace                                               |
-| `telegram <method>`             | client   | `teleclaude setup`                | its `teleclaude setup` span                                                                      |
+| Span                              | Kind     | Written by                        | Parent                                                                                           |
+| --------------------------------- | -------- | --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `telegram update`                 | consumer | the switchboard (`<bot>`)         | starts a trace for each update received                                                          |
+| `ipc <type>`                      | server   | the switchboard                   | the caller's `ipc <type>` client span when it passed one, else a trace                           |
+| `telegram <method>`               | client   | the switchboard                   | the update or request that made the call (not `getUpdates`)                                      |
+| `transcribe`                      | internal | the switchboard                   | the request or update that asked for it                                                          |
+| `<METHOD> <route>`                | server   | the switchboard                   | starts a trace for each request to an app's route (`<mount>_tc/api/<name>`)                      |
+| `code <kind>`                     | internal | the switchboard                   | what started the run: a route's request (`app-request`), an update, a job, a timer               |
+| `admin <kind>`                    | internal | the switchboard                   | the request; it ends when the owner confirms or cancels                                          |
+| `generate_content [<model>]`      | client   | the switchboard                   | the request or update that asked for the model call, if any                                      |
+| `envoy login`                     | internal | the switchboard                   | starts a trace for each login from `/envoy`, to its end                                          |
+| `envoy login <step>`              | internal | the switchboard                   | its `envoy login` span: one per step (`qr`, `ask`, `answered`, `done`, `failed`)                 |
+| `envoy logout`                    | internal | the switchboard                   | starts a trace for a logout from `/envoy`                                                        |
+| `envoy backfill`                  | internal | the switchboard                   | starts a trace for each backfill (`/backfill`, or a lazy one), to its end                        |
+| `envoy backfill hand-off`         | producer | the switchboard                   | its `envoy backfill` span: what a chat's import hands on to the extensions (knowledge)           |
+| `envoy setup <step>`              | internal | the switchboard                   | starts a trace for each step of `/envoy`'s setup (`guide`, `api-id`, `existing`)                 |
+| `envoy setup`                     | internal | the switchboard                   | starts a trace for the setup's end: the bot's side, the envoy's `account-add`, the login's start |
+| `envoy setup bot`                 | internal | the switchboard                   | its `envoy setup` span: the bot's `envoy: { account }` written into its config                   |
+| `account-add`                     | client   | the switchboard                   | its `envoy setup` span: the request to the envoy (the envoy's server span is its child)          |
+| `envoy account renamed`           | internal | the switchboard                   | the span current when the envoy told it its account was renamed or merged                        |
+| `ipc <type>`                      | client   | every other process               | the span current when it asked: one per request to a switchboard                                 |
+| `event <type>`                    | consumer | a runner, a bridge                | the switchboard's span the event was written in (none: a trace)                                  |
+| `generate_content <model>`        | server   | a runner                          | the switchboard's `generate_content` span of the call                                            |
+| `POST`, `GET`                     | client   | a runner, a command               | a runner's `generate_content` span (a provider request), else the span current                   |
+| `codex app-server`                | client   | a runner, a bridge, the custodian | the span current when it started the process (a call, a check, a read, a poll)                   |
+| `<method>` (JSON-RPC)             | client   | a runner, a bridge, the custodian | its `codex app-server` span: one per request to the process                                      |
+| `read-limits`, `plans`, ...       | client   | a runner, a command               | the span current when it asked: one per request to the custodian                                 |
+| `read-limits`, `plans`, ...       | server   | the custodian (`custodian`)       | the runner's client span of the request                                                          |
+| `login <provider>`                | client   | the custodian                     | its `login-start` span: the login's process, to the login's end                                  |
+| `status`, `login-start`, ...      | client   | a command (`cli`)                 | the span current when it asked: one per request to the envoy                                     |
+| `status`, `login-start`, ...      | server   | the envoy (`envoy`)               | the command's client span of the request, else a trace                                           |
+| `account start`                   | internal | the envoy                         | starts a trace for each account's start (its database opened, `getMe`)                           |
+| `login <method>`                  | internal | the envoy                         | its `login-start` span, or the switchboard's `envoy login` span: the login, to its end           |
+| `account rename`, `account merge` | internal | the envoy                         | the login's parent: the account named after its user, or merged into the user's account          |
+| `logout`                          | server   | the envoy                         | the switchboard's `envoy logout` span                                                            |
+| `backfill`                        | server   | the envoy                         | the switchboard's `envoy backfill` span: the run, to its end; its MTProto calls are its children |
+| `download note`                   | server   | the envoy                         | the transcription's span that asked for a backfilled note's file                                 |
+| `mtproto <method>`                | client   | the envoy                         | the span current when it called: one per MTProto call to Telegram                                |
+| `spawn`                           | server   | a runner                          | the switchboard's span that asked for the spawn                                                  |
+| `invoke_agent [<session>]`        | client   | a runner                          | the span the input that started the turn was written in, else a trace                            |
+| `execute_tool <tool>`             | internal | a runner                          | its turn's `invoke_agent` span                                                                   |
+| `model capabilities`              | internal | a runner                          | starts a trace for each check of its model tools                                                 |
+| `sign-in codex`                   | client   | a runner                          | starts a trace: the Codex proxy's device login                                                   |
+| `session start`                   | internal | a sandbox runner                  | starts a trace for each of its sessions' starts                                                  |
+| `git <subcommand>`                | client   | a sandbox runner                  | its `session start` span (a clone, a fetch, a worktree, a config)                                |
+| `claude /usage`                   | client   | a runner, a bridge                | a poll of a Claude plan's limits (`claude -p /usage`): the event that asked, else a trace        |
+| `ctl <verb>`                      | internal | ctl (`ctl-<bot>`)                 | the span that ran it (`TRACEPARENT`: an MCP server's call), else a trace                         |
+| `tools/call <tool>`, `<method>`   | server   | the MCP server (`mcp-<session>`)  | the client's span (`_meta.traceparent`), else a trace                                            |
+| `teleclaude relay`                | server   | the relay (`relay-<bot>`)         | starts a trace for each connection it relays                                                     |
+| `teleclaude <command>`            | internal | a command (`cli`)                 | the span that ran it (`TRACEPARENT`), else a trace                                               |
+| `telegram <method>`               | client   | `teleclaude setup`                | its `teleclaude setup` span                                                                      |
 
 A request to a Mini App's route (`POST /apps/game/_tc/api/draw`) is a server span with
 `http.request.method`, `http.route`, `http.response.status_code` (an error from 500 up),
@@ -331,23 +331,33 @@ the account, `teleclaude.outcome` (`ok`, or Telegram's error, such as `FLOOD_WAI
 `error.type`) and `teleclaude.telegram.flood_wait_s` when the library waited out a flood wait
 before retrying. `account start` carries the account's state found (`teleclaude.envoy.state`),
 and `login <method>` how the login ended, and who started it (`teleclaude.envoy.by`: `host`, or
-`bot` with `teleclaude.bot`). None of them carries a message's text, the phone number,
-a code, the 2FA password, the api_hash or the key.
+`bot` with `teleclaude.bot`). After a login, `account rename` and `account merge`
+([the account's name](envoy.md#the-accounts-name)) carry the account's old name
+(`teleclaude.envoy.account`), its new one or the account it was merged into
+(`teleclaude.envoy.account.to`), who logged in (`teleclaude.envoy.by`) and `teleclaude.outcome`
+(`done`, `failed`); never the Telegram user's id. None of them carries a message's text, the phone
+number, a code, the 2FA password, the api_hash or the key.
 
 A login from the bot's `/envoy` ([the envoy](envoy.md#logging-in-from-the-bot)) is the
 switchboard's `envoy login` span, with the account, the method and how it ended
 (`teleclaude.outcome`: `done`, `failed`, `cancelled`, `replaced`, `no-page`, `not-linked`); each
 step is a child span with `teleclaude.envoy.login.step`, and an asked step what it asked
 (`teleclaude.envoy.login.ask`: `api-hash`, `phone`, `code`, `password`) and whether it asks again
-(`teleclaude.envoy.login.retry`), never the answer. The envoy's `login <method>` span is its
+(`teleclaude.envoy.login.retry`), and where it is answered (`teleclaude.envoy.login.via`: `page`,
+or `chat` when the bot has no pages), never the answer; the `done` step says whether the envoy
+renamed the account (`teleclaude.envoy.renamed`) or merged it into another
+(`teleclaude.envoy.merged`), and the switchboard's `envoy account renamed` span, when the envoy
+tells it, carries both names and `teleclaude.envoy.merged`. The envoy's `login <method>` span is its
 child, through the link. The page that takes an answer logs `links.envoy_minted`,
 `links.envoy_answered` and `links.envoy_refused` with the link's hash and what it asks, never the
 answer.
 
 `/envoy`'s [setup](envoy.md#from-the-bot) is a span per step, `envoy setup <step>` with
 `teleclaude.envoy.setup.step` (`guide`, with whether `envoy.yaml` has accounts to offer,
-`teleclaude.envoy.setup.accounts`; `api-id` and `name`, with whether the answer was taken,
-`teleclaude.envoy.setup.valid`; `existing`, an account of `envoy.yaml` joined), then the
+`teleclaude.envoy.setup.accounts`; `api-id`, with whether the answer was taken,
+`teleclaude.envoy.setup.valid`; `existing`, an account of `envoy.yaml` used, with whether it is
+logged in, `teleclaude.envoy.setup.logged_in`; `remove`, an entry not logged in removed, with
+whether the envoy did, `teleclaude.envoy.setup.removed`), then the
 `envoy setup` span of its end, with the account, the login's method, whether the account was
 there (`teleclaude.envoy.setup.existing`), whether the envoy made it (`teleclaude.envoy.created`)
 and how it ended (`teleclaude.outcome`: `login`, `logged-in`, `bot-not-recorded`, `envoy-refused`,
@@ -375,10 +385,9 @@ the chats' ids (`teleclaude.envoy.backfill.chat_ids`) only with the bot's `inclu
 nothing names a chat otherwise. Each chat's import handed on to the extensions (the knowledge
 extension reads it for concerns) is an `envoy backfill hand-off` span under the run's, with the
 chats' count (and their ids, as above), and the extensions are told inside it, so the work they
-start from it (the transcriptions of its notes, say) is traced under the run. `/backfill`'s chat
-list is the switchboard's `envoy dialogs` span with how many chats it read
-(`teleclaude.envoy.dialogs`), the envoy's `dialogs` span its child with the same count; never a
-name.
+start from it (the transcriptions of its notes, say) is traced under the run. Choosing the
+people in `/backfill` (Telegram's user picker, its only way) asks the envoy nothing, so it
+has no span: a run's only MTProto calls are its `mtproto messages.getHistory` spans.
 
 `codex app-server`, which a runner asks whether Codex makes pictures on a plan (its model tools'
 check, and each call's access check before the provider's request) and the custodian asks for a

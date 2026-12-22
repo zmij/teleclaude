@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -53,7 +52,7 @@ import {
   type StrangersConfig,
   strangerRules,
 } from "../shared/config.js";
-import { type DialogEntry, envoyPaths, parseEnvoyFile } from "../shared/envoy.js";
+import { envoyPaths, parseEnvoyFile } from "../shared/envoy.js";
 import { excludedBy, messageKind } from "../shared/exclude.js";
 import {
   FormatError,
@@ -112,6 +111,7 @@ import type { InstallDeps } from "../shared/transcription-env.js";
 import {
   describeSharedUser,
   MAX_USERS_QUANTITY,
+  type SharedUserRef,
   type UsersRequestSpec,
 } from "../shared/user-requests.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
@@ -130,7 +130,7 @@ import { appTokenKey } from "./app-tokens.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { withAttribution } from "./attribution.js";
-import { backfillForm } from "./backfill-form.js";
+import { backfillForm, CHOOSE_PEOPLE, PICK_AT_ONCE } from "./backfill-form.js";
 import { BoostService } from "./boosts.js";
 import { parseEnvoyNoteFileId } from "./business-store.js";
 import {
@@ -1130,48 +1130,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return { on: false };
     }
   };
-  // The owner's chat list, asked of the envoy for /backfill: its pages, by request.
-  const envoyDialogRequests = new Map<
-    string,
-    {
-      account: string;
-      dialogs: DialogEntry[];
-      resolve: (dialogs: DialogEntry[]) => void;
-      reject: (error: Error) => void;
-    }
-  >();
-  const envoyDialogs = (account: string): Promise<DialogEntry[]> => {
-    const request = randomUUID();
-    const span = telemetry.tracer.start("envoy dialogs", {
-      kind: "client",
-      attributes: { "teleclaude.envoy.account": account },
-    });
-    const listed = new Promise<DialogEntry[]>((resolve, reject) => {
-      envoyDialogRequests.set(request, { account, dialogs: [], resolve, reject });
-    });
-    // Sent in the span: the envoy's span of it is its child.
-    const sent = telemetry.tracer.run(span, () =>
-      server.sendEnvoy(account, { type: "envoy-dialogs", account, request }),
-    );
-    if (!sent) {
-      envoyDialogRequests.delete(request);
-      span.fail("not-linked");
-      span.end();
-      return Promise.reject(new Error("the envoy isn't linked to this bot now: is it running?"));
-    }
-    return listed.then(
-      (dialogs) => {
-        span.setAttribute("teleclaude.envoy.dialogs", dialogs.length);
-        span.end();
-        return dialogs;
-      },
-      (error: unknown) => {
-        span.fail((error as Error).message.slice(0, 80));
-        span.end();
-        throw error;
-      },
-    );
-  };
   const transcriber = new Transcriber({
     config: bot.transcribe,
     state: () => transcription.state(),
@@ -1360,12 +1318,23 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
 
   /**
    * Open request-users keyboards (Telegram's user picker), by request_id: the
-   * owner's /allow pickers and sessions' requests (`request_user`).
+   * owner's /allow pickers, /backfill's people and sessions' requests (`request_user`).
    */
   type UsersRequestPurpose =
     | { kind: "allow"; grant: AllowGrant }
+    | BackfillPicker
     | { kind: "session"; sessionId: string; threadId: number | undefined; messageId?: number };
+  /** A /backfill picker: its prompt's messages, deleted once it is answered or closed. */
+  interface BackfillPicker {
+    kind: "backfill";
+    requestId: number;
+    threadId: number | undefined;
+    take: (users: SharedUserRef[]) => void;
+    prompt: number[];
+  }
   const userRequests = new UserRequests<UsersRequestPurpose>();
+  /** The /backfill pickers open (in the owner's private chat). */
+  const backfillPickers = new Set<BackfillPicker>();
 
   /** Sends a text with a reply keyboard (or its removal) and records it in the audit trail. */
   const sendWithKeyboard = async (
@@ -1382,6 +1351,41 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     });
     recordSent({ chatId, threadId: thread, messageIds, text, by });
     return messageIds;
+  };
+
+  /**
+   * Clears a /backfill picker from the chat once it is answered or closed: the reply keyboard
+   * goes (a removal sent, then deleted itself), and the given messages are deleted, the prompt and
+   * the owner's shared-users message (a bot may delete them in a private chat, within 48 hours).
+   * Each failure is logged; the rest goes on.
+   */
+  const clearPicker = async (
+    chatId: number,
+    threadId: number | undefined,
+    messageIds: readonly number[],
+  ): Promise<void> => {
+    const ids = [...messageIds];
+    try {
+      ids.push(...(await sendWithKeyboard(chatId, "👥", threadId, "switchboard", REMOVE_KEYBOARD)));
+    } catch (error) {
+      log(`removing the /backfill picker's keyboard failed: ${(error as Error).message}`);
+    }
+    for (const id of ids) {
+      try {
+        await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: id });
+      } catch (error) {
+        log(`deleting the /backfill picker's message ${id} failed: ${(error as Error).message}`);
+      }
+    }
+  };
+
+  /** Closes the /backfill pickers still open: a late pick is no longer taken. */
+  const closeBackfillPickers = async (): Promise<void> => {
+    for (const picker of [...backfillPickers]) {
+      backfillPickers.delete(picker);
+      userRequests.cancel([picker.requestId]);
+      await clearPicker(bot.ownerId, picker.threadId, picker.prompt);
+    }
   };
 
   /** /allow with no one named: the owner picks the person with Telegram's user picker. */
@@ -1484,6 +1488,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await answer(
         "That request is no longer open, so nothing was passed on. Ask again if it is still needed.",
       );
+      return true;
+    }
+    if (purpose.kind === "backfill") {
+      // The /backfill form shows who was picked, in place; no lookup of anyone
+      // (docs/envoy.md#backfill). No note: the prompt and the owner's message go.
+      backfillPickers.delete(purpose);
+      purpose.take(shared.users);
+      await clearPicker(chatId, threadId ?? purpose.threadId, [
+        ...purpose.prompt,
+        message.message_id,
+      ]);
       return true;
     }
     if (purpose.kind === "allow") {
@@ -2716,11 +2731,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await answer("This bot uses no Telegram account through the envoy: set it up with /envoy.");
       return true;
     }
-    const chats =
-      parsed.chats.length > 0
-        ? parsed.chats
-        : store.business.businessChats().map((chat) => chat.chatId);
-    const error = envoyBackfills.start(account, chats, {
+    if (parsed.chats.length === 0) {
+      await answer(
+        "Choose the people first: /backfill alone opens the form with Telegram's people picker, or name them: /backfill [span] <id or @username> ...",
+      );
+      return true;
+    }
+    const error = envoyBackfills.start(account, parsed.chats, {
       since: parsed.sinceMs === undefined ? undefined : now() - parsed.sinceMs,
       threadId,
     });
@@ -6422,14 +6439,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
               : { text: button.text, callback_data: button.data ?? "" },
       ),
     );
-  /** A built-in form's message: its HTML, and its buttons as callback data. */
+  /** A built-in form's message: its HTML (or formatted text), and its buttons as callback data. */
   const formSend = async (
     chatId: number,
     threadId: number | undefined,
-    message: FormMessage,
+    message: FormMessage | { formatted: Formatted; rows?: undefined },
     forceReply?: { placeholder: string },
   ): Promise<number> => {
-    const styled = formatFor(message.html, "html");
+    const styled = "formatted" in message ? message : formatFor(message.html, "html");
     const thread = await dmThreads.resolve(chatId, threadId);
     const messageIds = await withEntities(
       styled.formatted.entities,
@@ -6478,8 +6495,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     removeButtons: (chatId, messageId) => telegram.removeButtons(chatId, messageId),
     sendsTo: (chatId, threadId) => dmThreads.resolve(chatId, threadId),
+    // The prompt comes formatted (form-engine.ts promptText): its question is markdown.
     prompt: (chatId, threadId, text, placeholder) =>
-      formSend(chatId, threadId, { html: escapeHtml(text) }, { placeholder }),
+      formSend(chatId, threadId, { formatted: text }, { placeholder }),
     delete: async (chatId, messageId) => {
       await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
     },
@@ -6676,8 +6694,40 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     file: envoyPaths(homedir()).file,
   };
   let envoyRequestId = 1;
+  /** The envoy started when none runs (or one of another version restarted); an error's text. */
+  const startEnvoy = async (): Promise<string | undefined> => {
+    try {
+      await ensureEnvoy({
+        send: envoyClient.send,
+        running: envoyClient.running,
+        version: build.version,
+        err: (line) => log(`the envoy: ${line}`),
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      });
+      return undefined;
+    } catch (error) {
+      return `the envoy can't be started: ${(error as Error).message}`;
+    }
+  };
   const envoySetup: EnvoySetupDeps = {
     accounts: async () => {
+      // The registry as the envoy holds it, with each entry's state and username, when it runs.
+      if (await envoyClient.running().catch(() => false)) {
+        try {
+          const reply = await envoyClient.send({ id: envoyRequestId++, type: "status" }, false);
+          if (reply.ok && reply.type === "status") {
+            return reply.accounts.map((account) => ({
+              name: account.name,
+              apiId: account.apiId,
+              bots: account.bots,
+              state: account.state,
+              ...(account.username !== undefined && { username: account.username }),
+            }));
+          }
+        } catch (error) {
+          log(`asking the envoy for its accounts: ${(error as Error).message}; reading the file`);
+        }
+      }
       let text: string;
       try {
         text = await readFile(envoyClient.file, "utf8");
@@ -6716,17 +6766,33 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         return (error as Error).message;
       }
     },
-    addAccount: async (account, apiId) => {
+    removeAccount: async (account) => {
+      const failed = await startEnvoy();
+      if (failed !== undefined) {
+        return failed;
+      }
       try {
-        await ensureEnvoy({
-          send: envoyClient.send,
-          running: envoyClient.running,
-          version: build.version,
-          err: (line) => log(`the envoy: ${line}`),
-          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        });
+        const reply = await envoyClient.send(
+          { id: envoyRequestId++, type: "account-remove", account, bot: bot.name },
+          false,
+        );
+        if (!reply.ok) {
+          return reply.error;
+        }
+        // Told on its link when it was up; written here too, in case it wasn't.
+        if ((await readBotEnvoy()) === account && settingsEditor !== undefined) {
+          await settingsEditor.edit([{ path: ["envoy"] }]);
+        }
+        log(`envoy account ${account}: removed by the owner from /envoy`);
+        return undefined;
       } catch (error) {
-        return { error: `the envoy can't be started: ${(error as Error).message}` };
+        return (error as Error).message;
+      }
+    },
+    addAccount: async (account, apiId) => {
+      const failed = await startEnvoy();
+      if (failed !== undefined) {
+        return { error: failed };
       }
       try {
         const reply = await envoyClient.send(
@@ -6795,8 +6861,42 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     backfillForm({
       account: readBotEnvoy,
       secretary: () => liveSecretary !== undefined,
-      dialogs: envoyDialogs,
-      recordChats: () => store.business.businessChats().map((chat) => chat.chatId),
+      // Telegram's own user picker: ids, names and usernames at no cost to the account.
+      pickPeople: async (threadId, take) => {
+        const picker: BackfillPicker = {
+          kind: "backfill",
+          requestId: 0,
+          threadId,
+          take,
+          prompt: [],
+        };
+        const [requestId] = userRequests.open(bot.ownerId, [picker]);
+        if (requestId === undefined) {
+          throw new Error("no request id");
+        }
+        picker.requestId = requestId;
+        backfillPickers.add(picker);
+        try {
+          picker.prompt = await sendWithKeyboard(
+            bot.ownerId,
+            `Pick the people whose private chats to backfill: up to ${PICK_AT_ONCE} at a time. For more, press ${CHOOSE_PEOPLE} in the /backfill form again.`,
+            threadId,
+            "switchboard",
+            requestUsersKeyboard([
+              requestUsersButton(requestId, {
+                button: CHOOSE_PEOPLE,
+                bots: false,
+                quantity: PICK_AT_ONCE,
+              }),
+            ]),
+          );
+        } catch (error) {
+          backfillPickers.delete(picker);
+          userRequests.cancel([requestId]);
+          throw error;
+        }
+      },
+      closePickers: closeBackfillPickers,
       backfilled: (account) => {
         const read = new Map<number, number | null>();
         for (const chat of store.business.backfilledChats(account)) {
@@ -8403,6 +8503,42 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         watch.step(step);
       }
     },
+    // The envoy renamed the bot's account (or merged it): the config, the record and the logins
+    // under way follow (docs/envoy.md#the-accounts-name).
+    envoyRenamed: async (from, to, merged) => {
+      if (settingsEditor === undefined) {
+        throw new Error(
+          `this bot has no section of its own in the config to write: rename envoy.account from ${from} to ${to} by hand`,
+        );
+      }
+      await telemetry.tracer.withSpan(
+        "envoy account renamed",
+        {
+          attributes: {
+            "teleclaude.envoy.account": from,
+            "teleclaude.envoy.account.to": to,
+            "teleclaude.envoy.merged": merged,
+          },
+        },
+        async () => {
+          await settingsEditor.edit([{ path: ["envoy", "account"], value: to }]);
+          store.business.renameEnvoyAccount(from, to);
+        },
+      );
+      for (const watch of envoyLogins.values()) {
+        if (watch.account === from) {
+          watch.account = to;
+        }
+      }
+    },
+    envoyRemoved: async () => {
+      if (settingsEditor === undefined) {
+        throw new Error(
+          `this bot has no section of its own in the config to write: remove its envoy: by hand`,
+        );
+      }
+      await settingsEditor.edit([{ path: ["envoy"] }]);
+    },
     envoyLinkClosed: (account, why) => {
       for (const watch of [...envoyLogins.values()]) {
         if (watch.account === account) {
@@ -8410,27 +8546,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }
       }
       envoyBackfills.linkClosed(account, why);
-      for (const [request, asked] of envoyDialogRequests) {
-        if (asked.account === account) {
-          envoyDialogRequests.delete(request);
-          asked.reject(new Error(why ?? "the envoy's link to this bot closed"));
-        }
-      }
-    },
-    // The owner's chat list for /backfill, a page at a time.
-    envoyDialogs: (account, request, page) => {
-      const asked = envoyDialogRequests.get(request);
-      if (asked?.account !== account) {
-        return;
-      }
-      asked.dialogs.push(...page.dialogs);
-      if (page.error !== undefined) {
-        envoyDialogRequests.delete(request);
-        asked.reject(new Error(page.error));
-      } else if (page.done) {
-        envoyDialogRequests.delete(request);
-        asked.resolve(asked.dialogs);
-      }
     },
     // The owner's backfill: its pages imported into the secretary record, its notes' downloads.
     envoyHistory: (account, run, step) => envoyBackfills.step(account, run, step),

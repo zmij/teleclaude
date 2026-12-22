@@ -1,4 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseMarkdown } from "../shared/format.js";
+import { CHAT_ASK_PROMPT } from "./envoy-form.js";
 import {
   type FormDefinition,
   FormEngine,
@@ -6,6 +10,7 @@ import {
   type FormMessage,
   type FormPort,
   FormRegistry,
+  promptText,
 } from "./form-engine.js";
 
 interface Toy {
@@ -44,7 +49,7 @@ function setup(definition: Partial<FormDefinition<Toy, { name?: string }>> = {})
       }
     },
     prompt: async (_c, _t, text) => {
-      prompts.push(text);
+      prompts.push(text.text);
       return next++;
     },
     delete: async (_c, id) => {
@@ -327,5 +332,62 @@ describe("FormEngine: a form that ends loses its buttons", () => {
     const t = setup();
     await t.engine.stop();
     expect(t.messages.size).toBe(0);
+  });
+});
+
+describe("a typed field's prompt", () => {
+  it("renders the question's markdown as entities", () => {
+    const prompt = promptText("The **api_id** of your app, such as `personal`.");
+    expect(prompt.text).toBe(
+      "✍️ The api_id of your app, such as personal.\n\nReply here, or send /cancel to go back to the form.",
+    );
+    const at = (needle: string) => prompt.text.indexOf(needle);
+    expect(prompt.entities).toEqual([
+      { type: "bold", offset: at("api_id"), length: "api_id".length },
+      { type: "code", offset: at("personal"), length: "personal".length },
+    ]);
+  });
+
+  it("keeps the refusal's reason and the engine's lines literal", () => {
+    const prompt = promptText("Its **name**?", "a_b and *c* and `d` are not _names_");
+    expect(prompt.text.startsWith("⚠️ a_b and *c* and `d` are not _names_\n\n✍️ Its name?")).toBe(
+      true,
+    );
+    expect(prompt.entities).toEqual([
+      { type: "bold", offset: prompt.text.indexOf("name?"), length: 4 },
+    ]);
+  });
+
+  it("leaves words with underscores and a lone _ as they are", () => {
+    const ask = "The api_id and api_hash in envoy.yaml: letters, digits, _ and -.";
+    const prompt = promptText(ask);
+    expect(prompt.text).toContain(ask);
+    expect(prompt.entities).toEqual([]);
+  });
+
+  it("every form's asks are valid markdown: no markers left, only bold and code", () => {
+    const files = ["src/switchboard", "extensions"].flatMap((root) =>
+      readdirSync(root, { recursive: true, encoding: "utf8" })
+        .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+        .map((file) => path.join(root, file)),
+    );
+    // The envoy's chat prompts, and every ask's literal.
+    const asks: string[] = Object.values(CHAT_ASK_PROMPT);
+    for (const file of files) {
+      const source = readFileSync(file, "utf8");
+      for (const match of source.matchAll(/\bask:\s+("(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`)/g)) {
+        // A template's parts filled with a plain word.
+        const literal = (match[1] as string).slice(1, -1).replace(/\$\{[^}]*\}/g, "X");
+        asks.push(literal.replace(/\\(.)/g, "$1"));
+      }
+    }
+    expect(asks.length).toBeGreaterThan(15);
+    for (const ask of asks) {
+      const parsed = parseMarkdown(ask);
+      expect(parsed.text, ask).not.toMatch(/\*\*|`|<\/?[a-z]+>/);
+      for (const entity of parsed.entities) {
+        expect(["bold", "code"], ask).toContain(entity.type);
+      }
+    }
   });
 });

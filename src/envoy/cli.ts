@@ -357,6 +357,17 @@ export async function login(account: string, method: LoginMethod, deps: CliDeps)
         deps.out(
           `Logged in to account ${account} as Telegram user ${step.userId}. Telegram announces the new session in your other apps; it is yours to confirm there.`,
         );
+        if (step.merged === true && step.account !== undefined) {
+          deps.out(
+            `Account ${step.account} holds this Telegram user already: ${account} is merged into it (one account per Telegram user), and the new session is logged out.`,
+          );
+        } else if (step.account !== undefined && step.account !== account) {
+          deps.out(`The account is named ${step.account} now, after the Telegram username.`);
+        } else if (step.kept === "taken") {
+          deps.out(
+            `The account keeps the name ${account}: the Telegram username's is taken by another account.`,
+          );
+        }
         return 0;
       case "failed":
         deps.err(`teleclaude: the login ended: ${step.error}`);

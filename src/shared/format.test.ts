@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  escapeMarkdown,
   formatText,
   isEntityError,
   linkPreviewOptions,
@@ -10,6 +11,20 @@ import {
   splitRanges,
   stripHtml,
 } from "./format.js";
+
+describe("escapeMarkdown", () => {
+  it("makes any text literal in markdown", () => {
+    for (const text of [
+      "**bold** _it_ *it* ~~s~~ ||sp|| `code` [a](https://x.example)",
+      "> quoted\n- item\n+ item\n```js\nx\n```",
+      "a\\b snake_case _ and -",
+    ]) {
+      const parsed = parseMarkdown(escapeMarkdown(text));
+      expect(parsed.text).toBe(text);
+      expect(parsed.entities).toEqual([]);
+    }
+  });
+});
 
 describe("parseMarkdown", () => {
   it("turns the common subset into entities", () => {

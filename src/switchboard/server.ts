@@ -36,13 +36,7 @@ import type {
   PickWork,
 } from "../shared/code-commands.js";
 import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config.js";
-import type {
-  AccountState,
-  DialogEntry,
-  EnvoyLinkEvent,
-  HistoryStep,
-  LoginStep,
-} from "../shared/envoy.js";
+import type { AccountState, EnvoyLinkEvent, HistoryStep, LoginStep } from "../shared/envoy.js";
 import type { Formatted } from "../shared/format.js";
 import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
@@ -306,7 +300,13 @@ import {
   newMulticastId,
   roleTargetLabel,
 } from "./multicast.js";
-import { envoyStateNotice, type NoticeKind, noticeSilent } from "./notices.js";
+import {
+  envoyRemovedNotice,
+  envoyRenameNotice,
+  envoyStateNotice,
+  type NoticeKind,
+  noticeSilent,
+} from "./notices.js";
 import { cachedGroups, fileProblem, folderProblem, type PathUser } from "./peer-paths.js";
 import type { PlanFact } from "./plan-facts.js";
 import { type RefusalOutcome, sendRefusal } from "./refusal.js";
@@ -808,6 +808,15 @@ export interface SwitchboardServerOptions {
   envoyLogin?: (account: string, login: string, step: LoginStep) => void;
   envoyLinkClosed?: (account: string, why?: string) => void;
   /**
+   * The envoy renamed the account the bot's config names (`from`) to `to`, or merged it into
+   * `to` (docs/design/user-login.md#one-account-per-telegram-user): the config names `to` from
+   * then on, written as the setup writes it, and what the bot keeps under the old name follows.
+   * Rejects when the config can't be written (the envoy tells it again on its next link).
+   */
+  envoyRenamed?: (from: string, to: string, merged: boolean) => Promise<void>;
+  /** The envoy removed the account the bot's config names: the config names none from then on. */
+  envoyRemoved?: (account: string) => Promise<void>;
+  /**
    * A step of the owner's backfill (docs/envoy.md#backfill), as the account's envoy link tells
    * it: answered once it is taken (a page stored), so the envoy sends the next one after. A
    * rejection is the refusal the envoy gets (the run ends there).
@@ -815,12 +824,6 @@ export interface SwitchboardServerOptions {
   envoyHistory?: (account: string, run: string, step: HistoryStep) => Promise<void>;
   /** How a download of a fetched note (an `envoy-media` event) ended. */
   envoyMedia?: (account: string, request: string, ok: boolean, error?: string) => void;
-  /** A page of the owner's chat list (an `envoy-dialogs` event), or the error that ended it. */
-  envoyDialogs?: (
-    account: string,
-    request: string,
-    page: { dialogs: DialogEntry[]; done: boolean; error?: string },
-  ) => void;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -7092,8 +7095,9 @@ export class SwitchboardServer {
         request.type === "account-state" ||
         request.type === "account-login" ||
         request.type === "account-history" ||
-        request.type === "account-dialogs" ||
-        request.type === "account-media") &&
+        request.type === "account-media" ||
+        request.type === "account-renamed" ||
+        request.type === "account-removed") &&
       principal.kind !== "local"
     ) {
       // The account is the owner's, and the switchboard runs as the owner: trusted or not, no
@@ -9387,20 +9391,6 @@ export class SwitchboardServer {
         }
         return;
       }
-      case "account-dialogs": {
-        const link = this.#envoys.get(request.account);
-        if (link?.connection !== connection) {
-          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
-          return;
-        }
-        this.#write(connection, { type: "response", id, ok: true });
-        this.#options.envoyDialogs?.(request.account, request.request, {
-          dialogs: request.dialogs,
-          done: request.done,
-          ...(request.error !== undefined && { error: request.error }),
-        });
-        return;
-      }
       case "account-media": {
         const link = this.#envoys.get(request.account);
         if (link?.connection !== connection) {
@@ -9409,6 +9399,65 @@ export class SwitchboardServer {
         }
         this.#write(connection, { type: "response", id, ok: true });
         this.#options.envoyMedia?.(request.account, request.request, request.ok, request.error);
+        return;
+      }
+      case "account-renamed": {
+        // Only on the owner's private socket (#gate): from the envoy, on the old name's link or
+        // before the new name's link registers.
+        const { from, account: to } = request;
+        const merged = request.merged === true;
+        const named = await this.#options.envoyAccount?.();
+        if (named === from) {
+          try {
+            await this.#options.envoyRenamed?.(from, to, merged);
+          } catch (error) {
+            this.#log(
+              `envoy account ${from} renamed to ${to}: the config: ${(error as Error).message}`,
+            );
+            this.#respond(connection, id, "envoy-refused", (error as Error).message);
+            return;
+          }
+          this.#log(`envoy account ${from} ${merged ? "merged into" : "renamed to"} ${to}`);
+          void this.#notice(
+            "envoy",
+            this.#options.ownerChatId,
+            envoyRenameNotice(from, to, merged),
+          );
+        }
+        // The old name's link and state move to the new name: its closing ends nothing.
+        const held = this.#envoys.get(from);
+        if (held !== undefined) {
+          this.#envoys.delete(from);
+          const { connection: _old, ...kept } = held;
+          if (!this.#envoys.has(to) && (named === from || named === to)) {
+            this.#envoys.set(to, kept);
+          }
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "account-removed": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        if ((await this.#options.envoyAccount?.()) === request.account) {
+          try {
+            await this.#options.envoyRemoved?.(request.account);
+          } catch (error) {
+            this.#respond(connection, id, "envoy-refused", (error as Error).message);
+            return;
+          }
+          void this.#notice(
+            "envoy",
+            this.#options.ownerChatId,
+            envoyRemovedNotice(request.account),
+          );
+        }
+        this.#envoys.delete(request.account);
+        this.#log(`envoy account ${request.account}: removed`);
+        this.#write(connection, { type: "response", id, ok: true });
         return;
       }
       case "account-state": {

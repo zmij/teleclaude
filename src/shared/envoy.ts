@@ -14,6 +14,7 @@ import path from "node:path";
 import { type Document, isMap, isSeq, parse, parseDocument, YAMLMap, YAMLSeq } from "yaml";
 import { encode } from "./ndjson.js";
 import { type TraceContext, traceContextFields } from "./telemetry/traces.js";
+import { preservingText, renameKeyInText } from "./yaml-preserve.js";
 
 /** An account's name: a folder's name under `envoy/`, so no dots, slashes or spaces. */
 export const ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -229,13 +230,149 @@ export function addAccountToEnvoyFile(
       doc.setIn(["accounts", account, "bots"], list());
     }
   }
-  const written = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+  const written = preservingText(text, doc);
   // The new text must load as the envoy reads it, with the bot served by the account.
   const check = parseEnvoyFile(written, file).accounts.get(account);
   if (check === undefined || !check.bots.includes(bot)) {
     throw new EnvoyError(`${file}: the edit didn't take`);
   }
   return { text: written, created: held === undefined, changed: true };
+}
+
+/**
+ * `envoy.yaml`'s text with an account's key renamed (docs/envoy.md#the-accounts-name), edited as a
+ * YAML document so its comments, layout and other accounts stay. Throws an {@link EnvoyError} when
+ * the file doesn't load, `from` isn't in it, or `to` is taken.
+ */
+export function renameAccountInEnvoyFile(
+  text: string,
+  file: string,
+  from: string,
+  to: string,
+): string {
+  if (!ACCOUNT_NAME.test(to)) {
+    throw new EnvoyError(`"${to}" is not an account name (letters, digits, _ and -)`);
+  }
+  const current = parseEnvoyFile(text, file);
+  if (!current.accounts.has(from)) {
+    throw new EnvoyError(`there is no account ${from} in ${file}`);
+  }
+  if (current.accounts.has(to)) {
+    throw new EnvoyError(`account ${to} is in ${file} already`);
+  }
+  // The key's text alone changes: the entry's comments, place and value stay.
+  const written = renameKeyInText(text, ["accounts"], from, to);
+  if (written === undefined) {
+    throw new EnvoyError(`there is no account ${from} in ${file}`);
+  }
+  const check = parseEnvoyFile(written, file).accounts;
+  if (check.has(from) || !check.has(to)) {
+    throw new EnvoyError(`${file}: the edit didn't take`);
+  }
+  return written;
+}
+
+/**
+ * `envoy.yaml`'s text without an account (its comments, layout and other accounts kept); the text
+ * as it was when the account isn't in it.
+ */
+export function removeAccountFromEnvoyFile(text: string, file: string, account: string): string {
+  const current = parseEnvoyFile(text, file);
+  if (!current.accounts.has(account)) {
+    return text;
+  }
+  const doc: Document = parseDocument(text);
+  doc.deleteIn(["accounts", account]);
+  const written = preservingText(text, doc);
+  if (parseEnvoyFile(written, file).accounts.has(account)) {
+    throw new EnvoyError(`${file}: the edit didn't take`);
+  }
+  return written;
+}
+
+/**
+ * `envoy.yaml`'s text with account `from` merged into `into` (one Telegram user, one account):
+ * `from` removed, its bots added to `into`'s. The text as it was when `from` is gone already.
+ */
+export function mergeAccountInEnvoyFile(
+  text: string,
+  file: string,
+  from: string,
+  into: string,
+): string {
+  const current = parseEnvoyFile(text, file);
+  const merged = current.accounts.get(from);
+  if (merged === undefined) {
+    return text;
+  }
+  if (!current.accounts.has(into)) {
+    throw new EnvoyError(`there is no account ${into} in ${file}`);
+  }
+  let written = removeAccountFromEnvoyFile(text, file, from);
+  for (const bot of merged.bots) {
+    written = addAccountToEnvoyFile(written, file, { account: into, bot }).text;
+  }
+  return written;
+}
+
+/**
+ * A rename or merge under way (docs/design/user-login.md#one-account-per-telegram-user), as the
+ * envoy's journal (`envoy/renames.json`) keeps it until every bot it concerns was told: written
+ * before the first step, so an envoy that stopped midway finishes it when it starts again.
+ */
+export interface RenameRecord {
+  from: string;
+  to: string;
+  /** `from` was a second account of `to`'s Telegram user, merged into it. */
+  merged: boolean;
+  /** The bots not told yet (`account-renamed`). */
+  bots: string[];
+}
+
+/** The journal's file, in the envoy's folder (a dot in its name: never an account's folder). */
+export function renamesFile(paths: EnvoyPaths): string {
+  return path.join(paths.dir, "renames.json");
+}
+
+/** The journal's records, checked; a record that isn't one is dropped. */
+export function parseRenames(text: string): RenameRecord[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const list = (raw as { renames?: unknown } | null)?.renames;
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  return list.flatMap((item): RenameRecord[] => {
+    if (typeof item !== "object" || item === null) {
+      return [];
+    }
+    const record = item as Record<string, unknown>;
+    return isAccount(record.from) &&
+      isAccount(record.to) &&
+      typeof record.merged === "boolean" &&
+      Array.isArray(record.bots) &&
+      record.bots.every((bot) => typeof bot === "string" && BOT_NAME.test(bot))
+      ? [{ from: record.from, to: record.to, merged: record.merged, bots: record.bots as string[] }]
+      : [];
+  });
+}
+
+/** The journal's text. */
+export function formatRenames(records: readonly RenameRecord[]): string {
+  return `${JSON.stringify({ renames: records }, null, 2)}\n`;
+}
+
+/**
+ * The name an account takes from its Telegram user's username once logged in: lowercased, as
+ * `envoy.yaml` names accounts; none when it has no username (or one the rule refuses).
+ */
+export function accountNameOf(username: string | undefined): string | undefined {
+  const name = username?.toLowerCase();
+  return name !== undefined && ACCOUNT_NAME.test(name) ? name : undefined;
 }
 
 function mapping(
@@ -297,6 +434,9 @@ export type LoginAsk = (typeof LOGIN_ASKS)[number];
 /** A login's id: the client's, one per login under way. */
 export const LOGIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** An api_hash, as my.telegram.org gives it: 32 hex digits. */
+export const API_HASH = /^[0-9a-fA-F]{32}$/;
+
 /** An answer to a login's question: printable, one line. */
 export const LOGIN_ANSWER = /^[\x20-\x7e]{1,256}$/;
 
@@ -309,8 +449,18 @@ export type LoginStep =
    * (`app`, `sms`, ...); never a secret.
    */
   | { kind: "ask"; ask: LoginAsk; hint?: string; retry?: boolean }
-  /** Logged in, as this Telegram user. */
-  | { kind: "done"; userId: number }
+  /**
+   * Logged in, as this Telegram user. `account`: the name the account has now, when the login
+   * renamed it to the user's username or merged it into the user's other account (`merged`);
+   * `kept`: why it kept its name (`no-username`, `taken`).
+   */
+  | {
+      kind: "done";
+      userId: number;
+      account?: string;
+      merged?: boolean;
+      kept?: "no-username" | "taken";
+    }
   /** The login ended without logging in. */
   | { kind: "failed"; error: string };
 
@@ -338,7 +488,12 @@ type EnvoyRequestKind =
    * `envoy.yaml` with this api_id (none: it must be there already) and this bot among its `bots`,
    * the file's other content kept. Answered once the account's link to the bot is made or refused.
    */
-  | { id: number; type: "account-add"; account: string; bot: string; apiId?: number };
+  | { id: number; type: "account-add"; account: string; bot: string; apiId?: number }
+  /**
+   * The owner's removal of an account that isn't logged in (a login never finished) from a bot's
+   * `/envoy`: its folder and its entry in `envoy.yaml` go, and the bots it served are told.
+   */
+  | { id: number; type: "account-remove"; account: string; bot: string };
 
 /** A switchboard link of an account, as the status tells it. */
 export interface LinkInfo {
@@ -356,6 +511,8 @@ export interface AccountInfo {
   until?: number;
   /** The Telegram user it is logged in as. */
   userId?: number;
+  /** That user's username, when it has one. */
+  username?: string;
   /** Why it is unavailable. */
   problem?: string;
   links: LinkInfo[];
@@ -387,6 +544,7 @@ export type EnvoyReply =
       created: boolean;
       link: LinkInfo;
     }
+  | { id: number; ok: true; type: "account-removed"; account: string }
   | { id: number; ok: false; error: string };
 
 const REQUEST_TYPES = [
@@ -399,6 +557,7 @@ const REQUEST_TYPES = [
   "login-cancel",
   "logout",
   "account-add",
+  "account-remove",
 ] as const satisfies readonly EnvoyRequest["type"][];
 
 /** Checks a request read off the socket; undefined when it is not one. */
@@ -463,6 +622,10 @@ function parseRequestKind(raw: Record<string, unknown>): EnvoyRequestKind | unde
             ...(raw.apiId !== undefined && { apiId: raw.apiId as number }),
           }
         : undefined;
+    case "account-remove":
+      return isAccount(raw.account) && typeof raw.bot === "string" && BOT_NAME.test(raw.bot)
+        ? { id, type: "account-remove", account: raw.account, bot: raw.bot }
+        : undefined;
     default:
       return undefined;
   }
@@ -519,7 +682,12 @@ export function isLoginStep(value: unknown): value is LoginStep {
         (raw.retry === undefined || typeof raw.retry === "boolean")
       );
     case "done":
-      return typeof raw.userId === "number";
+      return (
+        typeof raw.userId === "number" &&
+        (raw.account === undefined || isAccount(raw.account)) &&
+        (raw.merged === undefined || typeof raw.merged === "boolean") &&
+        (raw.kept === undefined || raw.kept === "no-username" || raw.kept === "taken")
+      );
     case "failed":
       return typeof raw.error === "string";
     default:
@@ -552,6 +720,7 @@ function isAccountInfo(value: unknown): value is AccountInfo {
     isAccountState(raw.state) &&
     (raw.until === undefined || typeof raw.until === "number") &&
     (raw.userId === undefined || typeof raw.userId === "number") &&
+    (raw.username === undefined || typeof raw.username === "string") &&
     (raw.problem === undefined || typeof raw.problem === "string") &&
     Array.isArray(raw.links) &&
     raw.links.every(isLinkInfo)
@@ -606,8 +775,9 @@ export function parseEnvoyReply(value: unknown): EnvoyReply | undefined {
     case "login-cancelled":
       return isLogin(raw.login) ? { id, ok: true, type: raw.type, login: raw.login } : undefined;
     case "logged-out":
+    case "account-removed":
       return isAccount(raw.account)
-        ? { id, ok: true, type: "logged-out", account: raw.account }
+        ? { id, ok: true, type: raw.type, account: raw.account }
         : undefined;
     case "account-added":
       return isAccount(raw.account) && typeof raw.created === "boolean" && isLinkInfo(raw.link)
@@ -650,11 +820,6 @@ export type EnvoyLinkEvent =
   | { type: "envoy-history"; account: string; run: string; chats: number[]; since?: number }
   | { type: "envoy-history-cancel"; run: string }
   /**
-   * The owner's private chats with people (the backfill dialogue's chat list), newest first, told
-   * back in `account-dialogs` requests of the same `request`, a page at a time.
-   */
-  | { type: "envoy-dialogs"; account: string; request: string }
-  /**
    * A voice or video note a backfill fetched, downloaded into `file` (an absolute path the
    * switchboard made for it; created, never replaced), told back with `account-media`.
    */
@@ -669,47 +834,6 @@ export type EnvoyLinkEvent =
 
 /** A backfill's or a download's id (`run`, `request`): as a login's. */
 export const RUN_ID = LOGIN_ID;
-
-/**
- * A private chat of the owner's with a person, as the account's chat list has it: untrusted (the
- * other side's name), shown only in the owner's private chat with the bot.
- */
-export interface DialogEntry {
-  /** The other user's id. */
-  chatId: number;
-  name?: string;
-  username?: string;
-  /** When its last message was sent, ms since the epoch. */
-  lastAt?: number;
-}
-
-/** How many chats one `account-dialogs` request carries. */
-export const DIALOGS_PAGE = 200;
-
-/** A chat list entry, checked; undefined when it isn't one. Long names are cut. */
-export function parseDialogEntry(value: unknown): DialogEntry | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const raw = value as Record<string, unknown>;
-  if (
-    !isUserId(raw.chatId) ||
-    !optionalString(raw.name) ||
-    !(
-      raw.username === undefined ||
-      (typeof raw.username === "string" && /^[A-Za-z0-9_]{1,64}$/.test(raw.username))
-    ) ||
-    !(raw.lastAt === undefined || Number.isSafeInteger(raw.lastAt))
-  ) {
-    return undefined;
-  }
-  return {
-    chatId: raw.chatId,
-    ...(raw.name !== undefined && { name: (raw.name as string).slice(0, 128) }),
-    ...(raw.username !== undefined && { username: raw.username as string }),
-    ...(raw.lastAt !== undefined && { lastAt: raw.lastAt as number }),
-  };
-}
 
 /** A voice or video note's file, as the envoy fetched it. */
 export interface HistoryNote {
@@ -951,10 +1075,6 @@ export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined 
         : undefined;
     case "envoy-history-cancel":
       return isLogin(raw.run) ? { type: "envoy-history-cancel", run: raw.run } : undefined;
-    case "envoy-dialogs":
-      return isAccount(raw.account) && isLogin(raw.request)
-        ? { type: "envoy-dialogs", account: raw.account, request: raw.request }
-        : undefined;
     case "envoy-media":
       return isAccount(raw.account) &&
         isLogin(raw.request) &&

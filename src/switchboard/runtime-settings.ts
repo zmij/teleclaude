@@ -349,7 +349,7 @@ export class RuntimeSettings {
       }
     }
     for (const edit of edits.values()) {
-      edit.text = documentText(edit.doc);
+      edit.text = documentText(edit.doc, edit.original);
     }
     // config.yaml first, then the settings file.
     return [...edits.values()].sort(

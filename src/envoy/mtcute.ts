@@ -10,8 +10,8 @@
  */
 import { open, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
-import type { Message, Peer } from "@mtcute/node";
-import type { DialogEntry, HistoryMessage, HistoryNote } from "../shared/envoy.js";
+import type { Message, Peer, tl } from "@mtcute/node";
+import type { HistoryMessage, HistoryNote } from "../shared/envoy.js";
 import type { MtcuteModule } from "./library.js";
 import {
   type CallRecord,
@@ -24,6 +24,7 @@ import {
   type TelegramClientOptions,
   type TelegramLibrary,
   type TelegramUser,
+  UnknownPeerError,
 } from "./telegram.js";
 
 /** Telegram's error code without its number (`FLOOD_WAIT_30`: `FLOOD_WAIT`), for a span. */
@@ -43,13 +44,31 @@ export function floodWaitSeconds(message: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
-/** An mtcute RPC error, by its shape (`code`, `text`): the class isn't shared across bundles. */
-function rpcText(error: unknown): string | undefined {
+/** The fields mtcute moves a code's number into, by the `%d` it leaves in the text. */
+const NUMBER_FIELDS = ["seconds", "newDc", "dc", "codeLength", "duration"] as const;
+
+/**
+ * An mtcute RPC error's code, by its shape (`code`, `text`): the class isn't shared across
+ * bundles. mtcute rewrites a code with a number in it (`FLOOD_WAIT_28`) to a pattern
+ * (`FLOOD_WAIT_%d`) and keeps the number in a field (`seconds`): the number goes back in, so the
+ * code reads as Telegram sent it. One whose number is missing reads `X` there, never `%d`.
+ */
+export function rpcText(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) {
     return undefined;
   }
-  const { code, text } = error as { code?: unknown; text?: unknown };
-  return typeof code === "number" && typeof text === "string" ? text : undefined;
+  const fields = error as Record<string, unknown>;
+  const { code, text } = fields;
+  if (typeof code !== "number" || typeof text !== "string") {
+    return undefined;
+  }
+  if (!text.includes("%d")) {
+    return text;
+  }
+  const number = NUMBER_FIELDS.map((field) => fields[field]).find(
+    (value): value is number => typeof value === "number" && Number.isSafeInteger(value),
+  );
+  return text.replaceAll("%d", number === undefined ? "X" : String(number));
 }
 
 /** A library failure as the envoy knows it: Telegram's code, or the error as it was. */
@@ -76,6 +95,11 @@ function userOf(peer: Peer): { name?: string; username?: string; bot?: boolean }
     ...(username !== null && { username }),
     ...(peer.type === "user" && { bot: peer.isBot }),
   };
+}
+
+/** The account's own user: its id, and its username when it has one (the account's name). */
+function userOfMe(user: { id: number; username: string | null }): TelegramUser {
+  return { id: user.id, ...(user.username !== null && { username: user.username }) };
 }
 
 /** A message's kind, as secretary mode names kinds (MESSAGE_KINDS), from its media. */
@@ -147,15 +171,10 @@ function historyMessageOf(chatId: number, message: Message): HistoryMessage {
 }
 
 class MtcuteClient implements TelegramClient {
-  readonly #mtcute: MtcuteModule;
   readonly #tg: InstanceType<MtcuteModule["TelegramClient"]>;
   readonly #storage: InstanceType<MtcuteModule["SqliteStorage"]>;
   #connected: Promise<void> | undefined;
-  /** The chat list was read (to learn the peers): once per connection. */
-  #dialogsRead = false;
-
   constructor(mtcute: MtcuteModule, options: TelegramClientOptions) {
-    this.#mtcute = mtcute;
     const records = new WeakMap<object, CallRecord>();
     const trace = async (
       ctx: { request: { _: string } },
@@ -213,7 +232,7 @@ class MtcuteClient implements TelegramClient {
     await this.#connect();
     try {
       const user = await this.#tg.getMe();
-      return { id: user.id };
+      return userOfMe(user);
     } catch (error) {
       throw mapped(error);
     }
@@ -237,7 +256,7 @@ class MtcuteClient implements TelegramClient {
         },
         abortSignal: prompts.signal,
       });
-      return { id: user.id };
+      return userOfMe(user);
     } catch (error) {
       throw mapped(error);
     }
@@ -252,7 +271,7 @@ class MtcuteClient implements TelegramClient {
     });
     if (!("phoneCodeHash" in sent)) {
       // Logged in already by a future auth token.
-      return { id: sent.id };
+      return userOfMe(sent);
     }
     let retry = false;
     for (;;) {
@@ -264,7 +283,7 @@ class MtcuteClient implements TelegramClient {
           phoneCode: code,
           abortSignal: signal,
         });
-        return { id: user.id };
+        return userOfMe(user);
       } catch (error) {
         const text = rpcText(error);
         if (text === "PHONE_CODE_INVALID") {
@@ -282,7 +301,7 @@ class MtcuteClient implements TelegramClient {
       const password = await this.#password(prompts, retry);
       try {
         const user = await this.#tg.checkPassword({ password, abortSignal: signal });
-        return { id: user.id };
+        return userOfMe(user);
       } catch (error) {
         if (rpcText(error) === "PASSWORD_HASH_INVALID") {
           retry = true;
@@ -302,27 +321,23 @@ class MtcuteClient implements TelegramClient {
     }
   }
 
-  /** The chat's peer, after reading the chat list once when the library doesn't know it yet. */
-  async #peer(chatId: number): Promise<number> {
+  /**
+   * The chat's peer from the library's own session storage, with no call to Telegram: what the
+   * account met before (a chat, a message, a contact the library stored). A peer it doesn't have
+   * fails the chat ({@link UnknownPeerError}); nothing is fetched to learn it (no chat list, no
+   * `users.getUsers`, no username lookup).
+   */
+  async #peer(chatId: number): Promise<tl.TypeInputPeer> {
+    let peer: tl.TypeInputPeer | null;
     try {
-      await this.#tg.resolvePeer(chatId);
-      return chatId;
-    } catch (error) {
-      if (!(error instanceof this.#mtcute.MtPeerNotFoundError) || this.#dialogsRead) {
-        throw mapped(error);
-      }
-    }
-    // The chat list brings each chat's peer (its access hash) into the library's storage.
-    this.#dialogsRead = true;
-    try {
-      for await (const _dialog of this.#tg.iterDialogs()) {
-        // Read for its peers only.
-      }
-      await this.#tg.resolvePeer(chatId);
-      return chatId;
+      peer = await this.#tg.storage.peers.getById(chatId);
     } catch (error) {
       throw mapped(error);
     }
+    if (peer === null) {
+      throw new UnknownPeerError(chatId);
+    }
+    return peer;
   }
 
   async history(chatId: number, query: HistoryPageQuery): Promise<HistoryPage> {
@@ -345,34 +360,6 @@ class MtcuteClient implements TelegramClient {
     } catch (error) {
       throw mapped(error);
     }
-  }
-
-  async dialogs(): Promise<DialogEntry[]> {
-    await this.#connect();
-    const entries: DialogEntry[] = [];
-    try {
-      for await (const dialog of this.#tg.iterDialogs()) {
-        const peer = dialog.peer;
-        if (peer.type !== "user" || peer.isBot || peer.isSelf || peer.isDeleted) {
-          continue;
-        }
-        const name = peer.displayName;
-        const username = peer.username;
-        const last = dialog.lastMessage?.date.getTime();
-        entries.push({
-          chatId: peer.id,
-          ...(name !== "" && { name }),
-          ...(username !== null && { username }),
-          ...(last !== undefined && { lastAt: last }),
-        });
-      }
-    } catch (error) {
-      throw mapped(error);
-    }
-    // The chat list's peers are in the library's storage now.
-    this.#dialogsRead = true;
-    // Pinned chats come first in Telegram's list: newest first here.
-    return entries.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
   }
 
   async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {

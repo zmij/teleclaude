@@ -63,7 +63,7 @@ function setup(
       messages.set(id, message);
     },
     prompt: async (_c, _t, text) => {
-      prompts.push(text);
+      prompts.push(text.text);
       return next++;
     },
     delete: async (_c, id) => {
