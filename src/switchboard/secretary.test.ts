@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { GrammyError } from "grammy";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StoredSecretaryCursor } from "../extension-sdk/index.js";
 import type { BusinessMessageEvent, SecretaryConfig } from "../shared/secretary.js";
@@ -556,6 +557,72 @@ describe("Secretary", () => {
     expect(read()[0]).toEqual(["(voice)", { kind: "voice", duration: 12, failed: true }]);
   });
 
+  it("keeps a photo's (its largest size) and a document's file, for the role's download", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    const media = (messageId: number, content: Record<string, unknown>) => {
+      const update = businessUpdateOf({
+        update_id: 1,
+        business_message: { ...messageRaw({ message_id: messageId }), text: undefined, ...content },
+      });
+      if (update === undefined || update === "invalid") {
+        throw new Error("test media did not parse");
+      }
+      return update;
+    };
+    const photo = media(7, {
+      photo: [
+        { file_id: "small", file_unique_id: "u-s", width: 90, height: 60, file_size: 900 },
+        { file_id: "large", file_unique_id: "u-l", width: 1280, height: 960, file_size: 90_000 },
+      ],
+      caption: "the bill",
+    });
+    expect(photo.kind === "message" && photo.message.file).toEqual({
+      kind: "photo",
+      fileId: "large",
+      fileUniqueId: "u-l",
+      size: 90_000,
+      mime: "image/jpeg",
+    });
+    expect(photo.kind === "message" && photo.message.note).toBeUndefined();
+    await secretary.onUpdate(photo);
+    await secretary.onUpdate(
+      media(8, {
+        document: {
+          file_id: "pdf",
+          file_unique_id: "u-pdf",
+          file_name: "invoice.pdf",
+          mime_type: "application/pdf",
+          file_size: 5000,
+        },
+      }),
+    );
+    // A malformed photo keeps no file, and the message is still recorded.
+    await secretary.onUpdate(media(9, { photo: "not sizes" }));
+    expect(store.business.mediaMessage(FRIEND, 7)).toEqual({
+      chatId: FRIEND,
+      messageId: 7,
+      kind: "photo",
+      chatUsername: "friend",
+      outgoing: false,
+      fromBot: false,
+      ownerId: OWNER,
+      fileId: "large",
+      size: 90_000,
+      mime: "image/jpeg",
+    });
+    expect(store.business.mediaMessage(FRIEND, 8)).toMatchObject({
+      kind: "document",
+      fileId: "pdf",
+      mime: "application/pdf",
+    });
+    expect(store.business.mediaMessage(FRIEND, 9)).toMatchObject({ kind: "photo" });
+    expect(store.business.mediaMessage(FRIEND, 9)?.fileId).toBeUndefined();
+    // Not a note: nothing to transcribe.
+    expect(store.business.note(FRIEND, 7)).toBeUndefined();
+    expect(store.business.mediaMessage(FRIEND, 99)).toBeUndefined();
+  });
+
   it("upgrades a schema 74 store: notes recorded before keep no file", async () => {
     config = { ...BASE, chats: [] };
     await connect();
@@ -737,6 +804,63 @@ describe("Secretary", () => {
     await secretary.onUpdate(message({ text: "routed" }));
     expect(delivered.map((e) => [e.message.text, e.canReply])).toEqual([["routed", false]]);
     await expect(secretary.reply(FRIEND, "no")).rejects.toThrow(/replies are off/);
+  });
+
+  it("explains Telegram's refusal of a reply out of its 24-hour window, other errors unchanged", async () => {
+    config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+    await connect();
+    const refuse = (description: string) => {
+      deps.callApi = async (method) => {
+        throw new GrammyError(
+          `Call to '${method}' failed!`,
+          { ok: false, error_code: 400, description },
+          method,
+          {},
+        );
+      };
+      secretary = new Secretary(deps);
+    };
+    refuse("Bad Request: BUSINESS_PEER_USAGE_MISSING");
+    // Nothing of theirs in the record.
+    const empty = secretary.reply(FRIEND, "late");
+    await expect(empty).rejects.toBeInstanceOf(SecretaryError);
+    await expect(empty).rejects.toThrow(
+      /only in chats where the other person wrote in the last 24 hours\. The record holds no message from them in this chat\. The owner can still answer themselves in Telegram\./,
+    );
+    // Their last word, by the record (the owner's own later message doesn't count).
+    await secretary.onUpdate(message({ text: "hello" }));
+    await secretary.onUpdate(
+      message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
+    );
+    await expect(secretary.reply(FRIEND, "late")).rejects.toThrow(
+      /they last wrote at 2023-11-14T22:15:00\.000Z\./,
+    );
+    // Any other refusal passes through as Telegram gave it.
+    refuse("Bad Request: chat not found");
+    const other = secretary.reply(FRIEND, "x");
+    await expect(other).rejects.toBeInstanceOf(GrammyError);
+    await expect(other).rejects.toThrow(/chat not found/);
+  });
+
+  it("lists when the other side last wrote, and the reply window by that record", async () => {
+    config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+    await connect();
+    await secretary.onUpdate(
+      message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "the owner first" }),
+    );
+    expect(secretary.chats()[0]).toMatchObject({ chatId: FRIEND, replyWindowOpen: false });
+    expect(secretary.chats()[0]?.lastIncoming).toBeUndefined();
+    await secretary.onUpdate(message({ text: "hello" }));
+    expect(secretary.chats()[0]).toMatchObject({
+      lastIncoming: 1_700_000_100_000,
+      replyWindowOpen: true,
+    });
+    // A day after their last word: closed, by the record.
+    clock = 1_700_000_100_000 + 24 * 60 * 60 * 1000;
+    expect(secretary.chats()[0]).toMatchObject({
+      lastIncoming: 1_700_000_100_000,
+      replyWindowOpen: false,
+    });
   });
 
   it("changes a chat's switches at runtime, over the config, and drops a change that matches it", async () => {

@@ -125,10 +125,16 @@ export interface TelegramClient {
    */
   history(chatId: number, page: HistoryPageQuery): Promise<HistoryPage>;
   /**
-   * Downloads a message's voice or video note into `file`, created (never replaced) mode 600;
-   * rejects when the message has no such note.
+   * Downloads a message's file into `file`, created (never replaced) mode 600: its photo (the
+   * largest size), document, video, audio, voice or video note, animation or sticker; rejects
+   * when the message has none such. Resolves to its MIME type and file name as Telegram reports
+   * them (the name for display only, never a path).
    */
-  downloadNote(chatId: number, messageId: number, file: string): Promise<void>;
+  downloadMedia(
+    chatId: number,
+    messageId: number,
+    file: string,
+  ): Promise<{ mime?: string; fileName?: string }>;
   /**
    * Whether the library's own session storage has a user's peer (its access hash), with no call
    * to Telegram: what a block and report needs (docs/design/spam-filter.md#the-request).
