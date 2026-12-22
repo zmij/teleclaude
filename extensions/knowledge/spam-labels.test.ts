@@ -1,12 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type {
+  BotChatRights,
   ButtonPress,
   ChatMemberInfo,
   ExtensionButton,
   ExtensionStorage,
   HelperAnswer,
   HelperAsk,
+  ModerationAction,
+  ModerationOutcome,
   ObservedEvent,
   ScreenMark,
   ScreenTarget,
@@ -134,7 +137,14 @@ function setup(section: unknown = SECTION) {
     labels: counter(),
     agreement: counter(),
     overrides: counter(),
+    actions: counter(),
   };
+  /** The bot's rights per chat (default: an administrator of a supergroup who may delete and ban). */
+  const rights = new Map<number, BotChatRights | Error>();
+  /** What the switchboard answers the next actions (default: done, with an audit id). */
+  const outcomes: ModerationOutcome[] = [];
+  const acts: { press: ButtonPress; action: ModerationAction }[] = [];
+  let nextAction = 40;
   let nextMessage = 500;
   const labels = new SpamLabels({
     ownerId: OWNER,
@@ -157,6 +167,19 @@ function setup(section: unknown = SECTION) {
       const answer = members.get(userId) ?? { status: "member", rights: [] };
       if (answer instanceof Error) throw answer;
       return answer;
+    },
+    rights: async (chatId) => {
+      const answer = rights.get(chatId) ?? {
+        status: chatId > 0 ? "private" : "administrator",
+        rights: chatId > 0 ? [] : ["can_delete_messages", "can_restrict_members"],
+        type: chatId > 0 ? "private" : "supergroup",
+      };
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+    act: async (press, action) => {
+      acts.push({ press, action });
+      return outcomes.shift() ?? { status: "done", summary: "done", actionId: ++nextAction };
     },
     send: async (chatId, text, options) => {
       sent.push({ chatId, text, options });
@@ -240,6 +263,9 @@ function setup(section: unknown = SECTION) {
     memberAsks,
     stored,
     metrics,
+    rights,
+    outcomes,
+    acts,
     flags,
     subject,
     project,
@@ -455,6 +481,10 @@ describe("the model's labels", () => {
         { text: "✅ Not spam", data: expect.stringMatching(/^s:.+:h$/) },
         { text: "🚫 Spam", data: expect.stringMatching(/^s:.+:s$/) },
       ],
+      [
+        { text: "🗑 Delete messages", data: expect.stringMatching(/^s:.+:a:d$/) },
+        { text: "⛔ Ban", data: expect.stringMatching(/^s:.+:a:b$/) },
+      ],
     ]);
     expect(h.own).toContain(flag.text);
     expect(h.flags.calls.at(-1)?.[1]).toEqual({ reason: "unsure", path: "knowledge" });
@@ -616,7 +646,14 @@ describe("a flag's presses", () => {
     const answer = await h.press(spam);
     expect(answer?.edit?.text).toContain("🚫 Spam: Eve (@eve) in Family, 1 message.");
     expect(answer?.edit?.text).toContain("1 concern(s) drawn from them were ended.");
-    expect(answer?.edit?.buttons).toEqual([[{ text: "✅ Not spam", data: expect.any(String) }]]);
+    // The actions stay: labelled spam is what they are for.
+    expect(answer?.edit?.buttons).toEqual([
+      [{ text: "✅ Not spam", data: expect.any(String) }],
+      [
+        { text: "🗑 Delete messages", data: expect.any(String) },
+        { text: "⛔ Ban", data: expect.any(String) },
+      ],
+    ]);
     expect(h.registry.get(concern.id)?.state).toBe("ended");
     expect(h.screener.holdingStarted()).toBe(true);
     expect(h.metrics.overrides.calls).toEqual([]);
@@ -703,6 +740,319 @@ describe("a flag's presses", () => {
       edit: {},
     });
     expect(await h.press("not ours")).toBeUndefined();
+  });
+});
+
+describe("a flag's actions (docs/design/spam-filter.md#part-2-acting-on-spam-in-the-bots-chats)", () => {
+  type Buttons = { text: string; data: string }[][];
+  const ADMIN = 50;
+  const WITH_MUTE = {
+    projects: {
+      default: {},
+      family: {
+        chats: [GROUP, -1002, SPAMMER],
+        collect: ["all"],
+        spam: { "min-labels": 2, actions: { mute: "ask" } },
+      },
+    },
+  };
+
+  /** Flags a sender's unsure message; the flag's buttons by their text. */
+  async function flagged(
+    h: ReturnType<typeof setup>,
+    msg: BotMessage = message(1, "buy now"),
+    access = false,
+  ) {
+    const subject = h.subject(msg, access);
+    await h.labels.labelled(
+      h.project(),
+      [
+        {
+          // Someone with access is asked about only on agreed spam (decision 32).
+          subject: access ? { ...subject, verdict: "spam", score: 0.99 } : subject,
+          label: access ? h.label("m1", "spam", 0.95) : h.label("m1", "unsure", 0.3),
+          text: "buy now",
+        },
+      ],
+      false,
+    );
+    return buttonsOf((h.sent.at(-1)?.options as { buttons: Buttons } | undefined)?.buttons);
+  }
+  function buttonsOf(buttons: Buttons | undefined): Record<string, string> {
+    return Object.fromEntries((buttons ?? []).flat().map((b) => [b.text, b.data]));
+  }
+
+  it("offers only what the bot may do, checked when the flag is sent, and names what it lacks", async () => {
+    const h = setup(WITH_MUTE);
+    expect(Object.keys(await flagged(h))).toEqual([
+      "✅ Not spam",
+      "🚫 Spam",
+      "🗑 Delete messages",
+      "⛔ Ban",
+      "🔇 Mute",
+    ]);
+
+    const lacks = setup(WITH_MUTE);
+    lacks.rights.set(GROUP, {
+      status: "administrator",
+      rights: ["can_delete_messages"],
+      type: "supergroup",
+    });
+    expect(Object.keys(await flagged(lacks))).toEqual([
+      "✅ Not spam",
+      "🚫 Spam",
+      "🗑 Delete messages",
+    ]);
+    const text = lacks.sent.at(-1)?.text;
+    expect(text).toContain("Ban needs the bot to be an administrator with the right to ban users.");
+    expect(text).toContain(
+      "Mute needs the bot to be an administrator with the right to ban users.",
+    );
+
+    const member = setup();
+    member.rights.set(GROUP, { status: "member", rights: [], type: "supergroup" });
+    expect(Object.keys(await flagged(member))).toEqual(["✅ Not spam", "🚫 Spam"]);
+    expect(member.sent.at(-1)?.text).toContain(
+      "Delete needs the bot to be an administrator there.",
+    );
+
+    const basic = setup(WITH_MUTE);
+    basic.rights.set(GROUP, { status: "administrator", rights: [], type: "group" });
+    expect(Object.keys(await flagged(basic))).toContain("⛔ Ban");
+    expect(basic.sent.at(-1)?.text).toContain("Mute works in supergroups only.");
+
+    const unknown = setup();
+    unknown.rights.set(GROUP, new Error("chat not found"));
+    expect(Object.keys(await flagged(unknown))).toEqual(["✅ Not spam", "🚫 Spam"]);
+    expect(unknown.sent.at(-1)?.text).toContain(
+      "No actions: the bot's rights there could not be read.",
+    );
+
+    // A channel posting can be banned, not muted; config off takes a button away.
+    const channel = setup(WITH_MUTE);
+    expect(
+      Object.keys(
+        await flagged(
+          channel,
+          message(1, "free crypto", {
+            from: { id: 136817688, name: "Channel_Bot", bot: true },
+            senderChat: { id: -100777, type: "channel", title: "Promo" },
+          }),
+        ),
+      ),
+    ).toEqual(["✅ Not spam", "🚫 Spam", "🗑 Delete messages", "⛔ Ban"]);
+    const off = setup({
+      projects: {
+        default: {},
+        family: { chats: [GROUP], collect: ["all"], spam: { actions: { ban: "off" } } },
+      },
+    });
+    expect(Object.keys(await flagged(off))).toEqual([
+      "✅ Not spam",
+      "🚫 Spam",
+      "🗑 Delete messages",
+    ]);
+    expect(h.acts).toEqual([]);
+  });
+
+  it("takes two presses: the first asks, Cancel goes back, Yes acts and labels the messages spam", async () => {
+    const h = setup();
+    const buttons = await flagged(h);
+    const ask = await h.press(buttons["⛔ Ban"] as string);
+    expect(ask?.edit?.text).toContain(
+      "⛔ Ban Eve (@eve) from Family and delete the 1 flagged message? They can't come back until unbanned (Undo); the deletion can't be undone.",
+    );
+    const question = buttonsOf(ask?.edit?.buttons as Buttons);
+    expect(Object.keys(question)).toEqual(["✅ Yes: Ban", "✖ Cancel"]);
+    expect(h.acts).toEqual([]);
+
+    const cancelled = await h.press(question["✖ Cancel"] as string);
+    expect(cancelled?.toast).toBe("Cancelled.");
+    expect(cancelled?.edit?.text).not.toContain("⛔ Ban Eve");
+    expect(Object.keys(buttonsOf(cancelled?.edit?.buttons as Buttons))).toContain("⛔ Ban");
+    // A Yes left over from the question is stale now.
+    expect((await h.press(question["✅ Yes: Ban"] as string))?.toast).toBe(
+      "This was already answered.",
+    );
+
+    await h.press(buttons["⛔ Ban"] as string);
+    h.outcomes.push({ status: "done", summary: "banned user 7", actionId: 77, deleted: 1 });
+    const done = await h.press(question["✅ Yes: Ban"] as string);
+    expect(h.acts.map((a) => a.action)).toEqual([
+      { kind: "ban", chatId: GROUP, senderId: SPAMMER, messageIds: [1] },
+    ]);
+    expect(h.acts[0]?.press.user.id).toBe(OWNER);
+    expect(done?.toast).toBe("Ban: done.");
+    expect(done?.edit?.text).toContain("🚫 Spam: Eve (@eve) in Family, 1 message.");
+    expect(done?.edit?.text).toContain(
+      "⛔ Banned: Eve (@eve) from Family. 1 message(s) deleted (Telegram skips any over 48 hours old).",
+    );
+    // Labelled spam by the owner, as 🚫 would; the actions done are gone, Undo is there.
+    expect(h.classifier.labelOf(GROUP, 1)).toMatchObject({ source: "owner", label: "spam" });
+    expect(Object.keys(buttonsOf(done?.edit?.buttons as Buttons))).toEqual([
+      "✅ Not spam",
+      "↩️ Undo ban",
+    ]);
+    expect(h.metrics.actions.calls.map((c) => c[1])).toEqual([
+      { action: "ban", outcome: "asked" },
+      { action: "ban", outcome: "cancelled" },
+      { action: "ban", outcome: "asked" },
+      { action: "ban", outcome: "done" },
+    ]);
+    expect(h.infos).toContain("knowledge.spam.action");
+  });
+
+  it("undoes a ban with one press, and offers it again", async () => {
+    const h = setup();
+    const buttons = await flagged(h);
+    await h.press(buttons["⛔ Ban"] as string);
+    h.outcomes.push({ status: "done", summary: "banned user 7", actionId: 77 });
+    const done = await h.press(`${(buttons["⛔ Ban"] as string).slice(0, -3)}y:b`);
+    const undo = buttonsOf(done?.edit?.buttons as Buttons)["↩️ Undo ban"] as string;
+    const undone = await h.press(undo);
+    expect(h.acts.at(-1)?.action).toEqual({ kind: "undo", actionId: 77 });
+    expect(undone?.edit?.text).toContain("↩️ Ban undone: Eve (@eve) may join Family again.");
+    expect(Object.keys(buttonsOf(undone?.edit?.buttons as Buttons))).toContain("⛔ Ban");
+    expect((await h.press(undo))?.toast).toBe("There is nothing to undo.");
+  });
+
+  it("drops a button whose right the bot lost since, and says why; a failure is said too", async () => {
+    const h = setup();
+    const buttons = await flagged(h);
+    await h.press(buttons["🗑 Delete messages"] as string);
+    h.outcomes.push({
+      status: "refused",
+      summary: "the bot lacks the admin right can_delete_messages there",
+      missing: { who: "bot", right: "can_delete_messages" },
+    });
+    const refused = await h.press(`${(buttons["🗑 Delete messages"] as string).slice(0, -3)}y:d`);
+    expect(refused?.edit?.text).toContain(
+      "⚠️ Delete was not done: the bot lacks the admin right can_delete_messages there.",
+    );
+    expect(refused?.edit?.text).toContain(
+      "Delete needs the bot to be an administrator with the right to delete messages.",
+    );
+    expect(Object.keys(buttonsOf(refused?.edit?.buttons as Buttons))).toEqual([
+      "✅ Not spam",
+      "🚫 Spam",
+      "⛔ Ban",
+    ]);
+    // Nothing was done: nothing labelled.
+    expect(h.classifier.labelOf(GROUP, 1)?.source).not.toBe("owner");
+
+    await h.press(buttons["⛔ Ban"] as string);
+    h.outcomes.push({ status: "failed", summary: "Telegram refused: Bad Request" });
+    const failed = await h.press(`${(buttons["⛔ Ban"] as string).slice(0, -3)}y:b`);
+    expect(failed?.edit?.text).toContain("⚠️ Ban failed: Telegram refused: Bad Request.");
+    expect(Object.keys(buttonsOf(failed?.edit?.buttons as Buttons))).toContain("⛔ Ban");
+  });
+
+  it("lets a group's administrator act within their rights, and refuses beyond them", async () => {
+    const h = setup();
+    const buttons = await flagged(h);
+    // Not an administrator: nothing.
+    expect((await h.press(buttons["⛔ Ban"] as string, 43))?.toast).toBe(
+      "Only the bot's owner or an administrator of Family can do this.",
+    );
+    // An administrator who may delete but not ban.
+    h.members.set(ADMIN, { status: "administrator", rights: ["can_delete_messages"] });
+    expect((await h.press(buttons["⛔ Ban"] as string, ADMIN))?.toast).toBe(
+      "You need the right can_restrict_members in Family for this.",
+    );
+    expect(h.metrics.actions.calls.at(-1)?.[1]).toEqual({ action: "ban", outcome: "refused" });
+    const ask = await h.press(buttons["🗑 Delete messages"] as string, ADMIN);
+    const yes = buttonsOf(ask?.edit?.buttons as Buttons)["✅ Yes: Delete"] as string;
+    // The switchboard, asking Telegram again, finds the right gone: nothing changes.
+    h.outcomes.push({
+      status: "refused",
+      summary: "you need the right can_delete_messages in the group",
+      missing: { who: "presser", right: "can_delete_messages" },
+    });
+    expect(await h.press(yes, ADMIN)).toEqual({
+      toast: "you need the right can_delete_messages in the group",
+    });
+    h.outcomes.push({ status: "done", summary: "deleted 1 message(s)", actionId: 5, deleted: 1 });
+    const done = await h.press(yes, ADMIN);
+    expect(h.acts.at(-1)?.press.user.id).toBe(ADMIN);
+    expect(done?.edit?.text).toContain("🗑 Deleted (by an administrator): 1 message(s) deleted");
+    // Their action labels at the administrators' weight.
+    expect(h.classifier.labelOf(GROUP, 1)).toMatchObject({ source: "admin", label: "spam" });
+  });
+
+  it("offers Delete and Revoke access in the bot's private chat, to the owner only", async () => {
+    const h = setup(WITH_MUTE);
+    const buttons = await flagged(
+      h,
+      message(3, "buy now", { chatId: SPAMMER, chatType: "private" }),
+      true,
+    );
+    expect(Object.keys(buttons)).toEqual([
+      "✅ Not spam",
+      "🚫 Spam",
+      "🗑 Delete messages",
+      "🔒 Revoke access",
+    ]);
+    h.members.set(ADMIN, { status: "administrator", rights: ["can_delete_messages"] });
+    expect((await h.press(buttons["🔒 Revoke access"] as string, ADMIN))?.toast).toBe(
+      "Only the bot's owner can do this.",
+    );
+    expect(h.memberAsks).toEqual([]);
+    const ask = await h.press(buttons["🔒 Revoke access"] as string);
+    expect(ask?.edit?.text).toContain(
+      "🔒 Take Eve (@eve)'s access to the bot away, as /revoke does?",
+    );
+    h.outcomes.push({
+      status: "done",
+      summary: "revoked private-message and group access for Eve",
+    });
+    const done = await h.press(
+      buttonsOf(ask?.edit?.buttons as Buttons)["✅ Yes: Revoke access"] as string,
+    );
+    expect(h.acts.at(-1)?.action).toEqual({
+      kind: "revoke",
+      chatId: SPAMMER,
+      senderId: SPAMMER,
+      messageIds: [3],
+    });
+    expect(done?.edit?.text).toContain("🔒 Revoked private-message and group access for Eve.");
+    expect(Object.keys(buttonsOf(done?.edit?.buttons as Buttons))).toEqual([
+      "✅ Not spam",
+      "🗑 Delete messages",
+    ]);
+    // Someone without access gets no Revoke button.
+    const stranger = setup(WITH_MUTE);
+    expect(
+      Object.keys(
+        await flagged(stranger, message(3, "buy now", { chatId: SPAMMER, chatType: "private" })),
+      ),
+    ).not.toContain("🔒 Revoke access");
+  });
+
+  it("offers nothing on a secretary chat's flag (later steps')", async () => {
+    const h = setup();
+    await h.labels.labelled(
+      h.project("personal"),
+      [
+        {
+          subject: h.screener.subjectOf({
+            type: "business-message",
+            chatId: 555,
+            chatName: "Stranger",
+            messageId: 3,
+            at: 0,
+            outgoing: false,
+            from: { id: 555, name: "Stranger" },
+            text: "hi dear",
+          }) as SpamSubject,
+          label: h.label("m1", "unsure", 0.2),
+          text: "hi dear",
+        },
+      ],
+      false,
+    );
+    expect(
+      Object.keys(buttonsOf((h.sent.at(-1)?.options as { buttons: Buttons } | undefined)?.buttons)),
+    ).toEqual(["✅ Not spam", "🚫 Spam"]);
   });
 });
 

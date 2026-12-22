@@ -12,6 +12,7 @@ import {
   type AppRequestAnswer,
   type AppRouteAnswer,
   type AppRouteTypeDefinition,
+  type BotChatRights,
   type ButtonAnswer,
   type ButtonEdit,
   type ButtonPress,
@@ -36,6 +37,8 @@ import {
   type HelperAnswer,
   type HelperAsk,
   type MetricDefinition,
+  type ModerationAction,
+  type ModerationOutcome,
   type ObservedEvent,
   type PermissionCheck,
   type PermissionVerdict,
@@ -307,6 +310,18 @@ export interface ExtensionHostDeps {
   /** Whether a person has access to the bot now (default: only the owner). */
   hasAccess?: (userId: number) => boolean;
   /**
+   * Acting on spam from a press on the screener's flag (`sdk.moderation`): the switchboard checks
+   * the presser, the bot's rights and the messages, and records the action. None: refused.
+   */
+  moderation?: {
+    rights: (chatId: number) => Promise<BotChatRights>;
+    act: (
+      extension: string,
+      press: ButtonPress,
+      action: ModerationAction,
+    ) => Promise<ModerationOutcome>;
+  };
+  /**
    * The bot's store file: handoff files of data the store's upgrades moved
    * out for an extension sit beside it (src/switchboard/handoff.ts). Without it,
    * extensions find none.
@@ -497,6 +512,8 @@ interface SectionChange {
 export class ExtensionHost {
   readonly #deps: ExtensionHostDeps;
   readonly #loaded = new Map<string, Loaded>();
+  /** Presses being handled, and whose: `sdk.moderation.act` takes only one of these. */
+  readonly #presses = new WeakMap<ButtonPress, string>();
   readonly #endpoints = new Map<string, { extension: string; definition: EndpointDefinition }>();
   readonly #routeTypes = new Map<
     string,
@@ -1084,6 +1101,29 @@ export class ExtensionHost {
             throw new Error("a screening mark needs a chat, a message and a valid mark");
           }
           return deps.screenMark?.(target, parsed) ?? { found: false };
+        },
+      },
+      moderation: {
+        rights: async (chatId) => {
+          if (host.#screener() !== loaded) {
+            throw new Error(`${name} is not the bot's screener`);
+          }
+          if (deps.moderation === undefined) {
+            throw new Error("this bot can't tell extensions its rights");
+          }
+          return deps.moderation.rights(chatId);
+        },
+        act: async (press, action) => {
+          if (host.#screener() !== loaded) {
+            throw new Error(`${name} is not the bot's screener`);
+          }
+          if (host.#presses.get(press) !== name) {
+            throw new Error("an action needs the press being handled");
+          }
+          if (deps.moderation === undefined) {
+            throw new Error("this bot can't act on spam for extensions");
+          }
+          return deps.moderation.act(name, press, action);
         },
       },
       metrics: {
@@ -2015,8 +2055,15 @@ export class ExtensionHost {
       await answer();
       return true;
     }
+    const pressed: ButtonPress = { ...press, data: rest.slice(colon + 1) };
+    this.#presses.set(pressed, loaded.name);
     try {
-      const result = await loaded.onPress({ ...press, data: rest.slice(colon + 1) });
+      let result: ButtonAnswer | undefined;
+      try {
+        result = await loaded.onPress(pressed);
+      } finally {
+        this.#presses.delete(pressed); // an action is asked while the press is handled, not later
+      }
       if (result?.ephemeral !== undefined && ephemeral !== undefined) {
         const { text, buttons } = result.ephemeral;
         await ephemeral(

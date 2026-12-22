@@ -1279,7 +1279,55 @@ owner allowed that one lookup ([decision 23](#decisions)).
    - **Not built:** the classifier's explanation on the flag (only hashes are kept), and
      per-place label keys: a secretary chat and the bot's private chat with the same person share
      the chat id the labels are keyed by, as in step 3.
-6. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks.
+6. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks. As
+   built:
+   - **The SDK** (`src/extension-sdk/index.ts`): `sdk.moderation.rights(chat)` (the bot's status,
+     rights and the chat's type, asked of Telegram) and `sdk.moderation.act(press, action)`, the
+     bot's screener's only. An action is `delete`, `ban`, `mute` or `revoke` on a sender in a chat,
+     named by the flagged messages (1 to 100), or `undo` of an earlier ban or mute by its record's
+     id. `act` takes only the press the extension is handling at that moment (the host keeps the
+     presses it hands out, so one kept for later, or made up, is refused); refusals come back as
+     answers (`refused`, with the right missing and whose), Telegram's errors as `failed`.
+     `missingRight` is the one rule both sides use: delete needs `can_delete_messages` in a
+     supergroup (any administrator of a basic group, nothing in a private chat), ban and mute
+     `can_restrict_members`, mute a supergroup, the creator holds every right.
+   - **The switchboard checks** (`src/switchboard/moderation.ts`): the presser (the owner; in a
+     group its creator or an administrator with the action's right, `getChatMember` at the press,
+     a failed lookup refusing; revoke and private chats the owner's only), the bot's right again
+     (`getChat` and `getChatMember`, not the admin tools' minute-long cache), and the messages: at
+     least one of them must be the named sender's in that chat as the store keeps it (a chat's
+     posts, whose `from` is Telegram's stand-in account, for a channel's id), and delete touches
+     only those. Never the owner, the bot, or a group in itself.
+   - **The calls:** `deleteMessages`; `banChatMember`, or `banChatSenderChat` for a channel, then
+     the delete where the bot and the presser may delete (else the ban stands and the outcome says
+     why the messages stayed); `restrictChatMember` with every permission off, with no end date
+     (until undone: nothing measured a duration); `/revoke`'s effect through the access request's
+     revoke (both scopes, or a peer bot); undo by `unbanChatMember` (`only_if_banned`),
+     `unbanChatSenderChat`, or `restrictChatMember` with every permission on. Deleted messages are
+     marked deleted in the store and kept until retention.
+   - **Recorded** in `admin_actions`, as the admin tools record theirs, under three new admin kinds
+     the switchboard alone builds (`ban-sender-chat`, `unban-sender-chat`, `revoke-access`; an
+     admin request naming them is refused), `requested_by` naming the extension and the presser
+     (`the owner`, or `administrator <id>`); logs `moderation.action` and `moderation.refused`, by
+     ids only.
+   - **The flag** (`extensions/knowledge/spam-labels.ts`): when it is sent, the bot's rights decide
+     the row of actions (Delete, Ban, and Mute only with `actions.mute: ask`, in groups; Delete,
+     and Revoke access for someone with access, in the bot's private chat; none in secretary
+     chats yet), and a line names each the bot lacks the right for. The first press turns the flag
+     into the question with ✅ Yes and ✖ Cancel; the second asks the switchboard. Done, the flag
+     says what was done (and anything that couldn't be), the messages are labelled spam as 🚫
+     would (an administrator's at `admin-weight`), and a ban or a mute leaves ↩️ Undo, one press,
+     kept until pressed (no time limit was measured). A right the bot lost meanwhile drops the
+     button and adds the line; a presser the switchboard refuses gets a toast and nothing changes.
+     A Yes or Undo already answered is stale. The extension checks the presser too, so an
+     administrator without the right is told at the first press.
+   - **Telemetry:** `teleclaude.knowledge.spam.actions` (`action`: delete, ban, mute, revoke, undo;
+     `outcome`: asked, cancelled, done, refused, failed), the log `knowledge.spam.action` (chat,
+     action, outcome, owner or admin with the presser's id, the missing right) and the span
+     `knowledge spam action` around the switchboard's call.
+   - **Config:** `actions` with `delete`, `ban`, `mute` and `revoke`, each `ask` or `off` (Mute
+     `off` by default, decision 20); `automatic` takes only `[]` (decision 19);
+     `block-and-report` is refused until step 8.
 7. **Secretary chats:** their signals and flags, delete through chat automation.
 8. **Block and report** through the envoy: the request, its checks, its audit, the button.
 

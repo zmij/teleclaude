@@ -40,6 +40,11 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *           flags: # where flags go: the owner's private chat unless a group names another
  *             groups:
  *               -1001234567890: { chat: -1009876543210, topic: 12 }
+ *           actions: # the flag's buttons, each ask (two presses) or off; never automatic
+ *             delete: ask
+ *             ban: ask # deletes the flagged messages with it
+ *             mute: off # supergroups; until undone
+ *             revoke: ask # the bot's private chats: as /revoke
  * ```
  */
 
@@ -119,7 +124,31 @@ export interface SpamConfig {
   trustLabelledSenders: boolean;
   /** Where a group's flags go instead of the owner's private chat (decision 13). */
   flags: { groups: ReadonlyMap<number, FlagPlace> };
+  /**
+   * The actions a flag offers (docs/design/spam-filter.md#part-2-acting-on-spam-in-the-bots-chats):
+   * `ask` (a button, two presses) or `off`. Never automatic (decision 19).
+   */
+  actions: SpamActions;
 }
+
+/** `actions:`: each a button on the flag (`ask`) or none (`off`). */
+export interface SpamActions {
+  /** 🗑 Delete the flagged messages (groups and the bot's private chats). */
+  delete: "ask" | "off";
+  /** ⛔ Ban, deleting the flagged messages with it (groups; decision 20). */
+  ban: "ask" | "off";
+  /** 🔇 Mute until undone (supergroups): off unless the owner asks for it (decision 20). */
+  mute: "ask" | "off";
+  /** 🔒 Revoke access, as /revoke (the bot's private chats; someone with access). */
+  revoke: "ask" | "off";
+}
+
+export const DEFAULT_SPAM_ACTIONS: Readonly<SpamActions> = {
+  delete: "ask",
+  ban: "ask",
+  mute: "off",
+  revoke: "ask",
+};
 
 /** A chat (and topic) a group's flags go to: its administrators' chat. */
 export interface FlagPlace {
@@ -141,10 +170,11 @@ export const DEFAULT_SPAM: Readonly<SpamConfig> = {
   adminWeight: 0.75,
   trustLabelledSenders: true,
   flags: { groups: new Map() },
+  actions: DEFAULT_SPAM_ACTIONS,
 };
 
 /** `spam:` keys the design names that later steps build: refused until then. */
-const SPAM_LATER_KEYS = ["drift-sample", "signals", "actions"];
+const SPAM_LATER_KEYS = ["drift-sample", "signals"];
 const SPAM_KEYS = [
   "thresholds",
   "min-labels",
@@ -154,7 +184,45 @@ const SPAM_KEYS = [
   "admin-weight",
   "trust-labelled-senders",
   "flags",
+  "actions",
 ];
+
+/** `actions:` keys of later steps (secretary chats' block and report): refused until then. */
+const ACTIONS_LATER_KEYS = ["block-and-report"];
+
+/** `actions:` (docs/design/spam-filter.md#config): ask or off each; `automatic` only empty. */
+function parseActions(value: unknown, where: string): SpamActions {
+  if (value === undefined || value === null) {
+    return { ...DEFAULT_SPAM_ACTIONS };
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where} must be a map of actions to ask or off`);
+  }
+  for (const key of Object.keys(value)) {
+    if (ACTIONS_LATER_KEYS.includes(key)) {
+      throw new Error(`${where}.${key} is not built yet (docs/design/spam-filter.md#steps)`);
+    }
+  }
+  checkKeys(value, ["delete", "ban", "mute", "revoke", "automatic"], where);
+  const automatic = value.automatic;
+  if (
+    automatic !== undefined &&
+    automatic !== null &&
+    !(Array.isArray(automatic) && automatic.length === 0)
+  ) {
+    throw new Error(
+      `${where}.automatic must be empty: nothing is done without a press (docs/design/spam-filter.md#decisions, decision 19)`,
+    );
+  }
+  const one = (key: keyof SpamActions): "ask" | "off" => {
+    const v = value[key] ?? DEFAULT_SPAM_ACTIONS[key];
+    if (v !== "ask" && v !== "off") {
+      throw new Error(`${where}.${key} must be ask or off`);
+    }
+    return v;
+  };
+  return { delete: one("delete"), ban: one("ban"), mute: one("mute"), revoke: one("revoke") };
+}
 
 /** A number from 0 to 1 (`above0`: above 0). */
 function fraction(value: unknown, where: string, above0 = false): number {
@@ -224,6 +292,7 @@ export function parseSpam(value: unknown, where: string): SpamConfig | undefined
       ...DEFAULT_SPAM,
       thresholds: { ...DEFAULT_SPAM.thresholds },
       flags: { groups: new Map() },
+      actions: { ...DEFAULT_SPAM_ACTIONS },
     };
   }
   if (!isMap(value)) {
@@ -288,6 +357,7 @@ export function parseSpam(value: unknown, where: string): SpamConfig | undefined
     adminWeight,
     trustLabelledSenders: trust,
     flags: parseFlags(value.flags, `${where}.flags`),
+    actions: parseActions(value.actions, `${where}.actions`),
   };
 }
 

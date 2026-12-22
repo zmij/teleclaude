@@ -147,6 +147,11 @@ export type AdminAction =
       /** Stored messages show it is a bot. */
       knownBot?: boolean;
     }
+  // Built by the switchboard for a press on an extension's spam flag
+  // (docs/design/spam-filter.md#part-2-acting-on-spam-in-the-bots-chats), never parsed from an
+  // admin request: a channel sender banned or unbanned, a person's access revoked.
+  | { kind: "ban-sender-chat" | "unban-sender-chat"; senderChatId: number }
+  | { kind: "revoke-access"; userId: number }
   // Built by the switchboard for the bots request (managed bots), never parsed from an admin request.
   | { kind: "managed-token"; botId: number; username?: string }
   | {
@@ -224,6 +229,10 @@ export const ACTIONS: Record<AdminKind, ActionSpec> = {
   // A new token, or who may use a bot the owner owns: the owner's call, whatever the policy.
   "managed-token": { noChat: true, local: true, alwaysConfirm: true },
   "managed-access": { noChat: true, local: true, alwaysConfirm: true },
+  // A spam flag's actions: confirmed by the flag's own second press, never by the policy.
+  "ban-sender-chat": { right: "can_restrict_members", destructive: true },
+  "unban-sender-chat": { right: "can_restrict_members" },
+  "revoke-access": { noChat: true, local: true, destructive: true },
 };
 
 /** Whether an action waits for the owner's confirmation under a policy. */
@@ -404,6 +413,12 @@ export function apiCall(
       return { method: "getChatMember", params: { ...chat, user_id: action.userId } };
     case "member-count":
       return { method: "getChatMemberCount", params: chat };
+    case "ban-sender-chat":
+    case "unban-sender-chat":
+      return {
+        method: action.kind === "ban-sender-chat" ? "banChatSenderChat" : "unbanChatSenderChat",
+        params: { ...chat, sender_chat_id: action.senderChatId },
+      };
     default:
       return undefined;
   }
@@ -470,6 +485,12 @@ export function describeAction(action: AdminAction, chat: string): string {
         .join(" and ");
       return `give ${who} ${scopes} access: their messages to the bot will reach the session`;
     }
+    case "ban-sender-chat":
+      return `BAN the chat ${action.senderChatId} from posting in ${chat}`;
+    case "unban-sender-chat":
+      return `unban the chat ${action.senderChatId} in ${chat}`;
+    case "revoke-access":
+      return `revoke the access of user ${action.userId} to the bot`;
     case "managed-token": {
       const bot = action.username !== undefined ? `@${action.username}` : `bot ${action.botId}`;
       return (
@@ -734,6 +755,13 @@ export function parseAdminAction(value: unknown): AdminAction {
     case "grant-access":
       // Only the switchboard builds it, after resolving who it is for (the access request).
       throw new AdminActionError("grant access with the access request, not an admin action");
+    case "ban-sender-chat":
+    case "unban-sender-chat":
+    case "revoke-access":
+      // Only the switchboard builds them, for a press on a spam flag.
+      throw new AdminActionError(
+        "ban a channel sender or revoke access from a spam flag's buttons, not an admin action",
+      );
     case "managed-token":
     case "managed-access":
       // Only the switchboard builds them (the bots request).
