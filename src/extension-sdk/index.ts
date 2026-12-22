@@ -322,6 +322,14 @@ export interface ExtensionSdk<C = unknown> {
     /** Sends the owner a file (a document), from a path on this machine. */
     ownerFile: (file: string, caption?: string) => Promise<number[]>;
     /**
+     * A person's standing in a group, asked of Telegram now (`getChatMember`, never cached): their
+     * status (`creator`, `administrator`, `member`, `restricted`, `left`, `kicked`) and the
+     * administrator rights switched on (`can_delete_messages`, ...). For a press that only an
+     * administrator may make (docs/design/spam-filter.md#group-administrators). Rejects when
+     * Telegram can't tell: the caller refuses then, never allows.
+     */
+    member: (chatId: number, userId: number) => Promise<ChatMemberInfo>;
+    /**
      * Takes the next document the owner sends the bot in their private chat
      * whose file name `accepts` takes, within `timeoutMs`: the switchboard
      * downloads it, deletes the owner's message from Telegram at once, and
@@ -882,6 +890,8 @@ export type ObservedEvent =
       chatType: string;
       /** The chat's username, if it has one (untrusted). */
       chatUsername?: string;
+      /** A group's title (untrusted). */
+      chatTitle?: string;
       /** Its kind (text, photo, voice, sticker, ...: src/shared/exclude.ts). */
       kind?: string;
       threadId?: number;
@@ -1553,6 +1563,13 @@ export interface SessionCommandDefinition {
   name: string;
   description: string;
   handle: (args: string, caller: Caller) => Promise<string>;
+}
+
+/** A person's standing in a group (`sdk.telegram.member`). */
+export interface ChatMemberInfo {
+  status: string;
+  /** The administrator rights switched on, as Telegram names them (`can_delete_messages`). */
+  rights: string[];
 }
 
 /** A button an extension sends. */

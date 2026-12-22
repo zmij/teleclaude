@@ -33,6 +33,13 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *           thresholds: { spam: 0.9, clean: 0.2 }
  *           min-labels: 50
  *           hold: owner-confirmed
+ *           ask-below: 0.5 # the model's confidence under which the owner is asked
+ *           model-weight: 0.5 # a model label against an owner label's 1
+ *           admin-weight: 0.75 # a group administrator's label
+ *           trust-labelled-senders: true # the owner's ham on a sender: no more flags for them there
+ *           flags: # where flags go: the owner's private chat unless a group names another
+ *             groups:
+ *               -1001234567890: { chat: -1009876543210, topic: 12 }
  * ```
  */
 
@@ -99,27 +106,113 @@ export interface SpamConfig {
    * (decision 6), the one choice so far.
    */
   hold: "owner-confirmed";
+  /**
+   * The model's confidence under which its label counts as unsure, and the owner is asked
+   * (decision 7); also how sure it must be for a disagreement with the classifier to be strong.
+   */
+  askBelow: number;
+  /** What a model label adds, against an owner label's 1 (decision 5). */
+  modelWeight: number;
+  /** What a group administrator's label adds (decision 12). */
+  adminWeight: number;
+  /** The owner's ham label on a sender keeps their later messages in that chat unflagged (decision 10). */
+  trustLabelledSenders: boolean;
+  /** Where a group's flags go instead of the owner's private chat (decision 13). */
+  flags: { groups: ReadonlyMap<number, FlagPlace> };
 }
 
-/** The design's starting values (decisions 5, 6 and 9). */
+/** A chat (and topic) a group's flags go to: its administrators' chat. */
+export interface FlagPlace {
+  chat: number;
+  topic?: number;
+}
+
+/**
+ * The design's starting values (decisions 5, 6, 9, 10 and 12). `ask-below` is a starting guess
+ * until step 1's measurement of the share of unsure labels sets it (decision 7): a label the
+ * model itself gives under even odds is taken as unsure.
+ */
 export const DEFAULT_SPAM: Readonly<SpamConfig> = {
   thresholds: { spam: 0.9, clean: 0.2 },
   minLabels: 50,
   hold: "owner-confirmed",
+  askBelow: 0.5,
+  modelWeight: 0.5,
+  adminWeight: 0.75,
+  trustLabelledSenders: true,
+  flags: { groups: new Map() },
 };
 
 /** `spam:` keys the design names that later steps build: refused until then. */
-const SPAM_LATER_KEYS = [
+const SPAM_LATER_KEYS = ["drift-sample", "signals", "actions"];
+const SPAM_KEYS = [
+  "thresholds",
+  "min-labels",
+  "hold",
   "ask-below",
   "model-weight",
   "admin-weight",
-  "drift-sample",
   "trust-labelled-senders",
   "flags",
-  "signals",
-  "actions",
 ];
-const SPAM_KEYS = ["thresholds", "min-labels", "hold"];
+
+/** A number from 0 to 1 (`above0`: above 0). */
+function fraction(value: unknown, where: string, above0 = false): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value > 1 ||
+    (above0 ? value <= 0 : value < 0)
+  ) {
+    throw new Error(`${where} must be a number ${above0 ? "above 0, up to 1" : "from 0 to 1"}`);
+  }
+  return value;
+}
+
+/** A chat id as a config key or value (YAML map keys come as strings). */
+function chatId(value: unknown, where: string): number {
+  const id = typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value) : value;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id === 0) {
+    throw new Error(`${where} must be a chat id`);
+  }
+  return id;
+}
+
+/** `flags:` (decision 13): `groups`, each group's flags to a chat and topic. */
+function parseFlags(value: unknown, where: string): SpamConfig["flags"] {
+  if (value === undefined || value === null) {
+    return { groups: new Map() };
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where} must be a map with groups`);
+  }
+  checkKeys(value, ["groups"], where);
+  const groups = new Map<number, FlagPlace>();
+  const groupsValue = value.groups ?? {};
+  if (!isMap(groupsValue)) {
+    throw new Error(`${where}.groups must be a map of group ids to { chat, topic }`);
+  }
+  for (const [key, place] of Object.entries(groupsValue)) {
+    const group = chatId(key, `${where}.groups key ${key}`);
+    if (group > 0) {
+      throw new Error(`${where}.groups key ${key} must be a group's id`);
+    }
+    if (!isMap(place)) {
+      throw new Error(`${where}.groups.${key} must be a map with chat (and topic)`);
+    }
+    checkKeys(place, ["chat", "topic"], `${where}.groups.${key}`);
+    const chat = chatId(place.chat, `${where}.groups.${key}.chat`);
+    const topic = place.topic;
+    if (
+      topic !== undefined &&
+      (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0)
+    ) {
+      throw new Error(`${where}.groups.${key}.topic must be a topic id`);
+    }
+    groups.set(group, { chat, ...(topic !== undefined && { topic: topic as number }) });
+  }
+  return { groups };
+}
 
 /** A project's `spam:`: true (the defaults), false or absent (off), or a map. */
 export function parseSpam(value: unknown, where: string): SpamConfig | undefined {
@@ -127,7 +220,11 @@ export function parseSpam(value: unknown, where: string): SpamConfig | undefined
     return undefined;
   }
   if (value === true) {
-    return { ...DEFAULT_SPAM, thresholds: { ...DEFAULT_SPAM.thresholds } };
+    return {
+      ...DEFAULT_SPAM,
+      thresholds: { ...DEFAULT_SPAM.thresholds },
+      flags: { groups: new Map() },
+    };
   }
   if (!isMap(value)) {
     throw new Error(`${where} must be true, false or a map`);
@@ -164,10 +261,33 @@ export function parseSpam(value: unknown, where: string): SpamConfig | undefined
   if (hold !== "owner-confirmed") {
     throw new Error(`${where}.hold must be owner-confirmed`);
   }
+  const askBelow = fraction(value["ask-below"] ?? DEFAULT_SPAM.askBelow, `${where}.ask-below`);
+  const modelWeight = fraction(
+    value["model-weight"] ?? DEFAULT_SPAM.modelWeight,
+    `${where}.model-weight`,
+    true,
+  );
+  const adminWeight = fraction(
+    value["admin-weight"] ?? DEFAULT_SPAM.adminWeight,
+    `${where}.admin-weight`,
+    true,
+  );
+  if (modelWeight > adminWeight) {
+    throw new Error(`${where}.model-weight must not be above admin-weight`);
+  }
+  const trust = value["trust-labelled-senders"] ?? DEFAULT_SPAM.trustLabelledSenders;
+  if (typeof trust !== "boolean") {
+    throw new Error(`${where}.trust-labelled-senders must be true or false`);
+  }
   return {
     thresholds: { spam: spam as number, clean: clean as number },
     minLabels,
     hold,
+    askBelow,
+    modelWeight,
+    adminWeight,
+    trustLabelledSenders: trust,
+    flags: parseFlags(value.flags, `${where}.flags`),
   };
 }
 

@@ -356,6 +356,17 @@ export class Registry {
       .run(id, MAX_MESSAGES, id);
   }
 
+  /** The live concerns drawn from a message (by the caller's id for it). */
+  liveFrom(message: string): ConcernRecord[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT c.* FROM concerns c JOIN concern_messages m ON m.concern_id = c.id
+         WHERE m.message = ? AND c.state = 'live' ORDER BY c.id`,
+      )
+      .all(message) as unknown as ConcernRow[];
+    return rows.map((row) => this.#record(row));
+  }
+
   get(id: number): ConcernRecord | undefined {
     const row = this.#db.prepare("SELECT * FROM concerns WHERE id = ?").get(id) as
       | ConcernRow

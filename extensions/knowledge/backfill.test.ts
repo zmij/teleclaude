@@ -25,6 +25,7 @@ import {
 import { type KnowledgeConfig, parseKnowledgeSection } from "./config.js";
 import { Registry } from "./core/registry.js";
 import { Knowledge, type KnowledgeDeps } from "./knowledge.js";
+import type { SpamLabels } from "./spam-labels.js";
 
 const OWNER = 100;
 const CHAT = -1001;
@@ -248,6 +249,7 @@ function harness(
   sessionMessages?: StoredSessionMessageView[],
   secretaryMessages?: StoredSecretaryMessage[],
   transcription?: NoteTranscription,
+  extra: Partial<KnowledgeDeps> = {},
 ): Harness {
   const registry = shared?.registry ?? new Registry(new DatabaseSync(":memory:"));
   const config: KnowledgeConfig = parseKnowledgeSection(section, { where: "x" });
@@ -303,7 +305,7 @@ function harness(
     },
     log: { debug: () => {}, info: () => {}, warn: () => {} },
   };
-  const knowledge = new Knowledge(deps);
+  const knowledge = new Knowledge({ ...deps, ...extra });
   const fire = async () => {
     const due = h.timers.filter((timer) => !timer.cancelled);
     h.timers.length = 0;
@@ -489,6 +491,64 @@ describe("/concerns backfill", () => {
       // Ended at the later batch's time, not at the backfill's.
       endedAt: later[1]?.at,
     });
+  });
+
+  it("has the pass label a screening project's messages, as history (docs/design/spam-filter.md#backfill)", async () => {
+    const section = structuredClone(SECTION) as { projects: { family: Record<string, unknown> } };
+    section.projects.family.spam = true;
+    const labelled: { refs: string[]; history: boolean }[] = [];
+    const subjects: number[] = [];
+    const h = harness(
+      [
+        stored(FAMILY, undefined, NOW - 5 * DAY, "free crypto", { via: "other" }),
+        stored(FAMILY, undefined, NOW - 5 * DAY + 1, "an answer", {
+          via: "own",
+          from: { id: 0, name: "the bot", bot: true },
+        }),
+      ],
+      undefined,
+      section,
+      undefined,
+      undefined,
+      undefined,
+      {
+        spam: {
+          subject: () => undefined,
+          storedSubject: (message, secretary) => {
+            if ((message as StoredMessage).via === "own" || secretary) return undefined;
+            subjects.push(message.messageId);
+            return {
+              chat: message.chatId,
+              message: message.messageId,
+              secretary: false,
+              sender: message.from.id,
+              context: "group",
+              hashes: ["00"],
+              access: false,
+              verdict: "untrained",
+              score: 0.5,
+              at: message.at,
+            };
+          },
+          labels: {
+            called: () => {},
+            labelled: async (
+              _project: unknown,
+              items: { label: { ref: string } }[],
+              history: boolean,
+            ) => {
+              labelled.push({ refs: items.map((item) => item.label.ref), history });
+            },
+          } as unknown as SpamLabels,
+        },
+      },
+    );
+    h.answers.push({ data: { spam: [["m1", "spam", 0.9, "crypto"]] } });
+    await h.command("family");
+    await h.press(startData(h));
+    expect(h.asks[0]?.data).toMatchObject({ spamLabel: ["m1"] });
+    expect(subjects).toHaveLength(1);
+    expect(labelled).toEqual([{ refs: ["m1"], history: true }]);
   });
 
   it("applies the project's collection policy, as the live path does", async () => {

@@ -16,6 +16,7 @@ import {
   type ButtonEdit,
   type ButtonPress,
   type Caller,
+  type ChatMemberInfo,
   COMMAND_NAME,
   type ConfigChangeResult,
   type DocumentClaim,
@@ -325,6 +326,8 @@ export interface ExtensionHostDeps {
     download?: (fileId: string) => Promise<Buffer>;
     /** Deletes a message (a claimed document's). */
     deleteMessage?: (chatId: number, messageId: number) => Promise<void>;
+    /** A person's status and rights in a group, asked of Telegram now (default: refused). */
+    member?: (chatId: number, userId: number) => Promise<ChatMemberInfo>;
     /** Edits a text message the bot sent (default: refused). */
     edit?: (
       chatId: number,
@@ -994,6 +997,12 @@ export class ExtensionHost {
           return deps.telegram.sendFile(deps.bot.ownerId, file, caption);
         },
         takeOwnerDocument: (claim) => host.#claim(name, claim),
+        member: async (chatId, userId) => {
+          if (deps.telegram.member === undefined) {
+            throw new Error("this bot can't look up group members for extensions");
+          }
+          return deps.telegram.member(chatId, userId);
+        },
         edit: async (chatId, messageId, text, options = {}) => {
           if (deps.telegram.edit === undefined) {
             throw new Error("this bot can't edit extensions' messages");

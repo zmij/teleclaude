@@ -3853,6 +3853,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       chatId: message.chat.id,
       chatType: message.chat.type,
       ...(message.chat.username !== undefined && { chatUsername: message.chat.username }),
+      ...("title" in message.chat &&
+        message.chat.title !== undefined && { chatTitle: message.chat.title }),
       kind: messageKind(message as unknown as Record<string, unknown>),
       ...(threadId !== undefined && { threadId }),
       messageId: message.message_id,
@@ -6290,6 +6292,22 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             formatted.entities.length > 0 && { entities: formatted.entities }),
           reply_markup: extensionKeyboard(options.buttons ?? []),
         });
+      },
+      // A presser's standing, asked at the press (docs/design/spam-filter.md#group-administrators).
+      member: async (chatId, userId) => {
+        const member = (await telegram.callApi("getChatMember", {
+          chat_id: chatId,
+          user_id: userId,
+        })) as Record<string, unknown> | null;
+        if (member === null || typeof member !== "object" || typeof member.status !== "string") {
+          throw new Error("Telegram gave no member status");
+        }
+        return {
+          status: member.status,
+          rights: Object.entries(member)
+            .filter(([key, on]) => key.startsWith("can_") && on === true)
+            .map(([key]) => key),
+        };
       },
     },
     history: (query) => store.storedMessages(query),

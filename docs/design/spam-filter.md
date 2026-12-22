@@ -1224,7 +1224,61 @@ owner allowed that one lookup ([decision 23](#decisions)).
      message; until then a stranger who never addressed the bot has no button that releases it.
 5. **Labels in the extraction pass:** the task's addition, the checker's, concerns from spam
    refused, the classifier trained, flags on unsure and disagreement, the `/concerns` Spam page,
-   telemetry; the backfill's labels.
+   telemetry; the backfill's labels. As built:
+   - **The labels are compact:** the task (`SPAM_TASK` in `extensions/knowledge/extractor.ts`,
+     added only when the batch holds screened messages) asks for `spam: [[ref, label, confidence]]`,
+     a fourth item, the reason, on spam; the data names the refs to label (`spamLabel`, right
+     after the excluded categories, so it comes before the messages). Thirty labels are about
+     750 characters of JSON (some 250 to 300 tokens), against some 2,100 in the object form; the
+     checker takes either. The helper path's answer limit (2,000 tokens) is unchanged: the
+     labels fit beside the extraction's own answer, though a full batch's worst case hasn't been
+     measured. The data the helper shows is cut at 32 KiB, which a batch of 30 long messages can
+     pass already; the task says to label only the messages shown in full, and a ref never
+     labelled is simply not trained. Raising that cut for side asks, or bounding a batch by what
+     is shown, is left to a separate change.
+   - **The checker** (`checkSpamLabel`) takes the answer as untrusted: a ref not asked for, an
+     unknown label or reason, a confidence outside 0 to 1 and a second label for a ref are
+     refused; spam with no reason is `other` (`extensions/knowledge/spam/reasons.ts`). A
+     concern's `from` leaves out refs labelled spam, and one drawn only from them is refused; a
+     batch labelled all spam moves no conversation end.
+   - **Training** (`extensions/knowledge/spam-labels.ts`): spam and ham labels train at
+     `model-weight` (0.5), `unsure` doesn't; the message's mark gains the model's label. The
+     features are the ones the screener hashed for the message (kept for the last 500), so no
+     text is kept for training. A label call is counted on `teleclaude.knowledge.spam.model.calls`
+     (`combined`; `ok`, `refused`, `failed`), the labels on `.model.labels`, the agreement with
+     the verdict on `.agreement`, the owner's and administrators' overrides on `.overrides`; the
+     tokens go through the helpers' metering as before. There is no gauge in the extension SDK,
+     so the classifier's label count is on the Spam page and in `/teleclaude status` only.
+   - **The flag** (decision 7): an unsure label, one below `ask-below` (0.5 to start, a guess to
+     be moved on the agreement the page shows), or a strong disagreement (a trained `clean`
+     verdict against a spam label at or above `ask-below`, or `spam` against such a ham label).
+     People with access are asked only on agreed spam (decision 32), and the extraction pass
+     never reads a message the classifier marks spam; so until the drift sample (decision 3) the
+     flags are about bots, channel posts and secretary chats' other side. A sender the owner
+     labelled ham in that chat isn't asked about (decision 10, `trust-labelled-senders`). One flag
+     per sender and chat, kept in the extension's storage with its messages' ids and hashed
+     features (at most 100) and a 200-character excerpt while it is open; a later label edits
+     the open flag. It is plain text, sent silently to the owner's private chat or to
+     `flags.groups`' chat and topic. ✅ Not spam and 🚫 Spam are one row; the actions of steps 6
+     to 8 go in a row of their own.
+   - **A press** edits the flag to its outcome. The owner's label wins and withdraws the model's
+     labels on that sender and chat that disagree; Not spam releases what the screener held
+     (`sdk.screen.mark` with the owner's label), Spam ends the live concerns every message of
+     which the owner labelled spam (decision 16, `Registry.liveFrom`). In a group, an
+     administrator may press too (decision 12): `sdk.telegram.member` (new; the switchboard's
+     `getChatMember`) is asked at the press, and the label counts at `admin-weight` (0.75), in
+     that group. A press on a flag no longer stored says so.
+   - **The backfill** labels as the live pass does and flags nothing: a disagreement is counted
+     and the last 20 are listed on the Spam page.
+   - **The Spam page:** a 🛡 Spam view in the `/concerns` dialogue, read-only, and
+     `/concerns spam`, which also takes `label`, `forget` and `reset` (the last with a
+     confirmation). The settings stay in the config.
+   - **Config:** `ask-below`, `model-weight`, `admin-weight` (not below `model-weight`),
+     `trust-labelled-senders` and `flags.groups` (a group's id to `{ chat, topic }`);
+     `drift-sample`, `signals` and `actions` are still refused.
+   - **Not built:** the classifier's explanation on the flag (only hashes are kept), and
+     per-place label keys: a secretary chat and the bot's private chat with the same person share
+     the chat id the labels are keyed by, as in step 3.
 6. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks.
 7. **Secretary chats:** their signals and flags, delete through chat automation.
 8. **Block and report** through the envoy: the request, its checks, its audit, the button.

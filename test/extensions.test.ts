@@ -838,6 +838,11 @@ describe("ExtensionHost: the settings API (docs/design/extensions.md#editing-set
 
   const ADMIN = { ...CALLER, roles: ["admin"], settings: true };
 
+  it("refuses a member lookup where the switchboard gives none", async () => {
+    const { sdk } = await start();
+    await expect(sdk.telegram.member(-100, 5)).rejects.toThrow(/can't look up group members/);
+  });
+
   it("edits the extension's own section and its allowed core keys for a settings role, then reloads", async () => {
     const { host, sdk, written, reloads } = await start();
     const outcome = await sdk.settings.edit(ADMIN, [

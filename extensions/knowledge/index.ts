@@ -12,6 +12,7 @@ import { Knowledge } from "./knowledge.js";
 import { defineScreenMetrics, Screener } from "./screening.js";
 import { SpamClassifier } from "./spam/classifier.js";
 import { SqliteSpamStorage } from "./spam/sqlite.js";
+import { defineLabelMetrics, SpamLabels } from "./spam-labels.js";
 
 /**
  * The knowledge extension (docs/knowledge.md, docs/design/knowledge.md): live
@@ -104,18 +105,48 @@ export function knowledgeExtension(
       // made on first use, so a bot whose projects don't screen never makes its key.
       let classifier: SpamClassifier | undefined;
       const spamDb = db;
+      const screenMetrics = defineScreenMetrics(sdk.metrics);
+      const spamClassifier = () => {
+        classifier ??= new SpamClassifier(new SqliteSpamStorage(spamDb));
+        return classifier;
+      };
+      const secretaryProject = () =>
+        [...config.projects.values()].find((project) => project.collect.has("secretary"));
       const screener = new Screener({
         ownerId: sdk.bot.ownerId,
         projectOfChat: (chatId) => knowledge?.projectOfChat(chatId),
-        secretaryProject: () =>
-          [...config.projects.values()].find((project) => project.collect.has("secretary")),
+        secretaryProject,
         routing: () => config.spam?.routing,
         excluded: (subject) => knowledge?.excluded(subject) ?? false,
-        classifier: () => {
-          classifier ??= new SpamClassifier(new SqliteSpamStorage(spamDb));
-          return classifier;
-        },
-        metrics: defineScreenMetrics(sdk.metrics),
+        classifier: spamClassifier,
+        metrics: screenMetrics,
+        span: (name, attributes, fn) => sdk.trace.span(name, attributes, fn),
+        log: sdk.log,
+        now,
+      });
+      // The model's labels from the extraction pass, and the flags they raise.
+      const labels = new SpamLabels({
+        ownerId: sdk.bot.ownerId,
+        classifier: spamClassifier,
+        project: (name) => config.projects.get(name),
+        screening: () => [...config.projects.values()].filter((p) => p.spam !== undefined),
+        projectOfChat: (chatId) => knowledge?.projectOfChat(chatId),
+        secretaryProject,
+        storedSubject: (message, secretary) => screener.storedSubject(message, secretary),
+        holdingStarted: () => screener.holdingStarted(),
+        mark: (target, mark) => sdk.screen.mark(target, mark),
+        member: (chatId, userId) => sdk.telegram.member(chatId, userId),
+        send: (chatId, text, sendOptions) => sdk.telegram.send(chatId, text, sendOptions),
+        edit: (chatId, messageId, text, editOptions) =>
+          sdk.telegram.edit(chatId, messageId, text, editOptions),
+        button: (text, data) => sdk.buttons.callback(text, data),
+        own: (text) => knowledge?.own(text),
+        storage: sdk.storage,
+        history: (query) => sdk.history.messages(query),
+        secretary: (query) => sdk.history.secretaryMessages(query),
+        registry,
+        metrics: defineLabelMetrics(sdk.metrics),
+        flags: screenMetrics.flags,
         span: (name, attributes, fn) => sdk.trace.span(name, attributes, fn),
         log: sdk.log,
         now,
@@ -125,6 +156,11 @@ export function knowledgeExtension(
         config: () => config,
         spamSkipped: (context, chatId, messageId) => screener.skipped(context, chatId, messageId),
         spamStatus: () => screener.statusLine(config.projects.values()),
+        spam: {
+          subject: (event) => screener.subjectOf(event),
+          storedSubject: (message, secretary) => screener.storedSubject(message, secretary),
+          labels,
+        },
         ask: (request) => sdk.helpers.ask(request),
         storage: sdk.storage,
         ownerId: sdk.bot.ownerId,
