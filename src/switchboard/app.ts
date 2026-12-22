@@ -205,7 +205,7 @@ import {
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, downloadRecordedMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
-import { Moderation } from "./moderation.js";
+import { Moderation, secretaryModeration } from "./moderation.js";
 import { noticeSilent } from "./notices.js";
 import type { LinkPlace } from "./one-shot-links.js";
 import { OwnerRequests } from "./owner-requests.js";
@@ -6101,6 +6101,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           { action: "revoke", who: String(userId), scope: "both" },
         )
       ).summary,
+    // A secretary chat's delete (docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode):
+    // the owner's connection and secretary mode's record.
+    secretary: secretaryModeration(store.business, bot.ownerId),
     events: events.child("moderation"),
   });
 
@@ -6126,7 +6129,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     screenMark: (target, mark) => screenMark(target, mark),
     // A spam flag's actions, checked and recorded here (docs/design/spam-filter.md#part-2-acting-on-spam-in-the-bots-chats).
     moderation: {
-      rights: (chatId) => moderation.rights(chatId),
+      rights: (chatId, options) => moderation.rights(chatId, options),
       act: (extension, press, action) => moderation.act(extension, press, action),
     },
     storeFile: store.file,

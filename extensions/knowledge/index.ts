@@ -136,7 +136,7 @@ export function knowledgeExtension(
         holdingStarted: () => screener.holdingStarted(),
         mark: (target, mark) => sdk.screen.mark(target, mark),
         member: (chatId, userId) => sdk.telegram.member(chatId, userId),
-        rights: (chatId) => sdk.moderation.rights(chatId),
+        rights: (chatId, options) => sdk.moderation.rights(chatId, options),
         act: (press, action) => sdk.moderation.act(press, action),
         send: (chatId, text, sendOptions) => sdk.telegram.send(chatId, text, sendOptions),
         edit: (chatId, messageId, text, editOptions) =>

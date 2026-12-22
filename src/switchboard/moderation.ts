@@ -10,6 +10,12 @@
  * named sender in that chat are touched. Every action is recorded where the admin tools record
  * theirs (`admin_actions`): who pressed (by id), what, and how it ended. Nothing here acts
  * without a press.
+ *
+ * In the owner's own private chats (secretary mode), only delete, and only on the owner's press:
+ * through chat automation (`deleteBusinessMessages`), with the connection's
+ * `can_delete_all_messages`, of the messages secretary mode's record keeps as the other side's
+ * in that chat. Blocking and reporting the sender (step 8 of docs/design/spam-filter.md) go
+ * through the envoy, not here.
  */
 
 import {
@@ -23,6 +29,7 @@ import {
 import { type AdminAction, apiCall, describeAction, MEMBER_PERMISSIONS } from "../shared/admin.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { AdminStore } from "./admin-store.js";
+import type { BusinessStore } from "./business-store.js";
 import type { TelegramPort } from "./telegram.js";
 
 /** Telegram's accounts that stand in for a chat posting in a group (`from` beside `sender_chat`). */
@@ -34,6 +41,78 @@ export const CHAT_SENDER_ACCOUNTS: ReadonlySet<number> = new Set([
 
 /** deleteMessages takes 1-100 ids a call. */
 const MAX_MESSAGES = 100;
+
+/** Telegram deletes only messages sent less than 48 hours ago (deleteMessage). */
+export const DELETE_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+/** One message of a secretary chat as the record keeps it, for a delete's checks. */
+export interface SecretaryRecorded {
+  /** Written by the other side (not the owner, not a bot on the owner's behalf). */
+  incoming: boolean;
+  fromId?: number;
+  /** Send time (ms). */
+  date: number;
+  deleted: boolean;
+}
+
+/** The owner's chat automation connection, as the record keeps it. */
+export interface SecretaryConnection {
+  id: string;
+  enabled: boolean;
+  rights: readonly string[];
+}
+
+/** Secretary mode's record and the owner's connection, as a secretary chat's delete reads them. */
+export function secretaryModeration(
+  business: Pick<BusinessStore, "connections" | "find" | "deleted">,
+  ownerId: number,
+): ModerationSecretaryDeps {
+  return {
+    connection: () => {
+      const connection = business.connections().find((c) => c.userId === ownerId);
+      return connection === undefined
+        ? undefined
+        : { id: connection.id, enabled: connection.enabled, rights: connection.rights };
+    },
+    messages: (connectionId, chatId, messageIds) => {
+      const found = new Map<number, SecretaryRecorded>();
+      for (const id of messageIds) {
+        const record = business.find(connectionId, chatId, id);
+        if (record !== undefined) {
+          found.set(id, {
+            incoming: record.direction === "incoming" && record.byBot !== true,
+            ...(record.from !== undefined && { fromId: record.from.id }),
+            date: record.date,
+            deleted: record.deletedAt !== undefined,
+          });
+        }
+      }
+      return found;
+    },
+    markDeleted: (connectionId, chatId, messageIds, at) => {
+      business.deleted(connectionId, chatId, messageIds, at);
+    },
+  };
+}
+
+/** What a secretary chat's delete needs of secretary mode's record. */
+export interface ModerationSecretaryDeps {
+  /** The owner's connection, if the owner connected the bot. */
+  connection: () => SecretaryConnection | undefined;
+  /** The record's messages of a chat on the connection, by message id. */
+  messages: (
+    connectionId: string,
+    chatId: number,
+    messageIds: readonly number[],
+  ) => Map<number, SecretaryRecorded>;
+  /** Marks messages deleted in the record; it keeps them until retention. */
+  markDeleted: (
+    connectionId: string,
+    chatId: number,
+    messageIds: readonly number[],
+    at: number,
+  ) => void;
+}
 
 export interface ModerationDeps {
   telegram: Pick<TelegramPort, "callApi" | "describeGroup">;
@@ -48,6 +127,8 @@ export interface ModerationDeps {
   ownerId: number;
   /** Takes a person's access away as `/revoke` does; says what changed. */
   revoke: (userId: number) => Promise<string>;
+  /** Secretary mode's record and connection; none: a secretary chat's delete is refused. */
+  secretary?: ModerationSecretaryDeps;
   events: Pick<Logger, "info" | "warn">;
   now?: () => number;
 }
@@ -85,6 +166,10 @@ export function parseModerationAction(value: unknown): ModerationAction {
   if (kind !== "delete" && kind !== "ban" && kind !== "mute" && kind !== "revoke") {
     throw new Error(`unknown action ${JSON.stringify(kind)}`);
   }
+  if (r.secretary !== undefined && typeof r.secretary !== "boolean") {
+    throw new Error("secretary must be true or false");
+  }
+  const secretary = r.secretary === true;
   const ids = r.messageIds;
   if (
     !Array.isArray(ids) ||
@@ -94,7 +179,13 @@ export function parseModerationAction(value: unknown): ModerationAction {
   ) {
     throw new Error(`messageIds must be 1-${MAX_MESSAGES} message ids`);
   }
-  return { kind, chatId, senderId, messageIds: [...new Set(ids as number[])] };
+  return {
+    kind,
+    chatId,
+    senderId,
+    messageIds: [...new Set(ids as number[])],
+    ...(secretary && { secretary: true }),
+  };
 }
 
 /** The kinds this service records, by the admin action each is. */
@@ -111,13 +202,28 @@ export class Moderation {
     return (this.#deps.now ?? Date.now)();
   }
 
-  /** The bot's status and rights in a chat, asked of Telegram now. */
-  async rights(chatId: number): Promise<BotChatRights> {
+  /**
+   * The bot's status and rights in a chat, asked of Telegram now; in a secretary chat, the
+   * owner's connection's state and rights as Telegram last reported them.
+   */
+  async rights(chatId: number, options?: { secretary?: boolean }): Promise<BotChatRights> {
+    if (options?.secretary === true) {
+      return this.#secretaryRights();
+    }
     if (chatId > 0) {
       return { status: "private", rights: [], type: "private" };
     }
     const info = await this.#deps.telegram.describeGroup(chatId, this.#deps.botId);
     return { status: info.status, rights: info.rights, type: info.type };
+  }
+
+  #secretaryRights(): BotChatRights {
+    const connection = this.#deps.secretary?.connection();
+    return {
+      status: connection === undefined ? "none" : connection.enabled ? "connected" : "paused",
+      rights: connection === undefined ? [] : [...connection.rights],
+      type: "secretary",
+    };
   }
 
   /** A presser's status and rights in a group, asked of Telegram now. */
@@ -205,6 +311,10 @@ export class Moderation {
         return "this works in groups only";
       case "private":
         return "this works in the bot's private chats only";
+      case "business-connection":
+        return "the bot isn't connected to your account (Telegram Business chat automation), or the connection is paused";
+      case "can_delete_all_messages":
+        return "your chat automation connection doesn't let the bot delete messages (the right to delete all messages, can_delete_all_messages)";
       default:
         return `the bot lacks the admin right ${missing} there`;
     }
@@ -220,6 +330,9 @@ export class Moderation {
     try {
       if (action.kind === "undo") {
         return await this.#undo(extension, press, action.actionId);
+      }
+      if (action.secretary === true) {
+        return await this.#secretaryDelete(extension, press, action);
       }
       if (action.chatId > 0 && action.chatId !== action.senderId) {
         throw new Refused("in a private chat, only the person it is with can be acted on");
@@ -276,6 +389,98 @@ export class Moderation {
       }
       throw error;
     }
+  }
+
+  /**
+   * A secretary chat's delete (docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode):
+   * the owner's press only; the chat a person's private chat with the owner, the sender its other
+   * side; the connection there, on, with `can_delete_all_messages`; and only the messages the
+   * record keeps as theirs (incoming, not deleted yet). Telegram's 48-hour limit is Telegram's
+   * to apply: a refusal is reported as it came, with how many of the messages were older.
+   */
+  async #secretaryDelete(
+    extension: string,
+    press: ButtonPress,
+    action: Extract<ModerationAction, { kind: ModerationKind }>,
+  ): Promise<ModerationOutcome> {
+    if (press.user.id !== this.#deps.ownerId) {
+      throw new Refused("only the bot's owner can do this");
+    }
+    if (action.kind !== "delete") {
+      const right = action.kind === "revoke" ? "private" : "group";
+      throw new Refused(this.#lacks(right), { who: "bot", right });
+    }
+    const { chatId, senderId } = action;
+    if (chatId < 0 || senderId !== chatId) {
+      throw new Refused("in a secretary chat, only the person it is with can be acted on");
+    }
+    if (senderId === this.#deps.ownerId || senderId === this.#deps.botId) {
+      throw new Refused("the bot and its owner are never acted on");
+    }
+    const secretary = this.#deps.secretary;
+    const connection = secretary?.connection();
+    const rights = this.#secretaryRights();
+    const missing = missingRight("delete", rights, "secretary");
+    if (secretary === undefined || connection === undefined || missing !== undefined) {
+      const right = missing ?? "business-connection";
+      throw new Refused(this.#lacks(right), { who: "bot", right });
+    }
+    const recorded = secretary.messages(connection.id, chatId, action.messageIds);
+    const theirs = action.messageIds.filter((id) => {
+      const message = recorded.get(id);
+      return message?.incoming === true && !message.deleted && message.fromId === senderId;
+    });
+    if (theirs.length === 0) {
+      throw new Refused(
+        "none of these messages is the other side's in this chat and still there, as secretary mode's record keeps it",
+      );
+    }
+    const now = this.#now();
+    const recent = theirs.filter(
+      (id) => now - (recorded.get(id) as SecretaryRecorded).date < DELETE_WINDOW_MS,
+    );
+    const old = theirs.length - recent.length;
+    const skipped = action.messageIds.length - theirs.length;
+    const requestedBy = `${extension} spam flag, pressed by the owner (secretary mode)`;
+    const record: AdminAction = { kind: "delete-business-messages", messageIds: theirs };
+    const id = this.#deps.admin.recordAction(
+      chatId,
+      record,
+      describeAction(record, `user ${chatId}`),
+      requestedBy,
+      "running",
+      now,
+    );
+    const extra = {
+      ...(skipped > 0 && { skipped }),
+      ...(old > 0 && { old }),
+    };
+    try {
+      await this.#deps.telegram.callApi("deleteBusinessMessages", {
+        business_connection_id: connection.id,
+        message_ids: theirs,
+      });
+    } catch (error) {
+      const message = (error as Error).message;
+      this.#deps.admin.finishAction(id, "failed", message, this.#now());
+      this.#logDone("delete-business-messages", chatId, "failed", requestedBy);
+      return {
+        status: "failed",
+        summary:
+          `Telegram refused: ${message}` +
+          (old > 0
+            ? ` (${old} of the ${theirs.length} message(s) are over 48 hours old, and Telegram deletes only newer ones)`
+            : ""),
+        actionId: id,
+        ...extra,
+      };
+    }
+    const done = `deleted ${theirs.length} message(s) through chat automation`;
+    this.#deps.admin.finishAction(id, "done", done, this.#now());
+    // Those over 48 hours old stay as they are: Telegram's own deletion updates mark any it did delete.
+    secretary.markDeleted(connection.id, chatId, recent, this.#now());
+    this.#logDone("delete-business-messages", chatId, "done", requestedBy);
+    return { status: "done", summary: done, actionId: id, deleted: theirs.length, ...extra };
   }
 
   /** The messages of `senderId` among `ids` in the chat, as the store keeps them. */

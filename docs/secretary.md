@@ -189,6 +189,28 @@ extension's concerns say so. Until then (only your own first message to it), it 
   that. See [Knowledge: secretary chats](knowledge.md#secretary-chats).
 - Logs carry ids only, never names or texts.
 
+## Spam
+
+With the knowledge extension's [spam filter](knowledge.md#spam-filter) on the project that collects
+`secretary`, the other side's messages are screened and marked, and when the filter and the
+model aren't sure, or disagree, you get a 🛡 Spam? flag in your private chat with the bot. It is
+yours alone: nobody else's press counts on it.
+
+- ✅ **Not spam** and 🚫 **Spam** label the sender's messages in that chat, as on any flag.
+- 🗑 **Delete messages** deletes the flagged messages from your chat through chat automation,
+  after a second press. It is offered while your connection is on and lets the bot delete all
+  messages (in Telegram's Chat Automation settings for the bot; the right to delete only its
+  own messages isn't enough); otherwise the flag says what is missing. Telegram deletes only
+  messages under 48 hours old: an older one it refuses, and the flag says so as Telegram put it.
+  Telegram doesn't say whether such a deletion removes the messages for the other person too.
+  The record keeps the deleted messages, marked deleted, until retention, and the deletion is
+  recorded with the [admin tools'](admin.md) actions.
+- **Blocking and reporting** the sender take your own login ([the envoy](envoy.md)), which a bot
+  can't do; they are planned, not built yet
+  ([design](design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode)).
+
+Nothing is deleted without your press.
+
 ## The session's side
 
 The `secretary` tool: `connections` (any session); for the secretary role, `chats` (your recorded

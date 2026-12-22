@@ -430,7 +430,7 @@ projects:
         groups: # where a group's flags go; elsewhere they go to your private chat
           -1001234567890: { chat: -1009876543210, topic: 12 } # its administrators' chat (and topic)
       actions: # the flag's action buttons, each ask (a button) or off; nothing is ever done without a press
-        delete: ask # 🗑 delete the flagged messages
+        delete: ask # 🗑 delete the flagged messages (in secretary chats, through chat automation)
         ban: ask # ⛔ ban the sender from the group, deleting the flagged messages with it
         mute: off # 🔇 mute the sender in a supergroup until undone; off unless you turn it on
         revoke: ask # 🔒 in the bot's private chat, take the sender's access away, as /revoke does
@@ -441,7 +441,10 @@ projects:
   never reach knowledge; [`spam.routing`](#strangers-messages) screens them on their way to a
   model), not the linked channel's automatic forwards, not what
   [excludes](#excludes) keep out. In [secretary chats](#secretary-chats), the other side's
-  messages, when the project collecting `secretary` has `spam:`.
+  messages, when the project collecting `secretary` has `spam:`; besides what any message
+  carries (links, mentions, a forward, an inline bot, the sender's Premium and username), the
+  filter learns whether the record holds anything earlier of the chat and whether you ever
+  wrote there.
 - **The mark:** the verdict (`spam`, `unsure` or `clean`) and its score are stored with the message
   and shown to sessions, on the message and in history. It is a statistical guess, not a fact. A
   message with no mark wasn't screened: until the classifier holds enough labels, it gives no
@@ -474,22 +477,30 @@ projects:
   there, asked of Telegram when the flag is sent: in a group 🗑 Delete messages (the bot needs to be
   an administrator who may delete messages), ⛔ Ban (one who may ban users; a channel posting is
   banned as a channel) and 🔇 Mute (supergroups only); in the bot's private chat 🗑 Delete messages
-  and, for someone with access, 🔒 Revoke access. A line says which right the bot lacks for an
+  and, for someone with access, 🔒 Revoke access; in a [secretary chat](secretary.md#spam) 🗑
+  Delete messages through chat automation, where your connection lets the bot delete all
+  messages (Telegram's `can_delete_all_messages`; the right to delete only its own sent messages
+  isn't enough, the messages being the other side's). A line says which right the bot lacks for an
   action it can't offer. Each takes two presses: the first turns the flag into the question (what
   will happen, what can't be undone), the second does it, and the flag then says what was done and
   what couldn't be. An action labels the messages spam, as 🚫 Spam would. Ban and Mute leave an
   ↩️ Undo button; a deletion can't be undone (Telegram deletes only messages under 48 hours old,
-  and the bot's record keeps them, marked deleted). Ban deletes the flagged messages too, where the
+  and the bot's record keeps them, marked deleted). In a secretary chat, a deletion Telegram
+  refuses (over 48 hours, say) is shown on the flag as Telegram gave it, with how many of the
+  messages were older than that. Ban deletes the flagged messages too, where the
   bot and the presser may delete.
 - **Who may act:** you; on a group's flag, that group's administrators, each action only with the
   right it needs there (asked of Telegram at the press: deleting messages for 🗑, banning users
-  for ⛔ and 🔇; in a basic group any administrator). Revoke access is yours only. The switchboard
-  checks the press, the presser's and the bot's rights again, and that the messages are the
-  sender's, before it acts; a right the bot lost meanwhile takes the button away and the flag says
-  why. Every action is recorded with the [admin tools'](admin.md), with who pressed it.
+  for ⛔ and 🔇; in a basic group any administrator). Revoke access, and anything on a secretary
+  chat's flag, is yours only. The switchboard checks the press, the presser's and the bot's (or
+  your connection's) rights again, and that the messages are the sender's (in a secretary chat,
+  the other side's there, as secretary mode's record keeps them), before it acts; a right the bot
+  lost meanwhile takes the button away and the flag says why. Every action is recorded with the
+  [admin tools'](admin.md), with who pressed it.
 - You label strangers' messages from their access request ([below](#strangers-messages)).
-  `spam:`'s keys `drift-sample` and `signals`, and `actions.block-and-report` (secretary
-  chats), are refused until they are built; `actions.automatic` takes only `[]`.
+  `spam:`'s keys `drift-sample` and `signals`, and `actions.block-and-report` (⛔ Block and
+  report in secretary chats, through the [envoy](envoy.md)), are refused until they are built;
+  `actions.automatic` takes only `[]`.
 
 `/concerns` shows a 🛡 Spam page: the thresholds, the classifier's labels by source, how often the
 model agrees with the filter and with you, administrators' agreement per group, the flags, and

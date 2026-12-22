@@ -26,7 +26,7 @@ export interface BusinessMessageUpdate {
   date: number;
   /** Edit time, on an edit (ms since epoch). */
   editDate?: number;
-  from?: { id: number; bot: boolean; name?: string; username?: string };
+  from?: { id: number; bot: boolean; name?: string; username?: string; premium?: boolean };
   /** The bot that sent it on the account's behalf (`sender_business_bot`), by id. */
   senderBusinessBot?: number;
   text?: string;
@@ -34,6 +34,12 @@ export interface BusinessMessageUpdate {
   kind: string;
   /** It was forwarded: someone else's words (its edits are recorded, never passed on). */
   forwarded?: boolean;
+  /** Where a forwarded message came from (`forward_origin`'s type), for the spam filter's signals. */
+  forwardOrigin?: "user" | "hidden_user" | "chat" | "channel";
+  /** Sent through an inline bot (`via_bot`). */
+  viaBot?: boolean;
+  /** The text's or caption's entities (offsets in UTF-16 units), for the spam filter's signals. */
+  entities?: BusinessEntity[];
   /** A voice or video note's file, kept to transcribe it later (docs/transcription.md). */
   note?: BusinessNoteFile;
   /**
@@ -54,6 +60,52 @@ export interface BusinessMediaFile {
   /** Seconds. */
   duration?: number;
 }
+
+/** An entity of a business message's text, as far as the spam filter's signals read it. */
+export interface BusinessEntity {
+  type: string;
+  offset: number;
+  length: number;
+  url?: string;
+}
+
+/** The entities of a message's text or caption that can be read; undefined when none. */
+function entitiesOf(r: Record<string, unknown>): BusinessEntity[] | undefined {
+  const raw = Array.isArray(r.entities)
+    ? r.entities
+    : Array.isArray(r.caption_entities)
+      ? r.caption_entities
+      : undefined;
+  if (raw === undefined) {
+    return undefined;
+  }
+  const out: BusinessEntity[] = [];
+  for (const item of raw) {
+    const entity = record(item);
+    if (
+      entity === undefined ||
+      typeof entity.type !== "string" ||
+      !isCount(entity.offset) ||
+      !isCount(entity.length)
+    ) {
+      continue;
+    }
+    const url = str(entity.url);
+    out.push({
+      type: entity.type,
+      offset: entity.offset,
+      length: entity.length,
+      ...(url !== undefined && { url }),
+    });
+  }
+  return out.length === 0 ? undefined : out;
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+const FORWARD_ORIGINS = new Set(["user", "hidden_user", "chat", "channel"]);
 
 /** A business voice or video note's file, as Telegram describes it. */
 export interface BusinessNoteFile {
@@ -214,6 +266,8 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
   const text = str(r.text) ?? str(r.caption);
   const kind = messageKind(r);
   const note = noteFileOf(r, kind);
+  const entities = entitiesOf(r);
+  const origin = record(r.forward_origin)?.type;
   const file = note === undefined ? mediaFileOf(r) : undefined;
   return {
     connectionId,
@@ -233,12 +287,19 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
           bot: from.is_bot === true,
           ...(fromName !== undefined && { name: fromName }),
           ...(fromUsername !== undefined && { username: fromUsername }),
+          ...(from.is_premium === true && { premium: true }),
         },
       }),
     ...(sender !== undefined && isId(sender.id) && { senderBusinessBot: sender.id }),
     ...(text !== undefined && { text }),
     kind,
     ...(r.forward_origin !== undefined && { forwarded: true }),
+    ...(typeof origin === "string" &&
+      FORWARD_ORIGINS.has(origin) && {
+        forwardOrigin: origin as NonNullable<BusinessMessageUpdate["forwardOrigin"]>,
+      }),
+    ...(r.via_bot !== undefined && r.via_bot !== null && { viaBot: true }),
+    ...(entities !== undefined && { entities }),
     ...(note !== undefined && { note }),
     ...(file !== undefined && { file }),
   };

@@ -2,10 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ButtonPress, ModerationAction } from "../extension-sdk/index.js";
+import { type ButtonPress, type ModerationAction, missingRight } from "../extension-sdk/index.js";
 import type { GroupInfo } from "../shared/protocol.js";
 import { handleAccessRequest } from "./access-requests.js";
-import { Moderation, parseModerationAction } from "./moderation.js";
+import { Moderation, parseModerationAction, secretaryModeration } from "./moderation.js";
 import type { TgMessage } from "./routing.js";
 import { MessageStore } from "./store.js";
 
@@ -391,5 +391,217 @@ describe("a spam flag's actions, checked by the switchboard", () => {
     });
     expect(store.admin.action(outcome.actionId as number)?.status).toBe("failed");
     expect(calls.map((c) => c.method)).toEqual(["banChatMember"]);
+  });
+});
+
+describe("a secretary chat's delete, through chat automation", () => {
+  const CONNECTION = "conn-owner";
+  const NOW = 10 * 24 * 60 * 60 * 1000;
+  const HOUR = 60 * 60 * 1000;
+  let dir: string;
+  let store: MessageStore;
+  let calls: { method: string; params: Record<string, unknown> }[];
+  let failing: string | undefined;
+  let logs: string[];
+  let moderation: Moderation;
+
+  const connect = (rights: string[], enabled = true) =>
+    store.business.putConnection({
+      id: CONNECTION,
+      userId: OWNER,
+      enabled,
+      rights,
+      date: 1_000,
+      updatedAt: 1_000,
+    });
+  const recordBusiness = (
+    messageId: number,
+    over: { outgoing?: boolean; from?: number; date?: number; byBot?: boolean } = {},
+  ) =>
+    store.business.record(
+      {
+        connectionId: CONNECTION,
+        chatId: SPAMMER,
+        messageId,
+        outgoing: over.outgoing ?? false,
+        byBot: over.byBot ?? false,
+        from: { id: over.from ?? SPAMMER },
+        kind: "text",
+        text: "easy money",
+        date: over.date ?? NOW - HOUR,
+      },
+      NOW,
+    );
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-moderation-secretary-"));
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    calls = [];
+    failing = undefined;
+    logs = [];
+    connect(["can_delete_all_messages", "can_reply"]);
+    recordBusiness(11);
+    recordBusiness(12);
+    recordBusiness(13, { outgoing: true, from: OWNER }); // the owner's own words
+    recordBusiness(14, { date: NOW - 50 * HOUR }); // over 48 hours old
+    moderation = new Moderation({
+      telegram: {
+        describeGroup: async () => {
+          throw new Error("no group here");
+        },
+        callApi: async (method, params) => {
+          calls.push({ method, params });
+          if (method === failing) {
+            throw new Error("Bad Request: message can't be deleted");
+          }
+          return true;
+        },
+      },
+      admin: store.admin,
+      store: {
+        senders: (chatId, ids) => store.sendersOf(chatId, ids),
+        markDeleted: (chatId, ids, at) => store.markDeletedIn(chatId, ids, at),
+      },
+      botId: BOT,
+      ownerId: OWNER,
+      revoke: async () => "",
+      secretary: secretaryModeration(store.business, OWNER),
+      events: {
+        info: (event, _body, attributes) => logs.push(`${event} ${JSON.stringify(attributes)}`),
+        warn: (event) => logs.push(event),
+      },
+      now: () => NOW,
+    });
+  });
+
+  afterEach(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const press = (user = OWNER): ButtonPress => ({
+    data: "s:flag:y:d",
+    chatId: OWNER,
+    messageId: 900,
+    user: { id: user },
+  });
+  const del = (messageIds: number[], user = OWNER, over: Record<string, unknown> = {}) =>
+    moderation.act("knowledge", press(user), {
+      kind: "delete",
+      chatId: SPAMMER,
+      senderId: SPAMMER,
+      messageIds,
+      secretary: true,
+      ...over,
+    } as ModerationAction);
+  const deletedAt = (id: number) => store.business.find(CONNECTION, SPAMMER, id)?.deletedAt;
+  const rights = () => moderation.rights(SPAMMER, { secretary: true });
+
+  it("names the connection's rights for the flag", async () => {
+    expect(await rights()).toEqual({
+      status: "connected",
+      rights: ["can_delete_all_messages", "can_reply"],
+      type: "secretary",
+    });
+    expect(missingRight("delete", await rights(), "secretary")).toBeUndefined();
+    connect(["can_delete_sent_messages"]);
+    expect(missingRight("delete", await rights(), "secretary")).toBe("can_delete_all_messages");
+    connect(["can_delete_all_messages"], false);
+    expect(await rights()).toMatchObject({ status: "paused" });
+    expect(missingRight("delete", await rights(), "secretary")).toBe("business-connection");
+    expect(missingRight("ban", { status: "connected", rights: [] }, "secretary")).toBe("group");
+  });
+
+  it("deletes the other side's messages through deleteBusinessMessages, marks them and records it", async () => {
+    const outcome = await del([11, 12, 13, 77]);
+    expect(outcome).toMatchObject({ status: "done", deleted: 2, skipped: 2 });
+    expect(calls).toEqual([
+      {
+        method: "deleteBusinessMessages",
+        params: { business_connection_id: CONNECTION, message_ids: [11, 12] },
+      },
+    ]);
+    expect(deletedAt(11)).toBe(NOW);
+    expect(deletedAt(13)).toBeUndefined();
+    expect(store.admin.action(outcome.actionId as number)).toMatchObject({
+      chatId: SPAMMER,
+      action: { kind: "delete-business-messages", messageIds: [11, 12] },
+      requestedBy: "knowledge spam flag, pressed by the owner (secretary mode)",
+      status: "done",
+    });
+    expect(logs.some((line) => line.startsWith("moderation.action"))).toBe(true);
+    // Deleted already: nothing of theirs is left to delete.
+    expect(await del([11, 12])).toMatchObject({ status: "refused" });
+  });
+
+  it("is the owner's press alone, never anyone else's", async () => {
+    expect(await del([11], ADMIN)).toMatchObject({
+      status: "refused",
+      summary: "only the bot's owner can do this",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses outside the chat's other side, and other actions", async () => {
+    expect(await del([13])).toMatchObject({
+      status: "refused",
+      summary: expect.stringMatching(/none of these messages/),
+    });
+    expect(await del([11], OWNER, { senderId: OTHER })).toMatchObject({
+      status: "refused",
+      summary: expect.stringMatching(/only the person it is with/),
+    });
+    expect(await del([11], OWNER, { chatId: GROUP, senderId: GROUP })).toMatchObject({
+      status: "refused",
+    });
+    expect(await del([11], OWNER, { senderId: OWNER, chatId: OWNER })).toMatchObject({
+      status: "refused",
+      summary: expect.stringMatching(/never acted on/),
+    });
+    expect(await del([11], OWNER, { kind: "ban" })).toMatchObject({
+      status: "refused",
+      missing: { who: "bot", right: "group" },
+    });
+    expect(calls).toEqual([]);
+    expect(() =>
+      parseModerationAction({
+        kind: "delete",
+        chatId: SPAMMER,
+        senderId: SPAMMER,
+        messageIds: [1],
+        secretary: "yes",
+      }),
+    ).toThrow(/secretary/);
+  });
+
+  it("checks the connection's right at the press and names what is missing", async () => {
+    connect(["can_delete_sent_messages"]);
+    expect(await del([11])).toMatchObject({
+      status: "refused",
+      missing: { who: "bot", right: "can_delete_all_messages" },
+    });
+    connect(["can_delete_all_messages"], false);
+    expect(await del([11])).toMatchObject({
+      status: "refused",
+      missing: { who: "bot", right: "business-connection" },
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("reports Telegram's refusal, saying how many messages are over 48 hours old", async () => {
+    failing = "deleteBusinessMessages";
+    const outcome = await del([11, 14]);
+    expect(outcome).toMatchObject({ status: "failed", old: 1 });
+    expect(outcome.summary).toMatch(/^Telegram refused: Bad Request/);
+    expect(outcome.summary).toMatch(/1 of the 2 message\(s\) are over 48 hours old/);
+    expect(deletedAt(11)).toBeUndefined();
+    expect(store.admin.action(outcome.actionId as number)?.status).toBe("failed");
+  });
+
+  it("when Telegram takes the call, leaves the old ones to Telegram's own deletion updates", async () => {
+    const outcome = await del([11, 14]);
+    expect(outcome).toMatchObject({ status: "done", deleted: 2, old: 1 });
+    expect(deletedAt(11)).toBe(NOW);
+    expect(deletedAt(14)).toBeUndefined();
   });
 });
