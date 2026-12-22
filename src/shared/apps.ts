@@ -917,18 +917,19 @@ function parseSendTargets(value: unknown, errors: string[]): AppSendTarget[] | u
 }
 
 /**
- * Whether an app's server code may post to a chat (and topic): the chat it
- * was opened from (as Telegram's launch data reported it; its topic is never
- * reported, so only outside topics), or one the manifest's `send` lists: a
- * whole chat, any of its topics included, or one topic of it.
+ * Whether an app's server code may post to a chat (and topic): where it was
+ * opened from (the chat and topic of the link it was opened by, or the chat
+ * Telegram's launch data reported, which never says the topic: only outside
+ * topics then), or one the manifest's `send` lists: a whole chat, any of its
+ * topics included, or one topic of it.
  */
 export function maySendTo(
   spec: Pick<AppSpec, "send">,
-  openedFrom: number | undefined,
+  openedFrom: { chat: number; topic?: number } | undefined,
   chat: number,
   topic: number | undefined,
 ): boolean {
-  if (openedFrom !== undefined && chat === openedFrom && topic === undefined) {
+  if (openedFrom !== undefined && chat === openedFrom.chat && topic === openedFrom.topic) {
     return true;
   }
   return (spec.send ?? []).some(

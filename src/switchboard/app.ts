@@ -1534,22 +1534,32 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     return true;
   };
 
-  /** How app buttons go out in a chat, when apps are set up (AppsService.appButton). */
-  const appButtonsIn = (chatId: number): ((appId: string) => AppButtonTarget) | undefined => {
+  /**
+   * How app buttons go out in a chat (and topic: their links carry both), when
+   * apps are set up (AppsService.appButton).
+   */
+  const appButtonsIn = (
+    chatId: number,
+    threadId: number | undefined,
+  ): ((appId: string) => AppButtonTarget) | undefined => {
     const service = apps;
-    return service === undefined ? undefined : (appId) => service.appButton(appId, chatId);
+    return service === undefined
+      ? undefined
+      : (appId) => service.appButton(appId, chatId, threadId);
   };
 
   /**
    * Runs a send with buttons under its message, when there are any: stores
    * them first (Telegram only sees their ids), ties them to the last message
-   * sent, and forgets them when the send fails.
+   * sent, and forgets them when the send fails. `threadId` is the topic it
+   * goes to, for app buttons' links.
    */
   const withButtons = async (
     chatId: number,
     options: ButtonsOption | undefined,
     ephemeral: boolean,
     send: (keyboard: InlineKeyboard | undefined) => Promise<number[]>,
+    threadId?: number,
   ): Promise<number[]> => {
     if (options?.buttons === undefined) {
       return send(undefined);
@@ -1560,7 +1570,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       options.once === true,
       Date.now(),
       options.who,
-      appButtonsIn(chatId),
+      appButtonsIn(chatId, threadId),
     );
     let messageIds: number[];
     try {
@@ -1587,14 +1597,19 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     extras?: ButtonsOption & DeliveryOption & ReplyOption,
   ): Promise<number[]> => {
     threadId = await dmThreads.resolve(chatId, threadId);
-    const messageIds = await withButtons(chatId, extras, false, (keyboard) =>
-      telegram.send(chatId, text, {
-        threadId,
-        replyMarkup: keyboard,
-        silent: extras?.silent,
-        replyTo: extras?.replyTo,
-        ...(extras?.replyStrict === true && { replyStrict: true }),
-      }),
+    const messageIds = await withButtons(
+      chatId,
+      extras,
+      false,
+      (keyboard) =>
+        telegram.send(chatId, text, {
+          threadId,
+          replyMarkup: keyboard,
+          silent: extras?.silent,
+          replyTo: extras?.replyTo,
+          ...(extras?.replyStrict === true && { replyStrict: true }),
+        }),
+      threadId,
     );
     recordSent({ chatId, threadId, messageIds, text, by });
     return messageIds;
@@ -1677,13 +1692,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     let fallback = "fallback" in plan ? plan.fallback : undefined;
     if ("ephemeral" in plan) {
       try {
-        const ephemeralIds = await withButtons(chatId, extras, true, (keyboard) =>
-          telegram.send(chatId, text, {
-            threadId,
-            ephemeral: plan.ephemeral,
-            replyMarkup: keyboard,
-            silent: extras?.silent,
-          }),
+        const ephemeralIds = await withButtons(
+          chatId,
+          extras,
+          true,
+          (keyboard) =>
+            telegram.send(chatId, text, {
+              threadId,
+              ephemeral: plan.ephemeral,
+              replyMarkup: keyboard,
+              silent: extras?.silent,
+            }),
+          threadId,
         );
         recordSent({
           chatId,
@@ -1783,31 +1803,36 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     let replyLinked = true;
     const linkPreview = linkPreviewOptions(extras?.linkPreview);
     const sendWith = (ephemeral: EphemeralSend | undefined): Promise<number[]> =>
-      withButtons(chatId, extras, ephemeral !== undefined, (keyboard) =>
-        withEntities(
-          styled.formatted.entities,
-          (entities) =>
-            telegram.send(chatId, styled.formatted.text, {
-              threadId,
-              ephemeral,
-              replyMarkup: keyboard,
-              entities,
-              linkPreview,
-              silent: extras?.silent,
-              ...(ephemeral === undefined &&
-                extras?.replyTo !== undefined && {
-                  replyTo: extras.replyTo,
-                  ...(extras.quote !== undefined && { quote: extras.quote }),
-                  onReplyFallback: (reason: string, linked: boolean) => {
-                    replyFallbacks.push(reason);
-                    replyLinked &&= linked;
-                  },
-                }),
-            }),
-          (reason) => {
-            formatFallback = reason;
-          },
-        ),
+      withButtons(
+        chatId,
+        extras,
+        ephemeral !== undefined,
+        (keyboard) =>
+          withEntities(
+            styled.formatted.entities,
+            (entities) =>
+              telegram.send(chatId, styled.formatted.text, {
+                threadId,
+                ephemeral,
+                replyMarkup: keyboard,
+                entities,
+                linkPreview,
+                silent: extras?.silent,
+                ...(ephemeral === undefined &&
+                  extras?.replyTo !== undefined && {
+                    replyTo: extras.replyTo,
+                    ...(extras.quote !== undefined && { quote: extras.quote }),
+                    onReplyFallback: (reason: string, linked: boolean) => {
+                      replyFallbacks.push(reason);
+                      replyLinked &&= linked;
+                    },
+                  }),
+              }),
+            (reason) => {
+              formatFallback = reason;
+            },
+          ),
+        threadId,
       );
     let outcome: SendOutcome | undefined;
     let fallback: string | undefined;
@@ -2002,7 +2027,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         false,
         Date.now(),
         request.who,
-        appButtonsIn(chatId),
+        appButtonsIn(chatId, own.threadId),
       );
     }
     const markup =
@@ -6985,21 +7010,26 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }
         const styled = withMention(formatFor(text, options.format), options.mention);
         const threadId = await dmThreads.resolve(target.chatId, target.threadId);
-        const messageIds = await withButtons(target.chatId, options, false, (keyboard) =>
-          withEntities(
-            styled.formatted.entities,
-            (entities) =>
-              telegram.send(target.chatId, styled.formatted.text, {
-                threadId,
-                replyMarkup: keyboard,
-                // A prompt (docs/design/dialogs.md): never with buttons, refused earlier.
-                forceReply: options.forceReply,
-                entities,
-                silent: options.silent,
-                replyTo: options.replyTo,
-              }),
-            () => {},
-          ),
+        const messageIds = await withButtons(
+          target.chatId,
+          options,
+          false,
+          (keyboard) =>
+            withEntities(
+              styled.formatted.entities,
+              (entities) =>
+                telegram.send(target.chatId, styled.formatted.text, {
+                  threadId,
+                  replyMarkup: keyboard,
+                  // A prompt (docs/design/dialogs.md): never with buttons, refused earlier.
+                  forceReply: options.forceReply,
+                  entities,
+                  silent: options.silent,
+                  replyTo: options.replyTo,
+                }),
+              () => {},
+            ),
+          threadId,
         );
         recordSent({
           chatId: target.chatId,
@@ -7039,12 +7069,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           ...(options.buttons !== undefined && { buttons: options.buttons }),
           ...(options.replyTo !== undefined && { replyTo: options.replyTo }),
         };
-        const messageIds = await withButtons(target.chatId, request, false, (keyboard) =>
-          withEntities(
-            captioned?.formatted.entities ?? [],
-            (entities) => sendMedia(telegram, request, undefined, keyboard, entities),
-            () => {},
-          ),
+        const messageIds = await withButtons(
+          target.chatId,
+          request,
+          false,
+          (keyboard) =>
+            withEntities(
+              captioned?.formatted.entities ?? [],
+              (entities) => sendMedia(telegram, request, undefined, keyboard, entities),
+              () => {},
+            ),
+          target.threadId,
         );
         recordSent({
           chatId: target.chatId,
@@ -8734,8 +8769,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           const plan = await planEphemeral(request.chatId, target);
           if ("ephemeral" in plan) {
             try {
-              const ephemeralIds = await withButtons(request.chatId, request, true, (keyboard) =>
-                send(plan.ephemeral, keyboard),
+              const ephemeralIds = await withButtons(
+                request.chatId,
+                request,
+                true,
+                (keyboard) => send(plan.ephemeral, keyboard),
+                request.threadId,
               );
               recordSent({
                 chatId: request.chatId,
@@ -8758,8 +8797,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             fallback = plan.fallback;
           }
         }
-        const messageIds = await withButtons(request.chatId, request, false, (keyboard) =>
-          send(undefined, keyboard),
+        const messageIds = await withButtons(
+          request.chatId,
+          request,
+          false,
+          (keyboard) => send(undefined, keyboard),
+          request.threadId,
         );
         recordSent({
           chatId: request.chatId,

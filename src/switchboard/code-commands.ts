@@ -118,8 +118,13 @@ export interface AppRunContext {
   push(args: Record<string, unknown>): Promise<unknown>;
   /** Whether the run may post to a chat (and topic). */
   maySend(chat: number, thread: number | undefined): boolean;
-  /** The chat the app was opened from, when Telegram said: where posts go by default. */
+  /**
+   * The chat the app was opened from, when its link or Telegram said: where
+   * posts go by default.
+   */
   openedFrom?: number;
+  /** Its topic, when the link it was opened by was posted in one: posts there go to it by default. */
+  openedIn?: number;
 }
 
 /** How an app-request run answered: the page's status and JSON body, or why there is none. */
@@ -699,6 +704,7 @@ export class CodeCommands {
       app: AppRequestInvocation;
       user: Invocation["user"];
       chat?: NonNullable<Invocation["chat"]>;
+      thread?: number;
     },
     context: AppRunContext,
   ): Promise<AppRunOutcome> {
@@ -719,6 +725,7 @@ export class CodeCommands {
       args: "",
       user: call.user,
       ...(call.chat !== undefined && { chat: call.chat }),
+      ...(call.thread !== undefined && { thread: call.thread }),
       app: call.app,
       stateDir,
     };
@@ -1435,19 +1442,21 @@ export class CodeCommands {
 
   /**
    * Where an app's post goes: `chat` (default: the chat it was opened from,
-   * when Telegram said) and `thread`, if the app may post there.
+   * when its link or Telegram said) and `thread` (default, in that chat: the
+   * topic its link was posted in), if the app may post there.
    */
   #appWhere(target: RunTarget, slot: AppSlot, args: Record<string, unknown>): RunTarget {
     const chat = args.chat ?? slot.context.openedFrom;
     if (chat === undefined) {
       throw new CallError(
-        "give chat: Telegram didn't say which chat the app was opened from (list the chats it posts to in its manifest's send)",
+        "give chat: neither its link nor Telegram said which chat the app was opened from (list the chats it posts to in its manifest's send)",
       );
     }
     if (typeof chat !== "number" || !Number.isSafeInteger(chat) || chat === 0) {
       throw new CallError("chat must be a Telegram chat id");
     }
-    const thread = args.thread;
+    const thread =
+      args.thread ?? (chat === slot.context.openedFrom ? slot.context.openedIn : undefined);
     if (
       thread !== undefined &&
       (typeof thread !== "number" || !Number.isSafeInteger(thread) || thread <= 0)

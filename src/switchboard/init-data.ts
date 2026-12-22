@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Secret } from "../shared/config.js";
 
 /**
@@ -154,4 +154,36 @@ export function startParamOf(app: string, param?: string): string {
 export function splitStartParam(value: string): { app: string; param?: string } {
   const at = value.indexOf("__");
   return at < 0 ? { app: value } : { app: value.slice(0, at), param: value.slice(at + 2) };
+}
+
+/**
+ * A link token's shape: `tc` and 32 hex digits (128 random bits). The switchboard
+ * puts one in the links it posts in a chat (docs/apps.md#links-that-know-their-chat),
+ * at the start of the app's part of `startapp`: `<token>` or `<token>__<param>`.
+ */
+const CHAT_TOKEN = /^tc[0-9a-f]{32}$/;
+
+/** A new link token: random, never derived from the chat. */
+export function newChatToken(): string {
+  return `tc${randomBytes(16).toString("hex")}`;
+}
+
+/** The app's part of `startapp` with a link token in front: `<token>` or `<token>__<param>`. */
+export function withChatToken(token: string, param?: string): string {
+  return param === undefined || param === "" ? token : `${token}__${param}`;
+}
+
+/**
+ * The link token at the start of the app's part of `startapp`, and what follows
+ * it; undefined when it starts with none (it is then the app's own, untouched).
+ * Whether the token is one of ours, and for which app, is the store's to say.
+ */
+export function splitChatToken(param: string): { token: string; param?: string } | undefined {
+  const at = param.indexOf("__");
+  const token = at < 0 ? param : param.slice(0, at);
+  if (!CHAT_TOKEN.test(token)) {
+    return undefined;
+  }
+  const rest = at < 0 ? "" : param.slice(at + 2);
+  return { token, ...(rest !== "" && { param: rest }) };
 }

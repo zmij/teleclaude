@@ -83,6 +83,8 @@ export const CHAT_COLUMNS: readonly { table: string; column: string; keyed?: tru
   { table: "widgets", column: "chat_id" },
   // Where a Telegram launch opened an app from: its server code posts there.
   { table: "app_sessions", column: "chat_id" },
+  // The chat an app's link was posted in: launches from it open the app from there.
+  { table: "app_chat_links", column: "chat_id" },
 ];
 
 /**

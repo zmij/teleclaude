@@ -651,8 +651,10 @@ sandbox, is [#552](https://github.com/zmij/teleclaude/issues/552).
 - **The invocation** is the code commands' first line with `kind: "app-request"`: `user` (the
   person the switchboard verified: an entry link's session or Telegram's signed launch data), `app`
   (id, title, version, URL, route, method, path, query, body, a request id, and for link launches
-  the chat type and chat instance) and `chat` (where the app was opened from, when the launch data
-  said: only attachment-menu launches carry it, so sessions keep it from schema 77).
+  the chat type and chat instance, and `chatVia`) and `chat` and `thread` (where the app was opened
+  from: the chat and topic of the link token in its `start_param` (below, "Links that carry their
+  chat"), else the chat the launch data said, which only attachment-menu launches carry; sessions
+  keep it from schema 77, the topic and `chatVia` from schema 81).
 - **Answering.** `answer` (`{status, body}`, the model routes' statuses and size), once; the
   page has it at once and the run may go on until its timeout. The SDK also answers with what the
   `appRequest` handler returns. No answer: 500 (504 when the run was stopped), with the reason in
@@ -663,10 +665,36 @@ sandbox, is [#552](https://github.com/zmij/teleclaude/issues/552).
   path to the database is ever given.
 - **Live events.** `appPush`, the session's `app_push` on the app's own channels.
 - **Posting.** `send` and `media` (files as documents included) to the chat the app was opened
-  from when Telegram said, and to the chats and topics the manifest's `send` lists; anything else
-  is refused. Link, copy and app buttons only.
-- **Spans.** The route's request is a server span; the run is a `code app-request` span under it
+  from when its link or Telegram said (only the link's topic, when it names one), and to the chats
+  and topics the manifest's `send` lists; anything else is refused. Link, copy and app buttons
+  only.
+- **Spans.** The route's request is a server span, with `teleclaude.app.chat_via` (`link`,
+  `telegram` or `none`; never the chat); the run is a `code app-request` span under it
   (docs/observability.md#traces). No bodies or texts in either.
+
+### Links that carry their chat
+
+Direct links report no chat (only `chat_type` and `chat_instance`, which is not the chat's id) and
+no launch reports the topic. So the links the switchboard posts in a chat (a shared `app_link`, an
+app button outside a private chat) carry a **link token** that the store maps to the app, chat and
+topic (`app_chat_links`, schema 81):
+
+- **Format.** `tc` and 32 hex digits from 16 random bytes: within `startapp`'s alphabet, never
+  derived from the chat. One per app, chat and topic, issued on the first link there and reused;
+  not a secret (the chat sees it) and not expiring: it goes when the app is forgotten, with its
+  storage, and moves with its chat when a group becomes a supergroup.
+- **Composition.** The token leads the app's part of `startapp`: `<id>__<token>[__<param>]`
+  through the bot's launcher, `<token>[__<param>]` through an app's own `/newapp` link. App ids hold
+  no `_`, and the token's shape is fixed, so both split unambiguously.
+- **Launch.** When the app's part of the signed `start_param` starts with a token the store maps to
+  _this_ app, the token comes off, the rest is the app's `param`, and the session's opened-from
+  chat and topic are the token's (`chatVia: link`), over the launch data's own chat. Anything else
+  (no token, another app's, an unknown one) stays the app's own `param`, untouched.
+- **Forwarded links.** The token travels with the link: a link forwarded or copied elsewhere still
+  opens the app from its first chat, for anyone who may open the app, who can then make the server
+  code post there. The server code gets the verified caller and may check them; the switchboard
+  adds no membership check (the owner's call, not made here). `chatType` and `chatInstance` still
+  describe where the link was tapped.
 
 ## 10. Telegram launch (later)
 
@@ -682,7 +710,8 @@ identify a person (Telegram's signed `initData`) and Telegram's UI (theme, back 
    `auth_date` or `user` are refused.
 2. **Check freshness:** `auth_date` at most 1 hour old, not more than 5 minutes in the future.
 3. **Bind to one app:** when `start_param` is present (link launches), its leading `<id>` (`<id>` or
-   `<id>--<param>`) must be the app being opened, otherwise 403.
+   `<id>__<param>`) must be the app being opened, otherwise 403. A link token leading `<param>`
+   names the chat and topic it was opened from (section 9, "Links that carry their chat").
 4. **Decide access** as in section 4, and create the same session (cookie, or bearer token for
    `sandbox`). From then on the app works as in a browser.
 
@@ -690,7 +719,8 @@ identify a person (Telegram's signed `initData`) and Telegram's UI (theme, back 
 
 - **Private chats:** a `web_app` button whose URL is the app's mount (`<public><mount>`), so the
   page loads at its own path and posts `initData` to `<mount>_tc/auth`. No BotFather step.
-- **Groups:** a `url` button with the direct link `https://t.me/<bot>/<direct-link>?startapp=<id>`.
+- **Groups:** a `url` button with the direct link
+  `https://t.me/<bot>/<direct-link>?startapp=<id>__<token>`, the token naming the group and topic.
   The registered short name points at `<public>/_tc/launch`, which authenticates `initData` (with the
   signed `start_param` naming the app), sets the app's session cookie (`Path=<mount>`; a response may
   set a cookie for another path), and navigates to the mount. (To verify when implementing:
@@ -831,6 +861,6 @@ After #154 alone, the main loop works: publish, reload, iterate; permanent stati
    with it), with no approval gate for now; it runs like a code command, as the owner's OS user in
    the app's published folder, with code commands' limits; it has full access to its own app's
    storage (every scope, any person) and never to another app's or the database; it posts only
-   where the app was opened from (when Telegram's launch data says) and where its manifest's
-   `send` lists; the verified caller is in the invocation, the body is the person's data. The SDK
+   where the app was opened from (when its link's token or Telegram's launch data says) and where
+   its manifest's `send` lists; the verified caller is in the invocation, the body is the person's data. The SDK
    limited to the manifest, and an OS sandbox, are [#552](https://github.com/zmij/teleclaude/issues/552).

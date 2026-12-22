@@ -249,6 +249,12 @@ export interface AppRequestInvocation {
   /** Link launches: the kind of chat the app was opened from, and Telegram's id for that chat. */
   chatType?: string;
   chatInstance?: string;
+  /**
+   * Where the invocation's `chat` (and `thread`) came from: `link`, the token of
+   * a link the bot posted in that chat (docs/apps.md#links-that-know-their-chat:
+   * a forwarded link still names it), or `telegram`, the launch data's own chat.
+   */
+  chatVia?: "link" | "telegram";
 }
 
 /**
