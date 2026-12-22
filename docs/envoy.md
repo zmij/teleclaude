@@ -5,9 +5,10 @@ your private chats from the moment you connected it. The **envoy** logs in to yo
 account over MTProto, the protocol Telegram's own apps use, and so can see what you see, with its
 history.
 
-Its use so far is the [backfill](#backfill): your private chats' history imported into
+Its uses so far are the [backfill](#backfill): your private chats' history imported into
 [secretary mode](secretary.md)'s record, on your word or [lazily](#lazy-backfill), where the
-[knowledge extension](knowledge.md#secretary-chats) reads it. You log it in on the host or
+[knowledge extension](knowledge.md#secretary-chats) reads it; and
+[blocking and reporting](#blocking-and-reporting) a spammer from a spam flag. You log it in on the host or
 [from the bot](#logging-in-from-the-bot). The design, and the uses after this one, are in
 [design/user-login.md](design/user-login.md).
 
@@ -332,6 +333,34 @@ their files fetched through the envoy. This spends model usage, metered as the
 extension's side work; `/backfill`'s confirmation says so, and the dialogue shows how that work
 stands. Without such a project, nothing follows.
 
+## Blocking and reporting
+
+A spam flag on a [secretary chat](secretary.md#spam) offers ⛔ Block and report when the knowledge
+extension's `actions.block-and-report` is `ask` (its default) and the bot's account is logged in
+as you. Your second press, Report and block or Block only, has the envoy:
+
+1. **Report** the person as spam: it asks Telegram what the chat offers
+   (`messages.getPeerSettings`) and uses `messages.reportSpam` where Telegram offers a spam
+   report for the chat (a new chat from a stranger), else `account.reportPeer` with the spam
+   reason. A report that fails doesn't stop the block.
+2. **Block** them (`contacts.block`).
+
+It never deletes the chat, and does nothing without your press: no tool, session or command can
+ask for it, and the switchboard takes only your own press on the flag, within five minutes, once.
+Only a private chat with a person whose messages the flag is about.
+
+- **The person's peer** comes from the session's storage, as for the backfill: a chat your login
+  has never seen fails, and the flag says to open it in your Telegram app and press again. Where
+  secretary mode's record has the person's username, the envoy looks it up once
+  (`contacts.resolveUsername`) and takes it only if it is still the same person.
+- **Flood waits** are waited out once; a second one fails the step. A login that is gone (revoked,
+  say) stops the rest, and the bot tells you as for any revocation.
+- **Recorded:** each call is a line in `audit.jsonl` (the method, the chat, the outcome or
+  Telegram's error code, the press it came from); the request is recorded with the
+  [admin tools'](admin.md) actions too.
+- **Undoing:** a block can be undone in Telegram (Settings, Privacy and Security, Blocked users); a
+  report can't be withdrawn.
+
 ## Running
 
 The envoy is a process per OS user, like the [custodian](configuration.md#credential-custody):
@@ -355,7 +384,8 @@ whose files others could read or swap:
 - `api-hash`: your app's api_hash.
 - `session.sqlite`: the login's key, and the envoy's cache of what it fetched. Whoever has this
   file is logged in as you: never copy it elsewhere.
-- `audit.jsonl`: what the envoy did on the account (logins, logouts, revocations seen), with ids,
+- `audit.jsonl`: what the envoy did on the account (logins, logouts, revocations seen, backfill
+  pages, blocks and reports), with ids,
   never texts.
 
 Neither the key, the api_hash, your phone number, a code nor the password reaches a log, a trace,

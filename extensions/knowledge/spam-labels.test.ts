@@ -4,6 +4,9 @@ import type {
   BotChatRights,
   ButtonPress,
   ChatMemberInfo,
+  EnvoyPeerAction,
+  EnvoyPeerOutcome,
+  EnvoyStanding,
   ExtensionButton,
   ExtensionStorage,
   HelperAnswer,
@@ -126,7 +129,12 @@ function setup(section: unknown = SECTION) {
   const marks: { target: ScreenTarget; mark: ScreenMark }[] = [];
   const held = new Set<string>();
   const sent: { chatId: number; text: string; options?: unknown }[] = [];
-  const edits: { chatId: number; messageId: number; text: string }[] = [];
+  const edits: {
+    chatId: number;
+    messageId: number;
+    text: string;
+    buttons?: ExtensionButton[][] | undefined;
+  }[] = [];
   const own: string[] = [];
   const infos: string[] = [];
   const members = new Map<number, ChatMemberInfo | Error>();
@@ -148,6 +156,13 @@ function setup(section: unknown = SECTION) {
   /** What the switchboard answers the next actions (default: done, with an audit id). */
   const outcomes: ModerationOutcome[] = [];
   const acts: { press: ButtonPress; action: ModerationAction }[] = [];
+  /** The owner's login through the envoy (default: none bound), and its block and report. */
+  const envoy: {
+    standing: EnvoyStanding | Error;
+    outcomes: (EnvoyPeerOutcome | Error)[];
+    calls: { press: ButtonPress; action: EnvoyPeerAction }[];
+    gate: Promise<void>;
+  } = { standing: { linked: false }, outcomes: [], calls: [], gate: Promise.resolve() };
   let nextAction = 40;
   let nextMessage = 500;
   const labels = new SpamLabels({
@@ -189,12 +204,33 @@ function setup(section: unknown = SECTION) {
       acts.push({ press, action });
       return outcomes.shift() ?? { status: "done", summary: "done", actionId: ++nextAction };
     },
+    envoy: {
+      status: async () => {
+        if (envoy.standing instanceof Error) throw envoy.standing;
+        return envoy.standing;
+      },
+      peerAction: async (press, action) => {
+        envoy.calls.push({ press, action });
+        await envoy.gate;
+        const outcome = envoy.outcomes.shift() ?? {
+          status: "done",
+          summary: "report-spam done; block done",
+          results: [
+            { action: "report-spam", outcome: "done", method: "messages.reportSpam" },
+            { action: "block", outcome: "done", method: "contacts.block" },
+          ],
+          actionId: 77,
+        };
+        if (outcome instanceof Error) throw outcome;
+        return outcome;
+      },
+    },
     send: async (chatId, text, options) => {
       sent.push({ chatId, text, options });
       return [++nextMessage];
     },
-    edit: async (chatId, messageId, text) => {
-      edits.push({ chatId, messageId, text });
+    edit: async (chatId, messageId, text, options) => {
+      edits.push({ chatId, messageId, text, buttons: options?.buttons });
     },
     button: (text, data): ExtensionButton => ({ text, data }),
     own: (text) => own.push(text),
@@ -275,6 +311,7 @@ function setup(section: unknown = SECTION) {
     connection,
     outcomes,
     acts,
+    envoy,
     flags,
     subject,
     project,
@@ -1199,6 +1236,219 @@ describe("a secretary chat's flag (docs/design/spam-filter.md#part-3-blocking-an
     scope.outcomes.push({ status: "refused", summary: "none of these messages is theirs" });
     expect(await scope.press(`${(more["🗑 Delete messages"] as string).slice(0, -3)}y:d`)).toEqual({
       toast: "none of these messages is theirs",
+    });
+  });
+
+  describe("⛔ Block and report (docs/design/spam-filter.md#the-button)", () => {
+    const LOGGED_IN: EnvoyStanding = { account: "personal", linked: true, state: "logged-in" };
+    const settle = async () => {
+      for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    /** A flag whose ⛔ was pressed once: the question's buttons by text. */
+    async function asked(h: ReturnType<typeof setup>) {
+      h.envoy.standing = LOGGED_IN;
+      const buttons = await flagged(h, [3, 4]);
+      const ask = await h.press(buttons["⛔ Block and report"] as string);
+      return { ask, question: buttonsOf(ask?.edit?.buttons as Buttons) };
+    }
+
+    it("is offered while the owner's envoy login is up; otherwise the flag says what is needed", async () => {
+      const h = setup();
+      h.envoy.standing = LOGGED_IN;
+      expect(Object.keys(await flagged(h))).toEqual([
+        "✅ Not spam",
+        "🚫 Spam",
+        "🗑 Delete messages",
+        "⛔ Block and report",
+      ]);
+      expect(h.sent.at(-1)?.text).not.toContain("Block and report");
+
+      const none = setup();
+      expect(Object.keys(await flagged(none))).not.toContain("⛔ Block and report");
+      expect(none.sent.at(-1)?.text).toContain(
+        "Block and report needs your own Telegram login through the envoy: /envoy.",
+      );
+
+      const revoked = setup();
+      revoked.envoy.standing = { account: "personal", linked: true, state: "revoked" };
+      expect(Object.keys(await flagged(revoked))).not.toContain("⛔ Block and report");
+      expect(revoked.sent.at(-1)?.text).toContain(
+        "Block and report: your account's login was revoked: /envoy to log in again.",
+      );
+
+      const down = setup();
+      down.envoy.standing = { account: "personal", linked: false, state: "logged-in" };
+      expect(Object.keys(await flagged(down))).not.toContain("⛔ Block and report");
+      expect(down.sent.at(-1)?.text).toContain("Block and report needs the envoy running");
+
+      const off = setup({
+        projects: {
+          default: {},
+          personal: {
+            collect: ["secretary"],
+            spam: { actions: { "block-and-report": "off" } },
+          },
+        },
+      });
+      off.envoy.standing = LOGGED_IN;
+      expect(Object.keys(await flagged(off))).not.toContain("⛔ Block and report");
+      expect(off.sent.at(-1)?.text).not.toContain("Block and report");
+      expect([h, none, revoked, down, off].flatMap((each) => each.envoy.calls)).toEqual([]);
+    });
+
+    it("asks first; Report and block reports and blocks on the second press, and labels spam", async () => {
+      const h = setup();
+      const { ask, question } = await asked(h);
+      expect(ask?.edit?.text).toContain(
+        "⛔ Report Stranger to Telegram as spam and block them, through your own login? The report can't be withdrawn; a block can be undone in Telegram's settings.",
+      );
+      expect(Object.keys(question)).toEqual(["⛔ Report and block", "Block only", "✖ Cancel"]);
+      expect(h.envoy.calls).toEqual([]);
+      let open: () => void = () => {};
+      h.envoy.gate = new Promise((resolve) => {
+        open = resolve;
+      });
+      const answer = await h.press(question["⛔ Report and block"] as string);
+      expect(answer).toEqual({ toast: "Reporting and blocking through your login…" });
+      expect(h.envoy.calls.map((call) => call.action)).toEqual([
+        { chatId: STRANGER, messageIds: [3, 4], actions: ["report-spam", "block"] },
+      ]);
+      // Under way: the flag says so, and ⛔ can't be pressed again meanwhile.
+      expect(h.edits.at(-1)?.text).toContain("⏳ Reporting and blocking through your login…");
+      expect(await h.press(question["⛔ Report and block"] as string)).toMatchObject({
+        toast: "This was already answered.",
+      });
+      open();
+      await settle();
+      expect(h.edits.at(-1)?.text).toContain("⛔ Reported as spam and blocked: Stranger.");
+      expect(h.edits.at(-1)?.text).not.toContain("⏳");
+      expect(h.classifier.labelOf(STRANGER, 3)).toMatchObject({ source: "owner", label: "spam" });
+      expect(h.envoy.calls).toHaveLength(1);
+      expect(h.metrics.actions.calls.map((c) => c[1])).toEqual([
+        { action: "block", outcome: "asked" },
+        { action: "block", outcome: "done" },
+      ]);
+      // Done: the button goes; Delete stays, a separate press (a block never deletes the chat).
+      expect(Object.keys(buttonsOf(h.edits.at(-1)?.buttons as Buttons))).toEqual([
+        "✅ Not spam",
+        "🗑 Delete messages",
+      ]);
+    });
+
+    it("Block only blocks without a report; the button goes once blocked", async () => {
+      const h = setup();
+      const { question } = await asked(h);
+      h.envoy.outcomes.push({
+        status: "done",
+        summary: "block done",
+        results: [{ action: "block", outcome: "done", method: "contacts.block" }],
+        actionId: 5,
+      });
+      await h.press(question["Block only"] as string);
+      await settle();
+      expect(h.envoy.calls.map((call) => call.action.actions)).toEqual([["block"]]);
+      expect(h.edits.at(-1)?.text).toContain("⛔ Blocked: Stranger.");
+      expect(h.edits.at(-1)?.text).not.toContain("not reported");
+      expect(Object.keys(buttonsOf(h.edits.at(-1)?.buttons as Buttons))).not.toContain(
+        "⛔ Block and report",
+      );
+    });
+
+    it("says what failed and why: a report Telegram refused, an unknown chat, the link gone", async () => {
+      const partly = setup();
+      const one = await asked(partly);
+      partly.envoy.outcomes.push({
+        status: "done",
+        summary: "report-spam failed: PEER_ID_INVALID; block done",
+        results: [
+          {
+            action: "report-spam",
+            outcome: "failed",
+            code: "PEER_ID_INVALID",
+            error: "Telegram answered PEER_ID_INVALID",
+          },
+          { action: "block", outcome: "done", method: "contacts.block" },
+        ],
+        actionId: 6,
+      });
+      await partly.press(one.question["⛔ Report and block"] as string);
+      await settle();
+      expect(partly.edits.at(-1)?.text).toContain(
+        "⛔ Blocked: Stranger; not reported: Telegram answered PEER_ID_INVALID.",
+      );
+
+      const unknown = setup();
+      const two = await asked(unknown);
+      unknown.envoy.outcomes.push({
+        status: "done",
+        summary: "report-spam failed: UNKNOWN_PEER; block failed: UNKNOWN_PEER",
+        results: [
+          { action: "report-spam", outcome: "failed", code: "UNKNOWN_PEER", error: "x" },
+          { action: "block", outcome: "failed", code: "UNKNOWN_PEER", error: "x" },
+        ],
+      });
+      await unknown.press(two.question["⛔ Report and block"] as string);
+      await settle();
+      expect(unknown.edits.at(-1)?.text).toContain(
+        "⚠️ Block and report failed: your account's session doesn't know this chat yet (open it in your Telegram app, then press again).",
+      );
+      // Nothing was done: nothing labelled by the owner, and the button stays to press again.
+      expect(unknown.classifier.labelOf(STRANGER, 3)?.source).not.toBe("owner");
+      expect(unknown.metrics.actions.calls.at(-1)?.[1]).toEqual({
+        action: "block",
+        outcome: "failed",
+      });
+      expect(Object.keys(buttonsOf(unknown.edits.at(-1)?.buttons as Buttons))).toContain(
+        "⛔ Block and report",
+      );
+
+      const closed = setup();
+      const three = await asked(closed);
+      closed.envoy.outcomes.push({
+        status: "failed",
+        summary: "the envoy's link to this bot closed before it answered: press again",
+      });
+      await closed.press(three.question["⛔ Report and block"] as string);
+      await settle();
+      expect(closed.edits.at(-1)?.text).toContain(
+        "⚠️ Block and report failed: the envoy's link to this bot closed before it answered: press again.",
+      );
+    });
+
+    it("drops the button when the login went meanwhile, saying why", async () => {
+      const h = setup();
+      const { question } = await asked(h);
+      h.envoy.outcomes.push({
+        status: "refused",
+        summary: "your account's login was revoked: /envoy to log in again",
+        login: "revoked",
+      });
+      await h.press(question["⛔ Report and block"] as string);
+      await settle();
+      const text = h.edits.at(-1)?.text ?? "";
+      expect(text).toContain(
+        "⚠️ Block and report was not done: your account's login was revoked: /envoy to log in again.",
+      );
+      expect(text).toContain(
+        "Block and report: your account's login was revoked: /envoy to log in again.",
+      );
+      expect(Object.keys(buttonsOf(h.edits.at(-1)?.buttons as Buttons))).not.toContain(
+        "⛔ Block and report",
+      );
+    });
+
+    it("is the owner's alone: anyone else is told so, and the envoy isn't asked", async () => {
+      const h = setup();
+      h.envoy.standing = LOGGED_IN;
+      const buttons = await flagged(h);
+      expect((await h.press(buttons["⛔ Block and report"] as string, ADMIN))?.toast).toBe(
+        "Only the bot's owner can do this.",
+      );
+      await h.press(buttons["⛔ Block and report"] as string);
+      const yes = `${(buttons["⛔ Block and report"] as string).slice(0, -3)}y:k`;
+      expect((await h.press(yes, ADMIN))?.toast).toBe("Only the bot's owner can do this.");
+      expect(h.envoy.calls).toEqual([]);
+      expect(h.memberAsks).toEqual([]);
     });
   });
 });

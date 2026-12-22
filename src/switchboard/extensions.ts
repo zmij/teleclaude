@@ -22,6 +22,8 @@ import {
   type ConfigChangeResult,
   type DocumentClaim,
   type EndpointDefinition,
+  type EnvoyPeerOutcome,
+  type EnvoyStanding,
   type EventSourceDefinition,
   EXTENSION_NAME,
   type ExtensionButton,
@@ -89,6 +91,7 @@ import type { SourceItemEvent } from "../shared/watch.js";
 import type { StoredBusinessQuery, StoredBusinessRow } from "./business-store.js";
 import { type CapCheck, checkCaps } from "./caps.js";
 import { sameValue } from "./config-reload.js";
+import type { PressRecord } from "./envoy-peer-actions.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import { routeProblem } from "./http-routes.js";
@@ -322,6 +325,21 @@ export interface ExtensionHostDeps {
     ) => Promise<ModerationOutcome>;
   };
   /**
+   * Blocking and reporting through the owner's own login, for the owner's press on the
+   * screener's flag (`sdk.envoy`): the press as the host recorded it, checked by the switchboard
+   * (docs/design/spam-filter.md#authorisation). None: refused.
+   */
+  envoy?: {
+    status: () => Promise<EnvoyStanding>;
+    peerAction: (
+      extension: string,
+      press: PressRecord,
+      action: unknown,
+    ) => Promise<EnvoyPeerOutcome>;
+  };
+  /** Now, ms (default: the clock); the time a press is recorded at. */
+  now?: () => number;
+  /**
    * The bot's store file: handoff files of data the store's upgrades moved
    * out for an extension sit beside it (src/switchboard/handoff.ts). Without it,
    * extensions find none.
@@ -514,6 +532,12 @@ export class ExtensionHost {
   readonly #loaded = new Map<string, Loaded>();
   /** Presses being handled, and whose: `sdk.moderation.act` takes only one of these. */
   readonly #presses = new WeakMap<ButtonPress, string>();
+  /**
+   * The core's own record of each press being handled (its callback query's id, its presser and
+   * when it came), taken before the extension sees the press object, which it could change:
+   * `sdk.envoy.peerAction` goes by this, once per press (`used`).
+   */
+  readonly #pressRecords = new WeakMap<ButtonPress, PressRecord & { used: boolean }>();
   readonly #endpoints = new Map<string, { extension: string; definition: EndpointDefinition }>();
   readonly #routeTypes = new Map<
     string,
@@ -1124,6 +1148,37 @@ export class ExtensionHost {
             throw new Error("this bot can't act on spam for extensions");
           }
           return deps.moderation.act(name, press, action);
+        },
+      },
+      envoy: {
+        status: async () => {
+          if (host.#screener() !== loaded) {
+            throw new Error(`${name} is not the bot's screener`);
+          }
+          return deps.envoy === undefined ? { linked: false } : deps.envoy.status();
+        },
+        // Not async: the press is checked and taken now, while it is being handled; the answer
+        // may come later.
+        peerAction: (press, action) => {
+          if (host.#screener() !== loaded) {
+            return Promise.reject(new Error(`${name} is not the bot's screener`));
+          }
+          const record = host.#pressRecords.get(press);
+          if (host.#presses.get(press) !== name || record === undefined) {
+            return Promise.reject(new Error("a block and report needs the press being handled"));
+          }
+          if (record.used) {
+            return Promise.resolve({
+              status: "refused",
+              summary: "this press was answered already",
+            } satisfies EnvoyPeerOutcome);
+          }
+          record.used = true;
+          if (deps.envoy === undefined) {
+            return Promise.reject(new Error("this bot can't block or report for extensions"));
+          }
+          const { used: _used, ...taken } = record;
+          return deps.envoy.peerAction(name, taken, action);
         },
       },
       metrics: {
@@ -2044,6 +2099,8 @@ export class ExtensionHost {
      * text (none keeps it) and its buttons (an empty keyboard removes them).
      */
     edit?: (change: PressedMessageEdit) => Promise<void>,
+    /** The press's callback query id: the core's record of it (`sdk.envoy.peerAction`). */
+    callbackId?: string,
   ): Promise<boolean> {
     if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
       return false;
@@ -2055,14 +2112,24 @@ export class ExtensionHost {
       await answer();
       return true;
     }
-    const pressed: ButtonPress = { ...press, data: rest.slice(colon + 1) };
+    const pressed: ButtonPress = { ...press, user: { ...press.user }, data: rest.slice(colon + 1) };
     this.#presses.set(pressed, loaded.name);
+    if (callbackId !== undefined) {
+      this.#pressRecords.set(pressed, {
+        id: callbackId,
+        userId: press.user.id,
+        at: (this.#deps.now ?? Date.now)(),
+        used: false,
+      });
+    }
     try {
       let result: ButtonAnswer | undefined;
       try {
         result = await loaded.onPress(pressed);
       } finally {
-        this.#presses.delete(pressed); // an action is asked while the press is handled, not later
+        // An action is asked while the press is handled, not later.
+        this.#presses.delete(pressed);
+        this.#pressRecords.delete(pressed);
       }
       if (result?.ephemeral !== undefined && ephemeral !== undefined) {
         const { text, buttons } = result.ephemeral;

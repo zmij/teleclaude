@@ -5,7 +5,9 @@
  * asked, with a flag, only where the model is unsure or it and the classifier disagree strongly.
  * A press on a flag is a person's label (the owner's, or a group administrator's within that
  * group), which outweighs and replaces the model's. A backfill's labels train and mark, and its
- * disagreements are only counted and listed. Nothing here deletes, bans, blocks or reports.
+ * disagreements are only counted and listed. A flag's actions (delete, ban, mute, revoke, and
+ * in secretary chats block and report through the envoy) go to the switchboard, which checks
+ * them, and only for a person's press; nothing here acts by itself.
  */
 
 import { randomBytes } from "node:crypto";
@@ -14,6 +16,9 @@ import type {
   ButtonAnswer,
   ButtonPress,
   ChatMemberInfo,
+  EnvoyPeerAction,
+  EnvoyPeerOutcome,
+  EnvoyStanding,
   ExtensionButton,
   ExtensionCounter,
   ExtensionLog,
@@ -89,7 +94,7 @@ export function defineLabelMetrics(metrics: {
       description: "A flag's actions pressed for, by action and outcome",
       unit: "{action}",
       attributes: {
-        action: ["delete", "ban", "mute", "revoke", "undo"],
+        action: ["delete", "ban", "mute", "revoke", "block", "undo"],
         outcome: ["asked", "cancelled", "done", "refused", "failed"],
       },
     }),
@@ -164,47 +169,109 @@ interface StoredFlag {
   /** The chat's type as Telegram gave it when the flag was sent (`group`, `supergroup`). */
   chatType?: string;
   /** The actions offered: the bot held the right when the flag was sent (checked again at the press). */
-  offered?: ModerationKind[];
+  offered?: FlagAction[];
   /** Why an action the config turns on isn't offered, one line each. */
   lacking?: string[];
   /** An action waiting for its second press. */
-  confirm?: ModerationKind;
+  confirm?: FlagAction;
   /** Actions done, with the audit record's id (a ban's or a mute's, for its Undo). */
-  done?: Partial<Record<ModerationKind, number>>;
+  done?: Partial<Record<FlagAction, number>>;
   /** What a person's label said, once there is one. */
   outcome?: string;
   /** What the actions did, one line each. */
   notes?: string[];
 }
 
-/** The buttons' letters for the actions (`s:<flag>:a|y|u:<letter>`). */
-const ACTION_LETTER: Record<ModerationKind, string> = {
+/**
+ * A flag's actions: the switchboard's (`sdk.moderation`), and in a secretary chat ⛔ Block and
+ * report, through the owner's own login (`sdk.envoy`).
+ */
+type FlagAction = ModerationKind | "block";
+
+/** The buttons' letters for the actions (`s:<flag>:a|y|u:<letter>`; `y:o`: block only). */
+const ACTION_LETTER: Record<FlagAction, string> = {
   delete: "d",
   ban: "b",
   mute: "m",
   revoke: "r",
+  block: "k",
 };
-const LETTER_ACTION: Record<string, ModerationKind> = {
+const LETTER_ACTION: Record<string, FlagAction> = {
   d: "delete",
   b: "ban",
   m: "mute",
   r: "revoke",
+  k: "block",
+  o: "block",
 };
-const ACTION_BUTTON: Record<ModerationKind, string> = {
+const ACTION_BUTTON: Record<FlagAction, string> = {
   delete: "🗑 Delete messages",
   ban: "⛔ Ban",
   mute: "🔇 Mute",
   revoke: "🔒 Revoke access",
+  block: "⛔ Block and report",
 };
-const ACTION_NAME: Record<ModerationKind, string> = {
+const ACTION_NAME: Record<FlagAction, string> = {
   delete: "Delete",
   ban: "Ban",
   mute: "Mute",
   revoke: "Revoke access",
+  block: "Block and report",
 };
 
+/** Why the owner's login can't block or report now, in words (the account's state). */
+function loginWhy(state: string | undefined, until?: number): string {
+  switch (state) {
+    case "logged-out":
+    case undefined:
+      return "your account isn't logged in through the envoy: /envoy to log in";
+    case "revoked":
+      return "your account's login was revoked: /envoy to log in again";
+    case "deactivated":
+      return "your Telegram account is deleted";
+    case "frozen":
+      return "Telegram froze your account (read-only)";
+    case "flood-wait":
+      return `Telegram asked your account to wait${until === undefined ? "" : ` until ${new Date(until).toISOString().slice(11, 16)} UTC`}`;
+    case "unavailable":
+      return "the envoy can't run your account now (teleclaude envoy status says why)";
+    default:
+      return `your account is ${state}`;
+  }
+}
+
+/**
+ * Why ⛔ Block and report isn't offered, from the owner's login as the bot uses it; none when it
+ * can be (docs/design/spam-filter.md#without-the-envoy).
+ */
+function blockLacking(standing: EnvoyStanding, now: number): string | undefined {
+  if (standing.account === undefined) {
+    return "Block and report needs your own Telegram login through the envoy: /envoy.";
+  }
+  const waitOver =
+    standing.state === "flood-wait" && standing.until !== undefined && standing.until <= now;
+  if (standing.state !== undefined && standing.state !== "logged-in" && !waitOver) {
+    return `Block and report: ${loginWhy(standing.state, standing.until)}.`;
+  }
+  if (!standing.linked) {
+    return "Block and report needs the envoy running, linked to the bot and logged in (teleclaude envoy status).";
+  }
+  return undefined;
+}
+
+/** Why a block and report's step didn't go, in words for the flag. */
+function stepWhy(result: { code?: string; error?: string } | undefined): string {
+  if (result === undefined) {
+    return "it wasn't tried";
+  }
+  if (result.code === "UNKNOWN_PEER") {
+    return "your account's session doesn't know this chat yet (open it in your Telegram app, then press again)";
+  }
+  return result.error ?? result.code ?? "it failed";
+}
+
 /** Why an action can't be offered, in a line (the design's "Delete needs the bot to be ..."). */
-function lackingLine(kind: ModerationKind, missing: string): string {
+function lackingLine(kind: FlagAction, missing: string): string {
   const name = ACTION_NAME[kind];
   switch (missing) {
     case "administrator":
@@ -333,6 +400,14 @@ export interface SpamLabelsDeps {
   rights: (chatId: number, options?: { secretary?: boolean }) => Promise<BotChatRights>;
   /** A flag's action for the press being handled, checked by the switchboard (`sdk.moderation.act`). */
   act: (press: ButtonPress, action: ModerationAction) => Promise<ModerationOutcome>;
+  /**
+   * The owner's login through the envoy (`sdk.envoy`): its standing, and a secretary flag's
+   * block and report for the press being handled.
+   */
+  envoy?: {
+    status: () => Promise<EnvoyStanding>;
+    peerAction: (press: ButtonPress, action: EnvoyPeerAction) => Promise<EnvoyPeerOutcome>;
+  };
   send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
   edit: (
     chatId: number,
@@ -366,6 +441,11 @@ export interface LabelledMessage {
 
 export class SpamLabels {
   readonly #deps: SpamLabelsDeps;
+  /**
+   * Flags whose block and report waits for the envoy's answer (in memory: after a restart the
+   * answer can't come, and the button is offered again), and whether it reports too.
+   */
+  readonly #peerPending = new Map<string, boolean>();
 
   constructor(deps: SpamLabelsDeps) {
     this.#deps = deps;
@@ -660,7 +740,9 @@ export class SpamLabels {
    * lacks the right for. In a group: Delete, Ban (deleting the flagged messages with it), Mute
    * (supergroups, only if turned on); in the bot's private chat: Delete, and Revoke access for
    * someone with access; in a secretary chat (Part 3), Delete through chat automation, with the
-   * connection's right to delete all messages.
+   * connection's right to delete all messages, and ⛔ Block and report through the owner's own
+   * login (the envoy), while an envoy account bound to the bot is logged in, a line saying why
+   * not otherwise (docs/design/spam-filter.md#without-the-envoy).
    */
   async #offers(
     project: ProjectConfig,
@@ -670,10 +752,33 @@ export class SpamLabels {
     if (actions === undefined) {
       return {};
     }
-    // Step 8 adds ⛔ Block and report here, for secretary chats, through the envoy
-    // (`actions.block-and-report`, docs/design/spam-filter.md#the-button): offered while an envoy
-    // account bound to the bot is logged in, a line saying why not otherwise. It is not a
-    // `sdk.moderation` action: the envoy carries it, on the owner's press alone.
+    const moderation = await this.#moderationOffers(actions, subject);
+    if (!subject.secretary || actions.blockAndReport !== "ask") {
+      return moderation;
+    }
+    let lacking: string | undefined;
+    try {
+      lacking =
+        this.#deps.envoy === undefined
+          ? "Block and report needs your own Telegram login through the envoy: /envoy."
+          : blockLacking(await this.#deps.envoy.status(), this.#deps.now());
+    } catch (error) {
+      this.#deps.log.warn("knowledge.spam.envoy_failed", "the envoy's standing could not be read", {
+        chat_id: subject.chat,
+        error: (error as Error).message,
+      });
+      lacking = "Block and report: your login's state could not be read.";
+    }
+    return lacking === undefined
+      ? { ...moderation, offered: [...(moderation.offered ?? []), "block"] }
+      : { ...moderation, lacking: [...(moderation.lacking ?? []), lacking] };
+  }
+
+  /** The switchboard's actions a new flag offers (`sdk.moderation`), by the bot's rights. */
+  async #moderationOffers(
+    actions: NonNullable<ProjectConfig["spam"]>["actions"],
+    subject: SpamSubject,
+  ): Promise<Pick<StoredFlag, "offered" | "lacking" | "chatType">> {
     const wanted: ModerationKind[] = subject.secretary
       ? actions.delete === "ask"
         ? ["delete"]
@@ -721,11 +826,17 @@ export class SpamLabels {
     };
   }
 
-  /** The actions a flag still offers: not done, nor made moot by one done. */
-  #open(flag: StoredFlag): ModerationKind[] {
+  /**
+   * The actions a flag still offers: not done, nor made moot by one done; not a block and report
+   * waiting for the envoy's answer.
+   */
+  #open(flag: StoredFlag): FlagAction[] {
     const done = flag.done ?? {};
     return (flag.offered ?? []).filter(
-      (kind) => done[kind] === undefined && !(kind === "mute" && done.ban !== undefined),
+      (kind) =>
+        done[kind] === undefined &&
+        !(kind === "mute" && done.ban !== undefined) &&
+        !(kind === "block" && this.#peerPending.has(flag.id)),
     );
   }
 
@@ -738,6 +849,14 @@ export class SpamLabels {
     if (flag.state !== "ham" && flag.lacking !== undefined && flag.lacking.length > 0) {
       lines.push(...flag.lacking);
     }
+    const pending = this.#peerPending.get(flag.id);
+    if (pending !== undefined) {
+      lines.push(
+        pending
+          ? "⏳ Reporting and blocking through your login…"
+          : "⏳ Blocking through your login…",
+      );
+    }
     if (flag.confirm !== undefined) {
       lines.push(this.#question(flag, flag.confirm));
     }
@@ -745,7 +864,7 @@ export class SpamLabels {
   }
 
   /** The second press's question: what will happen, and what can't be undone. */
-  #question(flag: StoredFlag, kind: ModerationKind): string {
+  #question(flag: StoredFlag, kind: FlagAction): string {
     const who = this.#who(flag);
     const where = this.#where(flag);
     const count = `${flag.messages.length} flagged message${flag.messages.length === 1 ? "" : "s"}`;
@@ -760,6 +879,8 @@ export class SpamLabels {
         return `🔇 Mute ${who} in ${where}? They can't write there until it is undone (Undo).`;
       case "revoke":
         return `🔒 Take ${who}'s access to the bot away, as /revoke does? Their messages stop reaching sessions; /allow gives it back.`;
+      case "block":
+        return `⛔ Report ${who} to Telegram as spam and block them, through your own login? The report can't be withdrawn; a block can be undone in Telegram's settings. The chat itself stays (🗑 deletes messages separately).`;
     }
   }
 
@@ -769,6 +890,15 @@ export class SpamLabels {
    * done; while an action waits for its second press, only Yes and Cancel.
    */
   #buttons(flag: StoredFlag): ExtensionButton[][] {
+    if (flag.confirm === "block") {
+      return [
+        [
+          this.#deps.button("⛔ Report and block", `s:${flag.id}:y:k`),
+          this.#deps.button("Block only", `s:${flag.id}:y:o`),
+        ],
+        [this.#deps.button("✖ Cancel", `s:${flag.id}:n`)],
+      ];
+    }
     if (flag.confirm !== undefined) {
       const letter = ACTION_LETTER[flag.confirm];
       return [
@@ -833,7 +963,7 @@ export class SpamLabels {
     if (reset !== null) {
       return this.#resetPress(press, reset[1] as string);
     }
-    const match = /^s:([A-Za-z0-9_-]{1,16}):(h|s|n|[ayu]:[dbmr])$/.exec(press.data);
+    const match = /^s:([A-Za-z0-9_-]{1,16}):(h|s|n|[ayu]:[dbmrk]|y:o)$/.exec(press.data);
     if (match === null) {
       return undefined;
     }
@@ -852,14 +982,18 @@ export class SpamLabels {
     if (what === "n") {
       return this.#cancelPress(flag, press);
     }
-    const kind = LETTER_ACTION[what.slice(2)] as ModerationKind;
+    const kind = LETTER_ACTION[what.slice(2)] as FlagAction;
     switch (what[0]) {
       case "a":
         return this.#askPress(flag, press, kind);
       case "y":
-        return this.#confirmPress(flag, press, kind);
+        return kind === "block"
+          ? this.#blockPress(flag, press, what === "y:k")
+          : this.#confirmPress(flag, press, kind);
       default:
-        return this.#undoPress(flag, press, kind);
+        return kind === "block"
+          ? { toast: "There is nothing to undo.", edit: { buttons: this.#buttons(flag) } }
+          : this.#undoPress(flag, press, kind);
     }
   }
 
@@ -871,13 +1005,13 @@ export class SpamLabels {
   async #presser(
     flag: StoredFlag,
     press: ButtonPress,
-    kind?: ModerationKind,
+    kind?: FlagAction,
   ): Promise<{ source: LabelSource } | { refused: ButtonAnswer }> {
     if (press.user.id === this.#deps.ownerId) {
       return { source: "owner" };
     }
     const doing = kind === undefined ? "label this" : "do this";
-    if (flag.secretary || flag.context !== "group" || kind === "revoke") {
+    if (flag.secretary || flag.context !== "group" || kind === "revoke" || kind === "block") {
       return { refused: { toast: `Only the bot's owner can ${doing}.` } };
     }
     let member: ChatMemberInfo;
@@ -963,11 +1097,7 @@ export class SpamLabels {
   }
 
   /** An action's first press: the flag asks whether to (destructive actions take two presses). */
-  async #askPress(
-    flag: StoredFlag,
-    press: ButtonPress,
-    kind: ModerationKind,
-  ): Promise<ButtonAnswer> {
+  async #askPress(flag: StoredFlag, press: ButtonPress, kind: FlagAction): Promise<ButtonAnswer> {
     if (!this.#open(flag).includes(kind) || flag.state === "ham") {
       return {
         toast: "This action isn't offered on this flag now.",
@@ -982,7 +1112,7 @@ export class SpamLabels {
     this.#save(flag);
     this.#counted(flag, kind, "asked", press);
     return {
-      toast: "Press Yes to go ahead.",
+      toast: kind === "block" ? "Report and block, or block only?" : "Press Yes to go ahead.",
       edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
     };
   }
@@ -1065,6 +1195,138 @@ export class SpamLabels {
         outcome.status === "done" ? `${name}: done.` : `${name}: ${outcome.summary}`.slice(0, 190),
       edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
     };
+  }
+
+  /**
+   * ⛔ Block and report's second press (docs/design/spam-filter.md#the-button): Report and block,
+   * or Block only. The owner's alone; the switchboard checks the press again and passes it to the
+   * envoy, whose answer may take a while (a flood wait), so the flag first says it is under way,
+   * and the outcome edits it once it comes: reported and blocked, or what failed and why. Done,
+   * the messages are labelled spam as the owner's, as 🚫 would.
+   */
+  async #blockPress(flag: StoredFlag, press: ButtonPress, report: boolean): Promise<ButtonAnswer> {
+    if (flag.confirm !== "block" || this.#peerPending.has(flag.id)) {
+      return { toast: "This was already answered.", edit: { buttons: this.#buttons(flag) } };
+    }
+    const who = await this.#presser(flag, press, "block");
+    if ("refused" in who) {
+      return who.refused;
+    }
+    const envoy = this.#deps.envoy;
+    if (envoy === undefined) {
+      return { toast: "Blocking and reporting need the envoy, which this bot can't reach." };
+    }
+    delete flag.confirm;
+    this.#peerPending.set(flag.id, report);
+    this.#save(flag);
+    // The flag says it is under way before the request goes, so the outcome's edit comes after.
+    await this.#editFlag(press.chatId, press.messageId, flag);
+    let pending: Promise<EnvoyPeerOutcome>;
+    try {
+      // Asked now, while the press is being handled: the switchboard takes it only then.
+      pending = this.#deps.span(
+        "spam action",
+        { "teleclaude.knowledge.spam.action": "block" },
+        () =>
+          envoy.peerAction(press, {
+            chatId: flag.chat,
+            messageIds: flag.messages.map((message) => message.id),
+            actions: report ? ["report-spam", "block"] : ["block"],
+          }),
+      );
+    } catch (error) {
+      pending = Promise.reject(error);
+    }
+    void pending
+      .catch(
+        (error: unknown): EnvoyPeerOutcome => ({
+          status: "failed",
+          summary: (error as Error).message,
+        }),
+      )
+      .then((outcome) => this.#blocked(flag.id, press, report, outcome))
+      .catch((error: unknown) =>
+        this.#deps.log.warn(
+          "knowledge.spam.block_failed",
+          "a block and report's outcome was lost",
+          {
+            chat_id: flag.chat,
+            error: (error as Error).message,
+          },
+        ),
+      );
+    return {
+      toast: report ? "Reporting and blocking through your login…" : "Blocking through your login…",
+    };
+  }
+
+  /** A block and report's outcome, on its flag. */
+  async #blocked(
+    id: string,
+    press: ButtonPress,
+    report: boolean,
+    outcome: EnvoyPeerOutcome,
+  ): Promise<void> {
+    this.#peerPending.delete(id);
+    const flag = this.#load(id);
+    if (flag === undefined) {
+      return;
+    }
+    const who = this.#who(flag);
+    const notes = flag.notes ?? [];
+    let counted: string = outcome.status;
+    if (outcome.status === "refused" && outcome.login !== undefined) {
+      // The owner's login can't act now: the button goes, and the flag says why.
+      flag.offered = (flag.offered ?? []).filter((kind) => kind !== "block");
+      flag.lacking = [...(flag.lacking ?? []), `Block and report: ${outcome.summary}.`];
+      notes.push(`⚠️ Block and report was not done: ${outcome.summary}.`);
+    } else if (outcome.status === "refused") {
+      notes.push(`⚠️ Block and report was not done: ${outcome.summary}.`);
+    } else if (outcome.status === "failed") {
+      notes.push(`⚠️ Block and report failed: ${outcome.summary}.`);
+    } else {
+      const results = outcome.results ?? [];
+      const reported = results.find((result) => result.action === "report-spam");
+      const blocked = results.find((result) => result.action === "block");
+      const didReport = reported?.outcome === "done";
+      const didBlock = blocked?.outcome === "done";
+      if (didBlock) {
+        const done = flag.done ?? {};
+        done.block = outcome.actionId ?? 0;
+        flag.done = done;
+      }
+      if (didBlock && (didReport || !report)) {
+        notes.push(didReport ? `⛔ Reported as spam and blocked: ${who}.` : `⛔ Blocked: ${who}.`);
+      } else if (didBlock) {
+        notes.push(`⛔ Blocked: ${who}; not reported: ${stepWhy(reported)}.`);
+      } else if (didReport) {
+        notes.push(`🚩 Reported as spam: ${who}; not blocked: ${stepWhy(blocked)}.`);
+      } else {
+        notes.push(`⚠️ Block and report failed: ${stepWhy(blocked ?? reported)}.`);
+      }
+      counted = didBlock || didReport ? "done" : "failed";
+      if ((didBlock || didReport) && flag.state !== "spam") {
+        this.#label(flag, "spam", "owner", press.user.id);
+      }
+    }
+    flag.notes = notes;
+    this.#save(flag);
+    this.#counted(flag, "block", counted, press);
+    await this.#editFlag(press.chatId, press.messageId, flag);
+  }
+
+  /** Edits a flag's message to its text and buttons now; a failure is logged. */
+  async #editFlag(chatId: number, messageId: number, flag: StoredFlag): Promise<void> {
+    const text = this.#render(flag);
+    this.#deps.own(text);
+    try {
+      await this.#deps.edit(chatId, messageId, text, { buttons: this.#buttons(flag) });
+    } catch (error) {
+      this.#deps.log.warn("knowledge.spam.flag_failed", "a flag could not be edited", {
+        chat_id: flag.chat,
+        error: (error as Error).message,
+      });
+    }
   }
 
   /** Undoes a ban or a mute the flag did: one press. */
@@ -1163,7 +1425,7 @@ export class SpamLabels {
 
   #counted(
     flag: StoredFlag,
-    action: ModerationKind | "undo",
+    action: FlagAction | "undo",
     outcome: string,
     press: ButtonPress,
     missing?: string,

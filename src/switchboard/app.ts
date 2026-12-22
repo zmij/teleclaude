@@ -163,6 +163,7 @@ import { Drops, type LinkSent } from "./drops.js";
 import { EditRelay } from "./edits.js";
 import { EnvoyBackfills, parseBackfillArgs } from "./envoy-backfill.js";
 import { type EnvoyLoginWatch, type EnvoySetupDeps, envoyForm } from "./envoy-form.js";
+import { EnvoyPeerActions } from "./envoy-peer-actions.js";
 import { EventRouter } from "./event-router.js";
 import {
   type BundledManifest,
@@ -5175,6 +5176,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           }
         }
       },
+      // The core's record of the press (sdk.envoy.peerAction goes by it).
+      press.id,
     );
   };
 
@@ -6106,6 +6109,24 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     secretary: secretaryModeration(store.business, bot.ownerId),
     events: events.child("moderation"),
   });
+  // A secretary chat's block and report through the owner's own login, on the owner's press
+  // (docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode).
+  const envoyPeerActions = new EnvoyPeerActions({
+    ownerId: bot.ownerId,
+    botId: identity.id,
+    account: readBotEnvoy,
+    // The server is made later on: read when a press asks.
+    link: (account) => server.envoyLink(account),
+    send: (account, event) => server.sendEnvoy(account, event),
+    secretary: {
+      ...secretaryModeration(store.business, bot.ownerId),
+      username: (connectionId, chatId) => store.business.chatFacts(connectionId, chatId)?.username,
+    },
+    admin: store.admin,
+    events: events.child("envoy"),
+    tracer: telemetry.tracer,
+    now,
+  });
 
   const extensions = new ExtensionHost({
     bot: {
@@ -6132,6 +6153,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       rights: (chatId, options) => moderation.rights(chatId, options),
       act: (extension, press, action) => moderation.act(extension, press, action),
     },
+    // Block and report through the envoy, on the owner's press (docs/design/spam-filter.md#authorisation).
+    envoy: {
+      status: () => envoyPeerActions.status(),
+      peerAction: (extension, press, action) => envoyPeerActions.act(extension, press, action),
+    },
+    now,
     storeFile: store.file,
     sections: bot.extensions ?? [],
     // The bundled extensions, and those the owner's config loads from folders of their own.
@@ -9127,11 +9154,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }
       }
       envoyBackfills.linkClosed(account, why);
+      envoyPeerActions.linkClosed(account, why);
     },
     // The owner's backfill: its pages imported into the secretary record, its notes' downloads.
     envoyHistory: (account, run, step) => envoyBackfills.step(account, run, step),
     envoyMedia: (account, request, ok, error, file) =>
       envoyBackfills.downloaded(account, request, ok, error, file),
+    // A spam flag's block and report: the envoy's answer.
+    envoyPeerAction: (account, request, results, error) =>
+      envoyPeerActions.answered(account, request, results, error),
     runtimeSettings: {
       report: () => runtimeSettings.report(),
       save: (expect) => runtimeSettings.save(expect),

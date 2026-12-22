@@ -156,6 +156,9 @@ export type AdminAction =
   // (deleteBusinessMessages; docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode):
   // the chat is the other side's id.
   | { kind: "delete-business-messages"; messageIds: number[] }
+  // A secretary chat's other side reported and blocked through the owner's own login (the envoy;
+  // docs/design/spam-filter.md#the-request): the chat is the user's id, the actions the envoy's.
+  | { kind: "envoy-peer-action"; actions: string[]; revoke?: boolean }
   // Built by the switchboard for the bots request (managed bots), never parsed from an admin request.
   | { kind: "managed-token"; botId: number; username?: string }
   | {
@@ -238,6 +241,7 @@ export const ACTIONS: Record<AdminKind, ActionSpec> = {
   "unban-sender-chat": { right: "can_restrict_members" },
   "revoke-access": { noChat: true, local: true, destructive: true },
   "delete-business-messages": { local: true, destructive: true, privateOk: true },
+  "envoy-peer-action": { local: true, destructive: true, privateOk: true },
 };
 
 /** Whether an action waits for the owner's confirmation under a policy. */
@@ -498,6 +502,8 @@ export function describeAction(action: AdminAction, chat: string): string {
       return `revoke the access of user ${action.userId} to the bot`;
     case "delete-business-messages":
       return `DELETE ${action.messageIds.length} message(s) in the owner's chat with ${chat} (secretary mode): ${action.messageIds.join(", ")}`;
+    case "envoy-peer-action":
+      return `${action.actions.join(", ")}${action.revoke === true ? " (for both sides)" : ""}: ${chat}, through the owner's own login (the envoy)`;
     case "managed-token": {
       const bot = action.username !== undefined ? `@${action.username}` : `bot ${action.botId}`;
       return (
@@ -766,6 +772,7 @@ export function parseAdminAction(value: unknown): AdminAction {
     case "unban-sender-chat":
     case "revoke-access":
     case "delete-business-messages":
+    case "envoy-peer-action":
       // Only the switchboard builds them, for a press on a spam flag.
       throw new AdminActionError(
         "ban a channel sender or revoke access from a spam flag's buttons, not an admin action",

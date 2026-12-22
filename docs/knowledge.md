@@ -434,6 +434,7 @@ projects:
         ban: ask # ⛔ ban the sender from the group, deleting the flagged messages with it
         mute: off # 🔇 mute the sender in a supergroup until undone; off unless you turn it on
         revoke: ask # 🔒 in the bot's private chat, take the sender's access away, as /revoke does
+        block-and-report: ask # ⛔ in secretary chats, report the sender as spam and block them through your own login (the envoy)
 ```
 
 - **What is screened:** what the project collects, from anyone but you: people with access, bots,
@@ -480,8 +481,10 @@ projects:
   and, for someone with access, 🔒 Revoke access; in a [secretary chat](secretary.md#spam) 🗑
   Delete messages through chat automation, where your connection lets the bot delete all
   messages (Telegram's `can_delete_all_messages`; the right to delete only its own sent messages
-  isn't enough, the messages being the other side's). A line says which right the bot lacks for an
-  action it can't offer. Each takes two presses: the first turns the flag into the question (what
+  isn't enough, the messages being the other side's), and ⛔ Block and report through your own
+  login (the [envoy](envoy.md)), when `actions.block-and-report` is `ask` and your login is bound
+  and logged in, its second press choosing Report and block or Block only. A line says which right
+  the bot lacks for an action it can't offer, or that Block and report needs your login (`/envoy`). Each takes two presses: the first turns the flag into the question (what
   will happen, what can't be undone), the second does it, and the flag then says what was done and
   what couldn't be. An action labels the messages spam, as 🚫 Spam would. Ban and Mute leave an
   ↩️ Undo button; a deletion can't be undone (Telegram deletes only messages under 48 hours old,
@@ -498,8 +501,7 @@ projects:
   lost meanwhile takes the button away and the flag says why. Every action is recorded with the
   [admin tools'](admin.md), with who pressed it.
 - You label strangers' messages from their access request ([below](#strangers-messages)).
-  `spam:`'s keys `drift-sample` and `signals`, and `actions.block-and-report` (⛔ Block and
-  report in secretary chats, through the [envoy](envoy.md)), are refused until they are built;
+  `spam:`'s keys `drift-sample` and `signals` are refused until they are built;
   `actions.automatic` takes only `[]`.
 
 `/concerns` shows a 🛡 Spam page: the thresholds, the classifier's labels by source, how often the

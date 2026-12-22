@@ -135,6 +135,36 @@ export interface TelegramClient {
     messageId: number,
     file: string,
   ): Promise<{ mime?: string; fileName?: string }>;
+  /**
+   * Whether the library's own session storage has a user's peer (its access hash), with no call
+   * to Telegram: what a block and report needs (docs/design/spam-filter.md#the-request).
+   */
+  knowsUser(userId: number): Promise<boolean>;
+  /**
+   * `contacts.resolveUsername`: the id of the user the username belongs to now (the library
+   * stores its peer), or undefined when it names no user. The one lookup decision 23 of
+   * docs/design/spam-filter.md allows, for a spammer's chat the session doesn't know.
+   */
+  resolveUsername(username: string): Promise<number | undefined>;
+  /**
+   * The rest act on the owner's private chat with a user, its peer from the library's storage
+   * only (a peer it doesn't have rejects with {@link UnknownPeerError}; one that isn't a user's
+   * rejects too).
+   *
+   * `messages.getPeerSettings`: whether Telegram still offers a spam report for the chat
+   * (`report_spam`: a new incoming chat).
+   */
+  peerSettings(userId: number): Promise<{ reportSpam: boolean }>;
+  /** `messages.reportSpam`: reports a new incoming chat for spam. */
+  reportSpam(userId: number): Promise<void>;
+  /** `account.reportPeer` with `inputReportReasonSpam` and an empty comment. */
+  reportPeerSpam(userId: number): Promise<void>;
+  /** `contacts.block`. */
+  block(userId: number): Promise<void>;
+  /** `contacts.unblock`. */
+  unblock(userId: number): Promise<void>;
+  /** `messages.deleteHistory` of the whole chat (`max_id` 0); `revoke`: for both sides. */
+  deleteHistory(userId: number, revoke: boolean): Promise<void>;
   /** The account's database (the library's own): the envoy's cache keeps its tables there. */
   database(): Promise<SqlDatabase>;
   /** Closes the connection and the database. */

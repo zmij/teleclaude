@@ -832,7 +832,98 @@ export type EnvoyLinkEvent =
       chatId: number;
       messageId: number;
       file: string;
+    }
+  /**
+   * The owner's press on a spam flag's ⛔ Block and report
+   * (docs/design/spam-filter.md#the-request): these actions on the owner's private chat with a
+   * user, in the envoy's order (report, block, delete the chat, unblock), told back with
+   * `account-peer-action` of the same `request`. `username`: the chat's other side's username
+   * as secretary mode's record keeps it, for the one `contacts.resolveUsername` decision 23
+   * allows when the account's session doesn't know the chat. `by`: the press, for the audit.
+   */
+  | {
+      type: "envoy-peer-action";
+      account: string;
+      request: string;
+      chatId: number;
+      actions: PeerActionName[];
+      revoke?: boolean;
+      username?: string;
+      by: { press: string; userId: number };
     };
+
+/** What a block-and-report press asks the envoy to do with a private chat's other side. */
+export const PEER_ACTIONS = ["report-spam", "block", "delete-history", "unblock"] as const;
+export type PeerActionName = (typeof PEER_ACTIONS)[number];
+
+/** How one of a peer action's steps went, as the envoy tells it (`account-peer-action`). */
+export interface PeerActionResult {
+  action: PeerActionName;
+  /** `refused`: not tried (the account, the chat); `failed`: Telegram refused, or the call failed. */
+  outcome: "done" | "refused" | "failed";
+  /** Telegram's error code (`PEER_ID_INVALID`), or the envoy's (`UNKNOWN_PEER`). */
+  code?: string;
+  /** The method that did it: a report's `messages.reportSpam` or `account.reportPeer`. */
+  method?: string;
+  /** Why, in words (no one's text). */
+  error?: string;
+}
+
+/** A Telegram username as the record keeps it: 4-32 letters, digits and underscores. */
+const USERNAME = /^[A-Za-z0-9_]{4,32}$/;
+
+/** A press's id as the audit keeps it (a callback query's id, or the switchboard's own). */
+const PRESS_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * A peer action's steps, checked: known, each once, `block` and `unblock` not together, put in
+ * the envoy's order (a report comes before a block: blocking may change what the peer settings
+ * offer). Undefined when it isn't one.
+ */
+export function orderPeerActions(value: unknown): PeerActionName[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PEER_ACTIONS.length) {
+    return undefined;
+  }
+  if (!value.every((each) => (PEER_ACTIONS as readonly unknown[]).includes(each))) {
+    return undefined;
+  }
+  const asked = new Set(value as PeerActionName[]);
+  if (asked.size !== value.length || (asked.has("block") && asked.has("unblock"))) {
+    return undefined;
+  }
+  return PEER_ACTIONS.filter((each) => asked.has(each));
+}
+
+/** A peer action's results, checked; undefined when they aren't. */
+export function parsePeerActionResults(value: unknown): PeerActionResult[] | undefined {
+  if (!Array.isArray(value) || value.length > PEER_ACTIONS.length) {
+    return undefined;
+  }
+  const results: PeerActionResult[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) {
+      return undefined;
+    }
+    const raw = item as Record<string, unknown>;
+    if (
+      !(PEER_ACTIONS as readonly unknown[]).includes(raw.action) ||
+      !["done", "refused", "failed"].includes(raw.outcome as string) ||
+      !optionalString(raw.code) ||
+      !optionalString(raw.method) ||
+      !optionalString(raw.error)
+    ) {
+      return undefined;
+    }
+    results.push({
+      action: raw.action as PeerActionName,
+      outcome: raw.outcome as PeerActionResult["outcome"],
+      ...(raw.code !== undefined && { code: (raw.code as string).slice(0, 64) }),
+      ...(raw.method !== undefined && { method: (raw.method as string).slice(0, 64) }),
+      ...(raw.error !== undefined && { error: (raw.error as string).slice(0, 500) }),
+    });
+  }
+  return results;
+}
 
 /** The kinds of message whose file the envoy downloads (`envoy-media`), as secretary mode names kinds. */
 export const ENVOY_MEDIA_KINDS: readonly string[] = [
@@ -1106,6 +1197,33 @@ export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined 
             file: raw.file,
           }
         : undefined;
+    case "envoy-peer-action": {
+      const actions = orderPeerActions(raw.actions);
+      const by = raw.by as Record<string, unknown> | undefined;
+      return isAccount(raw.account) &&
+        isLogin(raw.request) &&
+        isUserId(raw.chatId) &&
+        actions !== undefined &&
+        (raw.revoke === undefined || typeof raw.revoke === "boolean") &&
+        (raw.username === undefined ||
+          (typeof raw.username === "string" && USERNAME.test(raw.username))) &&
+        typeof by === "object" &&
+        by !== null &&
+        typeof by.press === "string" &&
+        PRESS_ID.test(by.press) &&
+        isUserId(by.userId)
+        ? {
+            type: "envoy-peer-action",
+            account: raw.account,
+            request: raw.request,
+            chatId: raw.chatId,
+            actions,
+            ...(raw.revoke === true && { revoke: true }),
+            ...(raw.username !== undefined && { username: raw.username as string }),
+            by: { press: by.press, userId: by.userId },
+          }
+        : undefined;
+    }
     default:
       return undefined;
   }

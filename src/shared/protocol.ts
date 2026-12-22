@@ -44,7 +44,9 @@ import {
   isLoginStep,
   LOGIN_ID,
   type LoginStep,
+  type PeerActionResult,
   parseHistoryStep,
+  parsePeerActionResults,
   RUN_ID,
 } from "./envoy.js";
 import {
@@ -1411,6 +1413,19 @@ type RequestKind =
       mime?: string;
       /** Its file name as the sender's client reported it: display only, never a path. */
       fileName?: string;
+    }
+  /**
+   * How an `envoy-peer-action` (a spam flag's block and report) went: each action's outcome, or
+   * why none was tried (`error`). Only from the account's envoy link.
+   */
+  | {
+      id: number;
+      type: "account-peer-action";
+      sessionId: string;
+      account: string;
+      request: string;
+      results: PeerActionResult[];
+      error?: string;
     }
   /** A runner's models for spawns changed: only from a runner's link. */
   | { id: number; type: "spawn-models"; sessionId: string; models: ProviderModels[] }
@@ -4226,6 +4241,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "account-login":
     case "account-history":
     case "account-media":
+    case "account-peer-action":
     case "account-renamed":
     case "account-removed": {
       const account = record.account;
@@ -4288,6 +4304,28 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       if (type === "account-removed") {
         return { id, type, sessionId, account };
+      }
+      if (type === "account-peer-action") {
+        const { request, error } = record;
+        if (typeof request !== "string" || !RUN_ID.test(request)) {
+          throw new ProtocolError("request must be a peer action's id");
+        }
+        const results = parsePeerActionResults(record.results);
+        if (results === undefined) {
+          throw new ProtocolError("results must be a peer action's results");
+        }
+        if (error !== undefined && typeof error !== "string") {
+          throw new ProtocolError("error must be a text");
+        }
+        return {
+          id,
+          type,
+          sessionId,
+          account,
+          request,
+          results,
+          ...(typeof error === "string" && { error: error.slice(0, 500) }),
+        };
       }
       if (type === "account-media") {
         const { request, ok, error } = record;

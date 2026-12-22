@@ -452,6 +452,23 @@ export interface ExtensionSdk<C = unknown> {
     act: (press: ButtonPress, action: ModerationAction) => Promise<ModerationOutcome>;
   };
   /**
+   * Blocking and reporting a secretary chat's other side through the owner's own login, the
+   * envoy (docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode). The bot's
+   * screener's only. Nothing here acts without the owner's press: `peerAction` takes the press
+   * being handled, and the switchboard checks it against its own record of the callback (who
+   * pressed, when, and that no request went for it yet: one request per press), refuses anyone
+   * but the owner, and sends the envoy one request; no tool, command or ctl verb can.
+   */
+  readonly envoy: {
+    /** The owner's login as the bot uses it now: the account bound, linked, its state. */
+    status: () => Promise<EnvoyStanding>;
+    /**
+     * Carries out a block and report for the press being handled (call it while handling the
+     * press; it may resolve later, once the envoy answers). Refusals are answers, not throws.
+     */
+    peerAction: (press: ButtonPress, action: EnvoyPeerAction) => Promise<EnvoyPeerOutcome>;
+  };
+  /**
    * Metrics of its own (docs/design/spam-filter.md#sdk-additions): names under
    * `teleclaude.<extension>.`, attributes from the values the definition
    * declares (another value counts as `other`; an undeclared attribute is
@@ -1647,6 +1664,70 @@ export type ModerationAction =
   | { kind: "undo"; actionId: number };
 
 export type ModerationKind = "delete" | "ban" | "mute" | "revoke";
+
+/** The owner's login through the envoy, as the bot uses it (`sdk.envoy.status`). */
+export interface EnvoyStanding {
+  /** The envoy account the bot's config binds (`envoy: { account }`); none: no login bound. */
+  account?: string;
+  /** The envoy links that account to the bot now, logged in as the bot's owner. */
+  linked: boolean;
+  /**
+   * The account's state as the envoy last told it: `logged-in`, `logged-out`, `revoked`,
+   * `deactivated`, `frozen`, `flood-wait` or `unavailable`; none: not told yet.
+   */
+  state?: string;
+  /** `flood-wait`: until when, ms since the epoch. */
+  until?: number;
+}
+
+/** What a block and report asks the envoy to do with a secretary chat's other side. */
+export type EnvoyPeerActionName = "report-spam" | "block" | "delete-history" | "unblock";
+
+/** A flag's block and report (`sdk.envoy.peerAction`). */
+export interface EnvoyPeerAction {
+  /** The secretary chat: its other side's user id. */
+  chatId: number;
+  /**
+   * The flagged messages (1-100): at least one must be the other side's in that chat, as
+   * secretary mode's record keeps it.
+   */
+  messageIds: number[];
+  /**
+   * Done in the envoy's order, whatever the order here: a report (`messages.reportSpam` while
+   * Telegram offers it, else `account.reportPeer` for spam), a block, deleting the whole chat
+   * (`revoke`: for both sides; never part of a block), an unblock.
+   */
+  actions: EnvoyPeerActionName[];
+  revoke?: boolean;
+}
+
+/** What came of a `sdk.envoy.peerAction`. */
+export interface EnvoyPeerOutcome {
+  /**
+   * `done`: the envoy answered, `results` say how each action went; `refused`: nothing was tried
+   * (the press, the chat, the login, or the envoy refused it); `failed`: no answer came (the
+   * envoy's link closed meanwhile): nothing is queued, the press can be made again.
+   */
+  status: "done" | "refused" | "failed";
+  /** Why, in words (no one's text). */
+  summary: string;
+  results?: {
+    action: EnvoyPeerActionName;
+    outcome: "done" | "refused" | "failed";
+    /** Telegram's error code, or the envoy's (`UNKNOWN_PEER`). */
+    code?: string;
+    /** The method that did it: a report's `messages.reportSpam` or `account.reportPeer`. */
+    method?: string;
+    error?: string;
+  }[];
+  /**
+   * Refused for the owner's login: none bound (`none`), the envoy not linked (`not-linked`), or
+   * the account's state (`logged-out`, `revoked`, `flood-wait`, ...).
+   */
+  login?: string;
+  /** The audit record (`admin_actions`). */
+  actionId?: number;
+}
 
 /** What came of a `sdk.moderation.act`. */
 export interface ModerationOutcome {

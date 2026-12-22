@@ -56,11 +56,11 @@ export interface BackfillOutcome {
 }
 
 /** Telegram's error codes that end the whole run, not just a chat (the account's login is gone). */
-const FATAL =
+export const FATAL =
   /^(AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED|AUTH_KEY_INVALID|USER_DEACTIVATED(_BAN)?|FROZEN_.*)$/;
 
 /** A flood wait's seconds, when Telegram's code is one. */
-function floodSeconds(code: string | undefined): number | undefined {
+export function floodSeconds(code: string | undefined): number | undefined {
   const match = code === undefined ? null : /^(?:FLOOD_WAIT|FLOOD_PREMIUM_WAIT)_(\d+)$/.exec(code);
   return match === null ? undefined : Number(match[1]);
 }

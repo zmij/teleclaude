@@ -45,6 +45,7 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *             ban: ask # deletes the flagged messages with it
  *             mute: off # supergroups; until undone
  *             revoke: ask # the bot's private chats: as /revoke
+ *             block-and-report: ask # secretary chats: through the owner's own login (the envoy)
  * ```
  */
 
@@ -141,6 +142,11 @@ export interface SpamActions {
   mute: "ask" | "off";
   /** 🔒 Revoke access, as /revoke (the bot's private chats; someone with access). */
   revoke: "ask" | "off";
+  /**
+   * ⛔ Block and report (secretary chats): through the owner's own login, the envoy; offered
+   * only while an envoy account bound to the bot is logged in.
+   */
+  blockAndReport: "ask" | "off";
 }
 
 export const DEFAULT_SPAM_ACTIONS: Readonly<SpamActions> = {
@@ -148,6 +154,7 @@ export const DEFAULT_SPAM_ACTIONS: Readonly<SpamActions> = {
   ban: "ask",
   mute: "off",
   revoke: "ask",
+  blockAndReport: "ask",
 };
 
 /** A chat (and topic) a group's flags go to: its administrators' chat. */
@@ -187,8 +194,14 @@ const SPAM_KEYS = [
   "actions",
 ];
 
-/** `actions:` keys of later steps (secretary chats' block and report): refused until then. */
-const ACTIONS_LATER_KEYS = ["block-and-report"];
+/** `actions:` keys as the config names them. */
+const ACTION_KEYS: Record<keyof SpamActions, string> = {
+  delete: "delete",
+  ban: "ban",
+  mute: "mute",
+  revoke: "revoke",
+  blockAndReport: "block-and-report",
+};
 
 /** `actions:` (docs/design/spam-filter.md#config): ask or off each; `automatic` only empty. */
 function parseActions(value: unknown, where: string): SpamActions {
@@ -198,12 +211,7 @@ function parseActions(value: unknown, where: string): SpamActions {
   if (!isMap(value)) {
     throw new Error(`${where} must be a map of actions to ask or off`);
   }
-  for (const key of Object.keys(value)) {
-    if (ACTIONS_LATER_KEYS.includes(key)) {
-      throw new Error(`${where}.${key} is not built yet (docs/design/spam-filter.md#steps)`);
-    }
-  }
-  checkKeys(value, ["delete", "ban", "mute", "revoke", "automatic"], where);
+  checkKeys(value, [...Object.values(ACTION_KEYS), "automatic"], where);
   const automatic = value.automatic;
   if (
     automatic !== undefined &&
@@ -215,13 +223,19 @@ function parseActions(value: unknown, where: string): SpamActions {
     );
   }
   const one = (key: keyof SpamActions): "ask" | "off" => {
-    const v = value[key] ?? DEFAULT_SPAM_ACTIONS[key];
+    const v = value[ACTION_KEYS[key]] ?? DEFAULT_SPAM_ACTIONS[key];
     if (v !== "ask" && v !== "off") {
-      throw new Error(`${where}.${key} must be ask or off`);
+      throw new Error(`${where}.${ACTION_KEYS[key]} must be ask or off`);
     }
     return v;
   };
-  return { delete: one("delete"), ban: one("ban"), mute: one("mute"), revoke: one("revoke") };
+  return {
+    delete: one("delete"),
+    ban: one("ban"),
+    mute: one("mute"),
+    revoke: one("revoke"),
+    blockAndReport: one("blockAndReport"),
+  };
 }
 
 /** A number from 0 to 1 (`above0`: above 0). */
