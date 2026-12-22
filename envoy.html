@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The envoy: a Telegram user login (unreleased) — teleclaude</title>
-<meta name="description" content="Unreleased: use the envoy to import selected private chat history into secretary mode. How login, backfill, storage and optional knowledge extraction work.">
+<title>The envoy: a Telegram user login — teleclaude</title>
+<meta name="description" content="Use the envoy to import selected private chat history into secretary mode. How login, backfill, storage and optional knowledge extraction work.">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://zmij.github.io/teleclaude/envoy.html">
-<meta property="og:title" content="The envoy: before the bot joined (unreleased) — teleclaude">
+<meta property="og:title" content="The envoy: before the bot joined — teleclaude">
 <meta property="og:description" content="Choose the chats and the time span. See what the envoy reads, what stays on your machine and what a model can see.">
 <meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
 <meta property="og:image:width" content="1200">
@@ -38,7 +38,7 @@
 
 <main id="main">
 <section class="shape-hero">
-  <p class="act-k">feature · the envoy <a class="tag" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md">unreleased</a></p>
+  <p class="act-k">feature · the envoy</p>
   <h1 class="act-h">The bot wasn’t there.<br><em>You were.</em></h1>
   <p class="act-lede">The envoy is a Telegram client on your machine. It uses MTProto, the protocol
     Telegram’s own apps use, to log in as you. Its job here is to bring selected private chat
@@ -58,9 +58,8 @@
 
 <section>
   <div class="callout">
-    <p><b>The envoy, backfill and lazy backfill are merged but unreleased.</b> The instructions below
-      describe that version. Check Telegram’s terms and the permissions you need from the people
-      involved before importing or analysing chats. Telegram can limit or ban an account.</p>
+    <p>Check Telegram’s terms and the permissions you need from the people involved before
+      importing or analysing chats. Telegram can limit or ban an account.</p>
     <a class="btn" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#telegrams-terms">Telegram’s terms ↗</a>
   </div>
 </section>
@@ -105,7 +104,7 @@
 </section>
 
 <section id="backfill">
-  <h2><span class="num">02</span> Backfill <a class="tag" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#backfill">unreleased</a></h2>
+  <h2><span class="num">02</span> Backfill</h2>
   <p class="intro-p">Configure <a href="secretary.html#setup">secretary mode</a> and its exclusions
     first. Then send <code>/backfill</code> to the bot in private. The dialogue is also in
     <code>/envoy</code>.</p>
@@ -127,7 +126,7 @@
 </section>
 
 <section id="lazy-backfill">
-  <h2><span class="num">03</span> Lazy backfill <a class="tag" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#lazy-backfill">unreleased</a></h2>
+  <h2><span class="num">03</span> Lazy backfill</h2>
   <p class="intro-p">Off by default. Turn it on in <code>/backfill</code> and choose a span.
     The first new message secretary mode records from a person whose chat hasn’t been backfilled
     starts an import for that chat. Your own messages, edits and bots don’t trigger it.</p>
