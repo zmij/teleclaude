@@ -1180,7 +1180,48 @@ owner allowed that one lookup ([decision 23](#decisions)).
      attributes, with a note that it is a guess, for `spam` and `unsure`.
 4. **The strangers' screen:** the opt-in, the paths (tags, topic watches, secretary routes first),
    mark, hold and drop before the hand-over, and the access request's 🚫 Spam button. It needs only
-   the local classifier and the owner's labels, so it comes before any model labels.
+   the local classifier and the owner's labels, so it comes before any model labels. As built:
+   - **The opt-in** is `extensions.knowledge.spam.routing` (`extensions/knowledge/config.ts`):
+     `true`, or the long form with the decided values; `label-unsure: model` and
+     `access-requests: quiet` are refused as not built yet, `with-access` takes `mark` alone. The
+     bot-wide `spam:` takes only `routing` so far. With the flag on, the screener covers every
+     chat and secretary chat.
+   - **Who and when:** a message is screened by the flag only on its way to a model (the hand-over
+     the switchboard names: `tags`, `topic-watches`, `addressed`, `helpers`, `secretary-routes`;
+     decision 2 for the rest, so a stranger's message that only raises an access request isn't
+     screened), never the owner's, never a bot's (decision 31), never what knowledge's `exclude`
+     keeps out. A stranger's is held, dropped or marked as `spam:` says (holding and dropping wait
+     for the owner's first spam label, as `hold: owner-confirmed` does for projects); a person with
+     access on a tag or topic watch is marked only (decision 33). A message a project's `spam:`
+     screens is left to the project's rule. The automatic forward with a watched tag is a
+     stranger's (its sender, 777000, has no access) and is screened like one; its labels go under
+     the channel, as a project's do.
+   - **The policy:** the flag has no thresholds of its own: it uses a project's defaults (spam 0.9,
+     clean 0.2, 50 weighted labels of each class), since the design gives it none and no finer
+     settings (decision 26).
+   - **Secretary strangers:** secretary mode tells the screener a sender is a stranger when the
+     chat is unlisted (taken by `secretary.default`) and they have no access to the bot; the
+     switchboard adds that the record shows the owner never wrote there; the screener leaves out a
+     sender the owner labelled ham in that chat.
+   - **`helpers`:** a `dms:` triage or delegate route's message is on the `helpers` path (added to
+     the paths the store's held hand-overs and the metrics take); the bot's delegation helpers and
+     the front desk see a message on `addressed`, as the switchboard can't tell beforehand which
+     will take it.
+   - **Drop:** the screener's answer may say `drop` (a `hold` wins over it): the message is kept and
+     marked, nothing is kept to hand over, and its edits aren't passed on. The `held` metric counts
+     `dropped` as an outcome.
+   - **🚫 Spam** on the access request (`src/switchboard/strangers.ts`), offered while the bot's
+     screener takes labels (`sdk.screen.onLabel`, new) and covers the chat the request came from:
+     the owner's press denies the stranger and labels their attempts spam, as the owner's label:
+     the messages that addressed the bot (refused, or ignored as not allowed) and those a watched
+     tag or topic took (`MessageStore.strangerAttempts`). The store keeps less than the update did
+     (no entities, no `via_bot`, no `forward_origin` type), so these labels learn from the text,
+     the kind, the sender's names and whether it was forwarded. The press edits the request to say
+     so and offers ✅ Not spam, which labels them ham, releasing anything held; the request stays
+     denied. The labels count as the owner's, so the first one starts holding. They are counted on
+     `teleclaude.knowledge.spam.flags` with reason `access-request`.
+   - **Still to come:** the flags (step 5) are the other way the owner labels a stranger's held
+     message; until then a stranger who never addressed the bot has no button that releases it.
 5. **Labels in the extraction pass:** the task's addition, the checker's, concerns from spam
    refused, the classifier trained, flags on unsure and disagreement, the `/concerns` Spam page,
    telemetry; the backfill's labels.

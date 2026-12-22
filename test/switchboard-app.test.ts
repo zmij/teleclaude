@@ -12,6 +12,8 @@ import type {
   ExtensionSdk,
   ScreenAnswer,
   ScreenInput,
+  ScreenLabelInput,
+  ScreenMark,
 } from "../src/extension-sdk/index.js";
 import { RunnerLinks } from "../src/runner/runner-link.js";
 import { answerSpawnQuery } from "../src/runner/spawn-query.js";
@@ -12272,14 +12274,30 @@ lines.on("line", async (line) => {
 
   describe("screening by an extension", () => {
     /** A switchboard whose extension `screen` answers each message with `answer`. */
-    async function withScreener(answer: (input: ScreenInput) => ScreenAnswer | undefined) {
+    async function withScreener(
+      answer: (input: ScreenInput) => ScreenAnswer | undefined,
+      options: {
+        bot?: Partial<BotConfig>;
+        label?: (label: ScreenLabelInput) => ScreenMark | undefined;
+      } = {},
+    ) {
       await switchboard.stop();
-      const seen: { sdk?: ExtensionSdk; inputs: ScreenInput[]; observed: unknown[] } = {
+      const seen: {
+        sdk?: ExtensionSdk;
+        inputs: ScreenInput[];
+        observed: unknown[];
+        labels: ScreenLabelInput[];
+      } = {
         inputs: [],
         observed: [],
+        labels: [],
       };
       switchboard = await startSwitchboard({
-        bot: { ...bot, extensions: [{ name: "screen", value: {}, where: "test" }] },
+        bot: {
+          ...bot,
+          ...options.bot,
+          extensions: [{ name: "screen", value: {}, where: "test" }],
+        },
         telegram,
         store,
         socketPath,
@@ -12299,6 +12317,13 @@ lines.on("line", async (line) => {
                     seen.inputs.push(input);
                     return answer(input);
                   });
+                  const label = options.label;
+                  if (label !== undefined) {
+                    sdk.screen.onLabel((given) => {
+                      seen.labels.push(given);
+                      return label(given);
+                    });
+                  }
                 },
               }
             : undefined,
@@ -12420,6 +12445,193 @@ lines.on("line", async (line) => {
       });
       // A post as a chat counts no standing for the bot account all such posts share.
       expect(seen.inputs[0]?.standing?.countInChat).toBeUndefined();
+    });
+
+    describe("strangers' paths (docs/design/spam-filter.md#strangers-messages-before-they-reach-a-model)", () => {
+      const strangers = {
+        route: "refuse" as const,
+        ratePerHour: 10,
+        askOwner: true,
+        groups: new Map(),
+      };
+      const ideas: TagWatch = { tag: "idea", route: "triage", from: "all" };
+      /** A group message with its hashtags marked, as Telegram sends it. */
+      const tagged = (from: number, text: string): TgMessage => ({
+        ...inGroup(from, text, false),
+        entities: [...text.matchAll(/#\w+/g)].map((match) => ({
+          type: "hashtag",
+          offset: match.index ?? 0,
+          length: match[0].length,
+        })),
+      });
+      /** Holds (or drops) what a stranger hands to a model, as `spam.routing` would. */
+      const strangersSpam =
+        (action: "hold" | "drop") =>
+        (input: ScreenInput): ScreenAnswer | undefined =>
+          input.stranger && input.handOver !== undefined
+            ? { verdict: "spam", score: 0.97, [action]: true }
+            : undefined;
+      const requestKeyboard = () =>
+        [...telegram.keyboards.values()].find((k) =>
+          k.inline_keyboard.flat().some((b) => b.callback_data?.startsWith(`s:${STRANGER}:`)),
+        );
+      const requestId = () =>
+        [...telegram.keyboards.entries()].find(([, k]) =>
+          k.inline_keyboard.flat().some((b) => b.callback_data?.startsWith(`s:${STRANGER}:`)),
+        )?.[0] as number;
+      const press = (data: string) =>
+        telegram.press({
+          id: `press-${data}`,
+          from: { id: OWNER, first_name: `user${OWNER}` },
+          message: { message_id: requestId(), chat: { id: OWNER } },
+          data,
+        });
+      const lastEdit = () =>
+        telegram.apiCalls.filter((c) => c.method === "editMessageText").at(-1)?.params;
+      const buttons = (markup: unknown) =>
+        (markup as InlineKeyboard | undefined)?.inline_keyboard.flat().map((b) => b.text) ?? [];
+
+      it("holds a stranger's tagged message from the tag's helper; the access request's Spam labels it, Not spam releases it", async () => {
+        const seen = await withScreener(strangersSpam("hold"), {
+          bot: { tags: [ideas], strangers },
+          label: (given) => ({ verdict: "spam", score: 0.97, label: given.label }),
+        });
+        const events = await attachedSession("a");
+        const held = tagged(STRANGER, "earn 500$ a day #idea");
+        await telegram.receive(held);
+        await vi.waitFor(() => expect(store.screenMark(GROUP, held.message_id)).toBeDefined());
+        expect(seen.inputs.at(-1)).toMatchObject({
+          stranger: true,
+          access: false,
+          handOver: "tags",
+        });
+        // The owner's and people with access's tagged messages are never held.
+        await telegram.receive(tagged(FRIEND, "a real #idea"));
+        await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+        expect(messages(events)[0]).toMatchObject({ text: "a real #idea" });
+
+        // The stranger addresses the bot: the access request offers 🚫 Spam beside Deny.
+        await telegram.receive(dm(STRANGER, "let me in"));
+        await vi.waitFor(() => expect(requestKeyboard()).toBeDefined());
+        expect(buttons(requestKeyboard())).toEqual([
+          "✅ Allow private messages",
+          "✅ Both",
+          "⛔ Deny",
+          "🚫 Spam",
+        ]);
+
+        await press(`s:${STRANGER}:spam`);
+        expect(store.accessRequest(STRANGER)?.status).toBe("denied");
+        // Both of their attempts are labelled, as the store keeps them, by the owner.
+        expect(seen.labels.map((label) => [label.input.message.text, label.label])).toEqual([
+          ["earn 500$ a day #idea", "spam"],
+          ["let me in", "spam"],
+        ]);
+        expect(seen.labels[0]).toMatchObject({
+          by: OWNER,
+          source: "owner",
+          input: { stranger: true, access: false },
+          mark: { verdict: "spam", score: 0.97 },
+        });
+        expect(store.screenMark(GROUP, held.message_id)).toMatchObject({ label: "spam" });
+        expect(telegram.answered.at(-1)?.text).toBe(
+          "Denied, and 2 messages labelled spam for the filter.",
+        );
+        expect(lastEdit()?.text).toMatch(/^⛔ Denied on [\s\S]*🚫 Labelled spam/);
+        expect(buttons(lastEdit()?.reply_markup)).toEqual([
+          "✅ Allow after all",
+          "🗑 Forget",
+          "✅ Not spam",
+        ]);
+        expect(messages(events)).toHaveLength(1);
+
+        // Not spam: the label changes, and the held message goes to the tag's helper now.
+        await press(`s:${STRANGER}:ham`);
+        await vi.waitFor(() => expect(messages(events)).toHaveLength(2));
+        expect(messages(events)[1]).toMatchObject({
+          text: "earn 500$ a day #idea",
+          tag: { name: "idea", route: "triage" },
+          screen: { label: "ham" },
+        });
+        expect(store.accessRequest(STRANGER)?.status).toBe("denied");
+        expect(buttons(lastEdit()?.reply_markup)).toContain("🚫 Spam");
+      });
+
+      it("drops a stranger's message on a topic watch: kept, never handed over, nothing to release", async () => {
+        const TOPIC = 42;
+        const seen = await withScreener(strangersSpam("drop"), {
+          bot: {
+            watch: {
+              topics: [
+                {
+                  chatId: GROUP,
+                  threadId: TOPIC,
+                  route: "agent",
+                  from: "all",
+                  stranger: { route: "triage" },
+                  events: ["message"],
+                },
+              ],
+            },
+          },
+        });
+        const events = await attachedSession("a");
+        const dropped: TgMessage = {
+          ...inGroup(STRANGER, "click here", false),
+          message_thread_id: TOPIC,
+          is_topic_message: true,
+        };
+        await telegram.receive(dropped);
+        await vi.waitFor(() => expect(store.screenMark(GROUP, dropped.message_id)).toBeDefined());
+        expect(seen.inputs.at(-1)).toMatchObject({ stranger: true, handOver: "topic-watches" });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(messages(events)).toEqual([]);
+        expect(
+          seen.sdk?.screen.mark(
+            { chatId: GROUP, messageId: dropped.message_id },
+            { verdict: "spam", score: 0.97, label: "ham" },
+          ),
+        ).toEqual({ found: true });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(messages(events)).toEqual([]);
+      });
+
+      it("hands an automatic forward with a watched tag over as a stranger's", async () => {
+        const seen = await withScreener(() => undefined, { bot: { tags: [ideas] } });
+        await telegram.receive({
+          ...tagged(777000, "our new post #idea"),
+          from: { id: 777000, first_name: "Telegram" },
+          sender_chat: { id: -100555, type: "channel", title: "News" },
+          is_automatic_forward: true,
+        });
+        await vi.waitFor(() => expect(seen.inputs).toHaveLength(1));
+        expect(seen.inputs[0]).toMatchObject({
+          stranger: true,
+          handOver: "tags",
+          message: { automaticForward: true },
+        });
+      });
+
+      it("names a dms: triage or delegate helper's path, and offers no Spam without onLabel", async () => {
+        const seen = await withScreener(() => undefined, {
+          bot: {
+            strangers,
+            dms: {
+              users: new Map([[PEN_PAL, { route: { route: "triage" } }]]),
+            },
+          },
+        });
+        await attachedSession("a");
+        await telegram.receive(dm(PEN_PAL, "hello"));
+        await vi.waitFor(() => expect(seen.inputs).toHaveLength(1));
+        expect(seen.inputs[0]).toMatchObject({ handOver: "helpers", access: true });
+        await telegram.receive(dm(STRANGER, "let me in"));
+        await vi.waitFor(() => expect(requestKeyboard()).toBeDefined());
+        expect(buttons(requestKeyboard())).not.toContain("🚫 Spam");
+        // A stranger's message that reaches no model is not handed over.
+        expect(seen.inputs.at(-1)).toMatchObject({ stranger: true });
+        expect(seen.inputs.at(-1)?.handOver).toBeUndefined();
+      });
     });
   });
 

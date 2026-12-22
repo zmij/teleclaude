@@ -13,6 +13,8 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *     debounce: 1m
  *     idle-after: 7d
  *     transcribe-live: true # voice notes transcribed as they come (when transcription is set up)
+ *     spam: # bot-wide (docs/design/spam-filter.md#where-the-opt-in-lives)
+ *       routing: true # screen strangers' messages on every path that hands them to a model
  *     exclude: # never extracted, live or by a backfill (src/shared/exclude.ts)
  *       chats: [-1001234567890, "@someone"]
  *       senders: [bots]
@@ -169,6 +171,88 @@ export function parseSpam(value: unknown, where: string): SpamConfig | undefined
   };
 }
 
+/**
+ * The strangers' screen (docs/design/spam-filter.md#where-the-opt-in-lives): one flag per bot,
+ * `spam.routing`, for every path that hands a stranger's message to a model outside knowledge.
+ */
+export interface RoutingSpamConfig {
+  /** What a stranger's spam gets (decision 25): held, dropped, or handed over marked. */
+  spam: "hold" | "drop" | "mark";
+  /** The unsure band's labels (decision 28): `off`, the one choice built so far. */
+  labelUnsure: "off";
+  /** Access requests and refusals for strangers marked spam (decision 29): as usual. */
+  accessRequests: "as-usual";
+  /** People with access on watch paths (decision 33): marked, never held. */
+  withAccess: "mark";
+}
+
+/** The routing flag's decided defaults (decisions 25, 28, 29 and 33). */
+export const DEFAULT_ROUTING_SPAM: Readonly<RoutingSpamConfig> = {
+  spam: "hold",
+  labelUnsure: "off",
+  accessRequests: "as-usual",
+  withAccess: "mark",
+};
+
+/** `spam.routing`: true (the defaults), false or absent (off), or the long form. */
+export function parseRoutingSpam(value: unknown, where: string): RoutingSpamConfig | undefined {
+  if (value === undefined || value === null || value === false) {
+    return undefined;
+  }
+  if (value === true) {
+    return { ...DEFAULT_ROUTING_SPAM };
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where} must be true, false or a map`);
+  }
+  checkKeys(value, ["spam", "label-unsure", "access-requests", "with-access"], where);
+  const spam = value.spam ?? DEFAULT_ROUTING_SPAM.spam;
+  if (spam !== "hold" && spam !== "drop" && spam !== "mark") {
+    throw new Error(`${where}.spam must be hold, drop or mark`);
+  }
+  const labelUnsure = value["label-unsure"] ?? DEFAULT_ROUTING_SPAM.labelUnsure;
+  if (labelUnsure === "model") {
+    throw new Error(
+      `${where}.label-unsure: model is not built yet (docs/design/spam-filter.md#steps)`,
+    );
+  }
+  if (labelUnsure !== "off") {
+    throw new Error(`${where}.label-unsure must be off`);
+  }
+  const accessRequests = value["access-requests"] ?? DEFAULT_ROUTING_SPAM.accessRequests;
+  if (accessRequests === "quiet") {
+    throw new Error(
+      `${where}.access-requests: quiet is not built yet (docs/design/spam-filter.md#steps)`,
+    );
+  }
+  if (accessRequests !== "as-usual") {
+    throw new Error(`${where}.access-requests must be as-usual`);
+  }
+  const withAccess = value["with-access"] ?? DEFAULT_ROUTING_SPAM.withAccess;
+  if (withAccess !== "mark") {
+    throw new Error(`${where}.with-access must be mark (people with access are never held)`);
+  }
+  return { spam, labelUnsure, accessRequests, withAccess };
+}
+
+/** The bot-wide `spam:` (the knowledge section's own, beside the projects'). */
+export interface BotSpamConfig {
+  /** The strangers' screen; absent: off. */
+  routing?: RoutingSpamConfig;
+}
+
+function parseBotSpam(value: unknown, where: string): BotSpamConfig | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where} must be a map (routing: true)`);
+  }
+  checkKeys(value, ["routing"], where);
+  const routing = parseRoutingSpam(value.routing, `${where}.routing`);
+  return routing === undefined ? {} : { routing };
+}
+
 export interface KnowledgeConfig {
   model: string;
   /** A conversation is extracted once it has been quiet this long. */
@@ -183,6 +267,8 @@ export interface KnowledgeConfig {
    * their transcripts extracted (docs/knowledge.md#voice-notes). Off by default.
    */
   transcribeLive: boolean;
+  /** Bot-wide spam settings: the strangers' screen (`spam.routing`). */
+  spam?: BotSpamConfig;
 }
 
 export const DEFAULT_PROJECT = "default";
@@ -197,7 +283,15 @@ export const DEFAULT_COLLECT: readonly CollectPolicy[] = ["addressed", "watch", 
 export const DEFAULT_DEBOUNCE_MS = 60_000;
 export const DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const SECTION_KEYS = ["model", "debounce", "idle-after", "transcribe-live", "exclude", "projects"];
+const SECTION_KEYS = [
+  "model",
+  "debounce",
+  "idle-after",
+  "transcribe-live",
+  "exclude",
+  "projects",
+  "spam",
+];
 const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories", "spam"];
 const KIND_KEYS = ["description", "lifetime", "max-age"];
 const PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -428,6 +522,7 @@ export function parseKnowledgeSection(section: unknown, place: ConfigPlace): Kno
     projects.set(name, project);
   }
   const exclude = parseExclude(value.exclude, `${where}.exclude`);
+  const spam = parseBotSpam(value.spam, `${where}.spam`);
   return {
     model,
     debounceMs,
@@ -435,5 +530,6 @@ export function parseKnowledgeSection(section: unknown, place: ConfigPlace): Kno
     projects,
     transcribeLive,
     ...(exclude !== undefined && { exclude }),
+    ...(spam !== undefined && { spam }),
   };
 }

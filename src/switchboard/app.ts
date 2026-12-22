@@ -4102,14 +4102,22 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     deliver: (event) => server.deliverSecretary(event),
     observe: (event) => observe?.(event),
-    screen: (input) =>
-      extensions.screening &&
-      extensions.screenCovers({ path: "secretary", chatId: input.message.chatId })
-        ? extensions.screen({
-            ...input,
-            secretary: store.business.screenFacts(input.message.chatId, input.message.messageId),
-          })
-        : undefined,
+    screen: (input) => {
+      if (
+        !extensions.screening ||
+        !extensions.screenCovers({ path: "secretary", chatId: input.message.chatId })
+      ) {
+        return undefined;
+      }
+      const facts = store.business.screenFacts(input.message.chatId, input.message.messageId);
+      return extensions.screen({
+        ...input,
+        // A secretary chat's stranger (docs/design/spam-filter.md#who-is-a-stranger): unlisted,
+        // without access, and the owner never wrote there.
+        stranger: input.stranger && facts.ownerNeverWrote,
+        secretary: facts,
+      });
+    },
     hasAccess: (userId) => isAllowed(userId),
     log: (event, text, attributes) => events.info(event, text, attributes),
     deliverEdits: () => bot.deliverEdits,
@@ -4167,6 +4175,70 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         text,
         by: "switchboard",
       });
+    },
+    // 🚫 Spam (docs/design/spam-filter.md#labels-on-these-paths): offered where the bot's
+    // screener takes labels and screens the chat the request came from.
+    spam: {
+      state: (request) => {
+        if (
+          !extensions.screenTakesLabels ||
+          !extensions.screenCovers({
+            path: "bot",
+            chatId: request.lastChatId,
+            chatType: request.lastChatType,
+          })
+        ) {
+          return undefined;
+        }
+        return store.strangerAttempts(request.userId).some((row) => row.screen?.label === "spam")
+          ? "labelled"
+          : "offer";
+      },
+      label: (request, label) => {
+        let labelled = 0;
+        for (const row of store.strangerAttempts(request.userId)) {
+          const mark = extensions.screenLabel({
+            input: {
+              kind: "message",
+              message: {
+                type: "message",
+                chatId: row.chatId,
+                chatType: row.chatType,
+                ...(row.chatUsername !== undefined && { chatUsername: row.chatUsername }),
+                kind: row.kind,
+                ...(row.threadId !== undefined && { threadId: row.threadId }),
+                messageId: row.messageId,
+                at: row.at,
+                from: {
+                  id: request.userId,
+                  ...(row.senderName !== undefined && { name: row.senderName }),
+                  ...(row.senderBot === true && { bot: true }),
+                  ...(row.senderUsername !== undefined && { username: row.senderUsername }),
+                },
+                text: row.text,
+                via: "other",
+                ...(row.forwarded === true && { forwarded: true }),
+              },
+              access: false,
+              stranger: true,
+            },
+            label,
+            by: bot.ownerId,
+            source: "owner",
+            ...(row.screen !== undefined && { mark: row.screen }),
+          });
+          if (mark !== undefined) {
+            screenMark({ chatId: row.chatId, messageId: row.messageId }, mark);
+            labelled++;
+          }
+        }
+        events.info("screen.labelled", "the owner labelled a stranger's messages", {
+          user_id: request.userId,
+          label,
+          messages: labelled,
+        });
+        return labelled;
+      },
     },
     log,
     now,
@@ -4634,21 +4706,26 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         : observedMessage(message, via, threadId);
     // Screening (docs/design/spam-filter.md#the-screening-hook): after routing decided, before
     // the store keeps it and anything acts on it. Its mark goes on the row and everywhere after.
-    const deterministicDm =
+    const dmRouted =
       message.chat.type === "private" &&
       message.from !== undefined &&
       message.from.id !== bot.ownerId &&
       decision.action === "forward" &&
-      decision.command === undefined &&
-      dmRoute(bot.dms, message.from.id)?.route === "deterministic";
+      decision.command === undefined
+        ? dmRoute(bot.dms, message.from.id)?.route
+        : undefined;
+    // The path a model would read it on (the metrics' `path`): a `dms:` triage or delegate
+    // helper's, else the bot's own hand-over; a deterministic answer reaches no model.
     const handOver: ScreenPath | undefined = stale
       ? undefined
       : forTag
         ? forTopic
           ? "topic-watches"
           : "tags"
-        : decision.action === "forward" && !deterministicDm
-          ? "addressed"
+        : decision.action === "forward" && dmRouted !== "deterministic"
+          ? dmRouted === "triage" || dmRouted === "delegate"
+            ? "helpers"
+            : "addressed"
           : undefined;
     const screened =
       observed === undefined
@@ -4668,6 +4745,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     const row = store.record(message, recorded, undefined, tags, mark);
     /** Keeps a held message's hand-over on its row instead of handing it over now. */
     const holdBack = (path: ScreenPath, delivery: IncomingMessage, names?: RouteNames): boolean => {
+      if (screened?.drop === true) {
+        // Dropped (`spam.routing: { spam: drop }`): stored and marked, never handed over.
+        events.info("screen.dropped", "a message marked spam is dropped before the model", {
+          chat_id: message.chat.id,
+          message_id: message.message_id,
+          path,
+        });
+        return true;
+      }
       if (screened?.hold !== true) {
         return false;
       }
@@ -4835,7 +4921,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     const names = routeNames(
       decision.command === undefined ? undefined : commands().get(decision.command.name),
     );
-    if (holdBack("addressed", delivery, names)) {
+    if (holdBack(handOver ?? "addressed", delivery, names)) {
       return;
     }
     const delivered = await server.deliverMessage(delivery, names);
@@ -7853,7 +7939,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         },
       );
       store.setScreenMark(message.chat.id, message.message_id, markOf(screened));
-      if (screened?.hold === true) {
+      if (screened?.hold === true || screened?.drop === true) {
         events.info("screen.edit_held", "an edit marked spam is not passed on", {
           chat_id: message.chat.id,
           message_id: message.message_id,

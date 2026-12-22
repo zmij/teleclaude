@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ObservedEvent, ScreenInput } from "../../src/extension-sdk/index.js";
-import { parseKnowledgeSection } from "./config.js";
+import { parseKnowledgeSection, type RoutingSpamConfig } from "./config.js";
 import { messageInput, Screener, type ScreenMetrics, senderOf } from "./screening.js";
 import { SpamClassifier } from "./spam/classifier.js";
 import { features } from "./spam/features.js";
@@ -54,7 +54,7 @@ function histogram() {
   return { calls, record: (...args: unknown[]) => calls.push(args) };
 }
 
-function setup() {
+function setup(routing?: RoutingSpamConfig, options: { secretaryScreens?: boolean } = {}) {
   const classifier = new SpamClassifier(new MemorySpamStorage(new Uint8Array(32).fill(3)));
   const metrics = {
     screened: counter(),
@@ -62,6 +62,7 @@ function setup() {
     duration: histogram(),
     skipped: counter(),
     held: counter(),
+    flags: counter(),
   };
   const infos: string[] = [];
   const screener = new Screener({
@@ -69,7 +70,9 @@ function setup() {
     projectOfChat: (chatId) =>
       [...config.projects.values()].find((p) => p.chats.includes(chatId)) ??
       config.projects.get("default"),
-    secretaryProject: () => config.projects.get("private"),
+    secretaryProject: () =>
+      options.secretaryScreens === false ? undefined : config.projects.get("private"),
+    routing: () => routing,
     excluded: () => false,
     classifier: () => classifier,
     metrics: metrics as unknown as ScreenMetrics,
@@ -173,5 +176,188 @@ describe("the knowledge screener", () => {
     expect(screener.statusLine(config.projects.values())).toMatch(
       /spam filter: default untrained .*holding not started/,
     );
+  });
+});
+
+const ROUTING: RoutingSpamConfig = {
+  spam: "hold",
+  labelUnsure: "off",
+  accessRequests: "as-usual",
+  withAccess: "mark",
+};
+/** A chat no project screens (the quiet project's). */
+const UNSCREENED = OTHER_CHAT;
+const SPAM_TEXT = "win money now click here";
+const HAM_TEXT = "shall we meet on friday about the release";
+
+/** Trains past the strangers' screen's min-labels (50 of each, weighted). */
+function train(label: ReturnType<typeof setup>["label"]) {
+  for (let i = 0; i < 101; i += 1) {
+    label(SPAM_TEXT, "spam");
+    label(HAM_TEXT, "ham");
+  }
+}
+
+describe("the strangers' screen (spam.routing)", () => {
+  it("covers every chat once on, and none of the unscreened ones while off", () => {
+    expect(
+      setup().screener.covers({ path: "bot", chatId: UNSCREENED, chatType: "supergroup" }),
+    ).toBe(false);
+    const { screener } = setup(ROUTING, { secretaryScreens: false });
+    expect(screener.covers({ path: "bot", chatId: UNSCREENED, chatType: "supergroup" })).toBe(true);
+    expect(screener.covers({ path: "secretary", chatId: 9 })).toBe(true);
+  });
+
+  it("leaves strangers' messages alone while off", () => {
+    const { screener, label } = setup();
+    train(label);
+    label(SPAM_TEXT, "spam", "owner");
+    const spam = message(SPAM_TEXT, { chatId: UNSCREENED, via: "watch" });
+    expect(screener.screen(input(spam, { stranger: true, handOver: "tags" }))).toBeUndefined();
+  });
+
+  it("holds a stranger's spam on every hand-over path once the owner labelled spam", () => {
+    const { screener, metrics, label } = setup(ROUTING);
+    train(label);
+    const spam = message(SPAM_TEXT, { chatId: UNSCREENED, via: "watch" });
+    // Holding starts with the owner's first spam label (decision 6): marked until then.
+    const before = screener.screen(input(spam, { stranger: true, handOver: "tags" }));
+    expect(before?.verdict).toBe("spam");
+    expect(before?.hold).toBeUndefined();
+    label(SPAM_TEXT, "spam", "owner");
+    for (const path of ["tags", "topic-watches", "addressed", "helpers"] as const) {
+      expect(screener.screen(input(spam, { stranger: true, handOver: path }))?.hold).toBe(true);
+      expect(metrics.screened.calls.at(-1)?.[1]).toMatchObject({ path, verdict: "spam" });
+      expect(metrics.held.calls.at(-1)?.[1]).toMatchObject({ path, outcome: "held" });
+    }
+    // The linked channel's automatic forward with a watched tag: a stranger's too.
+    const forward = message(SPAM_TEXT, {
+      chatId: UNSCREENED,
+      from: { id: 777000, name: "Telegram" },
+      senderChat: { id: -100555, type: "channel", title: "News" },
+      automaticForward: true,
+    });
+    expect(screener.screen(input(forward, { stranger: true, handOver: "tags" }))?.hold).toBe(true);
+    // A clean message goes on, marked.
+    const clean = screener.screen(
+      input(message(HAM_TEXT, { chatId: UNSCREENED }), { stranger: true, handOver: "tags" }),
+    );
+    expect(clean?.verdict).toBe("clean");
+    expect(clean?.hold).toBeUndefined();
+  });
+
+  it("screens only what goes to a model, never the owner's or a bot's", () => {
+    const { screener, label } = setup(ROUTING);
+    train(label);
+    label(SPAM_TEXT, "spam", "owner");
+    const at = { chatId: UNSCREENED };
+    expect(screener.screen(input(message(SPAM_TEXT, at), { stranger: true }))).toBeUndefined();
+    expect(
+      screener.screen(
+        input(message(SPAM_TEXT, { ...at, from: { id: OWNER } }), {
+          access: true,
+          handOver: "tags",
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      screener.screen(
+        input(message(SPAM_TEXT, { ...at, from: { id: 8, bot: true } }), {
+          handOver: "addressed",
+        }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("marks people with access on watch paths, never holds them, and leaves their other paths", () => {
+    const { screener, label } = setup(ROUTING);
+    train(label);
+    label(SPAM_TEXT, "spam", "owner");
+    const spam = message(SPAM_TEXT, { chatId: UNSCREENED, via: "watch" });
+    for (const path of ["tags", "topic-watches"] as const) {
+      const answer = screener.screen(input(spam, { access: true, handOver: path }));
+      expect(answer?.verdict).toBe("spam");
+      expect(answer?.hold).toBeUndefined();
+      expect(answer?.drop).toBeUndefined();
+    }
+    expect(screener.screen(input(spam, { access: true, handOver: "addressed" }))).toBe(undefined);
+  });
+
+  it("drops or only marks a stranger's spam as the owner chose", () => {
+    for (const choice of ["drop", "mark"] as const) {
+      const { screener, metrics, label } = setup({ ...ROUTING, spam: choice });
+      train(label);
+      label(SPAM_TEXT, "spam", "owner");
+      const answer = screener.screen(
+        input(message(SPAM_TEXT, { chatId: UNSCREENED }), { stranger: true, handOver: "tags" }),
+      );
+      expect(answer?.verdict).toBe("spam");
+      expect(answer?.hold).toBeUndefined();
+      expect(answer?.drop).toBe(choice === "drop" ? true : undefined);
+      expect(metrics.held.calls.map((call) => (call[1] as { outcome: string }).outcome)).toEqual(
+        choice === "drop" ? ["dropped"] : [],
+      );
+    }
+  });
+
+  it("holds a secretary stranger's spam, but not from a sender the owner labelled ham", () => {
+    const { screener, classifier, label } = setup(ROUTING, { secretaryScreens: false });
+    train(label);
+    label(SPAM_TEXT, "spam", "owner");
+    const secretary = (from: number): ScreenInput => ({
+      kind: "message",
+      message: {
+        type: "business-message",
+        chatId: from,
+        messageId: 5,
+        at: 0,
+        outgoing: false,
+        from: { id: from, name: "Stranger" },
+        text: SPAM_TEXT,
+      },
+      access: false,
+      stranger: true,
+      handOver: "secretary-routes",
+    });
+    expect(screener.screen(secretary(41))?.hold).toBe(true);
+    classifier.label({
+      chat: 42,
+      message: 1,
+      sender: 42,
+      source: "owner",
+      label: "ham",
+      features: ["#in:secretary"],
+      at: 0,
+    });
+    expect(screener.screen(secretary(42))).toBeUndefined();
+    // Not routed to the role: no model reads it, not screened.
+    const { handOver: _routed, ...unrouted } = secretary(41);
+    expect(screener.screen(unrouted)).toBeUndefined();
+  });
+
+  it("learns the owner's label of a stored message and answers its new mark", () => {
+    const { screener, classifier, metrics } = setup(ROUTING);
+    const stored = message(SPAM_TEXT, { chatId: UNSCREENED, messageId: 9 });
+    const mark = screener.label({
+      input: input(stored, { stranger: true }),
+      label: "spam",
+      by: OWNER,
+      source: "owner",
+      mark: { verdict: "unsure", score: 0.5 },
+    });
+    expect(mark).toEqual({ verdict: "unsure", score: 0.5, label: "spam" });
+    expect(classifier.labelOf(UNSCREENED, 9)).toMatchObject({ source: "owner", label: "spam" });
+    expect(screener.holdingStarted()).toBe(true);
+    expect(metrics.flags.calls.at(-1)?.[1]).toMatchObject({ reason: "access-request" });
+    // Not spam takes it back: the owner's ham replaces the owner's spam.
+    const undone = screener.label({
+      input: input(stored, { stranger: true }),
+      label: "ham",
+      by: OWNER,
+      source: "owner",
+    });
+    expect(undone.label).toBe("ham");
+    expect(undone.verdict).toBe("untrained");
+    expect(classifier.labelOf(UNSCREENED, 9)).toMatchObject({ label: "ham" });
   });
 });

@@ -109,8 +109,16 @@ export function markSaysSpam(mark: ScreenMark | undefined): boolean {
 }
 
 /**
- * Where a held message would have been handed to a model
- * (the `path` attribute of the design's metrics).
+ * Where a held message would have been handed to a model (the `path` attribute of the design's
+ * metrics): a message for the bot (`addressed`: private messages, mentions, replies, commands),
+ * a watched tag, a watched topic, a triage or delegate helper of `dms:` (`helpers`), a routed
+ * secretary chat.
  */
-export const SCREEN_PATHS = ["addressed", "tags", "topic-watches", "secretary-routes"] as const;
+export const SCREEN_PATHS = [
+  "addressed",
+  "tags",
+  "topic-watches",
+  "helpers",
+  "secretary-routes",
+] as const;
 export type ScreenPath = (typeof SCREEN_PATHS)[number];

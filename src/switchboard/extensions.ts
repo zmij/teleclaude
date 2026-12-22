@@ -43,6 +43,7 @@ import {
   type RoleView,
   type ScreenAnswer,
   type ScreenInput,
+  type ScreenLabelInput,
   type ScreenMarkOutcome,
   type ScreenPlace,
   type ScreenTarget,
@@ -473,6 +474,7 @@ interface Loaded {
   /** The screener, when this extension is the bot's (`sdk.screen`). */
   screener?: (input: ScreenInput) => ScreenAnswer | undefined;
   screenCovers?: (place: ScreenPlace) => boolean;
+  screenLabel?: (label: ScreenLabelInput) => ScreenMark | undefined;
   /** Its section as written, and as its parser returned it (both the latest after a reload). */
   section?: ExtensionSection;
   config?: unknown;
@@ -566,6 +568,7 @@ export class ExtensionHost {
       loaded.observers.length = 0;
       delete loaded.screener;
       delete loaded.screenCovers;
+      delete loaded.screenLabel;
       delete loaded.onPress;
       delete loaded.status;
       delete loaded.onRestarted;
@@ -1055,6 +1058,10 @@ export class ExtensionHost {
           host.#claimScreener(loaded);
           loaded.screener = handler;
         },
+        onLabel: (handler) => {
+          host.#claimScreener(loaded);
+          loaded.screenLabel = handler;
+        },
         mark: (target, mark) => {
           if (host.#screener() !== loaded) {
             throw new Error(`${name} is not the bot's screener`);
@@ -1163,7 +1170,9 @@ export class ExtensionHost {
       if (
         other !== loaded &&
         other.error === undefined &&
-        (other.screener !== undefined || other.screenCovers !== undefined)
+        (other.screener !== undefined ||
+          other.screenCovers !== undefined ||
+          other.screenLabel !== undefined)
       ) {
         throw new Error(
           `${loaded.name} registers a screener, but ${other.name} screens this bot's messages already (one screener per bot)`,
@@ -1285,7 +1294,39 @@ export class ExtensionHost {
       );
       return undefined;
     }
-    return answer.hold === true ? { ...mark, hold: true } : mark;
+    return {
+      ...mark,
+      ...(answer.hold === true && { hold: true }),
+      ...(answer.hold !== true && answer.drop === true && { drop: true }),
+    };
+  }
+
+  /** Whether the screener takes people's labels through the core (`sdk.screen.onLabel`). */
+  get screenTakesLabels(): boolean {
+    return this.#screener()?.screenLabel !== undefined;
+  }
+
+  /**
+   * A person's label of a stored message, for the screener: the mark it answers, checked;
+   * undefined when it gave none or threw (logged).
+   */
+  screenLabel(label: ScreenLabelInput): ScreenMark | undefined {
+    const loaded = this.#screener();
+    if (loaded?.screenLabel === undefined) {
+      return undefined;
+    }
+    try {
+      const answer = loaded.screenLabel(label);
+      return answer === undefined ? undefined : parseScreenMark(answer);
+    } catch (error) {
+      this.#deps.events.warn("extension.screen_failed", "an extension failed to take a label", {
+        extension: loaded.name,
+        chat_id: label.input.message.chatId,
+        message_id: label.input.message.messageId,
+        error: (error as Error).message,
+      });
+      return undefined;
+    }
   }
 
   /** Whether any extension observes what the bot sees (else nothing is built for it). */

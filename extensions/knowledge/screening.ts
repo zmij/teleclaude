@@ -13,12 +13,14 @@ import type {
   ObservedEvent,
   ScreenAnswer,
   ScreenInput,
+  ScreenLabelInput,
+  ScreenMark,
   ScreenPath,
   ScreenPlace,
 } from "../../src/extension-sdk/index.js";
 import { SCREEN_PATHS, SCREEN_VERDICTS } from "../../src/extension-sdk/index.js";
 import type { ExcludeSubject } from "../../src/shared/exclude.js";
-import type { ProjectConfig } from "./config.js";
+import { DEFAULT_SPAM, type ProjectConfig, type RoutingSpamConfig } from "./config.js";
 import type { SpamClassifier } from "./spam/classifier.js";
 import { type ForwardOrigin, features, type MessageInput } from "./spam/features.js";
 
@@ -39,6 +41,7 @@ export interface ScreenMetrics {
   duration: ExtensionHistogram;
   skipped: ExtensionCounter;
   held: ExtensionCounter;
+  flags: ExtensionCounter;
 }
 
 /** The screener's metrics, defined through the extension SDK (`sdk.metrics`). */
@@ -87,7 +90,17 @@ export function defineScreenMetrics(metrics: {
       name: "teleclaude.knowledge.spam.held",
       description: "Messages held or released before a session or helper, by path and outcome",
       unit: "{message}",
-      attributes: { context: CONTEXTS, path: SCREEN_PATHS, outcome: ["held", "released"] },
+      attributes: {
+        context: CONTEXTS,
+        path: SCREEN_PATHS,
+        outcome: ["held", "dropped", "released"],
+      },
+    }),
+    flags: metrics.counter({
+      name: "teleclaude.knowledge.spam.flags",
+      description: "Flags sent, and labels given on access requests, by reason and path",
+      unit: "{flag}",
+      attributes: { reason: ["access-request"], path: SCREEN_PATHS },
     }),
   };
 }
@@ -98,6 +111,8 @@ export interface ScreenerDeps {
   projectOfChat: (chatId: number) => ProjectConfig | undefined;
   /** The project collecting the owner's secretary chats. */
   secretaryProject: () => ProjectConfig | undefined;
+  /** The strangers' screen (`spam.routing`), when the owner turned it on. */
+  routing: () => RoutingSpamConfig | undefined;
   /** Whether the owner's `exclude` keeps a message from knowledge (then it isn't screened). */
   excluded: (subject: ExcludeSubject) => boolean;
   /** The bot's classifier (made on first use). */
@@ -198,8 +213,14 @@ export class Screener {
     this.#deps = deps;
   }
 
-  /** Whether a chat is screened at all: its project has `spam:` and collects something there. */
+  /**
+   * Whether a chat is screened at all: its project has `spam:` and collects something there, or
+   * the strangers' screen is on (any chat may hand a stranger's message to a model).
+   */
   covers(place: ScreenPlace): boolean {
+    if (this.#deps.routing() !== undefined) {
+      return true;
+    }
     if (place.path === "secretary") {
       return this.#deps.secretaryProject()?.spam !== undefined;
     }
@@ -254,15 +275,88 @@ export class Screener {
   }
 
   /**
-   * The answer for a message: its verdict and score, and whether to hold it. An untrained
-   * classifier's verdict is no answer (the message stays unscreened, never held).
+   * Who the strangers' screen judges (docs/design/spam-filter.md#strangers-messages-before-they-reach-a-model):
+   * only a message on its way to a model (decision 2), never the owner's, never a bot's
+   * (decision 31), never what `exclude` keeps out; a stranger's (`stranger`: held, dropped or
+   * marked as the owner chose), or one from a person with access on a watch path (`with-access`:
+   * marked, never held, decision 33). In a secretary chat, a sender the owner labelled ham is no
+   * stranger.
+   */
+  #routing(
+    input: ScreenInput,
+  ): { config: RoutingSpamConfig; who: "stranger" | "with-access" } | undefined {
+    const config = this.#deps.routing();
+    const message = input.message;
+    if (
+      config === undefined ||
+      input.handOver === undefined ||
+      message.from.id === this.#deps.ownerId ||
+      message.from.bot === true ||
+      (message.type === "business-message" && message.outgoing)
+    ) {
+      return undefined;
+    }
+    const excluded = this.#deps.excluded({
+      chatId: message.chatId,
+      chatUsername: message.chatUsername,
+      fromBot: false,
+      kind: message.kind,
+    });
+    if (excluded) {
+      return undefined;
+    }
+    if (input.stranger) {
+      if (
+        message.type === "business-message" &&
+        this.#deps.classifier().ownerLabelled(message.chatId, senderOf(message), "ham")
+      ) {
+        return undefined;
+      }
+      return { config, who: "stranger" };
+    }
+    if (
+      input.access &&
+      message.type === "message" &&
+      (input.handOver === "tags" || input.handOver === "topic-watches")
+    ) {
+      return { config, who: "with-access" };
+    }
+    return undefined;
+  }
+
+  /**
+   * The answer for a message: its verdict and score, and whether to hold (or drop) it. A
+   * project's `spam:` screens what it collects; the strangers' screen what goes to a model
+   * outside knowledge. An untrained classifier's verdict is no answer (the message stays
+   * unscreened, never held).
    */
   screen(input: ScreenInput): ScreenAnswer | undefined {
     const project = this.#project(input);
-    const spam = project?.spam;
-    if (spam === undefined) {
+    if (project?.spam !== undefined) {
+      return this.#screen(input, project.spam, "knowledge", (verdict) =>
+        this.#holds(input, verdict, input.handOver) ? "hold" : undefined,
+      );
+    }
+    const routing = this.#routing(input);
+    if (routing === undefined) {
       return undefined;
     }
+    return this.#screen(input, DEFAULT_SPAM, input.handOver as ScreenPath, (verdict) =>
+      routing.who === "stranger" &&
+      verdict === "spam" &&
+      routing.config.spam !== "mark" &&
+      this.holdingStarted()
+        ? routing.config.spam
+        : undefined,
+    );
+  }
+
+  #screen(
+    input: ScreenInput,
+    spam: { thresholds: { spam: number; clean: number }; minLabels: number },
+    path: "knowledge" | ScreenPath,
+    action: (verdict: string) => "hold" | "drop" | undefined,
+  ): ScreenAnswer | undefined {
     const message = input.message;
     const context = contextOf(message);
     const started = performance.now();
@@ -278,7 +372,7 @@ export class Screener {
     const seconds = (performance.now() - started) / 1000;
     this.#deps.metrics.duration.record(seconds, { context });
     this.#deps.metrics.score.record(screening.score, { context });
-    this.#deps.metrics.screened.add(1, { context, path: "knowledge", verdict: screening.verdict });
+    this.#deps.metrics.screened.add(1, { context, path, verdict: screening.verdict });
     this.#deps.log.debug("knowledge.spam.screened", "a message was screened", {
       chat_id: message.chatId,
       message_id: message.messageId,
@@ -289,21 +383,64 @@ export class Screener {
       return undefined;
     }
     const answer: ScreenAnswer = { verdict: screening.verdict, score: screening.score };
-    if (this.#holds(input, screening.verdict, input.handOver)) {
-      answer.hold = true;
+    const taken = action(screening.verdict);
+    if (taken !== undefined) {
+      answer[taken] = true;
+      const outcome = taken === "hold" ? "held" : "dropped";
       this.#deps.metrics.held.add(1, {
         context,
         path: input.handOver as ScreenPath,
-        outcome: "held",
+        outcome,
       });
-      this.#deps.log.info("knowledge.spam.held", "a message marked spam is held", {
+      this.#deps.log.info("knowledge.spam.held", `a message marked spam is ${outcome}`, {
         chat_id: message.chatId,
         message_id: message.messageId,
         path: input.handOver as ScreenPath,
-        outcome: "held",
+        outcome,
       });
     }
     return answer;
+  }
+
+  /**
+   * The owner's label of a stored message, given through the core (the access request's
+   * 🚫 Spam, docs/design/spam-filter.md#labels-on-these-paths): learned, and the message's new
+   * mark answered (its verdict and score as they were, else as the classifier scores it now).
+   */
+  label(label: ScreenLabelInput): ScreenMark {
+    const message = label.input.message;
+    const featureList = features(messageInput(label.input, this.#deps.now()));
+    const classifier = this.#deps.classifier();
+    const outcome = classifier.label({
+      chat: message.chatId,
+      message: message.messageId,
+      sender: senderOf(message),
+      source: "owner",
+      label: label.label,
+      features: featureList,
+      by: label.by,
+      at: this.#deps.now(),
+    });
+    this.#deps.metrics.flags.add(1, { reason: "access-request", path: "addressed" });
+    this.#deps.log.info("knowledge.spam.labelled", "the owner labelled a message", {
+      chat_id: message.chatId,
+      message_id: message.messageId,
+      source: "owner",
+      label: label.label,
+      outcome: outcome.outcome,
+    });
+    const base: ScreenMark =
+      label.mark ??
+      (() => {
+        const screening = classifier.screen(featureList, DEFAULT_SPAM);
+        return { verdict: screening.verdict, score: screening.score };
+      })();
+    return {
+      verdict: base.verdict,
+      score: base.score,
+      ...(base.model !== undefined && { model: base.model }),
+      label: label.label,
+    };
   }
 
   /**

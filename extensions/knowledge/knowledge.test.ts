@@ -275,6 +275,45 @@ describe("config", () => {
     expect(() => spamOf({ colour: "red" })).toThrow(/not a key/);
     expect(() => spamOf("yes")).toThrow(/true, false or a map/);
   });
+
+  it("takes the bot-wide spam.routing, with no project screening, and refuses what isn't built", () => {
+    const routingOf = (routing: unknown) =>
+      parseKnowledgeSection({ spam: { routing } }, { where: "x" }).spam?.routing;
+    expect(parseKnowledgeSection(true, { where: "x" }).spam).toBeUndefined();
+    expect(routingOf(undefined)).toBeUndefined();
+    expect(routingOf(false)).toBeUndefined();
+    const defaults = {
+      spam: "hold",
+      labelUnsure: "off",
+      accessRequests: "as-usual",
+      withAccess: "mark",
+    };
+    expect(routingOf(true)).toEqual(defaults);
+    // Needs no project with spam: (the default project screens nothing).
+    expect(
+      parseKnowledgeSection({ spam: { routing: true } }, { where: "x" }).projects.get("default")
+        ?.spam,
+    ).toBeUndefined();
+    expect(routingOf({ spam: "drop" })).toEqual({ ...defaults, spam: "drop" });
+    expect(
+      routingOf({
+        spam: "mark",
+        "label-unsure": "off",
+        "access-requests": "as-usual",
+        "with-access": "mark",
+      }),
+    ).toEqual({ ...defaults, spam: "mark" });
+    expect(() => routingOf({ spam: "delete" })).toThrow(/hold, drop or mark/);
+    expect(() => routingOf({ "label-unsure": "model" })).toThrow(/not built yet/);
+    expect(() => routingOf({ "access-requests": "quiet" })).toThrow(/not built yet/);
+    expect(() => routingOf({ "with-access": "hold" })).toThrow(/never held/);
+    expect(() => routingOf({ colour: "red" })).toThrow(/not a key/);
+    expect(() => routingOf("yes")).toThrow(/true, false or a map/);
+    expect(() => parseKnowledgeSection({ spam: true }, { where: "x" })).toThrow(/must be a map/);
+    expect(() => parseKnowledgeSection({ spam: { thresholds: {} } }, { where: "x" })).toThrow(
+      /not a key/,
+    );
+  });
 });
 
 describe("collection and extraction", () => {

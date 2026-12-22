@@ -339,6 +339,37 @@ describe("Secretary", () => {
     expect(inputs).toHaveLength(2);
   });
 
+  it("tells the screener an unlisted chat's sender without access is a stranger, and drops what it asks to", async () => {
+    const inputs: Parameters<NonNullable<SecretaryDeps["screen"]>>[0][] = [];
+    let access = false;
+    secretary = new Secretary({
+      ...deps,
+      hasAccess: () => access,
+      screen: (input) => {
+        inputs.push(input);
+        return input.stranger ? { verdict: "spam", score: 0.97, drop: true } : undefined;
+      },
+    });
+    config = { ...BASE, chats: [], default: { route: true, reply: true } };
+    await connect();
+    await secretary.onUpdate(message({ text: "earn 500$ a day", message_id: 601 }));
+    expect(inputs[0]).toMatchObject({ stranger: true, handOver: "secretary-routes" });
+    // Dropped: recorded and marked, never handed to the role, nothing held to release.
+    expect(delivered).toEqual([]);
+    expect(store.business.screenMark(FRIEND, 601)).toEqual({ verdict: "spam", score: 0.97 });
+    expect(store.business.takeScreenHeld(FRIEND, 601)).toBeUndefined();
+    expect(logs.map((l) => l.event)).toContain("secretary.dropped");
+
+    // People with access are no strangers, and neither is a chat secretary.chats lists.
+    access = true;
+    await secretary.onUpdate(message({ text: "hi", message_id: 602 }));
+    access = false;
+    config = { ...BASE, chats: [{ username: "friend", route: true, reply: true }] };
+    await secretary.onUpdate(message({ text: "hi again", message_id: 603 }));
+    expect(inputs.slice(1).map((input) => input.stranger)).toEqual([false, false]);
+    expect(delivered).toHaveLength(2);
+  });
+
   it("reads the record back for extensions, chat by chat, without the bot's own sends", async () => {
     config = { ...BASE, chats: [] };
     await connect();

@@ -14,7 +14,7 @@ import type { RunnerPeer } from "../shared/extension-channel.js";
 import type { Capability } from "../shared/grants.js";
 import type { ImageFailure, ImageOutcome } from "../shared/model-results.js";
 import type { Route, RouteDefinition } from "../shared/routes.js";
-import type { ScreenMark, ScreenPath } from "../shared/screen.js";
+import type { ScreenLabel, ScreenMark, ScreenPath } from "../shared/screen.js";
 import type { FormDefinition } from "../switchboard/form-engine.js";
 import type { PermissionAsk, PermissionVerdict } from "../switchboard/grants.js";
 import type {
@@ -412,6 +412,14 @@ export interface ExtensionSdk<C = unknown> {
      * `found`: the store has the message; `released`: a held one went out now.
      */
     mark: (target: ScreenTarget, mark: ScreenMark) => ScreenMarkOutcome;
+    /**
+     * A person's label of a stored message given through the core (the access request's
+     * 🚫 Spam, docs/design/spam-filter.md#labels-on-these-paths): the screener learns it and
+     * answers the message's new mark, which the switchboard stores (handing a held message
+     * over when it no longer says spam). No answer: nothing is stored. Only the bot's screener
+     * registers one.
+     */
+    onLabel: (handler: (label: ScreenLabelInput) => ScreenMark | undefined) => void;
   };
   /**
    * Metrics of its own (docs/design/spam-filter.md#sdk-additions): names under
@@ -796,7 +804,13 @@ export interface ScreenInput {
    * owner allowed; in a secretary chat, the other side has access to the bot.
    */
   access: boolean;
-  /** The bot's chats: no access at all, and not a bot (the switchboard's stranger test). */
+  /**
+   * A stranger (docs/design/spam-filter.md#who-is-a-stranger). The bot's chats: no access at
+   * all, and not a bot (the switchboard's stranger test; the linked channel's automatic forwards
+   * count, their sender being Telegram's service account). Secretary chats: the other side of a
+   * chat the owner never wrote in and that `secretary.chats` doesn't list (whether an owner's
+   * label called them ham is the screener's to know).
+   */
   stranger: boolean;
   /** Where it would be handed to a model now, if it isn't held; absent: nowhere. */
   handOver?: ScreenPath;
@@ -816,9 +830,26 @@ export interface ScreenInput {
   };
 }
 
-/** The screener's answer: the mark to store, and whether to hold the message. */
+/**
+ * The screener's answer: the mark to store, and whether to hold the message (kept, handed over
+ * once a label says it isn't spam) or drop it (kept, never handed over).
+ */
 export interface ScreenAnswer extends ScreenMark {
   hold?: boolean;
+  drop?: boolean;
+}
+
+/** A person's label of a stored message, given through the core (`sdk.screen.onLabel`). */
+export interface ScreenLabelInput {
+  /** The message as the store keeps it (fewer signals than on arrival: no entities). */
+  input: ScreenInput;
+  label: ScreenLabel;
+  /** Who gave it: the owner's id. */
+  by: number;
+  /** The label's source: the owner, through the access request. */
+  source: "owner";
+  /** The message's mark so far, if it was screened. */
+  mark?: ScreenMark;
 }
 
 /** A stored message a later mark is for: the bot's chats, or (`secretary`) the owner's. */
