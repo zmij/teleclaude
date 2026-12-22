@@ -343,6 +343,243 @@ describe("the owner's backfill, on the switchboard", () => {
     expect(handed).toEqual([]);
   });
 
+  describe("transcribing the notes", () => {
+    const note = (messageId: number, chatId = 7): HistoryMessage =>
+      message({
+        messageId,
+        chatId,
+        from: { id: chatId },
+        kind: "voice",
+        text: "",
+        note: { kind: "voice", duration: 4 },
+      });
+
+    /** A fake transcriber: each call waits for the test to settle it; settled, it is stored. */
+    const transcribing = (extra: Partial<EnvoyBackfillDeps> = {}) => {
+      const calls: {
+        chatId: number;
+        messageId: number;
+        settle: (error?: Error) => Promise<void>;
+      }[] = [];
+      const closed: string[] = [];
+      const handed: number[][] = [];
+      const backfills = make({
+        transcription: {
+          wants: (chatId, messageId) => {
+            const recorded = store.business.note(chatId, messageId);
+            return recorded !== undefined && recorded.media.transcript === undefined;
+          },
+          transcribe: (chatId, messageId) =>
+            new Promise<void>((resolve, reject) => {
+              calls.push({
+                chatId,
+                messageId,
+                settle: async (error) => {
+                  if (error === undefined) {
+                    store.business.saveTranscript(chatId, messageId, { ok: true, text: "words" });
+                    resolve();
+                  } else {
+                    store.business.saveTranscript(chatId, messageId, {
+                      ok: false,
+                      error: error.message,
+                    });
+                    reject(error);
+                  }
+                  // The queue's bookkeeping runs on the settled promise.
+                  for (let round = 0; round < 3; round++) {
+                    await new Promise((next) => setImmediate(next));
+                  }
+                },
+              });
+            }),
+        },
+        progressClosed: (run) => closed.push(run),
+        imported: (chats) => handed.push(chats),
+        ...extra,
+      });
+      return { backfills, calls, closed, handed };
+    };
+
+    const page = (backfills: EnvoyBackfills, messages: HistoryMessage[], chatId = 7) =>
+      backfills.step("personal", "id1", { kind: "messages", chatId, messages, cached: false });
+
+    it("refuses where the bot has no transcriber, and a lazy run transcribes nothing", async () => {
+      expect(make().start("personal", [7], { transcribe: true })).toMatch(
+        /has none: set transcribe:/,
+      );
+      const { backfills, calls } = transcribing({
+        lazySetting: () => ({ on: true }),
+        backfilled: { since: () => undefined, record: () => {} },
+      });
+      backfills.lazy("personal", 7);
+      await page(backfills, [note(1)]);
+      expect(calls).toEqual([]);
+    });
+
+    it("queues each page's notes as it is imported, while the reading goes on", async () => {
+      const { backfills, calls } = transcribing();
+      expect(backfills.start("personal", [7], { transcribe: true })).toBeUndefined();
+      await page(backfills, [note(1), message({ messageId: 2 }), note(3)]);
+      // The first note is with the transcriber; the page's step didn't wait for it.
+      expect(calls.map((call) => call.messageId)).toEqual([1]);
+      expect(backfills.running()).toContain("🎙 Notes: 2 queued, 0 transcribed");
+      // The next page is read while the first note is still being transcribed.
+      await page(backfills, [note(4)]);
+      expect(calls).toHaveLength(1);
+      expect(backfills.running()).toContain("🎙 Notes: 3 queued, 0 transcribed");
+      await calls[0]?.settle();
+      expect(calls.map((call) => call.messageId)).toEqual([1, 3]);
+      expect(shown.at(-1)).toContain("🎙 Notes: 2 queued, 1 transcribed");
+    });
+
+    it("doesn't queue a note with a stored transcript", async () => {
+      const { backfills, calls } = transcribing();
+      store.business.importHistory("personal", [note(1)], 1);
+      store.business.saveTranscript(7, 1, { ok: true, text: "known" });
+      backfills.start("personal", [7], { transcribe: true });
+      await page(backfills, [note(1), note(2)]);
+      expect(calls.map((call) => call.messageId)).toEqual([2]);
+    });
+
+    it("counts a failure and goes on with the rest", async () => {
+      const { backfills, calls } = transcribing();
+      backfills.start("personal", [7], { transcribe: true });
+      await page(backfills, [note(1), note(2)]);
+      await calls[0]?.settle(new Error("the transcriber failed (exit 1)"));
+      expect(store.business.note(7, 1)?.media.transcript).toEqual({
+        ok: false,
+        error: "the transcriber failed (exit 1)",
+      });
+      expect(logs.join("\n")).toContain("transcribing a note failed: the transcriber failed");
+      expect(calls.map((call) => call.messageId)).toEqual([1, 2]);
+      await calls[1]?.settle();
+      expect(backfills.running()).toContain("0 queued, 1 transcribed, 1 failed");
+    });
+
+    it("ends with the reading; the progress message carries the transcription to its end", async () => {
+      const { backfills, calls, closed } = transcribing();
+      backfills.start("personal", [7], { transcribe: true, threadId: 3 });
+      await page(backfills, [note(1), note(2)]);
+      await backfills.step("personal", "id1", {
+        kind: "chat-done",
+        chatId: 7,
+        cached: 0,
+        fetched: 2,
+      });
+      await backfills.step("personal", "id1", { kind: "done" });
+      // The reading is done: the dialogue's closing line, and a new run may start.
+      expect(backfills.ownRun).toBe(false);
+      expect(shown).toContain("(done)");
+      expect(shown.at(-2)).toContain("still being transcribed");
+      expect(backfills.transcribing).toBe(true);
+      expect(backfills.running()).toContain("🎙 Notes: 2 queued, 0 transcribed");
+      expect(spans.find((span) => span.name === "envoy backfill")).toBeUndefined();
+      expect(closed).toEqual([]);
+      await calls[0]?.settle();
+      await calls[1]?.settle();
+      expect(shown.at(-1)).toContain("🎙 Notes: 0 queued, 2 transcribed");
+      expect(shown.at(-1)).toContain("✅ Done.");
+      expect(closed).toEqual(["id1"]);
+      expect(backfills.transcribing).toBe(false);
+      expect(backfills.running()).toBeUndefined();
+      const run = spans.find((span) => span.name === "envoy backfill");
+      expect(run?.attributes).toMatchObject({
+        "teleclaude.envoy.backfill.transcribe": true,
+        "teleclaude.envoy.backfill.notes.queued": 2,
+        "teleclaude.envoy.backfill.notes.transcribed": 2,
+        "teleclaude.envoy.backfill.notes.failed": 0,
+        "teleclaude.envoy.backfill.notes.dropped": 0,
+      });
+    });
+
+    it("runs the transcription in the run's span", async () => {
+      const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+      const { backfills, calls } = transcribing({
+        tracer,
+        transcription: {
+          wants: () => true,
+          transcribe: () =>
+            tracer.withSpan("transcribe", {}, async () => {
+              await new Promise<void>((resolve) =>
+                calls.push({
+                  chatId: 7,
+                  messageId: 1,
+                  settle: async () => {
+                    resolve();
+                    for (let round = 0; round < 3; round++) {
+                      await new Promise((next) => setImmediate(next));
+                    }
+                  },
+                }),
+              );
+            }),
+        },
+      });
+      backfills.start("personal", [7], { transcribe: true });
+      await page(backfills, [note(1)]);
+      await backfills.step("personal", "id1", { kind: "done" });
+      await calls[0]?.settle();
+      const run = spans.find((span) => span.name === "envoy backfill");
+      const transcribe = spans.find((span) => span.name === "transcribe");
+      expect(transcribe?.traceId).toBe(run?.traceId);
+      expect(transcribe?.parentSpanId).toBe(run?.spanId);
+    });
+
+    it("drops the notes still queued on Stop; the one in flight finishes", async () => {
+      const { backfills, calls, closed } = transcribing();
+      backfills.start("personal", [7], { transcribe: true });
+      await page(backfills, [note(1), note(2), note(3)]);
+      expect(backfills.stop()).toBe(true);
+      expect(backfills.running()).toContain("🎙 Notes: 1 queued, 0 transcribed, 2 dropped");
+      await calls[0]?.settle();
+      expect(calls).toHaveLength(1);
+      expect(closed).toEqual(["id1"]);
+      expect(shown.at(-1)).toContain("0 queued, 1 transcribed, 2 dropped");
+      expect(spans.find((span) => span.name === "envoy backfill")?.attributes).toMatchObject({
+        "teleclaude.envoy.backfill.notes.dropped": 2,
+      });
+    });
+
+    it("drops the notes of a run that ended reading when asked", async () => {
+      const { backfills, calls } = transcribing();
+      backfills.start("personal", [7], { transcribe: true });
+      await page(backfills, [note(1), note(2)]);
+      await backfills.step("personal", "id1", { kind: "done" });
+      expect(backfills.stop()).toBe(false);
+      expect(backfills.stopTranscribing()).toBe(true);
+      await calls[0]?.settle();
+      expect(calls).toHaveLength(1);
+      expect(backfills.transcribing).toBe(false);
+      expect(backfills.stopTranscribing()).toBe(false);
+    });
+
+    it("hands a chat on to the extensions only once its notes are transcribed", async () => {
+      const { backfills, calls, handed } = transcribing();
+      backfills.start("personal", [7, 8], { transcribe: true });
+      await page(backfills, [note(1)]);
+      await backfills.step("personal", "id1", {
+        kind: "chat-done",
+        chatId: 7,
+        cached: 0,
+        fetched: 1,
+      });
+      // Its note is still being transcribed: the knowledge extension would read it without.
+      expect(handed).toEqual([]);
+      await page(backfills, [message({ messageId: 5, chatId: 8, from: { id: 8 } })], 8);
+      await backfills.step("personal", "id1", {
+        kind: "chat-done",
+        chatId: 8,
+        cached: 0,
+        fetched: 1,
+      });
+      expect(handed).toEqual([[8]]);
+      await calls[0]?.settle();
+      expect(handed).toEqual([[8], [7]]);
+      // The transcript is stored before the hand-off: the extension's transcription reuses it.
+      expect(store.business.note(7, 1)?.media.transcript).toEqual({ ok: true, text: "words" });
+    });
+  });
+
   it("downloads a backfilled note's file through the envoy", async () => {
     const backfills = make();
     const file = path.join(dir, "note.ogg");

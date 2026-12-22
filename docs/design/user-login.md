@@ -664,6 +664,19 @@ Two points:
   the work they start from it is traced under the run. The extensions say what follows an import
   and how it stands through their status (`imports`), which `/backfill` shows; model calls stay in
   the extension.
+- **Transcribing the notes** (the owner's checkbox in `/backfill`, off by default; locked without
+  `transcribe:`; never for a lazy run): each page's notes without a stored transcript or a failed
+  attempt, that the transcriber takes, join the run's queue as the page is imported
+  (`EnvoyBackfills`), which feeds the bot's transcriber one note at a time, never awaited by the
+  reading. The transcriber is serial anyway; feeding it one at a time keeps the queue where Stop
+  can drop it, and lets live notes in between; no limit of its own. A note goes through the
+  secretary role's path (`secretaryNoteTranscript`: a stored transcript reused, a failure stored,
+  one run per note at a time however many ask). The reading's end ends the run for the owner and
+  the dialogue (its closing line); the progress message (one per run) goes on to the queue's
+  end, and the run's span with it, so the transcriptions' spans are its children and its
+  attributes carry the counts (`notes.queued`, `.transcribed`, `.failed`, `.dropped`). A chat's
+  `secretary-imported` hand-off waits for its queued notes, so the knowledge extension's import
+  job finds their transcripts. Stop and a closed link drop the notes still queued.
 - **The wire:** the switchboard pushes `envoy-history` (the run, the chats, `since`) and
   `envoy-history-cancel` on the account's link; the envoy answers with `account-history` requests
   (a page of a chat's messages, a chat done or failed, a flood wait, done or failed), the next one

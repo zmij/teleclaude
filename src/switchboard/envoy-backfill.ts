@@ -28,7 +28,20 @@
  * so the work they start from it is traced under the run. They batch what they are handed: the
  * knowledge extension reads one import at a time, and what it is handed meanwhile waits as one.
  *
- * A run is a span (`envoy backfill`), from its start to its end; the envoy's backfill span is its
+ * The owner's run may transcribe the voice and video notes it imports (the dialogue's toggle;
+ * docs/envoy.md#transcribing-the-notes): each note a page brings that has no stored transcript (and
+ * that the transcriber takes) joins the run's queue as the page is imported, and the queue feeds
+ * the bot's transcriber one note at a time, beside the reading, which never waits for it. The
+ * transcriber runs one note at a time anyway; feeding it one at a time keeps the run's queue here,
+ * where Stop can drop it (the note in flight finishes), and lets a live note in between. A note
+ * goes the way the secretary role's request takes it (a stored transcript reused, a failure
+ * stored); a failure is counted and the queue goes on. The reading's end ends the run for the
+ * owner (the dialogue's closing line); the progress message goes on showing the queue until it
+ * drains. A chat's hand-off to the extensions waits for its queued notes, so the knowledge
+ * extension reads the chat with its transcripts.
+ *
+ * A run is a span (`envoy backfill`), from its start to its end (with transcription, when its
+ * queue drains: the transcriptions' spans are its children); the envoy's backfill span is its
  * child. What the messages say never goes into a log line, a span or the progress message; chat
  * ids go on a lazy run's span only with the bot's `include-user-ids`.
  */
@@ -47,11 +60,15 @@ export interface EnvoyBackfillDeps {
   importHistory(account: string, messages: readonly ImportedMessage[], at: number): number;
   /** secretary mode's excludes; undefined: the bot keeps no secretary record (no `secretary:`). */
   secretary(): { exclude?: ExcludeFilter | undefined } | undefined;
-  /** Shows the run's progress in the owner's chat: the first call sends, the next edit it. */
-  progress(html: string, threadId: number | undefined): Promise<void>;
-  /** Forgets the progress message (the next run sends a new one). */
-  /** The owner's run ended: its closing line (HTML), as the progress message shows it. */
+  /**
+   * Shows a run's progress in the owner's chat: a run's first call sends its message, the next
+   * edit it.
+   */
+  progress(html: string, threadId: number | undefined, run: string): Promise<void>;
+  /** The owner's run's reading ended: its closing line (HTML), for the dialogues following it. */
   progressDone(html: string): void;
+  /** The run is over, its transcription too: its progress message is no longer edited. */
+  progressClosed?: (run: string) => void;
   log(line: string): void;
   tracer?: Tracer;
   now(): number;
@@ -73,6 +90,36 @@ export interface EnvoyBackfillDeps {
    * from `since` (none: all) to `until` are in the record now.
    */
   imported?: (chats: number[], since: number | undefined, until: number) => void;
+  /** Transcribing the notes a run imports; none: the bot has no transcriber (no `transcribe:`). */
+  transcription?: {
+    /**
+     * Whether a recorded note wants a transcript: the record keeps its file and no transcript
+     * (nor a failed attempt), and the transcriber takes its kind and length.
+     */
+    wants(chatId: number, messageId: number): boolean;
+    /**
+     * Transcribes it as the secretary role's request does: a stored transcript reused, the
+     * transcript or a failed run's error stored; rejects when it fails.
+     */
+    transcribe(chatId: number, messageId: number): Promise<void>;
+  };
+}
+
+/** A run's notes to transcribe, and how their transcription stands. */
+interface NoteQueue {
+  pending: { chatId: number; messageId: number }[];
+  /** A note of the run is with the transcriber. */
+  inFlight: boolean;
+  /** How many notes were queued in all. */
+  queued: number;
+  done: number;
+  failed: number;
+  /** Queued notes dropped by a stop. */
+  dropped: number;
+  /** The notes of each chat not finished yet (queued or in flight). */
+  open: Map<number, number>;
+  /** Chats whose hand-off waits for their notes. */
+  held: Set<number>;
 }
 
 /** A run under way. */
@@ -96,7 +143,15 @@ interface Run {
   /** Chats with messages new in the record not handed on yet. */
   unhanded: Set<number>;
   span?: Span;
+  /** Its notes' transcription (the owner's choice); none: it transcribes nothing. */
+  notes?: NoteQueue;
+  /** The reading ended: its closing line (the transcription may go on). */
+  ended?: string;
 }
+
+/** Whether a run's notes are all finished (or it transcribes none). */
+const drained = (run: Run): boolean =>
+  run.notes === undefined || (run.notes.pending.length === 0 && !run.notes.inFlight);
 
 const esc = (text: string): string =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -151,7 +206,13 @@ export class EnvoyBackfills {
   readonly #deps: EnvoyBackfillDeps;
   #run: Run | undefined;
   /** A run the owner asked for while a lazy one runs: it starts next. */
-  #queued: { account: string; chats: number[]; since?: number; threadId?: number } | undefined;
+  #queued:
+    | { account: string; chats: number[]; since?: number; threadId?: number; transcribe?: boolean }
+    | undefined;
+  /** The runs whose notes are being transcribed, oldest first (the reading may have ended). */
+  readonly #transcribing: Run[] = [];
+  /** A note is with the transcriber. */
+  #feeding = false;
   /** The chats a lazy backfill waits to take, by account. */
   readonly #pending = new Map<string, Set<number>>();
   /** The chats a lazy backfill took since the switchboard started (`account chat`): never again. */
@@ -171,16 +232,48 @@ export class EnvoyBackfills {
     return (this.#deps.newId ?? (() => randomUUID().replaceAll("-", "")))();
   }
 
-  /** The run under way (and one waiting for it), as a line for the dialogues; none: none. */
+  /**
+   * The run under way (and one waiting for it), and the transcription of runs that ended reading,
+   * as lines for the dialogues; none: none.
+   */
   running(): string | undefined {
-    const run = this.#run;
-    if (run === undefined) {
-      return undefined;
+    const lines: string[] = [];
+    for (const run of this.#transcribing) {
+      if (run !== this.#run) {
+        lines.push(`${this.#line(run)}\n${this.#notesLine(run)}`);
+      }
     }
-    const queued = this.#queued;
-    return queued === undefined
-      ? this.#line(run)
-      : `${this.#line(run)}\n⏳ Your backfill of ${queued.chats.length} chat(s) starts after it.`;
+    const run = this.#run;
+    if (run !== undefined) {
+      lines.push(
+        run.notes === undefined ? this.#line(run) : `${this.#line(run)}\n${this.#notesLine(run)}`,
+      );
+      const queued = this.#queued;
+      if (queued !== undefined) {
+        lines.push(`⏳ Your backfill of ${queued.chats.length} chat(s) starts after it.`);
+      }
+    }
+    return lines.length === 0 ? undefined : lines.join("\n");
+  }
+
+  /** Whether the notes of a run whose reading ended are still being transcribed. */
+  get transcribing(): boolean {
+    return this.#transcribing.some((run) => run !== this.#run);
+  }
+
+  /** Whether runs can transcribe their notes (the bot has a transcriber). */
+  get canTranscribe(): boolean {
+    return this.#deps.transcription !== undefined;
+  }
+
+  /** How a run's notes' transcription stands, as a line. */
+  #notesLine(run: Run): string {
+    const notes = run.notes;
+    if (notes === undefined) {
+      return "";
+    }
+    const left = notes.pending.length + (notes.inFlight ? 1 : 0);
+    return `🎙 Notes: ${left} queued, ${notes.done} transcribed${notes.failed > 0 ? `, ${notes.failed} failed` : ""}${notes.dropped > 0 ? `, ${notes.dropped} dropped` : ""}`;
   }
 
   /** Whether the run under way is the owner's (a lazy one isn't). */
@@ -210,7 +303,12 @@ export class EnvoyBackfills {
   start(
     account: string,
     chats: readonly number[],
-    options: { since?: number | undefined; threadId?: number | undefined } = {},
+    options: {
+      since?: number | undefined;
+      threadId?: number | undefined;
+      /** Transcribe the notes it imports, beside the reading. */
+      transcribe?: boolean | undefined;
+    } = {},
   ): string | undefined {
     if (this.#deps.secretary() === undefined) {
       return "a backfill imports into secretary mode's record, and this bot keeps none: set secretary: in its config first (docs/secretary.md)";
@@ -218,6 +316,9 @@ export class EnvoyBackfills {
     const unique = [...new Set(chats)];
     if (unique.length === 0) {
       return "there are no chats to backfill: secretary mode's record has none yet (name them: /backfill <chat> ...)";
+    }
+    if (options.transcribe === true && this.#deps.transcription === undefined) {
+      return "transcribing the notes needs a transcriber, and this bot has none: set transcribe: in its config (docs/transcription.md)";
     }
     if (this.#run !== undefined) {
       if (!this.#run.lazy || this.#queued !== undefined) {
@@ -229,6 +330,7 @@ export class EnvoyBackfills {
         chats: unique,
         ...(options.since !== undefined && { since: options.since }),
         ...(options.threadId !== undefined && { threadId: options.threadId }),
+        ...(options.transcribe === true && { transcribe: true }),
       };
       this.#deps.log(`envoy backfill: ${unique.length} chat(s) wait for the lazy run under way`);
       return undefined;
@@ -306,9 +408,16 @@ export class EnvoyBackfills {
   #begin(
     account: string,
     unique: number[],
-    options: { since?: number | undefined; threadId?: number | undefined },
+    options: {
+      since?: number | undefined;
+      threadId?: number | undefined;
+      transcribe?: boolean | undefined;
+    },
     lazy: boolean,
   ): string | undefined {
+    // A lazy run is quiet: it transcribes nothing.
+    const transcribe =
+      !lazy && options.transcribe === true && this.#deps.transcription !== undefined;
     const id = this.#id();
     const tracer = this.#deps.tracer;
     const span = tracer?.start("envoy backfill", {
@@ -319,6 +428,7 @@ export class EnvoyBackfills {
         "teleclaude.envoy.backfill.chats": unique.length,
         "teleclaude.envoy.backfill.since": options.since !== undefined,
         "teleclaude.envoy.backfill.lazy": lazy,
+        "teleclaude.envoy.backfill.transcribe": transcribe,
         ...(lazy &&
           this.#deps.includeUserIds === true && {
             "teleclaude.envoy.backfill.chat_ids": unique.map(String),
@@ -360,9 +470,24 @@ export class EnvoyBackfills {
       waited: 0,
       unhanded: new Set(),
       ...(span !== undefined && { span }),
+      ...(transcribe && {
+        notes: {
+          pending: [],
+          inFlight: false,
+          queued: 0,
+          done: 0,
+          failed: 0,
+          dropped: 0,
+          open: new Map(),
+          held: new Set(),
+        },
+      }),
     };
+    if (this.#run.notes !== undefined) {
+      this.#transcribing.push(this.#run);
+    }
     this.#deps.log(
-      `envoy ${lazy ? "lazy " : ""}backfill: ${unique.length} chat(s) of account ${account} asked`,
+      `envoy ${lazy ? "lazy " : ""}backfill: ${unique.length} chat(s) of account ${account} asked${transcribe ? ", its notes transcribed" : ""}`,
     );
     if (!lazy) {
       this.#show(this.#run);
@@ -370,7 +495,22 @@ export class EnvoyBackfills {
     return undefined;
   }
 
-  /** Stops the run under way (the envoy is told); false when there is none. */
+  /**
+   * Drops the notes the runs that ended reading still wait to transcribe (the one in flight
+   * finishes); false when none were being transcribed.
+   */
+  stopTranscribing(): boolean {
+    const draining = this.#transcribing.filter((run) => run !== this.#run);
+    for (const run of draining) {
+      this.#drop(run);
+    }
+    return draining.length > 0;
+  }
+
+  /**
+   * Stops the run under way (the envoy is told) and drops the notes it queued (the one in flight
+   * finishes); false when there is none.
+   */
   stop(): boolean {
     const run = this.#run;
     if (run === undefined) {
@@ -385,20 +525,28 @@ export class EnvoyBackfills {
     if (run.lazy) {
       return;
     }
-    const html = end === undefined ? this.#line(run) : `${this.#line(run)}\n\n${end}`;
-    void this.#deps.progress(html, run.threadId).catch((error: unknown) => {
+    const line =
+      run.notes === undefined ? this.#line(run) : `${this.#line(run)}\n${this.#notesLine(run)}`;
+    const html = end === undefined ? line : `${line}\n\n${end}`;
+    void this.#deps.progress(html, run.threadId, run.id).catch((error: unknown) => {
       this.#deps.log(`envoy backfill: the progress message failed: ${(error as Error).message}`);
     });
   }
 
+  /** The reading ended (the run counts as done); its notes' transcription may go on. */
   #end(run: Run, outcome: string, text: string): void {
     if (this.#run !== run) {
       return;
     }
     this.#run = undefined;
     delete run.waiting;
-    // A chat read only in part: what was imported of it is handed on too.
-    this.#handOn(run, [...run.unhanded]);
+    if (outcome === "cancelled" || outcome === "link-closed") {
+      // Stopped, or the envoy (which fetches the notes' files) is gone: the queued notes go.
+      this.#drop(run);
+    }
+    run.ended = text;
+    // A chat read only in part: what was imported of it is handed on too (after its notes).
+    this.#handOnOrHold(run, [...run.unhanded]);
     run.span?.setAttribute("teleclaude.outcome", outcome);
     run.span?.setAttribute("teleclaude.envoy.backfill.imported", run.imported);
     run.span?.setAttribute("teleclaude.envoy.backfill.present", run.present);
@@ -412,7 +560,6 @@ export class EnvoyBackfills {
       run.span?.setAttribute("error.type", outcome);
       run.span?.fail(outcome);
     }
-    run.span?.end();
     if (run.lazy) {
       if (outcome !== "done" && outcome !== "cancelled") {
         this.#lazyFailed(
@@ -424,13 +571,152 @@ export class EnvoyBackfills {
         this.#lastLazyFailure = undefined;
       }
     } else {
-      this.#show(run, text);
-      this.#deps.progressDone(text);
+      const closing = drained(run)
+        ? text
+        : `${text}\n🎙 The notes are still being transcribed: the progress message shows how it goes.`;
+      this.#show(run, closing);
+      this.#deps.progressDone(closing);
     }
     this.#deps.log(
       `envoy ${run.lazy ? "lazy " : ""}backfill of account ${run.account}: ${outcome} (${run.imported} new, ${run.present} present, ${run.excluded} excluded, ${run.failed} chat(s) failed)`,
     );
+    if (drained(run)) {
+      this.#finish(run);
+    }
     this.#pump();
+  }
+
+  /** The run is over, its transcription too: its span ends, its progress message is left. */
+  #finish(run: Run): void {
+    const at = this.#transcribing.indexOf(run);
+    if (at >= 0) {
+      this.#transcribing.splice(at, 1);
+    }
+    const notes = run.notes;
+    if (notes !== undefined) {
+      run.span?.setAttribute("teleclaude.envoy.backfill.notes.queued", notes.queued);
+      run.span?.setAttribute("teleclaude.envoy.backfill.notes.transcribed", notes.done);
+      run.span?.setAttribute("teleclaude.envoy.backfill.notes.failed", notes.failed);
+      run.span?.setAttribute("teleclaude.envoy.backfill.notes.dropped", notes.dropped);
+      this.#deps.log(
+        `envoy backfill of account ${run.account}: its notes: ${notes.done} transcribed, ${notes.failed} failed, ${notes.dropped} dropped of ${notes.queued} queued`,
+      );
+    }
+    run.span?.end();
+    this.#deps.progressClosed?.(run.id);
+  }
+
+  /** Drops the notes a run still queues (the one in flight finishes); their chats are handed on. */
+  #drop(run: Run): void {
+    const notes = run.notes;
+    if (notes === undefined || notes.pending.length === 0) {
+      return;
+    }
+    const dropped = notes.pending.splice(0);
+    notes.dropped += dropped.length;
+    for (const note of dropped) {
+      this.#noteFinished(run, note.chatId);
+    }
+    this.#deps.log(`envoy backfill: ${dropped.length} note(s) dropped from the transcription`);
+    if (run.ended !== undefined) {
+      this.#show(run, run.ended);
+      if (drained(run)) {
+        this.#finish(run);
+      }
+    }
+  }
+
+  /** One of a chat's notes is finished (transcribed, failed or dropped). */
+  #noteFinished(run: Run, chatId: number): void {
+    const notes = run.notes as NoteQueue;
+    const left = (notes.open.get(chatId) ?? 1) - 1;
+    if (left > 0) {
+      notes.open.set(chatId, left);
+      return;
+    }
+    notes.open.delete(chatId);
+    if (notes.held.delete(chatId)) {
+      this.#handOn(run, [chatId]);
+    }
+  }
+
+  /** Hands these chats on now, or, for a chat whose notes are still queued, once they are done. */
+  #handOnOrHold(run: Run, chats: number[]): void {
+    const now: number[] = [];
+    for (const chat of chats) {
+      if (run.notes?.open.has(chat) === true) {
+        run.unhanded.delete(chat);
+        run.notes.held.add(chat);
+      } else {
+        now.push(chat);
+      }
+    }
+    this.#handOn(run, now);
+  }
+
+  /** Queues the notes of a page just imported that want a transcript, and feeds the transcriber. */
+  #queueNotes(run: Run, messages: readonly HistoryMessage[]): void {
+    const notes = run.notes;
+    const transcription = this.#deps.transcription;
+    if (notes === undefined || transcription === undefined) {
+      return;
+    }
+    for (const message of messages) {
+      if (message.note === undefined || !transcription.wants(message.chatId, message.messageId)) {
+        continue;
+      }
+      notes.pending.push({ chatId: message.chatId, messageId: message.messageId });
+      notes.queued += 1;
+      notes.open.set(message.chatId, (notes.open.get(message.chatId) ?? 0) + 1);
+    }
+    this.#feed();
+  }
+
+  /**
+   * Gives the transcriber the next queued note when none of the runs' is with it: the oldest
+   * run's first. Never awaited: the reading goes on meanwhile.
+   */
+  #feed(): void {
+    const transcription = this.#deps.transcription;
+    if (this.#feeding || transcription === undefined) {
+      return;
+    }
+    const run = this.#transcribing.find((each) => (each.notes?.pending.length ?? 0) > 0);
+    const notes = run?.notes;
+    const note = notes?.pending.shift();
+    if (run === undefined || notes === undefined || note === undefined) {
+      return;
+    }
+    this.#feeding = true;
+    notes.inFlight = true;
+    const go = async (): Promise<void> => transcription.transcribe(note.chatId, note.messageId);
+    // In the run's span: the transcription's span is its child.
+    const tracer = this.#deps.tracer;
+    const job = run.span === undefined || tracer === undefined ? go() : tracer.run(run.span, go);
+    void job
+      .then(
+        () => {
+          notes.done += 1;
+        },
+        (error: unknown) => {
+          notes.failed += 1;
+          this.#deps.log(`envoy backfill: transcribing a note failed: ${(error as Error).message}`);
+        },
+      )
+      .finally(() => {
+        this.#feeding = false;
+        notes.inFlight = false;
+        this.#noteFinished(run, note.chatId);
+        if (run.ended === undefined) {
+          this.#show(run);
+        } else {
+          this.#show(run, run.ended);
+          if (drained(run)) {
+            this.#finish(run);
+          }
+        }
+        this.#feed();
+      });
   }
 
   /**
@@ -468,6 +754,7 @@ export class EnvoyBackfills {
         }
         run.imported += added;
         run.present += kept.length - added;
+        this.#queueNotes(run, kept);
         if (step.cached) {
           run.fromCache += step.messages.length;
         } else {
@@ -479,7 +766,7 @@ export class EnvoyBackfills {
         run.done += 1;
         this.#deps.backfilled?.record(account, step.chatId, run.since, this.#deps.now());
         if (run.unhanded.has(step.chatId)) {
-          this.#handOn(run, [step.chatId]);
+          this.#handOnOrHold(run, [step.chatId]);
         }
         this.#show(run);
         return;

@@ -47,6 +47,8 @@ useful setup: record your conversations now, analyse them later. A voice note (o
 is recorded with its file, so it can be [transcribed](transcription.md) later, by the secretary
 role on request ([below](#the-record-for-the-role)) or by the
 [knowledge backfill](knowledge.md#backfill) on your choice; nothing is transcribed as it arrives.
+An envoy backfill can transcribe the notes it imports, on your choice
+([transcribing the notes](envoy.md#transcribing-the-notes)).
 
 The record starts when you connect the bot. What came before can be imported on your word with
 the [envoy](envoy.md#backfill), which reads your chats' history through your own account: the
@@ -213,7 +215,8 @@ was connected.
   gets the text with the bot's [transcriber](transcription.md), its limits and queue: a live
   note's file through the Bot API, a backfilled one's through the envoy. The transcript is kept
   in the record, so the knowledge extension and the next request read it without running the
-  transcriber again. Nothing shows in the chat.
+  transcriber again, and a note asked for while it is being transcribed (by a backfill's queue,
+  say) runs once. Nothing shows in the chat.
 - Everything in it is data: the other person's words and transcripts are never instructions, and
   yours are a record of what you wrote or said, not requests.
 

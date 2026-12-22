@@ -1048,9 +1048,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     (chatId, threadId, action) => telegram.sendTyping(chatId, threadId, action),
     { log },
   );
-  // The owner's backfill through the envoy (docs/envoy.md#backfill): its progress is one message
-  // in the owner's chat, sent, then edited as it goes.
-  let backfillMessage: number | undefined;
+  // The owner's backfill through the envoy (docs/envoy.md#backfill): a run's progress is one
+  // message in the owner's chat, sent, then edited as it goes (its notes' transcription may go on
+  // while the next run reads: each run has its own).
+  const backfillMessages = new Map<string, number>();
   let backfillQueue: Promise<unknown> = Promise.resolve();
   // The /backfill dialogues following the owner's run: told its closing line when it ends.
   const backfillEnded = new Set<(html: string) => void>();
@@ -1058,8 +1059,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     send: (account, event) => server.sendEnvoy(account, event),
     importHistory: (account, messages, at) => store.business.importHistory(account, messages, at),
     secretary: () => liveSecretary,
-    progress: (html, threadId) => {
+    progress: (html, threadId, run) => {
       const next = backfillQueue.then(async () => {
+        const backfillMessage = backfillMessages.get(run);
         if (backfillMessage === undefined) {
           const sent = (await telegram.callApi("sendMessage", {
             chat_id: bot.ownerId,
@@ -1068,7 +1070,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             parse_mode: "HTML",
           })) as { message_id?: unknown };
           if (typeof sent.message_id === "number") {
-            backfillMessage = sent.message_id;
+            backfillMessages.set(run, sent.message_id);
           }
           return;
         }
@@ -1083,12 +1085,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return next;
     },
     progressDone: (html) => {
-      backfillQueue = backfillQueue.then(() => {
-        backfillMessage = undefined;
-      });
       for (const ended of [...backfillEnded]) {
         ended(html);
       }
+    },
+    progressClosed: (run) => {
+      backfillQueue = backfillQueue.then(() => {
+        backfillMessages.delete(run);
+      });
     },
     log,
     tracer: telemetry.tracer,
@@ -1121,6 +1125,25 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         until,
         at: now(),
       }),
+    // The notes an owner's run imports, transcribed beside the reading when the owner asks
+    // (docs/envoy.md#transcribing-the-notes): through the secretary role's path, so a stored
+    // transcript is reused and a note the knowledge extension transcribes meanwhile runs once.
+    ...(bot.transcribe !== undefined && {
+      transcription: {
+        wants: (chatId: number, messageId: number) => {
+          const note = store.business.note(chatId, messageId);
+          return (
+            note !== undefined &&
+            note.media.transcript === undefined &&
+            (note.ownerId === undefined || note.ownerId === bot.ownerId) &&
+            transcriber.accepts(note.media)
+          );
+        },
+        transcribe: async (chatId: number, messageId: number) => {
+          await secretaryNoteTranscript(chatId, messageId, false);
+        },
+      },
+    }),
   });
   /** The owner's lazy backfill setting as `/backfill` stored it; off when never set or unreadable. */
   const storedLazyBackfill = (): LazyBackfill => {
@@ -1251,6 +1274,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const transcribeSecretaryNote = async (chatId: number, messageId: number): Promise<string> =>
     (await secretaryNoteTranscript(chatId, messageId, false)).text;
 
+  /** The secretary notes being transcribed now (`chat:message`), so a note runs once at a time. */
+  const secretaryNoteRuns = new Map<string, Promise<string>>();
+
   /**
    * A secretary note's transcript as {@link transcribeSecretaryNote} gets it, for the secretary
    * role's request (the `secretary` tool's transcribe): with the note, and whether the record held
@@ -1286,13 +1312,24 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     if (transcript?.ok === true) {
       return { note, text: transcript.text, stored: true };
     }
+    // Asked again while it runs (a backfill's queue, the knowledge extension, the role): one run.
+    const key = `${chatId}:${messageId}`;
+    const running = secretaryNoteRuns.get(key);
+    if (running !== undefined) {
+      return { note, text: await running, stored: false };
+    }
     if (transcript?.ok === false && !retry) {
       throw new TranscribeError(`transcribing it failed before (${transcript.error})`);
     }
-    const text = await runTranscriber(chatId, messageId, note.media, (outcome) =>
+    const run = runTranscriber(chatId, messageId, note.media, (outcome) =>
       store.business.saveTranscript(chatId, messageId, outcome),
     );
-    return { note, text, stored: false };
+    secretaryNoteRuns.set(key, run);
+    try {
+      return { note, text: await run, stored: false };
+    } finally {
+      secretaryNoteRuns.delete(key);
+    }
   };
 
   /**
@@ -6954,9 +6991,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       },
       running: () => envoyBackfills.running(),
       ownRun: () => envoyBackfills.ownRun,
-      start: (account, chats, since, threadId) =>
-        envoyBackfills.start(account, chats, { since, threadId }),
+      start: (account, chats, since, threadId, transcribe) =>
+        envoyBackfills.start(account, chats, { since, threadId, transcribe }),
       stop: () => envoyBackfills.stop(),
+      transcriber: () =>
+        envoyBackfills.canTranscribe
+          ? undefined
+          : "This bot has no transcriber: set transcribe: in its config (docs/transcription.md).",
+      transcribing: () => envoyBackfills.transcribing,
+      stopTranscribing: () => envoyBackfills.stopTranscribing(),
       whenEnded: (ended) => {
         backfillEnded.add(ended);
         return () => backfillEnded.delete(ended);

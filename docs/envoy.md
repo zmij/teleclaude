@@ -199,11 +199,18 @@ bot, or turn on the [lazy backfill](#lazy-backfill); no session can.
     history.
   - **🗓 How far back:** 1 month, 3 months, 6 months, 1 year (the default), the full history, or
     another span typed as the config's durations (`2w`, `45d`, `2m`).
+  - **⬜ 🎙 Transcribe notes:** a checkbox (✅ when ticked), off by default: the voice and video
+    notes the backfill imports are transcribed beside the reading
+    ([below](#transcribing-the-notes)). Locked (🔒, with the reason) when the bot has no
+    transcriber (no `transcribe:`).
   - **⚡ Lazy backfill:** its setting ([below](#lazy-backfill)).
-  - **➡️ Review and start:** what it will do (the chats, the span, how it reads, and what
-    [follows the import](#what-follows-an-import)), then **📥 Start**. While it runs, the
-    dialogue keeps **⏹ Stop the backfill** alone (and a `/backfill` sent meanwhile shows the run
-    the same way); once it ends, however it ends, the message keeps its last line without buttons.
+  - **➡️ Review and start:** what it will do (the chats, the span, whether the notes are
+    transcribed, how it reads, and what [follows the import](#what-follows-an-import)), then
+    **📥 Start**. While it runs, the dialogue keeps **⏹ Stop the backfill** alone (and a
+    `/backfill` sent meanwhile shows the run the same way); once the reading ends, however it ends,
+    the message keeps its last line without buttons. Notes still being transcribed then go on in
+    the progress message, and the dialogue opened again shows them, with **⏹ Stop transcribing**,
+    which drops the notes still waiting.
 - **`/backfill [span] [chat ...]`:** at once, without the dialogue: a span back, as the config's
   durations (`3m`, `1y`), and chats by user id or by an `@username` the record knows; without
   chats, it says to choose the people. For example `/backfill 1y @a_friend`.
@@ -225,8 +232,9 @@ imports into, kept for secretary mode's `retention`, counted from the import. In
   counts the backfill-only chats on one line. They're the other side's words, and reach a session
   as untrusted data, like the rest of the record.
 - **Voice and video notes** are recorded with their length, and their file is fetched through the
-  envoy when one is transcribed (the secretary role's `transcribe`, or the knowledge backfill when
-  asked): nothing is downloaded until then. The Bot API's 20 MB limit doesn't apply to them.
+  envoy when one is transcribed (the backfill's own [transcription](#transcribing-the-notes), the
+  secretary role's `transcribe`, or the knowledge backfill when asked): nothing is downloaded until
+  then. The Bot API's 20 MB limit doesn't apply to them.
 
 How it reads:
 
@@ -256,6 +264,33 @@ How it reads:
 - **The audit log** records each page read: the chat, how many messages and their ids' range,
   never a text.
 
+### Transcribing the notes
+
+With **🎙 Transcribe notes** ticked, the backfill transcribes the voice and video notes it imports,
+beside the reading:
+
+- **As each page is imported**, its notes join the run's queue: those the record keeps no
+  transcript for (nor a failed attempt), and that the bot's transcriber takes (its kinds, video
+  notes only with `transcribe.video-notes`, and its `max-duration`).
+- **The reading never waits for them.** The queue gives the bot's transcriber one note at a time
+  (it runs one at a time anyway, with its own limits and timeout); a voice note that comes in live
+  meanwhile gets its turn between them. Each note's file comes through the envoy.
+- **Each note once:** the transcript is kept in the record, as the secretary role's `transcribe`
+  keeps it, and a note already transcribed is never run again, whoever asks for it next (the
+  secretary role, the [knowledge extension](#what-follows-an-import)); a note asked for again
+  while it is being transcribed runs once.
+- **A failure** is kept in the record as the role's request keeps it, counted, and the rest go on.
+- **Progress:** the progress message, and the dialogue while it follows the run, show the notes
+  queued, transcribed, failed and dropped beside the reading's progress.
+- **The end:** the backfill is done when the reading is (the dialogue's closing line says the notes
+  are still being transcribed, if they are); the progress message goes on showing the
+  transcription until the last note is done. A new backfill can start meanwhile, with a message
+  of its own.
+- **Stop** (⏹ Stop the backfill) ends the reading and drops the notes still waiting; the one being
+  transcribed finishes. The same when the envoy's link closes. After the reading ended,
+  **⏹ Stop transcribing** in `/backfill` drops them.
+- A [lazy backfill](#lazy-backfill) transcribes nothing; `/backfill [span] [chat ...]` neither.
+
 ### Lazy backfill
 
 With the **lazy backfill** on, the first message a person writes in one of your private chats
@@ -278,8 +313,11 @@ back as you chose: once per chat.
 When the [knowledge extension](knowledge.md#secretary-chats) collects your secretary chats (a
 project with `collect: [secretary]`), what a backfill imported (yours or a lazy one) is read for
 concerns next, through the knowledge backfill's own job, at its pace: each chat as it is done, and
-a chat read only in part when the backfill ends. With its `transcribe-live`, the voice notes are
-transcribed first, their files fetched through the envoy. This spends model usage, metered as the
+a chat read only in part when the backfill ends. When the backfill
+[transcribes the notes](#transcribing-the-notes), a chat is handed on only once its notes are
+transcribed (or failed, or dropped), so the extension reads it with their transcripts and runs
+none of them again. Otherwise, with its `transcribe-live`, the voice notes are transcribed first,
+their files fetched through the envoy. This spends model usage, metered as the
 extension's side work; `/backfill`'s confirmation says so, and the dialogue shows how that work
 stands. Without such a project, nothing follows.
 

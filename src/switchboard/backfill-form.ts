@@ -14,6 +14,9 @@
  * shares with no name shows as their id, "(unknown)". Names and usernames are shown only here, in
  * the owner's private chat: never in a log, a span or a session.
  *
+ * A toggle has the run transcribe the voice and video notes it imports, beside the reading
+ * (docs/envoy.md#transcribing-the-notes): off by default, locked where the bot has no transcriber.
+ *
  * On the switchboard's form engine, as `/envoy` and `/plans` are.
  */
 import { formatDuration, type LazyBackfill, parseDuration } from "../shared/config.js";
@@ -64,14 +67,21 @@ export interface BackfillFormDeps {
   running(): string | undefined;
   /** Whether the run under way is the owner's (a lazy one isn't). */
   ownRun(): boolean;
-  /** Starts one; an error's text when it can't. */
+  /** Starts one (transcribing its notes or not); an error's text when it can't. */
   start(
     account: string,
     chats: number[],
     since: number | undefined,
     threadId: number | undefined,
+    transcribe: boolean,
   ): string | undefined;
   stop(): boolean;
+  /** Drops the notes the runs that ended reading still wait to transcribe. */
+  stopTranscribing(): boolean;
+  /** Why the notes can't be transcribed (the bot has no transcriber); none: they can. */
+  transcriber(): string | undefined;
+  /** Whether the notes of a run that ended reading are still being transcribed. */
+  transcribing(): boolean;
   /**
    * Calls `ended` once with the closing line (HTML) when the owner's run under way ends, however
    * it ends; returns what stops the watch.
@@ -104,6 +114,8 @@ export interface BackfillState {
   /** The chats a backfill read already: how far back (null: all of it). */
   backfilled: [number, number | null][];
   span: BackfillSpan;
+  /** Transcribe the voice and video notes it imports, beside the reading (off by default). */
+  transcribe: boolean;
   /** What the last step did (shown under the title). */
   done?: string;
   /** The owner confirmed: the action starts the run (else it shows the confirmation). */
@@ -134,6 +146,11 @@ export const PICK_AT_ONCE = MAX_USERS_QUANTITY;
 export const LAZY_DEFAULT: LazyBackfill = { on: true, spanMs: parseDuration("1y") };
 
 const head = (title: string): string => `📥 <b>${title}</b>`;
+
+/** The transcription toggle's button: a checkbox, as `/plans`' capabilities are. */
+export function transcribeButton(on: boolean): string {
+  return `${on ? "✅" : "⬜"} 🎙 Transcribe notes`;
+}
 
 /** A span as the dialogue says it. */
 export function spanText(span: BackfillSpan): string {
@@ -418,6 +435,11 @@ export function backfillForm(
         "",
         `<b>People</b> (${state.picked.length}): ${names(state, chosen(state))}`,
         `<b>How far back</b>: ${spanText(state.span)}`,
+        `<b>Voice and video notes</b>: ${
+          state.transcribe
+            ? "transcribed as each page is imported, one at a time with the bot's transcriber, beside the reading (which doesn't wait for them); a note with a transcript already is not run again, a failure is noted and the rest go on, and Stop drops the notes still waiting"
+            : "not transcribed"
+        }`,
         "",
         "The envoy reads each chat's history in pages of up to 100 messages, and each page is imported into secretary mode's record before it asks for the next: one record per message, <code>secretary.exclude</code> applied, nothing marked read. What an earlier backfill fetched comes from its cache, and a stopped backfill goes on where it ended. Telegram may ask it to wait between pages (a flood wait); it waits and goes on. A message here shows how far it got.",
         ...(follows.length === 0 ? [] : ["", ...follows.map(esc)]),
@@ -442,6 +464,10 @@ export function backfillForm(
 
   const fields = (state: BackfillState): FormField<BackfillState>[] => {
     const { setting, configured } = lazyNow();
+    const transcriber = deps.transcriber();
+    if (transcriber !== undefined) {
+      state.transcribe = false;
+    }
     return [
       {
         button: `👥 People: ${state.picked.length}`,
@@ -452,6 +478,16 @@ export function backfillForm(
         button: "🗓 How far back",
         line: `<b>How far back</b>: ${spanText(state.span)}`,
         open: { id: "span" },
+      },
+      {
+        button: transcribeButton(state.transcribe),
+        line: `<b>Transcribe voice and video notes</b>: ${state.transcribe ? "yes, beside the reading" : "no"}`,
+        open: (ctx) => {
+          delete ctx.state.done;
+          ctx.state.transcribe = !ctx.state.transcribe;
+          ctx.home();
+        },
+        ...(transcriber !== undefined && { locked: transcriber }),
       },
       {
         button: "⚡ Lazy backfill",
@@ -492,6 +528,23 @@ export function backfillForm(
       return lines.join("\n");
     },
     fields,
+    // The notes of a run that ended reading may still be transcribed: they can be dropped here.
+    extraRows: () =>
+      deps.transcribing()
+        ? [
+            [
+              {
+                text: "⏹ Stop transcribing",
+                run: pressed((c) => {
+                  c.state.done = deps.stopTranscribing()
+                    ? "⏹ The notes still waiting are dropped; the one being transcribed finishes."
+                    : "No notes are being transcribed.";
+                  c.home();
+                }),
+              },
+            ],
+          ]
+        : [],
     missing: (state) =>
       state.follow !== true && state.picked.length === 0 ? "Choose the people first." : undefined,
     view: (ref, ctx) => {
@@ -510,7 +563,13 @@ export function backfillForm(
         }
         delete state.confirmed;
         const since = state.span.ms === undefined ? undefined : deps.now() - state.span.ms;
-        const error = deps.start(state.account, chosen(state), since, state.threadId);
+        const error = deps.start(
+          state.account,
+          chosen(state),
+          since,
+          state.threadId,
+          state.transcribe && deps.transcriber() === undefined,
+        );
         return error === undefined
           ? follow(live)
           : { retry: `The backfill didn't start: ${error}` };
@@ -536,6 +595,8 @@ export function backfillForm(
           picked: [],
           backfilled: [...deps.backfilled(account)],
           span: { ms: parseDuration("1y") },
+          // Off until the owner ticks it (their choice to make, per run).
+          transcribe: false,
           ...(following && { follow: true }),
         },
         // Opened while the owner's run goes on: it shows that run, with Stop alone.
