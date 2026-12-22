@@ -78,7 +78,9 @@ const LINK_DEFINITION: Definition = {
     "reaches you. Send one after the first publish; later versions need only a reload. " +
     "With shared and a group's chat_id, posts one direct link instead (needs the bot's " +
     "apps.direct-link): anyone in the group may tap it, it opens inside Telegram, and each " +
-    "person is checked against the app's access.",
+    "person is checked against the app's access. The shared link carries a token naming " +
+    "the group and topic, so the app's server code knows it was opened there and may post " +
+    "there (a forwarded copy still names that group and topic).",
   inputSchema: {
     type: "object",
     properties: {

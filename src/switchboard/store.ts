@@ -31,8 +31,10 @@ import { ALL_WATCH_SCHEMA, AllWatchStore } from "./all-watch.js";
 import { APP_FILES_SCHEMA, AppFileStore } from "./app-files.js";
 import {
   APP_CHANNELS_SCHEMA,
+  APP_CHAT_LINKS_SCHEMA,
   APP_DIRECT_LINKS_SCHEMA,
   APP_SESSION_LAUNCH_COLUMNS,
+  APP_SESSION_LINK_COLUMNS,
   APP_STORAGE_SCHEMA,
   APPS_SCHEMA,
   AppStore,
@@ -148,7 +150,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 80;
+const SCHEMA_VERSION = 81;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1186,6 +1188,17 @@ export class MessageStore {
       // 79 → 80: the secretary record read in order per chat, and its per-chat facts, by index
       // (business-store.ts): without them a read was quadratic in a chat's size.
       db.exec(BUSINESS_READ_INDEXES);
+    }
+    if (version < 81) {
+      // 80 → 81: links that carry the chat they were posted in (app-store.ts): their tokens,
+      // and a launch's topic and where its chat came from; earlier sessions know neither.
+      db.exec(APP_CHAT_LINKS_SCHEMA);
+      const columns = db.prepare("PRAGMA table_info(app_sessions)").all() as { name: string }[];
+      for (const [column, statement] of APP_SESSION_LINK_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

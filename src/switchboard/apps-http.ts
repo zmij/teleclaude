@@ -79,7 +79,7 @@ interface Person {
   hash?: string;
   /** Signed in from a Telegram Mini App launch. */
   telegram?: boolean;
-  /** Where that launch opened the app from, as far as Telegram said. */
+  /** Where that launch opened the app from, as far as its link or Telegram said. */
   launch?: AppLaunchChat;
   /** A sandboxed app's bearer token: the version it was issued for. */
   version?: number;
@@ -846,6 +846,8 @@ export class AppsHttp {
           "teleclaude.app.route": name,
           "teleclaude.app.handler":
             route.handler.type === "extension" ? route.handler.routeType : route.handler.type,
+          // Where the run's chat came from: a link token, Telegram's launch data, or none.
+          "teleclaude.app.chat_via": person.launch?.chatVia ?? "none",
         },
         res,
         () => this.#route(req, res, app, name, route, restPath, person, headers),

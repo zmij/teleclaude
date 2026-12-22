@@ -660,14 +660,17 @@ testing checklist, and two worked examples. The loop in short:
    In a private chat the message also has a button that opens the app inside Telegram, as a Mini
    App, which keeps working (each launch signs in again); a link with a `param` has only the
    browser link. For a group, when the bot has a direct link (`apps.direct-link`), `app_link` with
-   `shared: true` and the group's `chat_id` posts one button everyone there may tap; each person
-   is checked against the app's access when it opens.
+   `shared: true` and the group's `chat_id` (and `thread_id`) posts one button everyone there may
+   tap; each person is checked against the app's access when it opens. Its link carries a token
+   naming that group and topic, so the app's server code knows where it was opened and may post
+   there (a forwarded copy still names them).
 4. From then on just publish again and tell the person to reload; pages that load the SDK with
    `connect({ reload: "auto" })` reload themselves. Don't send a new link for every version.
 
 A message can carry an app button, `{"text":"Open the board","app":"board"}` in `buttons`: in a
 private chat it opens the app inside Telegram; in a group it is the app's direct link when the bot
-has one (anyone may tap it, each person checked as they open it), else a press sends the presser
+has one (anyone may tap it, each person checked as they open it; it names the group and topic, as
+a shared link does), else a press sends the presser
 their own entry link. A message with an Approve button for a pull request goes out through the
 GitHub extension's `github_post_approve` tool (extensions/github/README.md). `apps` with `action: "menu"` (and `app`) makes a private chat's menu button open an app
 (the owner's chat unless `user`); without `app` the default menu comes back. With `default: true`
