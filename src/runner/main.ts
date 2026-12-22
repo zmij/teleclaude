@@ -51,6 +51,7 @@ import { writeConfigEdit } from "../shared/config-edit.js";
 import { custodyPaths, type PlanInfo } from "../shared/custody.js";
 import { exitFlushed } from "../shared/exit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
+import { identityDir, identityPath, readIdentity, sessionName } from "../shared/identity.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
@@ -2037,6 +2038,16 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
         drafts: other.drafts,
       })),
       sleep: common.sleep,
+      // Where its plugin (or ctl, for a harness the runner attaches) keeps it: per bot, folder, name.
+      identity: (bot) =>
+        readIdentity(
+          identityPath(
+            identityDir({ ...process.env, ...spec.env }),
+            bot ?? common.target.bot.name,
+            spec.cwd,
+            sessionName(spec.name, spec.cwd),
+          ),
+        ),
       log,
       debug,
     },

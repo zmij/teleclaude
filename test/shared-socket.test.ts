@@ -20,7 +20,9 @@ import { proveUser } from "../src/shared/switchboard.js";
 import {
   type IncomingMessage,
   type Messenger,
+  type SessionTopics,
   SwitchboardServer,
+  type SwitchboardServerOptions,
 } from "../src/switchboard/server.js";
 import { MessageStore } from "../src/switchboard/store.js";
 
@@ -67,8 +69,13 @@ describe("a shared socket", () => {
   let privateFile: string;
   const open: SwitchboardConnection[] = [];
 
-  async function start(allowed?: string[], trusted?: string[] | "*"): Promise<void> {
+  async function start(
+    allowed?: string[],
+    trusted?: string[] | "*",
+    extra: Partial<SwitchboardServerOptions> = {},
+  ): Promise<void> {
     server = new SwitchboardServer({
+      ...extra,
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
@@ -566,6 +573,52 @@ describe("a shared socket", () => {
     const hers = sessions?.find((entry) => entry.identity === attached.identity?.id);
     expect(hers?.user).toBe("alice");
     expect(sessions?.some((entry) => entry.identity === ownerIdentity)).toBe(true);
+  });
+
+  it("never places alice's runner in another user's identity's topic", async () => {
+    await server.close();
+    // The owner's chat has topics; each identity's own, and topics by name from 900.
+    const own = new Map<string, number>();
+    let next = 900;
+    const topics: SessionTopics = {
+      enable: async () => true,
+      ensure: async (identity) => {
+        const known = own.get(identity) ?? next++;
+        own.set(identity, known);
+        return known;
+      },
+      known: (identity) => own.get(identity),
+      identityOf: (threadId) => [...own].find(([, thread]) => thread === threadId)?.[0],
+      status: async () => undefined,
+      adopt: (identity, threadId) => {
+        own.set(identity, threadId);
+      },
+    };
+    await start(undefined, undefined, { sessionTopics: topics, runnerTopic: async () => next++ });
+    const owner = await SwitchboardConnection.connect(privateSocket);
+    open.push(owner);
+    await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+    const mine = await owner.request({
+      type: "attach",
+      sessionId: "own",
+      identity: { name: "main", user: "owner" },
+    });
+    const ownerIdentity = mine.identity?.id ?? "";
+    // Its own topic (made when a second session attached, say).
+    const ownerTopic = 77;
+    own.set(ownerIdentity, ownerTopic);
+    // The owner's session went away: only the user check stands between alice and its topic.
+    await owner.request({ type: "detach", sessionId: "own" });
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    const linked = await alice.request({
+      type: "runner",
+      sessionId: "a1",
+      name: "main",
+      identity: ownerIdentity,
+    });
+    expect(linked.runner?.threadId).toBeDefined();
+    expect(linked.runner?.threadId).not.toBe(ownerTopic);
   });
 
   it("lets alice's session resume by its identity after it restarted, and only then", async () => {

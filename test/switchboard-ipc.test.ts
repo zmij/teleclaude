@@ -2698,6 +2698,32 @@ class FakeTopics implements SessionTopics {
     this.topics.set(identity, threadId);
   }
 
+  /** Topics by name (`runnerTopic`), as dm-topics.ts keeps `topic:<name>`. */
+  readonly byName = new Map<string, number>();
+
+  /** A topic by name, made on first use (the server's `runnerTopic`). */
+  async runnerTopic(name: string): Promise<number | undefined> {
+    let threadId = this.byName.get(name);
+    if (threadId === undefined) {
+      threadId = this.#next++;
+      this.byName.set(name, threadId);
+      this.names.set(threadId, name);
+    }
+    return threadId;
+  }
+
+  named(name: string): number | undefined {
+    return this.byName.get(name);
+  }
+
+  forgetNamed(threadId: number): void {
+    for (const [name, thread] of this.byName) {
+      if (thread === threadId) {
+        this.byName.delete(name);
+      }
+    }
+  }
+
   async recreate(identity: string): Promise<number | undefined> {
     const threadId = this.#next++;
     this.topics.set(identity, threadId);
@@ -3109,6 +3135,207 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
     expect(refused).toMatchObject({ ok: false, code: "name-taken" });
     await vi.waitFor(() => expect(ofThread().at(-1)).toEqual([thread, "renamed 🟢"]));
     expect(store.sessions.identity(alpha)?.name).toBe("renamed");
+  });
+});
+
+describe("switchboard IPC: a runner session's new conversation keeps its topic", () => {
+  let dir: string;
+  let socketPath: string;
+  let store: MessageStore;
+  let owner: FakeOwner;
+  let topics: FakeTopics;
+  let closed: number[];
+  let server: SwitchboardServer;
+  const open: SwitchboardConnection[] = [];
+
+  async function connection(): Promise<SwitchboardConnection> {
+    const made = await SwitchboardConnection.connect(socketPath);
+    open.push(made);
+    return made;
+  }
+
+  async function session(id: string): Promise<SwitchboardConnection> {
+    const bridge = await connection();
+    await bridge.request({ type: "register", sessionId: id, label: `project-${id}` });
+    return bridge;
+  }
+
+  async function ctl(body: Parameters<SwitchboardConnection["request"]>[0]): Promise<Reply> {
+    const once = await SwitchboardConnection.connect(socketPath);
+    try {
+      return await once.request(body);
+    } finally {
+      once.close();
+    }
+  }
+
+  const texts = (events: SessionEvent[]): string[] =>
+    events.flatMap((event) => (event.type === "message" ? [event.text] : []));
+
+  /** A runner's link for a session: its connection, the events it got, and its place. */
+  async function link(
+    sessionId: string,
+    extra: { identity?: string; placeEvents?: boolean } = {},
+  ): Promise<{
+    connection: SwitchboardConnection;
+    events: SessionEvent[];
+    threadId: number | undefined;
+    closed: Promise<void>;
+  }> {
+    const made = await connection();
+    const events: SessionEvent[] = [];
+    made.onEvent((event) => events.push(event));
+    const closed = new Promise<void>((resolve) => made.onClose(() => resolve()));
+    const reply = await made.request({ type: "runner", sessionId, name: "site", ...extra });
+    return { connection: made, events, threadId: reply.runner?.threadId, closed };
+  }
+
+  /** The first conversation: session s1 attached as "site", its runner in the identity's topic. */
+  async function first(): Promise<{ identity: string; topic: number }> {
+    const bridge = await session("s1");
+    const reply = await ctl({ type: "attach", sessionId: "s1", identity: { name: "site" } });
+    const identity = reply.identity?.id ?? "";
+    const runner = await link("s1", { identity, placeEvents: true });
+    const topic = topics.known(identity);
+    expect(topic).toBeDefined();
+    expect(runner.threadId).toBe(topic);
+    // The harness starts over (another harness, a failed resume, /clear): s1 goes away.
+    runner.connection.close();
+    bridge.close();
+    await vi.waitFor(async () => {
+      const { sessions } = await ctl({ type: "sessions", sessionId: "x" });
+      expect(sessions?.some((entry) => entry.identity === identity)).toBe(false);
+    });
+    return { identity, topic: topic as number };
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-runner-topic-"));
+    socketPath = path.join(dir, "bot.sock");
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    owner = new FakeOwner();
+    topics = new FakeTopics();
+    // The owner's chat has topics already.
+    topics.enabled = true;
+    closed = [];
+    server = new SwitchboardServer({
+      messenger: owner,
+      ownerChatId: OWNER_CHAT,
+      canSendTo: (chatId) => chatId === OWNER_CHAT,
+      sessionTopics: topics,
+      runnerTopic: (name) => topics.runnerTopic(name),
+      renameRunnerTopic: async () => {},
+      closeRunnerTopic: async (threadId) => {
+        closed.push(threadId);
+      },
+      topicStatusDelayMs: 10,
+      idleTimeoutMs: 60_000,
+      onIdle: () => {},
+      sessions: store.sessions,
+    });
+    await server.listen(socketPath);
+  });
+
+  afterEach(async () => {
+    for (const each of open.splice(0)) {
+      each.close();
+    }
+    await server.close();
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("links a runner under a new session id in its identity's topic, before it attaches", async () => {
+    const { identity, topic } = await first();
+    await session("s2");
+    const runner = await link("s2", { identity, placeEvents: true });
+    expect(runner.threadId).toBe(topic);
+    expect(topics.byName.size).toBe(0);
+    await ctl({ type: "attach", sessionId: "s2", identity: { id: identity, name: "site" } });
+    // The owner's messages in the topic reach the runner.
+    await server.deliverMessage(inThread("hello", topic));
+    await vi.waitFor(() => expect(texts(runner.events)).toEqual(["hello"]));
+    expect(runner.events.some((event) => event.type === "runner-place")).toBe(false);
+    expect(closed).toEqual([]);
+  });
+
+  it("gives an older runner, naming no identity, a topic by its name", async () => {
+    await session("s1");
+    const runner = await link("s1");
+    expect(runner.threadId).toBeDefined();
+    expect(topics.byName.get("site")).toBe(runner.threadId);
+  });
+
+  it("takes no identity the store doesn't know, nor one another live session holds", async () => {
+    const { identity, topic } = await first();
+    await session("s2");
+    const unknown = await link("s2", { identity: "01a28ec4-2e0e-7934-9ac5-000000000000" });
+    expect(unknown.threadId).not.toBe(topic);
+    expect(unknown.threadId).toBe(topics.byName.get("site"));
+    unknown.connection.close();
+    // Another live session attached under the identity: its topic is not taken over.
+    await session("s3");
+    await ctl({ type: "attach", sessionId: "s3", identity: { id: identity, name: "site" } });
+    const taken = await link("s2", { identity });
+    expect(taken.threadId).not.toBe(topic);
+  });
+
+  it("moves a runner placed by name to its identity's topic when its session attaches", async () => {
+    const { identity, topic } = await first();
+    await session("s2");
+    // A runner whose identity file holds none yet, say: placed by name.
+    const runner = await link("s2", { placeEvents: true });
+    const stray = runner.threadId;
+    expect(stray).toBe(topics.byName.get("site"));
+    await ctl({ type: "attach", sessionId: "s2", identity: { id: identity, name: "site" } });
+    await vi.waitFor(() =>
+      expect(runner.events).toContainEqual({
+        type: "runner-place",
+        chatId: OWNER_CHAT,
+        threadId: topic,
+      }),
+    );
+    // The stray topic made for it is closed and no longer a topic by name.
+    await vi.waitFor(() => expect(closed).toEqual([stray]));
+    expect(topics.byName.has("site")).toBe(false);
+    expect(topics.known(identity)).toBe(topic);
+    // The owner's messages in the identity's topic reach the runner, on the same link.
+    await server.deliverMessage(inThread("hello", topic));
+    await vi.waitFor(() => expect(texts(runner.events)).toEqual(["hello"]));
+  });
+
+  it("closes an older runner's link to move it; it links again in the identity's topic", async () => {
+    const { identity, topic } = await first();
+    await session("s2");
+    const runner = await link("s2");
+    const stray = runner.threadId;
+    expect(stray).not.toBe(topic);
+    await ctl({ type: "attach", sessionId: "s2", identity: { id: identity, name: "site" } });
+    await runner.closed;
+    await vi.waitFor(() => expect(closed).toEqual([stray]));
+    // It links again, as runners do, still naming no identity: its session's is known now.
+    const again = await link("s2");
+    expect(again.threadId).toBe(topic);
+  });
+
+  it("leaves open a topic by name that was not made for the link", async () => {
+    const { identity, topic } = await first();
+    // A topic of that name from before (an earlier runner's, a code command's).
+    const earlier = await topics.runnerTopic("site");
+    await session("s2");
+    const runner = await link("s2", { placeEvents: true });
+    expect(runner.threadId).toBe(earlier);
+    await ctl({ type: "attach", sessionId: "s2", identity: { id: identity, name: "site" } });
+    await vi.waitFor(() =>
+      expect(runner.events).toContainEqual({
+        type: "runner-place",
+        chatId: OWNER_CHAT,
+        threadId: topic,
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(closed).toEqual([]);
+    expect(topics.byName.get("site")).toBe(earlier);
   });
 });
 

@@ -643,6 +643,12 @@ export type SessionEvent =
    */
   | { type: "draft-stopped"; draftId: number }
   /**
+   * To a session's runner that takes them (`runner` with `placeEvents`): its place in the
+   * owner's chat moved (its session attached under an identity that has a topic of its own,
+   * while the runner had linked in a topic by its name). It posts there from now on.
+   */
+  | { type: "runner-place"; chatId: number; threadId?: number }
+  /**
    * A model call for the runner's harness host to make (docs/design/model-tools.md#the-wire), to
    * a runner's link only: it fetches the inputs, makes one picture, uploads it and answers
    * `model-call-result` on the same link.
@@ -1277,6 +1283,19 @@ type RequestKind =
        * drops its records of whom they were for.
        */
       endedSpawns?: string[];
+      /**
+       * The session's identity on this bot, as its identity file holds it (runner only): a
+       * session that starts a new conversation links under a new harness id before it attaches,
+       * and takes its identity's topic at once. Taken as an attach's claim is: only an identity
+       * the store knows, of the connection's own user, not attached under another live session.
+       */
+      identity?: string;
+      /**
+       * It takes `runner-place` events (runner only): its place in the owner's chat may move
+       * while it is linked. Absent (an older runner): the switchboard closes its link instead,
+       * and it takes the new place when it links again.
+       */
+      placeEvents?: boolean;
     }
   /**
    * The runner process itself links to the bot (docs/design/headless-runner.md#the-runners-own-link),
@@ -4127,6 +4146,13 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("spawnProtocol must be a whole number");
       }
       const ended = record.endedSpawns === undefined ? undefined : spawnIds(record.endedSpawns);
+      const { identity } = record;
+      if (identity !== undefined && !isUuid(identity)) {
+        throw new ProtocolError("identity must be a session identity (a UUID)");
+      }
+      if (record.placeEvents !== undefined && typeof record.placeEvents !== "boolean") {
+        throw new ProtocolError("placeEvents must be a boolean");
+      }
       let parts: RunnerExtensionInfo[] | undefined;
       let report: BusyReport | undefined;
       let offered: ProviderModels[] | undefined;
@@ -4156,6 +4182,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(offered !== undefined && { models: offered }),
         ...(modelFacts !== undefined && { modelFacts }),
         ...(ended !== undefined && ended.length > 0 && { endedSpawns: ended }),
+        ...(type === "runner" && identity !== undefined && { identity }),
+        ...(type === "runner" && record.placeEvents === true && { placeEvents: true }),
       };
     }
     case "envoy":

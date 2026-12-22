@@ -87,6 +87,7 @@ function setup(
   },
   refuseSends = 0,
   harness = false,
+  identity?: (bot: string | undefined) => Promise<string | undefined>,
 ) {
   const connections: FakeConnection[] = [];
   const messages: OwnerMessage[] = [];
@@ -110,6 +111,7 @@ function setup(
         }),
       log: (line) => logs.push(line),
       debug: () => {},
+      ...(identity !== undefined && { identity }),
     },
     {
       name: "project",
@@ -140,6 +142,7 @@ describe("SwitchboardLink", () => {
       type: "runner",
       sessionId: "s1",
       name: "project",
+      placeEvents: true,
       harness: true,
     });
     controller.abort();
@@ -155,6 +158,7 @@ describe("SwitchboardLink", () => {
       type: "runner",
       sessionId: "s1",
       name: "project",
+      placeEvents: true,
     });
     connections[0]?.emit(message);
     connections[0]?.emit({ type: "attached" });
@@ -184,6 +188,56 @@ describe("SwitchboardLink", () => {
       chatId: 7,
       messageId: 2,
       text: "done",
+    });
+    controller.abort();
+    await running;
+  });
+
+  it("names the session's identity on the bot when it links, and moves where the switchboard says", async () => {
+    const asked: (string | undefined)[] = [];
+    const identity = "01a28ec4-2e0e-7934-9ac5-77b979251f4b";
+    const { link, connections, controller, running } = setup(
+      { chatId: 7, threadId: 9 },
+      0,
+      false,
+      async (bot) => {
+        asked.push(bot);
+        return identity;
+      },
+    );
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    expect(asked).toEqual([undefined]);
+    expect(connections[0]?.requests[0]).toEqual({
+      type: "runner",
+      sessionId: "s1",
+      name: "project",
+      identity,
+      placeEvents: true,
+    });
+    // Its session attached under an identity with a topic of its own: the runner moves there.
+    connections[0]?.emit({ type: "runner-place", chatId: 7, threadId: 12 });
+    await link.send("hi", {});
+    expect(connections[0]?.requests.at(-1)).toMatchObject({
+      type: "send",
+      chatId: 7,
+      threadId: 12,
+    });
+    controller.abort();
+    await running;
+  });
+
+  it("links without an identity when reading it fails", async () => {
+    const { link, connections, controller, running } = setup({ chatId: 7 }, 0, false, async () => {
+      throw new Error("unreadable");
+    });
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    expect(connections[0]?.requests[0]).toEqual({
+      type: "runner",
+      sessionId: "s1",
+      name: "project",
+      placeEvents: true,
     });
     controller.abort();
     await running;
@@ -403,6 +457,7 @@ describe("SwitchboardLink", () => {
       type: "runner",
       sessionId: "s2",
       name: "project",
+      placeEvents: true,
     });
     controller.abort();
     await running;
@@ -606,6 +661,7 @@ describe("SwitchboardLink", () => {
       type: "runner",
       sessionId: "s1",
       name: "project",
+      placeEvents: true,
       spawnProtocol: 2,
       extensions: [{ name: "github", version: 1 }],
       busy: {
@@ -662,6 +718,7 @@ describe("SwitchboardLink", () => {
       type: "runner",
       sessionId: "s1",
       name: "project",
+      placeEvents: true,
       models: [{ provider: "anthropic", available: true, models: ["opus"] }],
     });
     models = [{ provider: "anthropic", available: true, models: ["opus", "sonnet"] }];
@@ -703,6 +760,7 @@ describe("SwitchboardLink", () => {
       type: "runner",
       sessionId: "s1",
       name: "project",
+      placeEvents: true,
     });
     facts = { runner, harnesses: [], capabilities: [] };
     link.reportModelFacts();
@@ -788,8 +846,18 @@ describe("SwitchboardLink with several bots (#287)", () => {
     const { link, own, other, messages, actions, controller, running } = setupTerminals();
     link.setSession("s1");
     await vi.waitFor(() => expect(other[0]?.requests[0]?.type).toBe("runner"));
-    expect(own[0]?.requests[0]).toEqual({ type: "runner", sessionId: "s1", name: "project" });
-    expect(other[0]?.requests[0]).toEqual({ type: "runner", sessionId: "s1", name: "project" });
+    expect(own[0]?.requests[0]).toEqual({
+      type: "runner",
+      sessionId: "s1",
+      name: "project",
+      placeEvents: true,
+    });
+    expect(other[0]?.requests[0]).toEqual({
+      type: "runner",
+      sessionId: "s1",
+      name: "project",
+      placeEvents: true,
+    });
     own[0]?.emit(message);
     other[0]?.emit({ ...message, chat: { id: 8, type: "private" }, messageId: 5 });
     other[0]?.emit({ type: "queue-action", action: "cancel", chatId: 8, messageId: 5 });

@@ -136,6 +136,13 @@ export class DmTopicStore {
     this.set(chatId, sessionRole(identity), threadId, at);
   }
 
+  /** Forgets a thread of a chat as a topic by name (`topic:<name>`); the thread itself stays. */
+  dropNamed(chatId: number, threadId: number): void {
+    this.#db
+      .prepare("DELETE FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'topic:%'")
+      .run(chatId, threadId);
+  }
+
   /** Whether a session other than `identity` has its own topic in a chat. */
   hasOtherSession(chatId: number, identity: string): boolean {
     const row = this.#db
@@ -369,6 +376,26 @@ export class DmTopics {
       throw new Error(`the owner's chat has ${MAX_NAMED_TOPICS} named topics already`);
     }
     return this.#create(chatId, role);
+  }
+
+  /** The owner's-chat topic by this name ({@link named}), if known, without creating anything. */
+  namedKnown(name: string): number | undefined {
+    const trimmed = name.trim();
+    return trimmed === "" ? undefined : this.known(this.#deps.ownerId, `topic:${trimmed}`);
+  }
+
+  /**
+   * Forgets a thread of the owner's chat as a topic by name: a runner session's, moved to its
+   * identity's own topic. A later {@link named} of that name makes a new one.
+   */
+  forgetNamed(threadId: number): void {
+    try {
+      this.#deps.store.dropNamed(this.#deps.ownerId, threadId);
+    } catch (error) {
+      this.#deps.log(
+        `forgetting the topic ${threadId} by name failed: ${(error as Error).message}`,
+      );
+    }
   }
 
   /** A known standing topic, without creating anything. */
