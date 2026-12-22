@@ -3,15 +3,24 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ExtensionDefinition, ExtensionSdk, SendOptions } from "../src/extension-sdk/index.js";
+import type {
+  ExtensionDefinition,
+  ExtensionSdk,
+  ScreenAnswer,
+  ScreenInput,
+  SendOptions,
+} from "../src/extension-sdk/index.js";
 import { parseAppSpec } from "../src/shared/apps.js";
 import { ConfigError, parseConfig, parseExtensionSections } from "../src/shared/config.js";
 import { parseRequest } from "../src/shared/protocol.js";
 import { Logger } from "../src/shared/telemetry/logger.js";
+import { MetricsRegistry } from "../src/shared/telemetry/metrics.js";
+import { type SpanRecord, Tracer } from "../src/shared/telemetry/traces.js";
 import type { WatchBacklogEvent, WatchSessionEvent } from "../src/shared/watch.js";
 import { EventRouter } from "../src/switchboard/event-router.js";
 import {
   type BundledManifest,
+  boundedAttributes,
   ExtensionHost,
   extensionKeyboard,
   type PressedMessageEdit,
@@ -1001,5 +1010,157 @@ describe("sdk.history (docs/design/extensions.md#reading-the-stored-history)", (
     expect(messages[1]?.forwarded).toBe(true);
     expect(messages[2]?.from).toEqual({ id: 0, name: "the bot", bot: true });
     expect(readHistory({ bot: { name: "b", ownerId: 1, fileKey: "b" } }, { limit: 5 })).toEqual([]);
+  });
+});
+
+describe("ExtensionHost: screening, metrics and spans (docs/design/spam-filter.md)", () => {
+  let dir: string;
+  let store: MessageStore;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-ext-screen-"));
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+  });
+
+  afterEach(async () => {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const input = {
+    kind: "message",
+    message: {
+      type: "message",
+      chatId: -100,
+      chatType: "supergroup",
+      messageId: 7,
+      at: 1,
+      from: { id: 5, name: "Five" },
+      kind: "text",
+      text: "win",
+      via: "other",
+    },
+    access: false,
+    stranger: false,
+  } as unknown as ScreenInput;
+
+  async function host(definitions: Record<string, ExtensionDefinition>, logs: string[] = []) {
+    const events = new Logger({ level: "debug", sinks: [(r) => logs.push(JSON.stringify(r))] });
+    const router = new EventRouter({
+      store: store.watch,
+      events,
+      toSession: () => true,
+      post: async () => {},
+    });
+    const registry = new MetricsRegistry();
+    const spans: SpanRecord[] = [];
+    const marks: unknown[] = [];
+    const extensions = new ExtensionHost({
+      bot: { name: "alpha_bot", ownerId: 1001, fileKey: "alpha_bot" },
+      sections: parseExtensionSections(
+        Object.fromEntries(Object.keys(definitions).map((name) => [name, {}])),
+        "telegram.alpha_bot.extensions",
+      ),
+      load: async (name) => definitions[name],
+      events,
+      dataDir: dir,
+      router,
+      telegram: { send: async () => [1] },
+      telemetry: { registry, tracer: new Tracer({ enabled: true, sink: (s) => spans.push(s) }) },
+      screenMark: (target, mark) => {
+        marks.push({ target, mark });
+        return { found: true };
+      },
+    });
+    await extensions.start();
+    return { extensions, registry, spans, marks };
+  }
+
+  it("takes one screener per bot, and its checked answers", async () => {
+    let answer: unknown = { verdict: "spam", score: 0.9, hold: true };
+    let sdk: ExtensionSdk | undefined;
+    const logs: string[] = [];
+    const { extensions, marks } = await host(
+      {
+        first: {
+          name: "first",
+          activate: (given) => {
+            sdk = given;
+            given.screen.on(() => {
+              if (answer === "throw") {
+                throw new Error("broken");
+              }
+              return answer as ScreenAnswer;
+            });
+          },
+        },
+        second: { name: "second", activate: (given) => given.screen.on(() => undefined) },
+      },
+      logs,
+    );
+    expect(extensions.screening).toBe(true);
+    expect(logs.join("\n")).toMatch(/one screener per bot/);
+    // No covers handler: it covers every place.
+    expect(extensions.screenCovers({ path: "bot", chatId: -100, chatType: "supergroup" })).toBe(
+      true,
+    );
+    expect(extensions.screen(input)).toEqual({ verdict: "spam", score: 0.9, hold: true });
+    answer = { verdict: "clean", score: 0.1, hold: false };
+    expect(extensions.screen(input)).toEqual({ verdict: "clean", score: 0.1 });
+    answer = { verdict: "nonsense", score: 2 };
+    expect(extensions.screen(input)).toBeUndefined();
+    answer = "throw";
+    expect(extensions.screen(input)).toBeUndefined();
+    expect(logs.filter((line) => line.includes("extension.screen_failed"))).toHaveLength(2);
+
+    expect(sdk?.screen.mark({ chatId: -100, messageId: 7 }, { verdict: "spam", score: 1 })).toEqual(
+      { found: true },
+    );
+    expect(marks).toHaveLength(1);
+    expect(() =>
+      sdk?.screen.mark({ chatId: -100, messageId: 7 }, { verdict: "odd" } as never),
+    ).toThrow(/valid mark/);
+    await extensions.stop();
+  });
+
+  it("names an extension's metrics under its own prefix, with bounded attributes, and spans", async () => {
+    let sdk: ExtensionSdk | undefined;
+    const { extensions, registry, spans } = await host({
+      meter: {
+        name: "meter",
+        activate: (given) => {
+          sdk = given;
+        },
+      },
+    });
+    expect(() => sdk?.metrics.counter({ name: "teleclaude.other.x", description: "x" })).toThrow(
+      /teleclaude\.meter\./,
+    );
+    const counter = sdk?.metrics.counter({
+      name: "teleclaude.meter.seen",
+      description: "Seen",
+      attributes: { verdict: ["spam", "clean"] },
+    });
+    counter?.add(1, { verdict: "spam" });
+    counter?.add(1, { verdict: "eggs", undeclared: "x" });
+    const seen = registry.collect().find((metric) => metric.name === "teleclaude.meter.seen");
+    expect(seen?.points.map((point) => [point.attributes, point.value])).toEqual([
+      [{ verdict: "spam" }, 1],
+      [{ verdict: "other" }, 1],
+    ]);
+    expect(sdk?.trace.span("work", { "a.b": 1 }, () => 42)).toBe(42);
+    expect(spans).toEqual([
+      expect.objectContaining({
+        name: "meter work",
+        attributes: expect.objectContaining({ "a.b": 1, "teleclaude.extension": "meter" }),
+      }),
+    ]);
+    expect(
+      boundedAttributes(
+        { name: "n", description: "d", attributes: { path: ["addressed"] } },
+        { path: "tags", other: "x" },
+      ),
+    ).toEqual({ path: "other" });
+    await extensions.stop();
   });
 });

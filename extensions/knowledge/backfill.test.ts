@@ -519,6 +519,21 @@ describe("/concerns backfill", () => {
     expect(h.sent.at(-1)?.text).toMatch(/1 message\(s\) in 1 conversation\(s\)/);
   });
 
+  it("skips what the spam filter marked spam, unless the owner labelled it not spam", async () => {
+    const h = harness([
+      stored(CHAT, 5, NOW - 5 * DAY, "addressed"),
+      stored(CHAT, 5, NOW - 5 * DAY + 1, "cheap pills", {
+        screen: { verdict: "spam", score: 0.98 },
+      }),
+      stored(CHAT, 5, NOW - 5 * DAY + 2, "a real one", {
+        screen: { verdict: "spam", score: 0.91, label: "ham" },
+      }),
+    ]);
+    await h.command("default");
+    await h.press(startData(h));
+    expect(batchOf(h, 0).map((m) => m.text)).toEqual(["addressed", "a real one"]);
+  });
+
   it("skips what the extension saw live, and what an earlier backfill read", async () => {
     const h = harness([...conversation(CHAT, 5, 2, 10), ...conversation(CHAT, 7, 2, 1)]);
     // Seen live a day ago: the extension was on then.

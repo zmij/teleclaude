@@ -7,7 +7,12 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { githubExtension } from "../extensions/github/index.js";
 import type { HttpGet } from "../extensions/github/poll.js";
-import type { ExtensionDefinition, ExtensionSdk } from "../src/extension-sdk/index.js";
+import type {
+  ExtensionDefinition,
+  ExtensionSdk,
+  ScreenAnswer,
+  ScreenInput,
+} from "../src/extension-sdk/index.js";
 import { RunnerLinks } from "../src/runner/runner-link.js";
 import { answerSpawnQuery } from "../src/runner/spawn-query.js";
 import type { AppsConfig } from "../src/shared/apps.js";
@@ -12251,7 +12256,7 @@ lines.on("line", async (line) => {
       expect.objectContaining({
         chatId: GROUP,
         messageId: addressed.message_id,
-        from: { id: OWNER, name: `user${OWNER}` },
+        from: expect.objectContaining({ id: OWNER, name: `user${OWNER}` }),
         text: "@test_bot shall we use webhooks?",
         via: "addressed",
       }),
@@ -12263,6 +12268,159 @@ lines.on("line", async (line) => {
         via: "other",
       }),
     ]);
+  });
+
+  describe("screening by an extension", () => {
+    /** A switchboard whose extension `screen` answers each message with `answer`. */
+    async function withScreener(answer: (input: ScreenInput) => ScreenAnswer | undefined) {
+      await switchboard.stop();
+      const seen: { sdk?: ExtensionSdk; inputs: ScreenInput[]; observed: unknown[] } = {
+        inputs: [],
+        observed: [],
+      };
+      switchboard = await startSwitchboard({
+        bot: { ...bot, extensions: [{ name: "screen", value: {}, where: "test" }] },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        extensionDataDir: path.join(dir, "ext-screen"),
+        loadExtension: async (name) =>
+          name === "screen"
+            ? {
+                name: "screen",
+                activate: (sdk) => {
+                  seen.sdk = sdk;
+                  sdk.observe.on((event) => seen.observed.push(event));
+                  sdk.screen.covers((place) => place.path === "bot");
+                  sdk.screen.on((input) => {
+                    seen.inputs.push(input);
+                    return answer(input);
+                  });
+                },
+              }
+            : undefined,
+      });
+      return seen;
+    }
+
+    const messages = (events: SessionEvent[]) => events.filter((e) => e.type === "message");
+
+    it("marks a message, on the store, the observed event and the delivery", async () => {
+      const seen = await withScreener(() => ({ verdict: "unsure", score: 0.55 }));
+      const events = await attachedSession("a");
+      const addressed = inGroup(FRIEND, "@test_bot cheap pills here");
+      await telegram.receive(addressed);
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      const mark = { verdict: "unsure", score: 0.55 };
+      expect(messages(events)[0]).toMatchObject({ screen: mark });
+      expect(seen.observed.filter((e) => (e as { type: string }).type === "message")).toEqual([
+        expect.objectContaining({ type: "message", screen: mark }),
+      ]);
+      expect(seen.inputs[0]).toMatchObject({
+        kind: "message",
+        access: true,
+        stranger: false,
+        handOver: "addressed",
+        standing: { countInChat: 1 },
+      });
+      expect(store.screenMark(GROUP, addressed.message_id)).toEqual(mark);
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        chatId: GROUP,
+        range: { kind: "list", ids: [addressed.message_id] },
+      });
+      expect(history.history?.messages[0]?.screen).toEqual(mark);
+    });
+
+    it("leaves a message unmarked when the extension gives no verdict, or fails", async () => {
+      let fail = false;
+      await withScreener(() => {
+        if (fail) throw new Error("broken");
+        return undefined;
+      });
+      const events = await attachedSession("a");
+      const first = inGroup(FRIEND, "@test_bot hello");
+      await telegram.receive(first);
+      fail = true;
+      const second = inGroup(FRIEND, "@test_bot again");
+      await telegram.receive(second);
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(2));
+      expect(messages(events).map((e) => (e as { screen?: unknown }).screen)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      expect(store.screenMark(GROUP, first.message_id)).toBeUndefined();
+      expect(store.screenMark(GROUP, second.message_id)).toBeUndefined();
+    });
+
+    it("holds a hand-over it is asked to, and releases it once marked not spam", async () => {
+      const seen = await withScreener(() => ({ verdict: "spam", score: 0.97, hold: true }));
+      const events = await attachedSession("a");
+      const held = inGroup(FRIEND, "@test_bot win a prize");
+      await telegram.receive(held);
+      await vi.waitFor(() => expect(store.screenMark(GROUP, held.message_id)).toBeDefined());
+      // Strangers come marked as such: screening them is a later step.
+      await telegram.receive(inGroup(STRANGER, "@test_bot let me in"));
+      expect(seen.inputs.map((input) => input.stranger)).toEqual([false, true]);
+      expect(messages(events)).toEqual([]);
+
+      // A mark that still says spam keeps it; one that says not spam lets it go.
+      expect(
+        seen.sdk?.screen.mark(
+          { chatId: GROUP, messageId: held.message_id },
+          { verdict: "spam", score: 0.97, label: "spam" },
+        ),
+      ).toEqual({ found: true });
+      expect(messages(events)).toEqual([]);
+      expect(
+        seen.sdk?.screen.mark(
+          { chatId: GROUP, messageId: held.message_id },
+          { verdict: "spam", score: 0.97, label: "ham" },
+        ),
+      ).toEqual({ found: true, released: true });
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({
+        text: "@test_bot win a prize",
+        screen: { verdict: "spam", label: "ham" },
+      });
+      // Released once: a second mark finds nothing held.
+      expect(
+        seen.sdk?.screen.mark(
+          { chatId: GROUP, messageId: held.message_id },
+          { verdict: "clean", score: 0.1 },
+        ),
+      ).toEqual({ found: true });
+      expect(
+        seen.sdk?.screen.mark(
+          { chatId: GROUP, messageId: 999_999 },
+          { verdict: "clean", score: 0 },
+        ),
+      ).toEqual({
+        found: false,
+      });
+    });
+
+    it("passes a channel's or an anonymous admin's chat on, and an automatic forward", async () => {
+      const seen = await withScreener(() => undefined);
+      const posted = {
+        ...inGroup(FRIEND, "from the channel", false),
+        from: { id: 136817688, is_bot: true, first_name: "Channel", username: "Channel_Bot" },
+        sender_chat: { id: -100555, type: "channel" as const, title: "News" },
+        is_automatic_forward: true,
+      };
+      await telegram.receive(posted);
+      await vi.waitFor(() => expect(seen.inputs).toHaveLength(1));
+      expect(seen.observed[0]).toMatchObject({
+        senderChat: { id: -100555, type: "channel", title: "News" },
+        automaticForward: true,
+      });
+      // A post as a chat counts no standing for the bot account all such posts share.
+      expect(seen.inputs[0]?.standing?.countInChat).toBeUndefined();
+    });
   });
 
   describe("a restart that reports back, and a config reload", () => {

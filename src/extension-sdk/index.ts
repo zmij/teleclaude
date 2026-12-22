@@ -14,6 +14,7 @@ import type { RunnerPeer } from "../shared/extension-channel.js";
 import type { Capability } from "../shared/grants.js";
 import type { ImageFailure, ImageOutcome } from "../shared/model-results.js";
 import type { Route, RouteDefinition } from "../shared/routes.js";
+import type { ScreenMark, ScreenPath } from "../shared/screen.js";
 import type { FormDefinition } from "../switchboard/form-engine.js";
 import type { PermissionAsk, PermissionVerdict } from "../switchboard/grants.js";
 import type {
@@ -29,6 +30,16 @@ export {
   type HeadPeer,
   type RunnerPeer,
 } from "../shared/extension-channel.js";
+export {
+  markSaysSpam,
+  SCREEN_PATHS,
+  SCREEN_VERDICTS,
+  type ScreenLabel,
+  type ScreenMark,
+  type ScreenModelLabel,
+  type ScreenPath,
+  type ScreenVerdict,
+} from "../shared/screen.js";
 /** The switchboard's form engine, for an extension's forms (`sdk.forms`). */
 export {
   escapeHtml,
@@ -379,6 +390,50 @@ export interface ExtensionSdk<C = unknown> {
     on: (handler: (event: ObservedEvent) => void) => void;
   };
   /**
+   * Screening (docs/design/spam-filter.md#the-screening-hook): one extension
+   * per bot (the knowledge extension) judges each incoming message before
+   * anything else acts on it. On both paths a message comes in by (the bot's
+   * own chats, after routing decided and before the store keeps it; secretary
+   * mode, after the record kept it and before it is routed), the switchboard
+   * asks `covers` (cheap: answered from config), then `on`, synchronously.
+   * The answer is stored on the message's row (its mark) and carried by
+   * `observe`'s events, the history reads and what sessions get; `hold: true`
+   * keeps the message from the model it would be handed to until a later
+   * `mark` says it isn't spam. A throw, or no answer, leaves the message
+   * unscreened (no mark: not "clean"), never held. A second screener is
+   * refused: the extension registering it fails to start.
+   */
+  readonly screen: {
+    covers: (handler: (place: ScreenPlace) => boolean) => void;
+    on: (handler: (input: ScreenInput) => ScreenAnswer | undefined) => void;
+    /**
+     * A later mark for a stored message (a label came): replaces its mark, and
+     * hands a held message over when the new mark doesn't say spam.
+     * `found`: the store has the message; `released`: a held one went out now.
+     */
+    mark: (target: ScreenTarget, mark: ScreenMark) => ScreenMarkOutcome;
+  };
+  /**
+   * Metrics of its own (docs/design/spam-filter.md#sdk-additions): names under
+   * `teleclaude.<extension>.`, attributes from the values the definition
+   * declares (another value counts as `other`; an undeclared attribute is
+   * dropped), so their series stay bounded. Never chat or user ids, never text.
+   */
+  readonly metrics: {
+    counter: (definition: MetricDefinition) => ExtensionCounter;
+    histogram: (
+      definition: MetricDefinition & { buckets: readonly number[] },
+    ) => ExtensionHistogram;
+  };
+  /** Spans of its own: `span(name, ...)` is named `<extension> <name>`, under the current span. */
+  readonly trace: {
+    span: <T>(
+      name: string,
+      attributes: Record<string, string | number | boolean>,
+      fn: () => T,
+    ) => T;
+  };
+  /**
    * The bot's stored history, read back (docs/design/extensions.md#reading-the-stored-history):
    * for an extension that keeps knowledge of what the bot saw before it was on.
    * The same messages `observe` reports, as the store kept them (within the
@@ -704,14 +759,92 @@ export interface ObservedNote {
   duration?: number;
 }
 
+/** A metric an extension defines (`sdk.metrics`). */
+export interface MetricDefinition {
+  /** `teleclaude.<extension>.<name>`. */
+  name: string;
+  description: string;
+  unit?: string;
+  /** Each attribute and the values it may take. */
+  attributes?: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface ExtensionCounter {
+  add: (value?: number, attributes?: Record<string, string>) => void;
+}
+
+export interface ExtensionHistogram {
+  record: (value: number, attributes?: Record<string, string>) => void;
+}
+
+/** Where a message to screen is: asked first, so a chat nobody screens costs nothing. */
+export type ScreenPlace =
+  | { path: "bot"; chatId: number; chatType: string }
+  | { path: "secretary"; chatId: number };
+
+/** A message to screen (`sdk.screen.on`). */
+export interface ScreenInput {
+  kind: "message";
+  /** The message, as `observe` reports it (strangers' too: `stranger` says so). */
+  message:
+    | Extract<ObservedEvent, { type: "message" }>
+    | Extract<ObservedEvent, { type: "business-message" }>;
+  /** A later version of a message screened before: the mark follows the latest. */
+  edited?: boolean;
+  /**
+   * The sender has access to the bot: the owner, a person the owner gave access, a peer bot the
+   * owner allowed; in a secretary chat, the other side has access to the bot.
+   */
+  access: boolean;
+  /** The bot's chats: no access at all, and not a bot (the switchboard's stranger test). */
+  stranger: boolean;
+  /** Where it would be handed to a model now, if it isn't held; absent: nowhere. */
+  handOver?: ScreenPath;
+  /** The sender's standing in a group, from the store (never asked of Telegram). */
+  standing?: {
+    /** How many messages the store holds from the sender in this chat, this one included. */
+    countInChat?: number;
+    /** When the store last recorded them joining, in ms. */
+    joinedAt?: number;
+  };
+  /** Secretary chats, from the record. */
+  secretary?: {
+    /** The record holds nothing earlier of this chat. */
+    firstContact: boolean;
+    /** The owner never wrote in this chat (that the record holds). */
+    ownerNeverWrote: boolean;
+  };
+}
+
+/** The screener's answer: the mark to store, and whether to hold the message. */
+export interface ScreenAnswer extends ScreenMark {
+  hold?: boolean;
+}
+
+/** A stored message a later mark is for: the bot's chats, or (`secretary`) the owner's. */
+export interface ScreenTarget {
+  chatId: number;
+  messageId: number;
+  secretary?: boolean;
+}
+
+export interface ScreenMarkOutcome {
+  found: boolean;
+  released?: boolean;
+}
+
 /** What {@link ExtensionSdk.observe} reports. */
 export type ObservedEvent =
   | {
       /**
-       * A message the bot kept, from a person with access or a peer bot the
-       * owner allowed (never a stranger's): `addressed` when it was for the
-       * bot (a mention, a reply, a command, a private chat), `watch` when a
-       * watched tag or topic took it, else `other`.
+       * A message the bot kept from anyone who isn't a stranger: the owner,
+       * people with access (DM-only access included, in groups too), and any
+       * bot, not only the peer bots the owner allowed; posts on behalf of a
+       * channel and anonymous administrators come from Telegram's service
+       * bots (`senderChat` names the real sender). Never a stranger's (no
+       * access, not a bot), even where a `from: all` watch delivers it.
+       * `addressed` when it was for the bot (a mention, a reply, a command, a
+       * private chat), `watch` when a watched tag or topic took it, else `other`.
        */
       type: "message";
       chatId: number;
@@ -724,17 +857,33 @@ export type ObservedEvent =
       messageId: number;
       replyTo?: number;
       at: number;
-      from: { id: number; name?: string; bot?: boolean };
+      from: { id: number; name?: string; bot?: boolean; username?: string; premium?: boolean };
+      /**
+       * Sent on behalf of a chat (`sender_chat`): a channel's post, or an
+       * anonymous administrator (the group itself). `from` is then Telegram's
+       * service bot, the same for everyone; this is the real sender.
+       */
+      senderChat?: { id: number; type: string; title?: string; username?: string };
+      /** The linked channel's post, forwarded into its discussion group by Telegram. */
+      automaticForward?: boolean;
       /**
        * The text, or a caption, or a short description of media (untrusted).
        * Empty for a voice or video note with no caption (`note`).
        */
       text: string;
+      /** Telegram's entities of the text or caption (offsets in UTF-16 units). */
+      entities?: { type: string; offset: number; length: number; url?: string }[];
       /** A voice or video note (its words are not in `text`: transcribe it to read them). */
       note?: ObservedNote;
       via: "addressed" | "watch" | "other";
       /** It was forwarded: someone else's words. */
       forwarded?: boolean;
+      /** Where a forwarded message came from (`forward_origin`'s type). */
+      forwardOrigin?: "user" | "hidden_user" | "chat" | "channel";
+      /** Sent through an inline bot (`via_bot`). */
+      viaBot?: boolean;
+      /** Its screening mark, when it was screened. */
+      screen?: ScreenMark;
     }
   | {
       /** The bot's own message: a session's (`session`) or the switchboard's. */
@@ -805,6 +954,8 @@ export type ObservedEvent =
       /** A voice or video note (its words are not in `text`: transcribe it to read them). */
       note?: ObservedNote;
       edited?: boolean;
+      /** Its screening mark, when it was screened. */
+      screen?: ScreenMark;
     }
   | {
       /**
@@ -887,6 +1038,8 @@ export interface StoredMessage {
   forwarded?: boolean;
   /** A voice or video note: its length, and its transcript if one is stored. */
   note?: StoredNote;
+  /** Its screening mark, when it was screened. */
+  screen?: ScreenMark;
 }
 
 /** A stored message's voice or video note. */
@@ -992,6 +1145,8 @@ export interface StoredSecretaryMessage {
   deleted?: boolean;
   /** A voice or video note: its length, its stored transcript, whether its file is kept. */
   note?: StoredNote;
+  /** Its screening mark, when it was screened. */
+  screen?: ScreenMark;
 }
 
 /** A helper's answer: a text and/or JSON data (untrusted: check it). */

@@ -849,6 +849,10 @@ telegram:
               decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d; max-age (optional, not with an age): also ended once not seen this long, such as 90d; default none
           family:
             chats: [-1001234567890] # required for any project but default: the chats it holds (a chat in one project only)
+            spam: # optional: screen what the project collects for spam (docs/knowledge.md#spam-filter); true for the defaults; default off
+              thresholds: { spam: 0.9, clean: 0.2 } # optional: scores (0 to 1) at or above spam are spam, at or below clean are clean (clean below spam); default 0.9 and 0.2
+              min-labels: 50 # optional: weighted labels of each class before verdicts count, above 0; default 50
+              hold: owner-confirmed # optional: holding starts once you labelled spam; the only value; default owner-confirmed
 ```
 
 ### Images

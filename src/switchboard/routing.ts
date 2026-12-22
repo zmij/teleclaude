@@ -36,6 +36,8 @@ export interface TgUser {
   first_name?: string | undefined;
   last_name?: string | undefined;
   username?: string | undefined;
+  /** A Telegram Premium user (a spam signal, docs/design/spam-filter.md#signals). */
+  is_premium?: boolean | undefined;
 }
 
 export interface TgChat {
@@ -149,6 +151,15 @@ export interface TgMessage extends TgMedia {
   edit_date?: number | undefined;
   entities?: TgEntity[] | undefined;
   caption_entities?: TgEntity[] | undefined;
+  /**
+   * Sent on behalf of a chat: a channel's post, or an anonymous administrator (the group
+   * itself). `from` is then Telegram's service bot.
+   */
+  sender_chat?: TgChat | undefined;
+  /** The linked channel's post, forwarded into its discussion group by Telegram. */
+  is_automatic_forward?: boolean | undefined;
+  /** The inline bot it was sent through. */
+  via_bot?: TgUser | undefined;
 }
 
 export interface BotIdentity {

@@ -407,6 +407,43 @@ that is. A project with no kinds yet is told so: the model could only propose ki
 `/teleclaude status` shows a running backfill. The pace, the batch size, the retry and the number
 of failures are chosen here, to be confirmed.
 
+## Spam filter
+
+A project with `spam:` screens the messages it collects as they arrive, with a naive Bayes
+classifier the bot keeps (one per bot, in `knowledge.sqlite`); the design is
+[A spam filter in knowledge](design/spam-filter.md). Off unless a project turns it on.
+
+```yaml
+projects:
+  family:
+    chats: [-1001234567890]
+    collect: [all]
+    spam: # or true, for these defaults
+      thresholds: { spam: 0.9, clean: 0.2 } # a score at or above spam is spam, at or below clean is clean, between them unsure
+      min-labels: 50 # weighted labels of each class the classifier needs before its verdicts count
+      hold: owner-confirmed # holding starts once you have labelled spam; the only value so far
+```
+
+- **What is screened:** what the project collects, from anyone but you: people with access, bots,
+  posts on behalf of a channel or by an anonymous administrator. Not strangers' messages (they
+  never reach knowledge), not the linked channel's automatic forwards, not what
+  [excludes](#excludes) keep out. In [secretary chats](#secretary-chats), the other side's
+  messages, when the project collecting `secretary` has `spam:`.
+- **The mark:** the verdict (`spam`, `unsure` or `clean`) and its score are stored with the message
+  and shown to sessions, on the message and in history. It is a statistical guess, not a fact. A
+  message with no mark wasn't screened: until the classifier holds enough labels, it gives no
+  verdict and marks nothing.
+- **Spam is kept out of knowledge:** a message marked spam is never extracted, live or by a
+  backfill, unless you labelled it not spam.
+- **Holding:** once you have labelled spam, a message marked spam on its way to a session or a
+  helper from someone without access waits until it is labelled otherwise. People with access are
+  marked, never held.
+- **Labelling** by the extraction model and by you comes in a later step; `spam:`'s other keys in
+  the design are refused until they are built.
+
+`/teleclaude status` adds a line: whether each screening project's classifier is trained, the
+labels it holds, and whether holding has started.
+
 ## Configuration
 
 ```yaml
@@ -436,6 +473,7 @@ telegram:
           family:
             chats: [-1001234567890] # the chats this project holds
             collect: [all]
+            spam: true # screen what it collects for spam (see Spam filter); a map sets thresholds, min-labels
           personal:
             collect: [secretary] # your own private chats in secretary mode; one project at most
 ```

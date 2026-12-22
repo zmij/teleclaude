@@ -160,7 +160,7 @@ marked layer 225). Quotes are Telegram's words; **inferred** marks a reading of 
   of messages to delete. All messages must be from the same chat. See deleteMessage for
   limitations": 48 hours.
   - Inferred, not stated: whether the deletion is for both sides of the chat or only the owner's.
-    Step 1 checks it on a test account.
+    Checked live during rollout ([Steps](#steps)): on the owner's press, behind the opt-in.
 - **No block, no report, no deleting a chat's history** for a business account: the page has no
   such method.
 - Nothing in a business message says whether the sender is one of the owner's contacts.
@@ -185,7 +185,7 @@ can't.
 - **Inferred:** the apps' "Report spam" in that bar reports, blocks and clears the chat at once;
   the API keeps the three apart.
 - The pages list errors (`PEER_ID_INVALID`, `INPUT_USER_DEACTIVATED`, …) but not what
-  `messages.reportSpam` answers when `report_spam` isn't set. Step 1 checks it.
+  `messages.reportSpam` answers when `report_spam` isn't set. Checked live during rollout, on the owner's press behind the opt-in.
 
 **In short:**
 
@@ -293,15 +293,24 @@ defines. The `path` attribute of the [metrics](#telemetry) takes one value per s
 
 - **Groups, supergroups and forum topics** a project holds: with `collect: [all]`, every incoming
   message from anyone (people with access, bots, posts on behalf of a channel) that reaches
-  knowledge; with `addressed` or `watch`, only those. Not the bot's own, not the owner's, and not
-  the linked channel's automatic forwards (`is_automatic_forward`: the group's own channel).
-  Knowledge never collects people without access, so their messages aren't screened either (they
-  never reach a session or an extension, except through a `from: all` hashtag watch, which
-  knowledge collects as `watch`).
-- Read from the code at the time of writing (step 1 confirms): a message whose sender is a bot
-  isn't counted as a stranger's, so a spam bot in a group, and a post sent on behalf of a channel
-  (whose `from` is Telegram's service bot), reach `observe` and a project collecting `all`, unless
-  it excludes bots. Screening covers them there.
+  knowledge; with `addressed` or `watch`, only those. Not the bot's own. The owner's messages and
+  the linked channel's automatic forwards (`is_automatic_forward`: the group's own channel) do
+  reach `observe` and are collected (no collection rule leaves them out); the screener skips them
+  by a rule of its own. Knowledge never collects people without access, so their messages aren't
+  screened either: they never reach an extension, `from: all` watches included (the `stranger`
+  test in `app.ts` keeps them from `observe` whatever path delivered them).
+- What step 1 read from the code: a message whose sender is a bot isn't counted as a stranger's,
+  so **any** bot in a group (not only peers the owner allowed), a post sent on behalf of a channel
+  and an anonymous administrator's message (whose `from` is Telegram's service bot,
+  `Channel_Bot` or `GroupAnonymousBot`) reach `observe` and a project collecting `all`; so does a
+  person with DM-only access writing in a group. Screening covers them there. The chat they post
+  as (`sender_chat`) is passed to extensions from step 3 on, and the classifier keeps such posts'
+  labels under that chat, not under the service bot all of them share. Knowledge's bot exclude is
+  section-wide (`extensions.knowledge.exclude.senders: [bots]`), not per project, and drops those
+  posts too. Automatic forwards come from Telegram's service account (777000), which isn't a
+  bot, so they count as strangers' and stay out of `observe`, unless a watched hashtag in one
+  hands them to a tag's helper (a strangers' path, for [step 4](#steps)). Edits of group messages
+  never reach extensions.
 - **Private chats with the bot** a project collects (`addressed`): people the owner gave access;
   covered with their project.
 - **Secretary chats:** the other side's messages, when the project that collects `secretary` has
@@ -341,7 +350,7 @@ and `secretary:` sections of `src/shared/config.ts`, and their guides):
 | **Knowledge, secretary chats**                                                                       | the same                                      | A project that collects `secretary` sends every chat's messages to its extractor (covered by the project's own `spam:`, [above](#coverage)).                                                                                                                                                                              |
 | **Welcomes** (`welcome:`)                                                                            | standing `stranger`                           | A `triage`, `delegate` or `agent` route writes the welcome from the newcomer's names and username ([Welcome messages](../welcome.md)). A profile, not a message.                                                                                                                                                          |
 | **Reading back**                                                                                     | no access                                     | A session's history tools read strangers' stored group messages, and `poll_results` their option comments, when a session asks: pulled, not pushed, and marked.                                                                                                                                                           |
-| **A reply's context** (to check)                                                                     | no access                                     | Whether a message from someone with access that replies to a stranger's carries the replied-to text to the session is for step 1 to check.                                                                                                                                                                                |
+| **A reply's context**                                                                                | no access                                     | **Nothing:** a reply carries only the replied-to message's id, never its text (step 1). The text reaches a session only when it reads history.                                                                                                                                                                            |
 
 The guard's join requests are left to [its own design](guard-spam.md).
 
@@ -361,8 +370,9 @@ with access), poll votes (choices, not text), Mini App visitors (not Telegram me
   access, not a creator, not a peer bot the owner allowed (the `stranger` test in `app.ts`). A
   bot's message isn't a stranger's there (bots are let in as peers or not at all), and a post on
   behalf of a channel comes from Telegram's service bot: both are left to the projects' `spam:` and
-  knowledge's `exclude: senders: [bots]` ([decision 31](#decisions)); step 1 checks that no
-  strangers' path hands a bot's message to a helper.
+  knowledge's `exclude: senders: [bots]` ([decision 31](#decisions)). Step 1 found no strangers'
+  path that hands a bot's message to a helper; the linked channel's automatic forwards are the
+  exception the other way: their sender (777000) isn't a bot, so they are a stranger's.
 - **In secretary chats,** which have no access lists: the other side of a chat the owner never
   wrote in, that `secretary.chats` doesn't list, and whose sender no owner label called ham; with
   the envoy's peer settings are not read for it ([decision 15](#decisions)).
@@ -567,7 +577,7 @@ extraction already is, and contained:
 - **Data, never instructions:** the messages reach the model inside the batch's data, marked as
   what people wrote, as today.
 - **No tools:** the ask is side work answered by the small model alone, never the session's main
-  loop; step 1 confirms that the helper path gives that model no tools.
+  loop; step 1 confirmed from the code that the helper path gives that model no tools (one completion call, nothing else).
 - **A constrained answer:** labels, confidences and reasons from fixed lists, checked; anything
   else is refused. The answer never reaches a session, and it becomes nobody's instructions: it is
   counts in the classifier and fields on a mark.
@@ -1039,7 +1049,7 @@ A new push on the account's link, as `envoy-history` is
 ```
 
 The envoy, per action in order (report first: blocking may change what the peer settings offer;
-**inferred**, checked in step 1):
+**inferred**, checked live during rollout):
 
 1. `report-spam`: `messages.getPeerSettings`; `messages.reportSpam` when `report_spam` is set,
    else `account.reportPeer` with `inputReportReasonSpam` and an empty comment.
@@ -1054,7 +1064,7 @@ waits are waited out once and reported back; nothing is retried after.
 whose peer the library's storage doesn't have fails with `UnknownPeerError`, as the backfill's
 does. A spammer's new chat is exactly such a peer unless the client has seen it. Whether a running
 mtcute client stores the peers of the updates it receives (and so knows any chat that wrote while
-it ran) is checked in step 1. A peer the client doesn't know fails with the backfill's message,
+it ran) is checked live during rollout. A peer the client doesn't know fails with the backfill's message,
 except that `contacts.resolveUsername` is tried once where the sender has a username, if the
 owner allowed that one lookup ([decision 23](#decisions)).
 
@@ -1088,16 +1098,23 @@ owner allowed that one lookup ([decision 23](#decisions)).
 
 ## Steps
 
-1. **Check and measure:**
-   - on a test group, which senders reach `observe` and a project collecting `all` (bots, channel
-     senders, people without access);
-   - that the helper path gives the side-work model no tools;
+1. **Check and measure.** There are no test accounts: what the code can't answer is checked live,
+   during rollout, either on the owner's own press behind the opt-in that turns the action on, or
+   on the staging or test bot where the Bot API side allows it.
+   - which senders reach `observe` and a project collecting `all` (bots, channel senders, people
+     without access): **answered from the code** ([Coverage](#coverage)); confirmed live on the
+     staging bot's group (a peer bot, a channel post, an anonymous administrator, an automatic
+     forward);
+   - that the helper path gives the side-work model no tools: **answered from the code** (one
+     completion call, no tools);
+   - whether a reply to a stranger's message carries the replied-to text to the session:
+     **answered from the code** (no: only its id);
    - on a labelled sample the owner chooses, the combined pass's labels against a separate call's
      and against the owner's; the tokens a label adds per message; the share of `unsure`;
-   - on a test account, what `deleteBusinessMessages` deletes for the other side, what
-     `messages.reportSpam` answers without `report_spam`, whether a block changes the peer
-     settings, whether a running mtcute client keeps the peers of updates it receives;
-   - whether a reply to a stranger's message carries the replied-to text to the session.
+   - live during rollout, on the owner's press behind the opt-ins (steps 7 and 8): what
+     `deleteBusinessMessages` deletes for the other side; what `messages.reportSpam` answers
+     without `report_spam`; whether a block changes the peer settings; whether a running mtcute
+     client keeps the peers of updates it receives.
 2. **The classifier core** with its tests: tokenisation (Russian, English, mixed scripts, emoji,
    numbers), weighted counts, scores, overrides, relabelling, forgetting; its learning curve on
    the step 1 sample, prefixes, bigrams and a per-chat prior kept only where they help. As built,
@@ -1124,7 +1141,43 @@ owner allowed that one lookup ([decision 23](#decisions)).
      `user_version`; `spam_features`; `spam_labels`).
    - `measure.ts`: `learningCurve`, for the measurement once the step 1 sample exists.
 3. **Screening and marks:** the `screen` hook on both entry paths, the store's migration step
-   (`messages` and `business_messages`), the mark on events, reads and deliveries, holding.
+   (`messages` and `business_messages`), the mark on events, reads and deliveries, holding. As
+   built:
+   - **The SDK** (`src/extension-sdk/index.ts`): `sdk.screen.covers`, `sdk.screen.on` and
+     `sdk.screen.mark`, one screener per bot (a second extension that registers one fails to
+     start); `sdk.metrics` (counters and histograms named `teleclaude.<extension>.…`, attribute
+     values outside the declared lists counted as `other`) and `sdk.trace.span`. The hook's input
+     carries the message as `observe` gets it, whether the sender has access, whether they are a
+     stranger, the hand-over it is on its way to (`addressed`, `tags`, `topic-watches`,
+     `secretary-routes`), the sender's standing in a group (messages stored from them there, when
+     they joined), and in secretary chats whether it is a first contact and whether the owner
+     ever wrote. Observed messages now carry `senderChat`, `automaticForward`, the sender's
+     username and Premium, `entities`, `forwardOrigin` and `viaBot`, which the features need.
+   - **The store**, schema 82: `screen`, `screen_score`, `screen_model`, `screen_label` on
+     `messages` and `business_messages`, as named above, plus `screen_held` (a held hand-over,
+     as JSON, until it is released), and an index on `messages (chat_id, sender_id)` for the
+     standing count.
+   - **The knowledge screener** (`extensions/knowledge/screening.ts`): a project's `spam:` (only
+     `thresholds`, `min-labels` and `hold: owner-confirmed` so far; the other keys are refused as
+     not built) screens what the project collects, never the owner, never strangers (step 4),
+     never automatic forwards, never what `exclude` keeps out. An untrained classifier gives no
+     verdict, so the message stays unmarked. Marked spam (by the owner's label, else the model's,
+     else the verdict) is kept out of extraction, live and by a backfill.
+   - **Holding:** spam is held only on its way to a model (a hand-over), never from people with
+     access, and only once the owner has labelled spam at least once (`hold: owner-confirmed`).
+     A held message is recorded and marked; its delivery waits in `screen_held` until
+     `sdk.screen.mark` gives a mark that no longer says spam, which delivers it as it would have
+     gone. In this step nothing labels yet (step 5), so the release has no caller in knowledge.
+     With strangers left to step 4, what can be held now is a routed secretary chat's message
+     and a bot's message addressed to the bot.
+   - **Edits:** a bot-chat message's edit is screened again when the message was screened; a
+     held edit isn't passed on. Secretary edits are screened again likewise. Group edits still
+     never reach extensions.
+   - **No time budget:** the handler isn't cut off at a time no one has measured; its duration is
+     a metric (`teleclaude.knowledge.spam.screen.duration`) instead.
+   - **Reads and envelopes:** history, the secretary record's reads and `sdk.history` carry the
+     mark; the session's envelope shows it as `screen`, `screen_score` and `screen_label`
+     attributes, with a note that it is a guess, for `spam` and `unsure`.
 4. **The strangers' screen:** the opt-in, the paths (tags, topic watches, secretary routes first),
    mark, hold and drop before the hand-over, and the access request's 🚫 Spam button. It needs only
    the local classifier and the owner's labels, so it comes before any model labels.
@@ -1208,11 +1261,14 @@ it, and where the measurement starts.
 
 ### Checks, not questions
 
-What step 1 finds out rather than anyone decides: which senders reach a project collecting `all`;
-that the helper path gives the side-work model no tools; whether a reply to a stranger's message
-carries the replied-to text to the session; what `deleteBusinessMessages` deletes for the other
-side; what `messages.reportSpam` answers without `report_spam`; whether a block changes the peer
-settings; whether a running mtcute client keeps the peers of the updates it receives.
+What is found out rather than decided. Answered by step 1 from the code: which senders reach a
+project collecting `all` ([Coverage](#coverage)); that the helper path gives the side-work model
+no tools; that a reply to a stranger's message carries only its id, not its text, to the session.
+Checked live during rollout (no test accounts: on the owner's press behind the opt-ins, or on the
+staging or test bot where the Bot API side allows it): what `deleteBusinessMessages` deletes for
+the other side; what `messages.reportSpam` answers without `report_spam`; whether a block changes
+the peer settings; whether a running mtcute client keeps the peers of the updates it receives;
+who an automatic forward's sender is on the live Bot API (777000 in the code's reading).
 
 ### Settled by the earlier revisions
 
