@@ -8,11 +8,17 @@ import type {
   SendOptions,
 } from "../../src/extension-sdk/index.js";
 import type { NoteTranscription } from "./backfill.js";
-import { type KnowledgeConfig, parseKnowledgeSection } from "./config.js";
+import {
+  formatKind,
+  type KindConfig,
+  type KnowledgeConfig,
+  parseKnowledgeSection,
+} from "./config.js";
 import { Registry } from "./core/registry.js";
 import { Knowledge, type KnowledgeDeps } from "./knowledge.js";
 
 const OWNER = 100;
+const DAY = 24 * 60 * 60 * 1000;
 const CHAT = -1001;
 
 const SECTION = {
@@ -163,6 +169,39 @@ function message(
 }
 
 describe("config", () => {
+  it("takes a kind's max-age, and writes it back", () => {
+    const config = parseKnowledgeSection(
+      {
+        projects: {
+          default: {
+            kinds: {
+              date: { description: "A meeting", "max-age": "90d" },
+              plan: { description: "A plan", lifetime: "until-closed", "max-age": "2m" },
+              note: { description: "A note" },
+            },
+          },
+        },
+      },
+      { where: "x" },
+    );
+    const kinds = config.projects.get("default")?.kinds;
+    expect(kinds?.get("date")).toEqual({
+      description: "A meeting",
+      lifetime: { type: "judged" },
+      maxAge: { ms: 90 * DAY, text: "90d" },
+    });
+    expect(kinds?.get("note")?.maxAge).toBeUndefined();
+    expect(formatKind(kinds?.get("plan") as KindConfig)).toEqual({
+      description: "A plan",
+      lifetime: "until-closed",
+      "max-age": "2m",
+    });
+    expect(formatKind(kinds?.get("note") as KindConfig)).toEqual({
+      description: "A note",
+      lifetime: "judged",
+    });
+  });
+
   it("defaults to one project for the whole bot", () => {
     const config = parseKnowledgeSection(true, { where: "x" });
     expect([...config.projects.keys()]).toEqual(["default"]);
@@ -194,6 +233,16 @@ describe("config", () => {
       parse({ projects: { default: { kinds: { a: { description: "a", lifetime: "soon" } } } } }),
     ).toThrow(/lifetime/);
     expect(parse({ colour: "red" })).toThrow(/not a key/);
+    expect(
+      parse({
+        projects: {
+          default: { kinds: { a: { description: "a", lifetime: "30d", "max-age": "90d" } } },
+        },
+      }),
+    ).toThrow(/max-age goes with a judged, until-superseded or until-closed lifetime/);
+    expect(
+      parse({ projects: { default: { kinds: { a: { description: "a", "max-age": "soon" } } } } }),
+    ).toThrow(/max-age must be a duration/);
     expect(parse({ "transcribe-live": "yes" })).toThrow(/transcribe-live must be true or false/);
   });
 });
@@ -384,6 +433,43 @@ describe("collection and extraction", () => {
     expect(h.asks).toHaveLength(1);
   });
 
+  it("ends a kind's concerns not seen for its max-age, and only those", async () => {
+    const h = harness({
+      projects: {
+        default: {
+          kinds: {
+            date: { description: "A meeting", lifetime: "judged", "max-age": "90d" },
+            subject: { description: "An area", lifetime: "judged" },
+          },
+        },
+      },
+    });
+    h.clock.now = 200 * DAY;
+    const add = (kind: string, text: string, at: number) =>
+      h.registry.add({
+        project: "default",
+        conversation: "c",
+        origin: "extracted",
+        concern: { kind, text },
+        at,
+      });
+    const stale = add("date", "Meeting on the roof", 10 * DAY);
+    // First seen long ago, but seen again lately: it is measured from its last seen.
+    const seenAgain = add("date", "Weekly call", 10 * DAY);
+    h.registry.touch(seenAgain.id, { at: 150 * DAY });
+    // A kind without max-age lives on as before.
+    const subject = add("subject", "Roof repairs", 10 * DAY);
+    await h.knowledge.find({ text: "roof" }, caller("s"));
+    expect(h.registry.get(stale.id)).toMatchObject({
+      state: "ended",
+      // As the config wrote it, not in its largest unit (3m).
+      endedReason: "not seen for 90d",
+      endedAt: 200 * DAY,
+    });
+    expect(h.registry.get(seenAgain.id)?.state).toBe("live");
+    expect(h.registry.get(subject.id)?.state).toBe("live");
+  });
+
   it("ends until-closed concerns when their topic closes", () => {
     const h = harness();
     const intent = h.registry.add({
@@ -533,6 +619,59 @@ describe("tools", () => {
     ).toBe(true);
   });
 
+  it("filters on last seen with since, and sorts by it on request", async () => {
+    const h = harness();
+    h.clock.now = 100 * DAY;
+    const add = (text: string, at: number, ref: string) =>
+      h.registry.add({
+        project: "default",
+        conversation: "c",
+        origin: "extracted",
+        concern: {
+          kind: "decision",
+          text,
+          references: [{ kind: "issue", uri: ref }],
+        },
+        parties: [{ kind: "session", id: "id-dev" }],
+        at,
+      });
+    // The best match is the oldest: same issue, more shared words.
+    add("Move repository watches to webhooks", 10 * DAY, "o/r#12");
+    add("Webhooks retry", 80 * DAY, "o/r#13");
+    add("Webhooks secret", 95 * DAY, "o/r#14");
+    const texts = (result: { data?: Record<string, unknown> }) =>
+      ((result.data?.matches ?? []) as { concern: { text: string } }[]).map((m) => m.concern.text);
+    const query = {
+      text: "move watches to webhooks",
+      references: [{ kind: "issue", uri: "o/r#12" }],
+    };
+    const best = await h.knowledge.find(query, caller("s"));
+    expect(texts(best)[0]).toBe("Move repository watches to webhooks");
+    expect(best.text).toMatch(/best first/);
+    expect(best.text).toMatch(/last seen 1970-01-11/);
+    const recent = await h.knowledge.find({ ...query, sort: "recent" }, caller("s"));
+    expect(texts(recent)).toEqual([
+      "Webhooks secret",
+      "Webhooks retry",
+      "Move repository watches to webhooks",
+    ]);
+    expect(recent.text).toMatch(/the latest seen first/);
+    const since = await h.knowledge.find({ ...query, since: "30d" }, caller("s"));
+    expect(texts(since)).toEqual(["Webhooks secret", "Webhooks retry"]);
+    expect(since.text).toMatch(/seen since 1970-03-12/);
+    const dated = await h.knowledge.find({ ...query, since: "1970-04-01" }, caller("s"));
+    expect(texts(dated)).toEqual(["Webhooks secret"]);
+    // A party alone is a listing: the latest seen first.
+    const byParty = await h.knowledge.find(
+      { party: { kind: "session", id: "id-dev" } },
+      caller("s"),
+    );
+    expect(texts(byParty)[0]).toBe("Webhooks secret");
+    expect((await h.knowledge.find({ text: "x", since: "soon" }, caller("s"))).error).toBe(true);
+    expect((await h.knowledge.find({ text: "x", since: 30 }, caller("s"))).error).toBe(true);
+    expect((await h.knowledge.find({ text: "x", sort: "best" }, caller("s"))).error).toBe(true);
+  });
+
   it("with no query, lists the caller's current conversation", async () => {
     const h = harness();
     seed(h);
@@ -580,7 +719,7 @@ describe("tools", () => {
 });
 
 describe("/concerns", () => {
-  it("lists the project's live concerns by kind, filtered by a party", async () => {
+  it("lists the project's live concerns, the latest seen first, by kind on request, filtered by a party", async () => {
     const h = harness();
     for (const [kind, text, name] of [
       ["decision", "Use <webhooks>", "Ann"],
@@ -595,14 +734,53 @@ describe("/concerns", () => {
         at: 1,
       });
     }
+    h.registry.touch(1, { at: 3 * DAY });
     await h.knowledge.concernsCommand({ chatId: OWNER, user: { id: OWNER }, args: "" });
     expect(h.sent[0]?.text).toMatch(
-      /<b>decision<\/b> \(1\)\n• Use &lt;webhooks&gt; — <i>Ann \(7\)<\/i>/,
+      /the latest seen first\n• <code>1970-01-04<\/code> <b>decision<\/b>: Use &lt;webhooks&gt; — <i>Ann \(7\)<\/i>\n• <code>1970-01-01<\/code> <b>subject<\/b>: Watches/,
     );
-    expect(h.sent[0]?.text).toMatch(/<b>subject<\/b>/);
+    await h.knowledge.concernsCommand({ chatId: OWNER, user: { id: OWNER }, args: "by-kind" });
+    expect(h.sent[1]?.text).toMatch(
+      /<b>decision<\/b> \(1\)\n• <code>1970-01-04<\/code> Use &lt;webhooks&gt; — <i>Ann \(7\)<\/i>/,
+    );
+    expect(h.sent[1]?.text).toMatch(/<b>subject<\/b>/);
     await h.knowledge.concernsCommand({ chatId: OWNER, user: { id: OWNER }, args: "default bob" });
-    expect(h.sent[1]?.text).not.toMatch(/decision/);
-    expect(h.sent[1]?.text).toMatch(/Watches/);
+    expect(h.sent[2]?.text).not.toMatch(/decision/);
+    expect(h.sent[2]?.text).toMatch(/Watches/);
+  });
+
+  it("filters on last seen by an age or a date, apart from a party's name", async () => {
+    const h = harness();
+    h.clock.now = 100 * DAY;
+    for (const [text, at, name] of [
+      ["Old plan", 10 * DAY, "Ann"],
+      ["New plan", 90 * DAY, "Ann"],
+      ["Bob's plan", 95 * DAY, "Bob"],
+    ] as const) {
+      h.registry.add({
+        project: "default",
+        conversation: "c",
+        origin: "extracted",
+        concern: { kind: "subject", text },
+        parties: [{ kind: "person", id: name, name }],
+        at,
+      });
+    }
+    const run = async (args: string) => {
+      await h.knowledge.concernsCommand({ chatId: OWNER, user: { id: OWNER }, args });
+      return h.sent.at(-1)?.text ?? "";
+    };
+    const recent = await run("default 30d");
+    expect(recent).toMatch(/seen since 1970-03-12/);
+    expect(recent).toMatch(/New plan/);
+    expect(recent).not.toMatch(/Old plan/);
+    const dated = await run("1970-04-03 by-kind ann");
+    expect(dated).toMatch(/with ann, seen since 1970-04-03, by kind/);
+    expect(dated).not.toMatch(/New plan|Old plan|Bob/);
+    const party = await run("ann");
+    expect(party).toMatch(/New plan/);
+    expect(party).toMatch(/Old plan/);
+    expect(party).not.toMatch(/Bob/);
   });
 });
 

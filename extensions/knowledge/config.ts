@@ -24,6 +24,7 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *         exclude-categories: ["one-time codes and passwords"] # the model's judgement: refused
  *         kinds:
  *           decision: { description: "A design choice made", lifetime: until-superseded }
+ *           date: { description: "A meeting or deadline", lifetime: judged, max-age: 90d }
  *       family:
  *         chats: [-1001234567890]
  * ```
@@ -39,6 +40,17 @@ export type Lifetime =
 export interface KindConfig {
   description: string;
   lifetime: Lifetime;
+  /**
+   * `max-age`: a concern not seen for this long is ended too, whatever its
+   * lifetime says (not with an age lifetime, where it means nothing).
+   */
+  maxAge?: MaxAge;
+}
+
+/** A kind's `max-age`: its length, and how the config wrote it (`90d`), for what shows it. */
+export interface MaxAge {
+  ms: number;
+  text: string;
 }
 
 /**
@@ -95,7 +107,7 @@ export const DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const SECTION_KEYS = ["model", "debounce", "idle-after", "transcribe-live", "exclude", "projects"];
 const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories"];
-const KIND_KEYS = ["description", "lifetime"];
+const KIND_KEYS = ["description", "lifetime", "max-age"];
 const PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const MAX_DESCRIPTION = MAX_TEXT;
 
@@ -151,9 +163,39 @@ export function parseKind(name: string, value: unknown, where: string): KindConf
       `${where}.${name}.description must be a text of 1 to ${MAX_DESCRIPTION} characters`,
     );
   }
+  const lifetime = parseLifetime(value.lifetime, `${where}.${name}.lifetime`);
+  const maxAge = parseMaxAge(value["max-age"], lifetime, `${where}.${name}.max-age`);
   return {
     description: description.trim(),
-    lifetime: parseLifetime(value.lifetime, `${where}.${name}.lifetime`),
+    lifetime,
+    ...(maxAge !== undefined && { maxAge }),
+  };
+}
+
+/**
+ * A kind's `max-age`, if it has one: a duration such as 90d. Refused with an
+ * age lifetime, which ends its concerns by time already.
+ */
+export function parseMaxAge(value: unknown, lifetime: Lifetime, where: string): MaxAge | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (lifetime.type === "age") {
+    throw new Error(
+      `${where} goes with a judged, until-superseded or until-closed lifetime, not an age (${formatLifetime(lifetime)})`,
+    );
+  }
+  const ms = parseDuration(value, where);
+  // As written (parseDuration took it, so it is a string), without spaces: 90d stays 90d.
+  return { ms, text: (value as string).replace(/\s+/g, "").toLowerCase() };
+}
+
+/** A kind as the config writes it. */
+export function formatKind(kind: KindConfig): Record<string, string> {
+  return {
+    description: kind.description,
+    lifetime: formatLifetime(kind.lifetime),
+    ...(kind.maxAge !== undefined && { "max-age": kind.maxAge.text }),
   };
 }
 

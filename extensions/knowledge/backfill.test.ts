@@ -462,6 +462,35 @@ describe("/concerns backfill", () => {
     expect(h.registry.counts("default").ended).toBe(1);
   });
 
+  it("ends a concern not seen for its kind's max-age, as of the messages' own times", async () => {
+    const section = structuredClone(SECTION) as {
+      projects: { default: { kinds: Record<string, unknown> } };
+    };
+    section.projects.default.kinds.subject = {
+      description: "An area someone works in",
+      lifetime: "judged",
+      "max-age": "30d",
+    };
+    const later = conversation(CHAT, 5, 2, 20);
+    const h = harness(
+      [...conversation(CHAT, 5, BACKFILL_BATCH, 100), ...later],
+      undefined,
+      section,
+    );
+    h.answers.push({ data: { add: [{ kind: "subject", text: "Old subject", from: ["m1"] }] } });
+    await h.command("");
+    await h.press(startData(h));
+    expect(h.registry.live("default", {})).toHaveLength(1);
+    await h.fire();
+    expect(h.registry.live("default", {})).toHaveLength(0);
+    expect(h.registry.get(1)).toMatchObject({
+      state: "ended",
+      endedReason: "not seen for 30d",
+      // Ended at the later batch's time, not at the backfill's.
+      endedAt: later[1]?.at,
+    });
+  });
+
   it("applies the project's collection policy, as the live path does", async () => {
     const h = harness([
       stored(CHAT, 5, NOW - 5 * DAY, "addressed"),

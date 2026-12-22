@@ -91,6 +91,24 @@ const TRAILING_KEY = "backfill-import-trailing";
 const PLAN_PREFIX = "backfill-plan:";
 const DONE_PREFIX = "backfilled:";
 
+/**
+ * A starting point as the owner or a session writes it: an age back from now
+ * (`7d`, `12h`, `2m` for months) or an ISO date or time (`2026-11-01`). None
+ * when it is neither, or in the future.
+ */
+export function parseSince(word: string, now: number): number | undefined {
+  try {
+    return now - parseDuration(word, "since");
+  } catch {
+    // not an age: an ISO time?
+  }
+  if (/^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(word)) {
+    const at = Date.parse(word);
+    return Number.isFinite(at) && at <= now ? at : undefined;
+  }
+  return undefined;
+}
+
 /** A span of time, both ends included (ms since epoch). */
 export type Span = [number, number];
 
@@ -302,7 +320,8 @@ interface Reader<M, C extends { at: number }> {
   extract: (conversation: string, batch: M[]) => Promise<number>;
 }
 
-function day(at: number): string {
+/** A time's day, as `2026-11-01` (UTC). */
+export function day(at: number): string {
   return new Date(at).toISOString().slice(0, 10);
 }
 
@@ -750,7 +769,7 @@ export class Backfill {
         project = named;
         continue;
       }
-      const parsed = this.#since(word, now);
+      const parsed = parseSince(word, now);
       if (parsed === undefined) {
         return (
           `"${word}" is neither a project (${[...config.projects.keys()].join(", ")}) ` +
@@ -890,19 +909,6 @@ export class Backfill {
 
   #modelName(): string {
     return this.#deps.host.config().model;
-  }
-
-  #since(word: string, now: number): number | undefined {
-    try {
-      return now - parseDuration(word, "since");
-    } catch {
-      // not an age: an ISO time?
-    }
-    if (/^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(word)) {
-      const at = Date.parse(word);
-      return Number.isFinite(at) && at <= now ? at : undefined;
-    }
-    return undefined;
   }
 
   /** The owner's Start, Cancel or Stop (the caller checked it is the owner). */
