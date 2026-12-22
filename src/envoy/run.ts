@@ -19,7 +19,7 @@ import type { Tracer } from "../shared/telemetry/traces.js";
 import { readBuild } from "../shared/version.js";
 import { acquireLock, socketIsServing } from "../switchboard/lock.js";
 import { Envoy, type EnvoyFiles, envoyServer, serveEnvoy } from "./envoy.js";
-import { loadLibrary } from "./library.js";
+import { diskLibraryLoaderDeps, libraryLoader } from "./library.js";
 import { type LinkConnection, Links } from "./links.js";
 import { mtcuteLibrary } from "./mtcute.js";
 import type { TelegramLibrary } from "./telegram.js";
@@ -144,6 +144,9 @@ export async function runEnvoy(): Promise<number> {
     // Its requests to switchboards in `ipc <type>` client spans.
     traceProcessRequests(() => tracer);
     let library: Promise<TelegramLibrary> | undefined;
+    // Installs the library by itself, once per start, when it can't be loaded or doesn't match
+    // this version and this Node (after an upgrade).
+    const loadLibrary = libraryLoader(diskLibraryLoaderDeps(log));
     const links = new Links({
       connect: connectBot,
       version,
@@ -166,7 +169,7 @@ export async function runEnvoy(): Promise<number> {
         library ??= loadLibrary()
           .then(mtcuteLibrary)
           .catch((error: unknown) => {
-            // Not cached: `teleclaude envoy install` counts at the next use.
+            // Not cached: `teleclaude envoy install` by hand counts at the next use.
             library = undefined;
             throw error;
           });

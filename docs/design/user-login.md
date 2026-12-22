@@ -295,9 +295,16 @@ storage), with `better-sqlite3` as it comes:
   dependencies' build scripts unless listed under `allowBuilds` in `pnpm-workspace.yaml` (only
   `esbuild` is today), so `better-sqlite3` gets an entry there. A native addon can't be bundled by
   esbuild: it stays external to the envoy's bundle (`dist/envoy.mjs`). The release still ships
-  bundles without `node_modules`: `teleclaude envoy install` installs the library (`@mtcute/node`
-  and `better-sqlite3`, the versions the bundle was built with) with npm into the user's data
-  folder (`~/.local/share/teleclaude/envoy-library`), where the envoy loads it; a checkout loads
+  bundles without `node_modules`: the library (`@mtcute/node` and `better-sqlite3`, the versions
+  the bundle was built with) is installed with npm into the user's data folder
+  (`~/.local/share/teleclaude/envoy-library`), where the envoy loads it. The envoy installs it by
+  itself, once per start, when it can't load it or the folder holds other versions or a native part
+  built for another Node (the folder records the Node's ABI it was installed for, and the native
+  part is tried in a Node of its own, since one loaded in the envoy couldn't be loaded again after
+  an install); a lock file in the folder keeps two installs apart. `teleclaude envoy install` does
+  the same by hand. The envoy, not the runner, installs it: the envoy is started by several paths
+  (a runner, a login, the setup from the bot, a user service) and is the only process that loads
+  the library, so the check sits where the load is. A checkout loads
   its own `node_modules`.
 - **Maintained, current layer, TypeScript first, MIT.**
 - **Updates with gap recovery**, which the deferred reader of groups needs, and FloodWait handled
