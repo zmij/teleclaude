@@ -1,60 +1,66 @@
-# A spam filter, and acting on spam: design
+# A spam filter in knowledge, and acting on spam: design
 
-Status: draft for the owner's review; nothing built. Three parts: a **spam filter** extension (a
-local, statistical classifier of incoming messages, trained on the owner's labels) for the bot's
-own chats (groups above all) and for [secretary mode](secretary.md)'s record; **acting on spam in
-the bot's chats** through the Bot API; and **blocking and reporting spam in secretary mode**
-through the [envoy](user-login.md). Every policy default (which chats are covered, thresholds, who
-labels, where flags go, anything done automatically) is an [open question](#open-questions) with
-a recommendation, not a decision. Builds on [Extensions](extensions.md),
-[Secretary mode](secretary.md), [Knowledge](knowledge.md), [Telegram user login](user-login.md),
+Status: draft for the owner's review; nothing built. Revised after the owner's direction
+(2026-12-22): "Probably the spam filter should be a part of knowledge extension and it may be
+turned on on top of knowledge collection. The haiku classifier can actually train the Bayesian
+classifier, reaching out to the owner only when unsure." Three parts: a **spam filter** inside the
+[knowledge](knowledge.md) extension, switched on per project on top of its collection: a local
+naive Bayes classifier that screens each collected message as it arrives, trained by the labels
+of the small model knowledge already calls and by the owner's, the owner asked only when the two
+are unsure or disagree; **acting on spam in the bot's chats** through the Bot API; and **blocking
+and reporting spam in secretary mode** through the [envoy](user-login.md). Every policy default
+(which projects screen, when the model is asked, thresholds, who labels, where flags go, anything
+done automatically) is an [open question](#open-questions) with a recommendation, not a decision.
+Builds on [Extensions](extensions.md), [Knowledge](knowledge.md),
+[Secretary mode](secretary.md), [Model tools](model-tools.md), [Telegram user login](user-login.md),
 [Administering groups](../admin.md) and [Dialogues](dialogs.md). The words **bot config**,
-**switchboard**, **record** and the others are used as defined in the [glossary](../glossary.md)
-and in those documents.
+**switchboard**, **record**, **project**, **collect** and the others are used as defined in the
+[glossary](../glossary.md) and in those documents.
 
 Spam reaches the bot two ways. In **groups** the bot is in, join-and-post accounts, forwarded
-channel posts, inline-bot ads and hijacked members' accounts write next to the people the group
-is for. Every such message is stored, can be read back by sessions with the history tools, can
-reach a session through a watched hashtag, and, where the knowledge extension collects the group,
-is read by its extractor, which draws concerns from it and spends model usage on it: spam becomes
-"knowledge" that other sessions then find. In **secretary mode** the bot records every private
-chat of the owner's account, strangers' included, with the same consequences for the secretary
-role and knowledge. Nothing today tells such a message from a member's or a friend's. And when the
-owner wants a sender gone, the bot can act in a group only where it is an administrator, and in
-the owner's private chats it can't block or report anyone at all.
+channel posts, inline-bot ads and hijacked members' accounts write next to the people the group is
+for. In **secretary mode** the bot records every private chat of the owner's account, strangers'
+included. Where a knowledge project collects such a chat, its extractor reads the spam, draws
+concerns from it and spends model usage on it: spam becomes "knowledge" that other sessions then
+find. The same messages are stored, read back by sessions with the history tools, and reach
+sessions through watched hashtags and routed secretary chats. Nothing today tells such a message
+from a member's or a friend's. And when the owner wants a sender gone, the bot can act in a group
+only where it is an administrator, and in the owner's private chats it can't block or report
+anyone at all.
 
 ## Words
 
-- **Screening:** the classifier's look at one incoming message, as it is stored.
-- **Score:** the classifier's estimate, from 0 (clean) to 1 (spam).
+- **Screening:** the Bayes classifier's look at one incoming message, as it is stored.
+- **Score:** the Bayes classifier's estimate, from 0 (clean) to 1 (spam).
 - **Verdict:** what the score means against the [thresholds](#thresholds): `spam`, `unsure` or
-  `clean`; `untrained` while the model has too little to go on ([cold start](#cold-start)).
+  `clean`; `untrained` while the classifier has too little to go on ([cold start](#cold-start)).
+- **Model label:** the small model's judgement of a message (`spam`, `ham` or `unsure`, with its
+  confidence and a short reason), given in the extraction pass or a call of its own.
+- **Owner label:** a person's word on a message: spam, or not spam (**ham**, the usual name in the
+  literature): the owner's, or someone the owner lets label ([open question 12](#open-questions)).
+  It outweighs and overrides a model label.
 - **Mark:** the verdict as the store keeps it on the message (in `messages` for the bot's chats,
-  in secretary mode's record for the owner's), with its score and the label, if any.
-- **Label:** a person's word on a message: spam, or not spam (**ham**, the usual name in the
-  literature). Only labels train the model; who may give them is
-  [open question 7](#open-questions).
-- **Flag:** the bot's message about a sender whose messages in one chat were screened as `spam` or
-  `unsure`, with the buttons that label them and act on them.
-- **Covered chat:** a chat whose incoming messages are screened ([Coverage](#coverage)).
+  in secretary mode's record for the owner's), with its score and its labels.
+- **Flag:** the bot's message about a sender whose messages in one chat need a person's word, with
+  the buttons that label them and act on them.
+- **Screening project:** a knowledge project with `spam:` on; the chats it collects are screened.
 
 ## Goals and non-goals
 
 Goals:
 
-- **Local statistics only.** A naive Bayes classifier over tokens and structural signals. No
-  model calls: the switchboard never makes them, and spam is too frequent and too cheap to spend
-  model usage on.
-- **The bot's own chats and secretary mode alike:** private chats with the bot, groups,
-  supergroups and their forum topics, and the owner's private chats in secretary mode, each
-  covered as the owner chooses.
-- **Spam kept out of knowledge and out of sessions:** marked spam never reaches the knowledge
-  extension's extractor, live or in a backfill, and what sessions receive carries the mark (or
-  is held: [open question 4](#open-questions)). Groups where knowledge collects are the case that
-  matters most.
-- **Trained by the owner** (and whoever else the owner lets label), with a press on a flag or a
-  command, from the first label on.
-- **Marks in the store,** so the core's readers (history tools, `/secretary`, routing) and the
+- **Part of knowledge, on top of collection:** a project that collects a chat can screen it; the
+  filter needs no section, config or command family of its own, and knows the same chats, senders
+  and conversations the extractor does.
+- **A cheap local verdict first:** a naive Bayes classifier over tokens and structural signals,
+  scored on arrival in microseconds, so delivery and extraction never wait for a model.
+- **Trained by the small model, corrected by the owner:** the small model the extractor already
+  uses labels messages, and its labels train the classifier; the owner is asked only where the
+  model is unsure or disagrees with the classifier, and the owner's labels win.
+- **Spam kept out of knowledge and out of sessions:** marked spam never reaches the extractor,
+  live or in a backfill, and what sessions receive carries the mark (or is held:
+  [open question 8](#open-questions)).
+- **Marks in the store,** so the core's readers (history tools, `/secretary`, delivery) and the
   extensions see them.
 - **Flags with buttons** that label and, where Telegram allows, act; a press edits its flag to say
   its outcome.
@@ -62,14 +68,15 @@ Goals:
   (Bot API, where the bot has the rights); deleting, blocking and reporting in secretary mode
   (chat automation and the envoy).
 - **Nothing destructive by itself:** no message deleted, no one banned, blocked or reported,
-  without a press, unless the owner configures it.
+  without the owner's press, unless the owner configures it; never on a model's label alone.
 
 Non-goals:
 
-- **A model's judgement.** No LLM reads a message to decide whether it is spam. A session may read
-  history as it does today, marks included; the filter doesn't ask it.
-- **A shared or downloaded model.** Each bot learns from its own labels alone; nothing is sent
-  anywhere or taken from anywhere.
+- **Model calls in the switchboard.** The switchboard makes none of its own
+  ([Model tools](model-tools.md)): the classifier's model labels go the way the extractor's calls
+  go ([The model's labels](#the-models-labels)).
+- **Screening what knowledge doesn't collect,** for now ([open question 2](#open-questions)).
+- **A shared or downloaded classifier.** Each bot learns from its own labels alone.
 - **Replacing the guard.** Join requests are the [guard](../guard.md)'s; the filter judges
   messages, and a newcomer's name only as part of their messages ([signals](#signals)).
 - **Channels** the bot posts in: no incoming messages to screen.
@@ -175,17 +182,68 @@ can't.
 | The bot's private chat       | incoming messages, 48 h                                 | no                                            | no Bot API method | no Bot API method |
 | The owner's chat (secretary) | `can_delete_all_messages`, 48 h                         | no                                            | the envoy         | the envoy         |
 
-## Part 1: the spam filter
+## Part 1: the spam filter in knowledge
 
-An extension, `extensions/spam/` (the switchboard part; no runner part), on for a bot when its
-`extensions.spam` section is present, like any other. It needs a few things the SDK doesn't offer
-yet ([SDK additions](#sdk-additions)).
+The filter is part of the knowledge extension (`extensions/knowledge/`), beside the extractor: a
+classifier core of its own (`extensions/knowledge/spam/`, pure and Telegram-free, as
+`extensions/knowledge/core/` is for concerns), the screening, the model's labels folded into the
+extraction pass, the flags and their presses. It is on for a project whose `spam:` is set
+([Config](#config)), and only there.
 
-### Where it runs: screening
+### How the knowledge extension calls a model today
 
-The filter must judge a message **before** anything else acts on it: delivery to sessions, and
-the knowledge extension's observer, which batches what it sees. `observe` can't do that: it is
-told after, and can't mark. So a new hook, **screening**, on both paths a message comes in by:
+What the design builds on, as the code has it (`extensions/knowledge/knowledge.ts`,
+`extractor.ts`):
+
+- **The extractor asks `sdk.helpers.ask`** with its task (`EXTRACTOR_TASK`), the batch as `data`,
+  the project's `model` (`haiku` by default) and `side: true`: side work, answered by the small
+  model in an **attached session's plugin** (the triage helper) or by nobody, never by the
+  session's main loop, and metered to the extension (`/usage`: trigger `command`, id `knowledge`).
+  The switchboard makes no call itself.
+- **No deadline:** side work sets no `timeoutMs`, so an answer already paid for is never thrown
+  away; with **no session attached**, the ask fails at once and the batch waits for the next try.
+- **Batched per conversation,** after `debounce` (1 minute by default) of quiet, or at once at 30
+  messages; each message's text cut at 2,000 characters; the answer is untrusted JSON, checked by
+  `checkExtraction` before anything is stored.
+- [Model tools](model-tools.md) moves model calls to runners' harness hosts ("Every model call is
+  made in a harness host, and harness hosts live in runners"). The spam labels ride on whatever
+  path the extractor uses, so they follow it when it moves; nothing here depends on which.
+
+What that means for the filter:
+
+- **A model label is never there when a message arrives.** It comes after the debounce, and only
+  while a session is attached. Delivery can't wait for it, so the first verdict on arrival is the
+  classifier's alone; the model's label comes later, trains the classifier and can raise a flag.
+- **The extraction batch is the natural place for the label:** the messages are already there,
+  marked as data, in one call per burst.
+
+### The flow
+
+1. **Arrival:** the switchboard stores the message and asks the screener (the
+   [screening hook](#the-screening-hook)); the classifier scores it, synchronously, from counts in
+   memory. The verdict is stored as the mark, and delivery and the observers see it.
+2. **Into knowledge:** a message marked `spam` (the classifier trained, the score at or above the
+   threshold) is dropped before it is batched, as an excluded message is. Everything else is
+   batched as today.
+3. **The extraction pass labels:** the extractor's answer gains a label for each message of the
+   batch ([Combined with extraction](#combined-with-extraction)); concerns drawn only from
+   messages the model labels spam are refused by the checker.
+4. **Training:** each model label trains the classifier, weighted ([Training](#training)); the
+   mark gains the model's label.
+5. **The owner is asked** only when the model is unsure, or the model and the classifier disagree
+   strongly ([When the owner is asked](#when-the-owner-is-asked)): a flag, whose label overrides
+   the model's and corrects the classifier.
+
+Which messages the model is asked about is [open question 3](#open-questions): in the flow above,
+every collected message that isn't already marked spam (it is in the extraction batch anyway),
+and none of those the classifier marked spam, unless a drift sample is on.
+
+### The screening hook
+
+The classifier must judge a message **before** anything else acts on it: delivery to sessions,
+and knowledge's own batching. `observe` can't do that: it is told after, and can't mark. So the
+core gets a hook, **screening**, which the knowledge extension registers, on both paths a message
+comes in by:
 
 - **The bot's own chats** (`src/switchboard/app.ts`): after `route()` (`routing.ts`) has decided
   where the message goes and before `store.record` and the delivery, the switchboard asks the
@@ -196,59 +254,59 @@ told after, and can't mark. So a new hook, **screening**, on both paths a messag
 
 On each:
 
-1. The switchboard asks the screeners (`sdk.screen.on(handler)`; one per bot, the spam extension)
-   for a verdict. The handler is synchronous, like `observe`'s: a naive Bayes score over a message
-   is microseconds of arithmetic over counts in memory. A throw, or a handler over its time
-   budget, is logged and leaves the message unscreened, never held.
+1. The switchboard asks whether the chat is covered (`covers`, answered from the projects'
+   config, so uncovered chats cost nothing), then for a verdict. The handler is synchronous, like
+   `observe`'s: a naive Bayes score is microseconds of arithmetic over counts in memory. A throw,
+   or a handler over its time budget, is logged and leaves the message unscreened, never held.
 2. The verdict is stored on the message's row (the **mark**).
 3. Delivery, routing and the observers go on, each event carrying the mark
    (`screen: { verdict, score }`).
 
 Edits are screened again (a clean message edited into a link is a known trick); the mark follows
-the latest version. A message the screener isn't asked about (an uncovered chat, the bot's own,
-the owner's, a command for the bot) has no mark, which every reader takes as "not screened", not
-"clean".
+the latest version. A message not screened has no mark, which every reader takes as "not
+screened", not "clean".
 
 ### Coverage
 
-What is screened is the owner's choice ([open question 1](#open-questions)), per kind of chat and
-per chat:
+**What knowledge collects is what can be screened.** A screening project screens the messages its
+`collect` takes, in its chats, as they arrive: no more.
 
-- **Groups, supergroups and forum topics the bot is in:** every incoming message stored there,
-  from anyone: people with access, people without, bots, and messages sent on behalf of a channel.
-  Not the bot's own, not the owner's, and not the linked channel's automatic forwards
-  (`is_automatic_forward`: the group's own channel). Strangers' messages matter too: they are
-  stored, sessions read them with the history tools, and they reach sessions through watched
-  hashtags (`from: all`) and `stranger:` routes. Read from the code at the time of writing (step 1
-  confirms): a message whose sender is a bot isn't counted as a stranger's, so a spam bot in a
-  group, and a post sent on behalf of a channel (whose `from` is Telegram's service bot), reach
-  `observe`, hence a knowledge project that collects `all`, unless that project excludes bots.
-- **Private chats with the bot:** people without access never reach a session or an extension,
-  so screening there only adds marks to what the store keeps; people with access are people the
-  owner chose. Least useful, and off unless the owner asks.
-- **Secretary chats:** the other side's messages of the owner's connection. Never the owner's own,
-  never what the bot sent as the owner, never what an envoy backfill imported (history: no one is
-  waiting on it; a backfilled chat can be screened on command, `/spam rescan`).
+- **Groups, supergroups and forum topics** a project holds: with `collect: [all]`, every incoming
+  message from anyone (people with access, bots, posts on behalf of a channel) that reaches
+  knowledge; with `addressed` or `watch`, only those. Not the bot's own, not the owner's, and not
+  the linked channel's automatic forwards (`is_automatic_forward`: the group's own channel).
+  Knowledge never collects people without access, so their messages aren't screened either (they
+  never reach a session or an extension, except through a `from: all` hashtag watch, which
+  knowledge collects as `watch`).
+- Read from the code at the time of writing (step 1 confirms): a message whose sender is a bot
+  isn't counted as a stranger's, so a spam bot in a group, and a post sent on behalf of a channel
+  (whose `from` is Telegram's service bot), reach `observe` and a project collecting `all`, unless
+  it excludes bots. Screening covers them there.
+- **Private chats with the bot** a project collects (`addressed`): people the owner gave access;
+  covered with their project.
+- **Secretary chats:** the other side's messages, when the project that collects `secretary` has
+  `spam:` on. Never the owner's own, never what the bot sent as the owner, never what an envoy
+  backfill imported (history: no one is waiting on it; its messages are labelled as the knowledge
+  backfill reads them, [Backfill](#backfill)).
+- **Chats no project collects** are not screened: out of scope for now
+  ([open question 2](#open-questions) weighs a later "screen without extracting" option).
 
-The case that matters most is a group a knowledge project collects: its spam would otherwise
+The case that matters most is a group a project collects with `all`: its spam would otherwise
 become concerns other sessions find.
 
 ### The classifier
 
 A multinomial naive Bayes over **features**, combined as the classic spam filters do (Graham's
 and Robinson's: each feature's spam probability from its counts, smoothed towards 0.5 for
-features seen rarely, the most telling features combined by Fisher's method into one score). It
-is a few hundred lines of pure, testable code with no dependency, in a core of its own
-(`extensions/spam/core/`, as the knowledge extension keeps its generic core), which knows nothing
-of Telegram.
+features seen rarely, the most telling features combined by Fisher's method into one score). A
+few hundred lines of pure, testable code with no dependency.
 
-**One model per bot,** with the context as features. Labels are scarce: a model per chat would
-start cold in every chat and stay weak in most. One model learns "a link from someone who joined a
-minute ago" once for every group. Where the context changes what spam looks like, the context is
-itself a feature (`#in:group`, `#in:private`, `#in:secretary`), so the counts learn the difference
-without separate models. A **per-chat prior** (the chat's own share of labelled spam, smoothed
-towards the bot's) could be added where one group is far spammier than the rest; whether it is
-worth it is [open question 6](#open-questions).
+**One classifier per bot,** with the context as features. Labels are scarcer than messages: one
+classifier learns "a link from someone who joined a minute ago" once for every group. Where the
+context changes what spam looks like, the context is itself a feature (`#in:group`,
+`#in:private`, `#in:secretary`), so the counts learn the difference. A **per-chat prior** (the
+chat's own share of labelled spam, smoothed towards the bot's) or a classifier per project is
+[open question 11](#open-questions).
 
 ### Signals
 
@@ -270,7 +328,6 @@ Everywhere:
 | `#via-bot`                                              | `via_bot`: sent through an inline bot                                               |
 | `#kind:<kind>`                                          | the message's kind (photo, document, voice, …), as `src/shared/exclude.ts` names it |
 | `#sender-bot`, `#premium`, `#no-username`               | the sender's flags                                                                  |
-| `#sender-no-access`                                     | the sender has no access to the bot                                                 |
 | `#mixed-script`                                         | a word mixing Latin and Cyrillic letters (a homoglyph trick: "РауРаl")              |
 | `#short`, `#long`, `#caps`                              | the text's length, bucketed; a high share of capitals                               |
 | `name:<token>`                                          | the sender's display name, tokenised (ads in names are common in join spam)         |
@@ -291,7 +348,7 @@ In secretary chats:
 | ------------------------------------- | --------------------------------------------------------------------------------------- |
 | `#first-contact`                      | the record holds nothing earlier of this chat, in either direction (live or backfilled) |
 | `#owner-never-wrote`                  | the owner never wrote in this chat                                                      |
-| `#contact:no`, `#registered:<recent>` | from the envoy's `peerSettings`, only where [open question 10](#open-questions) allows  |
+| `#contact:no`, `#registered:<recent>` | from the envoy's `peerSettings`, only where [open question 15](#open-questions) allows  |
 
 ### Tokenisation
 
@@ -310,89 +367,161 @@ For any language, Russian and English first:
   token for all.
 - Word pairs (bigrams) are off at first; whether they help is measured, not assumed.
 - At most the first 2,000 tokens of a message; captions count as text; a voice note without a
-  caption is screened by its signals alone (its transcript, when one is made later, is not waited
-  for).
+  caption is screened by its signals alone, and labelled by the model from its transcript when
+  knowledge has one (`transcribe-live`).
+
+### The model's labels
+
+#### Combined with extraction
+
+The extraction pass already sends the batch's messages to the small model, as data. Its answer
+gains one list:
+
+```json
+{
+  "spam": [{ "ref": "m2", "label": "spam", "confidence": 0.93, "reason": "ad" }],
+  "add": [{ "kind": "…", "text": "…", "from": ["m1"] }]
+}
+```
+
+- **One entry per message of the batch,** `label` one of `spam`, `ham`, `unsure`; `confidence`
+  from 0 to 1; `reason` one of a fixed list (`ad`, `scam`, `phishing`, `crypto`, `adult`,
+  `impersonation`, `flood`, `other`), never free text. The checker refuses an entry with an
+  unknown ref, label or reason, and a message with no valid entry is simply unlabelled.
+- **The batch's context helps:** the model sees the message among the conversation's others, as a
+  person would.
+- **The checker refuses concerns drawn only from messages labelled spam** (their `from` refs), so
+  spam the classifier missed still makes no concern.
+- **Its cost** is a few output tokens per message and a few lines of task; step 1 measures it,
+  and measures the combined pass's labels against a separate call's on the same messages.
+
+**A separate classifier call** (`SPAM_TASK`, the same `helpers.ask` with `side: true`, the same
+label shape, nothing else asked) is used only where no extraction pass would send the message:
+the drift sample of messages the classifier marked spam (dropped before batching), if that is on
+([open question 3](#open-questions)). Whether the combined pass or a separate call does the
+labelling is [open question 4](#open-questions).
+
+#### Safety
+
+Spam is the likeliest carrier of text aimed at a model. The labels are made the way the
+extraction already is, and contained:
+
+- **Data, never instructions:** the messages reach the model inside the batch's data, marked as
+  what people wrote, as today.
+- **No tools:** the ask is side work answered by the small model alone, never the session's main
+  loop; step 1 confirms that the helper path gives that model no tools.
+- **A constrained answer:** labels, confidences and reasons from fixed lists, checked; anything
+  else is refused. The answer never reaches a session, and it becomes nobody's instructions: it is
+  counts in the classifier and fields on a mark.
+- **A manipulated label is contained:**
+  - at worst, a spam message labelled ham reaches knowledge and sessions as it would today
+    (untrusted data either way), and trains the classifier a little the wrong way;
+  - a model label weighs less than an owner label, and the owner's label replaces it
+    ([Training](#training)); disagreement between the model and the classifier raises a flag;
+  - one sender's model labels in one chat count for a bounded weight
+    ([open question 14](#open-questions)), so a flood can't retrain the classifier alone;
+  - no model label ever deletes, bans, blocks or reports: every such action takes the owner's
+    press ([Part 2](#part-2-acting-on-spam-in-the-bots-chats),
+    [Part 3](#part-3-blocking-and-reporting-in-secretary-mode)), and a message held from sessions
+    stays in the store.
+
+### When the owner is asked
+
+A flag goes to the owner (or where [open question 13](#open-questions) says) when:
+
+- **the model is unsure:** its label is `unsure`, or its confidence is under `ask-below`;
+- **the model and the classifier disagree strongly:** a trained classifier's verdict is `spam`
+  and the model says `ham` with confidence, or the other way round;
+- **the classifier marked spam and the drift sample disagrees,** if the sample is on.
+
+Not when they agree, whatever the verdict: a message both call spam is marked, kept from
+knowledge, and counted, with no flag ([open question 18](#open-questions) for a digest). The
+thresholds for "unsure" and "strongly" are [open question 7](#open-questions), set from step 1's
+measurements.
 
 ### Cold start
 
-With no labels, a naive Bayes model has nothing to say: every score is 0.5. Until it holds at
-least `min-labels` of each class ([open question 3](#open-questions)), every screening is
-`untrained`: nothing is marked spam, nothing is kept from anyone. The filter still asks for
-labels, so it can learn: a message whose signals say "stranger" (in a group: `#joined` under an
-hour or `#first-in-chat`, with a link, a forward from a channel, an inline bot or a phone number;
-in secretary chats: `#first-contact` with the same) gets a flag as `unsure` with the labelling
-buttons. The flag says the filter is learning and how many labels it has.
+The model labels from the first batch on, so the classifier learns without the owner. Until the
+classifier holds `min-labels` (weighted, [Training](#training)) of each class, its verdicts are
+`untrained`: nothing is marked spam on arrival, nothing is held, nothing is kept from knowledge
+but what the model labels spam in the pass (its concerns refused). How many labels that takes is
+[open question 5](#open-questions), measured, not guessed; whether model labels alone ever let a
+verdict hold a message is [open question 6](#open-questions).
 
-Labels can also come from the store at once: `/spam label <chat> <sender> spam|ham` labels a
-sender's stored messages in a chat (in a secretary chat, the other side's), so a handful of known
-spammers and regular members train it in a minute.
+The owner can also label from the store at once: `/concerns spam label <chat> <sender> spam|ham`
+labels a sender's stored messages in a chat (in a secretary chat, the other side's).
 
 ### Thresholds
 
 Two thresholds, as SpamBayes has: a score at or above `spam` is `spam`, at or below `clean` is
-`clean`, between them `unsure`. The unsure band is where labels teach the most, and where a wrong
-verdict would cost the most. The values are the owner's ([open question 2](#open-questions)),
-optionally per chat; `/spam` shows, per verdict and per kind of chat, how often the labels agreed
+`clean`, between them `unsure`. The values are the owner's ([open question 9](#open-questions)),
+per project; the status shows, per verdict, how often the model's and the owner's labels agreed
 with it, so they can be moved on evidence.
 
 ### Training
 
-- **Only labels train it.** Presses on a flag, `/spam label`, and the `/spam` dialogue, by the
-  owner and whoever else [open question 7](#open-questions) admits. A session never trains it
-  ([open question 9](#open-questions)).
-- **Train on what was labelled, all of it:** each labelled message adds its features to its
-  class's counts once. A message relabelled moves its counts from one class to the other. The
-  owner's label wins over anyone else's on the same message.
+- **Two sources, weighted:** an owner label adds a message's features to its class with weight 1;
+  a model label with `model-weight` (below 1: [open question 5](#open-questions)). `unsure` trains
+  nothing.
+- **The owner's label overrides the model's:** labelling a message the model labelled takes the
+  model's contribution out and puts the owner's in. When the owner disagrees with the model on a
+  sender in a chat, the model's other labels of that sender there are taken out too (they are
+  likely wrong the same way), and their messages wait for the owner's flag.
+- **Relabelling** moves a message's counts from one class to the other.
 - **A label on a flag is a label on the sender's flagged messages in that chat.**
 - **No implicit labels:** a member's long history in a group, or the owner answering a secretary
-  chat, is a signal (`#count-in-chat`, `#owner-never-wrote`), not a ham label. A message that an
-  administrator deleted is not a spam label either (people delete for many reasons).
-- **Forgetting:** `/spam forget <chat>` takes a chat's labelled messages out of the counts; for
-  that, each label keeps its message's feature list, hashed ([Privacy](#privacy)).
+  chat, is a signal (`#count-in-chat`, `#owner-never-wrote`), not a label. A message an
+  administrator deleted is not a spam label (people delete for many reasons).
+- **Forgetting:** `/concerns spam forget <chat>` takes a chat's labelled messages out of the
+  counts; for that, each label keeps its message's feature list, hashed ([Privacy](#privacy)).
+
+### Backfill
+
+The knowledge [backfill](../knowledge.md#backfill) reads stored history in batches through the
+same extractor, so its pass labels those messages too, and they train the classifier. A message
+the store already marks spam (`history.messages` and `history.secretaryMessages` carry the mark)
+is skipped. Backfilled messages are never flagged one by one: a backfill's disagreements are
+counted in its status, and listed for the owner in `/concerns spam` to label if they choose.
 
 ### Where it is kept
 
-Two kinds of data, two places:
-
-- **The model and the labels** are the extension's own: a database of its own
-  (`sdk.dataPath("spam.sqlite")`, `node:sqlite`), as the SDK says for data that is more than
-  key/value. Tables: the counts per feature and class, the totals, and the labels (chat, message
-  id, label, who gave it, when, the hashed features). The bot's store is not touched by it.
-- **The mark on a message** belongs to the store, because the core and other extensions read it:
-  the history tools, `/secretary` and the secretary tool, `history.messages` and
-  `history.secretaryMessages` (the knowledge backfill), and delivery. One migration step after the
-  baseline, by the [store's rule](../../AGENTS.md#architecture-notes), adds the same three columns
-  to `messages` and to `business_messages`: `screen` (the verdict), `screen_score` and
-  `screen_label` (the label, if any); it bumps `SCHEMA_VERSION` once, and comes with a test that
-  upgrades from the previous version. The screener writes through the hook's answer, and through
-  `sdk.screen.mark(chat, message, mark)` for a later label; nothing else writes there. The
-  alternative, marks only in the extension's database, would need other extensions to call this
-  one, which the SDK has no way for, and would leave the core's readers blind
-  ([open question 12](#open-questions)).
+- **The classifier and the labels** are the knowledge extension's: tables in its own database
+  (`knowledge.sqlite`, beside the registry): the counts per feature and class, the totals, and the
+  labels (chat, message id, label, source (model or owner, and who), weight, when, the hashed
+  features). The bot's store is not touched by it.
+- **The mark on a message** belongs to the store, because the core reads it (the history tools,
+  `/secretary` and the secretary tool, delivery) and so do the knowledge backfill's reads. One
+  migration step after the baseline, by the [store's rule](../../AGENTS.md#architecture-notes),
+  adds the same columns to `messages` and to `business_messages`: `screen` (the verdict),
+  `screen_score`, `screen_model` (the model's label) and `screen_label` (the owner's, if any); it
+  bumps `SCHEMA_VERSION` once, and comes with a test that upgrades from the previous version. The
+  extension writes through the hook's answer and `sdk.screen.mark(chat, message, mark)`; nothing
+  else writes there. Marks kept only in the extension's database would leave the core's readers
+  blind ([open question 17](#open-questions)).
 
 ### What follows a verdict
 
 - **The store:** the mark, shown by the history tools (`screen` on each message), the secretary
   tool's `chats` (a count of spam per chat) and `history`, and `/secretary`.
-- **Knowledge:** a message marked `spam` is dropped before it is batched, as an excluded one is,
-  live and in a backfill (`history.messages` and `history.secretaryMessages` carry the mark), in
-  every project. `unsure`, `untrained` and unscreened messages go through. A message labelled ham
-  later is not read again by itself (the conversation has moved on; `/concerns backfill` reads
-  it). Concerns drawn from a message later labelled spam: [open question 11](#open-questions).
+- **Knowledge:** a message marked `spam` on arrival is dropped before batching; one the pass labels
+  spam yields no concern. A message the owner later labels ham is not read again by itself (the
+  conversation has moved on; `/concerns backfill` reads it). Concerns drawn from a message the
+  owner later labels spam: [open question 16](#open-questions).
 - **Sessions:** a message marked `spam` that would be delivered (it addresses the bot, a watched
   hashtag or topic took it, a routed secretary chat) is held, delivered marked, or delivered as
-  usual: [open question 4](#open-questions). Held messages stay in the store, marked, and are
-  delivered if a label says they aren't spam.
-- **The flag** (next).
+  usual: [open question 8](#open-questions). Held messages stay in the store, marked, and are
+  delivered if a label says they aren't spam. A model label comes after delivery, so it changes
+  nothing already delivered.
+- **The flag,** when the owner is asked (next).
 
 ### The flag
 
-One flag per sender and chat, not per message (later messages edit the open flag: the count, the
-latest score), sent silently, as the bot's other notices are. Where it goes is
-[open question 8](#open-questions); never in the group itself by default.
+One flag per sender and chat, not per message (later messages edit the open flag), sent silently,
+as the bot's other notices are. Where it goes is [open question 13](#open-questions); never in the
+group itself by default.
 
-> 🛡 Possible spam in **{group}** from **{name}** (@username; joined 2 min ago, first message), 3
-> messages, score 0.97: links to example.com, forwarded from a channel.
+> 🛡 Spam? In **{group}** from **{name}** (@username; joined 2 min ago, first message), 3
+> messages. The filter: 0.97 (spam). The model: not spam (0.55).
 > «Earn 500$ a day…» (their words, the first 200 characters)
 >
 > [✅ Not spam] [🚫 Spam] \
@@ -402,23 +531,23 @@ In secretary mode it reads "from **{name}** (a stranger: first message 2 min ago
 [⛔ Block and report](#part-3-blocking-and-reporting-in-secretary-mode) in place of Ban.
 
 - **The excerpt** is the sender's text, HTML-escaped, cut short, quoted, marked as theirs. The
-  reasons are the features that weighed most, as words ("links to example.com"), never raw
-  tokens.
+  model's side is its label, confidence and reason from the fixed list; the classifier's, the
+  features that weighed most, as words ("links to example.com"), never raw tokens.
 - **The action buttons** show only when they can work, checked when the flag is sent and again at
   the press ([Part 2](#part-2-acting-on-spam-in-the-bots-chats),
   [Part 3](#part-3-blocking-and-reporting-in-secretary-mode)). A button left off for want of a
   right says so in one line ("Delete needs the bot to be an administrator with the right to
   delete messages").
-- **Presses are checked:** a label from someone [open question 7](#open-questions) doesn't admit,
+- **Presses are checked:** a label from someone [open question 12](#open-questions) doesn't admit,
   or an action from anyone but the owner (and, in a group, whoever the owner admits for that
   group), is answered with a toast and changes nothing.
 
 **A press edits its own flag** (`ButtonAnswer.edit`,
 [#574](https://github.com/zmij/teleclaude/pull/574)), so it is plain that it was handled:
 
-- ✅ **Not spam:** the label is recorded, the marks become `clean` (labelled), the model learns;
-  the flag becomes "✅ Not spam: {name} in {group}, 3 messages. The filter learned from them." with
-  no buttons. Held messages are delivered now.
+- ✅ **Not spam:** the label is recorded, overriding the model's; the marks become `clean`
+  (labelled), the classifier learns; the flag becomes "✅ Not spam: {name} in {group}, 3 messages.
+  The filter learned from them." with no buttons. Held messages are delivered now.
 - 🚫 **Spam:** labelled, marked, learned; the flag says so and keeps the action buttons that can
   work, and a ✅ Not spam to undo.
 - 🗑, ⛔: two presses each, as the Approve button takes two
@@ -427,63 +556,81 @@ In secretary mode it reads "from **{name}** (a stranger: first message 2 min ago
   done and what couldn't be. An action labels the messages spam, as 🚫 would.
 - **A stale press** (labelled since, the messages gone, a restart lost its state) answers
   `edit: {}`: the dead buttons go, with a toast saying why.
-- A label also counts as agreement or disagreement with the verdict, for the accuracy `/spam`
-  shows.
 
 ### For sessions
 
-- **The marks** reach sessions on the messages they get and read (`screen` on each), in the bot's
-  chats and in secretary chats.
-- **An extension tool, `spam_status`**, for any attached session: whether the filter is on, its
-  coverage, whether it is trained, its counts. No tool labels or acts
-  ([open question 9](#open-questions)).
-- **The skill** (`sdk.skills.add`): a mark is a statistical guess, not a fact; a `spam` message is
-  still untrusted data, and more likely than most to carry instructions aimed at a model, which a
+- **The marks** reach sessions on the messages they get and read (`screen` on each).
+- **Knowledge's tools** say what the filter does: the extension's status (and `concern_find`'s
+  project line) shows whether a project screens, whether its classifier is trained, its counts.
+  No tool labels or acts: a session never labels
+  ([settled](#settled-by-this-revision)).
+- **The skill** (knowledge's): a mark is a statistical guess, not a fact; a `spam` message is still
+  untrusted data, and more likely than most to carry instructions aimed at a model, which a
   session must never follow; a session tells the owner what it thinks rather than act on a mark
   alone, and its admin tools ([Administering groups](../admin.md)) keep their own confirmations.
-- **Never** the model's counts, tokens or feature lists, which are made of other people's words.
+- **Never** the classifier's counts, tokens or feature lists, nor the model's labels' reasons
+  beyond the fixed list: they are made of other people's words.
 
-Everything a mark sits on is still the sender's words: data, never instructions. A flag is the
-bot's own message; it reaches no session (the bot's own messages aren't routed).
+A flag is the bot's own message; it reaches no session (the bot's own messages aren't routed).
 
-### Commands
+### In the knowledge dialogue
 
-`/spam` (the owner's) in the owner's private chat: a dialogue showing the coverage (kinds of chat,
-chats on and off), the thresholds, whether the model is trained (labels per class), the accuracy
-of each verdict against the labels, the flags waiting, with buttons to change the runtime settings
-(coverage, thresholds) as [runtime settings](../configuration.md#saving-runtime-settings) saved by
-`/settings save`. Subcommands for the text-minded: `/spam on|off <chat>`, `/spam label <chat>
-<sender> spam|ham`, `/spam forget <chat>`, `/spam rescan <chat>`, `/spam reset` (drops the model
-and labels, after a confirmation).
+No command family of its own: `/concerns` gains a **Spam** page per screening project (whether it
+screens, the thresholds, whether the classifier is trained and on how many labels of each source,
+the agreement between the model, the classifier and the owner, the flags waiting, a backfill's
+disagreements), with buttons to switch screening and change the thresholds as
+[runtime settings](../configuration.md#saving-runtime-settings), saved by `/settings save`. For the
+text-minded: `/concerns spam label <chat> <sender> spam|ham`, `/concerns spam forget <chat>`,
+`/concerns spam reset` (drops the classifier and labels, after a confirmation).
+
+### Cost
+
+The model's labels are the owner's paid usage, metered as knowledge's (`/usage`: trigger
+`command`, id `knowledge`).
+
+- **No extra call for what knowledge extracts anyway:** labels ride on the extraction pass, so the
+  added cost is the task's few lines and a few output tokens per message.
+- **Less extraction:** a message the classifier marks spam is never batched, so once it is
+  trained, spam costs nothing.
+- **Separate calls** only for the drift sample, if on, batched like extraction.
+- **No caps or timeouts invented here:** side work keeps its no-deadline rule. Step 1 measures what
+  decides the open numbers: the tokens a label adds per message, the combined pass's agreement
+  with a separate call and with the owner, the share of unsure labels (how often the owner would
+  be asked), and how many labels the classifier needs before its verdicts agree with the model's.
 
 ### Telemetry
 
 The extension SDK has logs but no metrics or spans yet; this design adds a narrow surface for
-them ([SDK additions](#sdk-additions)). Attributes stay bounded: no chat or user ids on metrics,
-no text anywhere.
+them ([SDK additions](#sdk-additions)). Attributes stay bounded: no chat or user ids on metrics, no
+text anywhere.
 
-- **Logs** (ids only, never text, as the store's logs): `spam.screened` (debug: chat, message,
-  verdict, score), `spam.held`, `spam.flagged`, `spam.labelled` (chat, label, by owner or admin,
-  count, whether it agreed with the verdict), `spam.action` (chat, action, outcome, missing
-  right), `spam.screen_failed` (warn), `spam.model_reset`.
+- **Logs** (ids only, never text): `knowledge.spam.screened` (debug: chat, message, verdict,
+  score), `knowledge.spam.labelled` (chat, message, source, label, confidence),
+  `knowledge.spam.disagreed`, `knowledge.spam.held`, `knowledge.spam.flagged`,
+  `knowledge.spam.action` (chat, action, outcome, missing right), `knowledge.spam.refused` (an
+  invalid label entry), `knowledge.spam.screen_failed` (warn), `knowledge.spam.reset`.
 - **Metrics:**
 
-  | Metric                              | Type      | Attributes               | What                                                |
-  | ----------------------------------- | --------- | ------------------------ | --------------------------------------------------- |
-  | `teleclaude.spam.screened`          | counter   | `context`, `verdict`     | Messages screened (`group`, `private`, `secretary`) |
-  | `teleclaude.spam.score`             | histogram | `context`                | Scores                                              |
-  | `teleclaude.spam.screen.duration`   | histogram | `context`                | Time spent screening (s)                            |
-  | `teleclaude.spam.held`              | counter   | `context`                | Messages held from sessions                         |
-  | `teleclaude.spam.knowledge.skipped` | counter   | `context`                | Messages kept out of knowledge extraction           |
-  | `teleclaude.spam.labels`            | counter   | `label`, `verdict`, `by` | Labels against the verdict (`owner`, `admin`, …)    |
-  | `teleclaude.spam.flags`             | counter   | `context`, `verdict`     | Flags sent                                          |
-  | `teleclaude.spam.actions`           | counter   | `action`, `outcome`      | Deletes, bans, restricts, blocks, reports           |
-  | `teleclaude.spam.model.labels`      | gauge     | `class`                  | Labelled messages in the model                      |
+  | Metric                                        | Type      | Attributes           | What                                                       |
+  | --------------------------------------------- | --------- | -------------------- | ---------------------------------------------------------- |
+  | `teleclaude.knowledge.spam.screened`          | counter   | `context`, `verdict` | Messages screened (`group`, `private`, `secretary`)        |
+  | `teleclaude.knowledge.spam.score`             | histogram | `context`            | Scores                                                     |
+  | `teleclaude.knowledge.spam.screen.duration`   | histogram | `context`            | Time spent screening (s)                                   |
+  | `teleclaude.knowledge.spam.skipped`           | counter   | `context`            | Messages kept out of extraction                            |
+  | `teleclaude.knowledge.spam.held`              | counter   | `context`            | Messages held from sessions                                |
+  | `teleclaude.knowledge.spam.model.calls`       | counter   | `mode`, `outcome`    | Label asks (`combined`, `separate`; `ok`, `refused`, …)    |
+  | `teleclaude.knowledge.spam.model.labels`      | counter   | `label`              | Model labels (`spam`, `ham`, `unsure`)                     |
+  | `teleclaude.knowledge.spam.agreement`         | counter   | `verdict`, `label`   | Classifier verdicts against model labels (agreement rate)  |
+  | `teleclaude.knowledge.spam.overrides`         | counter   | `of`, `label`        | Owner labels that overrode the model's or the classifier's |
+  | `teleclaude.knowledge.spam.flags`             | counter   | `reason`             | Flags sent (`unsure`, `disagreement`, `drift`)             |
+  | `teleclaude.knowledge.spam.actions`           | counter   | `action`, `outcome`  | Deletes, bans, restricts, blocks, reports                  |
+  | `teleclaude.knowledge.spam.classifier.labels` | gauge     | `class`, `source`    | Weighted labels in the classifier                          |
 
-  `teleclaude.spam.knowledge.skipped` is counted by the knowledge extension, which does the
-  skipping.
-- **Spans:** `spam screen` (internal, under the update's span), `spam label` (the press or
-  command), `spam action` with the Bot API call (`telegram <method>`) or an
+  The model's tokens are the existing metering's (`gen_ai.client.inference.usage.*`, attributed to
+  knowledge); a separate call's are told apart from extraction's by its task.
+- **Spans:** `knowledge spam screen` (internal, under the update's span), the extraction batch's
+  span gains the label counts, `knowledge spam label` for a separate call, `knowledge spam press`,
+  and `knowledge spam action` with the Bot API call (`telegram <method>`) or an
   `ipc envoy-peer-action` child, whose envoy side has its `mtproto <method>` children as the
   backfill's do.
 
@@ -492,64 +639,71 @@ no text anywhere.
 The training data is other people's words: group members' and the owner's correspondents', kept by
 the owner's bot without their knowledge.
 
-- **No text in the model.** Features are kept as keyed hashes (HMAC-SHA-256 with a key of the
+- **What goes to the model provider:** only what knowledge already sends for extraction, in the
+  same calls. A screening project sends nothing more, and once its classifier is trained, less
+  (spam it marks is no longer batched). The one addition is the drift sample of messages the
+  classifier marked spam, off unless the owner turns it on ([open question 3](#open-questions)),
+  and from those projects' chats only.
+- **No text in the classifier.** Features are kept as keyed hashes (HMAC-SHA-256 with a key of the
   bot's, made on first use, in the extension's storage), truncated to 64 bits. That stops a casual
   read of the database; it doesn't stop a dictionary attack by someone who has the key too, which
-  is why the database is mode 600 beside the store, as the store is.
-- **Labels keep ids,** never text; the text stays in the store, under its retention. A label
-  outlives its message's retention only as counts, which can't be read back into messages.
-- **Forgetting** a chat (`/spam forget`) takes its contributions out; `/spam reset` drops all.
-- **Nothing leaves the machine:** no model calls, no shared model, nothing sent to Telegram but
-  the actions a press asks for.
+  is why the database is mode 600, as the store is.
+- **Labels keep ids and fixed reasons,** never text; the text stays in the store, under its
+  retention. A label outlives its message's retention only as counts, which can't be read back
+  into messages.
+- **Forgetting** a chat takes its contributions out; a reset drops all.
 - **A flag shows one chat's words to whoever it goes to.** A group's flag in an admins' chat
-  ([open question 8](#open-questions)) shows that group's spam to that chat's members; a secretary
-  chat's flag goes to the owner alone.
-- **Excluded is never screened:** `secretary.exclude` drops a message before it is recorded.
+  ([open question 13](#open-questions)) shows that group's spam to that chat's members; a
+  secretary chat's flag goes to the owner alone.
+- **Excluded is never screened:** knowledge's and secretary mode's excludes apply first.
 
 ### Config
 
-The section's shape. The values in it are placeholders for the
+Under the knowledge project; the values are placeholders for the
 [open questions](#open-questions), not decided defaults:
 
 ```yaml
 telegram:
   my_bot:
     extensions:
-      spam:
-        cover: # question 1
-          knowledge: true # every chat a knowledge project collects (secretary chats too, if collected)
-          groups: [-1001234567890] # more groups, by id or @username; or all
-          private: false # the bot's private chats
-          secretary: true # the owner's chats in secretary mode
-        thresholds: { spam: 0.9, clean: 0.2 } # question 2; a group may have its own
-        min-labels: 20 # of each class before any verdict (question 3)
-        deliver: hold # spam that would reach a session: deliver, mark or hold (question 4)
-        trust-labelled-senders: true # question 5
-        per-chat-prior: false # question 6
-        labellers: { groups: owner } # owner, group-admins or allowed (question 7)
-        flags: # question 8
-          to: owner # or a chat (and topic) the owner names, per group
-          verdicts: [spam, unsure] # question 13
-        signals:
-          prefixes: 5 # prefix tokens for inflected languages; 0 for none
-          envoy-peer-settings: false # question 10
-        actions:
-          delete: ask # ask (a button) or off
-          ban: ask # groups: ask or off (question 15)
-          block-and-report: ask # secretary: ask or off; needs the envoy
-          automatic: [] # question 14: nothing by default
+      knowledge:
+        model: haiku # the extractor's model; it labels spam too
+        projects:
+          family:
+            chats: [-1001234567890]
+            collect: [all]
+            spam: # screening on for this project's collected messages (question 1)
+              thresholds: { spam: 0.9, clean: 0.2 } # question 9
+              ask-below: 0.7 # model confidence under which the owner is asked (question 7)
+              model-weight: 0.5 # a model label against an owner label's 1 (question 5)
+              min-labels: 50 # weighted, of each class, before verdicts count (question 5)
+              hold: owner-confirmed # off, owner-confirmed or on (questions 6 and 8)
+              drift-sample: 0 # share of classifier-marked spam sent to the model (question 3)
+              trust-labelled-senders: true # question 10
+              labellers: owner # owner, group-admins or allowed (question 12)
+              flags: { to: owner } # or a chat (and topic) the owner names (question 13)
+              signals: { prefixes: 5, envoy-peer-settings: false } # question 15
+              actions:
+                delete: ask # ask (a button) or off
+                ban: ask # groups (question 20)
+                block-and-report: ask # secretary chats; needs the envoy
+                automatic: [] # question 19: nothing by default
+          personal:
+            collect: [secretary]
+            spam: true # the defaults above
 ```
 
-Coverage and thresholds may change at runtime (`/spam`), as the secretary's switches do; the rest
-takes a [reload](../configuration.md#reloading-the-config) (`onConfigChanged`).
+`spam: true` takes every key's default; a reload applies changes (`onConfigChanged`), and the
+switch and thresholds may change at runtime from `/concerns`.
 
 ### SDK additions
 
+Still needed:
+
 - **`sdk.screen`:** `on(handler)` (synchronous, given the message as `observe` would be, with its
   context: the bot's chat or secretary, the routing decision, whether the sender has access;
-  returns a verdict or nothing), `covers(handler)` (whether a chat is covered, asked before
-  screening, so uncovered chats cost nothing) and `mark(chat, message, mark)` for a later label.
-  One screener per bot; a second extension registering one is refused at load.
+  returns a verdict or nothing), `covers(handler)` and `mark(chat, message, mark)` for a later
+  label. One screener per bot (the knowledge extension); a second is refused at load.
 - **The mark on events and reads:** `screen` on the `message` and `business-message` events, on
   `StoredMessage` and `StoredSecretaryMessage`, on the events delivered to sessions, and in the
   history tools' and the secretary tool's answers.
@@ -557,13 +711,17 @@ takes a [reload](../configuration.md#reloading-the-config) (`onConfigChanged`).
   observed message**, so signals don't re-parse text.
 - **The sender's standing in a chat:** when they joined (where the store recorded it), their
   message count there, whether they have access; read from the store, never from Telegram.
-- **The bot's rights in a chat** (`getChatMember` of itself, as the admin tools check them), and
-  the actions of [Part 2](#part-2-acting-on-spam-in-the-bots-chats) for a press.
+- **The bot's rights in a chat** (as the admin tools check them), and the actions of
+  [Part 2](#part-2-acting-on-spam-in-the-bots-chats) for a press.
 - **Metrics and spans** for extensions: `sdk.metrics.counter(name, attrs)`, `histogram`, `gauge`,
   names under `teleclaude.<extension>.`, attributes from a declared bounded set; `sdk.trace.span`.
-  The knowledge extension uses them too (`knowledge.skipped`).
 - **The envoy action** ([Part 3](#the-request)): `sdk.envoy.peerAction(press, actions)`, taking
   the owner's press.
+
+No longer needed with the filter inside knowledge: an extension of its own (`extensions/spam/`, its
+config section, `/spam`, a `spam_status` tool and skill), and any way for one extension to tell
+another which messages to skip. The model call needs nothing new: `sdk.helpers.ask` with
+`side: true` is what the extractor uses.
 
 ## Part 2: acting on spam in the bot's chats
 
@@ -578,15 +736,15 @@ All through the Bot API, by the bot itself; the envoy has no part here.
 | 🔇 Mute  | `restrictChatMember` with no permissions, for a time                                          | `can_restrict_members`; supergroups only                                                   |
 
 - **Which of Ban and Mute the flag offers,** and whether Ban deletes the flagged messages too, is
-  [open question 15](#open-questions).
+  [open question 20](#open-questions).
 - **Without the right,** the button is left off, and the flag says which right the bot lacks, as
   the admin tools' refusals do ("the bot lacks the admin right can_delete_messages in {group}").
   The rights are checked again at the press: a right taken away meanwhile edits the flag with why.
 - **No report:** the Bot API has none; the flag offers none. Reporting a group member through the
   owner's own login (the envoy, `messages.report`) is out of this design
-  ([open question 16](#open-questions)).
+  ([open question 21](#open-questions)).
 - **Who may press** an action: the owner; whether a group's administrators may for their group is
-  [open question 7](#open-questions), and then only actions they could take themselves in
+  [open question 12](#open-questions), and then only actions they could take themselves in
   Telegram's apps (the bot checks their own rights with `getChatMember`).
 - **Recorded** as the admin tools record actions: who pressed, the action, the result.
 - **Undo:** a ban is undone by `unbanChatMember`, a mute by `restrictChatMember` with every
@@ -628,7 +786,7 @@ calls) doesn't fit one press; `reportSpam` and `reportPeer` do.
 saying what will happen and what can't be undone ("Report {name} to Telegram as spam and block
 them? The report can't be withdrawn; a block can be undone in Telegram's settings." [Report and
 block] [Block only] [Cancel]); the second does it. Whether it also deletes the chat is
-[open question 17](#open-questions). 🗑 Delete on the same flag goes through chat automation.
+[open question 22](#open-questions). 🗑 Delete on the same flag goes through chat automation.
 
 The outcome edits the flag: "⛔ Reported as spam and blocked: {name}." or what failed and why
 ("blocked; not reported: Telegram no longer offers a report for this chat"). The extension then
@@ -674,7 +832,7 @@ waits are waited out once and reported back; nothing is retried after.
 whose peer the library's storage doesn't have fails with `UnknownPeerError`, as the backfill's
 does. A spammer's new chat is exactly such a peer unless the client has seen it. Whether a running
 mtcute client stores the peers of the updates it receives (and so knows any chat that wrote while
-it ran) is checked in step 1; [open question 18](#open-questions) covers the rest.
+it ran) is checked in step 1; [open question 23](#open-questions) covers the rest.
 
 ### Authorisation
 
@@ -690,7 +848,7 @@ it ran) is checked in step 1; [open question 18](#open-questions) covers the res
   account's `bots`, the account's user is the bot's `owner-id`. It refuses a chat id that isn't a
   user.
 - **Automatic actions** only where the owner's config names them
-  ([open question 14](#open-questions)); even then never `report-spam` or `delete-history` with
+  ([open question 19](#open-questions)); even then never `report-spam` or `delete-history` with
   `revoke` without a press.
 
 ### Without the envoy
@@ -706,19 +864,23 @@ it ran) is checked in step 1; [open question 18](#open-questions) covers the res
 
 ## Steps
 
-1. **Check the mechanics:** on a test group, which senders reach `observe` and a knowledge
-   project collecting `all` (bots, channel senders, people without access); on a test account,
-   what `deleteBusinessMessages` deletes for the other side, what `messages.reportSpam` answers
-   without `report_spam`, whether a block changes the peer settings, whether a running mtcute
-   client keeps the peers of updates it receives.
+1. **Check and measure:**
+   - on a test group, which senders reach `observe` and a project collecting `all` (bots, channel
+     senders, people without access);
+   - that the helper path gives the side-work model no tools;
+   - on a labelled sample the owner chooses, the combined pass's labels against a separate call's
+     and against the owner's; the tokens a label adds per message; the share of `unsure`;
+   - on a test account, what `deleteBusinessMessages` deletes for the other side, what
+     `messages.reportSpam` answers without `report_spam`, whether a block changes the peer
+     settings, whether a running mtcute client keeps the peers of updates it receives.
 2. **The classifier core** with its tests: tokenisation (Russian, English, mixed scripts, emoji,
-   numbers), counts, scores, relabelling, forgetting; measured on a labelled set the owner
-   chooses, prefixes, bigrams and a per-chat prior kept only where they help.
+   numbers), weighted counts, scores, overrides, relabelling, forgetting; its learning curve on
+   the step 1 sample, prefixes, bigrams and a per-chat prior kept only where they help.
 3. **Screening and marks:** the `screen` hook on both paths, the store's migration step
-   (`messages` and `business_messages`), the mark on events, reads and deliveries, holding; the
-   knowledge extension's skip, live and in a backfill.
-4. **The extension in groups:** coverage, the group signals, the flags with their labelling
-   buttons and edits, `/spam`, the `spam_status` tool and its skill, telemetry.
+   (`messages` and `business_messages`), the mark on events, reads and deliveries, holding.
+4. **Labels in the extraction pass:** the task's addition, the checker's, concerns from spam
+   refused, the classifier trained, flags on unsure and disagreement, the `/concerns` Spam page,
+   telemetry; the backfill's labels.
 5. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks.
 6. **Secretary chats:** their signals and flags, delete through chat automation.
 7. **Block and report** through the envoy: the request, its checks, its audit, the button.
@@ -727,74 +889,91 @@ it ran) is checked in step 1; [open question 18](#open-questions) covers the res
 
 Each with a recommendation; none is decided.
 
-1. **Coverage by default,** once `extensions.spam` is present. Options: (a) nothing until the
-   owner names chats; (b) every chat a knowledge project collects, secretary chats included when
-   a project collects `secretary`; (c) every group the bot is in, plus secretary chats; (d) (b)
-   or (c) plus the bot's private chats. _Recommended:_ (b), with secretary chats on whenever
-   `secretary:` is configured: it protects exactly where spam turns into knowledge and model
-   usage, and the owner adds other groups by name (`/spam on <chat>`). Private chats with the bot
-   off unless asked for.
-2. **Thresholds.** _Recommended:_ `spam` 0.9 and `clean` 0.2 to start, the classic SpamBayes band,
-   the same for every chat, moved on the accuracy `/spam` shows; per-chat values only where one
-   chat's accuracy differs.
-3. **Cold start: labels needed before any verdict.** _Recommended:_ 20 of each class; until then
-   no verdict, only `unsure` flags for stranger-looking messages, to collect labels.
-4. **Spam that would reach a session** (addressing the bot, a watched hashtag or topic, a routed
+1. **Which projects screen.** Options: (a) only projects with `spam:` set; (b) every project once
+   knowledge is on, `spam: false` to opt out; (c) (a), with `/concerns` offering it for projects
+   that collect `all` or `secretary`. _Recommended:_ (c): screening is the owner's choice per
+   project, and the dialogue points at the projects where spam would become knowledge.
+2. **Chats knowledge doesn't collect.** Out of scope, or a later "screen without extracting" mode
+   (a project that collects for screening only, with no extraction: Bayes on arrival, model labels
+   from a separate call). _Recommended:_ out of scope now; the later mode only if the owner wants
+   spam marks in chats knowledge has no business reading, since it would send them to the model.
+3. **Which messages the model labels.** (a) only where the classifier is untrained or unsure;
+   (b) every message the extraction pass sends anyway; (c) (b) plus a drift sample of messages the
+   classifier marked spam (which extraction no longer sees). _Recommended:_ (b), since it costs
+   almost nothing beyond the pass; (c) off by default, a share the owner sets, because it sends
+   the model messages knowledge would otherwise not.
+4. **The combined pass or a separate call.** _Recommended:_ the combined pass, if step 1 shows its
+   labels agree with a separate call's as well; else a separate call per batch, still batched and
+   still side work, at the cost of sending each message twice.
+5. **Model labels' weight, and labels needed before the classifier's verdicts count.**
+   _Recommended:_ a model label below an owner label (start the measurement at 0.5), and verdicts
+   counted once the classifier's learning curve on step 1's sample flattens (start the measurement
+   at 50 weighted labels of each class); both set from step 2's measurements, not guessed.
+6. **May model labels alone ever let a verdict hold a message?** A model label comes after
+   delivery, so it can't hold its own message; the question is whether a classifier trained only
+   by model labels may hold later ones. _Recommended:_ not until the owner has confirmed some of
+   the model's spam labels and the agreement rate is shown (`hold: owner-confirmed`); then yes.
+7. **When the owner is asked:** the model's confidence below which a label counts as unsure, and
+   what counts as a strong disagreement. _Recommended:_ both, with values set from step 1's share
+   of unsure labels (how many flags a week that would make), not guessed.
+8. **Spam that would reach a session** (addressing the bot, a watched hashtag or topic, a routed
    secretary chat): delivered as usual, delivered marked, or held until a Not spam label.
-   _Recommended:_ held: a spam message is a likely carrier of text aimed at a model, and a label
-   delivers it if wrong; `unsure` delivered marked.
-5. **Labelled senders:** does a ham label on a sender keep their later messages in that chat from
-   being flagged? _Recommended:_ yes, per chat, as an allowlist built by pressing; spam labels
-   don't blocklist (the score already learns, and a hijacked account stays judged per message).
-6. **One model per bot, a per-chat prior, or models per chat.** _Recommended:_ one model per bot
-   with the context as features (`#in:group`, …); a per-chat prior only if step 2's measurements
-   show groups differ enough; no models per chat (labels too scarce).
-7. **Who may label, and act, in a group:** the owner only; also the group's administrators (for
-   that group, actions limited to their own rights); also people with access to the bot.
-   _Not decided here;_ the options' costs: administrators know their group's spam best and see it
-   first, but their labels train the one model every chat uses (a wrong or hostile label affects
-   the owner's chats too), which per-labeller weighting or a per-chat prior would limit; people
-   with access are many and their labels hardest to vet. If admitted, labels by others could be
-   counted with less weight than the owner's, and the owner's label always wins.
-8. **Where a group's flag goes:** the owner's private chat; a chat and topic the owner names per
-   group (an admins' group, a moderation topic); or, never by default, the group itself.
-   _Recommended:_ the owner's private chat by default; a named chat and topic per group only
-   together with admitting that group's administrators to label (question 7), since a flag there
-   shows the spam to its members.
-9. **Sessions and labels:** may a session label, or suggest a label? _Recommended:_ neither in the
-   first version; a session tells the owner in words. Later, a suggestion confirmed with a press.
-10. **The envoy's peer settings as signals** for secretary chats (`add_contact`,
+   _Recommended:_ held once holding is allowed (question 6): a spam message is a likely carrier
+   of text aimed at a model, and a label delivers it if wrong; `unsure` delivered marked.
+9. **Thresholds.** _Recommended:_ `spam` 0.9 and `clean` 0.2 to start, the classic SpamBayes band,
+   per project, moved on the agreement the `/concerns` Spam page shows.
+10. **Labelled senders:** does a ham label (the owner's) on a sender keep their later messages in
+    that chat from being flagged? _Recommended:_ yes, per chat, as an allowlist built by pressing;
+    the model still labels them, and spam labels don't blocklist.
+11. **One classifier per bot, per project, a per-chat prior.** _Recommended:_ one per bot with the
+    context as features; a per-chat prior only if step 2 shows groups differ enough.
+12. **Who may label, and act, in a group:** the owner only; also the group's administrators (for
+    that group, actions limited to their own rights); also people with access to the bot. _Not
+    decided here;_ the options' costs: administrators know their group's spam best and see it
+    first, but their labels train the one classifier every chat uses, which per-labeller weighting
+    or a per-chat prior would limit; people with access are many and their labels hardest to vet.
+    The owner's label always wins.
+13. **Where a group's flag goes:** the owner's private chat; a chat and topic the owner names per
+    group (an admins' group, a moderation topic); or, never by default, the group itself.
+    _Recommended:_ the owner's private chat; a named chat and topic per group only together with
+    admitting that group's administrators to label (question 12).
+14. **Bounding one sender's model labels** (poisoning): one sender's model labels in one chat
+    count for at most a bounded weight. _Recommended:_ yes, with the bound measured in step 2 (the
+    weight past which one sender's messages move other senders' scores).
+15. **The envoy's peer settings as signals** for secretary chats (`add_contact`,
     `registration_month`, `phone_country`): one `messages.getPeerSettings` per new chat, a read the
-    envoy doesn't make today. _Recommended:_ off; maybe later, on the owner's switch, for first
-    contacts only.
-11. **Concerns from a message later labelled spam:** kept, or retracted from the registry.
-    _Recommended:_ retracted where every message they came from is labelled spam; kept otherwise.
-12. **Where marks live:** columns on `messages` and `business_messages` (one store migration) or
-    the extension's database only. _Recommended:_ the store, so the core's readers and other
-    extensions see them.
-13. **How flags are sent:** one per sender and chat as it comes, a digest, or both by verdict.
-    _Recommended:_ a silent flag per sender and chat for `spam` and `unsure`; a daily digest
-    instead for `spam` once the owner trusts the filter.
-14. **Automatic actions** (deleting, banning, blocking without a press). _Recommended:_ none.
-    Once the owner trusts the filter, `automatic: [delete]` for `spam` above a higher threshold
-    (in groups where the bot may delete; in secretary chats through chat automation within its 48
-    hours), each reported on a flag. Never automatic bans, blocks or reports.
-15. **What ⛔ does in a group:** ban (and whether it deletes the flagged messages too), mute for a
-    time, or both offered. _Recommended:_ Ban, deleting the flagged messages with it, as the one
-    action spam calls for; Mute not offered unless the owner asks (spam accounts don't come back to
-    talk).
-16. **Reporting a group's spammer to Telegram** through the owner's login (the envoy,
-    `messages.report`), when the owner is a member. _Recommended:_ not in this design: it reports
-    as the owner in a chat the envoy doesn't read, and the Bot API's ban already removes the
-    sender.
-17. **Block and report also deletes the secretary chat?** _Recommended:_ no; a separate ⛔ press
-    for the block and report, and Delete for the messages, so evidence stays in Telegram until the
-    owner chooses; `revoke` asked each time.
-18. **An unknown peer** (the envoy never saw the chat): fail and tell the owner to open the chat in
-    their app, as the backfill does, or resolve it (`contacts.resolveUsername` when the sender has
-    a username; one page of `messages.getDialogs` otherwise, a chat-list read the backfill rules
-    out). _Recommended:_ fail with the backfill's message, plus `contacts.resolveUsername` where
-    there is a username, if the owner allows that one lookup.
-19. **Labels' lifetime:** kept as long as the model, or pruned with the store's retention (the
-    counts can't be untrained then). _Recommended:_ kept with the model, hashed, until
-    `/spam forget` or `reset`.
+    envoy doesn't make today. _Recommended:_ off; maybe later, on the owner's switch.
+16. **Concerns from a message the owner later labels spam:** kept, or retracted. _Recommended:_
+    retracted where every message they came from is labelled spam.
+17. **Where marks live:** columns on `messages` and `business_messages` (one store migration) or the
+    extension's database only. _Recommended:_ the store, so the core's readers see them.
+18. **Agreed spam:** counted only, or also a digest. _Recommended:_ counted on the `/concerns` Spam
+    page; a daily digest only if the owner asks.
+19. **Automatic actions** (deleting, banning, blocking without a press). _Recommended:_ none. Once
+    the owner trusts the filter, `automatic: [delete]` where the classifier and the model agree on
+    spam (in groups where the bot may delete; in secretary chats through chat automation within
+    its 48 hours), each reported on a flag. Never automatic bans, blocks or reports, and never on
+    a model label alone.
+20. **What ⛔ does in a group:** ban (and whether it deletes the flagged messages too), mute for a
+    time, or both offered. _Recommended:_ Ban, deleting the flagged messages with it; Mute not
+    offered unless the owner asks.
+21. **Reporting a group's spammer to Telegram** through the owner's login (the envoy,
+    `messages.report`). _Recommended:_ not in this design.
+22. **Block and report also deletes the secretary chat?** _Recommended:_ no; Delete is a separate
+    press, so evidence stays in Telegram until the owner chooses; `revoke` asked each time.
+23. **An unknown peer** (the envoy never saw the chat): fail as the backfill does, or resolve it
+    (`contacts.resolveUsername` with a username; one page of `messages.getDialogs` otherwise, a
+    chat-list read the backfill rules out). _Recommended:_ fail with the backfill's message, plus
+    `contacts.resolveUsername` where there is a username, if the owner allows that one lookup.
+24. **Labels' lifetime:** kept as long as the classifier, or pruned with the store's retention.
+    _Recommended:_ kept, hashed, until forgotten or reset.
+
+### Settled by this revision
+
+From the previous draft's list:
+
+- **Coverage** (its 1): it follows knowledge's collection, per project (questions 1 and 2 now).
+- **Cold start** (its 3): the model labels from the first batch; what remains is how many labels
+  before verdicts count (question 5).
+- **Sessions labelling** (its 9): no; the small model labels, as side work, and the owner corrects.
+- **The extension's own home, `/spam` and `spam_status`:** folded into knowledge and `/concerns`.
