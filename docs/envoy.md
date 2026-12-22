@@ -30,7 +30,7 @@ First, once and after each upgrade of teleclaude, **install the library** the en
 Send **`/envoy`** in your private chat with the bot (it is in your command menu). While the bot
 uses no account, it walks you through the setup, in one message that changes as you go:
 
-1. **Your app's keys.** It says how to register an app at [my.telegram.org](https://my.telegram.org):
+1. **Your app's api_id.** It says how to register an app at [my.telegram.org](https://my.telegram.org):
    log in there with the account's phone number (the code comes in the Telegram app, from
    Telegram's own account: type it only on that site), open _API development tools_, fill in the
    form (any app title, better without the word "Telegram"; a short name of 5 to 32 letters or
@@ -38,21 +38,25 @@ uses no account, it walks you through the setup, in one message that changes as 
    the **api_id** (a number) and the **api_hash** (32 characters of 0 to 9 and a to f, secret). An
    account has one app: if you made one before, the page shows it. A bare "ERROR" on that form is a
    known glitch: turn a VPN or an ad blocker off, try another browser, or a plain, short title.
-2. **The api_id and the account.** Send the api_id when it asks (digits only). Your answer is taken
-   by the dialogue, deleted from the chat at once (in case the api_hash is pasted instead) and
-   never passed to a session or a model. The account is named `personal` unless you choose
-   another name; an account `envoy.yaml` has already (another bot's) is offered as a button, and
-   joining it asks no api_id.
-3. **Set up and log in**, by a QR code or by phone: the bot names the account in its config
+   Send the api_id when it asks (digits only). Your answer is taken by the dialogue, deleted from
+   the chat at once (in case the api_hash is pasted instead) and never passed to a session or a
+   model. Or join an account `envoy.yaml` has already (another bot's): it is offered as a button,
+   and joining it asks no api_id.
+2. **Set up and log in**, by a QR code or by phone: the bot names the account in its config
    (`envoy: { account }`, in its section of `config.yaml` or its settings file, as `/plans` writes
    its plans), then asks the envoy, which it starts when none runs, to add the account to
    `envoy.yaml` with this bot (the envoy writes its own file and folder; comments and other
    accounts stay), waits for the account's link to the bot, and starts the
    [login](#logging-in-from-the-bot): the api_hash first, on a page of its own, never in a chat.
 
-Your actions in this dialogue are both sides' opt-in. The api_hash needs the bot's Mini App pages
-(`apps: { public-url: ... }`); without them, the setup still writes both sides, and you log in on
-the host. A bot whose config names an account the envoy never linked offers **🧭 Set it up here**,
+A new account is named without asking: `personal`, or `personal-2` (and so on) when `envoy.yaml`
+has a `personal` already. The name is only the account's key in `envoy.yaml` and the name of its
+folder; see [the account's name](#the-accounts-name) to choose another.
+
+Your actions in this dialogue are both sides' opt-in. Its first message says how the login's
+secrets will go, as [Logging in from the bot](#logging-in-from-the-bot) describes: on pages of
+their own when the bot has Mini App pages (`apps: { public-url: ... }`), else in the chat as
+answers deleted at once, with a QR login only. A bot whose config names an account the envoy never linked offers **🧭 Set it up here**,
 which runs the same steps for that account (and so starts the envoy).
 
 ### By hand
@@ -86,6 +90,15 @@ which runs the same steps for that account (and so starts the envoy).
 
 Your other devices show the new session; that is the envoy.
 
+### The account's name
+
+The account's name is its key under `accounts:` in `envoy.yaml`, the name of its folder
+(`~/.config/teleclaude/envoy/<account>/`) and what each bot's `envoy: { account }` names. To rename
+it, stop the envoy (`teleclaude envoy stop`), then change all three to the new name: the key in
+`envoy.yaml`, the folder (its login and api_hash move with it), and `envoy.account` in the config
+of every bot listed under the account's `bots`. The envoy starts again with the next login or
+`/envoy`.
+
 ## Logging in from the bot
 
 Once the envoy runs and links to the bot (set up [from the bot](#from-the-bot), or by hand and
@@ -99,19 +112,28 @@ account's state and its link, and offers:
   to the account (Settings, Devices, Link Desktop Device). The photo is deleted once the login ends,
   however it ends.
 - **📱 Log in by phone:** asks for the phone number, then the code Telegram sends to your other
-  devices.
+  devices. Offered only when the bot has Mini App pages (below): Telegram invalidates a login code
+  sent in any chat.
 - **🚪 Log out:** asks first, then logs the account out of Telegram as `teleclaude envoy logout`
   does.
 
-What you type (the api_hash the first time, the phone number, the code, the 2FA password) is never
-asked in the chat: each goes on a page of its own, which the dialogue's button opens as a Mini
-App, never the bot's main one. The page takes one answer and expires after 30 minutes; it opens
-only from its button in your chat with the bot (the bot checks Telegram's launch data is yours).
-The answer goes from the page to the switchboard and on to the envoy over your own socket; it
-doesn't reach a chat, a session, a model, a log or a trace. The page needs the bot's Mini Apps
-(`webhooks:` and `apps: { public-url: ... }`, [Mini Apps](apps.md#setting-it-up)); without them,
-`/envoy` logs in with a QR code only when the account has its api_hash and no 2FA password, and
-tells you to log in on the host otherwise.
+What you type (the api_hash the first time, the phone number, the code, the 2FA password) goes
+one of two ways, and `/envoy`'s first message says which:
+
+- **On a page**, when the bot has Mini App pages (`webhooks:` and `apps: { public-url: ... }`,
+  [Mini Apps](apps.md#setting-it-up)): each question goes on a page of its own, which the
+  dialogue's button opens as a Mini App, never the bot's main one. The page takes one answer and
+  expires after 30 minutes; it opens only from its button in your chat with the bot (the bot
+  checks Telegram's launch data is yours). The answer goes from the page to the switchboard and on
+  to the envoy over your own socket; it doesn't reach a chat, a session, a model, a log or a trace.
+- **In the chat**, when the bot has no pages: the api_hash and the 2FA password are answers to the
+  dialogue's prompt, taken as secret answers: the bot deletes your message the moment it arrives
+  (it sits in the chat that moment until then), stores nothing of it (not even in the bot's
+  message history), and passes it to the envoy alone, never to a session, a model, a log or a
+  trace. An api_hash is checked first (32 characters, 0 to 9 and a to f); a refusal never repeats
+  what you sent. The login is by **QR code only** this way: Telegram invalidates a login code sent
+  in any chat, so the phone login isn't offered. To log in by phone without pages, log in on the
+  host (`teleclaude envoy login --phone <account>`).
 
 The account logs in as whoever scans the code or owns the phone number. If that is not the bot's
 owner, the bot doesn't use it: the dialogue says so, the link closes, and the account stays logged

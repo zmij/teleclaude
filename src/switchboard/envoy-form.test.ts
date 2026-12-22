@@ -58,7 +58,7 @@ function setup(
       messages.set(id, message);
     },
     prompt: async (_chat, _thread, text) => {
-      prompts.push(text);
+      prompts.push(text.text);
       return next++;
     },
     delete: async (_chat, id) => {
@@ -209,11 +209,11 @@ function setupOf(fake: SetupFake) {
 const HASH = "0123456789abcdef0123456789abcdef";
 
 describe("/envoy's setup walkthrough", () => {
-  it("walks through from nothing: the instructions, the api_id, the account, then the login", async () => {
+  it("walks through from nothing in two steps: the api_id, then the login", async () => {
     const fake: SetupFake = { accounts: [], recorded: [], added: [] };
     const dialogue = setup({ setup: fake });
     await dialogue.open();
-    expect(dialogue.text()).toContain("step 1 of 3");
+    expect(dialogue.text()).toContain("step 1 of 2");
     expect(dialogue.text()).toContain("API development tools");
     expect(dialogue.text()).toContain("https://core.telegram.org/api/terms");
     expect(dialogue.text()).toContain("never in a chat");
@@ -225,10 +225,10 @@ describe("/envoy's setup walkthrough", () => {
     await dialogue.engine.answer("12ab");
     expect(dialogue.prompts.at(-1)).toContain("isn't an api_id");
     await dialogue.engine.answer(HASH);
-    expect(dialogue.prompts.at(-1)).toContain("looks like the <b>api_hash</b>");
+    expect(dialogue.prompts.at(-1)).toContain("looks like the api_hash");
     expect(dialogue.prompts.join("\n")).not.toContain(HASH);
     await dialogue.engine.answer(" 1234567 ");
-    expect(dialogue.text()).toContain("step 2 of 3");
+    expect(dialogue.text()).toContain("step 2 of 2");
     expect(dialogue.text()).toContain("<code>personal</code>");
     expect(dialogue.text()).toContain("<code>1234567</code>");
     await dialogue.press("📷 Set up, log in by QR code");
@@ -257,9 +257,9 @@ describe("/envoy's setup walkthrough", () => {
     expect(JSON.stringify(dialogue.spans)).not.toContain(HASH);
   });
 
-  it("takes an account name, refusing one envoy.yaml can't have", async () => {
+  it("names a new account without asking: personal-2 when personal is taken", async () => {
     const fake: SetupFake = {
-      accounts: [{ name: "work", apiId: 99, bots: ["office_bot"] }],
+      accounts: [{ name: "personal", apiId: 99, bots: ["office_bot"] }],
       recorded: [],
       added: [],
     };
@@ -267,16 +267,11 @@ describe("/envoy's setup walkthrough", () => {
     await dialogue.open();
     await dialogue.press("🔢 Enter the api_id");
     await dialogue.engine.answer("1234567");
-    await dialogue.press("✏️ Account name");
-    expect(dialogue.engine.awaitingSecret()).toBe(false);
-    await dialogue.engine.answer("my account");
-    expect(dialogue.prompts.at(-1)).toContain("isn't an account name");
-    await dialogue.engine.answer("work");
-    expect(dialogue.prompts.at(-1)).toContain("another api_id");
-    await dialogue.engine.answer("home");
-    expect(dialogue.text()).toContain("<code>home</code>");
+    expect(dialogue.text()).toContain("<code>personal-2</code>");
+    expect(dialogue.text()).toContain("rename it there");
+    expect(dialogue.buttons().some((label) => label.includes("Account name"))).toBe(false);
     await dialogue.press("📱 Set up, log in by phone");
-    expect(fake.added).toEqual([{ account: "home", apiId: 1234567 }]);
+    expect(fake.added).toEqual([{ account: "personal-2", apiId: 1234567 }]);
     expect(dialogue.sent[0]).toMatchObject({ type: "envoy-login", method: "phone" });
   });
 
@@ -306,7 +301,7 @@ describe("/envoy's setup walkthrough", () => {
     expect(dialogue.text()).toContain("couldn't name the account: no section");
     expect(refused.added).toEqual([]);
     expect(dialogue.sent).toEqual([]);
-    expect(dialogue.text()).toContain("step 2 of 3");
+    expect(dialogue.text()).toContain("step 2 of 2");
 
     const unlinked: SetupFake = {
       accounts: [],
@@ -350,7 +345,7 @@ describe("/envoy's setup walkthrough", () => {
     dialogue.setLink(undefined);
     await dialogue.open();
     await dialogue.press("🧭 Set it up here");
-    expect(dialogue.text()).toContain("step 2 of 3");
+    expect(dialogue.text()).toContain("step 2 of 2");
     dialogue.setLink({ linked: true, state: { state: "logged-in" }, userId: OWNER });
     await dialogue.press("📷 Set up, log in by QR code");
     expect(fake.added).toEqual([{ account: "personal" }]);
@@ -452,13 +447,90 @@ describe("/envoy", () => {
     expect(dialogue.text()).toContain("as Telegram user 999, not as you");
   });
 
-  it("ends a login that needs a page when the bot has none, telling the envoy", async () => {
+  it("says up front how the secrets go: on pages, or in the chat with QR only", async () => {
+    const withPages = setup();
+    await withPages.open();
+    expect(withPages.text()).toContain("goes on a page of its own");
+    expect(withPages.buttons()).toContain("📱 Log in by phone");
+    const without = setup({ pages: false });
+    await without.open();
+    expect(without.text()).toContain("sent in this chat");
+    expect(without.text()).toContain("deleted at once");
+    expect(without.text()).toContain("QR code only");
+    expect(without.buttons()).toContain("📷 Log in with a QR code");
+    expect(without.buttons()).not.toContain("📱 Log in by phone");
+  });
+
+  it("without pages, takes the api_hash and the password as secret answers in the chat", async () => {
     const dialogue = setup({ pages: false });
     await dialogue.open();
-    await dialogue.press("📱 Log in by phone");
-    await dialogue.step({ kind: "ask", ask: "phone" });
-    expect(dialogue.text()).toContain("teleclaude envoy login personal");
+    await dialogue.press("📷 Log in with a QR code");
+    await dialogue.step({ kind: "ask", ask: "api-hash" });
+    expect(dialogue.calls.filter((call) => call.startsWith("mint"))).toEqual([]);
+    expect(dialogue.engine.awaitingSecret()).toBe(true);
+    expect(dialogue.prompts.at(-1)).toContain("deleted from the chat at once");
+    expect(dialogue.prompts.at(-1)).toContain("api_hash");
+    // A malformed api_hash is refused, never repeated, never passed on.
+    await dialogue.engine.answer("0123-not-a-hash-xyz");
+    expect(dialogue.prompts.at(-1)).toContain("isn't an api_hash");
+    expect(dialogue.prompts.join("\n")).not.toContain("0123-not-a-hash-xyz");
+    expect(dialogue.sent).toHaveLength(1);
+    await dialogue.engine.answer(` ${HASH} `);
+    expect(dialogue.sent.at(-1)).toEqual({ type: "envoy-login-answer", login: "L1", answer: HASH });
+    expect(dialogue.engine.awaitingSecret()).toBe(false);
+    expect(dialogue.text()).toContain("Passed on");
+    // Then the 2FA password, again a secret answer; a wrong one asks again.
+    await dialogue.step({ kind: "ask", ask: "password", hint: "the cat" });
+    expect(dialogue.engine.awaitingSecret()).toBe(true);
+    await dialogue.engine.answer("hunter2");
+    expect(dialogue.sent.at(-1)).toEqual({
+      type: "envoy-login-answer",
+      login: "L1",
+      answer: "hunter2",
+    });
+    await dialogue.step({ kind: "ask", ask: "password", retry: true });
+    expect(dialogue.engine.awaitingSecret()).toBe(true);
+    // Cancelled back to the form: its button asks again.
+    await dialogue.engine.dialogEnded(1, "cancelled");
+    await dialogue.settle();
+    expect(dialogue.engine.awaitingSecret()).toBe(false);
+    expect(dialogue.text()).toContain("That wasn't right");
+    await dialogue.press("✍️ Send the password");
+    expect(dialogue.engine.awaitingSecret()).toBe(true);
+    await dialogue.engine.answer("hunter3");
+    await dialogue.step({ kind: "done", userId: OWNER });
+    expect(dialogue.text()).toContain("✅ The envoy is logged in");
+    const asks = dialogue.spans.filter((span) => span.name === "envoy login ask");
+    expect(asks.map((span) => span.attributes["teleclaude.envoy.login.via"])).toEqual([
+      "chat",
+      "chat",
+      "chat",
+    ]);
+    const traced = JSON.stringify(dialogue.spans);
+    for (const secret of [HASH, "hunter2", "hunter3", "0123-not-a-hash-xyz"]) {
+      expect(traced).not.toContain(secret);
+    }
+  });
+
+  it("without pages, ends a login that asks for a phone number or a code", async () => {
+    const dialogue = setup({ pages: false });
+    await dialogue.open();
+    await dialogue.press("📷 Log in with a QR code");
+    await dialogue.step({ kind: "ask", ask: "code" });
+    expect(dialogue.text()).toContain("teleclaude envoy login --phone personal");
     expect(dialogue.sent.at(-1)).toEqual({ type: "envoy-login-cancel", login: "L1" });
+  });
+
+  it("without pages, the setup offers a QR login only and says the api_hash comes in the chat", async () => {
+    const fake: SetupFake = { accounts: [], recorded: [], added: [] };
+    const dialogue = setup({ setup: fake, pages: false });
+    await dialogue.open();
+    expect(dialogue.text()).toContain("QR code only");
+    await dialogue.press("🔢 Enter the api_id");
+    await dialogue.engine.answer("1234567");
+    expect(dialogue.text()).toContain("the api_hash in this chat first, deleted at once");
+    expect(dialogue.buttons()).toContain("📷 Set up, log in by QR code");
+    expect(dialogue.buttons()).not.toContain("📱 Set up, log in by phone");
   });
 
   it("cancels: the envoy is told, the code and the page go", async () => {

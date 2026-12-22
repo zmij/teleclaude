@@ -24,6 +24,7 @@ import {
   type AccountInfo,
   type AccountState,
   type AccountStateName,
+  API_HASH,
   accountFiles,
   addAccountToEnvoyFile,
   DIALOGS_PAGE,
@@ -138,9 +139,6 @@ function sleepFor(ms: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener("abort", stop, { once: true });
   });
 }
-
-/** An api_hash, as my.telegram.org gives it: 32 hex digits. */
-const API_HASH = /^[0-9a-fA-F]{32}$/;
 
 /** Telegram's answers that end a login made elsewhere, or the account itself. */
 const STATE_OF_CODE: Readonly<Record<string, AccountStateName>> = {

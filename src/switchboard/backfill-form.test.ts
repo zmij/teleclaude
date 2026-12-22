@@ -52,7 +52,7 @@ function setup(overrides: Partial<Fake> = {}) {
       messages.set(id, message);
     },
     prompt: async (_chat, _thread, text) => {
-      prompts.push(text);
+      prompts.push(text.text);
       return next++;
     },
     delete: async (_chat, id) => {

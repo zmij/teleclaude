@@ -297,6 +297,9 @@ export type LoginAsk = (typeof LOGIN_ASKS)[number];
 /** A login's id: the client's, one per login under way. */
 export const LOGIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** An api_hash, as my.telegram.org gives it: 32 hex digits. */
+export const API_HASH = /^[0-9a-fA-F]{32}$/;
+
 /** An answer to a login's question: printable, one line. */
 export const LOGIN_ANSWER = /^[\x20-\x7e]{1,256}$/;
 

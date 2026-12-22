@@ -22,6 +22,7 @@
  * switchboard stopping), its message loses its buttons: an edit without rows
  * drops them, and where an edit or a delete fails, they are taken off alone.
  */
+import { FormatError, type Formatted, parseMarkdown } from "../shared/format.js";
 
 /**
  * A button as it goes out: callback data, or (no press comes back) a link, a
@@ -74,6 +75,11 @@ export interface FormView<S> {
 
 /** A field typed through a prompt. */
 export interface TypedField<S> {
+  /**
+   * The prompt's question, in the bot's markdown (`parseMarkdown`, as the `send` tool's
+   * `format: markdown`): `**bold**`, `` `code` ``. Text from outside goes in through
+   * `escapeMarkdown`.
+   */
   ask: string;
   placeholder: string;
   /** Takes the answer into the state; a refusal (the reason) asks again. May be async. */
@@ -83,6 +89,8 @@ export interface TypedField<S> {
    * at once and stores none of it. A refusal never repeats it.
    */
   secret?: true;
+  /** After the answer (or none), the form comes back at the view it was asked from, not home. */
+  stay?: true;
 }
 
 /** A field of the form: its line, and what its button does. */
@@ -213,11 +221,11 @@ export interface FormPort {
    * is opened there, where the answer comes from. None: the thread as given.
    */
   sendsTo?(chatId: number, threadId: number | undefined): Promise<number | undefined>;
-  /** A ForceReply prompt; its message id. */
+  /** A ForceReply prompt (formatted: {@link promptText}); its message id. */
   prompt(
     chatId: number,
     threadId: number | undefined,
-    text: string,
+    text: Formatted,
     placeholder: string,
   ): Promise<number>;
   delete(chatId: number, messageId: number): Promise<void>;
@@ -316,6 +324,30 @@ export function pagedRows<S>(
   paging: FormButton<S>[],
 ): FormButton<S>[][] {
   return [...pairs(buttons), ...(paging.length > 0 ? [paging] : [])];
+}
+
+/**
+ * A typed field's prompt: the refusal's reason (literal), the question (markdown, plain when it
+ * doesn't parse: its markers taken out, never shown raw) and how to answer or go back (literal).
+ */
+export function promptText(ask: string, error?: string): Formatted {
+  let question: Formatted;
+  try {
+    question = parseMarkdown(ask);
+  } catch (failed) {
+    if (!(failed instanceof FormatError)) {
+      throw failed;
+    }
+    question = { text: ask.replace(/\\(.)|\*\*|~~|\|\||`/g, "$1"), entities: [] };
+  }
+  const head = `${error === undefined ? "" : `⚠️ ${error}\n\n`}✍️ `;
+  return {
+    text: `${head}${question.text}\n\nReply here, or send /cancel to go back to the form.`,
+    entities: question.entities.map((entity) => ({
+      ...entity,
+      offset: entity.offset + head.length,
+    })),
+  };
 }
 
 export const escapeHtml = (value: string): string =>
@@ -746,7 +778,7 @@ export class FormEngine<S, I> {
       });
     }
     await this.#dropPrompt(live);
-    const text = `${error === undefined ? "" : `⚠️ ${error}\n\n`}✍️ ${field.ask}\n\nReply here, or send /cancel to go back to the form.`;
+    const text = promptText(field.ask, error);
     // The thread the prompt lands in: its dialogue is keyed there, where the answer comes from.
     const thread = (await this.#port.sendsTo?.(live.chatId, live.threadId)) ?? live.threadId;
     live.promptId = await this.#port.prompt(
@@ -788,6 +820,7 @@ export class FormEngine<S, I> {
 
   /** The form back at the bottom of the chat, after a prompt. */
   async #reform(live: Live<S>, note?: string): Promise<void> {
+    const stay = live.awaiting?.stay === true;
     if (live.dialog !== undefined) {
       this.#port.endDialog(live.dialog);
       live.dialog = undefined;
@@ -806,7 +839,9 @@ export class FormEngine<S, I> {
     }
     live.awaiting = undefined;
     live.note = note;
-    live.stack = [HOME];
+    if (!stay) {
+      live.stack = [HOME];
+    }
     await this.#show(live);
   }
 

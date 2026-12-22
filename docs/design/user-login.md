@@ -77,6 +77,14 @@ The owner's decisions on the first draft's questions (2026-12-21):
     built yet.
 12. **The service is the envoy** (`teleclaude envoy`, `envoy.yaml`, a bot's `envoy:`): it acts on
     the owner's account for the owner's bots.
+13. **Secrets in the chat without a web server** (2026-12-22): a bot with no Mini App pages (no
+    `apps.public-url`) takes the api_hash and the 2FA password in the chat, as the dialogue's
+    secret answers: deleted the moment they arrive, stored nowhere (not in the message history
+    either), passed to the envoy alone. The phone login is offered only with the page: Telegram
+    invalidates a code sent in any chat, so without pages the login is by QR code only. `/envoy`
+    says up front which way the secrets go, so nothing fails halfway.
+14. **No account name step** (2026-12-22): the setup names a new account itself (`personal`, else
+    `personal-2`, ...); another name is an edit of `envoy.yaml`.
 
 ## Goals and non-goals
 
@@ -334,7 +342,8 @@ providers' credentials):
   owner, and the page's answer to the service.
 - **The code and the password go through the login page**, a Mini App page, never a chat message;
   the page is never the bot's main Mini App, the one its profile and launch link open
-  ([decided](#decided)). They pass the switchboard in transit only, unless the page posts straight
+  ([decided](#decided)). _Changed 2026-12-22 (decided 13):_ a bot without pages takes the api_hash
+  and the password in the chat as secret answers, deleted at once, and offers the QR login only. They pass the switchboard in transit only, unless the page posts straight
   to the service, which has no listener of its own today; whichever is more straightforward, in
   step 3.
 - On the host: `teleclaude envoy login <name>` in a terminal, the code and password read without
@@ -367,8 +376,8 @@ providers' credentials):
 - **The setup from the bot.** `/envoy` is in the owner's menu whether or not the bot names an
   account; without one it walks the owner through registering an app at my.telegram.org, takes
   the api_id in the chat (a typed answer of the dialogue, deleted from the chat at once in case the
-  api_hash is pasted, never stored or routed), and the account's name (or an account of
-  `envoy.yaml` to join). Its end writes both sides, the owner's actions being the opt-in: the
+  api_hash is pasted, never stored or routed), or an account of `envoy.yaml` to join; a new
+  account is named without asking (`personal`, else `personal-2`, ...). Its end writes both sides, the owner's actions being the opt-in: the
   bot's `envoy: { account }` by the switchboard, into its config as `/plans` writes its plan list
   (a config key, no runtime setting beside it; a managed bot, with no section, is refused), then
   `account-add` on the envoy's **socket** (there is no link before the account exists): the envoy
@@ -377,7 +386,8 @@ providers' credentials):
   account's folder (700) and records the addition in its audit log, syncs, and answers once the
   link to the bot is made or refused. The switchboard starts the envoy for it when none runs, and
   restarts one of another version, as a runner does (`ensure`), as it already starts the
-  custodian. The login then starts at once; its first question is the api_hash, on its page.
+  custodian. The login then starts at once; its first question is the api_hash, on its page (without
+  pages: in the chat, as a secret answer, and the login by QR code only).
 
 ### Ending a login
 

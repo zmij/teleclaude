@@ -10,7 +10,9 @@
  * is answered on a Mini App page (`web_app`, never the bot's main Mini App) that posts to the
  * switchboard, which passes the answer to the envoy on its link: never a chat message (Telegram
  * invalidates a code sent in any chat), never the store, a log, a span or a session. Without a
- * page (no `apps.public-url`), a login that needs one ends and says to log in on the host.
+ * page (no `apps.public-url`), the dialogue says so from its first message: the api_hash and the
+ * 2FA password are secret answers in the chat (deleted at once, never stored, passed to the envoy
+ * alone), and the login is by QR code only (a phone login's code can't go in a chat).
  *
  * Each login is a span (`envoy login`), from its start to its end, with a span per step it
  * showed; the envoy's own login span is its child (the start's event carries its context).
@@ -20,17 +22,20 @@
  *
  * A bot that uses no account yet gets the setup walkthrough instead (docs/envoy.md#setting-it-up):
  * how to register an app at my.telegram.org, the api_id typed in the chat (deleted from it at
- * once, in case the api_hash is pasted instead), the account's name (or an account `envoy.yaml`
- * has already), then the bot's side written into its config, the envoy (started when none runs)
- * asked to add the account with this bot, and the login started: its first question is the
- * api_hash, on a page. Each step is a span (`envoy setup ...`); none carries the api_hash.
+ * once, in case the api_hash is pasted instead), or an account `envoy.yaml` has already; then the
+ * bot's side written into its config, the envoy (started when none runs) asked to add the account
+ * with this bot, and the login started: its first question is the api_hash, on a page. A new
+ * account is named without asking (`personal`, else `personal-2`, ...): another name is an edit of
+ * `envoy.yaml` (docs/envoy.md#the-accounts-name). Each step is a span (`envoy setup ...`); none
+ * carries the api_hash.
  */
 import { randomUUID } from "node:crypto";
 import {
-  ACCOUNT_NAME,
   type AccountState,
+  API_HASH,
   type EnvoyLinkEvent,
   type LinkInfo,
+  LOGIN_ANSWER,
   type LoginAsk,
   type LoginMethod,
   type LoginStep,
@@ -130,9 +135,9 @@ export interface EnvoySetupDeps {
 
 /** The walkthrough under way: what the owner gave so far. */
 export interface EnvoySetup {
-  /** guide: how to get the api_id and api_hash; details: the account's name and api_id. */
+  /** guide: how to get the api_id and api_hash, and the api_id; details: set up and log in. */
   stage: "guide" | "details";
-  /** The account's name in `envoy.yaml`. */
+  /** The account's name in `envoy.yaml`: a free one (`freeName`), or the one joined. */
   name: string;
   apiId?: number;
   /** The account is in `envoy.yaml` already (its api_id and api_hash are there). */
@@ -141,7 +146,7 @@ export interface EnvoySetup {
   accounts: EnvoyAccountView[];
 }
 
-/** The account name the walkthrough offers first. */
+/** The account name a new account gets first. */
 export const DEFAULT_ACCOUNT = "personal";
 
 /** A login under way in the dialogue (or just failed). */
@@ -230,7 +235,7 @@ const ENVOY_DOCS = "https://github.com/zmij/teleclaude/blob/master/docs/envoy.md
 /** Step 1: how to register an app and find its api_id and api_hash. */
 function guideText(pages: boolean): string {
   return [
-    "🧭 <b>Set it up</b> · step 1 of 3: your app's keys",
+    "🧭 <b>Set it up</b> · step 1 of 2: your app's api_id",
     "",
     `The envoy logs in to your own Telegram account through an app of yours, registered at <a href="${MY_TELEGRAM}">my.telegram.org</a>:`,
     "",
@@ -244,9 +249,41 @@ function guideText(pages: boolean): string {
     "",
     pages
       ? "The api_id goes in this chat; the api_hash goes on a page of its own when the login asks for it, <b>never in a chat</b>."
-      : "The api_id goes in this chat. ⚠️ This bot has no Mini App pages (<code>apps.public-url</code>), so the api_hash, a phone number or a code can't be entered here: the setup is done here, the login on the host (<code>teleclaude envoy login</code>).",
+      : "The api_id goes in this chat. ⚠️ This bot has no Mini App pages (<code>apps.public-url</code>), so the api_hash and a 2FA password go in this chat too, when the login asks: each message is deleted at once (it sits in the chat a moment until then), stored nowhere and passed to the envoy alone. The login is by <b>QR code only</b>: Telegram invalidates a login code sent in any chat.",
   ].join("\n");
 }
+
+/** How the secrets go, said up front: on pages, or (no `apps.public-url`) in the chat. */
+function secretsLine(pages: boolean): string {
+  return pages
+    ? "🔐 What the login asks (the api_hash, a phone number, a code, a 2FA password) goes on a page of its own, never in a chat."
+    : "🔐 This bot has no Mini App pages (<code>apps.public-url</code>), so the api_hash and a 2FA password are sent in this chat: each message is deleted at once (it sits in the chat a moment until then), stored nowhere and passed to the envoy alone. The login is by <b>QR code only</b>: Telegram invalidates a login code sent in any chat.";
+}
+
+/** The questions the chat takes as secret answers when there are no pages. */
+type ChatAsk = Extract<LoginAsk, "api-hash" | "password">;
+const isChatAsk = (ask: LoginAsk): ask is ChatAsk => ask === "api-hash" || ask === "password";
+
+/** A question asked in the chat, in the login's view. */
+const CHAT_ASK_TEXT: Record<ChatAsk, string> = {
+  "api-hash":
+    "The envoy needs your app's <b>api_hash</b> first (my.telegram.org, API development tools): send it in reply to my prompt below. It is deleted from the chat at once and kept on the bot's machine for the envoy alone.",
+  password:
+    "The account has a <b>two-step verification password</b>: send it in reply to my prompt below. It is deleted from the chat at once, goes to the envoy for this login and is never stored.",
+};
+
+/** The prompt of a question asked in the chat (markdown). */
+export const CHAT_ASK_PROMPT: Record<ChatAsk, string> = {
+  "api-hash":
+    "Your app's **api_hash** (my.telegram.org, API development tools): 32 characters, 0 to 9 and a to f. Your message is deleted from the chat at once (it sits there a moment until then), stored nowhere and passed to the envoy alone.",
+  password:
+    "The account's **two-step verification password**. Your message is deleted from the chat at once (it sits there a moment until then), stored nowhere and passed to the envoy for this login alone.",
+};
+
+const CHAT_ASK_BUTTON: Record<ChatAsk, string> = {
+  "api-hash": "✍️ Send the api_hash",
+  password: "✍️ Send the password",
+};
 
 const ASK_BUTTON: Record<LoginAsk, string> = {
   "api-hash": "🔐 Enter the api_hash",
@@ -330,23 +367,37 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
         return;
       }
       case "ask": {
+        const pages = deps.pages;
         stepSpan("envoy login ask", {
           "teleclaude.envoy.login.step": "ask",
           "teleclaude.envoy.login.ask": step.ask,
           "teleclaude.envoy.login.retry": step.retry === true,
+          "teleclaude.envoy.login.via": pages !== undefined ? "page" : "chat",
         });
         await deps.qr.clear().catch(() => undefined);
         if (active.page !== undefined) {
           deps.pages?.end(active.page);
           delete active.page;
         }
-        const pages = deps.pages;
         if (pages === undefined) {
-          ended(
-            "failed",
-            `the ${step.ask === "api-hash" ? "api_hash" : step.ask} is entered on a Mini App page, and this bot has no apps.public-url for one. Log in on the host instead: teleclaude envoy login ${login.account}`,
-          );
-          await endActive("no-page", true);
+          if (!isChatAsk(step.ask)) {
+            // A phone login isn't offered without a page; a code can't go in a chat.
+            ended(
+              "failed",
+              `the ${step.ask} is entered on a Mini App page, and this bot has no apps.public-url for one. Log in by QR code, or on the host: teleclaude envoy login --phone ${login.account}`,
+            );
+            await endActive("no-page", true);
+            return;
+          }
+          login.phase = "ask";
+          login.ask = step.ask;
+          delete login.page;
+          if (step.retry === true) {
+            login.retry = true;
+          } else {
+            delete login.retry;
+          }
+          c.ask(chatAskField(id, step.ask));
           return;
         }
         let page: { url: string; hash: string };
@@ -393,10 +444,48 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
     }
   };
 
+  /**
+   * A question of the login typed in the chat (no pages): a secret answer, so the switchboard
+   * deletes it from the chat at once and records none of it; checked here, and passed on the
+   * account's envoy link alone. A refusal never repeats it.
+   */
+  const chatAskField = (id: string, ask: ChatAsk): TypedField<EnvoyState> => ({
+    ask: CHAT_ASK_PROMPT[ask],
+    placeholder: ask === "api-hash" ? "api_hash" : "password",
+    secret: true,
+    // Back to the login's view, which shows how it goes on.
+    stay: true,
+    take: (text, ctx) => {
+      const answer = text.trim();
+      if (ask === "api-hash" && !API_HASH.test(answer)) {
+        return "That isn't an api_hash: it is 32 characters, 0 to 9 and a to f, as my.telegram.org shows it. Your message is deleted; send the api_hash again.";
+      }
+      if (!LOGIN_ANSWER.test(answer)) {
+        return "That can't be passed on: it takes one line of plain characters (letters, digits, spaces and punctuation, without accents). Your message is deleted.";
+      }
+      const login = ctx.state.login;
+      if (login?.id !== id || active?.id !== id || login.phase !== "ask") {
+        ctx.note("This login has ended: nothing was passed on.");
+        return undefined;
+      }
+      if (!deps.send(login.account, { type: "envoy-login-answer", login: id, answer })) {
+        login.phase = "failed";
+        login.error = "the envoy isn't linked to this bot now: is it running?";
+        void endActive("not-linked", false);
+        return undefined;
+      }
+      stepSpan("envoy login answered", { "teleclaude.envoy.login.step": "answered" });
+      login.phase = "answered";
+      delete login.ask;
+      return undefined;
+    },
+  });
+
   /** Starts a login: the envoy is asked, and its steps come back through `watch`. */
   const startLogin = async (ctx: FormContext<EnvoyState>, method: LoginMethod): Promise<void> => {
     const account = ctx.state.account;
-    if (account === undefined) {
+    // A phone login needs a page: its code can't go in a chat.
+    if (account === undefined || (method === "phone" && deps.pages === undefined)) {
       return;
     }
     await endActive("replaced", true);
@@ -459,7 +548,7 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
 
   /** The api_id, typed: digits only; deleted from the chat at once (the api_hash may be pasted). */
   const apiIdField: TypedField<EnvoyState> = {
-    ask: "The <b>api_id</b> of your app (my.telegram.org, API development tools): the number, digits only. Not the api_hash: that goes on a page later, never in a chat.",
+    ask: "The **api_id** of your app (my.telegram.org, API development tools): the number, digits only. Not the api_hash: that goes on a page later, never in a chat.",
     placeholder: "1234567",
     secret: true,
     take: (text, ctx) => {
@@ -467,53 +556,25 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       setupSpan("api-id", { "teleclaude.envoy.setup.valid": apiId !== undefined });
       if (apiId === undefined) {
         return /^[0-9a-f]{32}$/i.test(text.trim())
-          ? "That looks like the <b>api_hash</b>: it is deleted from the chat. Treat it as seen: if anyone else could read this chat, make a new app at my.telegram.org. The api_id is the number; send that."
+          ? "That looks like the api_hash: it is deleted from the chat. Treat it as seen: if anyone else could read this chat, make a new app at my.telegram.org. The api_id is the number; send that."
           : "That isn't an api_id: send the number my.telegram.org shows, digits only.";
       }
       const setup = ctx.state.setup;
       if (setup === undefined) {
         return undefined;
       }
-      const clash = setup.accounts.find(
-        (account) => account.name === setup.name && account.apiId !== apiId,
-      );
-      if (clash !== undefined) {
-        // A name taken with another api_id: a new name is offered.
+      const held = setup.accounts.find((account) => account.name === setup.name);
+      if (held !== undefined && held.apiId !== apiId) {
+        // A name taken with another api_id: the account gets a free one.
         setup.name = freeName(setup.accounts);
       }
       setup.apiId = apiId;
-      delete setup.existing;
-      setup.stage = "details";
-      return undefined;
-    },
-  };
-
-  /** The account's name in envoy.yaml, typed. */
-  const nameField: TypedField<EnvoyState> = {
-    ask: "The account's <b>name</b> in envoy.yaml: letters, digits, _ and -, at most 64 (such as <code>personal</code>).",
-    placeholder: DEFAULT_ACCOUNT,
-    take: (text, ctx) => {
-      const name = text.trim();
-      const valid = ACCOUNT_NAME.test(name);
-      setupSpan("name", { "teleclaude.envoy.setup.valid": valid });
-      if (!valid) {
-        return "That isn't an account name: letters, digits, _ and -, starting with a letter or a digit, at most 64.";
-      }
-      const setup = ctx.state.setup;
-      if (setup === undefined) {
-        return undefined;
-      }
-      const held = setup.accounts.find((account) => account.name === name);
-      if (held !== undefined && setup.apiId !== undefined && held.apiId !== setup.apiId) {
-        return `envoy.yaml has an account ${code(name)} with another api_id already: choose another name, or use that account from the instructions' buttons.`;
-      }
-      setup.name = name;
-      if (held !== undefined) {
-        setup.apiId = held.apiId;
+      if (held?.apiId === apiId) {
         setup.existing = true;
       } else {
         delete setup.existing;
       }
+      setup.stage = "details";
       return undefined;
     },
   };
@@ -522,13 +583,7 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
   const newSetup = async (): Promise<EnvoySetup> => {
     const accounts = (await deps.setup?.accounts().catch(() => [])) ?? [];
     setupSpan("guide", { "teleclaude.envoy.setup.accounts": accounts.length > 0 });
-    return {
-      stage: "guide",
-      name: accounts.some((account) => account.name === DEFAULT_ACCOUNT)
-        ? freeName(accounts)
-        : DEFAULT_ACCOUNT,
-      accounts,
-    };
+    return { stage: "guide", name: freeName(accounts), accounts };
   };
 
   /**
@@ -644,6 +699,17 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
         case "ask": {
           const ask = login.ask ?? "code";
           const again = login.retry === true ? "❗ That wasn't right: try again.\n\n" : "";
+          if (deps.pages === undefined && isChatAsk(ask)) {
+            const id = login.id;
+            return {
+              html: `${title}\n\n${again}${CHAT_ASK_TEXT[ask]}`,
+              rows: [
+                [{ text: CHAT_ASK_BUTTON[ask], run: (c) => c.ask(chatAskField(id, ask)) }],
+                [cancel],
+              ],
+              back: false,
+            };
+          }
           return {
             html: `${title}\n\n${again}${ASK_TEXT[ask]}`,
             rows: [
@@ -701,13 +767,13 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       return [
         {
           button: "",
-          line: "🧭 <b>Set it up</b> · step 2 of 3: the account",
+          line: "🧭 <b>Set it up</b> · step 2 of 2: log in",
           noButton: true,
         },
         {
-          button: "✏️ Account name",
-          line: `<b>Account</b>: ${code(setup.name)} <i>(its name in envoy.yaml; yours to choose)</i>${setup.existing === true ? " · <i>in envoy.yaml already</i>" : ""}`,
-          typed: nameField,
+          button: "",
+          line: `<b>Account</b>: ${code(setup.name)} ${setup.existing === true ? "<i>(in envoy.yaml already)</i>" : "<i>(its name in envoy.yaml: rename it there later if you like)</i>"}`,
+          noButton: true,
         },
         {
           button: "🔢 api_id",
@@ -718,7 +784,7 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
         },
         {
           button: "",
-          line: `Next (step 3): this bot's config names the account, the envoy adds it to envoy.yaml with this bot, and the login starts${setup.existing === true ? "" : ": the api_hash on a page first"}, then a QR code to scan or your phone number.`,
+          line: `A press below: this bot's config names the account, the envoy adds it to envoy.yaml with this bot, and the login starts${setup.existing === true ? "" : deps.pages !== undefined ? ": the api_hash on a page first" : ": the api_hash in this chat first, deleted at once"}, then ${deps.pages !== undefined ? "a QR code to scan or your phone number" : "a QR code to scan (the only way without pages)"}.`,
           noButton: true,
         },
       ];
@@ -733,10 +799,12 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       ];
     }
     const running = deps.backfill?.running();
+    const link = deps.link(state.account);
+    const loggedIn = link?.state?.state === "logged-in" || link?.state?.state === "flood-wait";
     return [
       {
         button: "",
-        line: `<b>Account</b>: ${code(state.account)}\n<b>State</b>: ${stateLine(deps.link(state.account), deps.now())}${running === undefined ? "" : `\n${running}`}`,
+        line: `<b>Account</b>: ${code(state.account)}\n<b>State</b>: ${stateLine(link, deps.now())}${running === undefined ? "" : `\n${running}`}${loggedIn ? "" : `\n\n${secretsLine(deps.pages !== undefined)}`}`,
         noButton: true,
       },
     ];
@@ -773,7 +841,9 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       return [
         [
           { text: "📷 Set up, log in by QR code", run: pressed((c) => finishSetup(c, "qr")) },
-          { text: "📱 Set up, log in by phone", run: pressed((c) => finishSetup(c, "phone")) },
+          ...(deps.pages !== undefined
+            ? [{ text: "📱 Set up, log in by phone", run: pressed((c) => finishSetup(c, "phone")) }]
+            : []),
         ],
         [
           {
@@ -836,7 +906,9 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
     return [
       [
         { text: "📷 Log in with a QR code", run: pressed((c) => startLogin(c, "qr")) },
-        { text: "📱 Log in by phone", run: pressed((c) => startLogin(c, "phone")) },
+        ...(deps.pages !== undefined
+          ? [{ text: "📱 Log in by phone", run: pressed((c) => startLogin(c, "phone")) }]
+          : []),
       ],
     ];
   };

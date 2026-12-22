@@ -172,7 +172,7 @@ an older callee ignores the context.
 | `envoy backfill`                | internal | the switchboard                   | starts a trace for each backfill (`/backfill`, or a lazy one), to its end                        |
 | `envoy backfill hand-off`       | producer | the switchboard                   | its `envoy backfill` span: what a chat's import hands on to the extensions (knowledge)           |
 | `envoy dialogs`                 | client   | the switchboard                   | the span current when `/backfill` asked the envoy for the account's chat list                    |
-| `envoy setup <step>`            | internal | the switchboard                   | starts a trace for each step of `/envoy`'s setup (`guide`, `api-id`, `name`, `existing`)         |
+| `envoy setup <step>`            | internal | the switchboard                   | starts a trace for each step of `/envoy`'s setup (`guide`, `api-id`, `existing`)                 |
 | `envoy setup`                   | internal | the switchboard                   | starts a trace for the setup's end: the bot's side, the envoy's `account-add`, the login's start |
 | `envoy setup bot`               | internal | the switchboard                   | its `envoy setup` span: the bot's `envoy: { account }` written into its config                   |
 | `account-add`                   | client   | the switchboard                   | its `envoy setup` span: the request to the envoy (the envoy's server span is its child)          |
@@ -339,14 +339,15 @@ switchboard's `envoy login` span, with the account, the method and how it ended
 (`teleclaude.outcome`: `done`, `failed`, `cancelled`, `replaced`, `no-page`, `not-linked`); each
 step is a child span with `teleclaude.envoy.login.step`, and an asked step what it asked
 (`teleclaude.envoy.login.ask`: `api-hash`, `phone`, `code`, `password`) and whether it asks again
-(`teleclaude.envoy.login.retry`), never the answer. The envoy's `login <method>` span is its
+(`teleclaude.envoy.login.retry`), and where it is answered (`teleclaude.envoy.login.via`: `page`,
+or `chat` when the bot has no pages), never the answer. The envoy's `login <method>` span is its
 child, through the link. The page that takes an answer logs `links.envoy_minted`,
 `links.envoy_answered` and `links.envoy_refused` with the link's hash and what it asks, never the
 answer.
 
 `/envoy`'s [setup](envoy.md#from-the-bot) is a span per step, `envoy setup <step>` with
 `teleclaude.envoy.setup.step` (`guide`, with whether `envoy.yaml` has accounts to offer,
-`teleclaude.envoy.setup.accounts`; `api-id` and `name`, with whether the answer was taken,
+`teleclaude.envoy.setup.accounts`; `api-id`, with whether the answer was taken,
 `teleclaude.envoy.setup.valid`; `existing`, an account of `envoy.yaml` joined), then the
 `envoy setup` span of its end, with the account, the login's method, whether the account was
 there (`teleclaude.envoy.setup.existing`), whether the envoy made it (`teleclaude.envoy.created`)

@@ -6422,14 +6422,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
               : { text: button.text, callback_data: button.data ?? "" },
       ),
     );
-  /** A built-in form's message: its HTML, and its buttons as callback data. */
+  /** A built-in form's message: its HTML (or formatted text), and its buttons as callback data. */
   const formSend = async (
     chatId: number,
     threadId: number | undefined,
-    message: FormMessage,
+    message: FormMessage | { formatted: Formatted; rows?: undefined },
     forceReply?: { placeholder: string },
   ): Promise<number> => {
-    const styled = formatFor(message.html, "html");
+    const styled = "formatted" in message ? message : formatFor(message.html, "html");
     const thread = await dmThreads.resolve(chatId, threadId);
     const messageIds = await withEntities(
       styled.formatted.entities,
@@ -6478,8 +6478,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     removeButtons: (chatId, messageId) => telegram.removeButtons(chatId, messageId),
     sendsTo: (chatId, threadId) => dmThreads.resolve(chatId, threadId),
+    // The prompt comes formatted (form-engine.ts promptText): its question is markdown.
     prompt: (chatId, threadId, text, placeholder) =>
-      formSend(chatId, threadId, { html: escapeHtml(text) }, { placeholder }),
+      formSend(chatId, threadId, { formatted: text }, { placeholder }),
     delete: async (chatId, messageId) => {
       await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
     },

@@ -196,7 +196,7 @@ function setup(
     },
     prompt: async (_chat, _thread, text, placeholder) => {
       const id = nextMessage++;
-      prompts.push({ id, text, placeholder });
+      prompts.push({ id, text: text.text, placeholder });
       return id;
     },
     delete: async (_chat, id) => {
