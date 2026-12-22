@@ -387,6 +387,87 @@ class MtcuteClient implements TelegramClient {
     }
   }
 
+  /** A user's peer from the library's storage only (see {@link #peer}); another kind is refused. */
+  async #userPeer(userId: number): Promise<tl.TypeInputPeer> {
+    const peer = await this.#peer(userId);
+    if (peer._ !== "inputPeerUser") {
+      throw new Error(`chat ${userId} is not a private chat with a user`);
+    }
+    return peer;
+  }
+
+  /** A raw call, its error mapped to Telegram's code. */
+  async #call<T>(work: () => Promise<T>): Promise<T> {
+    await this.#connect();
+    try {
+      return await work();
+    } catch (error) {
+      throw mapped(error);
+    }
+  }
+
+  async knowsUser(userId: number): Promise<boolean> {
+    await this.#connect();
+    try {
+      const peer = await this.#tg.storage.peers.getById(userId);
+      return peer?._ === "inputPeerUser";
+    } catch (error) {
+      throw mapped(error);
+    }
+  }
+
+  async resolveUsername(username: string): Promise<number | undefined> {
+    return this.#call(async () => {
+      const resolved = await this.#tg.call({ _: "contacts.resolveUsername", username });
+      // Stored as the library stores what it meets, so the calls after it find the peer.
+      await this.#tg.storage.peers.updatePeersFrom(resolved);
+      return resolved.peer._ === "peerUser" ? resolved.peer.userId : undefined;
+    });
+  }
+
+  async peerSettings(userId: number): Promise<{ reportSpam: boolean }> {
+    const peer = await this.#userPeer(userId);
+    return this.#call(async () => {
+      const got = await this.#tg.call({ _: "messages.getPeerSettings", peer });
+      return { reportSpam: got.settings.reportSpam === true };
+    });
+  }
+
+  async reportSpam(userId: number): Promise<void> {
+    const peer = await this.#userPeer(userId);
+    await this.#call(() => this.#tg.call({ _: "messages.reportSpam", peer }));
+  }
+
+  async reportPeerSpam(userId: number): Promise<void> {
+    const peer = await this.#userPeer(userId);
+    await this.#call(() =>
+      this.#tg.call({
+        _: "account.reportPeer",
+        peer,
+        reason: { _: "inputReportReasonSpam" },
+        message: "",
+      }),
+    );
+  }
+
+  async block(userId: number): Promise<void> {
+    const peer = await this.#userPeer(userId);
+    await this.#call(() => this.#tg.call({ _: "contacts.block", id: peer }));
+  }
+
+  async unblock(userId: number): Promise<void> {
+    const peer = await this.#userPeer(userId);
+    await this.#call(() => this.#tg.call({ _: "contacts.unblock", id: peer }));
+  }
+
+  async deleteHistory(userId: number, revoke: boolean): Promise<void> {
+    const peer = await this.#userPeer(userId);
+    // The library's own call pages through Telegram's `offset` until the whole chat is gone.
+    await this.#call(() =>
+      this.#tg.deleteHistory(peer, { mode: revoke ? "revoke" : "delete", maxId: 0 }),
+    );
+  }
+
   async database(): Promise<SqlDatabase> {
     await this.#connect();
     return this.#storage.driver.db as unknown as SqlDatabase;

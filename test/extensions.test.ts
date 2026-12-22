@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   ButtonPress,
+  EnvoyPeerAction,
   ExtensionDefinition,
   ExtensionSdk,
   ModerationAction,
@@ -1057,6 +1058,7 @@ describe("ExtensionHost: screening, metrics and spans (docs/design/spam-filter.m
     definitions: Record<string, ExtensionDefinition>,
     logs: string[] = [],
     moderation?: ExtensionHostDeps["moderation"],
+    more: Partial<Pick<ExtensionHostDeps, "envoy" | "now">> = {},
   ) {
     const events = new Logger({ level: "debug", sinks: [(r) => logs.push(JSON.stringify(r))] });
     const router = new EventRouter({
@@ -1085,6 +1087,7 @@ describe("ExtensionHost: screening, metrics and spans (docs/design/spam-filter.m
         return { found: true };
       },
       ...(moderation !== undefined && { moderation }),
+      ...more,
     });
     await extensions.start();
     return { extensions, registry, spans, marks };
@@ -1150,6 +1153,92 @@ describe("ExtensionHost: screening, metrics and spans (docs/design/spam-filter.m
       type: "supergroup",
     });
     expect(acted).toHaveLength(1);
+    await extensions.stop();
+  });
+
+  it("passes a block and report on only from the screener's press, once, as the core saw it", async () => {
+    const asked: unknown[] = [];
+    let sdk: ExtensionSdk | undefined;
+    let other: ExtensionSdk | undefined;
+    let held: ButtonPress | undefined;
+    const action: EnvoyPeerAction = {
+      chatId: 5,
+      messageIds: [7],
+      actions: ["report-spam", "block"],
+    };
+    const { extensions } = await host(
+      {
+        screener: {
+          name: "screener",
+          activate: (given) => {
+            sdk = given;
+            given.screen.on(() => undefined);
+            given.buttons.onPress(async (press) => {
+              held = press;
+              // A press the extension changes can't change who pressed.
+              (press.user as { id: number }).id = 1001;
+              const first = given.envoy.peerAction(press, action);
+              const second = given.envoy.peerAction(press, action);
+              const [a, b] = await Promise.all([first, second]);
+              return { toast: `${a.summary} / ${b.summary}` };
+            });
+          },
+        },
+        other: {
+          name: "other",
+          activate: (given) => {
+            other = given;
+          },
+        },
+      },
+      [],
+      undefined,
+      {
+        now: () => 50_000,
+        envoy: {
+          status: async () => ({ account: "me", linked: true, state: "logged-in" }),
+          peerAction: async (extension, press, given) => {
+            asked.push({ extension, press, given });
+            return { status: "done", summary: "blocked" };
+          },
+        },
+      },
+    );
+    const answers: (string | undefined)[] = [];
+    await extensions.onPress(
+      "x:screener:s:flag:y:k",
+      { chatId: 1001, messageId: 9, user: { id: 2002 } },
+      async (text) => void answers.push(text),
+      undefined,
+      undefined,
+      "cb-1",
+    );
+    expect(answers).toEqual(["blocked / this press was answered already"]);
+    expect(asked).toEqual([
+      {
+        extension: "screener",
+        press: { id: "cb-1", userId: 2002, at: 50_000 },
+        given: action,
+      },
+    ]);
+    // Not a press, nor one already handled, nor another extension's, nor one with no record.
+    const forged = { data: "s:flag:y:k", chatId: 1001, messageId: 9, user: { id: 1001 } };
+    await expect(sdk?.envoy.peerAction(forged, action)).rejects.toThrow(/the press being handled/);
+    await expect(sdk?.envoy.peerAction(held as ButtonPress, action)).rejects.toThrow(
+      /the press being handled/,
+    );
+    await expect(other?.envoy.peerAction(forged, action)).rejects.toThrow(/not the bot's screener/);
+    await expect(other?.envoy.status()).rejects.toThrow(/not the bot's screener/);
+    expect(await sdk?.envoy.status()).toEqual({ account: "me", linked: true, state: "logged-in" });
+    const toasts: (string | undefined)[] = [];
+    await extensions.onPress(
+      "x:screener:s:flag:y:k",
+      { chatId: 1001, messageId: 9, user: { id: 1001 } },
+      async (text) => void toasts.push(text),
+    );
+    // Without the core's record of the callback the press asks nothing.
+    expect(toasts).toEqual([undefined]);
+    expect(asked).toHaveLength(1);
     await extensions.stop();
   });
 

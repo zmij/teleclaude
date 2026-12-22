@@ -10,8 +10,18 @@ export type AuditBy =
   | { kind: "host" }
   /** The envoy itself (an account's start, a revocation it saw). */
   | { kind: "envoy" }
-  /** A bot, for its owner or one of its sessions (the uses, later). */
-  | { kind: "bot"; bot: string; identity?: string; role?: string };
+  /**
+   * A bot, for its owner or one of its sessions (the uses, later). `press` and `userId`: the
+   * owner's press a spam flag's block and report came from (a callback query's id, and who).
+   */
+  | {
+      kind: "bot";
+      bot: string;
+      identity?: string;
+      role?: string;
+      press?: string;
+      userId?: number;
+    };
 
 export interface AuditEntry {
   /** ISO time. */

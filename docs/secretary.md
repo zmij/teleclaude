@@ -199,11 +199,20 @@ yours alone: nobody else's press counts on it.
   Telegram doesn't say whether such a deletion removes the messages for the other person too.
   The record keeps the deleted messages, marked deleted, until retention, and the deletion is
   recorded with the [admin tools'](admin.md) actions.
-- **Blocking and reporting** the sender take your own login ([the envoy](envoy.md)), which a bot
-  can't do; they are planned, not built yet
+- ⛔ **Block and report** reports the sender to Telegram as spam and blocks them, through your own
+  login ([the envoy](envoy.md)): a bot can do neither. It is offered while an envoy account is
+  bound to the bot and logged in as you; otherwise the flag says what is missing ("Block and
+  report needs your own Telegram login through the envoy: /envoy.", or that your login was
+  revoked, or is waiting out Telegram's flood limit). The second press chooses **Report and
+  block** or **Block only**. The flag shows ⏳ while your login works, then what was done and
+  what wasn't ("blocked; not reported: …"). A report can't be withdrawn; a block can be undone in
+  Telegram's settings (Privacy and Security, Blocked users). It doesn't delete the chat: 🗑 is a
+  separate press. If your login has never seen the chat (a brand-new one), it may not know the
+  person yet: open the chat in your Telegram app and press again. Each call is in the envoy's
+  audit log, and the request is recorded with the [admin tools'](admin.md) actions
   ([design](design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode)).
 
-Nothing is deleted without your press.
+Nothing is deleted, reported or blocked without your press.
 
 ## The session's side
 

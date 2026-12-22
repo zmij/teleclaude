@@ -1,0 +1,372 @@
+/**
+ * Blocking and reporting a secretary chat's other side through the owner's own login, for the
+ * owner's press on a spam flag's ⛔ Block and report
+ * (docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode).
+ *
+ * The switchboard decides, not the extension: the press is checked against the core's own record
+ * of the callback query (its id, its presser, its time), and refused when it isn't the owner's,
+ * is older than {@link PRESS_MAX_AGE_MS}, or was used already: one request per press. The chat
+ * must be a person's private chat with the owner whose other side secretary mode's record shows
+ * writing among the flagged messages, never the owner's or the bot's. The bot's envoy account
+ * (`envoy: { account }`) must be linked, logged in as the bot's owner. Then one
+ * `envoy-peer-action` goes on the account's link, recorded where the admin tools record actions
+ * (`admin_actions`), and its answer (`account-peer-action`) finishes the record. Nothing waits
+ * in a queue: a link that closes before the answer fails the request, and the press can be made
+ * again. No tool, session command or ctl verb reaches this: only `sdk.envoy.peerAction`, with
+ * the press being handled.
+ */
+
+import { randomUUID } from "node:crypto";
+import type { EnvoyPeerAction, EnvoyPeerOutcome, EnvoyStanding } from "../extension-sdk/index.js";
+import type { AdminAction } from "../shared/admin.js";
+import { describeAction } from "../shared/admin.js";
+import {
+  type AccountState,
+  type EnvoyLinkEvent,
+  orderPeerActions,
+  type PeerActionResult,
+} from "../shared/envoy.js";
+import type { Logger } from "../shared/telemetry/logger.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
+import type { AdminStore } from "./admin-store.js";
+import type { ModerationSecretaryDeps } from "./moderation.js";
+
+/**
+ * How old a press may be when its block and report is asked: the design's "a few minutes". A
+ * press is only taken while its handler runs, so this bounds a slow handler, not the owner.
+ */
+export const PRESS_MAX_AGE_MS = 5 * 60_000;
+
+/** The core's record of a callback query, taken before the extension saw the press. */
+export interface PressRecord {
+  /** The callback query's id. */
+  id: string;
+  /** Who pressed, as Telegram said. */
+  userId: number;
+  /** When the switchboard got it (ms). */
+  at: number;
+}
+
+export interface EnvoyPeerActionsDeps {
+  ownerId: number;
+  botId: number;
+  /** The envoy account the bot's config binds (`envoy.account`); none: none. */
+  account: () => Promise<string | undefined>;
+  /** The account's link as the switchboard knows it (`server.envoyLink`). */
+  link: (account: string) => { linked: boolean; state?: AccountState; userId?: number } | undefined;
+  /** Pushes an event on the account's link; false when it isn't linked. */
+  send: (account: string, event: EnvoyLinkEvent) => boolean;
+  /** Secretary mode's record and connection; none: refused. */
+  secretary?: Pick<ModerationSecretaryDeps, "connection" | "messages"> & {
+    /** The chat's other side's username as the record keeps it, for the envoy's one lookup. */
+    username?: (connectionId: string, chatId: number) => string | undefined;
+  };
+  admin: Pick<AdminStore, "recordAction" | "finishAction">;
+  events: Pick<Logger, "info" | "warn">;
+  tracer?: Tracer;
+  now?: () => number;
+  /** A request's id (tests fix it). */
+  newId?: () => string;
+}
+
+class Refused extends Error {
+  constructor(
+    message: string,
+    readonly login?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Why the owner's login can't act now, in words for the flag. */
+export function loginWhy(state: string | undefined, until?: number): string {
+  switch (state) {
+    case "logged-out":
+    case undefined:
+      return "your account isn't logged in through the envoy: /envoy to log in";
+    case "revoked":
+      return "your account's login was revoked: /envoy to log in again";
+    case "deactivated":
+      return "your Telegram account is deleted";
+    case "frozen":
+      return "Telegram froze your account (read-only)";
+    case "flood-wait":
+      return `Telegram asked your account to wait${until === undefined ? "" : ` until ${new Date(until).toISOString().slice(11, 16)} UTC`}`;
+    case "unavailable":
+      return "the envoy can't run your account now (teleclaude envoy status says why)";
+    default:
+      return `your account is ${state}`;
+  }
+}
+
+/** A result's words for the record and the log (codes only, never a message's text). */
+function resultWords(result: PeerActionResult): string {
+  const how = result.method === undefined ? "" : ` (${result.method})`;
+  return result.outcome === "done"
+    ? `${result.action} done${how}`
+    : `${result.action} ${result.outcome}${result.code === undefined ? "" : `: ${result.code}`}`;
+}
+
+/** Checks an extension's block and report at the boundary. Throws on a malformed one. */
+export function parseEnvoyPeerAction(value: unknown): EnvoyPeerAction {
+  if (value === null || typeof value !== "object") {
+    throw new Error("a block and report must be an object");
+  }
+  const r = value as Record<string, unknown>;
+  if (typeof r.chatId !== "number" || !Number.isSafeInteger(r.chatId) || r.chatId <= 0) {
+    throw new Error("a block and report needs a private chat's user id");
+  }
+  const ids = r.messageIds;
+  if (
+    !Array.isArray(ids) ||
+    ids.length === 0 ||
+    ids.length > 100 ||
+    !ids.every((id) => Number.isSafeInteger(id) && (id as number) > 0)
+  ) {
+    throw new Error("messageIds must be 1-100 message ids");
+  }
+  const actions = orderPeerActions(r.actions);
+  if (actions === undefined) {
+    throw new Error(
+      "actions must be report-spam, block, delete-history or unblock, each once (block and unblock not together)",
+    );
+  }
+  if (r.revoke !== undefined && typeof r.revoke !== "boolean") {
+    throw new Error("revoke must be true or false");
+  }
+  return {
+    chatId: r.chatId,
+    messageIds: [...new Set(ids as number[])],
+    actions,
+    ...(r.revoke === true && { revoke: true }),
+  };
+}
+
+export class EnvoyPeerActions {
+  readonly #deps: EnvoyPeerActionsDeps;
+  /** The presses a request went for (their callback query ids), until they are too old anyway. */
+  readonly #used = new Map<string, number>();
+  readonly #pending = new Map<
+    string,
+    {
+      account: string;
+      resolve: (answer: { results: PeerActionResult[]; error?: string }) => void;
+      reject: (error: Error) => void;
+    }
+  >();
+
+  constructor(deps: EnvoyPeerActionsDeps) {
+    this.#deps = deps;
+  }
+
+  #now(): number {
+    return (this.#deps.now ?? Date.now)();
+  }
+
+  /** The owner's login as the bot uses it now (`sdk.envoy.status`). */
+  async status(): Promise<EnvoyStanding> {
+    const account = await this.#deps.account();
+    if (account === undefined) {
+      return { linked: false };
+    }
+    const link = this.#deps.link(account);
+    return {
+      account,
+      linked: link?.linked === true && link.userId === this.#deps.ownerId,
+      ...(link?.state !== undefined && { state: link.state.state }),
+      ...(link?.state?.until !== undefined && { until: link.state.until }),
+    };
+  }
+
+  /** Carries out an extension's block and report for a press the core recorded. */
+  async act(extension: string, press: PressRecord, value: unknown): Promise<EnvoyPeerOutcome> {
+    let action: EnvoyPeerAction | undefined;
+    try {
+      action = parseEnvoyPeerAction(value);
+      return await this.#act(extension, press, action);
+    } catch (error) {
+      if (error instanceof Refused) {
+        this.#deps.events.info("envoy.peer_action_refused", "a block and report was refused", {
+          extension,
+          ...(action !== undefined && { chat_id: action.chatId }),
+          user_id: press.userId,
+          ...(error.login !== undefined && { login: error.login }),
+          reason: error.message,
+        });
+        return {
+          status: "refused",
+          summary: error.message,
+          ...(error.login !== undefined && { login: error.login }),
+        };
+      }
+      throw error;
+    }
+  }
+
+  async #act(
+    extension: string,
+    press: PressRecord,
+    action: EnvoyPeerAction,
+  ): Promise<EnvoyPeerOutcome> {
+    const now = this.#now();
+    for (const [id, at] of this.#used) {
+      if (now - at > PRESS_MAX_AGE_MS) {
+        this.#used.delete(id);
+      }
+    }
+    if (press.userId !== this.#deps.ownerId) {
+      throw new Refused("only the bot's owner can do this");
+    }
+    if (now - press.at > PRESS_MAX_AGE_MS) {
+      throw new Refused("this press is too old: press the button again");
+    }
+    if (this.#used.has(press.id)) {
+      throw new Refused("this press was answered already");
+    }
+    // One request per press, whatever comes of it.
+    this.#used.set(press.id, press.at);
+    const { chatId } = action;
+    if (chatId === this.#deps.ownerId || chatId === this.#deps.botId) {
+      throw new Refused("the bot and its owner are never blocked or reported");
+    }
+    const secretary = this.#deps.secretary;
+    const connection = secretary?.connection();
+    if (secretary === undefined || connection === undefined) {
+      throw new Refused("the bot keeps no record of your private chats (secretary mode)");
+    }
+    const recorded = secretary.messages(connection.id, chatId, action.messageIds);
+    const theirs = action.messageIds.filter((id) => {
+      const message = recorded.get(id);
+      return message?.incoming === true && message.fromId === chatId;
+    });
+    if (theirs.length === 0) {
+      throw new Refused(
+        "none of these messages is the other side's in this chat, as secretary mode's record keeps it",
+      );
+    }
+    const account = await this.#deps.account();
+    if (account === undefined) {
+      throw new Refused(
+        "blocking and reporting need your own Telegram login through the envoy (/envoy)",
+        "none",
+      );
+    }
+    const link = this.#deps.link(account);
+    if (link === undefined || !link.linked) {
+      throw new Refused(
+        "the envoy isn't linked to this bot now: is it running? (teleclaude envoy status)",
+        "not-linked",
+      );
+    }
+    const state = link.state;
+    const waitOver =
+      state?.state === "flood-wait" && state.until !== undefined && state.until <= now;
+    if (link.userId !== this.#deps.ownerId || (state?.state !== "logged-in" && !waitOver)) {
+      throw new Refused(loginWhy(state?.state, state?.until), state?.state ?? "logged-out");
+    }
+    const username = secretary.username?.(connection.id, chatId);
+    const record: AdminAction = {
+      kind: "envoy-peer-action",
+      actions: [...action.actions],
+      ...(action.revoke === true && { revoke: true }),
+    };
+    const requestedBy = `${extension} spam flag, pressed by the owner (secretary mode)`;
+    const actionId = this.#deps.admin.recordAction(
+      chatId,
+      record,
+      describeAction(record, `user ${chatId}`),
+      requestedBy,
+      "running",
+      now,
+    );
+    const request = (this.#deps.newId ?? (() => randomUUID().replaceAll("-", "")))();
+    const answer = new Promise<{ results: PeerActionResult[]; error?: string }>(
+      (resolve, reject) => {
+        this.#pending.set(request, { account, resolve, reject });
+      },
+    );
+    const event: EnvoyLinkEvent = {
+      type: "envoy-peer-action",
+      account,
+      request,
+      chatId,
+      actions: [...action.actions] as Extract<
+        EnvoyLinkEvent,
+        { type: "envoy-peer-action" }
+      >["actions"],
+      ...(action.revoke === true && { revoke: true }),
+      ...(username !== undefined && { username }),
+      by: { press: press.id, userId: press.userId },
+    };
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start("envoy peer action", {
+      kind: "producer",
+      attributes: {
+        "teleclaude.envoy.account": account,
+        "teleclaude.envoy.peer_action.actions": action.actions.join(","),
+      },
+    });
+    // Sent in the span: the envoy's span of it is its child.
+    const sent =
+      span === undefined || tracer === undefined
+        ? this.#deps.send(account, event)
+        : tracer.run(span, () => this.#deps.send(account, event));
+    const finish = (status: string, detail: string, outcome: string): void => {
+      this.#deps.admin.finishAction(actionId, status, detail, this.#now());
+      span?.setAttribute("teleclaude.outcome", outcome);
+      if (outcome !== "done") {
+        span?.fail(outcome);
+      }
+      span?.end();
+      this.#deps.events.info("envoy.peer_action", "a block and report went to the envoy", {
+        extension,
+        chat_id: chatId,
+        actions: action.actions.join(","),
+        outcome,
+        detail,
+      });
+    };
+    if (!sent) {
+      this.#pending.delete(request);
+      const why = "the envoy isn't linked to this bot now: nothing was done; press again";
+      finish("failed", why, "not-linked");
+      return { status: "failed", summary: why, actionId };
+    }
+    let got: { results: PeerActionResult[]; error?: string };
+    try {
+      got = await answer;
+    } catch (error) {
+      const why = `${(error as Error).message}: press again`;
+      finish("failed", why, "link-closed");
+      return { status: "failed", summary: why, actionId };
+    }
+    if (got.error !== undefined) {
+      finish("failed", `the envoy refused: ${got.error}`, "refused");
+      return { status: "refused", summary: got.error, actionId };
+    }
+    const detail = got.results.map(resultWords).join("; ");
+    const allDone = got.results.length > 0 && got.results.every((r) => r.outcome === "done");
+    finish(allDone ? "done" : "failed", detail, allDone ? "done" : "partial");
+    return { status: "done", summary: detail, results: got.results, actionId };
+  }
+
+  /** The envoy's answer (`account-peer-action`). */
+  answered(account: string, request: string, results: PeerActionResult[], error?: string): void {
+    const pending = this.#pending.get(request);
+    if (pending?.account !== account) {
+      return;
+    }
+    this.#pending.delete(request);
+    pending.resolve({ results, ...(error !== undefined && { error }) });
+  }
+
+  /** The account's link closed: its requests under way fail (nothing is queued). */
+  linkClosed(account: string, why?: string): void {
+    for (const [request, pending] of this.#pending) {
+      if (pending.account === account) {
+        this.#pending.delete(request);
+        pending.reject(new Error(why ?? "the envoy's link to this bot closed before it answered"));
+      }
+    }
+  }
+}

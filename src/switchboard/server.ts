@@ -36,7 +36,13 @@ import type {
   PickWork,
 } from "../shared/code-commands.js";
 import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config.js";
-import type { AccountState, EnvoyLinkEvent, HistoryStep, LoginStep } from "../shared/envoy.js";
+import type {
+  AccountState,
+  EnvoyLinkEvent,
+  HistoryStep,
+  LoginStep,
+  PeerActionResult,
+} from "../shared/envoy.js";
 import type { Formatted } from "../shared/format.js";
 import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
@@ -832,6 +838,13 @@ export interface SwitchboardServerOptions {
   envoyHistory?: (account: string, run: string, step: HistoryStep) => Promise<void>;
   /** How a download of a fetched note (an `envoy-media` event) ended. */
   envoyMedia?: (account: string, request: string, ok: boolean, error?: string) => void;
+  /** How a spam flag's block and report (an `envoy-peer-action` event) went. */
+  envoyPeerAction?: (
+    account: string,
+    request: string,
+    results: PeerActionResult[],
+    error?: string,
+  ) => void;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -7184,6 +7197,7 @@ export class SwitchboardServer {
         request.type === "account-login" ||
         request.type === "account-history" ||
         request.type === "account-media" ||
+        request.type === "account-peer-action" ||
         request.type === "account-renamed" ||
         request.type === "account-removed") &&
       principal.kind !== "local"
@@ -9509,6 +9523,21 @@ export class SwitchboardServer {
         }
         this.#write(connection, { type: "response", id, ok: true });
         this.#options.envoyMedia?.(request.account, request.request, request.ok, request.error);
+        return;
+      }
+      case "account-peer-action": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        this.#options.envoyPeerAction?.(
+          request.account,
+          request.request,
+          request.results,
+          request.error,
+        );
         return;
       }
       case "account-renamed": {

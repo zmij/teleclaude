@@ -1327,7 +1327,7 @@ owner allowed that one lookup ([decision 23](#decisions)).
      `knowledge spam action` around the switchboard's call.
    - **Config:** `actions` with `delete`, `ban`, `mute` and `revoke`, each `ask` or `off` (Mute
      `off` by default, decision 20); `automatic` takes only `[]` (decision 19);
-     `block-and-report` is refused until step 8.
+     `block-and-report` was refused until step 8.
 7. **Secretary chats:** their signals and flags, delete through chat automation. As built:
    - **Signals:** `#first-contact` and `#owner-never-wrote` came with step 3 (the record's
      `screenFacts`, given to the hook as `secretary`), and a sender the owner labelled ham is no
@@ -1340,7 +1340,7 @@ owner allowed that one lookup ([decision 23](#decisions)).
      `#contact:no` and `#registered:<recent>` stay out (decision 15).
    - **Config:** nothing new. `actions.delete` covers secretary chats' flags too; `signals` stays
      refused (its `prefixes` is step 2's measurement, its `envoy-peer-settings` decision 15's
-     "maybe later"), and so does `actions.block-and-report`, step 8's.
+     "maybe later"); `actions.block-and-report` waited for step 8.
    - **The SDK:** `sdk.moderation.rights(chat, { secretary: true })` answers the owner's
      connection as the record keeps it (type `secretary`, status `connected`, `paused` or
      `none`, the connection's rights), and an action with `secretary: true` is a secretary chat's.
@@ -1370,7 +1370,65 @@ owner allowed that one lookup ([decision 23](#decisions)).
    - **Room for step 8:** ⛔ Block and report isn't a `sdk.moderation` action: it goes through
      the envoy (`sdk.envoy.peerAction`, [The request](#the-request)). The flag's offers keep a
      marked place for it beside Delete, behind `actions.block-and-report`.
-8. **Block and report** through the envoy: the request, its checks, its audit, the button.
+8. **Block and report** through the envoy: the request, its checks, its audit, the button. As
+   built:
+   - **The request** is [The request](#the-request)'s, with `username` added to the push (the
+     other side's username as secretary mode's record keeps it, for decision 23's one lookup) and
+     `method` and `error` on each result (`messages.reportSpam` or `account.reportPeer`; an error's
+     words, never a message's text). The envoy (`src/envoy/peer-action.ts`) runs the actions in
+     the order report, block, delete, unblock, whatever order they were asked in. A report that
+     fails doesn't stop the block; a code that means the login is gone (`AUTH_KEY_UNREGISTERED`
+     and the backfill's others) stops the rest, marks the account revoked as the backfill does,
+     and the steps not tried say so. `delete-history` and `unblock` are built in the envoy and the
+     protocol but nothing offers them yet: the flag asks for `report-spam` and `block`, or `block`
+     alone.
+   - **The peer:** the session storage's peer or nothing; where it has none and the record gives a
+     username, `contacts.resolveUsername` once, taken only when it resolves to the same user id
+     (another user now, or none, fails the chat). An unknown peer fails with `UNKNOWN_PEER` and
+     the backfill's words, and the flag says to open the chat in Telegram and press again.
+   - **The record:** each MTProto call is a line in the envoy's `audit.jsonl` (the method, the
+     chat, the outcome or the code, flood waits), by the bot and the press's id and presser; a
+     refusal (not logged in, not the account's bot, the owner's own chat) is a line too. The
+     switchboard records the request in `admin_actions` under a new kind it alone builds
+     (`envoy-peer-action`, refused from admin requests, as `delete-business-messages` is), running
+     when sent and finished with the results. That record stands in for user-login.md's
+     `account-action`, which stays unbuilt.
+   - **The core's checks** (`src/switchboard/envoy-peer-actions.ts`): the extension host records
+     each callback query before the extension sees the press (its id, the presser, the time it
+     came) and copies the presser, so an extension that changes the press can't change who
+     pressed. `sdk.envoy.peerAction` is the screener's only, during that press's handling, once
+     per press. The switchboard then refuses a presser who isn't the owner, a press older than
+     five minutes (the design's "a few minutes"; a press is taken only while its handler runs, so
+     this bounds a slow handler), a press id it has seen, the owner's or the bot's chat, a chat
+     with no message of the other side's among the flagged ones in secretary mode's record, no
+     account bound, a link down, and a login that isn't the owner's or isn't logged in (a flood
+     wait already over passes). The envoy's own checks stay as they were.
+   - **No timer:** the design's "the request times out" became: a link that closes before the
+     answer fails the request (the flag says to press again), and a link that doesn't take the
+     push fails it at once. The switchboard sets no time limit of its own: a flood wait the envoy
+     waits out can be long, and no length was measured.
+   - **The flag:** ⛔ Block and report on a secretary chat's flag when `actions.block-and-report`
+     is `ask` (the default; `off` hides it), the owner's login standing (`sdk.envoy.status`:
+     bound, linked, logged in as the owner); otherwise a line instead: "Block and report needs
+     your own Telegram login through the envoy: /envoy.", or why the login can't act (revoked,
+     flood-waiting, the envoy not linked). The first press asks; the second is [Report and block]
+     or [Block only]. Because the bot answers updates one at a time, the press doesn't wait for
+     the envoy: the flag turns to "⏳ Reporting and blocking through your login…" and the outcome
+     edits it when the answer comes ("⛔ Reported as spam and blocked: …", "⛔ Blocked: …; not
+     reported: …", "🚩 Reported as spam: …; not blocked: …", or "⚠️ … failed: …" with the button
+     kept). A refusal for the login drops the button and adds the line. Anything done labels the
+     messages spam as the owner's. Counted in `teleclaude.knowledge.spam.actions` as `block`.
+   - **Telemetry:** the switchboard's span `envoy peer action` (producer) and the envoy's `peer
+     action` (server, its child); the logs `envoy.peer_action` and `envoy.peer_action_refused`
+     (chat, actions, outcome, codes; never a text).
+   - **Still to check live**, on the owner's press with a real login ([Checks, not
+questions](#checks-not-questions)): what `messages.reportSpam` answers for a chat without
+     `report_spam` (the envoy asks `getPeerSettings` first and uses `account.reportPeer` then, so
+     it isn't called that way, but the order assumes the setting is honest); whether a block
+     changes the peer settings (report goes first on that inference); and whether the running
+     client keeps the peers of the updates it receives: it runs with `disableUpdates`, so likely
+     not, and a spammer's new chat is then known only after the owner opens it, or by the one
+     username lookup.
 
 ## Decisions
 

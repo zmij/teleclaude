@@ -197,6 +197,61 @@ class FakeClient implements TelegramClient {
   async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
     this.downloads.push({ chatId, messageId, file });
   }
+  /** The peer actions' calls, in order (`method chat`). */
+  readonly peerCalls: string[] = [];
+  /** Telegram's error codes the next calls of a method answer, in turn. */
+  readonly peerFailures = new Map<string, string[]>();
+  /** What getPeerSettings answers: Telegram still offers a spam report. */
+  reportSpamOffered = true;
+  /** Usernames contacts.resolveUsername resolves; a resolved user's peer becomes known. */
+  readonly usernames = new Map<string, number>();
+  async #peerCall(method: string, userId: number): Promise<void> {
+    if (this.unknownPeers.has(userId)) {
+      throw new UnknownPeerError(userId);
+    }
+    this.peerCalls.push(`${method} ${userId}`);
+    const call = this.options.calls(method);
+    const failure = this.peerFailures.get(method)?.shift();
+    if (failure !== undefined) {
+      call.end(failure);
+      throw new TelegramCallError(failure);
+    }
+    call.end("ok");
+  }
+  async knowsUser(userId: number): Promise<boolean> {
+    return !this.unknownPeers.has(userId);
+  }
+  async resolveUsername(username: string): Promise<number | undefined> {
+    this.peerCalls.push(`contacts.resolveUsername @${username}`);
+    const failure = this.peerFailures.get("contacts.resolveUsername")?.shift();
+    if (failure !== undefined) {
+      throw new TelegramCallError(failure);
+    }
+    const id = this.usernames.get(username);
+    if (id !== undefined) {
+      this.unknownPeers.delete(id);
+    }
+    return id;
+  }
+  async peerSettings(userId: number): Promise<{ reportSpam: boolean }> {
+    await this.#peerCall("messages.getPeerSettings", userId);
+    return { reportSpam: this.reportSpamOffered };
+  }
+  async reportSpam(userId: number): Promise<void> {
+    await this.#peerCall("messages.reportSpam", userId);
+  }
+  async reportPeerSpam(userId: number): Promise<void> {
+    await this.#peerCall("account.reportPeer", userId);
+  }
+  async block(userId: number): Promise<void> {
+    await this.#peerCall("contacts.block", userId);
+  }
+  async unblock(userId: number): Promise<void> {
+    await this.#peerCall("contacts.unblock", userId);
+  }
+  async deleteHistory(userId: number, revoke: boolean): Promise<void> {
+    await this.#peerCall(`messages.deleteHistory${revoke ? ":revoke" : ""}`, userId);
+  }
   async database(): Promise<SqlDatabase> {
     return this.db as unknown as SqlDatabase;
   }
@@ -1200,6 +1255,233 @@ describe("a backfill from the bot", () => {
       },
     ]);
     expect(fs.entries.get(files.audit)?.text).toContain('"action":"upload.getFile","chatId":7');
+  });
+});
+
+/** The block and report answers the envoy told on the link. */
+function peerAnswers(links: FakeLinks): { request: string; results: unknown[]; error?: string }[] {
+  return links.requests
+    .map((each) => each.body as { type: string; request: string; results: unknown[] })
+    .filter((body) => body.type === "account-peer-action");
+}
+
+async function untilPeerAnswer(links: FakeLinks, count = 1): Promise<void> {
+  for (let i = 0; i < 200 && peerAnswers(links).length < count; i += 1) {
+    await flush(2);
+  }
+}
+
+function auditLines(fs: FakeFiles): Record<string, unknown>[] {
+  return (fs.entries.get(files.audit)?.text ?? "")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+describe("a block and report from the bot", () => {
+  const event = (extra: Record<string, unknown> = {}) => ({
+    type: "envoy-peer-action",
+    account: "personal",
+    request: "p1",
+    chatId: 7,
+    actions: ["block", "report-spam"],
+    by: { press: "cbq123", userId: 42 },
+    ...extra,
+  });
+
+  it("reports first (reportSpam while Telegram offers it), then blocks, never deletes the chat; audited", async () => {
+    const fs = setUp();
+    const { envoy, library, links } = make(fs);
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    envoy.linkEvent("personal", "my_bot", event());
+    await untilPeerAnswer(links);
+    expect(client.peerCalls).toEqual([
+      "messages.getPeerSettings 7",
+      "messages.reportSpam 7",
+      "contacts.block 7",
+    ]);
+    expect(peerAnswers(links)).toEqual([
+      {
+        type: "account-peer-action",
+        request: "p1",
+        sessionId: "envoy:personal",
+        account: "personal",
+        results: [
+          { action: "report-spam", outcome: "done", method: "messages.reportSpam" },
+          { action: "block", outcome: "done", method: "contacts.block" },
+        ],
+      },
+    ]);
+    const audit = auditLines(fs);
+    expect(audit.map((entry) => [entry.action, entry.chatId, entry.outcome])).toEqual([
+      ["messages.getPeerSettings", 7, "done"],
+      ["messages.reportSpam", 7, "done"],
+      ["contacts.block", 7, "done"],
+    ]);
+    expect(audit[2]?.by).toEqual({ kind: "bot", bot: "my_bot", press: "cbq123", userId: 42 });
+  });
+
+  it("reports with account.reportPeer when the chat is no longer a new one", async () => {
+    const { envoy, library, links } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.reportSpamOffered = false;
+    envoy.linkEvent("personal", "my_bot", event({ actions: ["report-spam"] }));
+    await untilPeerAnswer(links);
+    expect(client.peerCalls).toEqual(["messages.getPeerSettings 7", "account.reportPeer 7"]);
+    expect(peerAnswers(links)[0]?.results).toEqual([
+      { action: "report-spam", outcome: "done", method: "account.reportPeer" },
+    ]);
+  });
+
+  it("blocks even when the report fails, and waits a flood wait out once", async () => {
+    const waits: number[] = [];
+    const { envoy, library, links } = make(setUp(), {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.peerFailures.set("messages.reportSpam", ["PEER_ID_INVALID"]);
+    client.peerFailures.set("contacts.block", ["FLOOD_WAIT_3"]);
+    envoy.linkEvent("personal", "my_bot", event());
+    await untilPeerAnswer(links);
+    expect(waits).toEqual([3000]);
+    expect(peerAnswers(links)[0]?.results).toEqual([
+      {
+        action: "report-spam",
+        outcome: "failed",
+        code: "PEER_ID_INVALID",
+        error: "Telegram answered PEER_ID_INVALID",
+      },
+      { action: "block", outcome: "done", method: "contacts.block" },
+    ]);
+    // A second flood wait is told back, not waited out again.
+    client.peerFailures.set("contacts.block", ["FLOOD_WAIT_5", "FLOOD_WAIT_5"]);
+    envoy.linkEvent("personal", "my_bot", event({ request: "p2", actions: ["block"] }));
+    await untilPeerAnswer(links, 2);
+    expect(waits).toEqual([3000, 5000]);
+    expect(peerAnswers(links)[1]?.results).toEqual([
+      {
+        action: "block",
+        outcome: "failed",
+        code: "FLOOD_WAIT_5",
+        error: "Telegram answered FLOOD_WAIT_5",
+      },
+    ]);
+  });
+
+  it("deletes the chat only when asked, for both sides only with revoke", async () => {
+    const { envoy, library, links } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    envoy.linkEvent(
+      "personal",
+      "my_bot",
+      event({ actions: ["delete-history", "block"], revoke: true }),
+    );
+    await untilPeerAnswer(links);
+    expect(client.peerCalls).toEqual(["contacts.block 7", "messages.deleteHistory:revoke 7"]);
+  });
+
+  it("fails an unknown peer as a backfill does, and looks it up once by a username that still names it", async () => {
+    const fs = setUp();
+    const { envoy, library, links } = make(fs);
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.unknownPeers.add(7);
+    envoy.linkEvent("personal", "my_bot", event());
+    await untilPeerAnswer(links);
+    expect(client.peerCalls).toEqual([]);
+    expect(peerAnswers(links)[0]?.results).toEqual([
+      {
+        action: "report-spam",
+        outcome: "failed",
+        code: "UNKNOWN_PEER",
+        error: expect.stringContaining("doesn't know chat 7 yet"),
+      },
+      {
+        action: "block",
+        outcome: "failed",
+        code: "UNKNOWN_PEER",
+        error: expect.stringContaining("doesn't know chat 7 yet"),
+      },
+    ]);
+    // A username that now names someone else: nobody is blocked.
+    client.usernames.set("spammer", 8);
+    client.unknownPeers.add(8);
+    envoy.linkEvent("personal", "my_bot", event({ request: "p2", username: "spammer" }));
+    await untilPeerAnswer(links, 2);
+    expect(client.peerCalls).toEqual(["contacts.resolveUsername @spammer"]);
+    expect(peerAnswers(links)[1]?.results).toMatchObject([
+      { outcome: "failed", code: "UNKNOWN_PEER", error: expect.stringContaining("someone else") },
+      { outcome: "failed", code: "UNKNOWN_PEER" },
+    ]);
+    // One that names the chat's user: looked up once, then reported and blocked.
+    client.usernames.set("spammer", 7);
+    client.peerCalls.length = 0;
+    envoy.linkEvent("personal", "my_bot", event({ request: "p3", username: "spammer" }));
+    await untilPeerAnswer(links, 3);
+    expect(client.peerCalls).toEqual([
+      "contacts.resolveUsername @spammer",
+      "messages.getPeerSettings 7",
+      "messages.reportSpam 7",
+      "contacts.block 7",
+    ]);
+    expect(auditLines(fs).map((entry) => entry.action)).toContain("contacts.resolveUsername");
+  });
+
+  it("stops at a code that says the login is gone, and the account's state follows", async () => {
+    const { envoy, library, links } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.peerFailures.set("messages.getPeerSettings", ["SESSION_REVOKED"]);
+    envoy.linkEvent("personal", "my_bot", event());
+    await untilPeerAnswer(links);
+    expect(client.peerCalls).toEqual(["messages.getPeerSettings 7"]);
+    expect(peerAnswers(links)[0]?.results).toMatchObject([
+      { action: "report-spam", outcome: "failed", code: "SESSION_REVOKED" },
+      { action: "block", outcome: "failed", code: "SESSION_REVOKED" },
+    ]);
+    expect(envoy.status().accounts[0]?.state).toBe("revoked");
+  });
+
+  it("refuses a bot the account doesn't serve, an account not logged in, and a malformed event", async () => {
+    const fs = setUp();
+    const { envoy, library, links, logs } = make(fs);
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    envoy.linkEvent("personal", "other_bot", event());
+    await untilPeerAnswer(links);
+    expect(peerAnswers(links)[0]).toMatchObject({
+      results: [],
+      error: expect.stringContaining("no account personal for other_bot"),
+    });
+    expect(auditLines(fs).at(-1)).toMatchObject({ action: "peer-action", outcome: "refused" });
+    // block and unblock together, a group's id, no press: not an event the envoy takes.
+    for (const bad of [
+      event({ actions: ["block", "unblock"] }),
+      event({ chatId: -1001 }),
+      event({ by: undefined }),
+    ]) {
+      envoy.linkEvent("personal", "my_bot", bad);
+    }
+    await flush(10);
+    expect(client.peerCalls).toEqual([]);
+    expect(peerAnswers(links)).toHaveLength(1);
+    expect(logs.filter((line) => line.includes("doesn't take (envoy-peer-action)"))).toHaveLength(
+      3,
+    );
+    const out = make(new FakeFiles().file(paths.file, YAML));
+    await out.envoy.sync();
+    out.envoy.linkEvent("personal", "my_bot", event());
+    await untilPeerAnswer(out.links);
+    expect(peerAnswers(out.links)[0]).toMatchObject({
+      results: [],
+      error: "account personal isn't logged in (logged-out)",
+    });
   });
 });
 

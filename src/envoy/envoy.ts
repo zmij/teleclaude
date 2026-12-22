@@ -43,6 +43,7 @@ import {
   type LoginMethod,
   type LoginStep,
   mergeAccountInEnvoyFile,
+  type PeerActionResult,
   parseEnvoyFile,
   parseEnvoyLinkEvent,
   parseEnvoyRequest,
@@ -66,6 +67,7 @@ import { runBackfill } from "./backfill.js";
 import { HistoryCache } from "./cache.js";
 import type { Links, PendingRename } from "./links.js";
 import { type LoginChannel, Logins } from "./logins.js";
+import { runPeerAction } from "./peer-action.js";
 import {
   type CallTracer,
   type LoginPrompts,
@@ -854,7 +856,138 @@ export class Envoy {
           void this.#downloadNote(account, bot, event, parent);
         }
         return;
+      case "envoy-peer-action":
+        if (event.account === account) {
+          void this.#peerAction(account, bot, event, parent);
+        }
+        return;
     }
+  }
+
+  /**
+   * A spam flag's block and report, on the owner's press (docs/design/spam-filter.md#the-request):
+   * on a logged-in account whose bots include this one, the steps carried out in order and told
+   * back with `account-peer-action`. Each call is audited, by the bot and the owner's press; it
+   * runs in a server span, the child of the switchboard's, and each MTProto call's span is its
+   * child. Never a message's text, only ids.
+   */
+  async #peerAction(
+    name: string,
+    bot: string,
+    event: Extract<EnvoyLinkEvent, { type: "envoy-peer-action" }>,
+    parent: SpanContext | undefined,
+  ): Promise<void> {
+    const by: AuditBy = { kind: "bot", bot, press: event.by.press, userId: event.by.userId };
+    const tell = (results: PeerActionResult[], error?: string): Promise<void> =>
+      this.#tellBot(name, bot, {
+        type: "account-peer-action",
+        request: event.request,
+        results,
+        ...(error !== undefined && { error }),
+      }).catch((failure: unknown) =>
+        this.#deps.log(
+          `account ${name}: a block and report's outcome couldn't be told to ${bot}: ${(failure as Error).message}`,
+        ),
+      );
+    const refuse = async (error: string): Promise<void> => {
+      await this.#audit(name, {
+        action: "peer-action",
+        chatId: event.chatId,
+        by,
+        outcome: "refused",
+      });
+      this.#deps.log(`account ${name}: a block and report from ${bot} refused: ${error}`);
+      await tell([], error);
+    };
+    const account = this.#accounts.get(name);
+    if (this.#stopped || account === undefined || !account.config.bots.includes(bot)) {
+      await refuse(`there is no account ${name} for ${bot} in ${this.#deps.paths.file}`);
+      return;
+    }
+    const client = account.client;
+    if (account.state.state !== "logged-in" || client === undefined) {
+      await refuse(`account ${name} isn't logged in (${account.state.state})`);
+      return;
+    }
+    if (event.chatId === account.userId) {
+      await refuse("the account's own chat is no one to block or report");
+      return;
+    }
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start("peer action", {
+      kind: "server",
+      parent: parent ?? null,
+      attributes: {
+        "teleclaude.envoy.request": "envoy-peer-action",
+        "teleclaude.envoy.account": name,
+        "teleclaude.envoy.by": "bot",
+        "teleclaude.bot": bot,
+        "teleclaude.envoy.peer_action.actions": event.actions.join(","),
+      },
+    });
+    let waited = 0;
+    const sleep = this.#deps.sleep ?? sleepFor;
+    const work = () =>
+      runPeerAction(
+        {
+          client,
+          audit: (call) =>
+            this.#audit(name, {
+              action: call.method,
+              chatId: call.chatId,
+              by,
+              outcome: call.outcome,
+            }),
+          sleep: (ms) => sleep(ms, new AbortController().signal),
+          floodWait: (seconds) => {
+            waited += seconds;
+            span?.setAttribute("teleclaude.telegram.flood_wait_s", waited);
+          },
+        },
+        {
+          chatId: event.chatId,
+          actions: event.actions,
+          ...(event.revoke === true && { revoke: true }),
+          ...(event.username !== undefined && { username: event.username }),
+        },
+      );
+    this.#deps.log(
+      `account ${name}: a block and report (${event.actions.join(", ")}) for ${bot}, on the owner's press`,
+    );
+    let results: PeerActionResult[];
+    try {
+      const outcome = await (span === undefined || tracer === undefined
+        ? work()
+        : tracer.run(span, work));
+      results = outcome.results;
+      if (outcome.fatal !== undefined) {
+        // The account's login may be gone (revoked, deactivated): its state says so.
+        this.#failed(account, outcome.fatal);
+      }
+    } catch (error) {
+      // Only the storage's lookup can throw past runPeerAction: every action fails with it.
+      const code = telegramCode(error) ?? "failed";
+      results = event.actions.map((action) => ({
+        action,
+        outcome: "failed",
+        code,
+        error: (error as Error).message,
+      }));
+    }
+    const failed = results.some((result) => result.outcome !== "done");
+    span?.setAttribute(
+      "teleclaude.outcome",
+      failed ? (results.find((result) => result.outcome !== "done")?.code ?? "failed") : "done",
+    );
+    if (failed) {
+      span?.setAttribute("error.type", "peer-action-failed");
+      span?.fail("peer-action-failed");
+    }
+    span?.end();
+    this.#deps.log(
+      `account ${name}: the block and report for ${bot}: ${results.map((result) => `${result.action} ${result.outcome}${result.code === undefined ? "" : ` (${result.code})`}`).join(", ")}`,
+    );
+    await tell(results);
   }
 
   /** An account's link to a bot closed: the logins and backfills under way through it end. */
@@ -886,7 +1019,13 @@ export class Envoy {
     bot: string,
     body:
       | { type: "account-history"; run: string; step: HistoryStep }
-      | { type: "account-media"; request: string; ok: boolean; error?: string },
+      | { type: "account-media"; request: string; ok: boolean; error?: string }
+      | {
+          type: "account-peer-action";
+          request: string;
+          results: PeerActionResult[];
+          error?: string;
+        },
   ): Promise<void> {
     const links = this.#deps.links;
     if (links === undefined) {

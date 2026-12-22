@@ -266,7 +266,7 @@ describe("config", () => {
       adminWeight: 0.75,
       trustLabelledSenders: true,
       flags: { groups: new Map() },
-      actions: { delete: "ask", ban: "ask", mute: "off", revoke: "ask" },
+      actions: { delete: "ask", ban: "ask", mute: "off", revoke: "ask", blockAndReport: "ask" },
     };
     expect(spamOf(true)).toEqual(defaults);
     expect(spamOf({ thresholds: { spam: 0.8 }, "min-labels": 20 })).toEqual({
@@ -317,13 +317,16 @@ describe("config", () => {
     // Step 6's actions: ask or off each, Mute off unless asked for, never automatic.
     expect(
       spamOf({ actions: { delete: "off", mute: "ask", revoke: "off", automatic: [] } })?.actions,
-    ).toEqual({ delete: "off", ban: "ask", mute: "ask", revoke: "off" });
+    ).toEqual({ delete: "off", ban: "ask", mute: "ask", revoke: "off", blockAndReport: "ask" });
     expect(() => spamOf({ actions: { ban: "yes" } })).toThrow(/actions.ban must be ask or off/);
     expect(() => spamOf({ actions: { automatic: ["delete"] } })).toThrow(/automatic must be empty/);
     expect(() => spamOf({ actions: { report: "ask" } })).toThrow(/not a key/);
     expect(() => spamOf({ actions: "ask" })).toThrow(/map of actions/);
-    // Steps 7 and 8 (and the drift sample) are not built yet.
-    expect(() => spamOf({ actions: { "block-and-report": "ask" } })).toThrow(/not built yet/);
+    // Step 8's block and report: ask or off; the drift sample and signals are not built yet.
+    expect(spamOf({ actions: { "block-and-report": "off" } })?.actions.blockAndReport).toBe("off");
+    expect(() => spamOf({ actions: { "block-and-report": "yes" } })).toThrow(
+      /actions.block-and-report must be ask or off/,
+    );
     expect(() => spamOf({ "drift-sample": 0.1 })).toThrow(/not built yet/);
     expect(() => spamOf({ signals: { prefixes: 5 } })).toThrow(/not built yet/);
     expect(() => spamOf({ colour: "red" })).toThrow(/not a key/);

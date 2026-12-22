@@ -27,6 +27,7 @@ describe("an envoy's link", () => {
   let history: { account: string; run: string; step: unknown }[];
   let media: { account: string; request: string; ok: boolean; error?: string }[];
   let renames: { from: string; to: string; merged: boolean }[];
+  let peerAnswers: { account: string; request: string; results: unknown[]; error?: string }[];
   const open: SwitchboardConnection[] = [];
 
   beforeEach(async () => {
@@ -39,6 +40,7 @@ describe("an envoy's link", () => {
     history = [];
     media = [];
     renames = [];
+    peerAnswers = [];
     server = new SwitchboardServer({
       messenger,
       ownerChatId: OWNER,
@@ -57,6 +59,13 @@ describe("an envoy's link", () => {
       },
       envoyMedia: (name, request, ok, error) =>
         media.push({ account: name, request, ok, ...(error !== undefined && { error }) }),
+      envoyPeerAction: (name, request, results, error) =>
+        peerAnswers.push({
+          account: name,
+          request,
+          results,
+          ...(error !== undefined && { error }),
+        }),
       // As the app writes the config: the bot names the new account from then on.
       envoyRenamed: async (from, to, merged) => {
         if (to === "unwritable") {
@@ -358,6 +367,34 @@ describe("an envoy's link", () => {
     );
     expect(refused.code).toBe("not-attached");
     expect(history).toHaveLength(1);
+  });
+
+  it("takes a block and report's answer from the account's own link only", async () => {
+    const envoy = await connect();
+    await envoy.request(link());
+    const answer = {
+      type: "account-peer-action" as const,
+      sessionId: "envoy:personal",
+      account: "personal",
+      request: "P1",
+      results: [{ action: "block" as const, outcome: "done" as const }],
+    };
+    await envoy.request(answer);
+    expect(peerAnswers).toEqual([
+      { account: "personal", request: "P1", results: [{ action: "block", outcome: "done" }] },
+    ]);
+    // Results that aren't a peer action's are refused at the boundary.
+    await expect(
+      envoy.request({
+        ...answer,
+        // Not a peer action: written past the types, as a peer could send it.
+        results: [{ action: "kick" as "block", outcome: "done" }],
+      }),
+    ).rejects.toThrow(/peer action's results/);
+    const stranger = await connect();
+    const refused = await refusal(stranger.request(answer));
+    expect(refused.code).toBe("not-attached");
+    expect(peerAnswers).toHaveLength(1);
   });
 
   it("takes a login's step only from the account's own link", async () => {

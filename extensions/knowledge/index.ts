@@ -138,6 +138,10 @@ export function knowledgeExtension(
         member: (chatId, userId) => sdk.telegram.member(chatId, userId),
         rights: (chatId, options) => sdk.moderation.rights(chatId, options),
         act: (press, action) => sdk.moderation.act(press, action),
+        envoy: {
+          status: () => sdk.envoy.status(),
+          peerAction: (press, action) => sdk.envoy.peerAction(press, action),
+        },
         send: (chatId, text, sendOptions) => sdk.telegram.send(chatId, text, sendOptions),
         edit: (chatId, messageId, text, editOptions) =>
           sdk.telegram.edit(chatId, messageId, text, editOptions),
