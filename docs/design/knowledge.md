@@ -224,8 +224,12 @@ reaching the other session is `session_send`, as now.
   is no better than the session's own knowledge.
 - **Related concerns on delivery** (later, if dogfooding shows it helps): a message delivered to a
   session can name the conversations elsewhere that share its concerns.
-- **`/concerns`** in Telegram, for the owner: the project's live concerns, the latest seen first
-  (or by kind), with their parties; it may filter by when they were last seen and by a party.
+- **`/concerns`** in Telegram, for the owner: a dialogue on the switchboard's form engine (as
+  `/sessions` is) that browses a project's live concerns, the latest seen first, paged, with
+  filters by kind, last seen and party that combine, the parties with their counts, and a
+  concern's details; viewing only. With filter words it prints the same list as text (the latest
+  seen first, or by kind). The party listing is one pass over the live concerns by the
+  `(project, state, last_seen)` index, each concern's parties by their key.
 
 ## Where this leads
 

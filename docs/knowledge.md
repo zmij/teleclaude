@@ -290,13 +290,49 @@ rights (yours, and trusted users'). Sandbox sessions have no access to the bot's
 
 ## `/concerns` in Telegram
 
-`/concerns` in Telegram, yours only, lists a project's live concerns, the latest seen first, each
-with its kind, the day it was last seen and its parties: the project of the chat you send it in, or
-the one you name (`/concerns family`). After the project, and before any name:
+`/concerns`, yours only, browses the knowledge in a dialogue; with more words it prints a text
+list instead.
+
+### Browsing the concerns
+
+`/concerns` alone opens a dialogue: one message, edited in place as you press its buttons.
+
+1. **The project.** It asks which project first, each with its number of live concerns; it
+   doesn't when the bot has one project, or when you name it (`/concerns family`).
+2. **The list.** The project's live concerns, the latest seen first, eight to a page: each with the
+   day it was last seen, its kind and the start of its text. Its buttons:
+   - a number opens that concern;
+   - **‹** and **›** turn the page;
+   - **7d**, **30d**, **90d** and **all** show only what was seen in that time (✓ marks the one on);
+   - **🏷 Kind** picks a kind, each with how many live concerns it has under the other filters,
+     or all kinds;
+   - **👥 Parties** lists the people and sessions the concerns are with, each with their number
+     of live concerns, the most recently seen first; picking one lists that party's concerns, and
+     **All parties** clears it;
+   - **📁** switches the project (when there are several), **↻ Refresh** draws the list again and
+     **✖️ Close** ends the dialogue.
+
+   The filters combine, and the message shows those on.
+3. **A concern.** Its full text and kind, the kind's lifetime and max-age, when it was first and
+   last seen, where it lives, its parties and references, and the latest messages it came from (a
+   link where Telegram has one, a supergroup's message; else the message's id as knowledge keeps
+   it). **⬅️ Back** goes back to the list as you left it: the page and the filters.
+
+The dialogue only shows: it ends nothing and changes nothing. One is open at a time: a newer
+`/concerns` replaces it, and so does a restart of the switchboard, which leaves the old message
+without its buttons. Concern texts and party names were written from people's messages: they are
+shown as text, and no message's own text is shown.
+
+### The text list
+
+With anything after the project, `/concerns` prints the list as text instead, as it did before the
+dialogue, for scripts and sessions that read it: the project's live concerns, the latest seen
+first, each with its kind, the day it was last seen and its parties; the project of the chat you
+send it in, or the one you name. After the project, and before any name:
 
 - an age or an ISO date shows only what was seen since then (`/concerns family 30d`,
-  `/concerns 2026-11-01`);
-- `by-kind` groups them by kind, as before (the latest seen first within each kind).
+  `/concerns 2026-11-01`), and `all` shows them all (`/concerns family all`);
+- `by-kind` groups them by kind (the latest seen first within each kind).
 
 Then a name or id shows only the concerns that party is in (`/concerns default 30d Ann`).
 
