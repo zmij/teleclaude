@@ -1,8 +1,10 @@
 # Sending as the owner through the envoy when the reply window is closed: design
 
-Status: draft, not built. The owner's decision (2026-12-22) is under [Decided](#decided); what
-this draft chooses on its own is marked as such, and every policy choice the owner hasn't made is
-under [Open questions](#open-questions), each with a recommendation. Builds on
+Status: draft, not built. The owner's decisions (2026-12-22: the fallback itself, then its
+default, the request window, the draft's lifetime and other OS users' sessions) are under
+[Decided](#decided); what this draft chooses on its own is marked as such, and every policy choice
+the owner hasn't made is under [Open questions](#open-questions), each with a recommendation but
+the new one on trust. Builds on
 [Secretary mode](secretary.md) and the [user login](user-login.md) (the envoy), and follows the
 pattern of the spam filter's block and report
 ([spam filter, part 3](spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode)): a
@@ -34,6 +36,21 @@ business bot can't send.
 2. **Automatically when the owner asked for the message.** If the owner asked for this message
    (told the session to send it, or approved it), the fallback sends through the envoy without
    another press.
+
+The owner then answered four of the draft's open questions (2026-12-22; their numbers in the
+draft are kept under [Open questions](#open-questions)):
+
+3. **Off by default** (open question 1): `secretary.envoy-send` unset is `off`, until the owner
+   sets it.
+4. **The request window** (open question 3): the owner's message that asked for the reply may be
+   at most 30 minutes old for the automatic path; configurable (`secretary.envoy-send-window`,
+   default `30m`).
+5. **The draft's lifetime** (open question 5): a draft stays pressable for 24 hours; after that
+   it is `expired`, and its notice is edited to remove the buttons and say it lapsed.
+6. **Other OS users' and sandboxed sessions** (open question 7): for now, no difference from the
+   owner's own sessions: a holder of the role in another OS user's session or a sandbox gets the
+   press path and the automatic path alike. Whether that should depend on how far the owner trusts
+   the session is a new open question ([trust](#open-questions), 11).
 
 This narrows the user login's [decision 2](user-login.md#decided) ("the live private chats stay
 with secretary mode ... the login doesn't take them") for one case: a reply the business bot was
@@ -128,9 +145,9 @@ owner presses 📨 Send as me (checks below) -> envoy-send; the outcome is edite
   [switchboard's checks](#the-switchboards-checks), then `envoy-send`.
 - **The outcome is edited onto the notice,** and its buttons removed: "📨 Sent as you at 14:05",
   "Not sent: <why>" (with a fresh `📨 Try again` where pressing again can help: a flood wait over,
-  a link that closed), "Discarded", "Expired".
-- **Expiry** (an [open question](#open-questions)): a draft not pressed within its lifetime is
-  `expired`, its notice edited.
+  a link that closed), "Discarded", "Lapsed: not sent" (expired).
+- **Expiry** ([decision 5](#decided)): a draft not pressed within 24 hours is `expired`; its
+  notice is edited to say it lapsed, and its buttons go.
 
 ### The automatic path: `on-request`
 
@@ -145,9 +162,9 @@ switchboard takes it when all of these hold:
 2. It reached this session: it was delivered to the secretary role, and this session holds the
    role. The switchboard notes, as it delivers the owner's message, which identity it went to;
    a note kept in memory for the request window (a restart loses it, and the reply then takes the
-   press), or a column of `messages` ([open question](#open-questions)).
+   press), or a column of `messages` ([open question 6](#open-questions)).
 3. It is recent: received no longer ago than the request window
-   ([open question](#open-questions)), and not edited after the reply was asked (an edit could
+   (30 minutes by default, `secretary.envoy-send-window`; [decision 4](#decided)), and not edited after the reply was asked (an edit could
    change what was asked; the press is then needed).
 4. It hasn't already carried a send into this chat: one envoy send per request message and chat.
    The owner's "tell A and B" carries two sends, one each; a role sending a second message into
@@ -277,8 +294,10 @@ the owner's message N", finished with the outcome; as the block and report recor
 
 A runtime setting like the chats' switches (`/secretary envoy-send ...`, kept in `bot_settings`,
 saved by `/settings save`); the role can't change it (unlike the chats' `reply`), since it
-widens what the role can do as the owner. Whether it is off by default, and whether the envoy's
-side opts in too, are [open questions](#open-questions). It needs the bot's `envoy: { account }`;
+widens what the role can do as the owner. Unset, it is `off` ([decision 3](#decided)).
+`secretary.envoy-send-window` (default `30m`, [decision 4](#decided)) is how old the owner's
+request message may be for the automatic path. Whether the envoy's side opts in too is an
+[open question](#open-questions) (2). It needs the bot's `envoy: { account }`;
 without one, `/secretary` and `doctor` say so.
 
 ## Failure modes
@@ -294,7 +313,7 @@ without one, `/secretary` and `doctor` say so.
 | The press is the second, or too old           | the press is answered "already answered" or "press again"        | nothing                  |
 | Someone else presses                          | Telegram's answer to them: only the owner can                    | nothing                  |
 | The chat's `reply` was turned off since       | "Not sent: replies are off in this chat"                         | `failed`                 |
-| The draft expired                             | "Expired", no buttons                                            | `expired`                |
+| The draft expired (24 hours)                  | "Lapsed: not sent", no buttons                                   | `expired`                |
 | The switchboard restarts with a draft offered | the notice stays pressable (the draft is stored)                 | the outcome when pressed |
 
 Nothing goes out twice: one press, one request, one `random_id` per draft.
@@ -329,7 +348,9 @@ Telegram's window and recognisably to the owner as the bot's. The argument:
   a handful, each pressed or asked for.
 - **Other OS users' and sandboxed sessions** may hold the secretary role
   ([secretary design](secretary.md#decisions): the role decides); the automatic path is theirs
-  too. Whether it should be is an [open question](#open-questions).
+  too, for now, with no difference from the owner's own sessions ([decision 6](#decided)).
+  Whether it should depend on how far the owner trusts the session is an
+  [open question](#open-questions) (11).
 
 ## Media
 
@@ -364,30 +385,28 @@ follows if the business reply gains media.
 
 ## Open questions
 
-Each with this draft's recommendation.
+Each with this draft's recommendation, but the trust question, which is the owner's to discuss.
+They keep the draft's numbers; 1, 3, 5 and 7 are decided ([Decided](#decided), 3 to 6).
 
-1. **Off by default?** Recommendation: off until the owner turns it on (`secretary.envoy-send`
-   unset is `off`), since it is the first time a session's text goes out through the owner's
-   account; the owner's chosen mode, `on-request`, is the value they set.
-2. **The envoy's side too?** The user login's rule is that both sides say so (the bot's
-   `envoy:`, the account's `bots:`). Recommendation: the account's `bots:` naming the bot is
-   enough; no second switch in `envoy.yaml`.
-3. **The request window** for `on-request`: how old the owner's message may be. Recommendation:
-   30 minutes, adjustable (`secretary.envoy-send-window`); the owner's request and the reply
-   usually come within one exchange. A policy number, not a timeout, but the owner's to set.
-4. **Sends per request message:** recommendation: one per chat, any number of chats, as above.
-   The alternative, one send per request message in all, makes "tell A and B" take a press for B.
-5. **The draft's lifetime** (how long Send as me stays pressable). Recommendation: 24 hours,
-   then `expired`; a reply drafted a day ago is likely stale, and the owner can ask again.
-6. **Where the delivery note lives** (`on-request` check 2): recommendation: in memory, for the
-   request window; a restart loses it and the reply takes the press. The alternative is a
-   `messages` column naming the identity a message was delivered to.
-7. **Other OS users' and sandboxed sessions** holding the role: recommendation: the press path
-   for them as for any holder; the automatic path only for sessions of the owner's own OS user,
-   since `on-request` lets a session send as the owner without a look at the text.
-8. **Other refusals:** whether a reply refused because the connection is paused or ended (not
-   the window) also falls back. Recommendation: no; those are the owner's settings in Telegram,
-   and the press would route around them.
-9. **`reply-to` on the business reply:** the envoy request carries one; the business reply has
-   none today. Recommendation: add it to `secretary reply` for both paths in step 3.
-10. **The "sent as you" notice** after an automatic send: recommendation: always, not silent.
+- **2. The envoy's side too?** The user login's rule is that both sides say so (the bot's
+  `envoy:`, the account's `bots:`). Recommendation: the account's `bots:` naming the bot is
+  enough; no second switch in `envoy.yaml`.
+- **4. Sends per request message:** recommendation: one per chat, any number of chats, as above.
+  The alternative, one send per request message in all, makes "tell A and B" take a press for B.
+- **6. Where the delivery note lives** (`on-request` check 2): recommendation: in memory, for the
+  request window; a restart loses it and the reply takes the press. The alternative is a
+  `messages` column naming the identity a message was delivered to.
+- **8. Other refusals:** whether a reply refused because the connection is paused or ended (not
+  the window) also falls back. Recommendation: no; those are the owner's settings in Telegram,
+  and the press would route around them.
+- **9. `reply-to` on the business reply:** the envoy request carries one; the business reply has
+  none today. Recommendation: add it to `secretary reply` for both paths in step 3.
+- **10. The "sent as you" notice** after an automatic send: recommendation: always, not silent.
+- **11. Trust:** whether the automatic path (and perhaps the press path) should depend on how far
+  the owner trusts the session holding the secretary role, to discuss later. Today it doesn't
+  ([decision 6](#decided)). The kinds of holder it could tell apart: the owner's own sessions;
+  sessions of other OS users on the shared socket, trusted (`share.trusted`) or not; sandboxed
+  sessions; and sessions on other hosts through `teleclaude relay`. The options range from no
+  difference (today), through the automatic path only for the owner's own sessions (the draft's
+  earlier recommendation) or for those and trusted users', to a per-holder setting the owner
+  chooses.
