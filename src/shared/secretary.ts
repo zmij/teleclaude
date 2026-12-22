@@ -232,6 +232,14 @@ export interface BusinessChatSummary {
   /** Its recorded messages, a message both sources recorded counted once. */
   messages: number;
   last: number;
+  /** When the other side last wrote (send time, ms), if the record holds any of their messages. */
+  lastIncoming?: number;
+  /**
+   * Whether Telegram's 24-hour window for the bot's replies is open, estimated from
+   * `lastIncoming` alone: Telegram lets a business bot act only in chats active in the last
+   * 24 hours, and it is the judge (the record may miss what it counts).
+   */
+  replyWindowOpen: boolean;
   /** An envoy backfill imported messages of it. */
   backfilled?: boolean;
   /** Only a backfill knows it: chat automation recorded nothing of it on the connection. */
@@ -239,7 +247,13 @@ export interface BusinessChatSummary {
 }
 
 /** A chat as history's header gives it: what an index tells, no counts. */
-export type BusinessChatHeader = Omit<BusinessChatSummary, "messages" | "last" | "backfilled">;
+export type BusinessChatHeader = Omit<
+  BusinessChatSummary,
+  "messages" | "last" | "lastIncoming" | "replyWindowOpen" | "backfilled"
+>;
+
+/** Telegram's window for a business bot's replies: chats active in the last 24 hours. */
+export const BUSINESS_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** The secretary request's actions. */
 export type SecretaryAction = "connections" | "chats" | "history" | "reply" | "set" | "transcribe";

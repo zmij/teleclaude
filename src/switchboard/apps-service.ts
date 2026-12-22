@@ -570,6 +570,8 @@ export class AppsService {
           chat,
           thread,
         ),
+      // Its own app's results only, and only while they are kept.
+      resultFile: (result, index) => this.#deps.files?.pathOf(app.id, result, index),
       ...(openedFrom !== undefined && { openedFrom }),
       ...(openedFrom !== undefined && openedIn !== undefined && { openedIn }),
     };

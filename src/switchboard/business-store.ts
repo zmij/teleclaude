@@ -277,6 +277,8 @@ export interface BusinessChatRow {
   person: boolean;
   messages: number;
   last: number;
+  /** When the other side last wrote (send time, ms), if the record holds any of their messages. */
+  lastIncoming?: number;
   /** Chat automation recorded messages of it on the connection. */
   live: boolean;
   /** An envoy backfill imported messages of it. */
@@ -348,7 +350,10 @@ export function secretaryHistoryQuery(
 }
 
 /** What one chat's work needs of it ({@link BusinessStore.chatFacts}). */
-export type BusinessChatFacts = Omit<BusinessChatRow, "messages" | "last" | "backfilled">;
+export type BusinessChatFacts = Omit<
+  BusinessChatRow,
+  "messages" | "last" | "lastIncoming" | "backfilled"
+>;
 
 /**
  * {@link BusinessStore.chatFacts}'s query (its parameters: {@link chatFactsParams}). Each part
@@ -1028,6 +1033,7 @@ export class BusinessStore {
                 MAX(CASE WHEN outgoing = 0 THEN from_bot ELSE 0 END) AS bot,
                 MAX(CASE WHEN outgoing = 0 AND from_bot = 0 THEN 1 ELSE 0 END) AS person,
                 COUNT(DISTINCT message_id) AS messages, MAX(date) AS last,
+                MAX(CASE WHEN outgoing = 0 THEN date END) AS last_incoming,
                 MAX(connection_id = ?) AS live, MAX(source = 'envoy') AS backfilled
          FROM business_messages WHERE connection_id = ? OR source = 'envoy'
          GROUP BY chat_id ORDER BY last DESC`,
@@ -1040,6 +1046,7 @@ export class BusinessStore {
       person: number;
       messages: number;
       last: number;
+      last_incoming: number | null;
       live: number;
       backfilled: number;
     }[];
@@ -1051,9 +1058,24 @@ export class BusinessStore {
       person: row.bot !== 1 && row.person === 1,
       messages: row.messages,
       last: row.last,
+      ...(row.last_incoming !== null && { lastIncoming: row.last_incoming }),
       live: row.live === 1,
       backfilled: row.backfilled === 1,
     }));
+  }
+
+  /**
+   * When the other side of a chat last wrote (send time, ms), as the record knows it: the
+   * connection's messages and a backfill's. Undefined when the record holds none of theirs.
+   */
+  lastIncoming(connectionId: string, chatId: number): number | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT MAX(date) AS last FROM business_messages
+         WHERE chat_id = ? AND outgoing = 0 AND (connection_id = ? OR source = 'envoy')`,
+      )
+      .get(chatId, connectionId) as { last: number | null } | undefined;
+    return row?.last ?? undefined;
   }
 
   /**

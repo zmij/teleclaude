@@ -8,6 +8,7 @@ import { type AppSpec, DAY_MS, DIRECT_LINK_MAIN, maySendTo, parseAppSpec } from 
 import { Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
+import { AppFiles } from "./app-files.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, hashToken, type LinkDelivery, type SharedLinkPost } from "./apps-service.js";
 import { CodeCommands, type RunTarget } from "./code-commands.js";
@@ -67,6 +68,8 @@ interface Harness {
   sent: { target: RunTarget; text: string }[];
   media: { target: RunTarget; files: { path: string; kind?: string }[] }[];
   spans: SpanRecord[];
+  files: AppFiles;
+  now: { value: number };
 }
 
 let h: Harness;
@@ -105,6 +108,8 @@ beforeEach(async () => {
   });
   const links: LinkDelivery[] = [];
   const posts: SharedLinkPost[] = [];
+  const now = { value: Date.now() };
+  const files = new AppFiles(store.appFiles, path.join(root, "apps-files"), () => now.value);
   const service = new AppsService({
     config: {
       publicUrl: PUBLIC_URL,
@@ -135,6 +140,7 @@ beforeEach(async () => {
     checkInitData: (data, now) => checkInitData(data, KEY, now),
     code,
     tracer,
+    files,
   });
   await service.start();
   const http = new AppsHttp(service);
@@ -155,6 +161,8 @@ beforeEach(async () => {
     sent,
     media,
     spans,
+    files,
+    now,
   };
 });
 
@@ -464,6 +472,65 @@ describe("code routes", () => {
       [GROUP, TOPIC, [{ path: "/tmp/word.txt", kind: "document" }]],
     ]);
     expect(h.sent[0]?.target.by).toBe("app game/draw");
+  });
+
+  it("sends its own kept model results by { result, index }, never another app's", async () => {
+    await publish("other", gameManifest(), {
+      "server/main.mjs": handler(`await call("answer", {});`),
+    });
+    const png = Buffer.from("89504e470d0a1a0a", "hex");
+    const mine = await h.files.write(
+      "game",
+      [
+        { bytes: png, mime: "image/png" },
+        { bytes: png, mime: "image/png" },
+      ],
+      60_000,
+    );
+    const theirs = await h.files.write("other", [{ bytes: png, mime: "image/png" }], undefined);
+    const gone = await h.files.write("game", [{ bytes: png, mime: "image/png" }], 1);
+    h.now.value += 10;
+    const files = (list: unknown) => JSON.stringify(list);
+    await publish("game", gameManifest({ send: [{ chat: GROUP }] }), {
+      "server/main.mjs": handler(`
+        const results = [];
+        const media = (files) => call("media", { files, chat: ${GROUP} });
+        results.push(await media(${files([
+          { result: mine.id, index: 1 },
+          { result: mine.id, index: 0, kind: "document" },
+        ])}));
+        results.push(await media(${files([{ result: theirs.id, index: 0 }])}));
+        results.push(await media(${files([{ result: gone.id, index: 0 }])}));
+        results.push(await media(${files([{ result: "no-such-result-at-all", index: 0 }])}));
+        results.push(await media(${files([{ result: mine.id, index: 2 }])}));
+        results.push(await media(${files([{ result: mine.id, index: -1 }])}));
+        results.push(await media(${files([{ result: mine.id, index: 1.5 }])}));
+        results.push(await media(${files([{ result: mine.id, index: 0, path: "/tmp/x.png" }])}));
+        await call("answer", { body: results.map((r) => r.ok ? r.result : r.error) });
+      `),
+    });
+    const cookie = await enter("game");
+    const response = await api("game", "api/draw", cookie, {});
+    expect(await response.json()).toEqual([
+      { messages: [201] },
+      `no image 0 in the app's result ${theirs.id} (or it is no longer kept)`,
+      `no image 0 in the app's result ${gone.id} (or it is no longer kept)`,
+      "no image 0 in the app's result no-such-result-at-all (or it is no longer kept)",
+      `no image 2 in the app's result ${mine.id} (or it is no longer kept)`,
+      "index must be an image's position in its result, from 0",
+      "index must be an image's position in its result, from 0",
+      "a file is either a path or a { result, index }, not both",
+    ]);
+    const folder = path.join(h.root, "apps-files", "game", mine.id);
+    expect(h.media.map(({ target, files }) => [target.chatId, files])).toEqual([
+      [
+        GROUP,
+        [
+          { path: path.join(folder, "2.png") },
+          { path: path.join(folder, "1.png"), kind: "document" },
+        ],
+      ],
+    ]);
   });
 
   it("posts to the chat a Telegram launch reported by default, with its chat instance", async () => {
