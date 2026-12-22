@@ -66,6 +66,7 @@ function harness(
   section: unknown = SECTION,
   writeFails = false,
   transcription?: NoteTranscription,
+  extra: Partial<KnowledgeDeps> = {},
 ): Harness {
   const registry = new Registry(new DatabaseSync(":memory:"));
   const config = { current: parseKnowledgeSection(section, { where: "extensions.knowledge" }) };
@@ -125,7 +126,7 @@ function harness(
       warn: (event, _text, fields) => h.warnings.push({ event, ...(fields ?? {}) }),
     },
   };
-  const knowledge = new Knowledge(deps);
+  const knowledge = new Knowledge({ ...deps, ...extra });
   const fire = async () => {
     const due = h.timers.filter((timer) => !timer.cancelled);
     h.timers.length = 0;
@@ -781,6 +782,52 @@ describe("/concerns", () => {
     expect(party).toMatch(/New plan/);
     expect(party).toMatch(/Old plan/);
     expect(party).not.toMatch(/Bob/);
+  });
+
+  it("opens the dialogue alone or with a project, and keeps the text forms", async () => {
+    const opened: { chatId: number; threadId?: number; project?: string }[] = [];
+    let fails = false;
+    const h = harness(SECTION, false, undefined, {
+      openDialogue: async (params) => {
+        if (fails) {
+          throw new Error("this switchboard has no forms for extensions");
+        }
+        opened.push(params);
+      },
+    });
+    h.registry.add({
+      project: "default",
+      conversation: "c",
+      origin: "extracted",
+      concern: { kind: "subject", text: "Watches" },
+      parties: [{ kind: "person", id: "9", name: "Bob" }],
+      at: 1,
+    });
+    const run = async (args: string, threadId?: number) =>
+      h.knowledge.concernsCommand({
+        chatId: OWNER,
+        user: { id: OWNER },
+        args,
+        ...(threadId !== undefined && { threadId }),
+      });
+    await run("");
+    await run("family", 5);
+    expect(opened).toEqual([{ chatId: OWNER }, { chatId: OWNER, threadId: 5, project: "family" }]);
+    expect(h.sent).toHaveLength(0);
+    // Anything more is the text list, as before; `all` is any time, as the dialogue's.
+    for (const args of ["default 30d", "by-kind", "bob", "all", "default all bob"]) {
+      await run(args);
+    }
+    expect(opened).toHaveLength(2);
+    expect(h.sent).toHaveLength(5);
+    expect(h.sent[3]?.text).toMatch(/Live concerns of project default<\/b>, the latest seen first/);
+    expect(h.sent[3]?.text).toMatch(/Watches/);
+    expect(h.sent[4]?.text).toMatch(/with bob, the latest seen first/);
+    // A host without forms: the text list instead.
+    fails = true;
+    await run("");
+    expect(h.sent).toHaveLength(6);
+    expect(h.warnings.at(-1)).toMatchObject({ event: "knowledge.dialogue_failed" });
   });
 });
 

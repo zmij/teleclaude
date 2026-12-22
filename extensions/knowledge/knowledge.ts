@@ -7,6 +7,7 @@ import type {
   ExtensionLog,
   ExtensionStatus,
   ExtensionStorage,
+  FormDefinition,
   HelperAnswer,
   HelperAsk,
   ObservedEvent,
@@ -43,6 +44,7 @@ import type { Concern, Party, Reference } from "./core/model.js";
 import { ConcernError, checkParty, partyKey } from "./core/model.js";
 import { canonicalReference, checkConcern } from "./core/references.js";
 import type { ConcernRecord, FindSort, Match, PartyFilter, Registry } from "./core/registry.js";
+import { type ConcernsInput, type ConcernsState, concernsDialogue } from "./dialogue.js";
 import {
   answerJson,
   type BatchMessage,
@@ -99,6 +101,11 @@ export interface KnowledgeDeps {
   button: (text: string, data: string) => ExtensionButton;
   /** Writes an adopted kind into the bot's config (rejects when it can't). */
   writeKind: (project: string, kind: string, config: KindConfig) => Promise<void>;
+  /**
+   * Opens the `/concerns` dialogue in a chat (on a project, when named). None
+   * (a host without forms): `/concerns` answers with the text list instead.
+   */
+  openDialogue?: (params: { chatId: number; threadId?: number; project?: string }) => Promise<void>;
   now: () => number;
   setTimer: (ms: number, run: () => void) => { cancel(): void };
   log: ExtensionLog;
@@ -1199,6 +1206,20 @@ export class Knowledge {
     }
   }
 
+  /** The `/concerns` dialogue (dialogue.ts), for `sdk.forms`. */
+  concernsDialogue(): FormDefinition<ConcernsState, ConcernsInput> {
+    return concernsDialogue({
+      registry: this.#deps.registry,
+      projects: () => [...this.#config.projects.keys()],
+      vocabulary: (project) => this.vocabulary(project),
+      partyName: (party) => this.partyName(party, true),
+      where: (record) => this.where(record),
+      sweep: (project) => this.#sweep(project),
+      now: this.#deps.now,
+      log: this.#deps.log,
+    });
+  }
+
   /** Ends what outlived its kind's lifetime; forgets what ended long ago. */
   #sweep(project: string): void {
     const now = this.#deps.now();
@@ -1385,7 +1406,7 @@ export class Knowledge {
     );
   }
 
-  #partyName(party: Party, owner: boolean): string {
+  partyName(party: Party, owner: boolean): string {
     const shown =
       party.kind === "person"
         ? (party.name ?? (owner ? `person ${party.id}` : "a person"))
@@ -1398,7 +1419,7 @@ export class Knowledge {
     return `${shown}${id}${party.claimed === true ? " (claimed)" : ""}`;
   }
 
-  #where(record: ConcernRecord): string {
+  where(record: ConcernRecord): string {
     const chat = /^chat:(-?\d+):(\d+)$/.exec(record.conversation);
     if (chat !== null) {
       return chat[2] === "0" ? `chat ${chat[1]}` : `chat ${chat[1]}, thread ${chat[2]}`;
@@ -1439,7 +1460,7 @@ export class Knowledge {
       evidence.push(match.evidence.kind.same ? "same kind" : "another kind");
       if (match.evidence.parties.length > 0) {
         evidence.push(
-          `shared: ${match.evidence.parties.map((party) => this.#partyName(party, owner)).join(", ")}`,
+          `shared: ${match.evidence.parties.map((party) => this.partyName(party, owner)).join(", ")}`,
         );
       }
       lines.push(`  score ${match.score}; evidence: ${evidence.join("; ")}`);
@@ -1451,11 +1472,11 @@ export class Knowledge {
     }
     if (record.parties.length > 0) {
       lines.push(
-        `  parties: ${record.parties.map((party) => this.#partyName(party, owner)).join(", ")}`,
+        `  parties: ${record.parties.map((party) => this.partyName(party, owner)).join(", ")}`,
       );
     }
     lines.push(
-      `  where: ${this.#where(record)}${record.session === undefined ? "" : `; from session ${record.session}`}; ` +
+      `  where: ${this.where(record)}${record.session === undefined ? "" : `; from session ${record.session}`}; ` +
         `${record.origin}; last seen ${new Date(record.lastSeen).toISOString()}`,
     );
     return lines.join("\n");
@@ -1724,7 +1745,7 @@ export class Knowledge {
       at: now,
     });
     return {
-      text: `Published #${added.id} in project ${project.name} (${this.#where(added)}).`,
+      text: `Published #${added.id} in project ${project.name} (${this.where(added)}).`,
       data: { id: added.id, project: project.name, conversation: added.conversation },
     };
   }
@@ -1743,6 +1764,26 @@ export class Knowledge {
       }
       return answer;
     }
+    // Nothing but a project, or nothing at all: the dialogue, where the host has forms.
+    const open = this.#deps.openDialogue;
+    if (
+      open !== undefined &&
+      (words.length === 0 || (words.length === 1 && this.#config.projects.has(words[0] as string)))
+    ) {
+      try {
+        await open({
+          chatId: run.chatId,
+          ...(run.threadId !== undefined && { threadId: run.threadId }),
+          ...(words[0] !== undefined && { project: words[0] }),
+        });
+        return undefined;
+      } catch (error) {
+        // No forms in this host: the text list, as before the dialogue.
+        this.#deps.log.warn("knowledge.dialogue_failed", "the concerns dialogue could not open", {
+          error: (error as Error).message,
+        });
+      }
+    }
     let project = this.projectOfChat(run.chatId);
     if (words[0] !== undefined && this.#config.projects.has(words[0])) {
       project = this.#config.projects.get(words.shift() as string);
@@ -1753,11 +1794,14 @@ export class Knowledge {
     // Before any party's name: a starting point (`30d`, `2026-11-01`) and `by-kind`, in either order.
     let since: number | undefined;
     let byKind = false;
+    let all = false;
     for (let word = words[0]; word !== undefined; word = words[0]) {
       if (word.toLowerCase() === "by-kind" && !byKind) {
         byKind = true;
+      } else if (word.toLowerCase() === "all" && since === undefined && !all) {
+        all = true; // any time, as the dialogue's "all": the whole text list
       } else {
-        const parsed = since === undefined ? parseSince(word, this.#deps.now()) : undefined;
+        const parsed = since === undefined && !all ? parseSince(word, this.#deps.now()) : undefined;
         if (parsed === undefined) {
           break;
         }
@@ -1792,7 +1836,7 @@ export class Knowledge {
     }
     // Each line starts with the day it was last seen; without by-kind, with its kind too.
     const line = (record: ConcernRecord) => {
-      const parties = record.parties.map((party) => this.#partyName(party, true)).join(", ");
+      const parties = record.parties.map((party) => this.partyName(party, true)).join(", ");
       return (
         `• <code>${day(record.lastSeen)}</code> ` +
         (byKind ? "" : `<b>${escapeHtml(record.concern.kind)}</b>: `) +
