@@ -283,7 +283,7 @@ export const BOT_COMMANDS = {
     ownerOnly: true,
   },
   secretary: {
-    description: "Secretary mode's chats: /secretary, /secretary route|reply <chat> on|off",
+    description: "Secretary mode's chats: /secretary, /secretary route|reply <chat>|* on|off",
     ownerOnly: true,
   },
   grants: {

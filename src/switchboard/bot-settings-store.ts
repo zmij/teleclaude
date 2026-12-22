@@ -1,9 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BUDGET_SEVERITIES, type BudgetSeverity } from "../shared/budget.js";
-import type { SecretaryChatSetting } from "../shared/secretary.js";
+import type { SecretaryChatSetting, SecretarySwitches } from "../shared/secretary.js";
 
 /** The key prefix of a secretary chat's runtime settings (`secretary-chat:<id or @username>`). */
 const SECRETARY_CHAT = "secretary-chat:";
+
+/** The key of the secretary's runtime default, for the chats `secretary.chats` doesn't list. */
+const SECRETARY_DEFAULT = "secretary-default";
 
 /**
  * Schema 54: the owner's own settings of the bot, changed by their commands
@@ -146,6 +149,40 @@ export class BotSettingsStore {
     } else {
       this.#delete(`${SECRETARY_CHAT}${key}`);
     }
+  }
+
+  /**
+   * The owner's runtime default for secretary chats not listed (`/secretary
+   * route|reply * on|off`, the tool's `set` with `chat: "*"`), winning over
+   * `secretary.default`; undefined: the config decides.
+   */
+  secretaryDefault(): SecretarySwitches | undefined {
+    const value = this.#get(SECRETARY_DEFAULT);
+    if (value === undefined) {
+      return undefined;
+    }
+    try {
+      const parsed = JSON.parse(value) as { route?: unknown; reply?: unknown };
+      return typeof parsed.route === "boolean" && typeof parsed.reply === "boolean"
+        ? { route: parsed.route, reply: parsed.reply }
+        : undefined;
+    } catch {
+      // A value this version can't read: the config decides.
+      return undefined;
+    }
+  }
+
+  setSecretaryDefault(switches: SecretarySwitches, now = Date.now()): void {
+    this.#set(
+      SECRETARY_DEFAULT,
+      JSON.stringify({ route: switches.route, reply: switches.reply }),
+      now,
+    );
+  }
+
+  /** Drops the runtime default: `secretary.default` decides again. */
+  clearSecretaryDefault(): void {
+    this.#delete(SECRETARY_DEFAULT);
   }
 
   #get(key: string): string | undefined {

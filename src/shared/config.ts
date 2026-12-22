@@ -3412,13 +3412,20 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
  * bot), and `chats`: each a user id, an `@username`, or `{ chat, route, reply }`,
  * two independent switches. `route` (the role gets its messages as they come)
  * defaults to true, as a listed chat always was; `reply` (the role may answer
- * there as the owner) to false. The owner changes them at runtime too
- * (`/secretary`, kept in the store over these). `exclude` (by chat, sender
+ * there as the owner) to false. `default: { route, reply }` (both false when
+ * unset) is for every recorded chat `chats` doesn't list, new ones included;
+ * a listed chat keeps its own entry, unset switches included. The owner
+ * changes them at runtime too (`/secretary`, kept in the store over these;
+ * `*` for the default). `exclude` (by chat, sender
  * type and message kind, src/shared/exclude.ts): never recorded.
  */
 export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
+  rejectUnknownKeys(
+    map,
+    ["role", "chats", "default", "retention", "deletions", "refusal", "exclude"],
+    where,
+  );
   const deletions = map.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -3463,6 +3470,18 @@ export function parseSecretary(value: unknown, where: string): SecretaryConfig {
     }
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
+  let fallback: { route: boolean; reply: boolean } | undefined;
+  if (map.default !== undefined) {
+    const item = expectMap(map.default, `${where}.default`);
+    rejectUnknownKeys(item, ["route", "reply"], `${where}.default`);
+    const switches = { route: item.route ?? false, reply: item.reply ?? false };
+    for (const [key, value] of Object.entries(switches)) {
+      if (typeof value !== "boolean") {
+        throw new ConfigError(`${where}.default.${key} must be true or false`);
+      }
+    }
+    fallback = { route: switches.route as boolean, reply: switches.reply as boolean };
+  }
   const retentionMs =
     map.retention === undefined ? undefined : parseDuration(map.retention, `${where}.retention`);
   let exclude: ExcludeFilter | undefined;
@@ -3474,6 +3493,7 @@ export function parseSecretary(value: unknown, where: string): SecretaryConfig {
   return {
     role,
     chats,
+    ...(fallback !== undefined && { default: fallback }),
     deletions,
     refusal,
     ...(retentionMs !== undefined && { retentionMs }),
