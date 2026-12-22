@@ -128,6 +128,21 @@ export function envoyStateNotice(
   }
 }
 
+/**
+ * The owner's notice of an account the envoy renamed to its Telegram user's username, or merged
+ * into that user's other account (docs/envoy.md#the-accounts-name).
+ */
+export function envoyRenameNotice(from: string, to: string, merged: boolean): string {
+  return merged
+    ? `🔑 Your Telegram account logged in as ${from} is the one the envoy holds as ${to} already: one account per Telegram user, so ${from} is merged into ${to} (its new session logged out, the bot uses ${to}).`
+    : `🔑 The envoy renamed the account ${from} to ${to}, after your Telegram username: this bot uses ${to}.`;
+}
+
+/** The owner's notice of an account removed from the envoy's registry while the bot named it. */
+export function envoyRemovedNotice(account: string): string {
+  return `🔑 The account ${account} (never logged in) was removed from envoy.yaml: this bot uses no Telegram account now. /envoy sets one up.`;
+}
+
 /** Whether a notice goes out silently, given the bot's `quiet-notices` setting. */
 export function noticeSilent(kind: NoticeKind, quietNotices: boolean): boolean {
   return quietNotices && NOTICE_POLICY[kind].quiet;

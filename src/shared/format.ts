@@ -146,6 +146,15 @@ export function parseMarkdown(source: string): Formatted {
   return out.result();
 }
 
+/**
+ * A text made literal in {@link parseMarkdown}: its markers, brackets and quote
+ * marks backslash-escaped, and a list marker at a line's start too. For text
+ * from outside (a name, a runner's words) put into markdown.
+ */
+export function escapeMarkdown(text: string): string {
+  return text.replace(/[\\`*_~|[\]>]/g, "\\$&").replace(/^(\s*)([-+] )/gm, "$1\\$2");
+}
+
 /** A markdown list item's marker as a bullet: `- x`, `* x` and `+ x` become `• x`, indent kept. */
 function bullet(line: string): string {
   return line.replace(/^(\s*)[-*+] (?=\S)/, "$1• ");

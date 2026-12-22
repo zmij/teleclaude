@@ -4,7 +4,7 @@
  * or run as a user service; one runs per OS user, which a lock in the runtime folder makes sure of.
  */
 import { watch } from "node:fs";
-import { appendFile, chmod, lstat, mkdir, readFile, rm } from "node:fs/promises";
+import { appendFile, chmod, lstat, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { homedir, hostname, userInfo } from "node:os";
 import { SwitchboardConnection } from "../shared/client.js";
 import { defaultConfigPath, loadConfig } from "../shared/config.js";
@@ -64,6 +64,14 @@ export const diskEnvoyFiles: EnvoyFiles = {
   mkdir: async (dir) => {
     await mkdir(dir, { recursive: true, mode: 0o700 });
   },
+  // rename(2) would replace an empty folder in its place: refused instead.
+  rename: async (from, to) => {
+    if ((await lstat(to).catch(() => undefined)) !== undefined) {
+      throw new Error(`${to} is there already`);
+    }
+    await rename(from, to);
+  },
+  removeTree: (dir) => rm(dir, { recursive: true, force: true }),
 };
 
 /**
@@ -143,6 +151,8 @@ export async function runEnvoy(): Promise<number> {
       // The switchboards' events (the owner's login from the bot) and links' ends, to the envoy.
       onEvent: (account, bot, event, trace) => envoy.linkEvent(account, bot, event, trace),
       onClose: (account, bot) => envoy.linkClosed(account, bot),
+      // A switchboard took an account's rename: the journal drops it for that bot.
+      onRenamed: (account, from, bot) => envoy.renameTold(account, from, bot),
     });
     const envoy: Envoy = new Envoy({
       paths: envoyPaths(homedir()),

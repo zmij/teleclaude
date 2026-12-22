@@ -77,6 +77,36 @@ The owner's decisions on the first draft's questions (2026-12-21):
     built yet.
 12. **The service is the envoy** (`teleclaude envoy`, `envoy.yaml`, a bot's `envoy:`): it acts on
     the owner's account for the owner's bots.
+13. **Secrets in the chat without a web server** (2026-12-22): a bot with no Mini App pages (no
+    `apps.public-url`) takes the api_hash and the 2FA password in the chat, as the dialogue's
+    secret answers: deleted the moment they arrive, stored nowhere (not in the message history
+    either), passed to the envoy alone. The phone login is offered only with the page: Telegram
+    invalidates a code sent in any chat, so without pages the login is by QR code only. `/envoy`
+    says up front which way the secrets go, so nothing fails halfway.
+14. **No account name step** (2026-12-22): the setup names a new account itself (`personal`, else
+    `personal-2`, ...), provisionally: decision 15 renames it once it logs in.
+15. **One account per Telegram user, named after its username** (2026-12-22;
+    [as built](#one-account-per-telegram-user)):
+    - `envoy.yaml` is **one registry** of the OS user's accounts, shared by all its bots: one entry
+      per logged-in Telegram user, keyed by the username once logged in. Bots refer to an entry
+      (`envoy: { account }`); an entry lists the bots it serves.
+    - **Renamed after login** to the Telegram username, lowercased and within the account name's
+      rules. With no username the name stays (no other derivation); when the name is taken, it
+      stays and the login says so.
+    - **The rename is coordinated:** the client stopped, the key renamed in `envoy.yaml` (comments
+      kept), the folder renamed, an audit entry, the client started again, and every linked
+      switchboard told (`account-renamed`), each rewriting its bot's `envoy.account` as the setup
+      writes it and linking again. Crash-safe.
+    - **A duplicate is merged** into the user's existing account: the bot added to its `bots`, its
+      session kept, the duplicate's session logged out and its folder removed, the owner told.
+    - **Provisional entries** (`personal`, `personal-N`, never logged in) are listed in `/envoy` as
+      not logged in, with a way to remove them (through the envoy, the owner only); a fresh setup
+      reuses one with the same api_id.
+    - **The walkthrough offers every existing account** ("🔗 Use account X (@username)"): choosing
+      one adds the bot to it through the envoy and writes the bot's side, with no new login if the
+      account is logged in.
+    - **Every programmatic write** to a config, settings or `envoy.yaml` file changes only the key
+      it sets; the rest stays byte for byte, comments in place.
 
 ## Goals and non-goals
 
@@ -334,7 +364,8 @@ providers' credentials):
   owner, and the page's answer to the service.
 - **The code and the password go through the login page**, a Mini App page, never a chat message;
   the page is never the bot's main Mini App, the one its profile and launch link open
-  ([decided](#decided)). They pass the switchboard in transit only, unless the page posts straight
+  ([decided](#decided)). _Changed 2026-12-22 (decided 13):_ a bot without pages takes the api_hash
+  and the password in the chat as secret answers, deleted at once, and offers the QR login only. They pass the switchboard in transit only, unless the page posts straight
   to the service, which has no listener of its own today; whichever is more straightforward, in
   step 3.
 - On the host: `teleclaude envoy login <name>` in a terminal, the code and password read without
@@ -367,8 +398,8 @@ providers' credentials):
 - **The setup from the bot.** `/envoy` is in the owner's menu whether or not the bot names an
   account; without one it walks the owner through registering an app at my.telegram.org, takes
   the api_id in the chat (a typed answer of the dialogue, deleted from the chat at once in case the
-  api_hash is pasted, never stored or routed), and the account's name (or an account of
-  `envoy.yaml` to join). Its end writes both sides, the owner's actions being the opt-in: the
+  api_hash is pasted, never stored or routed), or an account of `envoy.yaml` to join; a new
+  account is named without asking (`personal`, else `personal-2`, ...). Its end writes both sides, the owner's actions being the opt-in: the
   bot's `envoy: { account }` by the switchboard, into its config as `/plans` writes its plan list
   (a config key, no runtime setting beside it; a managed bot, with no section, is refused), then
   `account-add` on the envoy's **socket** (there is no link before the account exists): the envoy
@@ -377,7 +408,8 @@ providers' credentials):
   account's folder (700) and records the addition in its audit log, syncs, and answers once the
   link to the bot is made or refused. The switchboard starts the envoy for it when none runs, and
   restarts one of another version, as a runner does (`ensure`), as it already starts the
-  custodian. The login then starts at once; its first question is the api_hash, on its page.
+  custodian. The login then starts at once; its first question is the api_hash, on its page (without
+  pages: in the chat, as a secret answer, and the login by QR code only).
 
 ### Ending a login
 
@@ -387,6 +419,56 @@ providers' credentials):
   `AUTH_KEY_UNREGISTERED`, stops the account and tells the owner.
 - **The new session's announcement** (`updateNewAuthorization`, possibly unconfirmed) is the owner's
   to answer in their own apps; the service doesn't confirm itself.
+
+### One account per Telegram user
+
+As built ([decided](#decided), 15). After every login that ends (`done`), from the bot or the
+host, the envoy identifies the account, on its sync chain and then under the account's lock, as
+every other change of `envoy.yaml`:
+
+- **Another account of the envoy is logged in as the same Telegram user** (or flood-waiting): this
+  one is merged into it.
+- **Otherwise**, the name becomes the username, lowercased, if it is a valid account name and no
+  `envoy.yaml` entry, account the envoy holds or leftover folder has it; else the name is kept
+  (`kept: "no-username"` or `"taken"` on the login's end, which the dialogue and the CLI show).
+
+**The order of a rename**, chosen so that a stop at any point is finished by the next start:
+
+1. **The journal** (`envoy/renames.json`: `from`, `to`, `merged`, the bots still to tell) is written
+   first. Every later step is idempotent and checks the files' state rather than trusting memory.
+2. The account's backfills stop and its client closes, so nothing writes the folder.
+3. **The folder** is renamed, if `from`'s exists and `to`'s doesn't.
+4. **The key** is renamed in `envoy.yaml`, if `from` is there and `to` isn't, as a text edit of the
+   key alone.
+5. The audit entry (`rename`, with `from` and `to`), in the account's log.
+6. **The switchboards** are told on `from`'s links (`account-renamed`); each rewrites its bot's
+   `envoy.account` (a no-op when it names `to` already) and moves what its store keeps under the
+   old name (the record's connection, the notes' file ids, the chats backfilled). A bot that
+   answered is dropped from the journal.
+7. `from`'s links close; the account is held as `to` and its client starts again; its new links
+   tell each bot still in the journal before they register.
+
+Each sync of the envoy (at start, and after each change of `envoy.yaml`) re-reads the journal and
+finishes steps 3 and 4 for each record, and the links hand the pending bots their rename when they
+connect; a record goes once every bot took it. A stop before step 1 leaves the old name, which
+the next login renames again.
+
+**A merge** follows the same journal: the duplicate's session is logged out of Telegram (so it
+doesn't linger under Devices), its client closed, its bots added to the existing account's `bots`
+and its entry removed in one write of `envoy.yaml`, its folder removed, an audit entry (`merge`)
+in the existing account's log, and the switchboards told with `merged: true`. Recovery finishes
+the file steps; a leftover folder with a session in it is removed and the log says to end that
+session under Devices, since its logout was not certain. The merge asks no confirmation: it loses
+nothing, the merged session having been made a moment before, and the owner is told on the
+login's end and by each bot's notice.
+
+**Removing a provisional entry** (`account-remove`, the owner from `/envoy`) is refused while the
+account is logged in, flood-waiting or logging in; otherwise the links are told
+(`account-removed`, each bot dropping its `envoy:`), then the folder goes, then the entry: a stop
+in between leaves an entry without a folder, the same as one never logged in.
+
+Spans `account rename` and `account merge` (the envoy) and `envoy account renamed` (the switchboard)
+carry the account names (the username, once renamed) but no user id.
 
 ## The service and its wiring
 

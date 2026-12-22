@@ -13,6 +13,8 @@ import type { HistoryMessage, LoginAsk } from "../shared/envoy.js";
 /** The account's own user. */
 export interface TelegramUser {
   id: number;
+  /** Its username, when it has one: the account is named after it once logged in. */
+  username?: string;
 }
 
 /** A call Telegram answered with an error: its code only (`SESSION_PASSWORD_NEEDED`, `FLOOD_WAIT_30`). */

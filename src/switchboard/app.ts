@@ -6439,14 +6439,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
               : { text: button.text, callback_data: button.data ?? "" },
       ),
     );
-  /** A built-in form's message: its HTML, and its buttons as callback data. */
+  /** A built-in form's message: its HTML (or formatted text), and its buttons as callback data. */
   const formSend = async (
     chatId: number,
     threadId: number | undefined,
-    message: FormMessage,
+    message: FormMessage | { formatted: Formatted; rows?: undefined },
     forceReply?: { placeholder: string },
   ): Promise<number> => {
-    const styled = formatFor(message.html, "html");
+    const styled = "formatted" in message ? message : formatFor(message.html, "html");
     const thread = await dmThreads.resolve(chatId, threadId);
     const messageIds = await withEntities(
       styled.formatted.entities,
@@ -6495,8 +6495,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     removeButtons: (chatId, messageId) => telegram.removeButtons(chatId, messageId),
     sendsTo: (chatId, threadId) => dmThreads.resolve(chatId, threadId),
+    // The prompt comes formatted (form-engine.ts promptText): its question is markdown.
     prompt: (chatId, threadId, text, placeholder) =>
-      formSend(chatId, threadId, { html: escapeHtml(text) }, { placeholder }),
+      formSend(chatId, threadId, { formatted: text }, { placeholder }),
     delete: async (chatId, messageId) => {
       await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: messageId });
     },
@@ -6693,8 +6694,40 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     file: envoyPaths(homedir()).file,
   };
   let envoyRequestId = 1;
+  /** The envoy started when none runs (or one of another version restarted); an error's text. */
+  const startEnvoy = async (): Promise<string | undefined> => {
+    try {
+      await ensureEnvoy({
+        send: envoyClient.send,
+        running: envoyClient.running,
+        version: build.version,
+        err: (line) => log(`the envoy: ${line}`),
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      });
+      return undefined;
+    } catch (error) {
+      return `the envoy can't be started: ${(error as Error).message}`;
+    }
+  };
   const envoySetup: EnvoySetupDeps = {
     accounts: async () => {
+      // The registry as the envoy holds it, with each entry's state and username, when it runs.
+      if (await envoyClient.running().catch(() => false)) {
+        try {
+          const reply = await envoyClient.send({ id: envoyRequestId++, type: "status" }, false);
+          if (reply.ok && reply.type === "status") {
+            return reply.accounts.map((account) => ({
+              name: account.name,
+              apiId: account.apiId,
+              bots: account.bots,
+              state: account.state,
+              ...(account.username !== undefined && { username: account.username }),
+            }));
+          }
+        } catch (error) {
+          log(`asking the envoy for its accounts: ${(error as Error).message}; reading the file`);
+        }
+      }
       let text: string;
       try {
         text = await readFile(envoyClient.file, "utf8");
@@ -6733,17 +6766,33 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         return (error as Error).message;
       }
     },
-    addAccount: async (account, apiId) => {
+    removeAccount: async (account) => {
+      const failed = await startEnvoy();
+      if (failed !== undefined) {
+        return failed;
+      }
       try {
-        await ensureEnvoy({
-          send: envoyClient.send,
-          running: envoyClient.running,
-          version: build.version,
-          err: (line) => log(`the envoy: ${line}`),
-          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        });
+        const reply = await envoyClient.send(
+          { id: envoyRequestId++, type: "account-remove", account, bot: bot.name },
+          false,
+        );
+        if (!reply.ok) {
+          return reply.error;
+        }
+        // Told on its link when it was up; written here too, in case it wasn't.
+        if ((await readBotEnvoy()) === account && settingsEditor !== undefined) {
+          await settingsEditor.edit([{ path: ["envoy"] }]);
+        }
+        log(`envoy account ${account}: removed by the owner from /envoy`);
+        return undefined;
       } catch (error) {
-        return { error: `the envoy can't be started: ${(error as Error).message}` };
+        return (error as Error).message;
+      }
+    },
+    addAccount: async (account, apiId) => {
+      const failed = await startEnvoy();
+      if (failed !== undefined) {
+        return { error: failed };
       }
       try {
         const reply = await envoyClient.send(
@@ -8453,6 +8502,42 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       if (watch?.account === account) {
         watch.step(step);
       }
+    },
+    // The envoy renamed the bot's account (or merged it): the config, the record and the logins
+    // under way follow (docs/envoy.md#the-accounts-name).
+    envoyRenamed: async (from, to, merged) => {
+      if (settingsEditor === undefined) {
+        throw new Error(
+          `this bot has no section of its own in the config to write: rename envoy.account from ${from} to ${to} by hand`,
+        );
+      }
+      await telemetry.tracer.withSpan(
+        "envoy account renamed",
+        {
+          attributes: {
+            "teleclaude.envoy.account": from,
+            "teleclaude.envoy.account.to": to,
+            "teleclaude.envoy.merged": merged,
+          },
+        },
+        async () => {
+          await settingsEditor.edit([{ path: ["envoy", "account"], value: to }]);
+          store.business.renameEnvoyAccount(from, to);
+        },
+      );
+      for (const watch of envoyLogins.values()) {
+        if (watch.account === from) {
+          watch.account = to;
+        }
+      }
+    },
+    envoyRemoved: async () => {
+      if (settingsEditor === undefined) {
+        throw new Error(
+          `this bot has no section of its own in the config to write: remove its envoy: by hand`,
+        );
+      }
+      await settingsEditor.edit([{ path: ["envoy"] }]);
     },
     envoyLinkClosed: (account, why) => {
       for (const watch of [...envoyLogins.values()]) {

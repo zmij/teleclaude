@@ -10600,6 +10600,7 @@ lines.on("line", async (line) => {
     let configFile: string;
     let envoyRequests: EnvoyRequest[];
     let linkEvents: unknown[];
+    let envoyLink: SwitchboardConnection | undefined;
 
     beforeEach(async () => {
       await switchboard.stop();
@@ -10622,6 +10623,7 @@ lines.on("line", async (line) => {
             const link = await SwitchboardConnection.connect(socketPath);
             connections.push(link);
             link.onEvent((event) => linkEvents.push(event));
+            envoyLink = link;
             await link.request({
               type: "envoy",
               sessionId: `envoy:${request.account}`,
@@ -10742,6 +10744,102 @@ lines.on("line", async (line) => {
       }).catch(() => undefined);
       expect(JSON.stringify(history ?? "")).not.toContain(HASH);
       expect(JSON.stringify(storedActions())).not.toContain(HASH);
+
+      // No Mini App pages here: the login's api_hash is a secret answer in the chat.
+      const started = linkEvents.find(
+        (event) => (event as { type: string }).type === "envoy-login",
+      ) as { login: string };
+      await envoyLink?.request({
+        type: "account-login",
+        sessionId: "envoy:personal",
+        account: "personal",
+        login: started.login,
+        step: { kind: "ask", ask: "api-hash" },
+      });
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(3),
+      );
+      const asked = telegram.sent.filter((sent) => sent.forceReply !== undefined).at(-1);
+      expect(asked?.text).toContain("deleted from the chat at once");
+      // Its markdown is formatted, not shown raw.
+      expect(asked?.text).not.toContain("**");
+      // A malformed api_hash: deleted, refused without being repeated, never stored.
+      const wrong = dm(OWNER, "not-a-hash-but-secret");
+      await telegram.receive(wrong);
+      await vi.waitFor(() =>
+        expect(telegram.apiCalls).toContainEqual(
+          expect.objectContaining({
+            method: "deleteMessage",
+            params: { chat_id: OWNER, message_id: wrong.message_id },
+          }),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(4),
+      );
+      expect(telegram.sent.at(-1)?.text).toContain("isn't an api_hash");
+      const answer = dm(OWNER, HASH);
+      await telegram.receive(answer);
+      await vi.waitFor(() =>
+        expect(linkEvents).toContainEqual({
+          type: "envoy-login-answer",
+          login: started.login,
+          answer: HASH,
+        }),
+      );
+      expect(telegram.apiCalls).toContainEqual(
+        expect.objectContaining({
+          method: "deleteMessage",
+          params: { chat_id: OWNER, message_id: answer.message_id },
+        }),
+      );
+      const db = new DatabaseSync(path.join(dir, "bot.sqlite"), { readOnly: true });
+      const stored = JSON.stringify(db.prepare("SELECT * FROM messages").all());
+      db.close();
+      for (const secret of [HASH, "not-a-hash-but-secret"]) {
+        expect(JSON.stringify(telegram.sent)).not.toContain(secret);
+        expect(stored).not.toContain(secret);
+      }
+    });
+
+    it("follows a rename of its account: envoy.account rewritten alone, the record moved", async () => {
+      await switchboard.stop();
+      const before = `# the owner's config\ntelegram:\n  test_bot:\n    api-key: "111111:${"A".repeat(35)}"\n    owner-id: ${OWNER}       # me\n    envoy:\n      account: personal     # the phone\n    strangers:\n      refusal: >-\n        Sorry,\n        not now.\n`;
+      await writeFile(configFile, before, { mode: 0o600 });
+      store.business.recordBackfilled("personal", 501, undefined, 1_000);
+      switchboard = await startSwitchboard({
+        bot: { ...bot, envoy: { account: "personal" } },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        configFile,
+      });
+      // The envoy tells it on the old name's link, before it registers under the new one.
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      await link.request({
+        type: "account-renamed",
+        sessionId: "envoy:personal",
+        account: "anna",
+        from: "personal",
+      });
+      const after = await readFile(configFile, "utf8");
+      expect(after).toBe(
+        before.replace("account: personal     # the phone", "account: anna     # the phone"),
+      );
+      expect(store.business.backfilledSince("anna", 501)).toBe(null);
+      expect(store.business.backfilledChats("personal").size).toBe(0);
+      // Told again (an envoy that stopped before it heard the answer): nothing more to do.
+      await link.request({
+        type: "account-renamed",
+        sessionId: "envoy:anna",
+        account: "anna",
+        from: "personal",
+      });
+      expect(await readFile(configFile, "utf8")).toBe(after);
     });
 
     it("/backfill takes people from Telegram's picker, asks the envoy nothing, and starts what the owner confirmed", async () => {

@@ -8,6 +8,7 @@
  * to a session.
  */
 import type { ChoiceItem, Resolved } from "../runner-sdk/index.js";
+import { escapeMarkdown } from "../shared/format.js";
 import {
   MAX_SPAWN_MESSAGE,
   plainAbsolute,
@@ -432,7 +433,8 @@ export function spawnForm(deps: SpawnFormDeps): FormDefinition<SpawnState, Spawn
   };
   /** A value typed for a folder option (a number, a branch, a path), resolved by the runner. */
   const typedOption = (kindIndex: number, option: string, ask: string, placeholder: string) => ({
-    ask,
+    // The runner's words, as plain text.
+    ask: escapeMarkdown(ask),
     placeholder,
     take: async (text: string, ctx: FormContext<SpawnState>) => {
       const kind = facts(ctx.state).options?.kinds[kindIndex];
@@ -450,7 +452,8 @@ export function spawnForm(deps: SpawnFormDeps): FormDefinition<SpawnState, Spawn
   });
   /** The folder's editable part (an issue's branch), resolved again with the owner's value. */
   const typedEdit = (ask: string, placeholder: string): TypedField<SpawnState> => ({
-    ask,
+    // The runner's words, as plain text.
+    ask: escapeMarkdown(ask),
     placeholder,
     take: async (text, ctx) => {
       const folder = ctx.state.values.folder;
@@ -727,7 +730,7 @@ export function spawnForm(deps: SpawnFormDeps): FormDefinition<SpawnState, Spawn
             run: (c) =>
               c.ask({
                 ...typedPath,
-                ask: `Which folder? An absolute path on ${link === undefined ? "the runner's machine" : machine(link)}; it must exist.`,
+                ask: `Which folder? An absolute path on ${link === undefined ? "the runner's machine" : escapeMarkdown(machine(link))}; it must exist.`,
               }),
           },
         ],

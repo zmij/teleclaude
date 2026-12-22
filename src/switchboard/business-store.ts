@@ -534,6 +534,46 @@ export class BusinessStore {
       .run(account, chatId, since ?? null, at);
   }
 
+  /**
+   * An envoy account renamed, or merged into another (docs/envoy.md#the-accounts-name): what its
+   * backfills recorded follows it, the messages' connection and note file ids, and the chats read
+   * with how far back (the earlier of the two kept when both read a chat). A message both names
+   * hold stays under the old one. In one transaction.
+   */
+  renameEnvoyAccount(from: string, to: string): void {
+    const oldConnection = envoyConnectionId(from);
+    const newConnection = envoyConnectionId(to);
+    const oldPrefix = `${oldConnection}:`;
+    this.#db.exec("BEGIN");
+    try {
+      for (const table of ["business_messages", "business_message_edits"]) {
+        this.#db
+          .prepare(`UPDATE OR IGNORE ${table} SET connection_id = ? WHERE connection_id = ?`)
+          .run(newConnection, oldConnection);
+      }
+      this.#db
+        .prepare(
+          "UPDATE business_messages SET file_id = ? || substr(file_id, ?) WHERE substr(file_id, 1, ?) = ?",
+        )
+        .run(`${newConnection}:`, oldPrefix.length + 1, oldPrefix.length, oldPrefix);
+      this.#db
+        .prepare(
+          `INSERT INTO envoy_backfilled (account, chat_id, since, at)
+             SELECT ?, chat_id, since, at FROM envoy_backfilled WHERE account = ?
+           ON CONFLICT (account, chat_id) DO UPDATE SET
+             since = CASE WHEN envoy_backfilled.since IS NULL OR excluded.since IS NULL THEN NULL
+                          ELSE MIN(envoy_backfilled.since, excluded.since) END,
+             at = MAX(envoy_backfilled.at, excluded.at)`,
+        )
+        .run(to, from);
+      this.#db.prepare("DELETE FROM envoy_backfilled WHERE account = ?").run(from);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   /** A chat of the record by its username (any source), for naming one to backfill. */
   chatByUsername(username: string): number | undefined {
     const row = this.#db

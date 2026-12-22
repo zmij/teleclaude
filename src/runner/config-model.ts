@@ -31,7 +31,7 @@ export async function saveModel(input: SaveModelInput): Promise<string> {
   if (provider !== "anthropic" || doc.hasIn(["model", "provider"])) {
     doc.setIn(["model", "provider"], provider);
   }
-  const text = documentText(doc);
+  const text = documentText(doc, original);
   const check = (written: string): void => {
     try {
       parseRunnerConfig(written, file, home);
