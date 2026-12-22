@@ -76,6 +76,52 @@ describe("the envoy's links", () => {
     });
   });
 
+  it("has one of an account's bots tell the owner of a state, the others take it quietly", async () => {
+    const connections = new Map<string, FakeConnection>();
+    let running = ["first_bot", "second_bot"];
+    const { links } = setUp(async (bot) => {
+      if (!running.includes(bot)) {
+        throw new Error("connect ENOENT");
+      }
+      const connection = new FakeConnection();
+      connections.set(bot, connection);
+      return connection;
+    });
+    const told = (bot: string) =>
+      (connections.get(bot)?.requests ?? [])
+        .filter((body) => body.type === "account-state")
+        .map((body) => `${body.state}${"toldElsewhere" in body ? " (told elsewhere)" : ""}`);
+    links.set("personal", ["first_bot", "second_bot", "third_bot"], 42, { state: "logged-in" });
+    await flush();
+    expect(told("first_bot")).toEqual(["logged-in"]);
+    expect(told("second_bot")).toEqual(["logged-in (told elsewhere)"]);
+    links.state("personal", { state: "unavailable" });
+    await flush();
+    expect(told("first_bot")).toEqual(["logged-in", "unavailable"]);
+    expect(told("second_bot")).toEqual([
+      "logged-in (told elsewhere)",
+      "unavailable (told elsewhere)",
+    ]);
+    // A bot linking later takes the state that was told already quietly too.
+    running = [...running, "third_bot"];
+    links.retry("third_bot");
+    await flush();
+    expect(told("third_bot")).toEqual(["unavailable (told elsewhere)"]);
+    // A link that couldn't tell it leaves the telling to the next one.
+    const first = connections.get("first_bot");
+    if (first === undefined) {
+      throw new Error("no first link");
+    }
+    first.request = async (body) => {
+      first.requests.push(body);
+      throw new Error("the switchboard went away");
+    };
+    links.state("personal", { state: "logged-in" });
+    await flush();
+    expect(told("second_bot").at(-1)).toBe("logged-in");
+    expect(told("third_bot").at(-1)).toBe("logged-in (told elsewhere)");
+  });
+
   it("waits for a switchboard that isn't running, and links when asked to try again", async () => {
     let running = false;
     const connection = new FakeConnection();

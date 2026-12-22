@@ -63,6 +63,11 @@ interface AccountLinks {
   /** The Telegram user it is logged in as; none: not logged in. */
   userId?: number;
   state: AccountState;
+  /**
+   * The state the owner was told of, through the first link that took it: the account's other
+   * links tell it marked `toldElsewhere`, so its bots don't each post the same notice.
+   */
+  announced?: AccountState["state"];
   links: Map<string, Link>;
 }
 
@@ -211,11 +216,14 @@ export class Links {
       return;
     }
     entry.state = state;
-    for (const link of entry.links.values()) {
-      if (link.connection !== undefined) {
-        void this.#tell(account, entry, link);
+    // One link after another, in the account's order: the first that takes it tells the owner.
+    void (async () => {
+      for (const link of entry.links.values()) {
+        if (link.connection !== undefined) {
+          await this.#tell(account, entry, link);
+        }
       }
-    }
+    })();
   }
 
   /** The account's links, as the status tells them. */
@@ -355,15 +363,25 @@ export class Links {
     if (connection === undefined) {
       return;
     }
+    const state = entry.state;
+    const announce = entry.announced !== state.state;
+    if (announce) {
+      entry.announced = state.state;
+    }
     try {
       await connection.request({
         type: "account-state",
         sessionId: envoyLinkKey(account),
         account,
-        state: entry.state.state,
-        ...(entry.state.until !== undefined && { until: entry.state.until }),
+        state: state.state,
+        ...(state.until !== undefined && { until: state.until }),
+        ...(!announce && { toldElsewhere: true as const }),
       });
     } catch (error) {
+      if (announce && entry.announced === state.state) {
+        // Not told: the next link to tell it does.
+        delete entry.announced;
+      }
       this.#deps.log(
         `account ${account}: telling ${link.bot} its state failed: ${(error as Error).message}`,
       );
