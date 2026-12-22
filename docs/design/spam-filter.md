@@ -2,7 +2,8 @@
 
 Status: design agreed, not built; the [steps](#steps) are the plan. The owner accepted every
 recommendation of the draft's open questions (2026-12-22: "Recommendations lgtm"), now the
-[decisions](#decisions); one question had no recommendation and stays open. The design follows
+[decisions](#decisions); the one without a recommendation, who labels in a group, the owner
+decided the same day ("Owner + group admins"). The design follows
 the owner's direction (2026-12-22): "Probably the spam filter should be a part of knowledge extension and it may be
 turned on on top of knowledge collection. The haiku classifier can actually train the Bayesian
 classifier, reaching out to the owner only when unsure." And: "Also a spam filter should be
@@ -42,9 +43,9 @@ anyone at all.
 - **Model label:** the small model's judgement of a message (`spam`, `ham` or `unsure`, with its
   confidence and a short reason), given in the extraction pass or a call of its own.
 - **Owner label:** a person's word on a message: spam, or not spam (**ham**, the usual name in the
-  literature): the owner's (whether others may label in groups is still
-  [open](#still-open)).
-  It outweighs and overrides a model label.
+  literature): the owner's, or, in a group, one of that group's administrators'
+  ([Group administrators](#group-administrators)). It outweighs and overrides a model label; the
+  owner's outweighs and overrides an administrator's.
 - **Mark:** the verdict as the store keeps it on the message (in `messages` for the bot's chats,
   in secretary mode's record for the owner's), with its score and its labels.
 - **Flag:** the bot's message about a sender whose messages in one chat need a person's word, with
@@ -575,7 +576,8 @@ extraction already is, and contained:
 
 ### When the owner is asked
 
-A flag goes to the owner's private chat ([decision 13](#decisions)) when:
+A flag goes to the owner's private chat, or a group's flag to the admins' chat named for that
+group ([decision 13](#decisions)), when:
 
 - **the model is unsure:** its label is `unsure`, or its confidence is under `ask-below`;
 - **the model and the classifier disagree strongly:** a trained classifier's verdict is `spam`
@@ -610,9 +612,11 @@ with it, so they can be moved on evidence.
 
 ### Training
 
-- **Two sources, weighted:** an owner label adds a message's features to its class with weight 1;
-  a model label with `model-weight`, below 1, set in step 2 from a starting 0.5
-  ([decision 5](#decisions)). `unsure` trains
+- **Three sources, weighted:** an owner label adds a message's features to its class with weight
+  1; a group administrator's with `admin-weight`, below 1, set in step 2 from a starting 0.75
+  ([decision 12](#decisions)); a model label with `model-weight`, below that, set in step 2 from a
+  starting 0.5 ([decision 5](#decisions)). A label from a heavier source replaces a lighter one's
+  on the same message. `unsure` trains
   nothing.
 - **The owner's label overrides the model's:** labelling a message the model labelled takes the
   model's contribution out and puts the owner's in. When the owner disagrees with the model on a
@@ -672,8 +676,10 @@ counted in its status, and listed for the owner in `/concerns spam` to label if 
 ### The flag
 
 One flag per sender and chat, not per message (later messages edit the open flag), sent silently,
-as the bot's other notices are, to the owner's private chat, never to the group itself
-([decision 13](#decisions)).
+as the bot's other notices are, to the owner's private chat by default. A group's flags go instead
+to a chat (and topic) the owner names for that group, such as its administrators' group or a
+moderation topic, where its administrators label and act ([decision 13](#decisions)); never to the
+group itself.
 
 > 🛡 Spam? In **{group}** from **{name}** (@username; joined 2 min ago, first message), 3
 > messages. The filter: 0.97 (spam). The model: not spam (0.55).
@@ -693,9 +699,9 @@ In secretary mode it reads "from **{name}** (a stranger: first message 2 min ago
   [Part 3](#part-3-blocking-and-reporting-in-secretary-mode)). A button left off for want of a
   right says so in one line ("Delete needs the bot to be an administrator with the right to
   delete messages").
-- **Presses are checked:** a label or an action from anyone but the owner is answered with a
-  toast and changes nothing (whether a group's administrators may label is [still
-open](#still-open)).
+- **Presses are checked:** a label or an action from anyone but the owner, or, on a group's flag,
+  one of that group's administrators with the right the action needs
+  ([Group administrators](#group-administrators)), is answered with a toast and changes nothing.
 
 **A press edits its own flag** (`ButtonAnswer.edit`,
 [#574](https://github.com/zmij/teleclaude/pull/574)), so it is plain that it was handled:
@@ -711,6 +717,42 @@ open](#still-open)).
   done and what couldn't be. An action labels the messages spam, as 🚫 would.
 - **A stale press** (labelled since, the messages gone, a restart lost its state) answers
   `edit: {}`: the dead buttons go, with a toast saying why.
+
+### Group administrators
+
+The owner's decision (2026-12-22, question 12): "Owner + group admins". In a group, its
+administrators label its messages and act on its spam, as far as their own rights there go:
+
+- **Only in that group:** an administrator's press counts on a flag of the group they administer,
+  wherever the flag is shown (the owner's chat, or the admins' chat named for it), never on another
+  group's, a private chat's or a secretary chat's flag.
+- **Labels weigh less than the owner's:** an administrator's label trains the classifier with
+  `admin-weight`, between a model label's and the owner's, measured in step 2 (the measurement
+  starting at 0.75); it overrides a model label, and the owner's label overrides it.
+  Administrators of different groups train the one classifier, so the per-sender bound of the
+  model's labels applies to theirs too, and the `/concerns` Spam page shows each group's
+  agreement between its administrators' labels and the owner's.
+- **Actions limited to their rights:** 🗑 Delete only for an administrator who may delete messages
+  there (`can_delete_messages`; in a basic group, any administrator), ⛔ Ban only with
+  `can_restrict_members`; the creator has every right. Blocking and reporting in secretary chats
+  stay the owner's alone.
+
+**How the bot knows them.** Today the switchboard asks Telegram when it needs to:
+`getChatMember` of itself for its own role and rights (kept in the store's `bot_membership`, as
+the admin tools use them), `getChatAdministrators` behind `manage_group`'s `admins`, and
+`getChatMember` of a person for their status. While it is an administrator it also records
+members' status changes (`member_events`, from `chat_member` updates: who was promoted or
+demoted, not their rights). Nothing keeps a group's administrators and their rights.
+
+**At the press:** the filter asks Telegram, `getChatMember(group, presser)`, and reads the status
+(`creator` or `administrator`) and, for an action, the right it needs. One call per press, not
+cached: presses are few, and a right taken away an hour ago must not still count. The bot's own
+right for the action is checked again too. A refusal is a toast naming what is missing ("you need
+the right to delete messages in {group}"); a failed lookup refuses, never allows. The flag's
+group comes from the flag's own record, never from the chat the press came from.
+
+**Recorded** like the owner's: who pressed (the administrator's id, never their name in the logs),
+the label or action, the result; the label's source is `admin`.
 
 ### For sessions
 
@@ -761,7 +803,8 @@ them ([SDK additions](#sdk-additions)). Attributes stay bounded: no chat or user
 text anywhere.
 
 - **Logs** (ids only, never text): `knowledge.spam.screened` (debug: chat, message, verdict,
-  score), `knowledge.spam.labelled` (chat, message, source, label, confidence),
+  score), `knowledge.spam.labelled` (chat, message, source `model`, `owner` or `admin`, label,
+  confidence),
   `knowledge.spam.disagreed`, `knowledge.spam.held` (with its path and outcome), `knowledge.spam.flagged`,
   `knowledge.spam.action` (chat, action, outcome, missing right), `knowledge.spam.refused` (an
   invalid label entry), `knowledge.spam.screen_failed` (warn), `knowledge.spam.reset`.
@@ -777,7 +820,7 @@ text anywhere.
   | `teleclaude.knowledge.spam.model.calls`       | counter   | `mode`, `outcome`            | Label asks (`combined`, `separate`; `ok`, `refused`, …)                             |
   | `teleclaude.knowledge.spam.model.labels`      | counter   | `label`                      | Model labels (`spam`, `ham`, `unsure`)                                              |
   | `teleclaude.knowledge.spam.agreement`         | counter   | `verdict`, `label`           | Classifier verdicts against model labels (agreement rate)                           |
-  | `teleclaude.knowledge.spam.overrides`         | counter   | `of`, `label`                | Owner labels that overrode the model's or the classifier's                          |
+  | `teleclaude.knowledge.spam.overrides`         | counter   | `by`, `of`, `label`          | Owner and admin labels that overrode the model's, an admin's or the classifier's    |
   | `teleclaude.knowledge.spam.flags`             | counter   | `reason`, `path`             | Flags sent (`unsure`, `disagreement`, `drift`), and access-request labels           |
   | `teleclaude.knowledge.spam.actions`           | counter   | `action`, `outcome`          | Deletes, bans, restricts, blocks, reports                                           |
   | `teleclaude.knowledge.spam.classifier.labels` | gauge     | `class`, `source`            | Weighted labels in the classifier                                                   |
@@ -814,10 +857,10 @@ the owner's bot without their knowledge.
   retention. A label outlives its message's retention only as counts, which can't be read back
   into messages.
 - **Forgetting** a chat takes its contributions out; a reset drops all.
-- **A flag shows one chat's words to whoever it goes to:** the owner alone
-  ([decision 13](#decisions)). A group's flag in an admins' chat, which would show that group's
-  spam to that chat's members, comes only with admitting that group's administrators to label
-  ([still open](#still-open)).
+- **A flag shows one chat's words to whoever it goes to:** the owner by default; a group's flag in
+  the admins' chat named for it shows that group's spam to that chat's members
+  ([decision 13](#decisions)), so the owner names a chat whose members may see it. A secretary
+  chat's flag goes to the owner alone.
 - **Excluded is never screened:** knowledge's and secretary mode's excludes apply first.
 
 ### Config
@@ -841,10 +884,14 @@ telegram:
               thresholds: { spam: 0.9, clean: 0.2 } # decision 9
               ask-below: <measured> # model confidence under which the owner is asked (decision 7, step 1)
               model-weight: <measured> # a model label against an owner label's 1; starts at 0.5 (decision 5, step 2)
+              admin-weight: <measured> # a group administrator's label; starts at 0.75 (decision 12, step 2)
               min-labels: <measured> # weighted, of each class, before verdicts count; starts at 50 (decision 5, step 2)
               hold: owner-confirmed # holding starts once the owner confirmed model labels (decisions 6 and 8)
               drift-sample: 0 # off; a share the owner may set (decision 3)
               trust-labelled-senders: true # decision 10
+              flags: # where flags go (decision 13): the owner's private chat unless a group names its admins' chat
+                groups:
+                  -1001234567890: { chat: -1009876543210, topic: 12 } # this group's flags to its admins' chat and topic
               signals: { prefixes: 5, envoy-peer-settings: false } # prefixes kept only if step 2 shows they help; decision 15
               actions:
                 delete: ask # a button; or off
@@ -906,9 +953,9 @@ All through the Bot API, by the bot itself; the envoy has no part here.
 - **No report:** the Bot API has none; the flag offers none, and reporting a group member through
   the owner's own login (the envoy, `messages.report`) is not part of this design
   ([decision 21](#decisions)).
-- **Who may press** an action: the owner. Whether a group's administrators may for their group is
-  [still open](#still-open); if they are admitted, only for actions they could take themselves in
-  Telegram's apps (the bot checks their own rights with `getChatMember`).
+- **Who may press** an action: the owner, and the group's administrators for actions their own
+  rights there allow, checked with `getChatMember` at the press
+  ([Group administrators](#group-administrators)).
 - **Recorded** as the admin tools record actions: who pressed, the action, the result.
 - **Undo:** a ban is undone by `unbanChatMember`, a mute by `restrictChatMember` with every
   permission; the flag keeps an ↩️ Undo button for those for a while. A deletion can't be undone;
@@ -1082,10 +1129,12 @@ it, and where the measurement starts.
     from being flagged; the model still labels them; spam labels don't blocklist.
 11. **Classifier scope:** one per bot, the context as features; a per-chat prior only if step 2
     shows groups differ enough.
-12. **Who may label, and act, in a group:** [still open](#still-open); until it is decided, the
-    owner alone.
-13. **Where a group's flag goes:** the owner's private chat; a chat and topic named per group only
-    together with admitting that group's administrators (question 12).
+12. **Who may label, and act, in a group:** the owner and that group's administrators (the
+    owner's words, 2026-12-22: "Owner + group admins"). Administrators act only within the rights
+    they hold there, checked at the press; their labels weigh less than the owner's (`admin-weight`,
+    measured in step 2, starting at 0.75), and the owner's always win.
+13. **Where a group's flag goes:** the owner's private chat by default; a chat and topic the owner
+    names per group (its administrators' chat), where they label and act.
 14. **One sender's model labels:** bounded per sender and chat, the bound measured in step 2.
 15. **The envoy's peer settings as signals:** off; maybe later, on the owner's switch.
 16. **Concerns from a message the owner later labels spam:** retracted where every message they came
@@ -1120,15 +1169,6 @@ it, and where the measurement starts.
     held; flagged only when the classifier and the model agree on spam.
 33. **People with access on `from: all` watch paths:** screened and marked, never held or dropped
     by the routing flag.
-
-### Still open
-
-- **Who may label, and act, in a group** (12): the owner only; also the group's administrators
-  (for that group, actions limited to their own rights); also people with access to the bot. The
-  draft gave no recommendation: administrators know their group's spam best and see it first, but
-  their labels train the one classifier every chat uses, which per-labeller weighting or a
-  per-chat prior would limit; people with access are many and their labels hardest to vet. The
-  owner's label always wins. Until it is decided, only the owner labels and acts.
 
 ### Checks, not questions
 
