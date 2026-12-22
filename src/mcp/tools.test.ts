@@ -711,11 +711,34 @@ describe("the sixth batch", () => {
             byDefault: true,
             messages: 1,
             last: 0,
+            replyWindowOpen: false,
           },
         ],
       }),
     ).toMatch(
-      /Default for every chat not listed, new ones included \(set it with chat "\*"\): route off, reply on: you may answer in any chat not listed\.\n.*chat_id 5: .*reply on: you may answer \(the default\)$/,
+      /Default for every chat not listed, new ones included \(set it with chat "\*"\): route off, reply on: you may answer in any chat not listed\.\n.*chat_id 5: .*reply on: you may answer \(the default\); they have not written \(in the record\), 24-hour reply window closed by the record \(an estimate: Telegram decides\)$/,
+    );
+  });
+
+  it("secretary: chats shows when the other side last wrote and the reply window, as an estimate", () => {
+    expect(
+      formatSecretary("a", {
+        action: "chats",
+        chats: [
+          {
+            chatId: 5,
+            person: true,
+            route: true,
+            reply: true,
+            messages: 2,
+            last: Date.UTC(2026, 0, 2, 4),
+            lastIncoming: Date.UTC(2026, 0, 2, 3),
+            replyWindowOpen: true,
+          },
+        ],
+      }),
+    ).toMatch(
+      /chat_id 5: .*; they last wrote 2026-01-02T03:00:00\.000Z, 24-hour reply window open by the record \(an estimate: Telegram decides\)$/,
     );
   });
 

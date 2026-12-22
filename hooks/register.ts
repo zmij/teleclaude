@@ -870,6 +870,8 @@ interface BusinessChatSummary {
   byDefault?: boolean;
   messages: number;
   last: number;
+  lastIncoming?: number;
+  replyWindowOpen: boolean;
   backfilled?: boolean;
   backfillOnly?: boolean;
 }
@@ -884,7 +886,12 @@ type SecretaryResult =
     }
   | {
       action: "history";
-      chat: Omit<BusinessChatSummary, "messages" | "last" | "backfilled"> | undefined;
+      chat:
+        | Omit<
+            BusinessChatSummary,
+            "messages" | "last" | "lastIncoming" | "replyWindowOpen" | "backfilled"
+          >
+        | undefined;
       messages: BusinessMessage[];
       more?: boolean;
       forward?: boolean;
