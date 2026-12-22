@@ -10744,7 +10744,7 @@ lines.on("line", async (line) => {
       expect(JSON.stringify(storedActions())).not.toContain(HASH);
     });
 
-    it("/backfill lists the account's chats from the envoy, and starts what the owner confirmed", async () => {
+    it("/backfill takes people from Telegram's picker, asks the envoy nothing, and starts what the owner confirmed", async () => {
       await switchboard.stop();
       await writeFile(
         configFile,
@@ -10765,27 +10765,13 @@ lines.on("line", async (line) => {
         log: () => {},
         configFile,
       });
-      // The account's envoy, linked: it answers the chat list.
+      // The account's envoy, linked: everything it is told is kept.
       const version = readBuild().version;
       const link = await SwitchboardConnection.connect(socketPath);
       connections.push(link);
       const events: { type: string; request?: string; chats?: number[]; since?: number }[] = [];
       link.onEvent((event) => {
-        const told = event as unknown as { type: string; request?: string };
-        events.push(told);
-        if (told.type === "envoy-dialogs") {
-          void link.request({
-            type: "account-dialogs",
-            sessionId: "envoy:personal",
-            account: "personal",
-            request: told.request ?? "",
-            dialogs: [
-              { chatId: 501, name: "Anna", username: "anna", lastAt: 1_700_000_000_000 },
-              { chatId: 502, name: "Boris" },
-            ],
-            done: true,
-          });
-        }
+        events.push(event as unknown as { type: string });
       });
       await link.request({
         type: "envoy",
@@ -10809,17 +10795,67 @@ lines.on("line", async (line) => {
         entities: [{ type: "bot_command", offset: 0, length: 9 }],
       });
       await vi.waitFor(() =>
-        expect(formButtons().map((button) => button.text)).toContain("💬 Chats: 0"),
+        expect(formButtons().map((button) => button.text)).toContain("👥 People: 0"),
       );
-      expect(events.filter((event) => event.type === "envoy-dialogs")).toHaveLength(1);
-      await press("💬 Chats: 0");
+      await press("👥 People: 0");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("👥 Choose people"),
+      );
+      // The picker: Telegram's request-users keyboard, people only, ten at a time.
+      const keyboards = telegram.replyKeyboards.length;
+      await press("👥 Choose people");
+      await vi.waitFor(() => expect(telegram.replyKeyboards.length).toBe(keyboards + 1));
+      const offered = telegram.replyKeyboards.at(-1);
+      expect(offered?.chatId).toBe(OWNER);
+      const [picker] = (
+        (offered?.keyboard ?? { keyboard: [] }) as {
+          keyboard: { text: string; request_users: Record<string, unknown> }[][];
+        }
+      ).keyboard.flat();
+      expect(picker?.text).toBe("👥 Choose people");
+      expect(picker?.request_users).toMatchObject({
+        user_is_bot: false,
+        max_quantity: 10,
+        request_name: true,
+        request_username: true,
+      });
+      const pick = async (requestId: number, users: Record<string, unknown>[]) =>
+        telegram.receive({
+          message_id: 9000 + users.length,
+          date: 1_700_000_000,
+          chat: { id: OWNER, type: "private" },
+          from: { id: OWNER, first_name: "Owner" },
+          users_shared: { request_id: requestId, users },
+        });
+      await pick(picker?.request_users.request_id as number, [
+        { user_id: 501, first_name: "Anna", username: "anna" },
+      ]);
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✅ Anna"),
+      );
+      expect(telegram.replyKeyboards.at(-1)?.keyboard).toEqual({ remove_keyboard: true });
+      // Again: the picks add up.
+      await press("👥 Choose people");
+      await vi.waitFor(() => expect(telegram.replyKeyboards.length).toBe(keyboards + 3));
+      const [again] = (
+        (telegram.replyKeyboards.at(-1)?.keyboard ?? { keyboard: [] }) as {
+          keyboard: { request_users: { request_id: number } }[][];
+        }
+      ).keyboard.flat();
+      await pick(again?.request_users.request_id as number, [
+        { user_id: 502, first_name: "Boris" },
+        { user_id: 503, first_name: "Vera", last_name: "K" },
+      ]);
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✅ Vera K"),
+      );
+      expect(formButtons().map((button) => button.text)).toContain("✅ Anna");
+      await press("✅ Anna");
       await vi.waitFor(() =>
         expect(formButtons().map((button) => button.text)).toContain("▫️ Anna"),
       );
-      await press("▫️ Boris");
-      await vi.waitFor(() =>
-        expect(formButtons().map((button) => button.text)).toContain("✅ Boris"),
-      );
+      // Picking asked the envoy nothing (so no MTProto call).
+      expect(events).toEqual([]);
       await press("⬅️ Done");
       await vi.waitFor(() =>
         expect(formButtons().map((button) => button.text)).toContain("➡️ Review and start"),
@@ -10831,11 +10867,13 @@ lines.on("line", async (line) => {
       await press("📥 Start");
       await vi.waitFor(() =>
         expect(events).toContainEqual(
-          expect.objectContaining({ type: "envoy-history", chats: [502] }),
+          expect.objectContaining({ type: "envoy-history", chats: [502, 503] }),
         ),
       );
       const history = events.find((event) => event.type === "envoy-history");
       expect(typeof history?.since).toBe("number");
+      // The backfill itself is all the envoy is asked.
+      expect(events.map((event) => event.type)).toEqual(["envoy-history"]);
     });
   });
 

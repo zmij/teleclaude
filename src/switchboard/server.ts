@@ -36,13 +36,7 @@ import type {
   PickWork,
 } from "../shared/code-commands.js";
 import type { CommandConfig, HandoffUnavailable, Secret } from "../shared/config.js";
-import type {
-  AccountState,
-  DialogEntry,
-  EnvoyLinkEvent,
-  HistoryStep,
-  LoginStep,
-} from "../shared/envoy.js";
+import type { AccountState, EnvoyLinkEvent, HistoryStep, LoginStep } from "../shared/envoy.js";
 import type { Formatted } from "../shared/format.js";
 import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
@@ -815,12 +809,6 @@ export interface SwitchboardServerOptions {
   envoyHistory?: (account: string, run: string, step: HistoryStep) => Promise<void>;
   /** How a download of a fetched note (an `envoy-media` event) ended. */
   envoyMedia?: (account: string, request: string, ok: boolean, error?: string) => void;
-  /** A page of the owner's chat list (an `envoy-dialogs` event), or the error that ended it. */
-  envoyDialogs?: (
-    account: string,
-    request: string,
-    page: { dialogs: DialogEntry[]; done: boolean; error?: string },
-  ) => void;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -7092,7 +7080,6 @@ export class SwitchboardServer {
         request.type === "account-state" ||
         request.type === "account-login" ||
         request.type === "account-history" ||
-        request.type === "account-dialogs" ||
         request.type === "account-media") &&
       principal.kind !== "local"
     ) {
@@ -9385,20 +9372,6 @@ export class SwitchboardServer {
         } catch (error) {
           this.#respond(connection, id, "history-failed", (error as Error).message);
         }
-        return;
-      }
-      case "account-dialogs": {
-        const link = this.#envoys.get(request.account);
-        if (link?.connection !== connection) {
-          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
-          return;
-        }
-        this.#write(connection, { type: "response", id, ok: true });
-        this.#options.envoyDialogs?.(request.account, request.request, {
-          dialogs: request.dialogs,
-          done: request.done,
-          ...(request.error !== undefined && { error: request.error }),
-        });
         return;
       }
       case "account-media": {

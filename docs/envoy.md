@@ -126,11 +126,18 @@ bot, or turn on the [lazy backfill](#lazy-backfill); no session can.
 
 - **`/backfill`:** a dialogue in your private chat (also from `/envoy`'s 📥 Backfill… button; in
   your menu once the bot has an envoy account and `secretary:`):
-  - **💬 Chats:** your account's private chats with people, newest first, with their names,
-    usernames and last messages' dates, a page at a time, each a toggle. 📒 marks the chats
-    secretary mode has recorded, and **📒 All chats in the record** chooses them all; 📥 says how
-    far a backfill read a chat already. **🔎 Search** narrows the list to the names with a part you
-    type. The names are shown only there, in your private chat: never in a log, a span or a session.
+  - **👥 People:** whose private chats to read. **👥 Choose people** sends Telegram's own user
+    picker (a reply-keyboard button under the message box): pick up to 10 people at a time, and
+    press it again for more; the picks add up, each chosen at once and a toggle. Telegram gives the
+    bot their ids, names and usernames, so picking costs your account nothing. Below them, the
+    chats secretary mode has recorded (📒), by the names the record has; **📒 All chats in the
+    record** chooses them all, and 📥 says how far a backfill read a chat already. Someone with no
+    name in either shows as their id, "(unknown)". The names are shown only there, in your private
+    chat: never in a log, a span or a session.
+
+    Choosing never reads your chat list or your contacts, and looks nobody up: with a thousand
+    contacts that would only earn flood waits. The envoy asks Telegram for nothing but the
+    history.
   - **🗓 How far back:** 1 month, 3 months, 6 months, 1 year (the default), the full history, or
     another span typed as the config's durations (`2w`, `45d`, `2m`).
   - **⚡ Lazy backfill:** its setting ([below](#lazy-backfill)).
@@ -171,7 +178,14 @@ How it reads:
   what is older than what it has. A backfill cut short (stopped, the envoy or the bot restarted)
   goes on where it stopped.
 - **Flood waits:** Telegram asks a client that reads fast to wait. The envoy waits as long as it
-  says, then goes on; the progress message shows the wait.
+  says (the library sleeps through waits up to 10 s itself; a longer one the envoy waits out),
+  then asks for the same page again; the progress message shows the wait ("Telegram asked to
+  wait 28 s"), and **⏹ Stop the backfill** ends it.
+- **Who it can read:** the envoy takes each person's id as it is and asks for the history with
+  the peer the library's own session storage has for them (from the account's earlier contact
+  with them). A person it has none for fails that chat, with the reason in the progress message
+  ("the account's session doesn't know chat … yet"); nothing is fetched to learn them. Open the
+  chat in your Telegram app, or have them write, and run the backfill again.
 - **One at a time** per account. A message in your chat shows how far it got: the chats done, the
   messages new in the record and those it had already. A backfill you start while a
   [lazy](#lazy-backfill) one runs starts after it, ahead of the chats waiting for the next lazy one.

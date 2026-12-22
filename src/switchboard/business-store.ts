@@ -499,16 +499,24 @@ export class BusinessStore {
     return added;
   }
 
-  /** The chats of chat automation's record (across the owner's connections), for a backfill. */
-  businessChats(): { chatId: number; username?: string }[] {
+  /**
+   * The chats of chat automation's record (across the owner's connections), for a backfill, with
+   * the person's name and username as the record has them (a backfill's imported rows count
+   * too: they are the envoy's copy); none when no row has one.
+   */
+  businessChats(): { chatId: number; name?: string; username?: string }[] {
     const rows = this.#db
       .prepare(
-        `SELECT chat_id, MAX(chat_username) AS username FROM business_messages
-         WHERE source = 'business' GROUP BY chat_id ORDER BY MAX(date) DESC`,
+        `SELECT chat_id, MAX(chat_username) AS username, MAX(chat_name) AS name,
+           MAX(CASE WHEN source = 'business' THEN date END) AS last
+         FROM business_messages
+         WHERE chat_id IN (SELECT chat_id FROM business_messages WHERE source = 'business')
+         GROUP BY chat_id ORDER BY last DESC`,
       )
-      .all() as unknown as { chat_id: number; username: string | null }[];
+      .all() as unknown as { chat_id: number; username: string | null; name: string | null }[];
     return rows.map((row) => ({
       chatId: row.chat_id,
+      ...(row.name !== null && row.name !== "" && { name: row.name }),
       ...(row.username !== null && { username: row.username }),
     }));
   }

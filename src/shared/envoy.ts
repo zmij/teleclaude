@@ -650,11 +650,6 @@ export type EnvoyLinkEvent =
   | { type: "envoy-history"; account: string; run: string; chats: number[]; since?: number }
   | { type: "envoy-history-cancel"; run: string }
   /**
-   * The owner's private chats with people (the backfill dialogue's chat list), newest first, told
-   * back in `account-dialogs` requests of the same `request`, a page at a time.
-   */
-  | { type: "envoy-dialogs"; account: string; request: string }
-  /**
    * A voice or video note a backfill fetched, downloaded into `file` (an absolute path the
    * switchboard made for it; created, never replaced), told back with `account-media`.
    */
@@ -669,47 +664,6 @@ export type EnvoyLinkEvent =
 
 /** A backfill's or a download's id (`run`, `request`): as a login's. */
 export const RUN_ID = LOGIN_ID;
-
-/**
- * A private chat of the owner's with a person, as the account's chat list has it: untrusted (the
- * other side's name), shown only in the owner's private chat with the bot.
- */
-export interface DialogEntry {
-  /** The other user's id. */
-  chatId: number;
-  name?: string;
-  username?: string;
-  /** When its last message was sent, ms since the epoch. */
-  lastAt?: number;
-}
-
-/** How many chats one `account-dialogs` request carries. */
-export const DIALOGS_PAGE = 200;
-
-/** A chat list entry, checked; undefined when it isn't one. Long names are cut. */
-export function parseDialogEntry(value: unknown): DialogEntry | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const raw = value as Record<string, unknown>;
-  if (
-    !isUserId(raw.chatId) ||
-    !optionalString(raw.name) ||
-    !(
-      raw.username === undefined ||
-      (typeof raw.username === "string" && /^[A-Za-z0-9_]{1,64}$/.test(raw.username))
-    ) ||
-    !(raw.lastAt === undefined || Number.isSafeInteger(raw.lastAt))
-  ) {
-    return undefined;
-  }
-  return {
-    chatId: raw.chatId,
-    ...(raw.name !== undefined && { name: (raw.name as string).slice(0, 128) }),
-    ...(raw.username !== undefined && { username: raw.username as string }),
-    ...(raw.lastAt !== undefined && { lastAt: raw.lastAt as number }),
-  };
-}
 
 /** A voice or video note's file, as the envoy fetched it. */
 export interface HistoryNote {
@@ -951,10 +905,6 @@ export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined 
         : undefined;
     case "envoy-history-cancel":
       return isLogin(raw.run) ? { type: "envoy-history-cancel", run: raw.run } : undefined;
-    case "envoy-dialogs":
-      return isAccount(raw.account) && isLogin(raw.request)
-        ? { type: "envoy-dialogs", account: raw.account, request: raw.request }
-        : undefined;
     case "envoy-media":
       return isAccount(raw.account) &&
         isLogin(raw.request) &&

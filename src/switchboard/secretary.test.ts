@@ -978,12 +978,20 @@ describe("the business tables", () => {
       const imported = store.business.importHistory(
         "personal",
         [
-          { chatId: 2, messageId: 3, at: 10, outgoing: false, kind: "text", text: "fetched" },
+          {
+            chatId: 2,
+            messageId: 3,
+            at: 10,
+            outgoing: false,
+            kind: "text",
+            text: "fetched",
+          },
           {
             chatId: 2,
             messageId: 2,
             at: 5,
             outgoing: true,
+            chatName: "Anna",
             from: { id: 1 },
             kind: "text",
             text: "older",
@@ -1006,7 +1014,8 @@ describe("the business tables", () => {
         [2, "edited"],
         [3, "live"],
       ]);
-      expect(store.business.businessChats()).toEqual([{ chatId: 2 }]);
+      // The name the backfill's copy has fills the record's gap.
+      expect(store.business.businessChats()).toEqual([{ chatId: 2, name: "Anna" }]);
       store.close();
     } finally {
       await rm(dir, { recursive: true, force: true });
