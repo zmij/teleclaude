@@ -845,7 +845,7 @@ telegram:
             max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
             exclude-categories: ["one-time codes and passwords"] # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
             kinds: # the vocabulary: none built in; adopted proposals are written here
-              decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d
+              decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d; max-age (optional, not with an age): also ended once not seen this long, such as 90d; default none
           family:
             chats: [-1001234567890] # required for any project but default: the chats it holds (a chat in one project only)
 ```
