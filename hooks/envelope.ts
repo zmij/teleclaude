@@ -772,8 +772,12 @@ export function usersSharedEvent(
 // ---------------------------------------------------------------------------
 // Requests to apps' model routes (#156)
 
-/** Characters of a request body shown; a longer one is cut (and says so). */
-const MAX_SHOWN_BODY = 32 * 1024;
+/**
+ * Characters of a request body (or a helper ask's data) shown; a longer one is
+ * cut (and says so). `HELPER_SHOWN_DATA` in src/extension-sdk is the same
+ * number, for extensions to size their asks by (a test keeps them equal).
+ */
+export const MAX_SHOWN_BODY = 32 * 1024;
 
 export interface EnvelopeAppRequest {
   request: string;

@@ -1,3 +1,4 @@
+import { HELPER_SHOWN_DATA } from "../../src/extension-sdk/index.js";
 import { formatLifetime, type KindConfig, type Lifetime, parseLifetime } from "./config.js";
 import { type Concern, ConcernError, KIND_NAME, MAX_TEXT } from "./core/model.js";
 import { checkConcern } from "./core/references.js";
@@ -105,6 +106,25 @@ export function extractorData(
           : message.text,
     })),
   };
+}
+
+/**
+ * How many of a batch's first messages fit in one ask: the most whose data,
+ * as the helper is shown it (`JSON.stringify(data).length`), stays within
+ * `limit`, so nothing is cut. `dataOf(n)` is the data with the first `n`
+ * messages; one message goes alone even when it alone doesn't fit.
+ */
+export function fittingCount(
+  count: number,
+  dataOf: (n: number) => unknown,
+  limit: number = HELPER_SHOWN_DATA,
+): number {
+  for (let n = count; n > 1; n -= 1) {
+    if (JSON.stringify(dataOf(n)).length <= limit) {
+      return n;
+    }
+  }
+  return Math.min(count, 1);
 }
 
 export interface Added {

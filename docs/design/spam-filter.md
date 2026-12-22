@@ -218,6 +218,12 @@ What the design builds on, as the code has it (`extensions/knowledge/knowledge.t
 - **Batched per conversation,** after `debounce` (1 minute by default) of quiet, or at once at 30
   messages; each message's text cut at 2,000 characters; the answer is untrusted JSON, checked by
   `checkExtraction` before anything is stored.
+- **Sized to what the helper is shown:** the plugin shows a helper at most 32 KiB of an ask's data
+  as JSON (`HELPER_SHOWN_DATA` in the extension SDK, the plugin's `MAX_SHOWN_BODY`) and cuts the
+  rest, so the extractor never relies on the cut: a batch takes the first messages whose data
+  (`JSON.stringify`, as the plugin measures it) fits (`fittingCount`), and the rest go first in the
+  next batch, at once; a backfill's batch goes in parts, one after another. A message too long to
+  fit with the vocabulary and live concerns goes alone.
 - [Model tools](model-tools.md) moves model calls to runners' harness hosts ("Every model call is
   made in a harness host, and harness hosts live in runners"). The spam labels ride on whatever
   path the extractor uses, so they follow it when it moves; nothing here depends on which.
@@ -1232,10 +1238,10 @@ owner allowed that one lookup ([decision 23](#decisions)).
      750 characters of JSON (some 250 to 300 tokens), against some 2,100 in the object form; the
      checker takes either. The helper path's answer limit (2,000 tokens) is unchanged: the
      labels fit beside the extraction's own answer, though a full batch's worst case hasn't been
-     measured. The data the helper shows is cut at 32 KiB, which a batch of 30 long messages can
-     pass already; the task says to label only the messages shown in full, and a ref never
-     labelled is simply not trained. Raising that cut for side asks, or bounding a batch by what
-     is shown, is left to a separate change.
+     measured. The data the helper shows is cut at 32 KiB, which a batch of 30 long messages
+     would pass: the batch is sized to fit instead (see the extractor above), so every message
+     asked about is shown in full. The task still says to label only the messages shown in full,
+     and a ref never labelled is simply not trained.
    - **The checker** (`checkSpamLabel`) takes the answer as untrusted: a ref not asked for, an
      unknown label or reason, a confidence outside 0 to 1 and a second label for a ref are
      refused; spam with no reason is `other` (`extensions/knowledge/spam/reasons.ts`). A
