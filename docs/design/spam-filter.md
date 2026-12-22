@@ -3,8 +3,7 @@
 Status: design agreed, not built; the [steps](#steps) are the plan. The owner accepted every
 recommendation of the draft's open questions (2026-12-22: "Recommendations lgtm"), now the
 [decisions](#decisions); the one without a recommendation, who labels in a group, the owner
-decided the same day ("Owner + group admins"). [The guard](#the-guard)'s use of the filter, added
-after, has [open questions](#open-questions-the-guard) of its own. The design follows
+decided the same day ("Owner + group admins"). The design follows
 the owner's direction (2026-12-22): "Probably the spam filter should be a part of knowledge extension and it may be
 turned on on top of knowledge collection. The haiku classifier can actually train the Bayesian
 classifier, reaching out to the owner only when unsure." And: "Also a spam filter should be
@@ -90,9 +89,9 @@ Non-goals:
 - **Screening what neither knowledge collects nor a model reads:** a stranger's message that is
   only stored, in a chat no project collects, isn't screened ([decision 2](#decisions)).
 - **A shared or downloaded classifier.** Each bot learns from its own labels alone.
-- **Replacing the guard.** Join requests stay the [guard](../guard.md)'s, decided within its
-  powers; the filter gives it a verdict on the applicant's profile and a probation for newcomers'
-  messages, where the owner opts in ([The guard](#the-guard)).
+- **The guard's use of the filter.** Join requests are the [guard](../guard.md)'s; how it uses
+  the filter is designed separately, in [The guard and the spam filter](guard-spam.md)
+  ([decision 30](#decisions)).
 - **Channels** the bot posts in: no incoming messages to screen.
 - **Reports beyond spam** (violence, fraud and Telegram's other reasons) and appeals.
 
@@ -280,6 +279,13 @@ Edits are screened again (a clean message edited into a link is a known trick); 
 the latest version. A message not screened has no mark, which every reader takes as "not
 screened", not "clean".
 
+**Other kinds of input.** The hook's input has a kind: `message` here. A design that uses the
+filter for something else (a person's profile, say) adds a kind with a context of its own
+(`#in:<context>`), and its own features; the classifier, its counts and its labels stay the same.
+Another extension asks the screener for a verdict on such an input with `sdk.screen.ask`, and gives
+it a label with `sdk.screen.label`, with a source and weight from the ones [Training](#training)
+defines. The `path` attribute of the [metrics](#telemetry) takes one value per such use.
+
 ### Coverage
 
 **What knowledge collects is what can be screened.** A screening project screens the messages its
@@ -309,10 +315,6 @@ screened", not "clean".
   common source of group spam): marked and kept out of knowledge, never held, and flagged only
   when the classifier and the model agree on spam ([decision 32](#decisions)).
 
-- **Guarded groups,** where the guard's `spam:` is on: strangers' join requests (their profiles),
-  and a new member's first messages during a probation, whether or not a project collects the
-  group ([The guard](#the-guard)).
-
 The case that matters most is a group a project collects with `all`: its spam would otherwise
 become concerns other sessions find.
 
@@ -337,10 +339,11 @@ and `secretary:` sections of `src/shared/config.ts`, and their guides):
 | **A topic watch** (`watch:` topics)                                                                  | no access                                     | `stranger: { route: triage }` hands their messages to a triage helper; dropped by default ([Watches](../watch.md)).                                                                                                                                                                                                       |
 | **Secretary mode, routed chats**                                                                     | anyone the owner hasn't written to: see below | A chat with `route` on, by its entry or by `secretary.default`, goes to the secretary role, a session, as it comes; with `deliver-edits`, a small model judges their edits too ([Secretary mode](../secretary.md)).                                                                                                       |
 | **Knowledge, secretary chats**                                                                       | the same                                      | A project that collects `secretary` sends every chat's messages to its extractor (covered by the project's own `spam:`, [above](#coverage)).                                                                                                                                                                              |
-| **The guard** (`guard:`)                                                                             | standing `stranger`                           | A `triage` route reads a join request: the applicant's name, username, bio, language ([The guard](../guard.md#routes)). A profile, not a message: screened by the guard's own opt-in, not this flag ([The guard](#the-guard)).                                                                                            |
 | **Welcomes** (`welcome:`)                                                                            | standing `stranger`                           | A `triage`, `delegate` or `agent` route writes the welcome from the newcomer's names and username ([Welcome messages](../welcome.md)). A profile, not a message.                                                                                                                                                          |
 | **Reading back**                                                                                     | no access                                     | A session's history tools read strangers' stored group messages, and `poll_results` their option comments, when a session asks: pulled, not pushed, and marked.                                                                                                                                                           |
 | **A reply's context** (to check)                                                                     | no access                                     | Whether a message from someone with access that replies to a stranger's carries the replied-to text to the session is for step 1 to check.                                                                                                                                                                                |
+
+The guard's join requests are left to [its own design](guard-spam.md).
 
 Watches a session sets itself (`tag_watch`, `topic_watch`) deliver group messages to that
 session, `from: all` included; a session can't set `stranger:`, so strangers' messages reach it
@@ -365,9 +368,7 @@ with access), poll votes (choices, not text), Mini App visitors (not Telegram me
   the envoy's peer settings are not read for it ([decision 15](#decisions)).
   Telegram's chat automation leaves non-contacts to the owner's choice of chats, so a routed
   default (`secretary.default: { route: true }`) is where they reach the role.
-- **For the guard and welcomes:** the standing `stranger`, as those features already define it;
-  the guard's screen is its own ([The guard](#the-guard)), welcomes aren't screened
-  ([decision 30](#decisions)).
+- **For welcomes:** the standing `stranger`, as welcomes already define it.
 - **Never screened on these paths:** the owner, people with access, allowed peer bots, and in
   secretary chats anyone the owner wrote to, listed or labelled ham.
 
@@ -449,135 +450,6 @@ extensions:
 
 No finer settings, per path or per chat, in the first version ([decision 26](#decisions)): they
 come only once the metrics' `path` attribute shows a path or a chat that needs its own answer.
-
-### The guard
-
-The owner's words (2026-12-22): "In a group the spam filter can also be used for the guardian
-mode." The [guard](../guard.md) answers join requests by the applicant's standing and the way the
-request came, from settings or by a small triage model, within Telegram's 10 seconds for a guard
-query. The filter gives it two things: a **verdict on the applicant's profile** before it answers,
-and a **probation** for the first messages of a member it let in. Both are opt-in per group, and
-every choice below that is policy is an [open question](#open-questions-the-guard) with a
-recommendation; none is settled here.
-
-#### What the guard has today
-
-Read from `src/switchboard/guard.ts` and [The guard](../guard.md):
-
-- **Its powers:** approve, decline or queue a join request, through the guard query (the group
-  made the bot its guard) or as an administrator with `can_invite_users`. Nothing else: it doesn't
-  delete, restrict or ban, and it never sees the applicant's messages.
-- **What it reads:** the applicant's names, username, bio, language and Premium status, the group,
-  the standing (`owner`, `allowed`, `stranger`), the source (`owner-invited`, `link`, `direct`) and
-  whether they were in the group before (`rejoin`, from `member_events`).
-- **Who decides a queued request:** the owner, by the notice's Approve and Decline (only the
-  owner's presses count), or anyone with the right in Telegram's own list of join requests, which
-  the guard notices (the person joins; or the request is gone, declined elsewhere or withdrawn,
-  which it can't tell apart).
-- **What it keeps:** the latest request per person and group (`join_requests`: names, username,
-  when, how it was decided, the status); not the bio.
-
-#### Scoring the profile
-
-- **When:** in `onJoinRequest`, once the standing and the source are known and before the route
-  runs, for the standing `stranger` only (the owner and people with access are never screened, as
-  on every other path). The classifier's counts are in memory, so the verdict takes milliseconds
-  of the 10 seconds; no deadline is added. A failed screen gives no verdict, and the guard goes on
-  as today (logged, `knowledge.spam.screen_failed`).
-- **Through the same hook:** the [screening hook](#the-screening-hook) gains a second kind of
-  input, a join request, with the profile and the context `join`; the guard asks it as `app.ts`
-  asks it for a message. The guard stays in the core and knows only a verdict and a score; the
-  classifier stays the knowledge extension's.
-- **Features:** the bio's words, tokenised as a message's text, so a bio and a message advertising
-  the same thing share evidence; the names as `name:<token>` (already a signal); and the signals
-  `#in:join`, `#source:<source>`, `#rejoin`, `#premium`, `#no-username`, `#lang:<code>`,
-  `#bio-link`, `#bio-mention` (a `@username` in the bio), `#no-bio` and `#mixed-script`. Whether
-  profiles and messages share one set of counts is [open question 35](#open-questions-the-guard).
-- **What the verdict changes:** only the guard's answer, within its powers: approve, decline or
-  queue. Which answer `spam` gets, and whether it decides before the triage model or only informs
-  it, are [open questions 36 and 37](#open-questions-the-guard). Recommended: `spam` queues for a
-  person without asking the model; `unsure` goes the configured route; `clean` and `untrained`
-  change nothing.
-- **What the owner sees:** the queued-request notice gains the verdict and the score ("spam
-  filter: spam, 0.97") and a 🚫 **Spam** button beside Approve and Decline
-  ([Labels from the guard's outcomes](#labels-from-the-guards-outcomes)). The session's notice of
-  the request carries the verdict too, marked as the filter's.
-- **Recorded:** the `guard.decision` log and the stored request gain the verdict (`screen`,
-  `screen_score`), so the decisions it changed can be counted.
-
-#### Probation
-
-A member the bot saw join (by a request the guard decided, or by a `chat_member` update while the
-bot is an administrator) is **on probation** in that group for a while: their first messages are
-screened more strictly than a member's.
-
-- **Coverage:** a probation screens the new member's messages in a guarded group whether or not a
-  knowledge project collects it, and whether or not they reach a model: it is the guard's, not
-  knowledge's or routing's ([open question 38](#open-questions-the-guard)). Once it ends, their
-  messages are screened only where the rest of this design screens them.
-- **How long:** a number of messages and a time, whichever ends first; both measured in step 1
-  from how soon spam follows a join in the groups the owner chooses. No number is guessed here.
-- **Stricter how:** a lower `spam` threshold, and every `spam` or `unsure` verdict flagged at once,
-  without waiting for a model's label. The flag goes where the group's flags go
-  ([decision 13](#decisions)), to the owner and the group's administrators.
-- **What happens to the message:** it is already in the group; the bot can't hold it, only delete
-  it. Deleting a message, restricting or banning a member are beyond the guard's powers, so each
-  needs the owner's or an administrator's press on the flag ([Part 2](#in-groups)), unless the
-  owner turns an automatic action on ([open question 39](#open-questions-the-guard)).
-- **Rights:** the probation needs the bot to see the member's messages and their join (an
-  administrator, for `chat_member` updates); acting needs Part 2's rights. Without them it flags
-  and does nothing else, and `info` for the group says what is missing.
-
-#### Labels from the guard's outcomes
-
-Profiles train the classifier as messages do, with the same weights and the per-sender bound. What
-each outcome is worth as a label is [open question 40](#open-questions-the-guard); recommended:
-
-| Outcome                                                                         | Label                                                                                  |
-| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| The owner's **🚫 Spam** on a queued request (declines it too)                   | the profile: spam, the owner's weight                                                  |
-| The owner's **Approve**                                                         | the profile: ham, the owner's weight                                                   |
-| The owner's **Decline**                                                         | none: people are declined for many reasons, as a deleted message isn't a spam label    |
-| Approved in Telegram by someone else                                            | none: Telegram doesn't say who approved, so it can't count as an administrator's label |
-| Declined elsewhere, or withdrawn                                                | none: the guard can't tell them apart                                                  |
-| The triage model's answer                                                       | none, as on every receiving helper's path ([decision 28](#decisions))                  |
-| A member banned later                                                           | none by itself; counted as an outcome (below)                                          |
-| A probation message labelled spam (by the owner, an administrator or the model) | the member's join profile: spam, with that label's weight                              |
-
-- **The join profile is kept** for the probation, as hashed features in the extension's labels
-  table ([Privacy](#privacy)), so a later label on a message can reach it; it is dropped when the
-  probation ends unlabelled.
-- **Bans are an outcome, not a label:** a member banned within the probation, by anyone, is counted
-  against the verdict their profile had (`teleclaude.knowledge.spam.guard.outcomes`), which shows
-  how well profile verdicts predict. It trains nothing, since bans have many reasons; a ban from a
-  flag's ⛔ is already a spam label on the messages, and through them on the profile.
-- **Administrators** label a probation's flags as any of their group's flags
-  ([Group administrators](#group-administrators)); the guard's queued-request notices stay the
-  owner's, as today, unless the owner extends them ([open question 41](#open-questions-the-guard)).
-
-#### Where it is switched on
-
-With the guard's other settings, per group, falling back to the guard's top-level keys, as every
-guard key does. It needs the knowledge extension on (the classifier is its), and is refused at load
-without it ([open question 34](#open-questions-the-guard)):
-
-```yaml
-telegram:
-  my_bot:
-    guard:
-      stranger: { route: triage, model: haiku }
-      spam: # opt-in: a verdict on strangers' join requests, and a probation; absent: none
-        spam: queue # what a spam verdict answers: queue (recommended) or decline (question 36)
-        before-model: true # spam decides without the triage model; false: the model reads the verdict (question 37)
-        probation: # absent: none (question 38)
-          messages: <measured> # step 1
-          time: <measured> # step 1
-          threshold: <measured> # the stricter spam threshold, step 2
-          automatic: [] # nothing without a press; delete only on the owner's word (question 39)
-      groups:
-        -1001234567890:
-          spam: { probation: false } # this group: profiles only
-```
 
 ### The classifier
 
@@ -947,35 +819,29 @@ text anywhere.
   invalid label entry), `knowledge.spam.screen_failed` (warn), `knowledge.spam.reset`.
 - **Metrics:**
 
-  | Metric                                        | Type      | Attributes                   | What                                                                                                       |
-  | --------------------------------------------- | --------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
-  | `teleclaude.knowledge.spam.screened`          | counter   | `context`, `path`, `verdict` | Messages screened (`group`, `private`, `secretary`; `path` below)                                          |
-  | `teleclaude.knowledge.spam.score`             | histogram | `context`                    | Scores                                                                                                     |
-  | `teleclaude.knowledge.spam.screen.duration`   | histogram | `context`                    | Time spent screening (s)                                                                                   |
-  | `teleclaude.knowledge.spam.skipped`           | counter   | `context`                    | Messages kept out of extraction                                                                            |
-  | `teleclaude.knowledge.spam.held`              | counter   | `context`, `path`, `outcome` | Messages held or dropped before a session or helper (`held`, `dropped`, `released`)                        |
-  | `teleclaude.knowledge.spam.model.calls`       | counter   | `mode`, `outcome`            | Label asks (`combined`, `separate`; `ok`, `refused`, …)                                                    |
-  | `teleclaude.knowledge.spam.model.labels`      | counter   | `label`                      | Model labels (`spam`, `ham`, `unsure`)                                                                     |
-  | `teleclaude.knowledge.spam.agreement`         | counter   | `verdict`, `label`           | Classifier verdicts against model labels (agreement rate)                                                  |
-  | `teleclaude.knowledge.spam.overrides`         | counter   | `by`, `of`, `label`          | Owner and admin labels that overrode the model's, an admin's or the classifier's                           |
-  | `teleclaude.knowledge.spam.flags`             | counter   | `reason`, `path`             | Flags sent (`unsure`, `disagreement`, `drift`), and access-request labels                                  |
-  | `teleclaude.knowledge.spam.actions`           | counter   | `action`, `outcome`          | Deletes, bans, restricts, blocks, reports                                                                  |
-  | `teleclaude.knowledge.spam.classifier.labels` | gauge     | `class`, `source`            | Weighted labels in the classifier                                                                          |
-  | `teleclaude.knowledge.spam.guard.answers`     | counter   | `verdict`, `decision`, `by`  | Join requests screened: the profile's verdict against the guard's answer and who gave it                   |
-  | `teleclaude.knowledge.spam.guard.outcomes`    | counter   | `verdict`, `outcome`         | Admitted members by their profile's verdict: `banned` or `labelled-spam` within the probation, or `passed` |
+  | Metric                                        | Type      | Attributes                   | What                                                                                |
+  | --------------------------------------------- | --------- | ---------------------------- | ----------------------------------------------------------------------------------- |
+  | `teleclaude.knowledge.spam.screened`          | counter   | `context`, `path`, `verdict` | Messages screened (`group`, `private`, `secretary`; `path` below)                   |
+  | `teleclaude.knowledge.spam.score`             | histogram | `context`                    | Scores                                                                              |
+  | `teleclaude.knowledge.spam.screen.duration`   | histogram | `context`                    | Time spent screening (s)                                                            |
+  | `teleclaude.knowledge.spam.skipped`           | counter   | `context`                    | Messages kept out of extraction                                                     |
+  | `teleclaude.knowledge.spam.held`              | counter   | `context`, `path`, `outcome` | Messages held or dropped before a session or helper (`held`, `dropped`, `released`) |
+  | `teleclaude.knowledge.spam.model.calls`       | counter   | `mode`, `outcome`            | Label asks (`combined`, `separate`; `ok`, `refused`, …)                             |
+  | `teleclaude.knowledge.spam.model.labels`      | counter   | `label`                      | Model labels (`spam`, `ham`, `unsure`)                                              |
+  | `teleclaude.knowledge.spam.agreement`         | counter   | `verdict`, `label`           | Classifier verdicts against model labels (agreement rate)                           |
+  | `teleclaude.knowledge.spam.overrides`         | counter   | `by`, `of`, `label`          | Owner and admin labels that overrode the model's, an admin's or the classifier's    |
+  | `teleclaude.knowledge.spam.flags`             | counter   | `reason`, `path`             | Flags sent (`unsure`, `disagreement`, `drift`), and access-request labels           |
+  | `teleclaude.knowledge.spam.actions`           | counter   | `action`, `outcome`          | Deletes, bans, restricts, blocks, reports                                           |
+  | `teleclaude.knowledge.spam.classifier.labels` | gauge     | `class`, `source`            | Weighted labels in the classifier                                                   |
 
-  `path` is where the screen was asked from: `knowledge` (a project's collection), a routing
+  `path` is where the screen was asked from: `knowledge` (a project's collection), or a routing
   path: `addressed` (private messages, mentions, replies, commands), `tags`, `topic-watches`,
-  `helpers` (triage, delegate), `secretary-routes`; or `guard` (a join request's profile, with
-  the context `join`, or a probation's message, with `group`); a bounded set. It is what would show
-  that a path needs settings of its own ([decision 26](#decisions)).
+  `helpers` (triage, delegate), `secretary-routes`; a bounded set. It is what would show that a
+  path needs settings of its own ([decision 26](#decisions)).
 
   The model's tokens are the existing metering's (`gen_ai.client.inference.usage.*`, attributed to
   knowledge); a separate call's are told apart from extraction's by its task.
-- **The guard's own** `guard.decision` log gains the verdict and the score; a probation's start
-  and end are logged (`knowledge.spam.probation`, debug: chat, member, how it ended).
-- **Spans:** `knowledge spam screen` (internal, under the update's span; for a join request,
-  under the guard's), the extraction batch's
+- **Spans:** `knowledge spam screen` (internal, under the update's span), the extraction batch's
   span gains the label counts, `knowledge spam label` for a separate call, `knowledge spam press`,
   and `knowledge spam action` with the Bot API call (`telegram <method>`) or an
   `ipc envoy-peer-action` child, whose envoy side has its `mtproto <method>` children as the
@@ -1004,8 +870,6 @@ the owner's bot without their knowledge.
   the admins' chat named for it shows that group's spam to that chat's members
   ([decision 13](#decisions)), so the owner names a chat whose members may see it. A secretary
   chat's flag goes to the owner alone.
-- **Join profiles** (names, bio) go to no model for the filter; their features are kept hashed,
-  only through a probation unless a label keeps them, and the bio is still not stored.
 - **Excluded is never screened:** knowledge's and secretary mode's excludes apply first.
 
 ### Config
@@ -1058,9 +922,9 @@ Still needed:
 - **`sdk.screen`:** `on(handler)` (synchronous, given the message as `observe` would be, with its
   context: the bot's chat or secretary, the routing decision, whether the sender has access;
   returns a verdict or nothing), `covers(handler)` and `mark(chat, message, mark)` for a later
-  label. One screener per bot (the knowledge extension); a second is refused at load. The handler
-  is also given join requests (the profile, the standing, the source, `rejoin`) for the guard, and
-  told when a probation starts and ends.
+  label. One screener per bot (the knowledge extension); a second is refused at load.
+- **`sdk.screen.ask(kind, input)` and `sdk.screen.label(kind, input, label)`** for other
+  extensions, on inputs of a kind the screener declares ([Other kinds of input](#the-screening-hook)).
 - **The mark on events and reads:** `screen` on the `message` and `business-message` events, on
   `StoredMessage` and `StoredSecretaryMessage`, on the events delivered to sessions, and in the
   history tools' and the secretary tool's answers.
@@ -1233,9 +1097,7 @@ owner allowed that one lookup ([decision 23](#decisions)).
    - on a test account, what `deleteBusinessMessages` deletes for the other side, what
      `messages.reportSpam` answers without `report_spam`, whether a block changes the peer
      settings, whether a running mtcute client keeps the peers of updates it receives;
-   - whether a reply to a stranger's message carries the replied-to text to the session;
-   - in guarded groups the owner chooses, how soon after a join spam follows, and how many messages
-     come before it (the probation's length).
+   - whether a reply to a stranger's message carries the replied-to text to the session.
 2. **The classifier core** with its tests: tokenisation (Russian, English, mixed scripts, emoji,
    numbers), weighted counts, scores, overrides, relabelling, forgetting; its learning curve on
    the step 1 sample, prefixes, bigrams and a per-chat prior kept only where they help.
@@ -1244,16 +1106,12 @@ owner allowed that one lookup ([decision 23](#decisions)).
 4. **The strangers' screen:** the opt-in, the paths (tags, topic watches, secretary routes first),
    mark, hold and drop before the hand-over, and the access request's 🚫 Spam button. It needs only
    the local classifier and the owner's labels, so it comes before any model labels.
-5. **The guard:** profiles through the hook, the `guard.spam` settings, the answer to a spam
-   verdict, the notice's verdict and 🚫 Spam button, the labels from its outcomes; then the
-   probation and its flags. Like step 4 it needs only the local classifier and the owner's labels;
-   the probation's actions wait for step 7. Built as the open questions 34–41 are answered.
-6. **Labels in the extraction pass:** the task's addition, the checker's, concerns from spam
+5. **Labels in the extraction pass:** the task's addition, the checker's, concerns from spam
    refused, the classifier trained, flags on unsure and disagreement, the `/concerns` Spam page,
    telemetry; the backfill's labels.
-7. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks.
-8. **Secretary chats:** their signals and flags, delete through chat automation.
-9. **Block and report** through the envoy: the request, its checks, its audit, the button.
+6. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks.
+7. **Secretary chats:** their signals and flags, delete through chat automation.
+8. **Block and report** through the envoy: the request, its checks, its audit, the button.
 
 ## Decisions
 
@@ -1315,61 +1173,16 @@ it, and where the measurement starts.
     constrained model call on the unsure band as an opt-in; never the receiving helper's answer.
 29. **Access requests and refusals for strangers marked spam:** as usual; `quiet` is an option the
     owner may turn on once the classifier is trained.
-30. **The guard's and welcomes' paths:** the guard is screened, by an opt-in of its own (the
-    owner's words, 2026-12-22: "In a group the spam filter can also be used for the guardian
-    mode"; this replaces "not screened at first"), as [The guard](#the-guard) has it, its policy
-    in [open questions 34–41](#open-questions-the-guard); welcomes are not screened.
+30. **The guard's and welcomes' paths:** the guard's use of the filter is designed separately, as
+    the extension functionality the guard is (the owner's words, 2026-12-22: "The guard mode goes
+    to a separate design as it is an extension functionality"), in
+    [The guard and the spam filter](guard-spam.md); welcomes are not screened.
 31. **Bots and channel posts on strangers' paths:** left to the projects' `spam:` and knowledge's
     bot exclude; revisited if step 1 shows a bot reaching a helper by a strangers' path.
 32. **People with access under a project's `spam:`:** marked and kept out of knowledge, never
     held; flagged only when the classifier and the model agree on spam.
 33. **People with access on `from: all` watch paths:** screened and marked, never held or dropped
     by the routing flag.
-
-### Open questions: the guard
-
-New with the guard (2026-12-22), for the owner to answer; each has a recommendation, none is
-settled.
-
-34. **Where the guard's switch lives:** under `guard:` per group, falling back to its top-level
-    keys, needing the knowledge extension on (refused at load without it); or under
-    `extensions.knowledge.spam.guard`. _Recommended:_ under `guard:`, where every other answer to
-    a join request is set, so one place says what the guard does in a group.
-35. **Profiles and messages in one set of counts:** one classifier, profiles told apart by
-    `#in:join` and sharing the bio's words with messages; or profiles in counts of their own.
-    _Recommended:_ one, as decision 11 has for contexts; step 2 measures whether profiles skew
-    messages' verdicts, and splits them only if they do.
-36. **What a spam verdict answers:** `queue` (a person decides; with a guard query, "leave it to
-    the other administrators"), or `decline`, which is within the guard's powers but turns a
-    stranger away on the classifier's word. _Recommended:_ `queue`, with `decline` the owner's
-    choice per group once the `guard.answers` counts show the verdicts agree with the owner's.
-37. **The verdict and the triage model:** `spam` answers without asking the model (cheaper, and
-    the profile written to steer the model never reaches it), or the model reads the verdict and
-    the score as data and decides. _Recommended:_ `spam` answers without the model; `unsure`,
-    `clean` and `untrained` go the configured route, the model not told the verdict (so its
-    answers stay comparable with the filter's).
-38. **Probation:** on with the guard's `spam:`, off, or a separate switch; and whether it covers
-    members who joined without the guard (a `chat_member` join while the bot is an
-    administrator). _Recommended:_ a separate switch, off until the owner turns it on, covering
-    every join the bot sees in a guarded group, since join-and-post spam needn't come through a
-    request.
-39. **Automatic actions in a probation:** none (every delete, restrict or ban needs a press), or
-    an automatic delete of a probation message on the classifier's spam, or a restriction on
-    admission until the probation ends. _Recommended:_ none; on the owner's word, `automatic:
-    [delete]` for probation messages where the classifier says spam, as decision 19 allows
-    elsewhere only where the model agrees too (a newcomer's first messages are the riskiest and
-    the cheapest to lose); never an automatic ban or restriction.
-40. **Labels from the guard's outcomes:** as the table in
-    [Labels from the guard's outcomes](#labels-from-the-guards-outcomes): the owner's 🚫 Spam and
-    Approve label, a plain Decline doesn't, approvals and declines made in Telegram don't, bans
-    are counted but don't label, a probation message's spam label reaches the join profile.
-    _Recommended:_ that table; a ban within the probation becomes a weak spam label only if the
-    `guard.outcomes` counts show bans there are almost always spam.
-41. **Administrators and the guard's notices:** the queued-request notices stay the owner's (as
-    the guard has them), or go to the group's admins' chat too ([decision 13](#decisions)), where
-    administrators with `can_invite_users` may Approve, Decline and 🚫 Spam. _Recommended:_ the
-    owner's only for now; administrators already decide requests in Telegram's own list, and
-    extending the notices changes the guard itself, which is better done as its own change.
 
 ### Checks, not questions
 
