@@ -25,6 +25,8 @@ import {
   type FormContext,
   type FormDefinition,
   type FormField,
+  type FormLive,
+  type FormOutcome,
   type FormView,
   pagedRows,
   pageOf,
@@ -70,6 +72,11 @@ export interface BackfillFormDeps {
     threadId: number | undefined,
   ): string | undefined;
   stop(): boolean;
+  /**
+   * Calls `ended` once with the closing line (HTML) when the owner's run under way ends, however
+   * it ends; returns what stops the watch.
+   */
+  whenEnded(ended: (html: string) => void): () => void;
   lazy: {
     /** The config's `envoy.lazy-backfill`, which wins; none: the owner's setting counts. */
     configured(): LazyBackfill | undefined;
@@ -99,6 +106,10 @@ export interface BackfillState {
   span: BackfillSpan;
   /** What the last step did (shown under the title). */
   done?: string;
+  /** The owner confirmed: the action starts the run (else it shows the confirmation). */
+  confirmed?: boolean;
+  /** Opened while the owner's run goes on: the action follows it instead of starting one. */
+  follow?: boolean;
 }
 
 /** The span choices, as the dialogue offers them (and Full history, and another span). */
@@ -189,6 +200,21 @@ export function backfillForm(
       delete ctx.state.done;
       return run(ctx);
     };
+  // While the owner's run goes on, the dialogue shows it with Stop alone, and once it ends the
+  // message keeps its last line without buttons.
+  let unwatch: (() => void) | undefined;
+  const follow = (live: FormLive<BackfillState>): FormOutcome => {
+    unwatch?.();
+    const off = deps.whenEnded((html) => {
+      off();
+      if (unwatch === off) {
+        unwatch = undefined;
+      }
+      live.update((c) => c.finish(`${head("Backfill")}\n\n${html}`));
+    });
+    unwatch = off;
+    return { view: { id: "running" } };
+  };
 
   const names = (state: BackfillState, chats: readonly number[]): string => {
     const byId = new Map(state.picked.map((person) => [person.chatId, person]));
@@ -354,6 +380,36 @@ export function backfillForm(
         back: "⬅️ Back",
       };
     },
+    running: () => {
+      const running = deps.running();
+      return {
+        html: [
+          head("Backfill"),
+          "",
+          "📥 The backfill started: a message shows how far it got.",
+          ...(running === undefined ? [] : [esc(running)]),
+        ].join("\n"),
+        rows: [
+          [
+            {
+              text: "⏹ Stop the backfill",
+              run: (c) => {
+                unwatch?.();
+                unwatch = undefined;
+                c.finish(
+                  `${head("Backfill")}\n\n${
+                    deps.stop()
+                      ? "⏹ The backfill is stopped; what it imported stays."
+                      : "No backfill is under way."
+                  }`,
+                );
+              },
+            },
+          ],
+        ],
+        back: false,
+      };
+    },
     confirm: (_ref, ctx) => {
       const state = ctx.state;
       const follows = deps.followUps().follows;
@@ -373,14 +429,8 @@ export function backfillForm(
             {
               text: "📥 Start",
               run: pressed((c) => {
-                const since =
-                  c.state.span.ms === undefined ? undefined : deps.now() - c.state.span.ms;
-                const error = deps.start(c.state.account, chosen(c.state), since, c.state.threadId);
-                c.state.done =
-                  error === undefined
-                    ? "📥 The backfill started: a message shows how far it got."
-                    : `The backfill didn't start: ${esc(error)}`;
-                c.home();
+                c.state.confirmed = true;
+                c.act();
               }),
             },
           ],
@@ -416,6 +466,8 @@ export function backfillForm(
     loading: `${head("Backfill")}\n\n<i>Opening…</i>`,
     cancelled: "📥 Closed: nothing was started.",
     closed: () => {
+      unwatch?.();
+      unwatch = undefined;
       void deps.closePickers();
     },
     title: (state) => {
@@ -440,29 +492,29 @@ export function backfillForm(
       return lines.join("\n");
     },
     fields,
-    extraRows: () =>
-      deps.ownRun()
-        ? [
-            [
-              {
-                text: "⏹ Stop the backfill",
-                run: pressed((c) => {
-                  c.state.done = deps.stop()
-                    ? "⏹ The backfill is stopped; what it imported stays."
-                    : "No backfill is under way.";
-                }),
-              },
-            ],
-          ]
-        : [],
-    missing: (state) => (state.picked.length === 0 ? "Choose the people first." : undefined),
+    missing: (state) =>
+      state.follow !== true && state.picked.length === 0 ? "Choose the people first." : undefined,
     view: (ref, ctx) => {
       const draw = views[ref.id];
       return draw === undefined ? { html: "?", rows: [] } : draw(ref, ctx);
     },
     action: {
       button: "➡️ Review and start",
-      run: async () => ({ view: { id: "confirm" } }),
+      run: async (state, _progress, live) => {
+        if (state.follow === true) {
+          delete state.follow;
+          return deps.ownRun() ? follow(live) : { retry: "No backfill is under way now." };
+        }
+        if (state.confirmed !== true) {
+          return { view: { id: "confirm" } };
+        }
+        delete state.confirmed;
+        const since = state.span.ms === undefined ? undefined : deps.now() - state.span.ms;
+        const error = deps.start(state.account, chosen(state), since, state.threadId);
+        return error === undefined
+          ? follow(live)
+          : { retry: `The backfill didn't start: ${error}` };
+      },
     },
     init: async (input) => {
       if (!deps.secretary()) {
@@ -476,6 +528,7 @@ export function backfillForm(
           refuse: `${head("Backfill")}\n\nA backfill reads your chats through your own Telegram account, and this bot uses none yet: set it up with /envoy (docs/envoy.md).`,
         };
       }
+      const following = deps.ownRun();
       return {
         state: {
           account,
@@ -483,7 +536,10 @@ export function backfillForm(
           picked: [],
           backfilled: [...deps.backfilled(account)],
           span: { ms: parseDuration("1y") },
+          ...(following && { follow: true }),
         },
+        // Opened while the owner's run goes on: it shows that run, with Stop alone.
+        ...(following && { act: true as const }),
       };
     },
   };
