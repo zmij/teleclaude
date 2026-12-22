@@ -12,6 +12,8 @@ import {
   type AppsConfig,
   type AppsOutcome,
   BEARER_TTL_MS,
+  chatOfScopeKey,
+  chatScopeKey,
   checkMount,
   DAY_MS,
   DEFAULT_STORAGE_BYTES,
@@ -542,8 +544,17 @@ export class AppsService {
     const openedIn = request.launch?.threadId;
     const context: AppRunContext = {
       // Its own app's only: the app's id is put over anything the code names.
+      // A chat namespace's keys are the run's chat's unless the code names another.
       storage: async (args) => {
-        const action = parseAppsAction({ ...args, kind: "storage", app: app.id });
+        const runChat =
+          typeof args.ns === "string" &&
+          app.spec.storage[args.ns]?.scope === "chat" &&
+          args.chat === undefined &&
+          args.chatInstance === undefined &&
+          args.op !== "list"
+            ? runChatArgs(request.launch)
+            : {};
+        const action = parseAppsAction({ ...args, ...runChat, kind: "storage", app: app.id });
         return (await this.run(action as AppsAction, by)).storage;
       },
       push: async (args) => {
@@ -637,10 +648,12 @@ export class AppsService {
         op: request.op,
       });
       if (spec.notify) {
-        // Open pages that may read the namespace (in user scope: that person's) hear of it.
+        // Open pages that may read the namespace (in user scope: that person's; in
+        // chat scope: those opened from that chat) hear of it.
         const perUser = spec.scope === "user" && scopeKey !== undefined && scopeKey !== "";
+        const perChat = spec.scope === "chat" && scopeKey !== undefined;
         this.channels.push(app.id, {
-          channel: perUser ? "user" : "app",
+          channel: perUser ? "user" : perChat ? "chat" : "app",
           type: "storage",
           data: {
             ns,
@@ -655,6 +668,7 @@ export class AppsService {
           audience: {
             right: spec.read,
             ...(perUser && { userId: Number(scopeKey) }),
+            ...(perChat && { chatKey: scopeKey }),
           },
         });
       }
@@ -734,14 +748,34 @@ export class AppsService {
           (declared.length > 0 ? ` (it has ${declared.join(", ")})` : ""),
       );
     }
+    const namesChat = action.chat !== undefined || action.chatInstance !== undefined;
     let scopeKey: string | undefined = "";
     if (spec.scope === "user") {
       scopeKey = action.user === undefined ? undefined : String(action.user);
       if (scopeKey === undefined && action.op !== "list") {
         throw new AppsError(`${action.ns} is per person: give user, whose key it is`);
       }
-    } else if (action.user !== undefined) {
-      throw new AppsError(`${action.ns} is shared by the app: leave out user`);
+      if (namesChat) {
+        throw new AppsError(`${action.ns} is per person: leave out chat`);
+      }
+    } else if (spec.scope === "chat") {
+      scopeKey = chatScopeKey({
+        ...(action.chat !== undefined && { chatId: action.chat }),
+        ...(action.thread !== undefined && { threadId: action.thread }),
+        ...(action.chatInstance !== undefined && { chatInstance: action.chatInstance }),
+      });
+      if (scopeKey === undefined && action.op !== "list") {
+        throw new AppsError(
+          `${action.ns} is per chat: give chat (and thread, for a topic), or chatInstance, whose key it is`,
+        );
+      }
+      if (action.user !== undefined) {
+        throw new AppsError(`${action.ns} is per chat: leave out user`);
+      }
+    } else if (action.user !== undefined || namesChat) {
+      throw new AppsError(
+        `${action.ns} is shared by the app: leave out ${action.user !== undefined ? "user" : "chat"}`,
+      );
     }
     const answer = this.storage(app, action.ns, scopeKey, {
       op: action.op,
@@ -757,7 +791,13 @@ export class AppsService {
       }
       throw new AppsError(answer.message);
     }
-    const where = `${app.id} ${action.ns}${scopeKey !== undefined && scopeKey !== "" ? ` (user ${scopeKey})` : ""}`;
+    const whose =
+      scopeKey === undefined || scopeKey === ""
+        ? ""
+        : spec.scope === "chat"
+          ? ` (chat ${describeStorageChat(scopeKey)})`
+          : ` (user ${scopeKey})`;
+    const where = `${app.id} ${action.ns}${whose}`;
     const summaries: Record<string, string> = {
       get: `${where}: ${action.key}`,
       set: `Set ${action.key} in ${where}`,
@@ -2174,6 +2214,29 @@ export class AppsService {
       this.#apps.set(app.id, { ...rest, lastUsedAt: now });
     }
   }
+}
+
+/** A run's chat as a storage action's arguments: the chat (and topic), else its chat instance. */
+function runChatArgs(launch: AppLaunchChat | undefined): Record<string, unknown> {
+  if (launch?.chatId !== undefined) {
+    return {
+      chat: launch.chatId,
+      ...(launch.threadId !== undefined && { thread: launch.threadId }),
+    };
+  }
+  return launch?.chatInstance === undefined ? {} : { chatInstance: launch.chatInstance };
+}
+
+/** A chat namespace's scope key, for a summary: `-100123`, `-100123 topic 57` or `instance -42`. */
+function describeStorageChat(scopeKey: string): string {
+  const chat = chatOfScopeKey(scopeKey);
+  if (chat === undefined) {
+    return scopeKey;
+  }
+  if ("chatInstance" in chat) {
+    return `instance ${chat.chatInstance}`;
+  }
+  return chat.thread === undefined ? String(chat.chat) : `${chat.chat} topic ${chat.thread}`;
 }
 
 /** A chat's type as its id tells it: people's chats are positive, `-100…` ids supergroups. */

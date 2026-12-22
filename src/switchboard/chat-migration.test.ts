@@ -153,6 +153,31 @@ describe("moving a chat's rows (rekeyChat)", () => {
     ]);
   });
 
+  it("moves apps' per-chat storage, topics included, and leaves other chats' and scopes' alone", () => {
+    const put = (scopeKey: string, key: string, value: string) =>
+      db
+        .prepare(
+          "INSERT INTO app_storage (app, ns, scope_key, key, value, bytes, updated_at) VALUES ('game', 'board', ?, ?, ?, 1, 1)",
+        )
+        .run(scopeKey, key, value);
+    put(`c${OLD}`, "turn", '"old"');
+    put(`c${OLD}/57`, "turn", '"old topic"');
+    put(`c${OLD}`, "score", '"old score"');
+    put(`c${NEW}`, "score", '"new score"');
+    put(`c${OLD}9`, "turn", '"another chat"');
+    put(String(-OLD), "turn", '"a person"');
+    expect(store.moveChat(OLD, NEW)).toEqual({ app_storage: 2 });
+    expect(
+      db.prepare("SELECT scope_key, key, value FROM app_storage ORDER BY scope_key, key").all(),
+    ).toEqual([
+      { scope_key: String(-OLD), key: "turn", value: '"a person"' },
+      { scope_key: `c${NEW}`, key: "score", value: '"new score"' },
+      { scope_key: `c${NEW}`, key: "turn", value: '"old"' },
+      { scope_key: `c${NEW}/57`, key: "turn", value: '"old topic"' },
+      { scope_key: `c${OLD}9`, key: "turn", value: '"another chat"' },
+    ]);
+  });
+
   it("knows every column of the store that holds a chat id", () => {
     const listed = new Set(
       [...CHAT_COLUMNS, ...UNMOVED_CHAT_COLUMNS].map(({ table, column }) => `${table}.${column}`),

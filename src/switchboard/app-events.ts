@@ -13,7 +13,8 @@ import {
 /**
  * Live updates for apps (#157): each app's open pages hold an event stream
  * (`<mount>_tc/events`, server-sent events), and get the events they may
- * see: `app` (everyone who may open the app), `user` (one person), `_version`
+ * see: `app` (everyone who may open the app), `user` (one person), `chat` (the
+ * pages opened from one chat: per-chat storage), `_version`
  * (a new version was published) and channels the session names with
  * `app_push`. Storage writes in a `notify` namespace and async model answers
  * are events too.
@@ -35,6 +36,8 @@ export interface EventAudience {
   access?: RouteAccess;
   /** A storage namespace's read right (`notify`). */
   right?: StorageRight;
+  /** Only pages opened from this chat (the `chat` channel: a chat namespace's scope key). */
+  chatKey?: string;
 }
 
 /** The person a stream is for: a Telegram user, or an unidentified visitor of a public app. */
@@ -42,6 +45,8 @@ export interface StreamPerson {
   userId?: number;
   /** "owner" decides owner-only rules; "public" is a visitor of a public app. */
   access: string;
+  /** The chat the app was opened from, as a chat namespace's scope key (chatScopeKey). */
+  chatKey?: string;
 }
 
 export interface AppEvent {
@@ -78,6 +83,9 @@ export type SubscribeResult =
 export function canSee(audience: EventAudience, person: StreamPerson): boolean {
   const owner = person.access === "owner";
   if (audience.userId !== undefined && person.userId !== audience.userId) {
+    return false;
+  }
+  if (audience.chatKey !== undefined && person.chatKey !== audience.chatKey) {
     return false;
   }
   if (audience.access !== undefined && audience.access !== "app") {

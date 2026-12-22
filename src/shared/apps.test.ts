@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   type AppSpec,
   appCsp,
+  chatOfScopeKey,
+  chatScopeKey,
   checkFilePath,
   checkMount,
   checkStorageKey,
@@ -299,7 +301,6 @@ describe("parseAppSpec", () => {
       {
         storage: {
           Bad: {},
-          chats: { scope: "chat" },
           odd: { scope: "room", read: "all", "max-keys": 0, "max-value": "1MiB", colour: "red" },
         },
       },
@@ -308,13 +309,35 @@ describe("parseAppSpec", () => {
     );
     expect("errors" in result && result.errors).toEqual([
       "storage.Bad: namespace names are 1-40 of a-z, 0-9 and -",
-      "storage.chats.scope chat needs the Telegram launch, which isn't available yet",
       "storage.odd: unknown colour (scope, read, write, max-keys, max-value, notify)",
-      "storage.odd.scope must be app or user",
+      "storage.odd.scope must be app, user or chat",
       "storage.odd.read must be owner, access or none",
       "storage.odd.max-keys must be from 1 to 10000",
       "storage.odd.max-value must be from 1 to 65536",
     ]);
+  });
+
+  it("takes chat namespaces, shared by a chat's people and the owner's to write", () => {
+    const spec = parseAppSpec({ storage: { board: { scope: "chat" } } }, {}, options);
+    expect("errors" in spec).toBe(false);
+    expect((spec as AppSpec).storage.board).toMatchObject({
+      scope: "chat",
+      read: "access",
+      write: "owner",
+    });
+  });
+
+  it("keys a chat namespace by the chat and topic, else by Telegram's chat instance", () => {
+    expect(chatScopeKey({ chatId: -1001, threadId: 57, chatInstance: "-9" })).toBe("c-1001/57");
+    expect(chatScopeKey({ chatId: -1001, chatInstance: "-9" })).toBe("c-1001");
+    expect(chatScopeKey({ chatInstance: "-9" })).toBe("i-9");
+    expect(chatScopeKey({})).toBeUndefined();
+    expect(chatOfScopeKey("c-1001/57")).toEqual({ chat: -1001, thread: 57 });
+    expect(chatOfScopeKey("c42")).toEqual({ chat: 42 });
+    expect(chatOfScopeKey("i-9")).toEqual({ chatInstance: "-9" });
+    for (const odd of ["", "42", "c", "cx", "i", "ix", "c-1/x"]) {
+      expect(chatOfScopeKey(odd)).toBeUndefined();
+    }
   });
 
   it("parses storage routes, their access and limits, and refuses writes on GET", () => {
@@ -724,6 +747,23 @@ describe("parseAppsAction", () => {
     expect(() =>
       parseAppsAction({ kind: "storage", app: "p", ns: "v", op: "list", limit: 500 }),
     ).toThrow(/limit/);
+  });
+
+  it("names a chat namespace's chat and topic, or its chat instance", () => {
+    const base = { kind: "storage", app: "p", ns: "board", op: "get", key: "turn" };
+    expect(parseAppsAction({ ...base, chat: -1001, thread: 57 })).toEqual({
+      ...base,
+      chat: -1001,
+      thread: 57,
+    });
+    expect(parseAppsAction({ ...base, chatInstance: "-42" })).toEqual({
+      ...base,
+      chatInstance: "-42",
+    });
+    expect(() => parseAppsAction({ ...base, chat: 0 })).toThrow(/chat must be/);
+    expect(() => parseAppsAction({ ...base, thread: 57 })).toThrow(/with its chat/);
+    expect(() => parseAppsAction({ ...base, chatInstance: "x" })).toThrow(/chat_instance/);
+    expect(() => parseAppsAction({ ...base, chat: -1, chatInstance: "-42" })).toThrow(/not both/);
   });
 });
 

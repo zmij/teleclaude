@@ -50,7 +50,7 @@ export const APPS_SCHEMA = `
 
 /**
  * Mini App storage (schema 34): the values apps keep, per namespace and
- * scope (`""` for the app, the user id for per-person namespaces). Values
+ * scope (`""` for the app, the user id for per-person namespaces, the chat for per-chat ones: chatScopeKey). Values
  * are JSON text; `bytes` counts the key and the value, for the app's cap.
  * Survives new versions and moves; goes when the app is forgotten (a week
  * after discard).
