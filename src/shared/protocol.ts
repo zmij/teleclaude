@@ -1346,6 +1346,11 @@ type RequestKind =
       account: string;
       state: AccountStateName;
       until?: number;
+      /**
+       * The owner was told of this state through another bot the account links to: this
+       * switchboard takes it without a notice (one notice per account, not one per bot).
+       */
+      toldElsewhere?: true;
     }
   /**
    * A step of a login the bot's owner started from the bot (an `envoy-login` event): a QR link
@@ -4291,14 +4296,25 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           ...(typeof error === "string" && { error: error.slice(0, 500) }),
         };
       }
-      const { state, until } = record;
+      const { state, until, toldElsewhere } = record;
       if (!isAccountState(state)) {
         throw new ProtocolError(`state must be one of ${ACCOUNT_STATES.join(", ")}`);
       }
       if (until !== undefined && (typeof until !== "number" || !Number.isSafeInteger(until))) {
         throw new ProtocolError("until must be a time in ms since epoch");
       }
-      return { id, type, sessionId, account, state, ...(until !== undefined && { until }) };
+      if (toldElsewhere !== undefined && toldElsewhere !== true) {
+        throw new ProtocolError("toldElsewhere must be true when given");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        account,
+        state,
+        ...(until !== undefined && { until }),
+        ...(toldElsewhere === true && { toldElsewhere: true }),
+      };
     }
     case "model-capabilities": {
       const facts = parseModelFacts(record.facts);

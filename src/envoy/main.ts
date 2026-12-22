@@ -43,7 +43,8 @@ export const ENVOY_USAGE = `Usage:
   teleclaude envoy stop
       Stop it; the next login, or a runner whose bots use an account, starts it again.
   teleclaude envoy install
-      Install its library (mtcute, with its native SQLite) for this Node, with npm.
+      Install its library (mtcute, with its native SQLite) for this Node, with npm. The envoy
+      does it by itself when it can't load it (after an upgrade); this is the manual way.
   teleclaude envoy run
       Run it here, in the foreground.
 
