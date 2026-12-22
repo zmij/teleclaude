@@ -1205,6 +1205,10 @@ export interface SessionTopics {
   status(): Promise<number | undefined>;
   /** Makes a thread (a runner session's) an identity's own topic. */
   adopt(identity: string, threadId: number): void;
+  /** The topic made by this name (`runnerTopic`), if there is one, without creating anything. */
+  named?(name: string): number | undefined;
+  /** Forgets a thread as a topic by name: a later `runnerTopic` of that name makes a new one. */
+  forgetNamed?(threadId: number): void;
   /**
    * An identity's own topic that Telegram says is gone (the owner deleted it):
    * made again, named after the session; undefined when it could not be.
@@ -1943,6 +1947,14 @@ export class SwitchboardServer {
       connection: ConnectionId;
       threadId?: number;
       name: string;
+      /**
+       * Its topic is one by its name (`runnerTopic`): it linked before its identity was known.
+       * `made`: that topic was made for this link (it didn't exist before). Once its session
+       * attaches under an identity with a topic of its own, it moves there (#runTopicSync).
+       */
+      byName?: { made: boolean };
+      /** It takes `runner-place` events; an older runner's link is closed to move it instead. */
+      placeEvents?: boolean;
       /**
        * The runner process's own link (`runner-link`), keyed by its link key, not a session's:
        * no topic, no terminal, no harness commands; spawns, queries and model calls only.
@@ -5152,11 +5164,22 @@ export class SwitchboardServer {
         if (threadId === undefined && runner?.threadId !== undefined) {
           topics.adopt(identity, runner.threadId);
           threadId = runner.threadId;
+          // Its topic by name is its identity's own now: nothing to move.
+          delete runner.byName;
         } else if (threadId === undefined && threaded) {
           threadId = await topics.ensure(identity, waitingLabel ?? name);
         }
         if (threadId === undefined) {
           continue;
+        }
+        if (
+          runner?.byName !== undefined &&
+          runner.threadId !== undefined &&
+          runner.threadId !== threadId
+        ) {
+          // Its runner linked in a topic by its name before the identity was known (an older
+          // runner after a new conversation): it moves to the identity's own topic.
+          this.#moveRunner(session.sessionId, runner, threadId);
         }
         const label = waitingLabel ?? runner?.name ?? name;
         const state = this.#ownTopics.get(identity);
@@ -6124,6 +6147,55 @@ export class SwitchboardServer {
       );
     }, this.#options.topicStatusDelayMs ?? TOPIC_STATUS_DELAY_MS);
     current.timer.unref?.();
+  }
+
+  /**
+   * Moves a runner linked in a topic by its name to its identity's own topic, `to`: the
+   * switchboard's record at once, the runner by a `runner-place` event, or (an older runner,
+   * which takes none) by closing its link, so it links again and takes the identity's topic.
+   * The topic by name, when it was made for this link and no other runner talks there, is
+   * stray: forgotten (nothing goes there by that name again) and closed, as an ended spawn's
+   * is, keeping what was posted there; it is not deleted.
+   */
+  #moveRunner(
+    sessionId: string,
+    runner: {
+      connection: ConnectionId;
+      threadId?: number;
+      byName?: { made: boolean };
+      placeEvents?: boolean;
+    },
+    to: number,
+  ): void {
+    const from = runner.threadId;
+    const made = runner.byName?.made === true;
+    delete runner.byName;
+    runner.threadId = to;
+    this.#log(
+      `session ${sessionId}: its runner moves from the topic ${from} by its name to its identity's topic ${to}`,
+    );
+    if (from !== undefined) {
+      const status = this.#topicStatus.get(from);
+      if (status?.timer !== undefined) {
+        clearTimeout(status.timer);
+      }
+      this.#topicStatus.delete(from);
+      const shared = [...this.#runners.values()].some(
+        (other) => other !== runner && other.threadId === from,
+      );
+      if (made && !shared) {
+        this.#options.sessionTopics?.forgetNamed?.(from);
+        void this.#closeTopic(from, `session ${sessionId}'s runner, moved to its identity's topic`);
+      }
+    }
+    if (runner.placeEvents === true) {
+      this.#write(runner.connection, {
+        type: "event",
+        event: { type: "runner-place", chatId: this.#options.ownerChatId, threadId: to },
+      });
+    } else {
+      this.#connections.get(runner.connection)?.destroy();
+    }
   }
 
   /**
@@ -7166,6 +7238,18 @@ export class SwitchboardServer {
     }
     if (request.type === "register" && holder === undefined) {
       this.#sessionOwners.set(sessionId, owner);
+    }
+    if (
+      request.type === "runner" &&
+      request.identity !== undefined &&
+      !this.#identityIsUsers(request.identity, principal.user)
+    ) {
+      // As an attach's claim: another user's identity (and its topic) is not taken.
+      this.#log(
+        `runner of session ${sessionId} of ${principal.user}: another user's identity, not taken`,
+      );
+      const { identity: _dropped, ...rest } = request;
+      return rest;
     }
     if (request.type === "attach") {
       // The user is the proven one; another user's identity is not presented.
@@ -9224,15 +9308,23 @@ export class SwitchboardServer {
       }
       case "runner": {
         let threadId: number | undefined;
-        // A runner session's topic is its identity's own topic (#225), when it has an identity.
-        const identity = this.#identities.get(sessionId) ?? this.#knownIdentity(sessionId);
+        // A runner session's topic is its identity's own topic (#225), when it has an identity:
+        // the attached one's, else the one its runner names (a new conversation, under a new
+        // harness id, before its session attached), else the one its harness id last had.
+        const identity = this.#runnerIdentity(sessionId, request.identity);
         const topics = this.#options.sessionTopics;
+        let byName: { made: boolean } | undefined;
         this.#runnersLinking.add(sessionId);
         try {
-          threadId =
-            identity !== undefined && topics !== undefined
-              ? await topics.ensure(identity.id, request.name, true)
-              : await this.#options.runnerTopic?.(request.name);
+          if (identity !== undefined && topics !== undefined) {
+            threadId = await topics.ensure(identity.id, request.name, true);
+          } else {
+            const before = topics?.named?.(request.name);
+            threadId = await this.#options.runnerTopic?.(request.name);
+            if (threadId !== undefined) {
+              byName = { made: before === undefined };
+            }
+          }
         } catch (error) {
           this.#log(`the topic for runner session ${sessionId}: ${(error as Error).message}`);
         } finally {
@@ -9244,6 +9336,8 @@ export class SwitchboardServer {
           connection,
           name: wrapName,
           ...(threadId !== undefined && { threadId }),
+          ...(byName !== undefined && { byName }),
+          ...(request.placeEvents === true && { placeEvents: true }),
           ...(request.spawnDefault !== undefined && { spawnDefault: request.spawnDefault }),
           ...(request.harness === true && { harness: true }),
           ...(request.spawnProtocol !== undefined && { spawnProtocol: request.spawnProtocol }),
@@ -12278,7 +12372,7 @@ export class SwitchboardServer {
       const threadId = this.#spawnTopic(answer.ended);
       this.#forgetSpawnWork([answer.ended]);
       if (threadId !== undefined) {
-        await this.#closeTopic(threadId, control.name);
+        await this.#closeTopic(threadId, `ended spawn ${control.name}`);
       }
     }
     return answer;
@@ -12329,17 +12423,20 @@ export class SwitchboardServer {
     );
   }
 
-  /** Closes an ended spawn's topic; a failure is logged, the spawn is ended all the same. */
-  async #closeTopic(threadId: number, name: string): Promise<void> {
+  /**
+   * Closes a topic of the owner's chat no session talks in any more: an ended spawn's, or the
+   * one a runner was moved out of (`what` names it in the log). A failure is logged, nothing more.
+   */
+  async #closeTopic(threadId: number, what: string): Promise<void> {
     const close = this.#options.closeRunnerTopic;
     if (close === undefined) {
       return;
     }
     try {
       await close(threadId);
-      this.#log(`closed the topic of ended spawn ${name}`);
+      this.#log(`closed the topic of ${what}`);
     } catch (error) {
-      this.#log(`closing the topic of ended spawn ${name} failed: ${(error as Error).message}`);
+      this.#log(`closing the topic of ${what} failed: ${(error as Error).message}`);
     }
   }
 
@@ -14765,6 +14862,7 @@ export class SwitchboardServer {
       const runner = this.#runners.get(sessionId);
       if (topics.known(identity.id) === undefined && runner?.threadId !== undefined) {
         topics.adopt(identity.id, runner.threadId);
+        delete runner.byName;
       }
       return await topics.ensure(identity.id, identity.name);
     } catch (error) {
@@ -15063,6 +15161,32 @@ export class SwitchboardServer {
       }
     }
     return base;
+  }
+
+  /**
+   * The identity whose topic a linking runner takes: the one its session is attached under;
+   * else the one the runner names, when the store knows it and no other live session is
+   * attached under it (the checks of an attach; another OS user's was dropped in #gate); else
+   * the one its harness session last attached under.
+   */
+  #runnerIdentity(sessionId: string, presented?: string): { id: string; name: string } | undefined {
+    const live = this.#identities.get(sessionId);
+    if (live !== undefined || presented === undefined) {
+      return live ?? this.#knownIdentity(sessionId);
+    }
+    const known = this.#knownIdentity(sessionId, presented);
+    if (known?.id !== presented) {
+      this.#log(`runner of session ${sessionId}: identity ${presented} is not known, not taken`);
+      return known;
+    }
+    const holder = this.#attachedUnder(presented, sessionId);
+    if (holder !== undefined) {
+      this.#log(
+        `runner of session ${sessionId}: identity ${presented} is attached under ${holder.label}, not taken`,
+      );
+      return this.#knownIdentity(sessionId);
+    }
+    return known;
   }
 
   #knownIdentity(sessionId: string, presented?: string): { id: string; name: string } | undefined {

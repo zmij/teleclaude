@@ -884,6 +884,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     identityOf: (threadId) => dmTopics.sessionOf(threadId),
     status: () => dmTopics.thread(bot.ownerId, "status"),
     adopt: (identity, threadId) => dmTopics.adopt(identity, threadId),
+    named: (name) => dmTopics.namedKnown(name),
+    forgetNamed: (threadId) => dmTopics.forgetNamed(threadId),
     recreate: (identity) => dmTopics.recreate(bot.ownerId, sessionRole(identity)),
     othersKnown: (identity) => dmTopics.hasOtherSession(identity),
   };

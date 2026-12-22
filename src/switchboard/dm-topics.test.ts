@@ -117,6 +117,20 @@ describe("DmTopics", () => {
     expect(intros).toHaveLength(4);
   });
 
+  it("finds a topic by name without making one, and forgets one so the name makes a new one", async () => {
+    const t = topics();
+    expect(t.dm.namedKnown("site")).toBeUndefined();
+    const stray = await t.dm.named("site");
+    expect(t.dm.namedKnown(" site ")).toBe(stray);
+    const own = await t.dm.sessionTopic("id-a", "alpha");
+    // Forgetting by thread drops only a topic by name, never a session's own.
+    t.dm.forgetNamed(own as number);
+    expect(t.dm.known(OWNER, sessionRole("id-a"))).toBe(own);
+    t.dm.forgetNamed(stray as number);
+    expect(t.dm.namedKnown("site")).toBeUndefined();
+    expect(await t.dm.named("site")).not.toBe(stray);
+  });
+
   it("keeps a topic whose first message fails, and logs it", async () => {
     const logs: string[] = [];
     const t = topics({

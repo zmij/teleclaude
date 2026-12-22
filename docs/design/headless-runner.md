@@ -217,6 +217,20 @@ sessions make that chat noisy, which is the user's choice. In a bot with private
 session's own name (the one `/rename` sets), and the session's messages go to and come from that
 topic only.
 
+The topic is the session's identity's, not its harness session's. A session that starts a new
+conversation (`/clear`, a resume that failed, another harness) links under a new harness id before
+its plugin attaches it, so the runner's `runner` request names the identity its identity file holds
+(per bot, folder and name, as the plugin's and `ctl`'s), and the switchboard takes that identity's
+topic at once. It takes the identity as an attach takes a claim: only one the store knows, of the
+connection's own OS user (`#gate` drops another user's, as for an attach), and not while another
+live session is attached under it. An older runner names none and is placed in a topic by its name;
+so is a runner whose identity file has none yet. When its session then attaches under an identity
+that has a topic of its own, the switchboard moves the runner there: a runner that takes
+`runner-place` events (`runner` with `placeEvents`) is told its new place, an older one has its
+link closed and takes the identity's topic when it links again. The topic by name, when it was
+made for that link and no other runner talks there, is forgotten as a topic by name and closed, as
+an ended spawn's is: what was posted there stays readable, and nothing new goes there.
+
 **Tool activity.** A config value, `none | line | each`, default `line`: `none` shows only the
 answers; `line` keeps one progress line per turn, edited in place and turned into a summary when
 the turn ends; `each` posts a line per tool call (throttled). Lines show tool names and short
@@ -609,7 +623,8 @@ owner's messages meanwhile, so the next turn runs after the change.
   (it has no owner's terminal and no view of its sessions' queues): its sessions stop as on
   SIGTERM, then it runs again the same way; its creators' sessions don't get its PID.
 - **`/clear`** starts claude again without `--resume`: the state's session id is dropped and claude
-  starts a new conversation. The session keeps its name, identity, topic, roles and folder; what
+  starts a new conversation. The session keeps its name, identity, topic (see **Where the
+  transcript goes**), roles and folder; what
   the owner sent meanwhile goes to the new conversation.
 - **Stop and start** (internal for now; the switchboard's session dialogue drives them): a stop ends
   the session's claude at the end of the turn and keeps it stopped (`stopped` in its state file),

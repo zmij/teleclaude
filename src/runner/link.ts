@@ -85,6 +85,12 @@ export interface LinkDeps {
   now?: () => number;
   /** Waits `ms`; resolves early when `signal` aborts. */
   sleep(ms: number, signal: AbortSignal): Promise<void>;
+  /**
+   * The session's identity on a bot (`bot`: another bot's; none: the runner's own), as its
+   * identity file holds it: the link names it, so a session that starts a new conversation
+   * under a new harness id takes its identity's topic at once. Undefined: none yet.
+   */
+  identity?(bot: string | undefined): Promise<string | undefined>;
   log(line: string): void;
   debug(line: string): void;
 }
@@ -517,6 +523,8 @@ export class SwitchboardLink implements TelegramOut {
     const bot = t.bot === undefined ? {} : { bot: t.bot };
     if (event.type === "message") {
       this.#onMessage({ ...event, ...bot });
+    } else if (event.type === "runner-place") {
+      this.#onPlace(t, connection, event.chatId, event.threadId);
     } else if (event.type === "draft-stopped") {
       this.#onDraftStopped?.(event.draftId);
     } else if (event.type === "model-call") {
@@ -545,6 +553,31 @@ export class SwitchboardLink implements TelegramOut {
     }
   }
 
+  /** The session's identity on a terminal's bot, if known; a failure reads as none. */
+  async #identityOn(t: Terminal): Promise<string | undefined> {
+    try {
+      return await this.#deps.identity?.(t.bot);
+    } catch (error) {
+      this.#deps.debug(
+        `reading the session's identity${this.#of(t)} failed: ${(error as Error).message}`,
+      );
+      return undefined;
+    }
+  }
+
+  /** The switchboard moved the session's place in a terminal's owner chat (`runner-place`). */
+  #onPlace(t: Terminal, connection: LinkConnection, chatId: number, threadId?: number): void {
+    const hosted = t.hosted;
+    if (hosted === undefined || hosted.connection !== connection) {
+      return;
+    }
+    const { threadId: _old, ...rest } = hosted.place;
+    hosted.place = { ...rest, chatId, ...(threadId !== undefined && { threadId }) };
+    this.#deps.log(
+      `the session's place in the owner's chat${this.#of(t)} moved${threadId === undefined ? "" : ` to topic ${threadId}`}`,
+    );
+  }
+
   /** Keeps one terminal's link up until `signal` aborts. */
   async #keep(t: Terminal, signal: AbortSignal): Promise<void> {
     let failures = 0;
@@ -570,6 +603,7 @@ export class SwitchboardLink implements TelegramOut {
         );
         opened.onEvent((event) => this.#onEvent(t, opened, sessionId, event));
         const modelFacts = this.#modelFacts?.();
+        const identity = await this.#identityOn(t);
         const reply = await opened.request({
           type: "runner",
           sessionId,
@@ -582,6 +616,8 @@ export class SwitchboardLink implements TelegramOut {
           ...(this.#models !== undefined && { models: this.#models() }),
           ...(modelFacts !== undefined && { modelFacts }),
           ...(this.#endedSpawns.length > 0 && { endedSpawns: [...this.#endedSpawns] }),
+          ...(identity !== undefined && { identity }),
+          placeEvents: true,
         });
         const place = reply.runner ?? { chatId: 0 };
         const hosted: Hosted = { connection: opened, sessionId, place };

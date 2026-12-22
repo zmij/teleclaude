@@ -28,6 +28,14 @@ describe("parseRequest", () => {
     { id: 11, type: "runner", sessionId: "s", name: "project" },
     { id: 14, type: "runner", sessionId: "s", name: "project", spawnDefault: "transient" },
     { id: 17, type: "runner", sessionId: "s", name: "project", harness: true },
+    {
+      id: 21,
+      type: "runner",
+      sessionId: "s",
+      name: "project",
+      identity: "01a28ec4-2e0e-7934-9ac5-77b979251f4b",
+      placeEvents: true,
+    },
     { id: 18, type: "runner-redact", sessionId: "s", messageId: 42 },
     {
       id: 19,
@@ -202,6 +210,12 @@ describe("parseRequest", () => {
     expect(() =>
       parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", harness: "yes" }),
     ).toThrow(/harness/);
+    expect(() =>
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", identity: "../me" }),
+    ).toThrow(/identity/);
+    expect(() =>
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", placeEvents: "yes" }),
+    ).toThrow(/placeEvents/);
     expect(() =>
       parseRequest({ id: 1, type: "runner-redact", sessionId: "s", messageId: -1 }),
     ).toThrow(/messageId/);
