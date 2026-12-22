@@ -1100,7 +1100,29 @@ owner allowed that one lookup ([decision 23](#decisions)).
    - whether a reply to a stranger's message carries the replied-to text to the session.
 2. **The classifier core** with its tests: tokenisation (Russian, English, mixed scripts, emoji,
    numbers), weighted counts, scores, overrides, relabelling, forgetting; its learning curve on
-   the step 1 sample, prefixes, bigrams and a per-chat prior kept only where they help.
+   the step 1 sample, prefixes, bigrams and a per-chat prior kept only where they help. As built,
+   the core is `extensions/knowledge/spam/`, with no import from the rest of teleclaude and not
+   yet wired to anything:
+   - `tokens.ts` and `features.ts`: the tokeniser and the features of a message, from a typed
+     input (`MessageInput`) that the caller fills from the update and the store; prefixes and
+     bigrams are options (prefixes on, bigrams off). Beyond the design's list, currency signs are
+     tokens of their own (`$`, `₽`), and the buckets the design leaves open are: `#short` at 3
+     words or fewer, `#long` at 80 or more, `#caps` with at least 8 letters, 60% of them
+     capitals, `#links:1|2|3+`, `#custom-emoji:25|50|75|100` (the share of the text), `#joined:`
+     `minute|hour|day|week|older`. Features count once per message, as Graham's and Robinson's
+     filters count them.
+   - `hash.ts`: the keyed hashes; `score.ts`: Robinson's probabilities and Fisher's combining
+     with SpamBayes's constants (strength 0.45, clues at least 0.1 from 0.5, at most 150).
+   - `classifier.ts`: the classifier, its counts in memory and written through to its storage.
+     The thresholds and `min-labels` come with each screening (they are per project); the
+     weights and the sender bound are the classifier's (one per bot). An owner's label takes out
+     the model's labels of the same sender in the chat that disagree with it (agreeing ones stay);
+     the sender bound counts the model's and administrators' labels together, starting at 10 per
+     sender and chat until step 2 measures it; `unsure` is never stored.
+   - `storage.ts` and `sqlite.ts`: the storage interface, in memory and in `knowledge.sqlite`
+     (`spam_meta` with the key and the tables' own schema version, since the registry owns
+     `user_version`; `spam_features`; `spam_labels`).
+   - `measure.ts`: `learningCurve`, for the measurement once the step 1 sample exists.
 3. **Screening and marks:** the `screen` hook on both entry paths, the store's migration step
    (`messages` and `business_messages`), the mark on events, reads and deliveries, holding.
 4. **The strangers' screen:** the opt-in, the paths (tags, topic watches, secretary routes first),
