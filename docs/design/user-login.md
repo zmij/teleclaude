@@ -527,7 +527,8 @@ Following [Adding a request end to end](../../AGENTS.md#architecture-notes): req
   (built: logged in or out, revoked, deactivated, frozen, flood-waiting until, unavailable; the
   owner hears of the changes as notices). Deferred with groups: `account-message` (a message read
   live: chat, sender, text, kind, the `mentioned` flag).
-- **Switchboard to service:** `history` (a chat's messages after a cursor) and `dialogs` now;
+- **Switchboard to service:** `history` (a chat's messages after a cursor) now (no `dialogs`:
+  the backfill reads no chat list);
   deferred: `send`, `edit`, `delete`, `read` (mark read). Each carries who asked (the owner's
   command, or a session's identity and role with the owner's acknowledgement) for the record.
 - **History on the user's word only** ([decided](#decided)): the switchboard passes a `history`
@@ -564,7 +565,8 @@ mentions the owner is still data: the mention says who it was for, not what to d
 update state:
 
 - **Reads in bulk:** a history fetch (`messages.getHistory`, per chat, with the range and the
-  count), the chat list (`messages.getDialogs`), a peer's or chat's full info.
+  count), a peer's or chat's full info. The backfill reads nothing but the history (no chat
+  list, no contacts, no user lookup; see [the backfill, as built](#the-backfill-as-built)).
 - **Read marks:** `messages.readHistory` and the like (deferred, with the live feed).
 - **Writes** (deferred): sending, editing, forwarding and deleting messages, reacting, voting;
   joining and leaving chats.
@@ -585,7 +587,7 @@ twice:
 
 ### 1. History backfill of private chats
 
-**Reading:** `messages.getDialogs` lists the chats; `messages.getHistory` pages a chat's messages
+**Reading:** `messages.getHistory` pages a chat's messages
 "ordered by date (descending)", with `offset_id`, `offset_date`, `min_id` and `max_id`
 ([messages.getHistory](https://core.telegram.org/method/messages.getHistory)); a `limit` "typically
 between 1 and 100" ([Pagination](https://core.telegram.org/api/offsets)). Telegram's takeout API
@@ -631,10 +633,10 @@ Two points:
 #### The backfill, as built
 
 - **The owner's word:** `/backfill` (`src/switchboard/backfill-form.ts`), a dialogue in the
-  owner's private chat: the chats chosen from the account's chat list (the envoy's
-  `messages.getDialogs`, asked with `envoy-dialogs` and told back in pages of 200 with
-  `account-dialogs`, people only, newest first; the record's chats marked, all of them at one
-  press, a typed search), the span (1, 3 or 6 months, 1 year, the full history, or typed), a
+  owner's private chat: the people chosen with Telegram's own user picker (a request-users
+  keyboard, up to 10 a press, the picks adding up; `users_shared` brings their ids, names and
+  usernames at no cost to the account) and the record's chats (by the record's names, all of them
+  at one press; an unnamed one shown as its id, "(unknown)"), the span (1, 3 or 6 months, 1 year, the full history, or typed), a
   confirmation, then the run, whose progress and stop the dialogue shows; or
   `/backfill [span] [chat ...]` at once. `/envoy` only opens it. No session tool or harness command
   starts one; the harness command acknowledged by the owner is not built. Without `secretary:`
@@ -665,8 +667,11 @@ Two points:
   `envoy-history-cancel` on the account's link; the envoy answers with `account-history` requests
   (a page of a chat's messages, a chat done or failed, a flood wait, done or failed), the next one
   sent once the switchboard answered the last (the page is imported by then). The chats are user
-  ids; the envoy reads the chat list once (`messages.getDialogs`) when the library doesn't know a
-  chat's peer yet. One backfill per account at a time.
+  ids, taken as they are: the peer comes from the library's own session storage, and a chat whose
+  peer it doesn't have fails with that reason; nothing is fetched to learn it (no chat list, no
+  `users.getUsers`, no username lookup: the owner's ruling, as an account with a thousand
+  contacts would only meet flood waits). Picking costs no MTProto call; a run's only calls are
+  its `messages.getHistory` pages. One backfill per account at a time.
 - **The cache (decided 7):** each fetched message, and each chat's fetched span (contiguous, from
   its oldest to its newest message, and whether it reaches the chat's start). A backfill tells
   the cached span first, fetches what is newer, then what is older down to `since` or the start;

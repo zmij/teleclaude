@@ -36,8 +36,6 @@ import {
   ACCOUNT_NAME,
   ACCOUNT_STATES,
   type AccountStateName,
-  DIALOGS_PAGE,
-  type DialogEntry,
   ENVOY_LINK_KEY,
   type EnvoyLinkEvent,
   envoyLinkKey,
@@ -46,7 +44,6 @@ import {
   isLoginStep,
   LOGIN_ID,
   type LoginStep,
-  parseDialogEntry,
   parseHistoryStep,
   RUN_ID,
 } from "./envoy.js";
@@ -1354,21 +1351,6 @@ type RequestKind =
       account: string;
       run: string;
       step: HistoryStep;
-    }
-  /**
-   * A page of the owner's chat list (an `envoy-dialogs` event): private chats with people,
-   * newest first (untrusted names); `done` on the last, or the error that ended it. Only from the
-   * account's envoy link.
-   */
-  | {
-      id: number;
-      type: "account-dialogs";
-      sessionId: string;
-      account: string;
-      request: string;
-      dialogs: DialogEntry[];
-      done: boolean;
-      error?: string;
     }
   /**
    * The envoy renamed account `from` to `account` (to its Telegram user's username, once logged
@@ -4180,7 +4162,6 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "account-state":
     case "account-login":
     case "account-history":
-    case "account-dialogs":
     case "account-media":
     case "account-renamed":
     case "account-removed": {
@@ -4241,39 +4222,6 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
           throw new ProtocolError("step must be a backfill's step");
         }
         return { id, type, sessionId, account, run, step };
-      }
-      if (type === "account-dialogs") {
-        const { request, dialogs, done, error } = record;
-        if (typeof request !== "string" || !RUN_ID.test(request)) {
-          throw new ProtocolError("request must be a chat list's id");
-        }
-        if (!Array.isArray(dialogs) || dialogs.length > DIALOGS_PAGE) {
-          throw new ProtocolError(`dialogs must be a list of at most ${DIALOGS_PAGE} chats`);
-        }
-        const entries: DialogEntry[] = [];
-        for (const item of dialogs) {
-          const entry = parseDialogEntry(item);
-          if (entry === undefined) {
-            throw new ProtocolError("dialogs must be chats of the chat list");
-          }
-          entries.push(entry);
-        }
-        if (typeof done !== "boolean") {
-          throw new ProtocolError("done must be true or false");
-        }
-        if (error !== undefined && typeof error !== "string") {
-          throw new ProtocolError("error must be a text");
-        }
-        return {
-          id,
-          type,
-          sessionId,
-          account,
-          request,
-          dialogs: entries,
-          done,
-          ...(typeof error === "string" && { error: error.slice(0, 500) }),
-        };
       }
       if (type === "account-removed") {
         return { id, type, sessionId, account };

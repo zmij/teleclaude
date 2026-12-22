@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -53,7 +52,7 @@ import {
   type StrangersConfig,
   strangerRules,
 } from "../shared/config.js";
-import { type DialogEntry, envoyPaths, parseEnvoyFile } from "../shared/envoy.js";
+import { envoyPaths, parseEnvoyFile } from "../shared/envoy.js";
 import { excludedBy, messageKind } from "../shared/exclude.js";
 import {
   FormatError,
@@ -112,6 +111,7 @@ import type { InstallDeps } from "../shared/transcription-env.js";
 import {
   describeSharedUser,
   MAX_USERS_QUANTITY,
+  type SharedUserRef,
   type UsersRequestSpec,
 } from "../shared/user-requests.js";
 import { type BuildInfo, buildLabel, readBuild } from "../shared/version.js";
@@ -130,7 +130,7 @@ import { appTokenKey } from "./app-tokens.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { withAttribution } from "./attribution.js";
-import { backfillForm } from "./backfill-form.js";
+import { backfillForm, CHOOSE_PEOPLE, PICK_AT_ONCE } from "./backfill-form.js";
 import { BoostService } from "./boosts.js";
 import { parseEnvoyNoteFileId } from "./business-store.js";
 import {
@@ -1130,48 +1130,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return { on: false };
     }
   };
-  // The owner's chat list, asked of the envoy for /backfill: its pages, by request.
-  const envoyDialogRequests = new Map<
-    string,
-    {
-      account: string;
-      dialogs: DialogEntry[];
-      resolve: (dialogs: DialogEntry[]) => void;
-      reject: (error: Error) => void;
-    }
-  >();
-  const envoyDialogs = (account: string): Promise<DialogEntry[]> => {
-    const request = randomUUID();
-    const span = telemetry.tracer.start("envoy dialogs", {
-      kind: "client",
-      attributes: { "teleclaude.envoy.account": account },
-    });
-    const listed = new Promise<DialogEntry[]>((resolve, reject) => {
-      envoyDialogRequests.set(request, { account, dialogs: [], resolve, reject });
-    });
-    // Sent in the span: the envoy's span of it is its child.
-    const sent = telemetry.tracer.run(span, () =>
-      server.sendEnvoy(account, { type: "envoy-dialogs", account, request }),
-    );
-    if (!sent) {
-      envoyDialogRequests.delete(request);
-      span.fail("not-linked");
-      span.end();
-      return Promise.reject(new Error("the envoy isn't linked to this bot now: is it running?"));
-    }
-    return listed.then(
-      (dialogs) => {
-        span.setAttribute("teleclaude.envoy.dialogs", dialogs.length);
-        span.end();
-        return dialogs;
-      },
-      (error: unknown) => {
-        span.fail((error as Error).message.slice(0, 80));
-        span.end();
-        throw error;
-      },
-    );
-  };
   const transcriber = new Transcriber({
     config: bot.transcribe,
     state: () => transcription.state(),
@@ -1360,10 +1318,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
 
   /**
    * Open request-users keyboards (Telegram's user picker), by request_id: the
-   * owner's /allow pickers and sessions' requests (`request_user`).
+   * owner's /allow pickers, /backfill's people and sessions' requests (`request_user`).
    */
   type UsersRequestPurpose =
     | { kind: "allow"; grant: AllowGrant }
+    | { kind: "backfill"; take: (users: SharedUserRef[]) => void }
     | { kind: "session"; sessionId: string; threadId: number | undefined; messageId?: number };
   const userRequests = new UserRequests<UsersRequestPurpose>();
 
@@ -1483,6 +1442,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       log(`shared users for request ${shared.requestId}, which is not open, in chat ${chatId}`);
       await answer(
         "That request is no longer open, so nothing was passed on. Ask again if it is still needed.",
+      );
+      return true;
+    }
+    if (purpose.kind === "backfill") {
+      // The /backfill form shows who was picked; no lookup of anyone (docs/envoy.md#backfill).
+      purpose.take(shared.users);
+      await answer(
+        shared.users.length === 0
+          ? "Nobody was picked."
+          : `👥 ${shared.users.length} added to the backfill's choice (the /backfill form shows them).`,
       );
       return true;
     }
@@ -6844,8 +6813,32 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     backfillForm({
       account: readBotEnvoy,
       secretary: () => liveSecretary !== undefined,
-      dialogs: envoyDialogs,
-      recordChats: () => store.business.businessChats().map((chat) => chat.chatId),
+      recordChats: () => store.business.businessChats(),
+      // Telegram's own user picker: ids, names and usernames at no cost to the account.
+      pickPeople: async (threadId, take) => {
+        const [requestId] = userRequests.open(bot.ownerId, [{ kind: "backfill", take }]);
+        if (requestId === undefined) {
+          throw new Error("no request id");
+        }
+        try {
+          await sendWithKeyboard(
+            bot.ownerId,
+            `Pick the people whose private chats to backfill: up to ${PICK_AT_ONCE} at a time. For more, press ${CHOOSE_PEOPLE} in the /backfill form again.`,
+            threadId,
+            "switchboard",
+            requestUsersKeyboard([
+              requestUsersButton(requestId, {
+                button: CHOOSE_PEOPLE,
+                bots: false,
+                quantity: PICK_AT_ONCE,
+              }),
+            ]),
+          );
+        } catch (error) {
+          userRequests.cancel([requestId]);
+          throw error;
+        }
+      },
       backfilled: (account) => {
         const read = new Map<number, number | null>();
         for (const chat of store.business.backfilledChats(account)) {
@@ -8495,27 +8488,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }
       }
       envoyBackfills.linkClosed(account, why);
-      for (const [request, asked] of envoyDialogRequests) {
-        if (asked.account === account) {
-          envoyDialogRequests.delete(request);
-          asked.reject(new Error(why ?? "the envoy's link to this bot closed"));
-        }
-      }
-    },
-    // The owner's chat list for /backfill, a page at a time.
-    envoyDialogs: (account, request, page) => {
-      const asked = envoyDialogRequests.get(request);
-      if (asked?.account !== account) {
-        return;
-      }
-      asked.dialogs.push(...page.dialogs);
-      if (page.error !== undefined) {
-        envoyDialogRequests.delete(request);
-        asked.reject(new Error(page.error));
-      } else if (page.done) {
-        envoyDialogRequests.delete(request);
-        asked.resolve(asked.dialogs);
-      }
     },
     // The owner's backfill: its pages imported into the secretary record, its notes' downloads.
     envoyHistory: (account, run, step) => envoyBackfills.step(account, run, step),

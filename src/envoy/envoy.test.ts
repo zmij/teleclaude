@@ -4,7 +4,6 @@ import type { Secret } from "../shared/config.js";
 import {
   type AccountState,
   accountFiles,
-  type DialogEntry,
   type EnvoyReply,
   type EnvoyRequest,
   envoyPaths,
@@ -27,6 +26,7 @@ import {
   type TelegramClientOptions,
   type TelegramLibrary,
   type TelegramUser,
+  UnknownPeerError,
 } from "./telegram.js";
 
 const UID = 1000;
@@ -164,7 +164,13 @@ class FakeClient implements TelegramClient {
   readonly failures: string[] = [];
   readonly historyCalls: { chatId: number; query: HistoryPageQuery }[] = [];
   readonly downloads: { chatId: number; messageId: number; file: string }[] = [];
+  /** Chats whose peer the session storage doesn't have (mtcute's storage, faked). */
+  readonly unknownPeers = new Set<number>();
   async history(chatId: number, query: HistoryPageQuery): Promise<HistoryPage> {
+    if (this.unknownPeers.has(chatId)) {
+      // As the real client: the storage is asked, no call goes to Telegram.
+      throw new UnknownPeerError(chatId);
+    }
     this.historyCalls.push({ chatId, query });
     const call = this.options.calls("messages.getHistory");
     const failure = this.failures.shift();
@@ -190,13 +196,6 @@ class FakeClient implements TelegramClient {
   }
   async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
     this.downloads.push({ chatId, messageId, file });
-  }
-  /** The account's private chats with people, as Telegram lists them. */
-  readonly dialogList: DialogEntry[] = [];
-  async dialogs(): Promise<DialogEntry[]> {
-    const call = this.options.calls("messages.getDialogs");
-    call.end("ok");
-    return this.dialogList;
   }
   async database(): Promise<SqlDatabase> {
     return this.db as unknown as SqlDatabase;
@@ -1000,6 +999,37 @@ describe("a backfill from the bot", () => {
     expect(client.historyCalls.map((call) => call.query)).toEqual([{ afterId: 250, limit: 100 }]);
   });
 
+  it("asks Telegram for nothing but getHistory, and fails a chat whose peer the session lacks", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, library, links } = make(setUp(), { tracer });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(7, chatOf(7, 150));
+    client.unknownPeers.add(9);
+    spans.length = 0;
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [9, 7],
+    });
+    await untilStep(links, "done");
+    const steps = historySteps(links);
+    expect(steps.find((step) => step.kind === "chat-failed")).toEqual({
+      kind: "chat-failed",
+      chatId: 9,
+      error: expect.stringContaining("doesn't know chat 9 yet"),
+    });
+    expect(steps.find((step) => step.kind === "chat-done")).toMatchObject({ chatId: 7 });
+    // Only the history's own calls: no chat list, no user lookup to learn chat 9.
+    const calls = spans.filter((span) => span.name.startsWith("mtproto "));
+    expect(calls.map((span) => span.name)).toEqual([
+      "mtproto messages.getHistory",
+      "mtproto messages.getHistory",
+    ]);
+  });
+
   it("stops at `since`, and a later run with an earlier one goes on below", async () => {
     const { envoy, library, links } = make(setUp());
     await envoy.sync();
@@ -1170,55 +1200,6 @@ describe("a backfill from the bot", () => {
       },
     ]);
     expect(fs.entries.get(files.audit)?.text).toContain('"action":"upload.getFile","chatId":7');
-  });
-});
-
-describe("the chat list for the bot", () => {
-  it("tells the account's private chats a page at a time, with a span of counts only", async () => {
-    const spans: SpanRecord[] = [];
-    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
-    const { envoy, library, links } = make(setUp(), { tracer });
-    await envoy.sync();
-    const client = library.clients[0] as FakeClient;
-    for (let id = 1; id <= 250; id += 1) {
-      client.dialogList.push({ chatId: id, name: `Person ${id}`, lastAt: 1000 - id });
-    }
-    envoy.linkEvent("personal", "my_bot", {
-      type: "envoy-dialogs",
-      account: "personal",
-      request: "d1",
-    });
-    const pages = () =>
-      links.requests
-        .map((each) => each.body as { type: string; dialogs: DialogEntry[]; done: boolean })
-        .filter((body) => body.type === "account-dialogs");
-    for (let i = 0; i < 100 && !pages().some((page) => page.done); i += 1) {
-      await flush(2);
-    }
-    expect(pages().map((page) => [page.dialogs.length, page.done])).toEqual([
-      [200, false],
-      [50, true],
-    ]);
-    const span = spans.find((each) => each.name === "dialogs");
-    expect(span?.attributes).toMatchObject({ "teleclaude.envoy.dialogs": 250 });
-    expect(JSON.stringify(spans)).not.toContain("Person");
-  });
-
-  it("tells why when the account isn't logged in", async () => {
-    const { envoy, links } = make(new FakeFiles().file(paths.file, YAML));
-    await envoy.sync();
-    envoy.linkEvent("personal", "my_bot", {
-      type: "envoy-dialogs",
-      account: "personal",
-      request: "d1",
-    });
-    await flush(5);
-    expect(links.requests.at(-1)?.body).toMatchObject({
-      type: "account-dialogs",
-      dialogs: [],
-      done: true,
-      error: expect.stringContaining("isn't logged in"),
-    });
   });
 });
 

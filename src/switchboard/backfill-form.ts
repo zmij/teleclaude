@@ -6,15 +6,18 @@
  * or a span to read back when a person first writes in a chat no backfill read yet; the
  * config's `envoy.lazy-backfill` wins over it.
  *
- * The chats are the account's own chat list (the envoy's `messages.getDialogs`, people only,
- * newest first), paged, each a toggle; the chats of secretary mode's record are marked, and
- * one button chooses all of them. A typed part of a name narrows the list. Names and usernames
- * are shown only here, in the owner's private chat: never in a log, a span or a session.
+ * The owner picks the people with Telegram's own user picker (a request-users keyboard, answered
+ * with `users_shared`: ids, names and usernames from Telegram, at no cost to the account), as
+ * often as they like, the picks adding up; the chats of secretary mode's record are listed too,
+ * by the names the record has, and one button chooses all of them. Nothing here asks the envoy
+ * or Telegram anything: no chat list, no contacts, no user lookup (the owner's ruling). A person
+ * with no name in either shows as their id, "(unknown)". Names and usernames are shown only here,
+ * in the owner's private chat: never in a log, a span or a session.
  *
  * On the switchboard's form engine, as `/envoy` and `/plans` are.
  */
 import { formatDuration, type LazyBackfill, parseDuration } from "../shared/config.js";
-import type { DialogEntry } from "../shared/envoy.js";
+import { MAX_USERS_QUANTITY, type SharedUserRef } from "../shared/user-requests.js";
 import {
   escapeHtml as esc,
   FORM_PAGE,
@@ -30,16 +33,26 @@ import {
   type ViewRef,
 } from "./form-engine.js";
 
+/** A person to backfill: their private chat's id (theirs), and what is known of their name. */
+export interface BackfillPerson {
+  chatId: number;
+  name?: string;
+  username?: string;
+}
+
 /** What the dialogue needs from the switchboard, beside the engine's port. */
 export interface BackfillFormDeps {
   /** The account the bot's config names (`envoy.account`); none: none. */
   account(): Promise<string | undefined>;
   /** Whether the bot keeps secretary mode's record (`secretary:`). */
   secretary(): boolean;
-  /** The account's private chats, newest first; rejects with why not. */
-  dialogs(account: string): Promise<DialogEntry[]>;
-  /** The chats of secretary mode's record (chat automation's). */
-  recordChats(): number[];
+  /** The chats of secretary mode's record (chat automation's), with the names it has. */
+  recordChats(): BackfillPerson[];
+  /**
+   * Sends the owner Telegram's user picker (a request-users keyboard) in the dialogue's thread;
+   * `take` gets the people they pick, once they pick. Rejects when it can't be sent.
+   */
+  pickPeople(threadId: number | undefined, take: (users: SharedUserRef[]) => void): Promise<void>;
   /** The chats a backfill read already, and how far back (null: all of it). */
   backfilled(account: string): Map<number, number | null>;
   /** The run under way (and one waiting), as a line; none: none. */
@@ -76,15 +89,14 @@ export interface BackfillSpan {
 export interface BackfillState {
   account: string;
   threadId?: number;
-  dialogs: DialogEntry[];
-  /** Why the chat list couldn't be read (the record's chats are offered instead). */
-  dialogsError?: string;
-  record: number[];
+  /** The people the owner picked with Telegram's picker, the latest first. */
+  picked: BackfillPerson[];
+  /** The chats of secretary mode's record, newest first. */
+  record: BackfillPerson[];
   /** The chats a backfill read already: how far back (null: all of it). */
   backfilled: [number, number | null][];
   chosen: number[];
   span: BackfillSpan;
-  search?: string;
   /** What the last step did (shown under the title). */
   done?: string;
 }
@@ -96,6 +108,16 @@ export const SPAN_CHOICES: readonly { label: string; value: string }[] = [
   { label: "6 months", value: "6m" },
   { label: "1 year", value: "1y" },
 ];
+
+/** The picker's button, on the reply keyboard and in the form. */
+export const CHOOSE_PEOPLE = "👥 Choose people";
+
+/**
+ * How many people one press of the picker may share: the Bot API's most for
+ * `KeyboardButtonRequestUsers.max_quantity` ("The maximum number of users to be selected; 1-10",
+ * https://core.telegram.org/bots/api#keyboardbuttonrequestusers).
+ */
+export const PICK_AT_ONCE = MAX_USERS_QUANTITY;
 
 /** The lazy backfill's span when turned on without one (the owner's choice, 2026-12-22). */
 export const LAZY_DEFAULT: LazyBackfill = { on: true, spanMs: parseDuration("1y") };
@@ -120,26 +142,44 @@ function day(at: number): string {
   return new Date(at).toISOString().slice(0, 10);
 }
 
-/** A chat's name for a button: its name, else its username, else its id. */
-function chatLabel(entry: DialogEntry): string {
-  const name =
-    entry.name ?? (entry.username === undefined ? `${entry.chatId}` : `@${entry.username}`);
+/** A person as the dialogue names them: their name, else @username, else their id "(unknown)". */
+export function personText(person: BackfillPerson): string {
+  return (
+    person.name ??
+    (person.username === undefined ? `${person.chatId} (unknown)` : `@${person.username}`)
+  );
+}
+
+/** A person's name for a button, cut to fit. */
+function personLabel(person: BackfillPerson): string {
+  const name = personText(person);
   return name.length > 28 ? `${name.slice(0, 27)}…` : name;
 }
 
-/** The chats the picker lists: the account's, else the record's (by id), narrowed by a search. */
-export function listed(state: BackfillState): DialogEntry[] {
-  const all: DialogEntry[] =
-    state.dialogs.length > 0 ? state.dialogs : state.record.map((chatId) => ({ chatId }));
-  const search = state.search?.toLowerCase();
-  if (search === undefined || search === "") {
-    return all;
-  }
-  return all.filter(
-    (entry) =>
-      (entry.name ?? "").toLowerCase().includes(search) ||
-      (entry.username ?? "").toLowerCase().includes(search),
-  );
+/** A person Telegram's picker shared, as the dialogue keeps them. */
+export function sharedPerson(user: SharedUserRef): BackfillPerson {
+  const name = [user.firstName, user.lastName].filter(Boolean).join(" ");
+  return {
+    chatId: user.id,
+    ...(name !== "" && { name }),
+    ...(user.username !== undefined && { username: user.username }),
+  };
+}
+
+/** The people the picker lists: those picked (latest first), then the record's chats. */
+export function listed(state: BackfillState): BackfillPerson[] {
+  const picked = new Set(state.picked.map((person) => person.chatId));
+  return [...state.picked, ...state.record.filter((person) => !picked.has(person.chatId))];
+}
+
+/** Adds the people the picker shared: chosen, their names kept; how many were new. */
+export function addPicked(state: BackfillState, users: readonly SharedUserRef[]): number {
+  const people = users.map(sharedPerson);
+  const ids = new Set(people.map((person) => person.chatId));
+  const before = new Set(state.chosen);
+  state.picked = [...people, ...state.picked.filter((person) => !ids.has(person.chatId))];
+  state.chosen = [...new Set([...state.chosen, ...ids])];
+  return [...ids].filter((id) => !before.has(id)).length;
 }
 
 export function backfillForm(
@@ -153,26 +193,33 @@ export function backfillForm(
     };
 
   const names = (state: BackfillState, chats: readonly number[]): string => {
-    const byId = new Map(state.dialogs.map((entry) => [entry.chatId, entry]));
-    const shown = chats.slice(0, 10).map((chat) => {
-      const entry = byId.get(chat);
-      return esc(entry === undefined ? `${chat}` : chatLabel(entry));
-    });
+    const byId = new Map(listed(state).map((person) => [person.chatId, person]));
+    const shown = chats
+      .slice(0, 10)
+      .map((chat) => esc(personText(byId.get(chat) ?? { chatId: chat })));
     return `${shown.join(", ")}${chats.length > 10 ? ` and ${chats.length - 10} more` : ""}`;
   };
 
-  const searchField: TypedField<BackfillState> = {
-    ask: "Which chats? Send a part of a name or a username.",
-    placeholder: "a part of a name",
-    take: (text, ctx) => {
-      const search = text.replace(/^@/, "").trim();
-      if (search === "") {
-        return "Send a part of a name.";
-      }
-      ctx.state.search = search.slice(0, 64);
-      ctx.later((c) => c.open({ id: "chats", page: 0 }));
-      return undefined;
-    },
+  /** Sends Telegram's user picker; what the owner picks comes back into the form, chosen. */
+  const choosePeople = async (ctx: FormContext<BackfillState>): Promise<void> => {
+    const later = ctx.later;
+    try {
+      await deps.pickPeople(ctx.state.threadId, (users) =>
+        later((c) => {
+          const added = addPicked(c.state, users);
+          c.note(
+            users.length === 0
+              ? "👥 Nobody was picked."
+              : `👥 Picked: ${esc(users.map((user) => personText(sharedPerson(user))).join(", "))}${added < users.length ? ` (${users.length - added} chosen already)` : ""}.`,
+          );
+        }),
+      );
+      ctx.note(
+        `👥 Pick the people with the “${CHOOSE_PEOPLE}” button under the message box, up to ${PICK_AT_ONCE} at a time; press it again for more.`,
+      );
+    } catch (error) {
+      ctx.note(`The picker couldn't be sent: ${esc((error as Error).message)}`);
+    }
   };
 
   const customSpan: TypedField<BackfillState> = {
@@ -203,45 +250,46 @@ export function backfillForm(
       const state = ctx.state;
       const all = listed(state);
       const { items, page, pages } = pageOf(all, ref.page ?? 0);
-      const record = new Set(state.record);
+      const record = new Set(state.record.map((person) => person.chatId));
       const chosen = new Set(state.chosen);
       const read = new Map(state.backfilled);
-      const lines = items.map((entry) => {
-        const marks = `${chosen.has(entry.chatId) ? "✅" : "▫️"}${record.has(entry.chatId) ? " 📒" : ""}`;
-        const username = entry.username === undefined ? "" : ` @${esc(entry.username)}`;
-        const last = entry.lastAt === undefined ? "" : ` · ${day(entry.lastAt)}`;
-        const since = read.get(entry.chatId);
+      const lines = items.map((person) => {
+        const marks = `${chosen.has(person.chatId) ? "✅" : "▫️"}${record.has(person.chatId) ? " 📒" : ""}`;
+        const username =
+          person.username === undefined || person.name === undefined
+            ? ""
+            : ` @${esc(person.username)}`;
+        const since = read.get(person.chatId);
         const done =
           since === undefined
             ? ""
             : ` · 📥 ${since === null ? "all read" : `read since ${day(since)}`}`;
-        return `${marks} ${esc(entry.name ?? `${entry.chatId}`)}${username}${last}${done}`;
+        return `${marks} ${esc(personText(person))}${username}${done}`;
       });
-      const toggles: FormButton<BackfillState>[] = items.map((entry) => ({
-        text: `${chosen.has(entry.chatId) ? "✅" : "▫️"} ${chatLabel(entry)}`,
+      const toggles: FormButton<BackfillState>[] = items.map((person) => ({
+        text: `${chosen.has(person.chatId) ? "✅" : "▫️"} ${personLabel(person)}`,
         run: pressed((c) => {
           const set = new Set(c.state.chosen);
-          if (set.has(entry.chatId)) {
-            set.delete(entry.chatId);
+          if (set.has(person.chatId)) {
+            set.delete(person.chatId);
           } else {
-            set.add(entry.chatId);
+            set.add(person.chatId);
           }
           c.state.chosen = [...set];
           c.replace({ id: "chats", page });
         }),
       }));
       const html = [
-        head("Chats to backfill"),
-        state.dialogsError === undefined
-          ? `Your private chats, newest first${state.search === undefined ? "" : `, with “${esc(state.search)}” in the name`}: ${all.length}. 📒 marks the chats of secretary mode's record, 📥 how far a backfill read one.`
-          : `Your chat list couldn't be read (${esc(state.dialogsError)}): these are the chats of secretary mode's record, by id.`,
+        head("People to backfill"),
+        `Pick people with “${CHOOSE_PEOPLE}” (Telegram's own picker, ${PICK_AT_ONCE} at a time, as often as you like). Below them, the ${state.record.length} chat(s) of secretary mode's record (📒); 📥 shows how far a backfill read one.`,
         `<b>${state.chosen.length}</b> chosen.`,
         "",
-        ...(lines.length === 0 ? ["<i>None.</i>"] : lines),
+        ...(lines.length === 0 ? ["<i>Nobody yet: pick people.</i>"] : lines),
       ].join("\n");
       return {
         html,
         rows: [
+          [{ text: CHOOSE_PEOPLE, run: pressed(choosePeople) }],
           ...pagedRows(
             toggles,
             pager(page, pages, page + 1 < pages, (next, c) =>
@@ -252,7 +300,9 @@ export function backfillForm(
             {
               text: "📒 All chats in the record",
               run: pressed((c) => {
-                c.state.chosen = [...new Set([...c.state.chosen, ...c.state.record])];
+                c.state.chosen = [
+                  ...new Set([...c.state.chosen, ...c.state.record.map((person) => person.chatId)]),
+                ];
                 c.replace({ id: "chats", page });
               }),
             },
@@ -263,17 +313,6 @@ export function backfillForm(
                 c.replace({ id: "chats", page });
               }),
             },
-          ],
-          [
-            state.search === undefined
-              ? { text: "🔎 Search", run: pressed((c) => c.ask(searchField)) }
-              : {
-                  text: "✖ All chats",
-                  run: pressed((c) => {
-                    delete c.state.search;
-                    c.replace({ id: "chats", page: 0 });
-                  }),
-                },
           ],
         ],
         back: "⬅️ Done",
@@ -350,7 +389,7 @@ export function backfillForm(
       const html = [
         head(`Backfill through ${esc(state.account)}?`),
         "",
-        `<b>Chats</b> (${state.chosen.length}): ${names(state, state.chosen)}`,
+        `<b>People</b> (${state.chosen.length}): ${names(state, state.chosen)}`,
         `<b>How far back</b>: ${spanText(state.span)}`,
         "",
         "The envoy reads each chat's history in pages of up to 100 messages, and each page is imported into secretary mode's record before it asks for the next: one record per message, <code>secretary.exclude</code> applied, nothing marked read. What an earlier backfill fetched comes from its cache, and a stopped backfill goes on where it ended. Telegram may ask it to wait between pages (a flood wait); it waits and goes on. A message here shows how far it got.",
@@ -384,8 +423,8 @@ export function backfillForm(
     const { setting, configured } = lazyNow();
     return [
       {
-        button: `💬 Chats: ${state.chosen.length}`,
-        line: `<b>Chats</b>: ${state.chosen.length === 0 ? "<i>none chosen</i>" : names(state, state.chosen)}`,
+        button: `👥 People: ${state.chosen.length}`,
+        line: `<b>People</b>: ${state.chosen.length === 0 ? "<i>none chosen</i>" : names(state, state.chosen)}`,
         open: { id: "chats", page: 0 },
       },
       {
@@ -403,7 +442,7 @@ export function backfillForm(
 
   return {
     name: "backfill",
-    loading: `${head("Backfill")}\n\n<i>Reading your chats…</i>`,
+    loading: `${head("Backfill")}\n\n<i>Opening…</i>`,
     cancelled: "📥 Closed: nothing was started.",
     title: (state) => {
       const lines = [
@@ -442,7 +481,7 @@ export function backfillForm(
             ],
           ]
         : [],
-    missing: (state) => (state.chosen.length === 0 ? "Choose the chats first." : undefined),
+    missing: (state) => (state.chosen.length === 0 ? "Choose the people first." : undefined),
     view: (ref, ctx) => {
       const draw = views[ref.id];
       return draw === undefined ? { html: "?", rows: [] } : draw(ref, ctx);
@@ -463,19 +502,11 @@ export function backfillForm(
           refuse: `${head("Backfill")}\n\nA backfill reads your chats through your own Telegram account, and this bot uses none yet: set it up with /envoy (docs/envoy.md).`,
         };
       }
-      let dialogs: DialogEntry[] = [];
-      let dialogsError: string | undefined;
-      try {
-        dialogs = await deps.dialogs(account);
-      } catch (error) {
-        dialogsError = (error as Error).message;
-      }
       return {
         state: {
           account,
           ...(input.threadId !== undefined && { threadId: input.threadId }),
-          dialogs,
-          ...(dialogsError !== undefined && { dialogsError }),
+          picked: [],
           record: deps.recordChats(),
           backfilled: [...deps.backfilled(account)],
           chosen: [],

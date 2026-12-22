@@ -8,7 +8,7 @@
  * (`SESSION_REVOKED`, `FLOOD_WAIT_30`), never what was sent.
  */
 import type { Secret } from "../shared/config.js";
-import type { DialogEntry, HistoryMessage, LoginAsk } from "../shared/envoy.js";
+import type { HistoryMessage, LoginAsk } from "../shared/envoy.js";
 
 /** The account's own user. */
 export interface TelegramUser {
@@ -23,6 +23,20 @@ export class TelegramCallError extends Error {
 
   constructor(readonly code: string) {
     super(`Telegram answered ${code}`);
+  }
+}
+
+/**
+ * A chat whose peer (its access hash) the library's session storage doesn't have: the chat can't
+ * be read, and nothing is fetched to learn it (docs/envoy.md#backfill).
+ */
+export class UnknownPeerError extends Error {
+  override name = "UnknownPeerError";
+
+  constructor(readonly chatId: number) {
+    super(
+      `the account's session doesn't know chat ${chatId} yet (no access hash stored), and the envoy looks nobody up: open the chat in the account's Telegram app, or have the person write, then try again`,
+    );
   }
 }
 
@@ -105,8 +119,9 @@ export interface TelegramClient {
   /**
    * A page of a private chat's history (`messages.getHistory`), newest first: older than
    * `beforeId` (none: from the newest), newer than `afterId` (none: down to the first). The chat
-   * is the other user's id; when the library doesn't know it yet, it reads the chat list
-   * (`messages.getDialogs`) once to learn it. Service messages are left out of `messages`.
+   * is the other user's id, its peer taken from the library's own session storage only: a peer
+   * it doesn't have rejects with {@link UnknownPeerError}, and nothing is fetched to learn it.
+   * Service messages are left out of `messages`.
    */
   history(chatId: number, page: HistoryPageQuery): Promise<HistoryPage>;
   /**
@@ -114,11 +129,6 @@ export interface TelegramClient {
    * rejects when the message has no such note.
    */
   downloadNote(chatId: number, messageId: number, file: string): Promise<void>;
-  /**
-   * The account's private chats with people (`messages.getDialogs`), newest first: no groups,
-   * channels, bots, deleted accounts or the account's own Saved Messages.
-   */
-  dialogs(): Promise<DialogEntry[]>;
   /** The account's database (the library's own): the envoy's cache keeps its tables there. */
   database(): Promise<SqlDatabase>;
   /** Closes the connection and the database. */
