@@ -257,21 +257,66 @@ describe("config", () => {
       undefined,
     );
     expect(spamOf(false)).toBeUndefined();
-    expect(spamOf(true)).toEqual({
+    const defaults = {
       thresholds: { spam: 0.9, clean: 0.2 },
       minLabels: 50,
       hold: "owner-confirmed",
-    });
+      askBelow: 0.5,
+      modelWeight: 0.5,
+      adminWeight: 0.75,
+      trustLabelledSenders: true,
+      flags: { groups: new Map() },
+    };
+    expect(spamOf(true)).toEqual(defaults);
     expect(spamOf({ thresholds: { spam: 0.8 }, "min-labels": 20 })).toEqual({
+      ...defaults,
       thresholds: { spam: 0.8, clean: 0.2 },
       minLabels: 20,
-      hold: "owner-confirmed",
     });
+    // Step 5's keys: the model's labels, the flags.
+    expect(
+      spamOf({
+        "ask-below": 0.6,
+        "model-weight": 0.4,
+        "admin-weight": 0.9,
+        "trust-labelled-senders": false,
+        flags: { groups: { "-1001": { chat: "-1009", topic: 12 }, [-1002]: { chat: 5 } } },
+      }),
+    ).toEqual({
+      ...defaults,
+      askBelow: 0.6,
+      modelWeight: 0.4,
+      adminWeight: 0.9,
+      trustLabelledSenders: false,
+      flags: {
+        groups: new Map([
+          [-1001, { chat: -1009, topic: 12 }],
+          [-1002, { chat: 5 }],
+        ]),
+      },
+    });
+    expect(() => spamOf({ "ask-below": 1.5 })).toThrow(/ask-below must be a number from 0 to 1/);
+    expect(() => spamOf({ "model-weight": 0 })).toThrow(/model-weight must be a number above 0/);
+    expect(() => spamOf({ "model-weight": 0.9 })).toThrow(/must not be above admin-weight/);
+    expect(() => spamOf({ "trust-labelled-senders": "yes" })).toThrow(/true or false/);
+    expect(() => spamOf({ flags: { groups: { "1001": { chat: 1 } } } })).toThrow(
+      /must be a group's id/,
+    );
+    expect(() => spamOf({ flags: { groups: { "-1001": { chat: "x" } } } })).toThrow(
+      /must be a chat id/,
+    );
+    expect(() => spamOf({ flags: { groups: { "-1001": { chat: 1, topic: -2 } } } })).toThrow(
+      /topic must be a topic id/,
+    );
+    expect(() => spamOf({ flags: { admins: {} } })).toThrow(/not a key/);
     expect(() => spamOf({ thresholds: { spam: 0.3, clean: 0.5 } })).toThrow(/clean must be below/);
     expect(() => spamOf({ thresholds: { spam: 2 } })).toThrow(/from 0 to 1/);
     expect(() => spamOf({ "min-labels": 0 })).toThrow(/above 0/);
     expect(() => spamOf({ hold: "never" })).toThrow(/owner-confirmed/);
-    expect(() => spamOf({ "ask-below": 0.5 })).toThrow(/not built yet/);
+    // Steps 6 to 8 (and the drift sample) are not built yet.
+    expect(() => spamOf({ "drift-sample": 0.1 })).toThrow(/not built yet/);
+    expect(() => spamOf({ actions: { delete: "ask" } })).toThrow(/not built yet/);
+    expect(() => spamOf({ signals: { prefixes: 5 } })).toThrow(/not built yet/);
     expect(() => spamOf({ colour: "red" })).toThrow(/not a key/);
     expect(() => spamOf("yes")).toThrow(/true, false or a map/);
   });

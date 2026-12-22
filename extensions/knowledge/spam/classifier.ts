@@ -83,8 +83,13 @@ export interface LabelInput {
   sender: number;
   source: LabelSource;
   label: SpamClass;
-  /** The message's features (as `features()` gives them); hashed before anything keeps them. */
+  /**
+   * The message's features (as `features()` gives them); hashed before anything keeps them.
+   * Already hashed (by {@link SpamClassifier.hashes}) with `hashed`.
+   */
   features: readonly string[];
+  /** The features are this classifier's hashes already (kept by a flag, never as text). */
+  hashed?: boolean;
   /** Overrides the source's weight from the options. */
   weight?: number;
   /** Who gave it: an owner's or administrator's id. */
@@ -228,7 +233,8 @@ export class SpamClassifier {
       label: input.label,
       weight,
       at: input.at,
-      features: this.#hasher.hashAll(input.features),
+      features:
+        input.hashed === true ? [...new Set(input.features)].sort() : this.hashes(input.features),
     };
     if (input.by !== undefined) {
       stored.by = input.by;
@@ -264,6 +270,14 @@ export class SpamClassifier {
       outcome.previous = previous;
     }
     return outcome;
+  }
+
+  /**
+   * A message's features as this classifier keeps them (keyed hashes, each once): what a flag may
+   * keep to learn its label later, holding no text.
+   */
+  hashes(features: readonly string[]): string[] {
+    return this.#hasher.hashAll(features);
   }
 
   /** Takes one message's label out. False when it had none. */

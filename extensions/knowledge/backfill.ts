@@ -23,6 +23,7 @@ import { parseDuration } from "../../src/shared/config.js";
 import type { ExcludeSubject } from "../../src/shared/exclude.js";
 import { DEFAULT_PROJECT, type KnowledgeConfig, type ProjectConfig } from "./config.js";
 import type { Party } from "./core/model.js";
+import type { SpamSubject } from "./screening.js";
 import {
   agentConversation,
   sessionMessageParties,
@@ -168,6 +169,8 @@ export interface HistoryMessage {
   at: number;
   /** Others the message is between (a session message's recipients and roles). */
   parties?: Party[];
+  /** Its project screens it: the pass labels it for spam (docs/design/spam-filter.md#backfill). */
+  spam?: SpamSubject;
 }
 
 /** What the backfill needs of the extension. */
@@ -193,6 +196,16 @@ export interface BackfillHost {
   secretaryMessage: (message: StoredSecretaryMessage) => HistoryMessage;
   /** Whether the owner's `exclude` keeps a message from the extractor. */
   excluded: (subject: ExcludeSubject) => boolean;
+  /** A stored message its project screens, for the pass to label for spam (none: no labels). */
+  spamSubject?: (
+    message: StoredMessage | StoredSecretaryMessage,
+    secretary: boolean,
+  ) => SpamSubject | undefined;
+}
+
+/** A stored message with what its spam label needs, when its project screens it. */
+function withSpam(message: HistoryMessage, spam: SpamSubject | undefined): HistoryMessage {
+  return spam === undefined ? message : { ...message, spam };
 }
 
 /**
@@ -1359,7 +1372,13 @@ export class Backfill {
               prepare: (batch: StoredMessage[]) => this.#transcribeNotes(job, batch),
             }),
             extract: (conversation, batch) =>
-              this.#deps.host.extract(job.project, conversation, batch.map(pendingOf)),
+              this.#deps.host.extract(
+                job.project,
+                conversation,
+                batch.map((message) =>
+                  withSpam(pendingOf(message), this.#deps.host.spamSubject?.(message, false)),
+                ),
+              ),
           },
         );
       }
@@ -1429,7 +1448,12 @@ export class Backfill {
               this.#deps.host.extract(
                 job.project,
                 conversation,
-                batch.map((message) => pendingOfSecretary(this.#deps.host, message)),
+                batch.map((message) =>
+                  withSpam(
+                    pendingOfSecretary(this.#deps.host, message),
+                    this.#deps.host.spamSubject?.(message, true),
+                  ),
+                ),
               ),
           },
         );

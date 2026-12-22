@@ -17,11 +17,13 @@ import type {
   ScreenMark,
   ScreenPath,
   ScreenPlace,
+  StoredMessage,
+  StoredSecretaryMessage,
 } from "../../src/extension-sdk/index.js";
 import { SCREEN_PATHS, SCREEN_VERDICTS } from "../../src/extension-sdk/index.js";
 import type { ExcludeSubject } from "../../src/shared/exclude.js";
 import { DEFAULT_SPAM, type ProjectConfig, type RoutingSpamConfig } from "./config.js";
-import type { SpamClassifier } from "./spam/classifier.js";
+import type { SpamClassifier, Verdict } from "./spam/classifier.js";
 import { type ForwardOrigin, features, type MessageInput } from "./spam/features.js";
 
 type BotMessage = Extract<ObservedEvent, { type: "message" }>;
@@ -100,8 +102,91 @@ export function defineScreenMetrics(metrics: {
       name: "teleclaude.knowledge.spam.flags",
       description: "Flags sent, and labels given on access requests, by reason and path",
       unit: "{flag}",
-      attributes: { reason: ["access-request"], path: SCREEN_PATHS },
+      attributes: {
+        reason: ["access-request", "unsure", "disagreement", "agreement"],
+        path: PATHS,
+      },
     }),
+  };
+}
+
+/**
+ * A collected message the small model may label (docs/design/spam-filter.md#the-models-labels):
+ * what training it, marking it and flagging it take. Its features are kept as the classifier's
+ * keyed hashes, never as text.
+ */
+export interface SpamSubject {
+  chat: number;
+  message: number;
+  /** One of the owner's secretary chats (else the bot's own chats). */
+  secretary: boolean;
+  /** Who sent it, as the classifier keeps labels (`senderOf`). */
+  sender: number;
+  context: SpamContext;
+  /** Its features, hashed by the bot's classifier. */
+  hashes: string[];
+  /** The sender has access to the bot (in a secretary chat: not known, so false). */
+  access: boolean;
+  /** The classifier's word when it arrived (`untrained` while it was). */
+  verdict: Verdict;
+  score: number;
+  at: number;
+  /** For a flag: who and where, as Telegram showed them (untrusted). */
+  name?: string;
+  username?: string;
+  chatTitle?: string;
+  chatUsername?: string;
+  threadId?: number;
+}
+
+/** How long the screener remembers what it screened, for the extractor's labels: messages. */
+const MAX_REMEMBERED = 500;
+
+function subjectKey(secretary: boolean, chat: number, message: number): string {
+  return `${secretary ? "s" : "b"}:${chat}:${message}`;
+}
+
+/** A stored message of the bot's chats as the hook would have been given it (fewer signals). */
+export function storedInput(message: StoredMessage): ScreenInput {
+  return {
+    kind: "message",
+    message: {
+      type: "message",
+      chatId: message.chatId,
+      chatType: message.chatId < 0 ? "supergroup" : "private",
+      ...(message.chatUsername !== undefined && { chatUsername: message.chatUsername }),
+      ...(message.kind !== undefined && { kind: message.kind }),
+      ...(message.threadId !== undefined && { threadId: message.threadId }),
+      messageId: message.messageId,
+      at: message.at,
+      from: message.from,
+      text: message.note?.transcript ?? message.text,
+      via: message.via === "own" ? "other" : message.via,
+      ...(message.forwarded === true && { forwarded: true, forwardOrigin: "user" as const }),
+    },
+    access: message.from.bot !== true,
+    stranger: false,
+  };
+}
+
+/** A stored message of the owner's secretary chats as the hook would have been given it. */
+export function storedSecretaryInput(message: StoredSecretaryMessage): ScreenInput {
+  return {
+    kind: "message",
+    message: {
+      type: "business-message",
+      chatId: message.chatId,
+      ...(message.chatName !== undefined && { chatName: message.chatName }),
+      ...(message.chatUsername !== undefined && { chatUsername: message.chatUsername }),
+      kind: message.kind,
+      messageId: message.messageId,
+      at: message.at,
+      outgoing: message.outgoing,
+      from: message.from,
+      text: message.note?.transcript ?? message.text,
+    },
+    access: false,
+    stranger: false,
   };
 }
 
@@ -208,9 +293,133 @@ export function messageInput(input: ScreenInput, now: number): MessageInput {
 
 export class Screener {
   readonly #deps: ScreenerDeps;
+  /** What a project's screen saw of each message lately, for the extractor's labels to train on. */
+  readonly #recent = new Map<
+    string,
+    { hashes: string[]; access: boolean; verdict: Verdict; score: number }
+  >();
 
   constructor(deps: ScreenerDeps) {
     this.#deps = deps;
+  }
+
+  /**
+   * A collected message the extractor may have the model label, when its project screens it
+   * (`spam:`): with what the screen saw on arrival (its features with the sender's standing, its
+   * verdict), else as the event tells it now.
+   */
+  subjectOf(message: BotMessage | SecretaryMessage): SpamSubject | undefined {
+    const input: ScreenInput = {
+      kind: "message",
+      message,
+      access: message.type === "message" && message.from.bot !== true,
+      stranger: false,
+    };
+    const project = this.#project(input);
+    if (project?.spam === undefined) {
+      return undefined;
+    }
+    const secretary = message.type === "business-message";
+    const seen = this.#recent.get(subjectKey(secretary, message.chatId, message.messageId));
+    const classifier = this.#deps.classifier();
+    const now = this.#deps.now();
+    const state =
+      seen ??
+      (() => {
+        const list = features(messageInput(input, now));
+        const screening = classifier.screen(list, {
+          thresholds: project.spam.thresholds,
+          minLabels: project.spam.minLabels,
+        });
+        return {
+          hashes: classifier.hashes(list),
+          access: input.access,
+          verdict: screening.verdict,
+          score: screening.score,
+        };
+      })();
+    return this.#subject(message, state);
+  }
+
+  /** A stored message read back (a backfill, a label from `/concerns spam`) as a subject. */
+  storedSubject(
+    message: StoredMessage | StoredSecretaryMessage,
+    secretary: boolean,
+  ): SpamSubject | undefined {
+    if (!secretary && (message as StoredMessage).via === "own") {
+      return undefined; // the bot's own: never screened
+    }
+    const input = secretary
+      ? storedSecretaryInput(message as StoredSecretaryMessage)
+      : storedInput(message as StoredMessage);
+    const project = this.#project(input);
+    if (project?.spam === undefined) {
+      return undefined;
+    }
+    const classifier = this.#deps.classifier();
+    const list = features(messageInput(input, this.#deps.now()));
+    const screening = classifier.screen(list, {
+      thresholds: project.spam.thresholds,
+      minLabels: project.spam.minLabels,
+    });
+    return this.#subject(input.message, {
+      hashes: classifier.hashes(list),
+      access: input.access,
+      verdict: message.screen?.verdict ?? screening.verdict,
+      score: message.screen?.score ?? screening.score,
+    });
+  }
+
+  #subject(
+    message: BotMessage | SecretaryMessage,
+    state: { hashes: string[]; access: boolean; verdict: Verdict; score: number },
+  ): SpamSubject {
+    const subject: SpamSubject = {
+      chat: message.chatId,
+      message: message.messageId,
+      secretary: message.type === "business-message",
+      sender: senderOf(message),
+      context: contextOf(message),
+      hashes: state.hashes,
+      access: state.access,
+      verdict: state.verdict,
+      score: state.score,
+      at: message.at,
+    };
+    const name =
+      message.type === "message"
+        ? (message.senderChat?.title ?? message.from.name)
+        : message.from.name;
+    if (name !== undefined) {
+      subject.name = name;
+    }
+    if (message.type === "message") {
+      const username = message.senderChat?.username ?? message.from.username;
+      if (username !== undefined) subject.username = username;
+      if (message.chatTitle !== undefined) subject.chatTitle = message.chatTitle;
+      if (message.threadId !== undefined) subject.threadId = message.threadId;
+    } else if (message.chatUsername !== undefined) {
+      subject.username = message.chatUsername;
+    }
+    if (message.chatUsername !== undefined) {
+      subject.chatUsername = message.chatUsername;
+    }
+    return subject;
+  }
+
+  #remember(
+    input: ScreenInput,
+    state: { hashes: string[]; access: boolean; verdict: Verdict; score: number },
+  ): void {
+    const message = input.message;
+    const key = subjectKey(message.type === "business-message", message.chatId, message.messageId);
+    this.#recent.delete(key);
+    this.#recent.set(key, state);
+    while (this.#recent.size > MAX_REMEMBERED) {
+      const oldest = this.#recent.keys().next().value;
+      if (oldest === undefined) break;
+      this.#recent.delete(oldest);
+    }
   }
 
   /**
@@ -360,15 +569,24 @@ export class Screener {
     const message = input.message;
     const context = contextOf(message);
     const started = performance.now();
+    const featureList = features(messageInput(input, this.#deps.now()));
     const screening = this.#deps.span(
       "spam screen",
       { "teleclaude.knowledge.spam.context": context },
       () =>
-        this.#deps.classifier().screen(features(messageInput(input, this.#deps.now())), {
+        this.#deps.classifier().screen(featureList, {
           thresholds: spam.thresholds,
           minLabels: spam.minLabels,
         }),
     );
+    if (path === "knowledge") {
+      this.#remember(input, {
+        hashes: this.#deps.classifier().hashes(featureList),
+        access: input.access,
+        verdict: screening.verdict,
+        score: screening.score,
+      });
+    }
     const seconds = (performance.now() - started) / 1000;
     this.#deps.metrics.duration.record(seconds, { context });
     this.#deps.metrics.score.record(screening.score, { context });

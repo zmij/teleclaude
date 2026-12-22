@@ -29,7 +29,8 @@ import type { ConcernRecord, PartyFilter, Registry } from "./core/registry.js";
  * The views: the projects (skipped when there is one, or the command named
  * it), the list (the latest seen first, paged, with filters by kind, age and
  * party that combine), the kinds, the parties (with their counts of live
- * concerns, the most recent first) and a concern's details. Concern texts,
+ * concerns, the most recent first), a concern's details, and a screening
+ * project's Spam page (the spam filter's counts). Concern texts,
  * party names and references were written from people's messages: they are
  * escaped wherever they show, and no message's text is shown.
  */
@@ -64,6 +65,11 @@ export interface ConcernsDialogueDeps {
   where: (record: ConcernRecord) => string;
   /** Ends what outlived its lifetime before a listing (at most once a minute per project). */
   sweep: (project: string) => void;
+  /**
+   * A screening project's Spam page, as plain text (docs/design/spam-filter.md#in-the-knowledge-dialogue);
+   * none when the project doesn't screen.
+   */
+  spamPage?: (project: string) => string | undefined;
   now: () => number;
   log: ExtensionLog;
 }
@@ -243,8 +249,28 @@ export function concernsDialogue(
           { text: "↻ Refresh", run: () => {} },
           { text: "✖️ Close", run: (c: FormContext<ConcernsState>) => c.cancel() },
         ],
+        deps.spamPage?.(project) === undefined
+          ? []
+          : [
+              {
+                text: "🛡 Spam",
+                run: (c: FormContext<ConcernsState>) => c.open({ id: "spam" }),
+              },
+            ],
       ];
       return { html, rows: rows.filter((row) => row.length > 0), back: false };
+    },
+
+    spam: (_ref, ctx) => {
+      const project = ctx.state.project as string;
+      const page = deps.spamPage?.(project);
+      return {
+        html:
+          page === undefined
+            ? `${head("Spam")}\n\n<i>Project ${esc(project)} doesn't screen for spam.</i>`
+            : esc(page),
+        rows: [[{ text: "↻ Refresh", run: () => {} }]],
+      };
     },
 
     kinds: (ref, ctx) => {

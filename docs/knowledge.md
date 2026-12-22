@@ -422,6 +422,13 @@ projects:
       thresholds: { spam: 0.9, clean: 0.2 } # a score at or above spam is spam, at or below clean is clean, between them unsure
       min-labels: 50 # weighted labels of each class the classifier needs before its verdicts count
       hold: owner-confirmed # holding starts once you have labelled spam; the only value so far
+      ask-below: 0.5 # the model's labels below this confidence are asked about, like unsure ones
+      model-weight: 0.5 # what one of the model's labels weighs in training (yours weigh 1)
+      admin-weight: 0.75 # what a group administrator's label weighs; not below model-weight
+      trust-labelled-senders: true # a sender you labelled not spam is not asked about again
+      flags:
+        groups: # where a group's flags go; elsewhere they go to your private chat
+          -1001234567890: { chat: -1009876543210, topic: 12 } # its administrators' chat (and topic)
 ```
 
 - **What is screened:** what the project collects, from anyone but you: people with access, bots,
@@ -439,9 +446,36 @@ projects:
 - **Holding:** once you have labelled spam, a message marked spam on its way to a session or a
   helper from someone without access waits until it is labelled otherwise. People with access are
   marked, never held.
-- **Labelling** by the extraction model comes in a later step; `spam:`'s other keys in the
-  design are refused until they are built. You label strangers' messages from their access
-  request ([below](#strangers-messages)).
+- **The model labels:** the extraction pass that reads a batch also labels each screened message
+  in it spam, ham or unsure, with a confidence and, for spam, a reason (ad, scam, phishing,
+  crypto, adult, impersonation, flood, other), in the same call. Its labels train the classifier
+  at `model-weight`; it draws no concern from a message it labels spam. A backfill labels the
+  history it reads the same way, and asks nothing: where the model and the filter disagree, the
+  Spam page lists it.
+- **When you are asked:** a model label that is unsure or below `ask-below`, or one that strongly
+  disagrees with the filter's verdict (clean against a sure spam label, spam against a sure ham
+  one), raises a flag, one per sender and chat, sent silently: 🛡 Spam?, where and from whom, the
+  filter's and the model's views and a short excerpt, with ✅ Not spam and 🚫 Spam. People with
+  access are asked only where the filter and the model agree it is spam, so in practice the flags
+  are about bots, channel posts and the other side of secretary chats. A spam label both agree
+  on is only counted. A press edits the flag to what was done.
+- **Your label wins:** it trains the classifier at full weight and withdraws the model's labels on
+  the same sender in that chat that disagree with it. ✅ Not spam hands over the messages the
+  filter held; 🚫 Spam ends the concerns drawn only from those messages.
+- **Group administrators:** a group's flags go to `flags.groups` (its administrators' chat or
+  topic) when set. An administrator's press labels at `admin-weight`, in that group only; the bot
+  asks Telegram at the press whether they administer it. Your label overrides theirs.
+- You label strangers' messages from their access request ([below](#strangers-messages)).
+  `spam:`'s keys `drift-sample`, `signals` and `actions` are refused until they are built.
+
+`/concerns` shows a 🛡 Spam page: the thresholds, the classifier's labels by source, how often the
+model agrees with the filter and with you, administrators' agreement per group, the flags, and
+the backfill's disagreements. `/concerns spam` prints it, and:
+
+- `/concerns spam label <chat> <sender> spam|ham` labels what the sender wrote in a chat
+  (`secretary:<chat>` for a secretary chat), as your label.
+- `/concerns spam forget <chat>` drops the labels drawn from a chat.
+- `/concerns spam reset` drops every label, after a confirmation.
 
 `/teleclaude status` adds a line: whether each screening project's classifier is trained, the
 labels it holds, and whether holding has started.
@@ -516,7 +550,7 @@ telegram:
           family:
             chats: [-1001234567890] # the chats this project holds
             collect: [all]
-            spam: true # screen what it collects for spam (see Spam filter); a map sets thresholds, min-labels
+            spam: true # screen what it collects for spam (see Spam filter); a map sets its keys
           personal:
             collect: [secretary] # your own private chats in secretary mode; one project at most
 ```

@@ -31,7 +31,7 @@ const alice: Party = { kind: "person", id: "1", name: "Alice" };
 const bob: Party = { kind: "person", id: "2", name: "Bob" };
 const helper: Party = { kind: "session", id: "s-1", name: "helper" };
 
-function setup(section: unknown = SECTION) {
+function setup(section: unknown = SECTION, spamPage?: (project: string) => string | undefined) {
   const registry = new Registry(new DatabaseSync(":memory:"));
   const config = parseKnowledgeSection(section, { where: "extensions.knowledge" });
   const logged: { event: string; fields?: Record<string, unknown> }[] = [];
@@ -68,6 +68,7 @@ function setup(section: unknown = SECTION) {
         party.kind === "session" ? `session ${party.name ?? party.id}` : (party.name ?? party.id),
       where: () => "a chat",
       sweep: (project) => void swept.push(project),
+      ...(spamPage !== undefined && { spamPage }),
       now: () => NOW,
       log: {
         debug: (event, _text, fields) =>
@@ -360,5 +361,17 @@ describe("messageRef", () => {
     expect(messageRef("-1009876:12")).toBe('<a href="https://t.me/c/9876/12">12</a>');
     expect(messageRef("100:5")).toBe("<code>100:5</code>");
     expect(messageRef("session:a<b>@1")).toBe("<code>session:a&lt;b&gt;@1</code>");
+  });
+
+  it("shows a screening project's Spam page, escaped, and no Spam button elsewhere", async () => {
+    const d = setup(SECTION, (project) =>
+      project === "family" ? "🛡 Spam filter · project family\nFlags: 1 waiting <b>" : undefined,
+    );
+    await d.open({ project: "default" });
+    expect(d.buttons()).not.toContain("🛡 Spam");
+    await d.open({ project: "family" });
+    await d.press("🛡 Spam");
+    expect(d.text()).toBe("🛡 Spam filter · project family\nFlags: 1 waiting &lt;b&gt;");
+    expect(d.buttons()).toContain("↻ Refresh");
   });
 });

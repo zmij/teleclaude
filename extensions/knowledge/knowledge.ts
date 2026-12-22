@@ -16,6 +16,7 @@ import type {
   SendOptions,
   StoredMessage,
   StoredMessagesQuery,
+  StoredSecretaryMessage,
   StoredSessionMessagesQuery,
   StoredSessionMessageView,
   TelegramCommandRun,
@@ -50,16 +51,18 @@ import {
   answerJson,
   type BatchMessage,
   checkExtraction,
-  EXTRACTOR_TASK,
   extractorData,
+  extractorTask,
   type Proposal,
 } from "./extractor.js";
+import type { SpamSubject } from "./screening.js";
 import {
   agentConversation,
   sessionMessageParties,
   sessionParty,
   storedSessionMessageId,
 } from "./sessions.js";
+import type { LabelledMessage, SpamLabels } from "./spam-labels.js";
 
 /**
  * The knowledge extension at work (docs/knowledge.md): it notes what the bot
@@ -87,6 +90,22 @@ export interface KnowledgeDeps {
   ) => void;
   /** The spam filter's status line, when a project screens. */
   spamStatus?: () => string | undefined;
+  /**
+   * The spam filter's model labels (docs/design/spam-filter.md#the-models-labels): which collected
+   * messages the extraction pass labels, and what follows their labels.
+   */
+  spam?: {
+    /** A collected message the model may label: its project screens it. */
+    subject: (
+      event: Extract<ObservedEvent, { type: "message" | "business-message" }>,
+    ) => SpamSubject | undefined;
+    /** The same for a stored message a backfill reads. */
+    storedSubject: (
+      message: StoredMessage | StoredSecretaryMessage,
+      secretary: boolean,
+    ) => SpamSubject | undefined;
+    labels: SpamLabels;
+  };
   ask: (request: HelperAsk) => Promise<HelperAnswer>;
   storage: ExtensionStorage;
   ownerId: number;
@@ -159,6 +178,8 @@ export interface Pending {
   parties?: Party[];
   /** A voice note read by its transcript (live): an edit of its caption keeps the transcript. */
   transcribed?: { note: ObservedNote; transcript: string };
+  /** Its project screens it: the model labels it for spam in the pass. */
+  spam?: SpamSubject;
 }
 
 interface Batch {
@@ -304,6 +325,7 @@ export class Knowledge {
         secretaryMessage: (message) =>
           this.#secretaryPending(message, false, message.deleted === true),
         excluded: (subject) => this.excluded(subject),
+        ...(deps.spam !== undefined && { spamSubject: deps.spam.storedSubject }),
       },
       history: deps.history,
       ...(deps.sessionHistory !== undefined && { sessionHistory: deps.sessionHistory }),
@@ -321,6 +343,11 @@ export class Knowledge {
     if (this.#config.transcribeLive) {
       void this.#checkTranscription();
     }
+  }
+
+  /** A text the extension is about to send itself (a spam flag's): not a conversation's to read. */
+  own(text: string): void {
+    this.#own(text);
   }
 
   /** A text the extension is about to send itself: not a conversation's to read. */
@@ -447,12 +474,14 @@ export class Knowledge {
             : `${sender.title ?? "a chat"} (posting as ${sender.type === "channel" ? "the channel" : "the chat"})`;
         const label = `${who}${event.forwarded === true ? " (forwarding someone else's words)" : ""}`;
         const conversation = chatConversation(event.chatId, event.threadId);
+        const spam = this.#deps.spam?.subject(event);
         const pending: Pending = {
           id: `${event.chatId}:${event.messageId}`,
           party,
           label,
           text: event.text,
           at: event.at,
+          ...(spam !== undefined && { spam }),
         };
         if (event.note !== undefined) {
           this.#onNote({
@@ -627,19 +656,23 @@ export class Knowledge {
       return;
     }
     const bot = !event.outgoing && event.from.bot === true;
+    const spam = this.#deps.spam?.subject(event);
     if (event.edited === true) {
       if (bot) {
         remember(this.#statusLines, id, true);
         this.#withdraw(project.name, conversation, id);
         return;
       }
-      if (this.#replacePending(project.name, conversation, id, event.text)) {
+      if (this.#replacePending(project.name, conversation, id, event.text, spam)) {
         return;
       }
     } else if (bot && this.#statusLines.has(id)) {
       return;
     }
     const pending = this.#secretaryPending(event, event.edited === true);
+    if (spam !== undefined) {
+      pending.spam = spam;
+    }
     if (event.note !== undefined && event.edited !== true) {
       this.#onNote({
         project: project.name,
@@ -711,8 +744,17 @@ export class Knowledge {
     };
   }
 
-  /** Replaces a message's text while it waits for extraction; false when it no longer waits. */
-  #replacePending(project: string, conversation: string, id: string, text: string): boolean {
+  /**
+   * Replaces a message's text (and what the spam filter saw of it) while it waits for
+   * extraction; false when it no longer waits.
+   */
+  #replacePending(
+    project: string,
+    conversation: string,
+    id: string,
+    text: string,
+    spam?: SpamSubject,
+  ): boolean {
     // A note waiting for its transcript takes its new caption.
     const job = this.#notes.find(
       (waiting) =>
@@ -723,6 +765,7 @@ export class Knowledge {
     if (job !== undefined) {
       job.pending.text = text;
       job.caption = text === `(${job.note.kind})` ? "" : text;
+      if (spam !== undefined) job.pending.spam = spam;
       return true;
     }
     const message = this.#batches
@@ -730,6 +773,9 @@ export class Knowledge {
       ?.messages.find((waiting) => waiting.id === id);
     if (message === undefined) {
       return false;
+    }
+    if (spam !== undefined) {
+      message.spam = spam;
     }
     const transcribed = message.transcribed;
     message.text =
@@ -1129,20 +1175,68 @@ export class Knowledge {
     }));
     const byRef = new Map(batch.map((entry, index) => [entry.ref, messages[index] as Pending]));
     const mayPropose = vocabulary.size + this.#pending(project).length < config.maxKinds;
-    const answer = await this.#deps.ask({
-      task: EXTRACTOR_TASK,
-      data: extractorData(vocabulary, live, batch, mayPropose, config.excludeCategories),
-      model: this.#config.model,
-      side: true,
-    });
+    // The project's screened messages are labelled for spam in the same pass
+    // (docs/design/spam-filter.md#combined-with-extraction).
+    const labels = config.spam === undefined ? undefined : this.#deps.spam?.labels;
+    const spamRefs =
+      labels === undefined
+        ? []
+        : batch.filter((entry) => byRef.get(entry.ref)?.spam !== undefined).map((e) => e.ref);
+    let answer: HelperAnswer;
+    try {
+      answer = await this.#deps.ask({
+        task: extractorTask(spamRefs.length > 0),
+        data: extractorData(
+          vocabulary,
+          live,
+          batch,
+          mayPropose,
+          config.excludeCategories,
+          spamRefs,
+        ),
+        model: this.#config.model,
+        side: true,
+      });
+    } catch (error) {
+      if (spamRefs.length > 0) {
+        labels?.called("failed");
+      }
+      throw error;
+    }
     this.#stats.lastError = undefined;
-    const extraction = checkExtraction(answerJson(answer), {
+    const json = answerJson(answer);
+    const extraction = checkExtraction(json, {
       vocabulary,
       live,
       refs: batch.map((entry) => entry.ref),
       mayPropose,
       excludedCategories: config.excludeCategories,
+      spamRefs,
     });
+    if (labels !== undefined && spamRefs.length > 0) {
+      const unreadable = json === null || typeof json !== "object" || Array.isArray(json);
+      labels.called(
+        unreadable || (extraction.spamRefused > 0 && extraction.spam.length === 0)
+          ? "refused"
+          : "ok",
+        extraction.spamRefused,
+      );
+      const labelled: LabelledMessage[] = [];
+      for (const label of extraction.spam) {
+        const pending = byRef.get(label.ref);
+        if (pending?.spam !== undefined) {
+          labelled.push({ subject: pending.spam, label, text: pending.text });
+        }
+      }
+      try {
+        await labels.labelled(config, labelled, history);
+      } catch (error) {
+        this.#deps.log.warn("knowledge.spam.label_failed", "the model's spam labels failed", {
+          project,
+          error: (error as Error).message,
+        });
+      }
+    }
     const now = history ? latest : this.#deps.now();
     // The sessions on the conversation now were not on it then.
     const sessions = history
@@ -1265,6 +1359,7 @@ export class Knowledge {
       partyName: (party) => this.partyName(party, true),
       where: (record) => this.where(record),
       sweep: (project) => this.#sweep(project),
+      spamPage: (project) => this.#deps.spam?.labels.page(project),
       now: this.#deps.now,
       log: this.#deps.log,
     });
@@ -1393,6 +1488,10 @@ export class Knowledge {
 
   /** The owner's Adopt or Discard. */
   async onPress(press: ButtonPress): Promise<ButtonAnswer | undefined> {
+    if (press.data.startsWith("s:")) {
+      // A spam flag: the owner's, or a group administrator's within that group (checked there).
+      return this.#deps.spam?.labels.onPress(press);
+    }
     if (press.user.id !== this.#deps.ownerId) {
       return { toast: "Only the bot's owner can do this." };
     }
@@ -1837,6 +1936,20 @@ export class Knowledge {
       }
       return answer;
     }
+    if (words[0]?.toLowerCase() === "spam") {
+      const labels = this.#deps.spam?.labels;
+      if (labels === undefined) {
+        return "The spam filter isn't running here.";
+      }
+      await labels.command(words.slice(1), async (text, buttons) => {
+        this.#own(text);
+        await this.#deps.send(run.chatId, text, {
+          ...(run.threadId !== undefined && { threadId: run.threadId }),
+          ...(buttons !== undefined && { buttons }),
+        });
+      });
+      return undefined;
+    }
     // Nothing but a project, or nothing at all: the dialogue, where the host has forms.
     const open = this.#deps.openDialogue;
     if (
@@ -1970,6 +2083,10 @@ export class Knowledge {
     const spam = this.#deps.spamStatus?.();
     if (spam !== undefined) {
       lines.push(spam);
+    }
+    const labels = this.#deps.spam?.labels.statusLine();
+    if (labels !== undefined) {
+      lines.push(labels);
     }
     const backfill = this.backfill.statusLine();
     if (backfill !== undefined) {
