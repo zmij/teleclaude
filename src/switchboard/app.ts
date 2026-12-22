@@ -1,9 +1,16 @@
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
+import {
+  type EnvoySend,
+  ensureEnvoy,
+  envoyAsker,
+  envoyRunning,
+  tracedEnvoySend,
+} from "../envoy/cli.js";
 import type {
   AppInfo as ExtensionAppInfo,
   ExtensionButton,
@@ -42,6 +49,7 @@ import {
   type StrangersConfig,
   strangerRules,
 } from "../shared/config.js";
+import { envoyPaths, parseEnvoyFile } from "../shared/envoy.js";
 import { excludedBy, messageKind } from "../shared/exclude.js";
 import {
   FormatError,
@@ -146,7 +154,7 @@ import { DmThreads, DmTopics, dmTopicIntro, dmTopicPort, sessionRole } from "./d
 import { Drops, type LinkSent } from "./drops.js";
 import { EditRelay } from "./edits.js";
 import { EnvoyBackfills, parseBackfillArgs } from "./envoy-backfill.js";
-import { type EnvoyLoginWatch, envoyForm } from "./envoy-form.js";
+import { type EnvoyLoginWatch, type EnvoySetupDeps, envoyForm } from "./envoy-form.js";
 import { EventRouter } from "./event-router.js";
 import {
   type BundledManifest,
@@ -408,7 +416,7 @@ export const MAX_MENU_COMMANDS = 100;
  * The owner's commands that are in no {@link BOT_COMMANDS} entry, because they aren't
  * routed as the switchboard's own: `/plans` opens the plans dialogue in the owner's
  * private chat, and in a session's topic stays the runner's; `/envoy` opens the dialogue of the
- * Telegram account the bot uses through the envoy (listed only for a bot whose config names one).
+ * Telegram account the bot uses through the envoy, or its setup when the bot uses none yet.
  */
 export const OWNER_MENU_COMMANDS: readonly MenuCommand[] = [
   { command: "plans", description: "The bot's plans: usage, log in, capabilities" },
@@ -475,9 +483,7 @@ async function publishMenus(
   const ownerBase = [
     ...configured(false, true),
     ...toMenu(entries, false),
-    ...OWNER_MENU_COMMANDS.filter(
-      ({ command }) => !commands.has(command) && (command !== "envoy" || bot.envoy !== undefined),
-    ),
+    ...OWNER_MENU_COMMANDS.filter(({ command }) => !commands.has(command)),
   ];
   const harness = runnerMenu(ownerBase, {
     ...runner,
@@ -748,6 +754,12 @@ export interface SwitchboardDeps {
    * default: asked of this OS user's custodian, started when none runs.
    */
   sandboxPlan?: (plan: string) => Promise<Secret>;
+  /**
+   * This OS user's envoy, as `/envoy`'s setup reaches it (docs/envoy.md#setting-it-up); default:
+   * its socket, starting it (`dist/envoy.mjs` beside this bundle) when none runs, and
+   * `envoy.yaml` in the user's config folder.
+   */
+  envoy?: { send: EnvoySend; running(): Promise<boolean>; file: string };
 }
 
 export interface Switchboard {
@@ -6509,6 +6521,95 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }
       }),
   };
+  /**
+   * /envoy's setup walkthrough (docs/envoy.md#setting-it-up): the accounts envoy.yaml names (read
+   * only), the bot's side written into its config as /plans writes its plan list, and the account
+   * added by the envoy itself (its own file and folder), which this starts when none runs, and
+   * restarts when it is another version (as a runner does).
+   */
+  const envoyClient = deps.envoy ?? {
+    send: tracedEnvoySend(
+      () => telemetry.tracer,
+      envoyAsker(fileURLToPath(new URL("./envoy.mjs", import.meta.url))),
+    ),
+    running: envoyRunning,
+    file: envoyPaths(homedir()).file,
+  };
+  let envoyRequestId = 1;
+  const envoySetup: EnvoySetupDeps = {
+    accounts: async () => {
+      let text: string;
+      try {
+        text = await readFile(envoyClient.file, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          log(`reading ${envoyClient.file}: ${(error as Error).message}`);
+        }
+        return [];
+      }
+      try {
+        return [...parseEnvoyFile(text, envoyClient.file).accounts.values()].map((account) => ({
+          name: account.name,
+          apiId: account.apiId,
+          bots: account.bots,
+        }));
+      } catch (error) {
+        log(`reading ${envoyClient.file}: ${(error as Error).message}`);
+        return [];
+      }
+    },
+    recordBot: async (account) => {
+      if (settingsEditor === undefined) {
+        return "this bot has no section of its own in the config to write (a managed bot): name the account in its config by hand (envoy: { account })";
+      }
+      try {
+        await telemetry.tracer.withSpan(
+          "envoy setup bot",
+          { attributes: { "teleclaude.envoy.setup.step": "bot" } },
+          () =>
+            settingsEditor.edit([
+              { path: ["envoy", "account"], value: account, preferSettings: true },
+            ]),
+        );
+        return undefined;
+      } catch (error) {
+        return (error as Error).message;
+      }
+    },
+    addAccount: async (account, apiId) => {
+      try {
+        await ensureEnvoy({
+          send: envoyClient.send,
+          running: envoyClient.running,
+          version: build.version,
+          err: (line) => log(`the envoy: ${line}`),
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        });
+      } catch (error) {
+        return { error: `the envoy can't be started: ${(error as Error).message}` };
+      }
+      try {
+        const reply = await envoyClient.send(
+          {
+            id: envoyRequestId++,
+            type: "account-add",
+            account,
+            bot: bot.name,
+            ...(apiId !== undefined && { apiId }),
+          },
+          false,
+        );
+        if (!reply.ok) {
+          return { error: reply.error };
+        }
+        return reply.type === "account-added"
+          ? { created: reply.created, link: reply.link }
+          : { error: "the envoy answered with something else than the account" };
+      } catch (error) {
+        return { error: (error as Error).message };
+      }
+    },
+  };
   // /envoy: the Telegram account the bot uses through the envoy (docs/envoy.md).
   const envoyForms = new FormEngine(
     envoyForm({
@@ -6532,6 +6633,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       ownerId: bot.ownerId,
       tracer: telemetry.tracer,
       now,
+      setup: envoySetup,
       backfill: {
         chats: () =>
           liveSecretary === undefined

@@ -170,6 +170,10 @@ an older callee ignores the context.
 | `envoy login <step>`            | internal | the switchboard                   | its `envoy login` span: one per step (`qr`, `ask`, `answered`, `done`, `failed`)                 |
 | `envoy logout`                  | internal | the switchboard                   | starts a trace for a logout from `/envoy`                                                        |
 | `envoy backfill`                | internal | the switchboard                   | starts a trace for each backfill from `/envoy`, to its end                                       |
+| `envoy setup <step>`            | internal | the switchboard                   | starts a trace for each step of `/envoy`'s setup (`guide`, `api-id`, `name`, `existing`)         |
+| `envoy setup`                   | internal | the switchboard                   | starts a trace for the setup's end: the bot's side, the envoy's `account-add`, the login's start |
+| `envoy setup bot`               | internal | the switchboard                   | its `envoy setup` span: the bot's `envoy: { account }` written into its config                   |
+| `account-add`                   | client   | the switchboard                   | its `envoy setup` span: the request to the envoy (the envoy's server span is its child)          |
 | `ipc <type>`                    | client   | every other process               | the span current when it asked: one per request to a switchboard                                 |
 | `event <type>`                  | consumer | a runner, a bridge                | the switchboard's span the event was written in (none: a trace)                                  |
 | `generate_content <model>`      | server   | a runner                          | the switchboard's `generate_content` span of the call                                            |
@@ -336,6 +340,18 @@ step is a child span with `teleclaude.envoy.login.step`, and an asked step what 
 child, through the link. The page that takes an answer logs `links.envoy_minted`,
 `links.envoy_answered` and `links.envoy_refused` with the link's hash and what it asks, never the
 answer.
+
+`/envoy`'s [setup](envoy.md#from-the-bot) is a span per step, `envoy setup <step>` with
+`teleclaude.envoy.setup.step` (`guide`, with whether `envoy.yaml` has accounts to offer,
+`teleclaude.envoy.setup.accounts`; `api-id` and `name`, with whether the answer was taken,
+`teleclaude.envoy.setup.valid`; `existing`, an account of `envoy.yaml` joined), then the
+`envoy setup` span of its end, with the account, the login's method, whether the account was
+there (`teleclaude.envoy.setup.existing`), whether the envoy made it (`teleclaude.envoy.created`)
+and how it ended (`teleclaude.outcome`: `login`, `logged-in`, `bot-not-recorded`, `envoy-refused`,
+`link-waiting`, `link-refused`). Its children are `envoy setup bot` (the bot's config written) and
+the envoy's `version` and `account-add` client spans, whose server spans on the envoy are theirs
+(`account-add` with `teleclaude.bot`, `teleclaude.envoy.created` and the link's state,
+`teleclaude.envoy.link`). The api_id isn't put on a span, nor is anything the owner typed.
 
 A [backfill](envoy.md#backfill) is the switchboard's `envoy backfill` span, with the account, how
 many chats (`teleclaude.envoy.backfill.chats`), whether it has a span back

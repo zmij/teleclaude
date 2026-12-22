@@ -17,6 +17,7 @@
  * is tested with fakes.
  */
 import { createServer, type Server, type Socket } from "node:net";
+import path from "node:path";
 import { Secret } from "../shared/config.js";
 import {
   type AccountFiles,
@@ -24,6 +25,7 @@ import {
   type AccountState,
   type AccountStateName,
   accountFiles,
+  addAccountToEnvoyFile,
   type EnvoyAccount,
   EnvoyError,
   type EnvoyFile,
@@ -34,6 +36,7 @@ import {
   envoyLine,
   envoyLinkKey,
   type HistoryStep,
+  type LinkInfo,
   type LoginMethod,
   type LoginStep,
   parseEnvoyFile,
@@ -86,7 +89,10 @@ export interface EnvoyFiles {
 }
 
 /** The account's links to switchboards, as the envoy drives them ({@link Links}). */
-export type EnvoyLinks = Pick<Links, "set" | "state" | "info" | "retry" | "close" | "request">;
+export type EnvoyLinks = Pick<
+  Links,
+  "set" | "state" | "info" | "retry" | "close" | "request" | "settled"
+>;
 
 export interface EnvoyDeps {
   paths: EnvoyPaths;
@@ -235,6 +241,68 @@ export class Envoy {
       this.#accounts.set(config.name, account);
       await this.#run(account, () => this.#start(account));
     }
+  }
+
+  /**
+   * The owner's setup from a bot's `/envoy` (docs/envoy.md#setting-it-up): the account written
+   * into `envoy.yaml` (made when there is none, mode 600; its comments and other accounts kept),
+   * with this bot among its `bots`, then the accounts synced and the link to the bot waited for.
+   * In turn with the syncs, so a hand edit and this don't cross. The account's folder is made
+   * (mode 700) for its audit log, which records the addition.
+   */
+  async addAccount(
+    account: string,
+    bot: string,
+    apiId: number | undefined,
+  ): Promise<{ created: boolean; link: LinkInfo }> {
+    if (this.#stopped) {
+      throw new EnvoyError("the envoy is stopping");
+    }
+    const edit = this.#sync.then(async () => {
+      const { file } = this.#deps.paths;
+      const facts = await this.#deps.files.facts(file);
+      if (facts !== undefined) {
+        const loose = this.#loose(facts, "file", 0o022);
+        if (loose !== undefined) {
+          throw new EnvoyError(`${file} ${loose} (chmod 600 ${file})`);
+        }
+      }
+      const text = facts === undefined ? "" : ((await this.#deps.files.read(file)) ?? "");
+      const edited = addAccountToEnvoyFile(text, file, {
+        account,
+        bot,
+        ...(apiId !== undefined && { apiId }),
+      });
+      if (edited.changed) {
+        await this.#deps.files.mkdir(path.dirname(file));
+        await this.#deps.files.write(file, edited.text);
+        this.#deps.log(
+          `account ${account}: ${edited.created ? "added" : `${bot} added to its bots`} from ${bot}'s /envoy`,
+        );
+      }
+      return edited;
+    });
+    this.#sync = edit.then(
+      () => undefined,
+      () => undefined,
+    );
+    const { created, changed } = await edit;
+    await this.sync();
+    if (changed) {
+      const files = accountFiles(this.#deps.paths, account);
+      await this.#deps.files.mkdir(files.dir).catch(() => undefined);
+      await this.#audit(account, {
+        action: created ? "add" : "add-bot",
+        by: { kind: "bot", bot },
+        outcome: "done",
+      });
+    }
+    const link = (await this.#deps.links?.settled(account, bot)) ?? {
+      bot,
+      state: "waiting" as const,
+      reason: "the envoy links nowhere",
+    };
+    return { created, link };
   }
 
   /** Runs one account's work after the work before it. */
@@ -1138,6 +1206,22 @@ export class Envoy {
           }
           await this.#run(account, () => this.#logout(account, { kind: "host" }));
           return { id, ok: true, type: "logged-out", account: request.account };
+        }
+        case "account-add": {
+          const added = await this.addAccount(request.account, request.bot, request.apiId);
+          span?.setAttributes({
+            "teleclaude.bot": request.bot,
+            "teleclaude.envoy.created": added.created,
+            "teleclaude.envoy.link": added.link.state,
+          });
+          return {
+            id,
+            ok: true,
+            type: "account-added",
+            account: request.account,
+            created: added.created,
+            link: added.link,
+          };
         }
       }
     } catch (error) {

@@ -1362,6 +1362,12 @@ Opt-in: the **envoy** logs in to your own Telegram account over MTProto, as Tele
 for your bots (the guide: [envoy.md](envoy.md); [design](design/user-login.md)). It is used
 for the [backfill](envoy.md#backfill) of your private chats into secretary mode's record.
 
+The owner's **`/envoy`**, in the private chat with the bot, sets both sides up without editing a
+file ([Setting it up](envoy.md#setting-it-up)): it writes the bot's `envoy: { account }` as
+`/plans` writes its plans (the bot's section of `config.yaml`, or its settings file where it has
+one), and has the envoy write `envoy.yaml` and the account's folder itself (starting the envoy when
+none runs, and restarting one of another version). By hand, the two files are:
+
 The accounts are in `~/.config/teleclaude/envoy.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name,
 with no secret:
 
@@ -1390,9 +1396,12 @@ bots:
 ```
 
 Changes to `envoy:` apply on reload. The envoy reads `envoy.yaml` when it starts and on
-`teleclaude envoy status`, `login` and `logout`.
+`teleclaude envoy status`, `login` and `logout`; when `/envoy`'s setup adds an account it edits the
+file as a YAML document (its comments and other accounts stay), writes it mode 600, and refuses an
+account already there with another api_id, or a bot another account serves. The bot's
+`envoy.account` is a config key only: there is no runtime setting of it beside the config.
 
-With `envoy:` set, the owner's command menu has **`/envoy`**: the account's state, and logging it in
+The owner's command menu always has **`/envoy`**: without `envoy:` the setup above; with it, the account's state, and logging it in
 (a QR code, or by phone) or out from the private chat with the bot
 ([the envoy](envoy.md#logging-in-from-the-bot)). What the login asks (the api_hash the first time,
 the phone number, the code, the 2FA password) goes on a Mini App page, never in the chat, so

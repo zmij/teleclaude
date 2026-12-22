@@ -338,7 +338,7 @@ providers' credentials):
 
 #### The login through the bot, as built
 
-- **The dialogue is `/envoy`**, in the owner's command menu of a bot with `envoy:`, in the private
+- **The dialogue is `/envoy`**, in the owner's command menu, in the private
   chat only, like `/plans`: the account's state and link, log in with a QR code or by phone, log
   out (asked first).
 - **A link before the login.** The envoy links an account to its bots whatever its state: without
@@ -360,6 +360,20 @@ providers' credentials):
 - **The QR code** is a photo the switchboard draws from the `tg://login` link (`qrcode`), sent
   protected, edited in place as the token renews, deleted once the login ends however it ends.
   Tapping the link on the phone itself isn't offered: unchecked (step 1).
+- **The setup from the bot.** `/envoy` is in the owner's menu whether or not the bot names an
+  account; without one it walks the owner through registering an app at my.telegram.org, takes
+  the api_id in the chat (a typed answer of the dialogue, deleted from the chat at once in case the
+  api_hash is pasted, never stored or routed), and the account's name (or an account of
+  `envoy.yaml` to join). Its end writes both sides, the owner's actions being the opt-in: the
+  bot's `envoy: { account }` by the switchboard, into its config as `/plans` writes its plan list
+  (a config key, no runtime setting beside it; a managed bot, with no section, is refused), then
+  `account-add` on the envoy's **socket** (there is no link before the account exists): the envoy
+  edits its own `envoy.yaml` as a YAML document (comments and other accounts kept, mode 600, the
+  same checks as a hand edit: one account per bot, an account's api_id unchanged), makes the
+  account's folder (700) and records the addition in its audit log, syncs, and answers once the
+  link to the bot is made or refused. The switchboard starts the envoy for it when none runs, and
+  restarts one of another version, as a runner does (`ensure`), as it already starts the
+  custodian. The login then starts at once; its first question is the api_hash, on its page.
 
 ### Ending a login
 

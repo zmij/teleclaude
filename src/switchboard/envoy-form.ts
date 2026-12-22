@@ -17,14 +17,24 @@
  *
  * On a logged-in account it also starts and stops the owner's backfill (envoy-backfill.ts,
  * docs/envoy.md#backfill), after a confirmation.
+ *
+ * A bot that uses no account yet gets the setup walkthrough instead (docs/envoy.md#setting-it-up):
+ * how to register an app at my.telegram.org, the api_id typed in the chat (deleted from it at
+ * once, in case the api_hash is pasted instead), the account's name (or an account `envoy.yaml`
+ * has already), then the bot's side written into its config, the envoy (started when none runs)
+ * asked to add the account with this bot, and the login started: its first question is the
+ * api_hash, on a page. Each step is a span (`envoy setup ...`); none carries the api_hash.
  */
 import { randomUUID } from "node:crypto";
-import type {
-  AccountState,
-  EnvoyLinkEvent,
-  LoginAsk,
-  LoginMethod,
-  LoginStep,
+import {
+  ACCOUNT_NAME,
+  type AccountState,
+  type EnvoyLinkEvent,
+  type LinkInfo,
+  type LoginAsk,
+  type LoginMethod,
+  type LoginStep,
+  parseApiId,
 } from "../shared/envoy.js";
 import type { Span, Tracer } from "../shared/telemetry/traces.js";
 import {
@@ -34,6 +44,7 @@ import {
   type FormDefinition,
   type FormField,
   type FormView,
+  type TypedField,
   type ViewRef,
 } from "./form-engine.js";
 
@@ -79,6 +90,8 @@ export interface EnvoyFormDeps {
   now(): number;
   /** A new login's id (tests fix it). */
   loginId?: () => string;
+  /** The setup walkthrough's work (docs/envoy.md#setting-it-up); none: the dialogue offers none. */
+  setup?: EnvoySetupDeps;
   /** The owner's backfill (envoy-backfill.ts); none: the dialogue offers none. */
   backfill?: {
     /** The chats a backfill reads: chat automation's of the record; undefined: no record kept. */
@@ -90,6 +103,49 @@ export interface EnvoyFormDeps {
     stop(): boolean;
   };
 }
+
+/** An account `envoy.yaml` names, as the walkthrough offers it to join (never a secret). */
+export interface EnvoyAccountView {
+  name: string;
+  apiId: number;
+  bots: string[];
+}
+
+/** What the setup walkthrough asks of the switchboard. */
+export interface EnvoySetupDeps {
+  /** The accounts `envoy.yaml` names now; none when it can't be read. */
+  accounts(): Promise<EnvoyAccountView[]>;
+  /**
+   * Names the account in the bot's config (`envoy: { account }`, as `/plans` writes its plans);
+   * an error's text when it can't.
+   */
+  recordBot(account: string): Promise<string | undefined>;
+  /**
+   * Has the envoy (started when none runs) add the account with this bot to `envoy.yaml`, with
+   * this api_id (none: the account is there already); how its link to the bot settled, or an
+   * error's text.
+   */
+  addAccount(
+    account: string,
+    apiId: number | undefined,
+  ): Promise<{ created: boolean; link: LinkInfo } | { error: string }>;
+}
+
+/** The walkthrough under way: what the owner gave so far. */
+export interface EnvoySetup {
+  /** guide: how to get the api_id and api_hash; details: the account's name and api_id. */
+  stage: "guide" | "details";
+  /** The account's name in `envoy.yaml`. */
+  name: string;
+  apiId?: number;
+  /** The account is in `envoy.yaml` already (its api_id and api_hash are there). */
+  existing?: boolean;
+  /** The accounts `envoy.yaml` names, read when the walkthrough opened. */
+  accounts: EnvoyAccountView[];
+}
+
+/** The account name the walkthrough offers first. */
+export const DEFAULT_ACCOUNT = "personal";
 
 /** A login under way in the dialogue (or just failed). */
 export interface EnvoyLogin {
@@ -113,6 +169,8 @@ export interface EnvoyState {
   login?: EnvoyLogin;
   /** The thread of the owner's chat the dialogue is in. */
   threadId?: number;
+  /** The setup walkthrough, while the bot uses no account. */
+  setup?: EnvoySetup;
 }
 
 /** `/envoy` takes nothing but where it was sent (the QR code goes there too). */
@@ -167,12 +225,52 @@ const ASK_TEXT: Record<LoginAsk, string> = {
     "The account has a <b>two-step verification password</b>: enter it on the page. It goes to the envoy for this login and is never stored.",
 };
 
+/** Where the walkthrough points. */
+const MY_TELEGRAM = "https://my.telegram.org";
+const API_TERMS = "https://core.telegram.org/api/terms";
+const ENVOY_DOCS = "https://github.com/zmij/teleclaude/blob/master/docs/envoy.md";
+
+/** Step 1: how to register an app and find its api_id and api_hash. */
+function guideText(pages: boolean): string {
+  return [
+    "🧭 <b>Set it up</b> · step 1 of 3: your app's keys",
+    "",
+    `The envoy logs in to your own Telegram account through an app of yours, registered at <a href="${MY_TELEGRAM}">my.telegram.org</a>:`,
+    "",
+    `1. Open <a href="${MY_TELEGRAM}">my.telegram.org</a> and log in with the account's phone number. The code comes in the Telegram app, from Telegram's own account: type it <b>only on that site</b>, never in a chat.`,
+    "2. Open <b>API development tools</b> and fill in the form: any app title (better without the word “Telegram”), a short name of 5 to 32 letters or digits, the URL left empty, the platform Desktop or Other. Then <b>Create application</b>.",
+    "3. The page shows the <b>api_id</b> (a number; not secret alone) and the <b>api_hash</b> (32 characters, 0–9 and a–f; <b>secret</b>).",
+    "",
+    "An account has one app: if you made one before, the page shows it. A bare “ERROR” on the form is a known glitch: turn a VPN or an ad blocker off, try another browser, or a plain, short title.",
+    "",
+    `Using the API is under Telegram's <a href="${API_TERMS}">API Terms of Service</a>; keeping to them is yours, as with any client you run. More in <a href="${ENVOY_DOCS}">docs/envoy.md</a>.`,
+    "",
+    pages
+      ? "The api_id goes in this chat; the api_hash goes on a page of its own when the login asks for it, <b>never in a chat</b>."
+      : "The api_id goes in this chat. ⚠️ This bot has no Mini App pages (<code>apps.public-url</code>), so the api_hash, a phone number or a code can't be entered here: the setup is done here, the login on the host (<code>teleclaude envoy login</code>).",
+  ].join("\n");
+}
+
 const ASK_BUTTON: Record<LoginAsk, string> = {
   "api-hash": "🔐 Enter the api_hash",
   phone: "📱 Enter the phone number",
   code: "🔐 Enter the code",
   password: "🔐 Enter the password",
 };
+
+/** An account name envoy.yaml doesn't have yet: `personal`, else `personal-2`, ... */
+export function freeName(accounts: readonly { name: string }[]): string {
+  const taken = new Set(accounts.map((account) => account.name));
+  if (!taken.has(DEFAULT_ACCOUNT)) {
+    return DEFAULT_ACCOUNT;
+  }
+  for (let n = 2; ; n++) {
+    const name = `${DEFAULT_ACCOUNT}-${n}`;
+    if (!taken.has(name)) {
+      return name;
+    }
+  }
+}
 
 export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, EnvoyInput> {
   /** The login under way (one per bot): a new `/envoy` cancels it. */
@@ -352,6 +450,160 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
     ctx.home();
   };
 
+  /** A span of one step of the walkthrough, ended at once. */
+  const setupSpan = (step: string, attributes: Record<string, string | boolean> = {}): void => {
+    deps.tracer
+      ?.start(`envoy setup ${step}`, {
+        parent: null,
+        attributes: { "teleclaude.envoy.setup.step": step, ...attributes },
+      })
+      .end();
+  };
+
+  /** The api_id, typed: digits only; deleted from the chat at once (the api_hash may be pasted). */
+  const apiIdField: TypedField<EnvoyState> = {
+    ask: "The <b>api_id</b> of your app (my.telegram.org, API development tools): the number, digits only. Not the api_hash: that goes on a page later, never in a chat.",
+    placeholder: "1234567",
+    secret: true,
+    take: (text, ctx) => {
+      const apiId = parseApiId(text);
+      setupSpan("api-id", { "teleclaude.envoy.setup.valid": apiId !== undefined });
+      if (apiId === undefined) {
+        return /^[0-9a-f]{32}$/i.test(text.trim())
+          ? "That looks like the <b>api_hash</b>: it is deleted from the chat. Treat it as seen: if anyone else could read this chat, make a new app at my.telegram.org. The api_id is the number; send that."
+          : "That isn't an api_id: send the number my.telegram.org shows, digits only.";
+      }
+      const setup = ctx.state.setup;
+      if (setup === undefined) {
+        return undefined;
+      }
+      const clash = setup.accounts.find(
+        (account) => account.name === setup.name && account.apiId !== apiId,
+      );
+      if (clash !== undefined) {
+        // A name taken with another api_id: a new name is offered.
+        setup.name = freeName(setup.accounts);
+      }
+      setup.apiId = apiId;
+      delete setup.existing;
+      setup.stage = "details";
+      return undefined;
+    },
+  };
+
+  /** The account's name in envoy.yaml, typed. */
+  const nameField: TypedField<EnvoyState> = {
+    ask: "The account's <b>name</b> in envoy.yaml: letters, digits, _ and -, at most 64 (such as <code>personal</code>).",
+    placeholder: DEFAULT_ACCOUNT,
+    take: (text, ctx) => {
+      const name = text.trim();
+      const valid = ACCOUNT_NAME.test(name);
+      setupSpan("name", { "teleclaude.envoy.setup.valid": valid });
+      if (!valid) {
+        return "That isn't an account name: letters, digits, _ and -, starting with a letter or a digit, at most 64.";
+      }
+      const setup = ctx.state.setup;
+      if (setup === undefined) {
+        return undefined;
+      }
+      const held = setup.accounts.find((account) => account.name === name);
+      if (held !== undefined && setup.apiId !== undefined && held.apiId !== setup.apiId) {
+        return `envoy.yaml has an account ${code(name)} with another api_id already: choose another name, or use that account from the instructions' buttons.`;
+      }
+      setup.name = name;
+      if (held !== undefined) {
+        setup.apiId = held.apiId;
+        setup.existing = true;
+      } else {
+        delete setup.existing;
+      }
+      return undefined;
+    },
+  };
+
+  /** A new walkthrough, from the accounts envoy.yaml names now. */
+  const newSetup = async (): Promise<EnvoySetup> => {
+    const accounts = (await deps.setup?.accounts().catch(() => [])) ?? [];
+    setupSpan("guide", { "teleclaude.envoy.setup.accounts": accounts.length > 0 });
+    return {
+      stage: "guide",
+      name: accounts.some((account) => account.name === DEFAULT_ACCOUNT)
+        ? freeName(accounts)
+        : DEFAULT_ACCOUNT,
+      accounts,
+    };
+  };
+
+  /**
+   * The walkthrough's end: the bot's side written, the account added by the envoy with this bot,
+   * then the login started. In a span, `envoy setup`, whose children are its steps and the envoy's
+   * request; a step that fails says why and leaves the walkthrough where it was.
+   */
+  const finishSetup = async (ctx: FormContext<EnvoyState>, method: LoginMethod): Promise<void> => {
+    const setup = ctx.state.setup;
+    const work = deps.setup;
+    if (setup === undefined || work === undefined || setup.apiId === undefined) {
+      return;
+    }
+    const name = setup.name;
+    const run = async (span: Span | undefined): Promise<void> => {
+      const outcome = (value: string): void => {
+        span?.setAttribute("teleclaude.outcome", value);
+        if (value !== "login" && value !== "logged-in") {
+          span?.setAttribute("error.type", value);
+          span?.fail(value);
+        }
+      };
+      const recorded = await work.recordBot(name);
+      if (recorded !== undefined) {
+        outcome("bot-not-recorded");
+        ctx.state.done = `⚠️ The bot's config couldn't name the account: ${esc(recorded)}`;
+        return;
+      }
+      const added = await work.addAccount(name, setup.existing === true ? undefined : setup.apiId);
+      // From here the bot's config names the account: the dialogue is the account's.
+      ctx.state.account = name;
+      delete ctx.state.setup;
+      if ("error" in added) {
+        outcome("envoy-refused");
+        ctx.state.done = `⚠️ The bot's config names ${code(name)} now, but the envoy didn't add it: ${esc(added.error)}`;
+        return;
+      }
+      span?.setAttribute("teleclaude.envoy.created", added.created);
+      if (added.link.state !== "linked") {
+        outcome(`link-${added.link.state}`);
+        ctx.state.done = `⚠️ The envoy added ${code(name)}, but its link to this bot is ${esc(added.link.state)}${added.link.reason === undefined ? "" : `: ${esc(added.link.reason)}`}. ↻ Refresh once it links; <code>teleclaude envoy status</code> on the host says more.`;
+        return;
+      }
+      if (deps.link(name)?.state?.state === "logged-in") {
+        // An account another bot uses, logged in already: nothing to log in.
+        outcome("logged-in");
+        ctx.state.done = `✅ This bot uses ${code(name)} now, which the envoy is logged in to already.`;
+        return;
+      }
+      outcome("login");
+      await startLogin(ctx, method);
+    };
+    const tracer = deps.tracer;
+    if (tracer === undefined) {
+      await run(undefined);
+      return;
+    }
+    await tracer.withSpan(
+      "envoy setup",
+      {
+        parent: null,
+        attributes: {
+          "teleclaude.envoy.setup.step": "finish",
+          "teleclaude.envoy.account": name,
+          "teleclaude.envoy.login.method": method,
+          "teleclaude.envoy.setup.existing": setup.existing === true,
+        },
+      },
+      run,
+    );
+  };
+
   const pressed =
     (run: (ctx: FormContext<EnvoyState>) => void | Promise<void>) =>
     (ctx: FormContext<EnvoyState>): void | Promise<void> => {
@@ -478,6 +730,36 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
   };
 
   const fields = (state: EnvoyState): FormField<EnvoyState>[] => {
+    const setup = state.setup;
+    if (setup !== undefined) {
+      if (setup.stage === "guide") {
+        return [{ button: "", line: guideText(deps.pages !== undefined), noButton: true }];
+      }
+      return [
+        {
+          button: "",
+          line: "🧭 <b>Set it up</b> · step 2 of 3: the account",
+          noButton: true,
+        },
+        {
+          button: "✏️ Account name",
+          line: `<b>Account</b>: ${code(setup.name)} <i>(its name in envoy.yaml; yours to choose)</i>${setup.existing === true ? " · <i>in envoy.yaml already</i>" : ""}`,
+          typed: nameField,
+        },
+        {
+          button: "🔢 api_id",
+          line: `<b>api_id</b>: ${setup.apiId === undefined ? "<i>not given</i>" : code(String(setup.apiId))}`,
+          ...(setup.existing === true
+            ? { locked: "The account's api_id is in envoy.yaml already." }
+            : { typed: apiIdField }),
+        },
+        {
+          button: "",
+          line: `Next (step 3): this bot's config names the account, the envoy adds it to envoy.yaml with this bot, and the login starts${setup.existing === true ? "" : ": the api_hash on a page first"}, then a QR code to scan or your phone number.`,
+          noButton: true,
+        },
+      ];
+    }
     if (state.account === undefined) {
       return [
         {
@@ -498,8 +780,73 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
   };
 
   const extraRows = (state: EnvoyState): FormButton<EnvoyState>[][] => {
+    const setup = state.setup;
+    if (setup !== undefined) {
+      if (setup.stage === "guide") {
+        return [
+          [
+            { text: "🌐 my.telegram.org", url: MY_TELEGRAM },
+            { text: "📖 docs/envoy.md", url: ENVOY_DOCS },
+          ],
+          [{ text: "🔢 Enter the api_id", run: pressed((c) => c.ask(apiIdField)) }],
+          ...setup.accounts.map((account) => [
+            {
+              text: `🔗 Use account ${account.name}`,
+              run: pressed((c) => {
+                const held = c.state.setup;
+                if (held === undefined) {
+                  return;
+                }
+                setupSpan("existing");
+                held.name = account.name;
+                held.apiId = account.apiId;
+                held.existing = true;
+                held.stage = "details";
+              }),
+            },
+          ]),
+        ];
+      }
+      return [
+        [
+          { text: "📷 Set up, log in by QR code", run: pressed((c) => finishSetup(c, "qr")) },
+          { text: "📱 Set up, log in by phone", run: pressed((c) => finishSetup(c, "phone")) },
+        ],
+        [
+          {
+            text: "⬅️ The instructions",
+            run: pressed((c) => {
+              if (c.state.setup !== undefined) {
+                c.state.setup.stage = "guide";
+              }
+            }),
+          },
+        ],
+      ];
+    }
     const account = state.account;
     const link = account === undefined ? undefined : deps.link(account);
+    if (account !== undefined && link === undefined && deps.setup !== undefined) {
+      // Named in the config, never linked: the envoy may not run, or envoy.yaml lacks it.
+      return [
+        [
+          {
+            text: "🧭 Set it up here",
+            run: pressed(async (c) => {
+              const setup = await newSetup();
+              const held = setup.accounts.find((each) => each.name === account);
+              setup.name = account;
+              if (held !== undefined) {
+                setup.apiId = held.apiId;
+                setup.existing = true;
+                setup.stage = "details";
+              }
+              c.state.setup = setup;
+            }),
+          },
+        ],
+      ];
+    }
     if (link === undefined || !link.linked) {
       return [];
     }
@@ -554,8 +901,12 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
         const account = await deps.account();
         if (account === undefined) {
           delete state.account;
+          if (deps.setup !== undefined && state.setup === undefined) {
+            state.setup = await newSetup();
+          }
         } else {
           state.account = account;
+          delete state.setup;
         }
         return { view: { id: "form" } };
       },
@@ -565,10 +916,14 @@ export function envoyForm(deps: EnvoyFormDeps): FormDefinition<EnvoyState, Envoy
       await endActive("replaced", true);
       const account = await deps.account();
       const threadId = input.threadId;
+      // No account yet: the walkthrough sets one up.
+      const setup =
+        account === undefined && deps.setup !== undefined ? await newSetup() : undefined;
       return {
         state: {
           ...(account !== undefined && { account }),
           ...(threadId !== undefined && { threadId }),
+          ...(setup !== undefined && { setup }),
         },
       };
     },

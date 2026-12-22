@@ -142,6 +142,20 @@ export class Links {
     return [...(this.#accounts.get(account)?.links.values() ?? [])].map((link) => link.info);
   }
 
+  /**
+   * An account's link to a bot once the connect under way, if any, has ended: linked, refused
+   * (with the switchboard's reason), or waiting (no switchboard listens). Undefined when the
+   * account doesn't link to that bot.
+   */
+  async settled(account: string, bot: string): Promise<LinkInfo | undefined> {
+    const link = this.#accounts.get(account)?.links.get(bot);
+    if (link === undefined) {
+      return undefined;
+    }
+    await link.connecting;
+    return link.info;
+  }
+
   /** Sends a request on an account's link to a bot; rejects when that link isn't up. */
   request(account: string, bot: string, body: RequestBody): Promise<unknown> {
     const connection = this.#accounts.get(account)?.links.get(bot)?.connection;
