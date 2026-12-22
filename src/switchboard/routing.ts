@@ -585,11 +585,13 @@ export function repliesToAddressed(message: TgMessage, bot: BotIdentity, access:
 
 /**
  * The message this one really replies to: none when it only "replies" to its
- * forum topic's first message, as every message in a topic does.
+ * forum topic's first message, as every message in a topic does. In a group
+ * that message's id is the thread's; in a private chat's topics it isn't, so
+ * the topic's "created" service message is never taken as a reply either.
  */
 export function replyTarget(message: TgMessage): TgMessage | undefined {
   const target = message.reply_to_message;
-  if (target === undefined) {
+  if (target === undefined || target.forum_topic_created !== undefined) {
     return undefined;
   }
   return message.is_topic_message === true && target.message_id === message.message_thread_id
