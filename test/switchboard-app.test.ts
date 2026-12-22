@@ -1518,7 +1518,14 @@ describe("switchboard with Telegram, store and sessions", () => {
         [FRIEND, { kind: "voice", duration: 900 }],
         [HIDDEN, { kind: "voice", duration: 5 }],
       ]);
-      expect(await history.transcribeSecretary(FRIEND, 1)).toBe("hello from the voice note");
+      // Asked twice at once (a backfill's queue and the knowledge extension): one run.
+      expect(
+        await Promise.all([
+          history.transcribeSecretary(FRIEND, 1),
+          history.transcribeSecretary(FRIEND, 1),
+        ]),
+      ).toEqual(["hello from the voice note", "hello from the voice note"]);
+      expect(runs).toHaveLength(1);
       // Stored: asked again, the transcriber doesn't run.
       expect(await history.transcribeSecretary(FRIEND, 1)).toBe("hello from the voice note");
       expect(runs).toHaveLength(1);

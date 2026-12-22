@@ -15,7 +15,19 @@ interface Fake {
   pickerFails?: Error;
   /** How often the open pickers were closed. */
   closed: number;
-  started: { account: string; chats: number[]; since?: number; threadId?: number }[];
+  started: {
+    account: string;
+    chats: number[];
+    since?: number;
+    threadId?: number;
+    transcribe?: true;
+  }[];
+  /** Why the notes can't be transcribed (no transcriber); none: they can. */
+  noTranscriber?: string;
+  /** The notes of a run that ended are still being transcribed. */
+  transcribing?: boolean;
+  /** Whether the owner's run is reading (default: while one is running). */
+  ownRun?: boolean;
   running?: string;
   lazy: LazyBackfill;
   configured?: LazyBackfill;
@@ -77,13 +89,14 @@ function setup(overrides: Partial<Fake> = {}) {
     },
     backfilled: () => new Map([[12, null]]),
     running: () => fake.running,
-    ownRun: () => fake.running !== undefined,
-    start: (account, chats, since, threadId) => {
+    ownRun: () => fake.ownRun ?? fake.running !== undefined,
+    start: (account, chats, since, threadId, transcribe) => {
       fake.started.push({
         account,
         chats,
         ...(since !== undefined && { since }),
         ...(threadId !== undefined && { threadId }),
+        ...(transcribe && { transcribe: true as const }),
       });
       fake.running = `📥 Backfill of ${chats.length} chat(s)`;
       return undefined;
@@ -96,6 +109,13 @@ function setup(overrides: Partial<Fake> = {}) {
           ended("⏹ Stopped by you.");
         }
       }
+      return was;
+    },
+    transcriber: () => fake.noTranscriber,
+    transcribing: () => fake.transcribing === true,
+    stopTranscribing: () => {
+      const was = fake.transcribing === true;
+      fake.transcribing = false;
       return was;
     },
     whenEnded: (ended) => {
@@ -315,6 +335,74 @@ describe("/backfill", () => {
     expect(dialogue.buttons()).toEqual(["⏹ Stop the backfill"]);
     await dialogue.end("✅ Done.");
     expect(dialogue.buttons()).toEqual([]);
+  });
+
+  it("transcribes the notes only when ticked, off by default, and the confirmation says so", async () => {
+    const dialogue = setup();
+    await dialogue.open();
+    expect(dialogue.text()).toContain("<b>Transcribe voice and video notes</b>: no");
+    expect(dialogue.buttons()).toContain("⬜ 🎙 Transcribe notes");
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    await dialogue.pick([{ id: 11, firstName: "Person", lastName: "11" }]);
+    await dialogue.press("⬅️ Done");
+    await dialogue.press("➡️ Review and start");
+    expect(dialogue.text()).toContain("<b>Voice and video notes</b>: not transcribed");
+    await dialogue.press("⬅️ Back");
+    await dialogue.press("⬜ 🎙 Transcribe notes");
+    expect(dialogue.text()).toContain("<b>Transcribe voice and video notes</b>: yes");
+    await dialogue.press("✅ 🎙 Transcribe notes");
+    await dialogue.press("⬜ 🎙 Transcribe notes");
+    await dialogue.press("➡️ Review and start");
+    expect(dialogue.text()).toContain("<b>Voice and video notes</b>: transcribed as each page");
+    expect(dialogue.text()).toContain("Stop drops the notes still waiting");
+    await dialogue.press("📥 Start");
+    expect(dialogue.fake.started).toEqual([
+      {
+        account: "personal",
+        chats: [11],
+        since: NOW - parseDuration("1y"),
+        transcribe: true,
+      },
+    ]);
+  });
+
+  it("locks the toggle, with the reason, where the bot has no transcriber", async () => {
+    const dialogue = setup({ noTranscriber: "This bot has no transcriber: set transcribe:." });
+    await dialogue.open();
+    const locked = await dialogue.press("🔒 ⬜ 🎙 Transcribe notes");
+    expect(locked.toast).toContain("set transcribe:");
+    expect(dialogue.text()).toContain("<b>Transcribe voice and video notes</b>: no");
+  });
+
+  it("ends with the reading, and lets the notes still waiting be dropped later", async () => {
+    const dialogue = setup();
+    await dialogue.open();
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    await dialogue.pick([{ id: 11, firstName: "Person", lastName: "11" }]);
+    await dialogue.press("⬅️ Done");
+    await dialogue.press("⬜ 🎙 Transcribe notes");
+    await dialogue.press("➡️ Review and start");
+    await dialogue.press("📥 Start");
+    dialogue.fake.transcribing = true;
+    await dialogue.end(
+      "✅ Done.\n🎙 The notes are still being transcribed: the progress message shows how it goes.",
+    );
+    expect(dialogue.text()).toContain("still being transcribed");
+    expect(dialogue.buttons()).toEqual([]);
+    // Opened again: the transcription that goes on shows, and its notes can be dropped.
+    const reopened = setup({
+      transcribing: true,
+      running: "📥 Backfill of 1 chat(s)\n🎙 Notes: 3 queued, 1 transcribed",
+      ownRun: false,
+    });
+    await reopened.open();
+    expect(reopened.text()).toContain("🎙 Notes: 3 queued, 1 transcribed");
+    await reopened.press("⏹ Stop transcribing");
+    expect(reopened.text()).toContain("The notes still waiting are dropped");
+    expect(reopened.fake.transcribing).toBe(false);
+    expect(reopened.buttons()).not.toContain("⏹ Stop transcribing");
   });
 
   it("shows the knowledge work's progress", async () => {
