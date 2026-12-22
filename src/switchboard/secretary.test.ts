@@ -108,6 +108,45 @@ describe("business updates at the boundary", () => {
     expect(businessUpdateOf({ update_id: 3, business_message: { chat: {} } })).toBe("invalid");
     expect(businessUpdateOf({ update_id: 4, message: {} })).toBeUndefined();
   });
+
+  it("reads what the spam filter's signals need: entities, the forward's origin, an inline bot, Premium", () => {
+    const update = businessUpdateOf({
+      update_id: 5,
+      business_message: {
+        ...messageRaw({
+          message_id: 9,
+          from: { id: FRIEND, is_bot: false, first_name: "Friend", is_premium: true },
+          text: "see example.com",
+        }),
+        entities: [
+          { type: "url", offset: 4, length: 11 },
+          { type: "text_link", offset: 0, length: 3, url: "https://example.org/x" },
+          { type: "mention", offset: -1, length: 2 }, // unreadable: left out
+        ],
+        forward_origin: { type: "hidden_user", sender_user_name: "Someone", date: 1 },
+        via_bot: { id: 5, is_bot: true, first_name: "Inline" },
+      },
+    });
+    expect(update).toMatchObject({
+      kind: "message",
+      message: {
+        from: { id: FRIEND, premium: true },
+        forwarded: true,
+        forwardOrigin: "hidden_user",
+        viaBot: true,
+        entities: [
+          { type: "url", offset: 4, length: 11 },
+          { type: "text_link", offset: 0, length: 3, url: "https://example.org/x" },
+        ],
+      },
+    });
+    const plain = businessUpdateOf({ update_id: 6, business_message: messageRaw({}) });
+    expect(plain).toMatchObject({ kind: "message" });
+    const parsed = (plain as unknown as { message: Record<string, unknown> }).message;
+    expect(parsed.entities).toBeUndefined();
+    expect(parsed.viaBot).toBeUndefined();
+    expect(parsed.forwardOrigin).toBeUndefined();
+  });
 });
 
 describe("Secretary", () => {
@@ -331,11 +370,29 @@ describe("Secretary", () => {
     expect(store.business.takeScreenHeld(FRIEND, 502)).toBeUndefined();
     expect(logs.map((l) => l.event)).toContain("secretary.held");
 
+    // The screener sees the signals the update carries.
+    await secretary.onUpdate(
+      businessUpdateOf({
+        update_id: 7,
+        business_message: {
+          ...messageRaw({ text: "visit example.com", message_id: 503 }),
+          entities: [{ type: "url", offset: 6, length: 11 }],
+          via_bot: { id: 5, is_bot: true, first_name: "Inline" },
+        },
+      }) as Exclude<ReturnType<typeof businessUpdateOf>, undefined | "invalid">,
+    );
+    expect(inputs.at(-1)?.message).toMatchObject({
+      type: "business-message",
+      from: { id: FRIEND, username: "friend" },
+      entities: [{ type: "url", offset: 6, length: 11 }],
+      viaBot: true,
+    });
+
     // The owner's own messages are never screened.
     await secretary.onUpdate(
       message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
     );
-    expect(inputs).toHaveLength(2);
+    expect(inputs).toHaveLength(3);
   });
 
   it("tells the screener an unlisted chat's sender without access is a stranger, and drops what it asks to", async () => {

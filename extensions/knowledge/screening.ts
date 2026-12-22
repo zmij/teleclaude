@@ -244,8 +244,23 @@ export function messageInput(input: ScreenInput, now: number): MessageInput {
     out.kind = message.kind;
   }
   if (message.type === "business-message") {
+    // The signals everywhere that a business message carries (docs/design/spam-filter.md#signals),
+    // then the secretary chat's own from the record. A message read back from the record carries
+    // fewer (no entities, no forward origin): those signals are simply absent.
+    if (message.entities !== undefined) {
+      out.entities = message.entities;
+    }
+    if (message.forwardOrigin !== undefined) {
+      out.forwarded = message.forwardOrigin as ForwardOrigin;
+    }
+    if (message.viaBot === true) {
+      out.viaBot = true;
+    }
+    const username = message.from.username ?? (message.outgoing ? undefined : message.chatUsername);
     out.sender = {
       ...(message.from.bot === true && { isBot: true }),
+      ...(message.from.premium === true && { premium: true }),
+      hasUsername: username !== undefined,
       ...(message.from.name !== undefined && { name: message.from.name }),
     };
     if (input.secretary !== undefined) {

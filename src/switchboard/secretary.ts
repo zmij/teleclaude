@@ -837,14 +837,21 @@ export class Secretary {
           id: message.from?.id ?? (outgoing ? connection.userId : message.chat.id),
           ...(message.from?.name !== undefined && { name: message.from.name }),
           ...(message.from?.bot === true && { bot: true }),
+          ...(message.from?.username !== undefined && { username: message.from.username }),
+          ...(message.from?.premium === true && { premium: true }),
         },
         text: message.text ?? `(${message.kind})`,
+        // What the spam filter's signals read (docs/design/spam-filter.md#signals).
+        ...(message.entities !== undefined && { entities: message.entities }),
         ...(message.note !== undefined && {
           note: {
             kind: message.note.kind,
             ...(message.note.duration !== undefined && { duration: message.note.duration }),
           },
         }),
+        ...(message.forwarded === true && { forwarded: true }),
+        ...(message.forwardOrigin !== undefined && { forwardOrigin: message.forwardOrigin }),
+        ...(message.viaBot === true && { viaBot: true }),
         ...(edited && { edited: true }),
       };
       if (!outgoing && this.#deps.screen !== undefined) {

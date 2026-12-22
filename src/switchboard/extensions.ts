@@ -314,7 +314,7 @@ export interface ExtensionHostDeps {
    * the presser, the bot's rights and the messages, and records the action. None: refused.
    */
   moderation?: {
-    rights: (chatId: number) => Promise<BotChatRights>;
+    rights: (chatId: number, options?: { secretary?: boolean }) => Promise<BotChatRights>;
     act: (
       extension: string,
       press: ButtonPress,
@@ -1104,14 +1104,14 @@ export class ExtensionHost {
         },
       },
       moderation: {
-        rights: async (chatId) => {
+        rights: async (chatId, options) => {
           if (host.#screener() !== loaded) {
             throw new Error(`${name} is not the bot's screener`);
           }
           if (deps.moderation === undefined) {
             throw new Error("this bot can't tell extensions its rights");
           }
-          return deps.moderation.rights(chatId);
+          return deps.moderation.rights(chatId, options);
         },
         act: async (press, action) => {
           if (host.#screener() !== loaded) {

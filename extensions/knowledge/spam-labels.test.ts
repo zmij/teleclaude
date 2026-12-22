@@ -141,6 +141,10 @@ function setup(section: unknown = SECTION) {
   };
   /** The bot's rights per chat (default: an administrator of a supergroup who may delete and ban). */
   const rights = new Map<number, BotChatRights | Error>();
+  /** The owner's chat automation connection, for a secretary chat's flag (default: may delete). */
+  const connection: { current: BotChatRights | Error } = {
+    current: { status: "connected", rights: ["can_delete_all_messages"], type: "secretary" },
+  };
   /** What the switchboard answers the next actions (default: done, with an audit id). */
   const outcomes: ModerationOutcome[] = [];
   const acts: { press: ButtonPress; action: ModerationAction }[] = [];
@@ -168,7 +172,11 @@ function setup(section: unknown = SECTION) {
       if (answer instanceof Error) throw answer;
       return answer;
     },
-    rights: async (chatId) => {
+    rights: async (chatId, options) => {
+      if (options?.secretary === true) {
+        if (connection.current instanceof Error) throw connection.current;
+        return connection.current;
+      }
       const answer = rights.get(chatId) ?? {
         status: chatId > 0 ? "private" : "administrator",
         rights: chatId > 0 ? [] : ["can_delete_messages", "can_restrict_members"],
@@ -264,6 +272,7 @@ function setup(section: unknown = SECTION) {
     stored,
     metrics,
     rights,
+    connection,
     outcomes,
     acts,
     flags,
@@ -1027,32 +1036,170 @@ describe("a flag's actions (docs/design/spam-filter.md#part-2-acting-on-spam-in-
       ),
     ).not.toContain("🔒 Revoke access");
   });
+});
 
-  it("offers nothing on a secretary chat's flag (later steps')", async () => {
-    const h = setup();
+describe("a secretary chat's flag (docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode)", () => {
+  type Buttons = { text: string; data: string }[][];
+  const STRANGER = 555;
+  const ADMIN = 50;
+
+  function buttonsOf(buttons: Buttons | undefined): Record<string, string> {
+    return Object.fromEntries((buttons ?? []).flat().map((b) => [b.text, b.data]));
+  }
+
+  /** Flags the other side's unsure messages in a secretary chat; the flag's buttons by text. */
+  async function flagged(h: ReturnType<typeof setup>, ids: number[] = [3]) {
     await h.labels.labelled(
       h.project("personal"),
-      [
-        {
-          subject: h.screener.subjectOf({
-            type: "business-message",
-            chatId: 555,
-            chatName: "Stranger",
-            messageId: 3,
-            at: 0,
-            outgoing: false,
-            from: { id: 555, name: "Stranger" },
-            text: "hi dear",
-          }) as SpamSubject,
-          label: h.label("m1", "unsure", 0.2),
+      ids.map((messageId) => ({
+        subject: h.screener.subjectOf({
+          type: "business-message",
+          chatId: STRANGER,
+          chatName: "Stranger",
+          messageId,
+          at: 0,
+          outgoing: false,
+          from: { id: STRANGER, name: "Stranger" },
           text: "hi dear",
-        },
-      ],
+        }) as SpamSubject,
+        label: h.label(`m${messageId}`, "unsure", 0.2),
+        text: "hi dear",
+      })),
       false,
     );
-    expect(
-      Object.keys(buttonsOf((h.sent.at(-1)?.options as { buttons: Buttons } | undefined)?.buttons)),
-    ).toEqual(["✅ Not spam", "🚫 Spam"]);
+    return buttonsOf((h.sent.at(-1)?.options as { buttons: Buttons } | undefined)?.buttons);
+  }
+
+  it("offers Delete through chat automation where the connection allows it, and names what is missing", async () => {
+    const h = setup();
+    expect(Object.keys(await flagged(h))).toEqual(["✅ Not spam", "🚫 Spam", "🗑 Delete messages"]);
+
+    const sentOnly = setup();
+    sentOnly.connection.current = {
+      status: "connected",
+      rights: ["can_delete_sent_messages", "can_reply"],
+      type: "secretary",
+    };
+    expect(Object.keys(await flagged(sentOnly))).toEqual(["✅ Not spam", "🚫 Spam"]);
+    expect(sentOnly.sent.at(-1)?.text).toContain(
+      "Delete needs your chat automation connection to let the bot delete all messages",
+    );
+
+    const paused = setup();
+    paused.connection.current = { status: "paused", rights: [], type: "secretary" };
+    expect(Object.keys(await flagged(paused))).toEqual(["✅ Not spam", "🚫 Spam"]);
+    expect(paused.sent.at(-1)?.text).toContain(
+      "Delete needs the bot connected to your account as chat automation (Telegram Business), and not paused.",
+    );
+
+    const off = setup({
+      projects: {
+        default: {},
+        personal: { collect: ["secretary"], spam: { actions: { delete: "off" } } },
+      },
+    });
+    expect(Object.keys(await flagged(off))).toEqual(["✅ Not spam", "🚫 Spam"]);
+    expect(off.sent.at(-1)?.text).not.toContain("Delete needs");
+    expect(h.acts).toEqual([]);
+  });
+
+  it("takes the owner's two presses, deletes the flagged messages, and labels them spam", async () => {
+    const h = setup();
+    const buttons = await flagged(h, [3, 4]);
+    const ask = await h.press(buttons["🗑 Delete messages"] as string);
+    expect(ask?.edit?.text).toContain(
+      "🗑 Delete the 2 flagged messages of Stranger in your private chat (secretary mode), through chat automation? A deletion can't be undone",
+    );
+    const yes = buttonsOf(ask?.edit?.buttons as Buttons)["✅ Yes: Delete"] as string;
+    expect(h.acts).toEqual([]);
+    h.outcomes.push({
+      status: "done",
+      summary: "deleted 2 message(s) through chat automation",
+      actionId: 9,
+      deleted: 2,
+    });
+    const done = await h.press(yes);
+    expect(h.acts.map((a) => a.action)).toEqual([
+      { kind: "delete", chatId: STRANGER, senderId: STRANGER, messageIds: [3, 4], secretary: true },
+    ]);
+    expect(done?.edit?.text).toContain("🗑 Deleted: 2 message(s) deleted through chat automation.");
+    expect(h.classifier.labelOf(STRANGER, 3)).toMatchObject({ source: "owner", label: "spam" });
+    expect(h.marks.at(-1)?.target).toEqual({ chatId: STRANGER, messageId: 4, secretary: true });
+    expect(Object.keys(buttonsOf(done?.edit?.buttons as Buttons))).toEqual(["✅ Not spam"]);
+    expect(h.metrics.actions.calls.map((c) => c[1])).toEqual([
+      { action: "delete", outcome: "asked" },
+      { action: "delete", outcome: "done" },
+    ]);
+    expect(h.infos).toContain("knowledge.spam.action");
+  });
+
+  it("is the owner's alone: anyone else is told so, and Telegram isn't asked", async () => {
+    const h = setup();
+    const buttons = await flagged(h);
+    h.members.set(ADMIN, { status: "administrator", rights: ["can_delete_messages"] });
+    expect((await h.press(buttons["🗑 Delete messages"] as string, ADMIN))?.toast).toBe(
+      "Only the bot's owner can do this.",
+    );
+    expect(h.memberAsks).toEqual([]);
+    expect(h.acts).toEqual([]);
+  });
+
+  it("reports Telegram's 48-hour refusal on the flag, and keeps the button", async () => {
+    const h = setup();
+    const buttons = await flagged(h);
+    await h.press(buttons["🗑 Delete messages"] as string);
+    h.outcomes.push({
+      status: "failed",
+      summary:
+        "Telegram refused: Bad Request: message can't be deleted (1 of the 1 message(s) are over 48 hours old, and Telegram deletes only newer ones)",
+      old: 1,
+    });
+    const failed = await h.press(`${(buttons["🗑 Delete messages"] as string).slice(0, -3)}y:d`);
+    expect(failed?.edit?.text).toContain(
+      "⚠️ Delete failed: Telegram refused: Bad Request: message can't be deleted (1 of the 1 message(s) are over 48 hours old",
+    );
+    expect(failed?.edit?.text).not.toContain("🗑 Deleted");
+    // Nothing was done: nothing labelled, the button stays.
+    expect(h.classifier.labelOf(STRANGER, 3)?.source).not.toBe("owner");
+    expect(Object.keys(buttonsOf(failed?.edit?.buttons as Buttons))).toContain("🗑 Delete messages");
+    expect(h.metrics.actions.calls.at(-1)?.[1]).toEqual({ action: "delete", outcome: "failed" });
+
+    // Taken, with some over 48 hours old: said so, not pretended.
+    const old = setup();
+    const again = await flagged(old);
+    await old.press(again["🗑 Delete messages"] as string);
+    old.outcomes.push({ status: "done", summary: "deleted", actionId: 3, deleted: 1, old: 1 });
+    const done = await old.press(`${(again["🗑 Delete messages"] as string).slice(0, -3)}y:d`);
+    expect(done?.edit?.text).toContain(
+      "1 of them were over 48 hours old, which Telegram doesn't delete: they may still be there.",
+    );
+  });
+
+  it("drops the button when the connection's right went since, and says why", async () => {
+    const h = setup();
+    const buttons = await flagged(h);
+    await h.press(buttons["🗑 Delete messages"] as string);
+    h.outcomes.push({
+      status: "refused",
+      summary: "your chat automation connection doesn't let the bot delete messages",
+      missing: { who: "bot", right: "can_delete_all_messages" },
+    });
+    const refused = await h.press(`${(buttons["🗑 Delete messages"] as string).slice(0, -3)}y:d`);
+    expect(refused?.edit?.text).toContain(
+      "Delete needs your chat automation connection to let the bot delete all messages",
+    );
+    expect(Object.keys(buttonsOf(refused?.edit?.buttons as Buttons))).toEqual([
+      "✅ Not spam",
+      "🚫 Spam",
+    ]);
+    // A scope refusal (the messages aren't theirs any more): a toast, nothing changes.
+    const scope = setup();
+    const more = await flagged(scope);
+    await scope.press(more["🗑 Delete messages"] as string);
+    scope.outcomes.push({ status: "refused", summary: "none of these messages is theirs" });
+    expect(await scope.press(`${(more["🗑 Delete messages"] as string).slice(0, -3)}y:d`)).toEqual({
+      toast: "none of these messages is theirs",
+    });
   });
 });
 

@@ -152,6 +152,10 @@ export type AdminAction =
   // admin request: a channel sender banned or unbanned, a person's access revoked.
   | { kind: "ban-sender-chat" | "unban-sender-chat"; senderChatId: number }
   | { kind: "revoke-access"; userId: number }
+  // A secretary chat's messages deleted through the owner's chat automation
+  // (deleteBusinessMessages; docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode):
+  // the chat is the other side's id.
+  | { kind: "delete-business-messages"; messageIds: number[] }
   // Built by the switchboard for the bots request (managed bots), never parsed from an admin request.
   | { kind: "managed-token"; botId: number; username?: string }
   | {
@@ -233,6 +237,7 @@ export const ACTIONS: Record<AdminKind, ActionSpec> = {
   "ban-sender-chat": { right: "can_restrict_members", destructive: true },
   "unban-sender-chat": { right: "can_restrict_members" },
   "revoke-access": { noChat: true, local: true, destructive: true },
+  "delete-business-messages": { local: true, destructive: true, privateOk: true },
 };
 
 /** Whether an action waits for the owner's confirmation under a policy. */
@@ -491,6 +496,8 @@ export function describeAction(action: AdminAction, chat: string): string {
       return `unban the chat ${action.senderChatId} in ${chat}`;
     case "revoke-access":
       return `revoke the access of user ${action.userId} to the bot`;
+    case "delete-business-messages":
+      return `DELETE ${action.messageIds.length} message(s) in the owner's chat with ${chat} (secretary mode): ${action.messageIds.join(", ")}`;
     case "managed-token": {
       const bot = action.username !== undefined ? `@${action.username}` : `bot ${action.botId}`;
       return (
@@ -758,6 +765,7 @@ export function parseAdminAction(value: unknown): AdminAction {
     case "ban-sender-chat":
     case "unban-sender-chat":
     case "revoke-access":
+    case "delete-business-messages":
       // Only the switchboard builds them, for a press on a spam flag.
       throw new AdminActionError(
         "ban a channel sender or revoke access from a spam flag's buttons, not an admin action",

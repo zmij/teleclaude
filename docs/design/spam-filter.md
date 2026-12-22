@@ -1328,7 +1328,48 @@ owner allowed that one lookup ([decision 23](#decisions)).
    - **Config:** `actions` with `delete`, `ban`, `mute` and `revoke`, each `ask` or `off` (Mute
      `off` by default, decision 20); `automatic` takes only `[]` (decision 19);
      `block-and-report` is refused until step 8.
-7. **Secretary chats:** their signals and flags, delete through chat automation.
+7. **Secretary chats:** their signals and flags, delete through chat automation. As built:
+   - **Signals:** `#first-contact` and `#owner-never-wrote` came with step 3 (the record's
+     `screenFacts`, given to the hook as `secretary`), and a sender the owner labelled ham is no
+     stranger and isn't flagged (steps 4 and 5, decision 10). This step adds the signals every
+     message has that business messages lacked: the update's entities (links, mentions, …),
+     `forward_origin`'s type, `via_bot` and the sender's Premium are read at the boundary
+     (`src/switchboard/business-updates.ts`) and carried on the `business-message` event, and
+     `#no-username` comes from the sender's or the chat's username. A message read back from the
+     record carries fewer (no entities, no forward origin), as in the bot's chats. The envoy's
+     `#contact:no` and `#registered:<recent>` stay out (decision 15).
+   - **Config:** nothing new. `actions.delete` covers secretary chats' flags too; `signals` stays
+     refused (its `prefixes` is step 2's measurement, its `envoy-peer-settings` decision 15's
+     "maybe later"), and so does `actions.block-and-report`, step 8's.
+   - **The SDK:** `sdk.moderation.rights(chat, { secretary: true })` answers the owner's
+     connection as the record keeps it (type `secretary`, status `connected`, `paused` or
+     `none`, the connection's rights), and an action with `secretary: true` is a secretary chat's.
+     Only `delete` takes it. `missingRight` names `business-connection` (no connection, or
+     paused) or `can_delete_all_messages`: the flagged messages are the other side's, which
+     `can_delete_sent_messages` doesn't cover.
+   - **The switchboard checks** (`src/switchboard/moderation.ts`): the owner's press only (no
+     administrator, no one else); a person's chat (a user id) whose other side is the sender,
+     never the owner or the bot; the connection there, on, with `can_delete_all_messages`, read
+     again at the press; and the messages: only those the record keeps from the other side in
+     that chat on the owner's connection, not deleted yet. It calls `deleteBusinessMessages`
+     with them (1 to 100, one chat), records it in `admin_actions` under a new kind the
+     switchboard alone builds (`delete-business-messages`, refused from admin requests), and
+     marks the messages under 48 hours old deleted in the record; any older ones are left for
+     Telegram's own `deleted_business_messages` to mark, if it did delete them.
+   - **48 hours:** the switchboard doesn't filter by age; Telegram decides. A refusal comes back
+     as `failed` with Telegram's words and how many of the messages the record dates over 48
+     hours old, and the flag shows it as "⚠️ Delete failed: …", the button kept. A call Telegram
+     takes with older messages in it says on the flag that those may still be there.
+   - **The flag** (`extensions/knowledge/spam-labels.ts`): a secretary chat's flag offers 🗑
+     Delete messages when `actions.delete` is `ask` and the connection allows it, else a line
+     naming what is missing; two presses, the question saying it goes through chat automation,
+     can't be undone, is limited to 48 hours, and that Telegram doesn't say whether the messages
+     go for the other side too (still to be checked live, [Steps](#steps) 1). Done, the messages
+     are labelled spam as the owner's, as 🚫 would. Everything else is step 6's: the outcome
+     lines, a right lost meanwhile dropping the button, telemetry.
+   - **Room for step 8:** ⛔ Block and report isn't a `sdk.moderation` action: it goes through
+     the envoy (`sdk.envoy.peerAction`, [The request](#the-request)). The flag's offers keep a
+     marked place for it beside Delete, behind `actions.block-and-report`.
 8. **Block and report** through the envoy: the request, its checks, its audit, the button.
 
 ## Decisions

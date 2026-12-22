@@ -168,6 +168,56 @@ describe("the knowledge screener", () => {
     });
   });
 
+  it("gives a secretary chat's message the signals it carries and the record's", () => {
+    const business: ScreenInput = {
+      kind: "message",
+      message: {
+        type: "business-message",
+        chatId: 41,
+        messageId: 5,
+        at: 0,
+        outgoing: false,
+        from: { id: 41, name: "Stranger", premium: true },
+        text: "earn here example.com",
+        entities: [{ type: "url", offset: 10, length: 11 }],
+        forwardOrigin: "channel",
+        viaBot: true,
+      },
+      access: false,
+      stranger: true,
+      secretary: { firstContact: true, ownerNeverWrote: true },
+    };
+    const tokens = features(messageInput(business, 0));
+    for (const token of [
+      "#in:secretary",
+      "#first-contact",
+      "#owner-never-wrote",
+      "#link",
+      "#link:example.com",
+      "#forwarded",
+      "#forwarded:channel",
+      "#via-bot",
+      "#premium",
+      "#no-username",
+    ]) {
+      expect(tokens).toContain(token);
+    }
+    // A known username, an earlier message the owner answered: none of those.
+    const known = features(
+      messageInput(
+        {
+          ...business,
+          message: { ...business.message, chatUsername: "known" } as ScreenInput["message"],
+          secretary: { firstContact: false, ownerNeverWrote: false },
+        },
+        0,
+      ),
+    );
+    expect(known).not.toContain("#no-username");
+    expect(known).not.toContain("#first-contact");
+    expect(known).not.toContain("#owner-never-wrote");
+  });
+
   it("says its status: trained or not, the labels, and whether holding started", () => {
     const { screener } = setup();
     expect(

@@ -441,8 +441,13 @@ export interface ExtensionSdk<C = unknown> {
    * recorded with the admin tools' (`admin_actions`). Nothing here acts without a press.
    */
   readonly moderation: {
-    /** The bot's status and rights in a chat, asked of Telegram now. Rejects when it can't tell. */
-    rights: (chatId: number) => Promise<BotChatRights>;
+    /**
+     * The bot's status and rights in a chat, asked of Telegram now. Rejects when it can't tell.
+     * With `secretary`, one of the owner's own private chats (secretary mode): the owner's chat
+     * automation connection's state and rights instead, as Telegram last reported them (type
+     * `secretary`; status `connected`, `paused` or `none`).
+     */
+    rights: (chatId: number, options?: { secretary?: boolean }) => Promise<BotChatRights>;
     /** Carries out an action for a press; refusals are answers, not throws. */
     act: (press: ButtonPress, action: ModerationAction) => Promise<ModerationOutcome>;
   };
@@ -1006,11 +1011,19 @@ export type ObservedEvent =
       at: number;
       /** Written by the owner (or for them by another bot), not by the other side. */
       outgoing: boolean;
-      from: { id: number; name?: string; bot?: boolean };
+      from: { id: number; name?: string; bot?: boolean; username?: string; premium?: boolean };
       /** The text, or a caption, or a short description of media (untrusted). */
       text: string;
+      /** Telegram's entities of the text or caption (offsets in UTF-16 units). */
+      entities?: { type: string; offset: number; length: number; url?: string }[];
       /** A voice or video note (its words are not in `text`: transcribe it to read them). */
       note?: ObservedNote;
+      /** It was forwarded: someone else's words. */
+      forwarded?: boolean;
+      /** Where a forwarded message came from (`forward_origin`'s type). */
+      forwardOrigin?: "user" | "hidden_user" | "chat" | "channel";
+      /** Sent through an inline bot (`via_bot`). */
+      viaBot?: boolean;
       edited?: boolean;
       /** Its screening mark, when it was screened. */
       screen?: ScreenMark;
@@ -1591,11 +1604,17 @@ export interface ChatMemberInfo {
 
 /** The bot's standing in a chat (`sdk.moderation.rights`). */
 export interface BotChatRights {
-  /** `creator`, `administrator`, `member`, ...; `private` in a private chat. */
+  /**
+   * `creator`, `administrator`, `member`, ...; `private` in a private chat. In a secretary
+   * chat, the owner's connection: `connected`, `paused` (switched off in Telegram) or `none`.
+   */
   status: string;
-  /** The administrator rights switched on (`can_delete_messages`, ...). */
+  /**
+   * The administrator rights switched on (`can_delete_messages`, ...); in a secretary chat, the
+   * connection's business bot rights (`can_delete_all_messages`, ...).
+   */
   rights: string[];
-  /** `private`, `group`, `supergroup` or `channel`. */
+  /** `private`, `group`, `supergroup` or `channel`; `secretary` for the owner's own chats. */
   type: string;
 }
 
@@ -1609,8 +1628,21 @@ export type ModerationAction =
    *   then deletes their messages, where the bot and the presser may delete;
    * - `mute`: takes every permission from a person in a supergroup, until undone;
    * - `revoke`: in the bot's private chat with a person, takes their access away, as `/revoke`.
+   *
+   * With `secretary`, the chat is one of the owner's own private chats (secretary mode, named
+   * by the other side's id, who is the sender) and only `delete` is taken: on the owner's press
+   * alone, through chat automation (`deleteBusinessMessages`), of the messages the record keeps
+   * as the other side's there, with the connection's `can_delete_all_messages`. Blocking and
+   * reporting the sender go through the envoy
+   * (docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode), not here.
    */
-  | { kind: ModerationKind; chatId: number; senderId: number; messageIds: number[] }
+  | {
+      kind: ModerationKind;
+      chatId: number;
+      senderId: number;
+      messageIds: number[];
+      secretary?: boolean;
+    }
   /** Undoes a ban or a mute this extension's press did (`actionId` from its outcome). */
   | { kind: "undo"; actionId: number };
 
@@ -1628,6 +1660,11 @@ export interface ModerationOutcome {
   missing?: { who: "bot" | "presser"; right: string };
   /** Messages asked to be deleted (Telegram skips any it can't find or that are over 48 hours old). */
   deleted?: number;
+  /**
+   * Of the messages asked to be deleted in a secretary chat, those over 48 hours old by the
+   * record, which Telegram doesn't delete.
+   */
+  old?: number;
   /** Messages left alone: the store has no message of the sender's by that id in the chat. */
   skipped?: number;
   /** A part that couldn't be done beside one that was (a ban whose delete wasn't allowed). */
@@ -1640,13 +1677,27 @@ export interface ModerationOutcome {
  * of a basic group, `can_delete_messages` in a supergroup, nothing in a private chat (the bot
  * deletes incoming messages there). Ban: `can_restrict_members` (any administrator of a basic
  * group). Mute: a supergroup and `can_restrict_members`. Revoke: a private chat. The creator
- * holds every right.
+ * holds every right. In a secretary chat (`secretary`), only delete, through the owner's chat
+ * automation: `business-connection` while it is missing or paused, else
+ * `can_delete_all_messages` (the flagged messages are the other side's, which
+ * `can_delete_sent_messages` doesn't cover).
  */
 export function missingRight(
   kind: ModerationKind,
   member: { status: string; rights: readonly string[] },
   chatType: string,
 ): string | undefined {
+  if (chatType === "secretary") {
+    if (kind !== "delete") {
+      return kind === "revoke" ? "private" : "group";
+    }
+    if (member.status !== "connected") {
+      return "business-connection";
+    }
+    return member.rights.includes("can_delete_all_messages")
+      ? undefined
+      : "can_delete_all_messages";
+  }
   const isPrivate = chatType === "private";
   if (kind === "revoke") {
     return isPrivate ? undefined : "private";

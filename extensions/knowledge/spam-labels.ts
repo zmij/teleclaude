@@ -215,6 +215,10 @@ function lackingLine(kind: ModerationKind, missing: string): string {
       return `${name} needs the bot to be an administrator with the right to ban users.`;
     case "supergroup":
       return `${name} works in supergroups only.`;
+    case "business-connection":
+      return `${name} needs the bot connected to your account as chat automation (Telegram Business), and not paused.`;
+    case "can_delete_all_messages":
+      return `${name} needs your chat automation connection to let the bot delete all messages (Telegram's Business settings: the bot's rights).`;
     default:
       return `${name} needs ${missing}.`;
   }
@@ -322,8 +326,11 @@ export interface SpamLabelsDeps {
   mark: (target: ScreenTarget, mark: ScreenMark) => ScreenMarkOutcome;
   /** A presser's standing in a group, asked of Telegram now (`sdk.telegram.member`). */
   member: (chatId: number, userId: number) => Promise<ChatMemberInfo>;
-  /** The bot's rights in a chat, asked of Telegram now (`sdk.moderation.rights`). */
-  rights: (chatId: number) => Promise<BotChatRights>;
+  /**
+   * The bot's rights in a chat, asked of Telegram now; with `secretary`, the owner's chat
+   * automation connection's (`sdk.moderation.rights`).
+   */
+  rights: (chatId: number, options?: { secretary?: boolean }) => Promise<BotChatRights>;
   /** A flag's action for the press being handled, checked by the switchboard (`sdk.moderation.act`). */
   act: (press: ButtonPress, action: ModerationAction) => Promise<ModerationOutcome>;
   send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
@@ -652,18 +659,26 @@ export class SpamLabels {
    * those the config turns on and the bot can do, asked of Telegram now; a line for each the bot
    * lacks the right for. In a group: Delete, Ban (deleting the flagged messages with it), Mute
    * (supergroups, only if turned on); in the bot's private chat: Delete, and Revoke access for
-   * someone with access. Secretary chats' actions are later steps'.
+   * someone with access; in a secretary chat (Part 3), Delete through chat automation, with the
+   * connection's right to delete all messages.
    */
   async #offers(
     project: ProjectConfig,
     subject: SpamSubject,
   ): Promise<Pick<StoredFlag, "offered" | "lacking" | "chatType">> {
     const actions = project.spam?.actions;
-    if (actions === undefined || subject.secretary) {
+    if (actions === undefined) {
       return {};
     }
-    const wanted: ModerationKind[] =
-      subject.context === "group"
+    // Step 8 adds ⛔ Block and report here, for secretary chats, through the envoy
+    // (`actions.block-and-report`, docs/design/spam-filter.md#the-button): offered while an envoy
+    // account bound to the bot is logged in, a line saying why not otherwise. It is not a
+    // `sdk.moderation` action: the envoy carries it, on the owner's press alone.
+    const wanted: ModerationKind[] = subject.secretary
+      ? actions.delete === "ask"
+        ? ["delete"]
+        : []
+      : subject.context === "group"
         ? (["delete", "ban", "mute"] as const).filter(
             // A chat posting (a channel) can be banned, not muted.
             (kind) => actions[kind] === "ask" && !(kind === "mute" && subject.sender < 0),
@@ -678,7 +693,10 @@ export class SpamLabels {
     }
     let rights: BotChatRights;
     try {
-      rights = await this.#deps.rights(subject.chat);
+      rights = await this.#deps.rights(
+        subject.chat,
+        subject.secretary ? { secretary: true } : undefined,
+      );
     } catch (error) {
       this.#deps.log.warn("knowledge.spam.rights_failed", "the bot's rights could not be read", {
         chat_id: subject.chat,
@@ -733,7 +751,9 @@ export class SpamLabels {
     const count = `${flag.messages.length} flagged message${flag.messages.length === 1 ? "" : "s"}`;
     switch (kind) {
       case "delete":
-        return `🗑 Delete the ${count} of ${who} in ${where}? A deletion can't be undone (Telegram deletes only messages under 48 hours old).`;
+        return flag.secretary
+          ? `🗑 Delete the ${count} of ${who} in ${where}, through chat automation? A deletion can't be undone, and Telegram deletes only messages under 48 hours old; whether they go for ${who} too is Telegram's to decide.`
+          : `🗑 Delete the ${count} of ${who} in ${where}? A deletion can't be undone (Telegram deletes only messages under 48 hours old).`;
       case "ban":
         return `⛔ Ban ${who} from ${where} and delete the ${count}? They can't come back until unbanned (Undo); the deletion can't be undone.`;
       case "mute":
@@ -1007,6 +1027,7 @@ export class SpamLabels {
       chatId: flag.chat,
       senderId: flag.sender,
       messageIds: flag.messages.map((message) => message.id),
+      ...(flag.secretary && { secretary: true }),
     });
     if (outcome.status === "refused" && outcome.missing?.who !== "bot") {
       // The presser may not after all (the switchboard asked Telegram again): nothing changes.
@@ -1094,11 +1115,18 @@ export class SpamLabels {
     const deleted =
       outcome.deleted === undefined
         ? ""
-        : ` ${outcome.deleted} message(s) deleted (Telegram skips any over 48 hours old).`;
+        : flag.secretary
+          ? ` ${outcome.deleted} message(s) deleted through chat automation.` +
+            (outcome.old === undefined || outcome.old === 0
+              ? ""
+              : ` ${outcome.old} of them were over 48 hours old, which Telegram doesn't delete: they may still be there.`)
+          : ` ${outcome.deleted} message(s) deleted (Telegram skips any over 48 hours old).`;
     const skipped =
       outcome.skipped === undefined || outcome.skipped === 0
         ? ""
-        : ` ${outcome.skipped} weren't theirs in the bot's record, and were left.`;
+        : flag.secretary
+          ? ` ${outcome.skipped} weren't theirs in secretary mode's record, or were gone already, and were left.`
+          : ` ${outcome.skipped} weren't theirs in the bot's record, and were left.`;
     const note = outcome.note === undefined ? "" : ` Note: ${outcome.note}.`;
     switch (kind) {
       case "delete":
