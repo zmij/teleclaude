@@ -124,6 +124,19 @@ export const ENVOY_BACKFILLED_SCHEMA = `
   );
 `;
 
+/**
+ * Schema 80: the record read in order per chat (`stored`, as the knowledge extension pages it) and
+ * the per-chat facts each row carries, by index: without them every row scanned its whole chat
+ * and every page sorted it, quadratic in a chat's size (a backfilled chat holds tens of thousands).
+ */
+export const BUSINESS_READ_INDEXES = `
+  CREATE INDEX IF NOT EXISTS business_messages_by_chat_date ON business_messages (chat_id, date);
+  CREATE INDEX IF NOT EXISTS business_messages_by_chat_username
+    ON business_messages (chat_id, chat_username);
+  CREATE INDEX IF NOT EXISTS business_messages_by_chat_sender
+    ON business_messages (chat_id, from_bot, outgoing);
+`;
+
 /** The connection id an envoy account's backfill records its messages under. */
 export function envoyConnectionId(account: string): string {
   return `envoy:${account}`;
@@ -283,6 +296,55 @@ function transcriptOf(
     : status === "failed"
       ? { ok: false, error: text ?? "unknown error" }
       : undefined;
+}
+
+/**
+ * The query {@link BusinessStore.stored} runs, with its parameters. Every part is read by index
+ * (schema 80): a page costs its own rows, never its chat's size.
+ */
+export function storedBusinessQuery(query: StoredBusinessQuery): {
+  sql: string;
+  params: (number | string)[];
+} {
+  // A backfilled message chat automation recorded too (an edit seen live) is read once, as
+  // chat automation has it.
+  const where = [
+    "m.by_bot = 0",
+    `NOT (m.source = 'envoy' AND EXISTS (SELECT 1 FROM business_messages s
+         WHERE s.chat_id = m.chat_id AND s.message_id = m.message_id AND s.source = 'business'))`,
+  ];
+  const params: (number | string)[] = [];
+  if (query.since !== undefined) {
+    where.push("m.date >= ?");
+    params.push(query.since);
+  }
+  if (query.until !== undefined) {
+    where.push("m.date <= ?");
+    params.push(query.until);
+  }
+  if (query.after !== undefined) {
+    where.push("(m.chat_id, m.date, m.rowid) > (?, ?, ?)");
+    params.push(query.after.chatId, query.after.at, query.after.seq);
+  }
+  if (query.chats !== undefined) {
+    where.push("m.chat_id IN (SELECT value FROM json_each(?))");
+    params.push(JSON.stringify(query.chats));
+  }
+  params.push(Math.max(1, Math.min(query.limit, 1000)));
+  return {
+    sql: `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
+                m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
+                m.duration, m.file_id IS NOT NULL AS has_file, m.transcript, m.transcript_status,
+                c.user_id AS owner_id,
+                EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
+                          AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE ${where.join(" AND ")}
+         ORDER BY m.chat_id, m.date, m.rowid LIMIT ?`,
+    params,
+  };
 }
 
 export class BusinessStore {
@@ -810,45 +872,8 @@ export class BusinessStore {
    * owner on their side, the other person on theirs.
    */
   stored(query: StoredBusinessQuery): StoredBusinessRow[] {
-    // A backfilled message chat automation recorded too (an edit seen live) is read once, as
-    // chat automation has it.
-    const where = [
-      "m.by_bot = 0",
-      `NOT (m.source = 'envoy' AND EXISTS (SELECT 1 FROM business_messages s
-         WHERE s.chat_id = m.chat_id AND s.message_id = m.message_id AND s.source = 'business'))`,
-    ];
-    const params: number[] = [];
-    if (query.since !== undefined) {
-      where.push("m.date >= ?");
-      params.push(query.since);
-    }
-    if (query.until !== undefined) {
-      where.push("m.date <= ?");
-      params.push(query.until);
-    }
-    if (query.after !== undefined) {
-      where.push("(m.chat_id, m.date, m.rowid) > (?, ?, ?)");
-      params.push(query.after.chatId, query.after.at, query.after.seq);
-    }
-    const chats = query.chats === undefined ? [] : [JSON.stringify(query.chats)];
-    if (query.chats !== undefined) {
-      where.push("m.chat_id IN (SELECT value FROM json_each(?))");
-    }
-    const rows = this.#db
-      .prepare(
-        `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
-                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
-                  WHERE u.chat_id = m.chat_id)) AS chat_username,
-                m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
-                m.duration, m.file_id IS NOT NULL AS has_file, m.transcript, m.transcript_status,
-                c.user_id AS owner_id,
-                EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
-                          AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
-         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
-         WHERE ${where.join(" AND ")}
-         ORDER BY m.chat_id, m.date, m.rowid LIMIT ?`,
-      )
-      .all(...params, ...chats, Math.max(1, Math.min(query.limit, 1000))) as unknown as {
+    const { sql, params } = storedBusinessQuery(query);
+    const rows = this.#db.prepare(sql).all(...params) as unknown as {
       seq: number;
       chat_id: number;
       message_id: number;

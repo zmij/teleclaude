@@ -43,6 +43,7 @@ import {
   BUSINESS_EDITS_COLUMNS,
   BUSINESS_EDITS_STEP,
   BUSINESS_NOTE_COLUMNS,
+  BUSINESS_READ_INDEXES,
   BUSINESS_SCHEMA,
   BUSINESS_SOURCE_COLUMNS,
   BUSINESS_SOURCE_INDEX,
@@ -147,7 +148,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 79;
+const SCHEMA_VERSION = 80;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1180,6 +1181,11 @@ export class MessageStore {
       // 78 → 79: the chats an envoy backfill read, and how far back (business-store.ts), so a
       // lazy backfill runs once per chat; none before it.
       db.exec(ENVOY_BACKFILLED_SCHEMA);
+    }
+    if (version < 80) {
+      // 79 → 80: the secretary record read in order per chat, and its per-chat facts, by index
+      // (business-store.ts): without them a read was quadratic in a chat's size.
+      db.exec(BUSINESS_READ_INDEXES);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

@@ -558,7 +558,7 @@ describe("the store", () => {
     });
     upgraded.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 79 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
     check.close();
   });
 });
