@@ -6,7 +6,7 @@
  * `all_watches`, over `watch: all:`), budget alerts (`/budget_alert`, the
  * store's `bot_settings`, over `budget-alert`) and secretary chats
  * (`/secretary`, the `secretary` tool's `set`, the store's `bot_settings`,
- * over `secretary.chats`). This lists them next to what
+ * over `secretary.chats`, and `*` over `secretary.default`). This lists them next to what
  * the config says, and saves them: writes them into the owner's config (its
  * comments and layout kept, a backup first, read back and put back when it
  * doesn't load; src/shared/config-edit.ts), then drops them from the store
@@ -37,9 +37,12 @@ import {
 } from "../shared/config-edit.js";
 import {
   parseSecretaryChatKey,
+  SECRETARY_UNLISTED,
   type SecretaryChatSetting,
   type SecretaryConfig,
+  type SecretarySwitches,
   secretaryChatOf,
+  secretarySwitchesOf,
 } from "../shared/secretary.js";
 import type { SettingsOverride, SettingsReport } from "../shared/settings.js";
 import type { AllWatch } from "./all-watch.js";
@@ -48,6 +51,7 @@ import type { AllWatch } from "./all-watch.js";
 export type RuntimeOverride =
   | { kind: "all-watch"; chatId: number; watched: boolean }
   | { kind: "budget-alert"; on: boolean }
+  | { kind: "secretary-default"; route: boolean; reply: boolean }
   | { kind: "secretary-chat"; key: string; route: boolean; reply: boolean };
 
 /** The secretary chats' runtime settings over the config's `secretary.chats`. */
@@ -57,6 +61,9 @@ export interface SecretaryChatsSetting {
   /** The config was written: its `secretary:` in force now. */
   adoptConfig(secretary: SecretaryConfig | undefined): void;
   overrides(): SecretaryChatSetting[];
+  /** The owner's runtime default of the chats not listed (`*`), over `secretary.default`. */
+  defaultOverride(): SecretarySwitches | undefined;
+  /** Drops the chats' runtime settings and the runtime default. */
   clear(): void;
 }
 
@@ -88,6 +95,7 @@ export interface RuntimeSettingsDeps {
 const KEYS = {
   "all-watch": "watch",
   "budget-alert": "budget-alert",
+  "secretary-default": "secretary",
   "secretary-chat": "secretary",
 } as const;
 
@@ -115,13 +123,23 @@ export class RuntimeSettings {
     const secretary = this.#deps.secretaryChats;
     const secretaryConfig = secretary?.configured();
     if (secretary !== undefined && secretaryConfig !== undefined) {
+      const configuredDefault = secretaryConfig.default ?? SECRETARY_UNLISTED;
+      const runtimeDefault = secretary.defaultOverride();
+      if (
+        runtimeDefault !== undefined &&
+        (runtimeDefault.route !== configuredDefault.route ||
+          runtimeDefault.reply !== configuredDefault.reply)
+      ) {
+        overrides.push({ kind: "secretary-default", ...runtimeDefault });
+      }
+      // A chat's setting is weighed against what it has once saved: its config
+      // entry, else the default as a save leaves it (the runtime one, written too).
+      const savedDefault = runtimeDefault ?? configuredDefault;
       for (const setting of secretary.overrides()) {
         const chat = parseSecretaryChatKey(setting.key);
-        const entry = chat === undefined ? undefined : secretaryChatOf(secretaryConfig, chat);
-        if (
-          chat !== undefined &&
-          ((entry?.route ?? false) !== setting.route || (entry?.reply ?? false) !== setting.reply)
-        ) {
+        const base =
+          chat === undefined ? undefined : (secretaryChatOf(secretaryConfig, chat) ?? savedDefault);
+        if (base !== undefined && (base.route !== setting.route || base.reply !== setting.reply)) {
           overrides.push({ kind: "secretary-chat", ...setting });
         }
       }
@@ -219,7 +237,11 @@ export class RuntimeSettings {
       budgetAlert.adoptConfig(bot.budgetAlert === true);
       budgetAlert.clear();
     }
-    if (overrides.some((override) => override.kind === "secretary-chat")) {
+    if (
+      overrides.some(
+        (override) => override.kind === "secretary-chat" || override.kind === "secretary-default",
+      )
+    ) {
       this.#deps.secretaryChats?.adoptConfig(bot.secretary);
       this.#deps.secretaryChats?.clear();
     }
@@ -245,6 +267,15 @@ export class RuntimeSettings {
   }
 
   #describe(override: RuntimeOverride): SettingsOverride {
+    if (override.kind === "secretary-default") {
+      const configured = this.#deps.secretaryChats?.configured()?.default;
+      return {
+        setting: "secretary.default",
+        by: "/secretary",
+        config: configured === undefined ? "not set" : switches(configured),
+        runtime: switches(override),
+      };
+    }
     if (override.kind === "secretary-chat") {
       const chat = parseSecretaryChatKey(override.key);
       const entry =
@@ -328,12 +359,21 @@ export class RuntimeSettings {
       }
       return { edit, base: inSettings ? [] : [...section] };
     };
+    // The default as the save leaves it: a chat with both switches off is listed only when it differs.
+    const runtimeDefault = overrides.find((override) => override.kind === "secretary-default");
+    const savedDefault =
+      runtimeDefault ?? this.#deps.secretaryChats?.configured()?.default ?? SECRETARY_UNLISTED;
     for (const override of overrides) {
       const { edit, base } = target(KEYS[override.kind]);
       if (override.kind === "budget-alert") {
         setScalar(edit.doc, [...base, "budget-alert"], override.on);
+      } else if (override.kind === "secretary-default") {
+        ensureParents(edit.doc, [...base, "secretary", "default"]);
+        const node = edit.doc.createNode({ route: override.route, reply: override.reply });
+        node.flow = true;
+        edit.doc.setIn([...base, "secretary", "default"], node);
       } else if (override.kind === "secretary-chat") {
-        setSecretaryChat(edit.doc, [...base, "secretary", "chats"], override);
+        setSecretaryChat(edit.doc, [...base, "secretary", "chats"], override, savedDefault);
       } else {
         const all = mapAt(edit.doc, [...base, "watch", "all"]);
         const pair = all.items.find(
@@ -414,13 +454,19 @@ export function fingerprint(overrides: readonly RuntimeOverride[]): string {
 /** Throws unless the loaded bot says what each override says. */
 function verify(bot: BotConfig, overrides: readonly RuntimeOverride[]): void {
   for (const override of overrides) {
+    if (override.kind === "secretary-default") {
+      const written = bot.secretary?.default ?? SECRETARY_UNLISTED;
+      if (written.route !== override.route || written.reply !== override.reply) {
+        throw new ConfigEditError(
+          `the written config doesn't say secretary.default: ${switches(override)}`,
+        );
+      }
+      continue;
+    }
     if (override.kind === "secretary-chat") {
       const chat = parseSecretaryChatKey(override.key);
-      const entry = chat === undefined ? undefined : secretaryChatOf(bot.secretary, chat);
-      if (
-        (entry?.route ?? false) !== override.route ||
-        (entry?.reply ?? false) !== override.reply
-      ) {
+      const entry = chat === undefined ? undefined : secretarySwitchesOf(bot.secretary, chat);
+      if (entry === undefined || entry.route !== override.route || entry.reply !== override.reply) {
         throw new ConfigEditError(
           `the written config doesn't say secretary.chats.${override.key}: ${switches(override)}`,
         );
@@ -447,13 +493,14 @@ function switches(chat: { route: boolean; reply: boolean }): string {
 
 /**
  * Writes a chat's switches into `secretary.chats` (a list): its entry
- * replaced, or added; dropped when both are off (a chat not listed is
- * recorded only, with no answers).
+ * replaced, or added; dropped when both are off and so is the default
+ * (`savedDefault`, what a chat not listed has once saved), else kept.
  */
 function setSecretaryChat(
   doc: Document,
   keys: readonly string[],
   setting: { key: string; route: boolean; reply: boolean },
+  savedDefault: SecretarySwitches,
 ): void {
   const chat = parseSecretaryChatKey(setting.key);
   if (chat === undefined) {
@@ -485,7 +532,7 @@ function setSecretaryChat(
     return false;
   });
   const named = "id" in chat ? chat.id : `@${chat.username}`;
-  if (!setting.route && !setting.reply) {
+  if (!setting.route && !setting.reply && !savedDefault.route && !savedDefault.reply) {
     if (index >= 0) {
       list.items.splice(index, 1);
     }
