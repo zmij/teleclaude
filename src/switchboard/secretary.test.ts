@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { GrammyError } from "grammy";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StoredSecretaryCursor } from "../extension-sdk/index.js";
 import type { BusinessMessageEvent, SecretaryConfig } from "../shared/secretary.js";
@@ -649,6 +650,63 @@ describe("Secretary", () => {
     await secretary.onUpdate(message({ text: "routed" }));
     expect(delivered.map((e) => [e.message.text, e.canReply])).toEqual([["routed", false]]);
     await expect(secretary.reply(FRIEND, "no")).rejects.toThrow(/replies are off/);
+  });
+
+  it("explains Telegram's refusal of a reply out of its 24-hour window, other errors unchanged", async () => {
+    config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+    await connect();
+    const refuse = (description: string) => {
+      deps.callApi = async (method) => {
+        throw new GrammyError(
+          `Call to '${method}' failed!`,
+          { ok: false, error_code: 400, description },
+          method,
+          {},
+        );
+      };
+      secretary = new Secretary(deps);
+    };
+    refuse("Bad Request: BUSINESS_PEER_USAGE_MISSING");
+    // Nothing of theirs in the record.
+    const empty = secretary.reply(FRIEND, "late");
+    await expect(empty).rejects.toBeInstanceOf(SecretaryError);
+    await expect(empty).rejects.toThrow(
+      /only in chats where the other person wrote in the last 24 hours\. The record holds no message from them in this chat\. The owner can still answer themselves in Telegram\./,
+    );
+    // Their last word, by the record (the owner's own later message doesn't count).
+    await secretary.onUpdate(message({ text: "hello" }));
+    await secretary.onUpdate(
+      message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
+    );
+    await expect(secretary.reply(FRIEND, "late")).rejects.toThrow(
+      /they last wrote at 2023-11-14T22:15:00\.000Z\./,
+    );
+    // Any other refusal passes through as Telegram gave it.
+    refuse("Bad Request: chat not found");
+    const other = secretary.reply(FRIEND, "x");
+    await expect(other).rejects.toBeInstanceOf(GrammyError);
+    await expect(other).rejects.toThrow(/chat not found/);
+  });
+
+  it("lists when the other side last wrote, and the reply window by that record", async () => {
+    config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+    await connect();
+    await secretary.onUpdate(
+      message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "the owner first" }),
+    );
+    expect(secretary.chats()[0]).toMatchObject({ chatId: FRIEND, replyWindowOpen: false });
+    expect(secretary.chats()[0]?.lastIncoming).toBeUndefined();
+    await secretary.onUpdate(message({ text: "hello" }));
+    expect(secretary.chats()[0]).toMatchObject({
+      lastIncoming: 1_700_000_100_000,
+      replyWindowOpen: true,
+    });
+    // A day after their last word: closed, by the record.
+    clock = 1_700_000_100_000 + 24 * 60 * 60 * 1000;
+    expect(secretary.chats()[0]).toMatchObject({
+      lastIncoming: 1_700_000_100_000,
+      replyWindowOpen: false,
+    });
   });
 
   it("changes a chat's switches at runtime, over the config, and drops a change that matches it", async () => {

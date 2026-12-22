@@ -2,6 +2,7 @@ import type { ObservedEvent, ScreenAnswer, ScreenInput } from "../extension-sdk/
 import type { DeliverEditsConfig } from "../shared/config.js";
 import { excludedBy } from "../shared/exclude.js";
 import {
+  BUSINESS_REPLY_WINDOW_MS,
   type BusinessChatHeader,
   type BusinessChatSummary,
   type BusinessConnectionInfo,
@@ -37,6 +38,7 @@ import {
 } from "./business-updates.js";
 import { EditRelay } from "./edits.js";
 import { type HeldHandOver, markOf } from "./screening.js";
+import { isBusinessPeerUsageMissing } from "./telegram.js";
 
 /**
  * Secretary mode (docs/design/secretary.md): the bot connected to its owner's
@@ -515,11 +517,19 @@ export class Secretary {
         "replies are off in this chat (its reply switch: secretary.chats or secretary.default, /secretary reply, or this tool's set)",
       );
     }
-    const sent = (await this.#deps.callApi("sendMessage", {
-      business_connection_id: connection.id,
-      chat_id: chatId,
-      text,
-    })) as { message_id?: unknown; date?: unknown; chat?: { username?: unknown } } | undefined;
+    let sent: { message_id?: unknown; date?: unknown; chat?: { username?: unknown } } | undefined;
+    try {
+      sent = (await this.#deps.callApi("sendMessage", {
+        business_connection_id: connection.id,
+        chat_id: chatId,
+        text,
+      })) as typeof sent;
+    } catch (error) {
+      if (isBusinessPeerUsageMissing(error)) {
+        throw new SecretaryError(this.#replyWindowClosed(connection.id, chatId));
+      }
+      throw error;
+    }
     const messageId = sent?.message_id;
     if (typeof messageId !== "number") {
       throw new SecretaryError("Telegram returned no message id");
@@ -1023,8 +1033,26 @@ export class Secretary {
       ...this.#header(chat),
       messages: chat.messages,
       last: chat.last,
+      ...(chat.lastIncoming !== undefined && { lastIncoming: chat.lastIncoming }),
+      replyWindowOpen:
+        chat.lastIncoming !== undefined &&
+        this.#now() - chat.lastIncoming < BUSINESS_REPLY_WINDOW_MS,
       ...(chat.backfilled && { backfilled: true }),
     };
+  }
+
+  /** Telegram's refusal of a reply out of its 24-hour window, explained (with the record's last word). */
+  #replyWindowClosed(connectionId: string, chatId: number): string {
+    const last = this.#deps.store.lastIncoming(connectionId, chatId);
+    const when =
+      last === undefined
+        ? "The record holds no message from them in this chat."
+        : `By the record, they last wrote at ${new Date(last).toISOString()}.`;
+    return (
+      "Telegram refused the reply (BUSINESS_PEER_USAGE_MISSING): it lets the bot answer for the owner only in chats " +
+      `where the other person wrote in the last 24 hours. ${when} ` +
+      "The owner can still answer themselves in Telegram."
+    );
   }
 
   /**

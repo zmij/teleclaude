@@ -1496,6 +1496,18 @@ export function isGoneTopic(error: unknown): boolean {
   );
 }
 
+/**
+ * Whether Telegram refused a business bot's message into the owner's chat because the chat is
+ * out of its reach: Telegram lets the bot act only in chats active in the last 24 hours.
+ */
+export function isBusinessPeerUsageMissing(error: unknown): boolean {
+  return (
+    error instanceof GrammyError &&
+    error.error_code === 400 &&
+    /BUSINESS_PEER_USAGE_MISSING/.test(error.description)
+  );
+}
+
 export function classifyPollingError(error: unknown): PollingEnd {
   if (error instanceof GrammyError) {
     if (error.error_code === 409) {
