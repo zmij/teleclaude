@@ -167,6 +167,7 @@ import type {
   BusinessConnectionInfo,
   BusinessMessageEvent,
   SecretaryResult,
+  SecretarySwitches,
 } from "../shared/secretary.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
@@ -993,6 +994,8 @@ export interface SwitchboardServerOptions {
     role(): string | undefined;
     connections(): BusinessConnectionInfo[];
     chats(): BusinessChatSummary[];
+    /** The switches of the chats not listed (`secretary.default`, or the owner's runtime one). */
+    defaults?(): SecretarySwitches;
     history(chatId: number, limit: number): SecretaryResult;
     reply(chatId: number, text: string): Promise<number>;
     /** Changes a chat's switches at runtime (kept in the store over the config). */
@@ -15306,7 +15309,13 @@ export class SwitchboardServer {
             type: "response",
             id,
             ok: true,
-            secretary: { action: "chats", chats: secretary.chats() },
+            secretary: {
+              action: "chats",
+              chats: secretary.chats(),
+              ...(secretary.defaults !== undefined && {
+                default: secretary.defaults(),
+              }),
+            },
           });
           return;
         case "history":

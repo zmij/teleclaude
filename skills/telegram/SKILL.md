@@ -785,6 +785,10 @@ other people. They are not messages to the bot.
 - `secretary` with `action: set`, `chat_id` (or `chat`, an `@username`) and `route` and/or `reply`
   (booleans) changes a chat's switches, kept over the config; change them only as the owner or
   the role's instructions say. The owner changes them with `/secretary` too.
+- Every chat not listed, new ones included, takes the default (`secretary.default`, both
+  switches off unless set); `action: chats` shows it and marks the chats running on it. `set` with
+  `chat: "*"` changes it: with `reply` on you may answer as the owner in any chat not listed, so
+  change it only as the owner or the role's instructions say.
 - Never pass these chats to other sessions, groups or people unless the owner asks.
 - **The owner's private chat with the bot** comes to the secretary role too, as ordinary
   `message` events (`as_role` the secretary role): those are the owner talking to you, and they

@@ -3764,6 +3764,7 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
 
   it("gives secretary mode's chats only to the secretary role (secretary)", async () => {
     const replies: [number, string][] = [];
+    const sets: [string, { route?: boolean; reply?: boolean }][] = [];
     await start(undefined, {
       roles: {
         default: "generic",
@@ -3781,7 +3782,11 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
           replies.push([chatId, text]);
           return 7;
         },
-        set: () => ({ action: "set", chat: "1", route: false, reply: false, source: "config" }),
+        defaults: () => ({ route: false, reply: true }),
+        set: (chat, change) => {
+          sets.push([chat, change]);
+          return { action: "set", chat, route: false, reply: true, source: "runtime" };
+        },
       },
     });
     const a = await session("a");
@@ -3820,6 +3825,28 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     });
     expect(sent.secretary).toEqual({ action: "reply", messageId: 7 });
     expect(replies).toEqual([[77, "hi"]]);
+    // set with `*`: the default of every chat not listed, passed on as such.
+    const set = await ctl({
+      type: "secretary",
+      sessionId: "b",
+      action: "set",
+      chat: "*",
+      reply: true,
+    });
+    expect(set.secretary).toEqual({
+      action: "set",
+      chat: "*",
+      route: false,
+      reply: true,
+      source: "runtime",
+    });
+    expect(sets).toEqual([["*", { reply: true }]]);
+    const chats = await ctl({ type: "secretary", sessionId: "b", action: "chats" });
+    expect(chats.secretary).toEqual({
+      action: "chats",
+      chats: [],
+      default: { route: false, reply: true },
+    });
   });
 
   it("gives the owner's DM to the secretary role when one is attached, else the front desk", async () => {

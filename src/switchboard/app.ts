@@ -3841,6 +3841,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       list: () => store.settings.secretaryChats(),
       set: (setting) => store.settings.setSecretaryChat(setting, now()),
       clear: (key) => store.settings.clearSecretaryChat(key),
+      // And the default of the chats not listed (`*`), over `secretary.default`.
+      getDefault: () => store.settings.secretaryDefault(),
+      setDefault: (switches) => store.settings.setSecretaryDefault(switches, now()),
+      clearDefault: () => store.settings.clearSecretaryDefault(),
     },
     store: store.business,
     callApi: (method, params) => telegram.callApi(method, params),
@@ -8627,6 +8631,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       role: () => liveSecretary?.role,
       connections: () => secretary.connections(),
       chats: () => secretary.chats(),
+      defaults: () => {
+        const { route, reply } = secretary.defaultSwitches();
+        return { route, reply };
+      },
       history: (chatId, limit) => secretary.history(chatId, limit),
       reply: (chatId, text) => secretary.reply(chatId, text),
       set: (chat, change) => secretary.setChat(chat, change),
@@ -8875,7 +8883,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         liveSecretary = written;
       },
       overrides: () => store.settings.secretaryChats(),
-      clear: () => store.settings.clearSecretaryChat(),
+      defaultOverride: () => store.settings.secretaryDefault(),
+      clear: () => {
+        store.settings.clearSecretaryChat();
+        store.settings.clearSecretaryDefault();
+      },
     },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
     now,

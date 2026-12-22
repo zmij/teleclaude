@@ -33,6 +33,18 @@ export interface SecretaryChatSetting {
   reply: boolean;
 }
 
+/** The two switches of the chats `secretary.chats` doesn't list (`secretary.default`). */
+export interface SecretarySwitches {
+  route: boolean;
+  reply: boolean;
+}
+
+/** Without `secretary.default`: an unlisted chat is only recorded. */
+export const SECRETARY_UNLISTED: SecretarySwitches = { route: false, reply: false };
+
+/** The key that names the default (`/secretary reply * on`, the tool's `set` with `chat: "*"`). */
+export const SECRETARY_DEFAULT_KEY = "*";
+
 /** A chat's key: its user id, else `@username`. */
 export function secretaryChatKey(chat: { id?: number; username?: string }): string {
   return chat.id !== undefined ? String(chat.id) : `@${chat.username ?? ""}`;
@@ -56,14 +68,20 @@ export function parseSecretaryChatKey(
 /**
  * The config with the owner's runtime changes over it: a changed chat's
  * settings come first, so they win over the config's entry for the same chat
- * (by id or by username).
+ * (by id or by username); a runtime default replaces `secretary.default`.
  */
 export function withSecretaryChats(
   config: SecretaryConfig | undefined,
   settings: readonly SecretaryChatSetting[],
+  runtimeDefault?: SecretarySwitches,
 ): SecretaryConfig | undefined {
-  if (config === undefined || settings.length === 0) {
+  if (config === undefined) {
     return config;
+  }
+  // The owner's runtime default wins over `secretary.default`, as a chat's change does over its entry.
+  const base = runtimeDefault === undefined ? config : { ...config, default: runtimeDefault };
+  if (settings.length === 0) {
+    return base;
   }
   const changed: SecretaryChat[] = [];
   for (const setting of settings) {
@@ -72,15 +90,20 @@ export function withSecretaryChats(
       changed.push({ ...chat, route: setting.route, reply: setting.reply });
     }
   }
-  return { ...config, chats: [...changed, ...config.chats] };
+  return { ...base, chats: [...changed, ...base.chats] };
 }
 
 /** A bot's `secretary:` section. */
 export interface SecretaryConfig {
   /** The role whose holders get the allowlisted chats' messages and may answer them. */
   role: string;
-  /** The chats routed to the role; every other chat of the connection is only recorded. */
+  /** The chats' own switches; every other chat of the connection takes `default`. */
   chats: readonly SecretaryChat[];
+  /**
+   * The switches of every recorded chat `chats` doesn't list, new ones included
+   * (`secretary.default`); absent: such a chat is only recorded (route and reply off).
+   */
+  default?: SecretarySwitches;
   /** How long the connection's messages are kept (ms); absent: the bot's retention. */
   retentionMs?: number;
   /** Deletions in routed chats: `record` (default, kept only) or `notify` (also told to the role). */
@@ -112,6 +135,26 @@ export function secretaryChatOf(
       (entry.id !== undefined && entry.id === chat.id) ||
       (entry.username !== undefined && username !== undefined && entry.username === username),
   );
+}
+
+/**
+ * A chat's switches in force: its own entry when listed (both switches, its
+ * own; an entry's unset switch takes the entry's documented default, not
+ * `default`), else `default`, else off. `byDefault`: it runs on the default.
+ */
+export function secretarySwitchesOf(
+  config: SecretaryConfig | undefined,
+  chat: { id?: number | undefined; username?: string | undefined },
+): SecretarySwitches & { byDefault: boolean } {
+  if (config === undefined) {
+    return { ...SECRETARY_UNLISTED, byDefault: false };
+  }
+  const entry = secretaryChatOf(config, chat);
+  if (entry !== undefined) {
+    return { route: entry.route, reply: entry.reply, byDefault: false };
+  }
+  const fallback = config.default ?? SECRETARY_UNLISTED;
+  return { route: fallback.route, reply: fallback.reply, byDefault: true };
 }
 
 /** A business connection as the switchboard knows it (`info`, the `secretary` tool). */
@@ -166,6 +209,8 @@ export interface BusinessChatSummary {
   /** Whether its messages go to the secretary role as they come, and whether it may answer there. */
   route: boolean;
   reply: boolean;
+  /** Not listed in `secretary.chats` nor changed on its own: its switches are the default's. */
+  byDefault?: boolean;
   messages: number;
   last: number;
 }
@@ -183,12 +228,17 @@ export const SECRETARY_ACTIONS: readonly SecretaryAction[] = [
 
 export type SecretaryResult =
   | { action: "connections"; connections: BusinessConnectionInfo[]; configured: boolean }
-  | { action: "chats"; chats: BusinessChatSummary[] }
+  | {
+      action: "chats";
+      chats: BusinessChatSummary[];
+      /** The switches of every chat not listed (`secretary.default`, or the owner's runtime one). */
+      default?: SecretarySwitches;
+    }
   | { action: "history"; chat: BusinessChatSummary | undefined; messages: BusinessMessageRecord[] }
   | { action: "reply"; messageId: number }
   | {
       action: "set";
-      /** The chat as set: its key (id or @username) and both switches now. */
+      /** The chat as set: its key (id or @username, `*` for the default) and both switches now. */
       chat: string;
       route: boolean;
       reply: boolean;
