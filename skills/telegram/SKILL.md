@@ -786,8 +786,11 @@ other people. They are not messages to the bot.
   `can_reply="true"`; a chat may allow answers without being routed), and only as the role's
   instructions say: `secretary` with `action: reply`, `chat_id` and `text` sends it **as the
   owner**.
+- Telegram lets the bot answer only in chats where the other person wrote in the last 24 hours.
+  `action: chats` shows that window as open or closed by the record (an estimate); out of it a
+  reply is refused, and the error says so: tell the owner they can answer themselves.
 - `secretary` with `action: chats` lists the recorded chats with their switches, including chats
-  only an envoy backfill imported (marked "backfill only"); `action: history` (`chat_id`) reads
+  only an envoy backfill imported (marked "backfill only"), and when the other person last wrote; `action: history` (`chat_id`) reads
   one, oldest first: the live record and the backfill together, each message marked
   `source: "live"` or `"backfill"`. It gives the latest `limit` (at most 200); page back with
   `before` (the first id you got), forward with `after`, or a window with `since`/`until` (`2h`,

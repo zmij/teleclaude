@@ -232,6 +232,15 @@ export class AppFiles {
       : { path: path.join(this.#folder(appId, id), file.name), mime: file.mime };
   }
 
+  /**
+   * A kept result's file by its 0-based index (as `read` takes it), for sending it: its path,
+   * which never leaves the switchboard. Undefined when unknown, no longer kept, or out of range.
+   */
+  pathOf(appId: string, id: string, index: number): string | undefined {
+    const file = Number.isSafeInteger(index) ? this.get(appId, id)?.files[index] : undefined;
+    return file === undefined ? undefined : path.join(this.#folder(appId, id), file.name);
+  }
+
   /** A kept result's file's bytes (an earlier result as a new call's input). */
   async read(appId: string, id: string, index: number): Promise<AppFileInput | undefined> {
     const result = this.get(appId, id);

@@ -133,7 +133,9 @@ Everything a run does stays in the chat (and thread) it was run in.
 - `edit(message, {text, format, buttons, removeButtons})`, `react(message, emoji?)`,
   `delete(message or [messages])`: only the bot's own messages, in this chat.
 - `media(files, {caption, format, buttons, silent, reply, topic})`: 1 to 10 files by absolute
-  path, as `send_media` takes them. `reply` and `topic` work as for `send`.
+  path, as `send_media` takes them. `reply` and `topic` work as for `send`. A Mini App's server
+  code may also give `{result, index, kind?}` for its own app's model results
+  ([Images](apps.md#images)).
 - `history(last)`: the chat's latest stored messages (up to 50), people's words included.
 - `storage.get/set/delete/list/incr/append(key, …, scope?)`: the command's own data. `scope`
   `command` (the default) is shared by every run; `user` is the caller's own. Up to 10,000 keys
