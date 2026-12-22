@@ -123,7 +123,7 @@
 //   node ctl.mjs topics --session <id> [--bot <name>] [--chat <id>]   (topics the bot has seen, with links)
 //   node ctl.mjs secretary --session <id> [--bot <name>] [--action=connections|chats|history|reply|set|transcribe] [--chat <id>] [--username @name] [--limit <n>] [--before-id <id>] [--after-id <id>] [--since <span|ISO>] [--until <span|ISO>] [--message <id>] [--retry] [--route on|off] [--reply on|off]
 //                                         (secretary mode; a reply's text on stdin)
-//   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir>
+//   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir> [--secretary]
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
 //       [--to-user <id> [--reply-to-ephemeral <id>]] [--reply-to-message <id>|latest|none]
@@ -342,6 +342,8 @@ const options = {
   message: { type: "string" },
   retry: { type: "boolean" },
   dir: { type: "string" },
+  // download: the message is in the owner's recorded chats (secretary mode).
+  secretary: { type: "boolean" },
   emoji: { type: "string" },
   "custom-emoji": { type: "string" },
   "to-user": { type: "string" },
@@ -1042,6 +1044,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         messageId,
         dir: values.dir,
         ...(chatId !== undefined && { chatId }),
+        ...(values.secretary === true && { secretary: true }),
       };
     }
     case "transcribe": {

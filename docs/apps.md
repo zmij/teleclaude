@@ -999,8 +999,8 @@ which the owner reads with `/teleclaude logs`; the page gets only the status.
 - `tc.app.push(channel, type, data, {user, access})`: an event to the app's open pages, as
   `app_push` sends it ([Live events](#live-events)).
 - `tc.send(text, {chat, thread, format, buttons, silent, reply})` and `tc.media(files, {chat, thread,
-  caption, …})`: a message or files (by absolute path; `kind: "document"` sends any file as a
-  document) to the chat the app was opened from (the default, when its link or Telegram said
+  caption, …})`: a message or files (by absolute path, or `{ result, index }` of the app's own
+  [images](#images) results; `kind: "document"` sends any file as a document) to the chat the app was opened from (the default, when its link or Telegram said
   which; in that chat, the default `thread` is its link's topic), or to a chat or topic `send`
   lists. Opened from a link posted in a topic, it may post to that topic, not the rest of the chat. Anywhere else is refused. Buttons are links, copy buttons and app
   buttons: a callback button would have nobody to answer it.
@@ -1057,6 +1057,11 @@ const result = await app.images.generate({
   discarded its mount answers 410 and the files aren't served; they go when their keep runs out,
   or when the app is forgotten.
 - An earlier result's image is an input by `{ result: id, index }`, without uploading it again.
+  `index` counts from 0: the result's first image (`1.<ext>`) is index 0.
+- The app's server code sends its results with `tc.media([{ result: id, index }], …)`
+  ([Server code](#server-code)): the switchboard finds the file, so the program never needs
+  the folder. Only the app's own results, while they are kept: another app's, an unknown or
+  expired one, or an index past the result's images is refused.
 - The request's body (with its input pictures, base64) is bound by the bot's upload limit
   (`apps.links.upload-max-size`, [one-shot links](one-shot-links.md)); a larger one is refused
   with 413 before anything else.

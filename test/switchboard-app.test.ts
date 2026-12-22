@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -2869,6 +2869,210 @@ describe("switchboard with Telegram, store and sessions", () => {
       });
       await expect(download({ messageId: nextId - 1 })).rejects.toThrow(/at most 20 MB/);
       expect(telegram.downloads).toEqual([]);
+    });
+
+    it("downloads a recorded secretary chat's files for the secretary role, live or backfilled", async () => {
+      const FRIEND = 77;
+      const HIDDEN = 78;
+      await switchboard.stop();
+      switchboard = await startSwitchboard({
+        bot: {
+          ...bot,
+          secretary: {
+            role: "secretary",
+            chats: [],
+            deletions: "record",
+            refusal: "No.",
+            exclude: { chatIds: [HIDDEN], usernames: [], senders: [], kinds: [] },
+          },
+          envoy: { account: "personal" },
+          roles: {
+            default: "generic",
+            defined: new Map([
+              ["front-desk", { dispatch: "one-active" as const }],
+              ["secretary", { dispatch: "first-available" as const }],
+            ]),
+          },
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+      });
+      await telegram.businessUpdate({
+        kind: "connection",
+        connection: {
+          id: "conn",
+          user: { id: OWNER, name: "Owner" },
+          date: 1_700_000_000_000,
+          enabled: true,
+          rights: ["can_reply"],
+        },
+      });
+      const live = (
+        chatId: number,
+        messageId: number,
+        kind: string,
+        file?: { kind: "photo" | "document"; fileId: string; mime: string; size?: number },
+      ) =>
+        telegram.businessUpdate({
+          kind: "message",
+          edited: false,
+          message: {
+            connectionId: "conn",
+            chat: { id: chatId, type: "private" },
+            messageId,
+            date: 1_700_000_100_000,
+            from: { id: chatId, bot: false },
+            kind,
+            ...(kind === "text" && { text: "hi" }),
+            ...(file !== undefined && { file: { ...file, fileUniqueId: `u-${file.fileId}` } }),
+          },
+        });
+      await live(FRIEND, 1, "photo", { kind: "photo", fileId: "BIZ_PHOTO", mime: "image/jpeg" });
+      await live(FRIEND, 2, "document", {
+        kind: "document",
+        fileId: "BIZ_PDF",
+        mime: "application/pdf",
+      });
+      await live(FRIEND, 3, "text");
+      await live(FRIEND, 4, "document", {
+        kind: "document",
+        fileId: "BIZ_BIG",
+        mime: "application/pdf",
+        size: 30 * 1024 * 1024,
+      });
+      // Recorded before `secretary.exclude` named the chat (as if written then).
+      store.business.record(
+        {
+          connectionId: "conn",
+          chatId: HIDDEN,
+          messageId: 5,
+          outgoing: false,
+          byBot: false,
+          kind: "photo",
+          date: 1_700_000_100_000,
+          file: { kind: "photo", fileId: "HIDDEN_PHOTO", fileUniqueId: "u-h" },
+        },
+        Date.now(),
+      );
+      // An invoice the owner's backfill imported: its file is the envoy's to fetch.
+      store.business.importHistory(
+        "personal",
+        [
+          {
+            chatId: FRIEND,
+            messageId: 6,
+            at: 1_690_000_000_000,
+            outgoing: false,
+            from: { id: FRIEND },
+            kind: "document",
+            text: "",
+          },
+        ],
+        Date.now(),
+      );
+      const role = await SwitchboardConnection.connect(socketPath);
+      connections.push(role);
+      await role.request({ type: "register", sessionId: "s", label: "s" });
+      await role.request({
+        type: "attach",
+        sessionId: "s",
+        identity: { name: "s" },
+        roles: ["secretary"],
+      });
+      await attachedSession("other");
+      const into = path.join(dir, "ledger");
+      await mkdir(into);
+      const download = (sessionId: string, messageId: number, chatId = FRIEND, more = {}) =>
+        role.request({ type: "download", sessionId, chatId, messageId, dir: into, ...more });
+
+      // Not the secretary role: the bot's own access rules, as before.
+      await expect(download("other", 1)).rejects.toThrow(/only the owner's chat/);
+      await expect(download("other", 1, FRIEND, { secretary: true })).rejects.toThrow(
+        /for the secretary role only/,
+      );
+      // The live photo and document: by their Bot API file ids, under generated names.
+      expect((await download("s", 1)).download).toEqual({
+        path: path.join(into, `telegram-${FRIEND}-1-photo.jpg`),
+        size: 11,
+        kind: "photo",
+        mime: "image/jpeg",
+      });
+      expect((await download("s", 2)).download).toEqual({
+        path: path.join(into, `telegram-${FRIEND}-2-document.pdf`),
+        size: 11,
+        kind: "document",
+        mime: "application/pdf",
+      });
+      expect(await readFile(path.join(into, `telegram-${FRIEND}-2-document.pdf`), "utf8")).toBe(
+        "contents of BIZ_PDF",
+      );
+      // Refusals: no file, an unknown message, too large, an excluded chat, an unrecorded one.
+      await expect(download("s", 3)).rejects.toThrow(/carries no file/);
+      await expect(download("s", 99)).rejects.toThrow(/not in secretary mode's record/);
+      await expect(download("s", 4)).rejects.toThrow(/at most 20 MB/);
+      await expect(download("s", 5, HIDDEN)).rejects.toThrow(/excluded/);
+      await expect(download("s", 1, 79)).rejects.toThrow(/not in secretary mode's record/);
+      expect(telegram.downloads.map((each) => each.fileId)).toEqual(["BIZ_PHOTO", "BIZ_PDF"]);
+      expect(telegram.actions).toEqual([]);
+
+      // The backfilled one: through the envoy's link, named by the type it reports.
+      const envoy = await SwitchboardConnection.connect(socketPath);
+      connections.push(envoy);
+      const media: { request: string; file: string; messageId: number }[] = [];
+      envoy.onEvent((event) => {
+        if ((event as { type: string }).type === "envoy-media") {
+          media.push(event as unknown as { request: string; file: string; messageId: number });
+        }
+      });
+      await envoy.request({
+        type: "envoy",
+        sessionId: "envoy:personal",
+        account: "personal",
+        version: readBuild().version,
+      });
+      const backfilled = download("s", 6);
+      await vi.waitFor(() => expect(media).toHaveLength(1));
+      expect(media[0]?.messageId).toBe(6);
+      expect(path.dirname(media[0]?.file ?? "")).toBe(into);
+      await writeFile(media[0]?.file ?? "", "%PDF invoice");
+      await envoy.request({
+        type: "account-media",
+        sessionId: "envoy:personal",
+        account: "personal",
+        request: media[0]?.request ?? "",
+        ok: true,
+        mime: "application/pdf",
+        fileName: "invoice.pdf",
+      });
+      const written = path.join(into, `telegram-${FRIEND}-6-document.pdf`);
+      expect((await backfilled).download).toEqual({
+        path: written,
+        size: 12,
+        kind: "document",
+        mime: "application/pdf",
+      });
+      expect(await readFile(written, "utf8")).toBe("%PDF invoice");
+      // The envoy's refusal comes back as the download's, and leaves no file behind.
+      const refused = download("s", 6);
+      await vi.waitFor(() => expect(media).toHaveLength(2));
+      await envoy.request({
+        type: "account-media",
+        sessionId: "envoy:personal",
+        account: "personal",
+        request: media[1]?.request ?? "",
+        ok: false,
+        error: "FILE_REFERENCE_EXPIRED",
+      });
+      await expect(refused).rejects.toThrow(/FILE_REFERENCE_EXPIRED/);
+      expect((await readdir(into)).sort()).toEqual([
+        `telegram-${FRIEND}-1-photo.jpg`,
+        `telegram-${FRIEND}-2-document.pdf`,
+        `telegram-${FRIEND}-6-document.pdf`,
+      ]);
     });
 
     it("downloads received stickers, and runs sticker set requests in allowed chats only", async () => {
