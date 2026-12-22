@@ -342,3 +342,22 @@ h1.act-h { font-size: clamp(2rem, 5.4vw, 3.4rem); }
 .features-grid .d { color: #b8c2bb; font-size: .93rem; flex: 1; }
 .features-grid .q { font-family: var(--mono); font-size: .8rem; color: var(--acc2); }
 details p a:not([href^="http"])::after { content: none; }
+
+/* Story disclosures keep the original heading typography. */
+.act.compact { padding-block: 1.75rem; }
+.act.compact .act-h { margin-bottom: 0; }
+.act-h button, .act-range {
+  display: block; width: 100%; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer;
+}
+.act-h button { position: relative; text-align: left; padding-right: 1.6rem; }
+.act-h button::after {
+  content: ""; position: absolute; right: .35rem; top: .42em;
+  width: .65rem; height: .65rem; border: solid var(--mute); border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.act-h button[aria-expanded="false"]::after { transform: rotate(-45deg); }
+.act-h button:hover::after { border-color: var(--acc); }
+.act-range { border-top: 1px solid var(--line); padding: 1.2rem 0; font: .9rem var(--mono); color: var(--mute); }
+.act-range:hover { color: var(--acc); }
+.act-h button:focus-visible, .act-range:focus-visible { outline: 2px solid var(--acc); outline-offset: 4px; }
