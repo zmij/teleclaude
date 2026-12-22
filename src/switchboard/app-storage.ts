@@ -1,8 +1,10 @@
 import {
   APPEND_MAX_ENTRIES,
+  chatOfScopeKey,
   checkStorageKey,
   INCR_MAX_STEP,
   STORAGE_LIST_LIMIT,
+  type StorageChat,
   type StorageNamespace,
   type StorageOp,
   type StorageResult,
@@ -22,7 +24,7 @@ export interface StorageTarget {
   app: string;
   ns: string;
   spec: StorageNamespace;
-  /** `""` for app scope, the user id for user scope; undefined: list every scope. */
+  /** `""` for app scope, the user id for user scope, chatScopeKey for chat scope; undefined: list every scope. */
   scopeKey: string | undefined;
   /** Bytes the app's storage may hold in all. */
   capBytes: number;
@@ -46,6 +48,20 @@ const PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
 
 function refuse(status: number, code: string, message: string): StorageAnswer {
   return { ok: false, status, code, message };
+}
+
+/** Whose a listed key is, in a list across every scope: the person, or the chat. */
+function whose(
+  scope: StorageNamespace["scope"],
+  scopeKey: string,
+): { user?: number } & Partial<StorageChat> {
+  if (scopeKey === "") {
+    return {};
+  }
+  if (scope === "chat") {
+    return chatOfScopeKey(scopeKey) ?? {};
+  }
+  return { user: Number(scopeKey) };
 }
 
 /** Runs one storage operation. */
@@ -76,8 +92,7 @@ export function runStorage(
         items: rows.map((row) => ({
           key: row.key,
           value: JSON.parse(row.json) as unknown,
-          ...(target.scopeKey === undefined &&
-            row.scopeKey !== "" && { user: Number(row.scopeKey) }),
+          ...(target.scopeKey === undefined && whose(target.spec.scope, row.scopeKey)),
         })),
       },
     };
@@ -88,7 +103,13 @@ export function runStorage(
   }
   const key = request.key as string;
   if (target.scopeKey === undefined) {
-    return refuse(400, "bad_request", `${ns} is per person: say whose key`);
+    return refuse(
+      400,
+      "bad_request",
+      target.spec.scope === "chat"
+        ? `${ns} is per chat: say which chat's key`
+        : `${ns} is per person: say whose key`,
+    );
   }
   const scopeKey = target.scopeKey;
   const existing = store.storageGet(app, ns, scopeKey, key);

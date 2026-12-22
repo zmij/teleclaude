@@ -49,7 +49,12 @@ result.
 
 **Storage namespaces.** Use `"scope": "user"` for each person's own data (they may write it by
 default) and `"scope": "app"` for data everyone shares. App scope is **owner-write by default**:
-add `"write": "access"` if everyone should write, as in Group Dice. `"notify": true` makes each
+add `"write": "access"` if everyone should write, as in Group Dice. `"scope": "chat"` keeps a set
+per chat the app is opened from (and per topic, when opened from a link posted in one): a board
+per group. It needs the app opened from a link or button the bot posted in that chat (or the
+attachment menu); a page opened any other way gets 403 for it, and a direct link made by hand
+gets keys of its own (Telegram gives only its `chat_instance`). Owner-write by default too.
+`"notify": true` makes each
 write an event for open pages. `max-value` is the size of one value as JSON (4KiB by default, at
 most 64KiB); an `append` key holds one list (at most 1000 entries) and counts as one value.
 
@@ -153,7 +158,8 @@ try {
   - `rate_limited`: 120 a minute per person;
   - `unauthorized` / `gone`: the session or the app ended.
 - **Events:** `app.events.subscribe(channels, onEvent, onState)`. Storage writes of a `notify`
-  namespace come on the **`app`** channel in app scope, or the `user` channel in user scope,
+  namespace come on the **`app`** channel in app scope, the `user` channel in user scope, or the
+  `chat` channel (pages opened from that chat) in chat scope,
   with `type: "storage"` and `data: {ns, op, key, value}`. There is no channel named `storage`.
   For `append`, `value` is the entry just added; for `incr` it's the total; for `set` it's the new
   value. On `onState("reset")`, events were missed, so read the state again. `app_push` sends your

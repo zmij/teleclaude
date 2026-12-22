@@ -4,7 +4,7 @@ Status: **built**, and superseded where it differs from the user guide,
 [Mini Apps](../apps.md), which describes what ships. Known differences: a link's parameter follows
 the app id after `__` (not `--`); `app_publish` takes no `isolation` (it comes from `app.json`);
 the Telegram launch is built; pages load their code from module files, not inline scripts;
-`isolation: "origin"` and the storage scope `chat` are not available (the manifest refuses them);
+`isolation: "origin"` is not available (the manifest refuses it); the storage scope `chat` is keyed by the chat (and topic) the app was opened from, and by `chat_instance` only when that is all a launch gives (section 7);
 the client library's types below are a sketch, and the served `teleclaude.d.ts` is what ships
 ([The client library](../apps.md#the-client-library)). Where this document says something is for later, check the
 user guide.
@@ -179,7 +179,7 @@ config, so the same folder can be published twice at different mounts under diff
 | `csp`          | Extra origins per directive: `connect`, `img`, `media`, `font`, `style`, `script`, `frame`. HTTPS origins only, no wildcards beyond a leading `*.` subdomain, never `*` or `data:` for `script`. `inline-styles` (default true) and `inline-scripts` (default **false**) relax the policy.                                                                                               |
 | `access`       | Who may open it. See "Access". Default: owner only.                                                                                                                                                                                                                                                                                                                                      |
 | `isolation`    | `path` (default), `sandbox` or `origin`. See "Isolation".                                                                                                                                                                                                                                                                                                                                |
-| `storage`      | Namespaces the page may use: `scope` (`app` shared, `user` per person, `chat` per Telegram `chat_instance`), `read` and `write` (`owner`, `access` = whoever may open the app, `none`), `max-keys`, `max-value` (default 4 KiB), `notify`.                                                                                                                                               |
+| `storage`      | Namespaces the page may use: `scope` (`app` shared, `user` per person, `chat` per chat and topic opened from), `read` and `write` (`owner`, `access` = whoever may open the app, `none`), `max-keys`, `max-value` (default 4 KiB), `notify`.                                                                                                                                             |
 | `routes`       | Up to 50, each named `[a-z0-9-]{1,40}`, served at `<mount>_tc/api/<name>` (a trailing `/<rest>` is passed to the handler as `path`).                                                                                                                                                                                                                                                     |
 | `server-files` | Patterns (as `files`) of files published for the server code only, never served (section 9). Only with a `code` route.                                                                                                                                                                                                                                                                   |
 | `send`         | The chats (`{"chat": id}`) and topics (`{"chat": id, "topic": thread}`) the server code may post to besides the chat the app was opened from (section 9). Only with a `code` route.                                                                                                                                                                                                      |
@@ -566,8 +566,15 @@ field asks for it).
 `static-json` and `storage` answer from the switchboard alone, with no session needed, in milliseconds.
 
 Storage lives in the bot's store, in a table keyed by `(app, ns, scope_key, key)` where `scope_key`
-is `""`, the user id or the `chat_instance`. Values are JSON, at most `max-value`; a namespace at most
-`max-keys` keys per scope key; an app at most `storage-bytes` in all.
+is `""`, the user id, or for `chat` scope the chat: `c<chat id>` or `c<chat id>/<topic>` when the
+launch named the chat (a link token, with its topic; the attachment menu's chat), else
+`i<chat_instance>` when Telegram gave only that (a direct link the bot didn't post). The two forms
+of one chat never meet: Telegram's `chat_instance` can't be mapped to the chat's id. A launch with
+neither (an entry link, the menu button) is refused `chat` namespaces (403). Topics of a forum
+are separate scope keys, since a link knows its topic; the attachment menu's launches never do,
+so they share the chat's own key. A group's migration to a supergroup moves its `c<id>` keys.
+Values are JSON, at most `max-value`; a namespace at most `max-keys` keys per scope key; an app at
+most `storage-bytes` in all.
 
 | `op`     | Request                    | Answer                                                   |
 | -------- | -------------------------- | -------------------------------------------------------- |
@@ -604,7 +611,7 @@ storage`). An app's storage survives new versions and moves; it is deleted 7 day
 ### Live updates
 
 `_tc/events` streams the channels the session may see: `app` (everyone who may open it), `user` (that
-person), `chat` (same Telegram `chat_instance`), `_version` (new versions), and named channels the
+person), `chat` (pages opened from the same chat and topic: the same `chat` scope key), `_version` (new versions), and named channels the
 session creates with `app_push` (each with an access rule like a route's). A ring buffer (500 events,
 10 minutes) serves `Last-Event-ID`; older ones make the stream start with `reset`. A heartbeat every
 25 seconds keeps tunnels from closing idle streams. At most 4 streams per person per app.
@@ -661,8 +668,9 @@ sandbox, is [#552](https://github.com/zmij/teleclaude/issues/552).
   the owner's log.
 - **Storage.** `appStorage` runs the session's storage action on the app's own storage: the
   app's id is set by the switchboard over anything the program names; every namespace and scope,
-  any person's keys (`user`); the namespaces' rights are the pages', their limits apply. No
-  path to the database is ever given.
+  any person's keys (`user`), any chat's (`chat` and `thread`, or `chatInstance`; default the
+  run's chat for a `chat` namespace); the namespaces' rights are the pages', their limits apply.
+  No path to the database is ever given.
 - **Live events.** `appPush`, the session's `app_push` on the app's own channels.
 - **Posting.** `send` and `media` (files as documents included) to the chat the app was opened
   from when its link or Telegram said (only the link's topic, when it names one), and to the chats

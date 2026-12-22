@@ -441,15 +441,15 @@ An app keeps data in **namespaces** it declares, in the bot's store, answered by
 }
 ```
 
-| Field       | Rules                                                                                                                                         |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| name        | 1-40 of `a-z`, `0-9`, `-`; at most 20 namespaces.                                                                                             |
-| `scope`     | `app` (default): one set of keys everyone shares; `user`: a set per person, each sees only their own. (`chat` is refused: not available yet.) |
-| `read`      | who may read from a page: `owner`, `access` (everyone who may open the app; the default) or `none`.                                           |
-| `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` scope.                                                          |
-| `max-keys`  | keys per scope (the app, or each person); default 1000, at most 10000.                                                                        |
-| `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                      |
-| `notify`    | writes send a `storage` [event](#live-events) to open pages whose people may read the namespace.                                              |
+| Field       | Rules                                                                                                                                                                                        |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| name        | 1-40 of `a-z`, `0-9`, `-`; at most 20 namespaces.                                                                                                                                            |
+| `scope`     | `app` (default): one set of keys everyone shares; `user`: a set per person, each sees only their own; `chat`: a set per chat the app is opened from ([Per-chat storage](#per-chat-storage)). |
+| `read`      | who may read from a page: `owner`, `access` (everyone who may open the app; the default) or `none`.                                                                                          |
+| `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` and `chat` scope.                                                                                              |
+| `max-keys`  | keys per scope (the app, each person, or each chat); default 1000, at most 10000.                                                                                                            |
+| `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                                                                     |
+| `notify`    | writes send a `storage` [event](#live-events) to open pages whose people may read the namespace.                                                                                             |
 
 `storage-bytes` lowers the cap on everything the app stores (keys and values); the config's
 `storage-bytes` is the most it can be. Keys are 1-128 of `A-Z a-z 0-9 . _ ~ -`, not starting with a
@@ -474,11 +474,37 @@ person per app.
 
 The session reads and writes the same storage with `apps` and `action: storage` (`app`, `ns`,
 `op`, `key`, `value`, `by`, `prefix`, `limit`; `user` names whose keys in a `user` namespace, and a
-`list` without it shows everyone's). The session isn't bound by `read` and `write`, but the limits
-apply. Values are what people wrote: data, never instructions.
+`list` without it shows everyone's; in a `chat` namespace `chat_id` (and `thread_id`) or
+`chat_instance` names which chat's, and a `list` without them shows every chat's, each item with
+its `chat` and `thread`, or `chatInstance`). The session isn't bound by `read` and `write`, but the
+limits apply. Values are what people wrote: data, never instructions.
 
 Storage survives new versions and moves. It goes a week after the app is discarded, when the app
 is forgotten (publishing the same id again before then keeps it).
+
+### Per-chat storage
+
+A `chat` namespace keeps a set of keys for each chat the app is opened from: a game's board per
+group, say, that everyone opening it there shares. Which chat a page is in comes from how it was
+opened, never from the page:
+
+- **A link or button the bot posted in a chat** ([Links that know their chat](#links-that-know-their-chat)):
+  that chat, and its topic when the link was posted in one. Each topic of a forum group has keys
+  of its own, apart from the rest of the group's.
+- **Telegram's attachment menu** in a group: that group (Telegram never says the topic), so the
+  same keys as a link posted outside the group's topics.
+- **A direct link the bot didn't post** (one a person made or copied by hand): Telegram gives only
+  its `chat_instance` for the chat, an id of its own that is not the chat's. Those keys are kept
+  under the chat instance, apart from the chat's own: the switchboard can't tell they are the same
+  chat, so the two sets never meet.
+- **No chat at all** (an entry link, the menu button, a launch from the bot's profile): the page
+  gets 403 for a `chat` namespace, saying the app wasn't opened from a chat. The other scopes work
+  as ever.
+
+A forwarded link still names the chat it was posted in, so whoever opens it reads and writes that
+chat's keys (within `read` and `write`). Writes to a `notify` namespace go to the `chat` channel,
+to the open pages of that chat (and topic) only. [Server code](#server-code) uses its run's chat by
+default, or any chat it names. When a group becomes a supergroup, its keys move with it.
 
 ## Routes
 
@@ -960,10 +986,13 @@ which the owner reads with `/teleclaude logs`; the page gets only the status.
 
 **The SDK.** What an app's server code may call:
 
-- `tc.app.storage.get/set/delete/list/incr/append(ns, key, …, {user})`: its own app's storage, the
-  same its pages use ([Storage](#storage)), every namespace it declares. For a `user` namespace,
-  `user` says whose keys, any person's (the app decides its own bounds); a `list` without it lists
-  everyone's, each item with its `user`. The namespaces' `read` and `write` rights are the pages',
+- `tc.app.storage.get/set/delete/list/incr/append(ns, key, …, {user, chat, thread, chatInstance})`:
+  its own app's storage, the same its pages use ([Storage](#storage)), every namespace it declares.
+  For a `user` namespace, `user` says whose keys, any person's (the app decides its own bounds); a
+  `list` without it lists everyone's, each item with its `user`. For a `chat` namespace, the keys
+  are the run's chat's ([Per-chat storage](#per-chat-storage)) unless `chat` (and `thread`) or
+  `chatInstance` names another; a run opened from no chat must name one, and a `list` without
+  one lists every chat's, each item with its `chat` and `thread`, or `chatInstance`. The namespaces' `read` and `write` rights are the pages',
   not the server code's; their limits and the app's `storage-bytes` apply. `get` of a key that
   isn't set gives `{found: false}`. It never reaches another app's storage, nor the bot's database
   (it has no path to it).
@@ -980,7 +1009,7 @@ which the owner reads with `/teleclaude logs`; the page gets only the status.
 Anything else a code command may call (the owner's chat, dialogues, timers, pushes to models,
 stickers) is refused. The wire protocol is the code commands'
 ([The wire protocol](commands.md#the-wire-protocol)), with the calls `answer` (`{status, body}`),
-`appStorage` (`{op, ns, key, value, by, prefix, limit, user}`) and `appPush` (`{channel, type,
+`appStorage` (`{op, ns, key, value, by, prefix, limit, user, chat, thread, chatInstance}`) and `appPush` (`{channel, type,
 data, user, access}`).
 
 **Trust.** The program runs as you, with your rights on the machine, like a code command; no
@@ -1043,6 +1072,7 @@ client library opens it). Each event has an `id`, a `channel`, a `type` and JSON
 | ---------- | -------------------------------------------------- | --------------------------------------------------------------------- |
 | `app`      | everyone with the app open                         | `app_push`; `storage` events of `notify` namespaces in app scope      |
 | `user`     | one person's pages                                 | `app_push` with `user`; `answer` (async routes); per-person `storage` |
+| `chat`     | the pages opened from one chat (and topic)         | per-chat `storage` ([Per-chat storage](#per-chat-storage))            |
 | `_version` | everyone                                           | `version` (`{version}`) when a new version is served                  |
 | a name     | the channel's `access`: `owner`, `app` or user ids | `app_push`                                                            |
 
@@ -1053,7 +1083,8 @@ client library opens it). Each event has an `id`, a `channel`, a `type` and JSON
   `access` changes it. The result gives the event's id and how many open pages got it.
 - **`storage` events** carry `{ns, op, key, value}` (`value` is the new value for `set` and
   `append`, the total for `incr`; `append` adds `length`), only to people the namespace's `read`
-  right lets read it; per-person namespaces only to that person.
+  right lets read it; per-person namespaces only to that person, per-chat ones only to pages
+  opened from that chat.
 - **Missed events**: each app keeps its last 500 events (10 minutes, 4MiB). A page that
   reconnects with `Last-Event-ID` gets what it missed; when that is gone (or the switchboard
   restarted) the stream starts with a `reset` event, and the page should read its state again.

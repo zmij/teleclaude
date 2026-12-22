@@ -13,6 +13,7 @@ import {
   type AppRoute,
   AUTH_RATE,
   appCsp,
+  chatScopeKey,
   checkAppId,
   contentTypeOf,
   EVENTS_CONNECT_RATE,
@@ -1437,12 +1438,15 @@ export class AppsHttp {
     const key = person.userId !== undefined ? `u${person.userId}` : `a${clientAddress(req)}`;
     let open = true;
     let started = false;
+    // Chat namespaces' notify events reach the pages opened from that chat.
+    const chatKey = person.launch === undefined ? undefined : chatScopeKey(person.launch);
     const opened = this.#apps.channels.subscribe(
       {
         app: app.id,
         person: {
           ...(person.userId !== undefined && { userId: person.userId }),
           access: person.access,
+          ...(chatKey !== undefined && { chatKey }),
         },
         key,
         ...(channels !== undefined && { channels }),
@@ -1554,12 +1558,29 @@ export class AppsHttp {
     res: ServerResponse,
     app: AppRecord,
     ns: string,
-    scope: "app" | "user",
+    scope: "app" | "user" | "chat",
     person: Person,
     request: StorageRequest,
     headers: Record<string, string>,
   ): void {
-    const scopeKey = scope === "user" ? String(person.userId) : "";
+    let scopeKey = scope === "user" ? String(person.userId) : "";
+    if (scope === "chat") {
+      // The chat (and topic) the app was opened from, as its link or Telegram said.
+      const chatKey = person.launch === undefined ? undefined : chatScopeKey(person.launch);
+      if (chatKey === undefined) {
+        json(
+          res,
+          403,
+          headers,
+          error(
+            "forbidden",
+            `${ns} is kept per chat, and this app wasn't opened from a chat: open it from a link or button the bot posted in the chat`,
+          ),
+        );
+        return;
+      }
+      scopeKey = chatKey;
+    }
     const answer = this.#apps.storage(app, ns, scopeKey, request);
     if (!answer.ok) {
       json(res, answer.status, headers, error(answer.code, answer.message));

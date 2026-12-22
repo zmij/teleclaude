@@ -52,19 +52,60 @@ export type StorageRight = "owner" | "access" | "none";
 
 /**
  * A storage namespace an app declares: `app` (one set of keys shared by
- * everyone) or `user` (a set per person). `chat` (per Telegram chat
- * instance) comes with the Telegram launch (#160).
+ * everyone), `user` (a set per person) or `chat` (a set per chat the app is
+ * opened from, and per topic when its link names one: see chatScopeKey).
  */
 export interface StorageNamespace {
-  scope: "app" | "user";
+  scope: "app" | "user" | "chat";
   read: StorageRight;
   write: StorageRight;
-  /** Keys per scope (the app, or each person). */
+  /** Keys per scope (the app, each person, or each chat). */
   maxKeys: number;
   /** Bytes of one value, as JSON. */
   maxValue: number;
   /** Writes emit a `storage` event to open pages that may read it (#157). */
   notify: boolean;
+}
+
+/**
+ * Which chat a `chat` namespace's keys are for: the chat's id, and its topic
+ * when the link the app was opened by names one; or, when only that is known,
+ * Telegram's `chat_instance` for it (not the chat's id: the two never meet).
+ */
+export type StorageChat = { chat: number; thread?: number } | { chatInstance: string };
+
+/** Telegram's `chat_instance`: an integer, possibly negative, as text. */
+export const CHAT_INSTANCE = /^-?\d{1,20}$/;
+
+/**
+ * A `chat` namespace's scope key: `c<chat>` or `c<chat>/<topic>` for a chat
+ * the app was opened from (a link's token or Telegram's launch data), else
+ * `i<chat_instance>` (a direct link Telegram reported only that for);
+ * undefined when the run knows no chat at all.
+ */
+export function chatScopeKey(where: {
+  chatId?: number;
+  threadId?: number;
+  chatInstance?: string;
+}): string | undefined {
+  if (where.chatId !== undefined) {
+    return where.threadId === undefined ? `c${where.chatId}` : `c${where.chatId}/${where.threadId}`;
+  }
+  return where.chatInstance === undefined ? undefined : `i${where.chatInstance}`;
+}
+
+/** The chat a `chat` namespace's scope key names (as chatScopeKey made it). */
+export function chatOfScopeKey(key: string): StorageChat | undefined {
+  const byId = /^c(-?\d{1,20})(?:\/(\d{1,12}))?$/.exec(key);
+  if (byId !== null) {
+    return {
+      chat: Number(byId[1]),
+      ...(byId[2] !== undefined && { thread: Number(byId[2]) }),
+    };
+  }
+  return key.startsWith("i") && CHAT_INSTANCE.test(key.slice(1))
+    ? { chatInstance: key.slice(1) }
+    : undefined;
 }
 
 export const STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"] as const;
@@ -1037,10 +1078,8 @@ function parseStorage(value: unknown, errors: string[]): Record<string, StorageN
       }
     }
     const scope = map.scope ?? "app";
-    if (scope === "chat") {
-      errors.push(`${at}.scope chat needs the Telegram launch, which isn't available yet`);
-    } else if (scope !== "app" && scope !== "user") {
-      errors.push(`${at}.scope must be app or user`);
+    if (scope !== "app" && scope !== "user" && scope !== "chat") {
+      errors.push(`${at}.scope must be app, user or chat`);
     }
     const right = (key: "read" | "write", fallback: StorageRight): StorageRight => {
       const entry = map[key] ?? fallback;
@@ -1077,7 +1116,7 @@ function parseStorage(value: unknown, errors: string[]): Record<string, StorageN
     }
     if (errors.length === before) {
       out[name] = {
-        scope: scope as "app" | "user",
+        scope: scope as StorageNamespace["scope"],
         read,
         write,
         maxKeys,
@@ -1769,6 +1808,12 @@ export type AppsAction =
       key?: string;
       /** For user-scoped namespaces: whose keys (list without it: everyone's). */
       user?: number;
+      /** For chat-scoped namespaces: which chat's keys (list without it: every chat's). */
+      chat?: number;
+      /** With chat: the topic's keys, for an app opened from a link posted in that topic. */
+      thread?: number;
+      /** For chat-scoped namespaces: a chat known only by Telegram's chat_instance. */
+      chatInstance?: string;
       /** JSON value for set and append. */
       value?: unknown;
       by?: number;
@@ -1781,7 +1826,15 @@ export interface StorageResult {
   value?: unknown;
   found?: boolean;
   length?: number;
-  items?: { key: string; value: unknown; user?: number }[];
+  /** A list across every person (`user`) or every chat (`chat` and `thread`, or `chatInstance`). */
+  items?: {
+    key: string;
+    value: unknown;
+    user?: number;
+    chat?: number;
+    thread?: number;
+    chatInstance?: string;
+  }[];
 }
 
 /** An app as `apps list` and the other actions report it. */
@@ -2044,6 +2097,21 @@ export function parseAppsAction(value: unknown): AppsRequestAction {
       if (user !== undefined && user <= 0) {
         throw new Error("user must be a Telegram user id");
       }
+      const chat = integer("chat");
+      if (chat === 0) {
+        throw new Error("chat must be a Telegram chat id");
+      }
+      const thread = integer("thread");
+      if (thread !== undefined && (thread <= 0 || chat === undefined)) {
+        throw new Error("thread must be a topic's id, with its chat");
+      }
+      const chatInstance = text("chatInstance", 21);
+      if (chatInstance !== undefined && !CHAT_INSTANCE.test(chatInstance)) {
+        throw new Error("chatInstance must be Telegram's chat_instance (an integer, as text)");
+      }
+      if (chatInstance !== undefined && chat !== undefined) {
+        throw new Error("give chat or chatInstance, not both");
+      }
       if ((op === "set" || op === "append") && map.value === undefined) {
         throw new Error(`${op} needs a value (any JSON)`);
       }
@@ -2060,6 +2128,9 @@ export function parseAppsAction(value: unknown): AppsRequestAction {
         op: op as StorageOp,
         ...(op !== "list" && { key: key as string }),
         ...(user !== undefined && { user }),
+        ...(chat !== undefined && { chat }),
+        ...(thread !== undefined && { thread }),
+        ...(chatInstance !== undefined && { chatInstance }),
         ...(map.value !== undefined && { value: map.value }),
         ...(by !== undefined && { by }),
         ...(prefix !== undefined && { prefix }),
