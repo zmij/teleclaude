@@ -430,6 +430,23 @@ export interface ExtensionSdk<C = unknown> {
     onLabel: (handler: (label: ScreenLabelInput) => ScreenMark | undefined) => void;
   };
   /**
+   * Acting on spam in the bot's chats from a press on the extension's flag
+   * (docs/design/spam-filter.md#part-2-acting-on-spam-in-the-bots-chats): the bot's
+   * own rights in a chat, to offer only the buttons that can work, and the actions themselves.
+   * The switchboard checks each action, not the extension alone: it must be asked while a
+   * press of the extension's button is being handled (`press` is that press), the presser
+   * must be the owner or, in a group, one of its administrators holding the right the action
+   * needs (asked of Telegram at the press), the bot must hold it too (asked again), and only
+   * messages the store keeps from the named sender in that chat are touched. Each action is
+   * recorded with the admin tools' (`admin_actions`). Nothing here acts without a press.
+   */
+  readonly moderation: {
+    /** The bot's status and rights in a chat, asked of Telegram now. Rejects when it can't tell. */
+    rights: (chatId: number) => Promise<BotChatRights>;
+    /** Carries out an action for a press; refusals are answers, not throws. */
+    act: (press: ButtonPress, action: ModerationAction) => Promise<ModerationOutcome>;
+  };
+  /**
    * Metrics of its own (docs/design/spam-filter.md#sdk-additions): names under
    * `teleclaude.<extension>.`, attributes from the values the definition
    * declares (another value counts as `other`; an undeclared attribute is
@@ -1570,6 +1587,87 @@ export interface ChatMemberInfo {
   status: string;
   /** The administrator rights switched on, as Telegram names them (`can_delete_messages`). */
   rights: string[];
+}
+
+/** The bot's standing in a chat (`sdk.moderation.rights`). */
+export interface BotChatRights {
+  /** `creator`, `administrator`, `member`, ...; `private` in a private chat. */
+  status: string;
+  /** The administrator rights switched on (`can_delete_messages`, ...). */
+  rights: string[];
+  /** `private`, `group`, `supergroup` or `channel`. */
+  type: string;
+}
+
+/** What a flag's press asks for (`sdk.moderation.act`). */
+export type ModerationAction =
+  /**
+   * An action on a sender in a chat, named by their flagged messages there (1-100), at least one
+   * of which the store must keep as theirs:
+   * - `delete`: deletes those of the messages that are theirs;
+   * - `ban`: bans them from the group (`banChatSenderChat` for a chat's id: a channel posting),
+   *   then deletes their messages, where the bot and the presser may delete;
+   * - `mute`: takes every permission from a person in a supergroup, until undone;
+   * - `revoke`: in the bot's private chat with a person, takes their access away, as `/revoke`.
+   */
+  | { kind: ModerationKind; chatId: number; senderId: number; messageIds: number[] }
+  /** Undoes a ban or a mute this extension's press did (`actionId` from its outcome). */
+  | { kind: "undo"; actionId: number };
+
+export type ModerationKind = "delete" | "ban" | "mute" | "revoke";
+
+/** What came of a `sdk.moderation.act`. */
+export interface ModerationOutcome {
+  /** `refused`: nothing was done (a right missing, a presser who may not); `failed`: Telegram refused. */
+  status: "done" | "refused" | "failed";
+  /** What was done, or why not, in words (no one's text). */
+  summary: string;
+  /** The audit record, for an undo of a ban or a mute. */
+  actionId?: number;
+  /** A right the bot or the presser lacks (`can_delete_messages`, `administrator`, `supergroup`). */
+  missing?: { who: "bot" | "presser"; right: string };
+  /** Messages asked to be deleted (Telegram skips any it can't find or that are over 48 hours old). */
+  deleted?: number;
+  /** Messages left alone: the store has no message of the sender's by that id in the chat. */
+  skipped?: number;
+  /** A part that couldn't be done beside one that was (a ban whose delete wasn't allowed). */
+  note?: string;
+}
+
+/**
+ * What an action needs that a member (the bot, or a presser) lacks in a chat of a type
+ * (docs/design/spam-filter.md#in-groups): none when it can be done. Delete: any administrator
+ * of a basic group, `can_delete_messages` in a supergroup, nothing in a private chat (the bot
+ * deletes incoming messages there). Ban: `can_restrict_members` (any administrator of a basic
+ * group). Mute: a supergroup and `can_restrict_members`. Revoke: a private chat. The creator
+ * holds every right.
+ */
+export function missingRight(
+  kind: ModerationKind,
+  member: { status: string; rights: readonly string[] },
+  chatType: string,
+): string | undefined {
+  const isPrivate = chatType === "private";
+  if (kind === "revoke") {
+    return isPrivate ? undefined : "private";
+  }
+  if (isPrivate) {
+    return kind === "delete" ? undefined : "group";
+  }
+  if (kind === "mute" && chatType !== "supergroup") {
+    return "supergroup";
+  }
+  if (member.status === "creator") {
+    return undefined;
+  }
+  if (member.status !== "administrator") {
+    return "administrator";
+  }
+  if (chatType === "group") {
+    return undefined; // every administrator of a basic group holds every right
+  }
+  const right = kind === "delete" ? "can_delete_messages" : "can_restrict_members";
+  return member.rights.includes(right) ? undefined : right;
 }
 
 /** A button an extension sends. */

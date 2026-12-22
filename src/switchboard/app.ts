@@ -204,6 +204,7 @@ import {
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
 import { downloadMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
+import { Moderation } from "./moderation.js";
 import { noticeSilent } from "./notices.js";
 import type { LinkPlace } from "./one-shot-links.js";
 import { OwnerRequests } from "./owner-requests.js";
@@ -6023,6 +6024,33 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       (entry) => entry.custody?.plans.includes(plan) === true,
     );
   };
+  const moderation = new Moderation({
+    telegram,
+    admin: store.admin,
+    store: {
+      senders: (chatId, messageIds) => store.sendersOf(chatId, messageIds),
+      markDeleted: (chatId, messageIds, at) => store.markDeletedIn(chatId, messageIds, at),
+    },
+    botId: identity.id,
+    ownerId: bot.ownerId,
+    // What /revoke does: both kinds of access, or a peer bot's standing.
+    revoke: async (userId) =>
+      (
+        await handleAccessRequest(
+          {
+            store,
+            ownerId: bot.ownerId,
+            botId: identity.id,
+            askOwner: () => Promise.reject(new Error("a spam flag grants nothing")),
+            tellOwner: async () => {}, // the owner pressed it: the flag says what changed
+            requestedBy: () => "a spam flag",
+          },
+          { action: "revoke", who: String(userId), scope: "both" },
+        )
+      ).summary,
+    events: events.child("moderation"),
+  });
+
   const extensions = new ExtensionHost({
     bot: {
       name: bot.name,
@@ -6043,6 +6071,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
     telemetry: { registry: telemetry.registry, tracer: telemetry.tracer },
     screenMark: (target, mark) => screenMark(target, mark),
+    // A spam flag's actions, checked and recorded here (docs/design/spam-filter.md#part-2-acting-on-spam-in-the-bots-chats).
+    moderation: {
+      rights: (chatId) => moderation.rights(chatId),
+      act: (extension, press, action) => moderation.act(extension, press, action),
+    },
     storeFile: store.file,
     sections: bot.extensions ?? [],
     // The bundled extensions, and those the owner's config loads from folders of their own.

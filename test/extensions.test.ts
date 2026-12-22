@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
+  ButtonPress,
   ExtensionDefinition,
   ExtensionSdk,
+  ModerationAction,
   ScreenAnswer,
   ScreenInput,
   ScreenMark,
@@ -23,6 +25,7 @@ import {
   type BundledManifest,
   boundedAttributes,
   ExtensionHost,
+  type ExtensionHostDeps,
   extensionKeyboard,
   type PressedMessageEdit,
   readHistory,
@@ -1050,7 +1053,11 @@ describe("ExtensionHost: screening, metrics and spans (docs/design/spam-filter.m
     stranger: false,
   } as unknown as ScreenInput;
 
-  async function host(definitions: Record<string, ExtensionDefinition>, logs: string[] = []) {
+  async function host(
+    definitions: Record<string, ExtensionDefinition>,
+    logs: string[] = [],
+    moderation?: ExtensionHostDeps["moderation"],
+  ) {
     const events = new Logger({ level: "debug", sinks: [(r) => logs.push(JSON.stringify(r))] });
     const router = new EventRouter({
       store: store.watch,
@@ -1077,10 +1084,74 @@ describe("ExtensionHost: screening, metrics and spans (docs/design/spam-filter.m
         marks.push({ target, mark });
         return { found: true };
       },
+      ...(moderation !== undefined && { moderation }),
     });
     await extensions.start();
     return { extensions, registry, spans, marks };
   }
+
+  it("lets only the screener act, and only while one of its presses is handled", async () => {
+    const acted: unknown[] = [];
+    let sdk: ExtensionSdk | undefined;
+    let other: ExtensionSdk | undefined;
+    let held: ButtonPress | undefined;
+    const action: ModerationAction = { kind: "delete", chatId: -100, senderId: 5, messageIds: [7] };
+    const { extensions } = await host(
+      {
+        screener: {
+          name: "screener",
+          activate: (given) => {
+            sdk = given;
+            given.screen.on(() => undefined);
+            given.buttons.onPress(async (press) => {
+              held = press;
+              const outcome = await given.moderation.act(press, action);
+              return { toast: outcome.summary };
+            });
+          },
+        },
+        other: {
+          name: "other",
+          activate: (given) => {
+            other = given;
+          },
+        },
+      },
+      [],
+      {
+        rights: async () => ({ status: "administrator", rights: [], type: "supergroup" }),
+        act: async (extension, press, asked) => {
+          acted.push({ extension, user: press.user.id, data: press.data, asked });
+          return { status: "done", summary: "deleted 1 message(s)" };
+        },
+      },
+    );
+    const answers: (string | undefined)[] = [];
+    await extensions.onPress(
+      "x:screener:s:flag:y:d",
+      { chatId: 1001, messageId: 9, user: { id: 1001 } },
+      async (text) => void answers.push(text),
+    );
+    expect(answers).toEqual(["deleted 1 message(s)"]);
+    expect(acted).toEqual([
+      { extension: "screener", user: 1001, data: "s:flag:y:d", asked: action },
+    ]);
+    // Not a press, nor one already handled, nor another extension's.
+    const forged = { data: "s:flag:y:d", chatId: 1001, messageId: 9, user: { id: 1001 } };
+    await expect(sdk?.moderation.act(forged, action)).rejects.toThrow(/the press being handled/);
+    await expect(sdk?.moderation.act(held as ButtonPress, action)).rejects.toThrow(
+      /the press being handled/,
+    );
+    await expect(other?.moderation.act(forged, action)).rejects.toThrow(/not the bot's screener/);
+    await expect(other?.moderation.rights(-100)).rejects.toThrow(/not the bot's screener/);
+    expect(await sdk?.moderation.rights(-100)).toEqual({
+      status: "administrator",
+      rights: [],
+      type: "supergroup",
+    });
+    expect(acted).toHaveLength(1);
+    await extensions.stop();
+  });
 
   it("takes one screener per bot, and its checked answers", async () => {
     let answer: unknown = { verdict: "spam", score: 0.9, hold: true };

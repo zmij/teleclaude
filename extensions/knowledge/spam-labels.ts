@@ -10,6 +10,7 @@
 
 import { randomBytes } from "node:crypto";
 import type {
+  BotChatRights,
   ButtonAnswer,
   ButtonPress,
   ChatMemberInfo,
@@ -18,6 +19,9 @@ import type {
   ExtensionLog,
   ExtensionStorage,
   MetricDefinition,
+  ModerationAction,
+  ModerationKind,
+  ModerationOutcome,
   ScreenMark,
   ScreenMarkOutcome,
   ScreenTarget,
@@ -27,7 +31,7 @@ import type {
   StoredSecretaryMessage,
   StoredSecretaryMessagesQuery,
 } from "../../src/extension-sdk/index.js";
-import { SCREEN_VERDICTS } from "../../src/extension-sdk/index.js";
+import { missingRight, SCREEN_VERDICTS } from "../../src/extension-sdk/index.js";
 import type { ProjectConfig, SpamConfig } from "./config.js";
 import type { Registry } from "./core/registry.js";
 import type { ModelSpamLabel } from "./extractor.js";
@@ -44,6 +48,7 @@ export interface LabelMetrics {
   labels: ExtensionCounter;
   agreement: ExtensionCounter;
   overrides: ExtensionCounter;
+  actions: ExtensionCounter;
 }
 
 export function defineLabelMetrics(metrics: {
@@ -77,6 +82,15 @@ export function defineLabelMetrics(metrics: {
         by: ["owner", "admin"],
         of: ["model", "admin", "classifier"],
         label: ["spam", "ham"],
+      },
+    }),
+    actions: metrics.counter({
+      name: "teleclaude.knowledge.spam.actions",
+      description: "A flag's actions pressed for, by action and outcome",
+      unit: "{action}",
+      attributes: {
+        action: ["delete", "ban", "mute", "revoke", "undo"],
+        outcome: ["asked", "cancelled", "done", "refused", "failed"],
       },
     }),
   };
@@ -147,6 +161,63 @@ interface StoredFlag {
   /** Who answered it last: the owner, or an administrator. */
   by?: "owner" | "admin";
   at: number;
+  /** The chat's type as Telegram gave it when the flag was sent (`group`, `supergroup`). */
+  chatType?: string;
+  /** The actions offered: the bot held the right when the flag was sent (checked again at the press). */
+  offered?: ModerationKind[];
+  /** Why an action the config turns on isn't offered, one line each. */
+  lacking?: string[];
+  /** An action waiting for its second press. */
+  confirm?: ModerationKind;
+  /** Actions done, with the audit record's id (a ban's or a mute's, for its Undo). */
+  done?: Partial<Record<ModerationKind, number>>;
+  /** What a person's label said, once there is one. */
+  outcome?: string;
+  /** What the actions did, one line each. */
+  notes?: string[];
+}
+
+/** The buttons' letters for the actions (`s:<flag>:a|y|u:<letter>`). */
+const ACTION_LETTER: Record<ModerationKind, string> = {
+  delete: "d",
+  ban: "b",
+  mute: "m",
+  revoke: "r",
+};
+const LETTER_ACTION: Record<string, ModerationKind> = {
+  d: "delete",
+  b: "ban",
+  m: "mute",
+  r: "revoke",
+};
+const ACTION_BUTTON: Record<ModerationKind, string> = {
+  delete: "🗑 Delete messages",
+  ban: "⛔ Ban",
+  mute: "🔇 Mute",
+  revoke: "🔒 Revoke access",
+};
+const ACTION_NAME: Record<ModerationKind, string> = {
+  delete: "Delete",
+  ban: "Ban",
+  mute: "Mute",
+  revoke: "Revoke access",
+};
+
+/** Why an action can't be offered, in a line (the design's "Delete needs the bot to be ..."). */
+function lackingLine(kind: ModerationKind, missing: string): string {
+  const name = ACTION_NAME[kind];
+  switch (missing) {
+    case "administrator":
+      return `${name} needs the bot to be an administrator there.`;
+    case "can_delete_messages":
+      return `${name} needs the bot to be an administrator with the right to delete messages.`;
+    case "can_restrict_members":
+      return `${name} needs the bot to be an administrator with the right to ban users.`;
+    case "supergroup":
+      return `${name} works in supergroups only.`;
+    default:
+      return `${name} needs ${missing}.`;
+  }
 }
 
 /** What the Spam page counts, per project (docs/design/spam-filter.md#in-the-knowledge-dialogue). */
@@ -251,6 +322,10 @@ export interface SpamLabelsDeps {
   mark: (target: ScreenTarget, mark: ScreenMark) => ScreenMarkOutcome;
   /** A presser's standing in a group, asked of Telegram now (`sdk.telegram.member`). */
   member: (chatId: number, userId: number) => Promise<ChatMemberInfo>;
+  /** The bot's rights in a chat, asked of Telegram now (`sdk.moderation.rights`). */
+  rights: (chatId: number) => Promise<BotChatRights>;
+  /** A flag's action for the press being handled, checked by the switchboard (`sdk.moderation.act`). */
+  act: (press: ButtonPress, action: ModerationAction) => Promise<ModerationOutcome>;
   send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
   edit: (
     chatId: number,
@@ -465,7 +540,7 @@ export class SpamLabels {
       open.messages = [...open.messages, ...added].slice(-MAX_FLAG_MESSAGES);
       open.count += added.length;
       this.#save(open);
-      const text = this.#flagText(open);
+      const text = this.#render(open);
       this.#deps.own(text);
       try {
         await this.#deps.edit(open.to.chat, open.flagMessage, text, {
@@ -504,8 +579,9 @@ export class SpamLabels {
       ...(subject.username !== undefined && { username: subject.username }),
       ...(subject.chatTitle !== undefined && { chatTitle: subject.chatTitle }),
       ...(subject.chatUsername !== undefined && { chatUsername: subject.chatUsername }),
+      ...(await this.#offers(project, subject)),
     };
-    const text = this.#flagText(flag);
+    const text = this.#render(flag);
     this.#deps.own(text);
     try {
       const [messageId] = await this.#deps.send(flag.to.chat, text, {
@@ -572,19 +648,140 @@ export class SpamLabels {
   }
 
   /**
+   * The actions a new flag offers (docs/design/spam-filter.md#part-2-acting-on-spam-in-the-bots-chats):
+   * those the config turns on and the bot can do, asked of Telegram now; a line for each the bot
+   * lacks the right for. In a group: Delete, Ban (deleting the flagged messages with it), Mute
+   * (supergroups, only if turned on); in the bot's private chat: Delete, and Revoke access for
+   * someone with access. Secretary chats' actions are later steps'.
+   */
+  async #offers(
+    project: ProjectConfig,
+    subject: SpamSubject,
+  ): Promise<Pick<StoredFlag, "offered" | "lacking" | "chatType">> {
+    const actions = project.spam?.actions;
+    if (actions === undefined || subject.secretary) {
+      return {};
+    }
+    const wanted: ModerationKind[] =
+      subject.context === "group"
+        ? (["delete", "ban", "mute"] as const).filter(
+            // A chat posting (a channel) can be banned, not muted.
+            (kind) => actions[kind] === "ask" && !(kind === "mute" && subject.sender < 0),
+          )
+        : subject.context === "private"
+          ? (["delete", "revoke"] as const).filter(
+              (kind) => actions[kind] === "ask" && (kind !== "revoke" || subject.access),
+            )
+          : [];
+    if (wanted.length === 0) {
+      return {};
+    }
+    let rights: BotChatRights;
+    try {
+      rights = await this.#deps.rights(subject.chat);
+    } catch (error) {
+      this.#deps.log.warn("knowledge.spam.rights_failed", "the bot's rights could not be read", {
+        chat_id: subject.chat,
+        error: (error as Error).message,
+      });
+      return { lacking: ["No actions: the bot's rights there could not be read."] };
+    }
+    const offered: ModerationKind[] = [];
+    const lacking: string[] = [];
+    for (const kind of wanted) {
+      const missing = missingRight(kind, rights, rights.type);
+      if (missing === undefined) {
+        offered.push(kind);
+      } else {
+        lacking.push(lackingLine(kind, missing));
+      }
+    }
+    return {
+      chatType: rights.type,
+      ...(offered.length > 0 && { offered }),
+      ...(lacking.length > 0 && { lacking }),
+    };
+  }
+
+  /** The actions a flag still offers: not done, nor made moot by one done. */
+  #open(flag: StoredFlag): ModerationKind[] {
+    const done = flag.done ?? {};
+    return (flag.offered ?? []).filter(
+      (kind) => done[kind] === undefined && !(kind === "mute" && done.ban !== undefined),
+    );
+  }
+
+  /** A flag's text: what it asks, or what came of it, the actions' outcomes, and a question. */
+  #render(flag: StoredFlag): string {
+    const lines = [
+      flag.state === "open" || flag.outcome === undefined ? this.#flagText(flag) : flag.outcome,
+      ...(flag.notes ?? []),
+    ];
+    if (flag.state !== "ham" && flag.lacking !== undefined && flag.lacking.length > 0) {
+      lines.push(...flag.lacking);
+    }
+    if (flag.confirm !== undefined) {
+      lines.push(this.#question(flag, flag.confirm));
+    }
+    return lines.join("\n");
+  }
+
+  /** The second press's question: what will happen, and what can't be undone. */
+  #question(flag: StoredFlag, kind: ModerationKind): string {
+    const who = this.#who(flag);
+    const where = this.#where(flag);
+    const count = `${flag.messages.length} flagged message${flag.messages.length === 1 ? "" : "s"}`;
+    switch (kind) {
+      case "delete":
+        return `🗑 Delete the ${count} of ${who} in ${where}? A deletion can't be undone (Telegram deletes only messages under 48 hours old).`;
+      case "ban":
+        return `⛔ Ban ${who} from ${where} and delete the ${count}? They can't come back until unbanned (Undo); the deletion can't be undone.`;
+      case "mute":
+        return `🔇 Mute ${who} in ${where}? They can't write there until it is undone (Undo).`;
+      case "revoke":
+        return `🔒 Take ${who}'s access to the bot away, as /revoke does? Their messages stop reaching sessions; /allow gives it back.`;
+    }
+  }
+
+  /**
    * A flag's buttons: ✅ Not spam and 🚫 Spam while open; after 🚫 Spam, ✅ Not spam to undo.
-   * The actions (delete, ban, mute, block and report) take a row of their own below the labels
-   * once they are built (steps 6 to 8), shown only where they can work.
+   * Below, a row of the actions it offers (not after Not spam), and ↩️ Undo for a ban or a mute
+   * done; while an action waits for its second press, only Yes and Cancel.
    */
   #buttons(flag: StoredFlag): ExtensionButton[][] {
+    if (flag.confirm !== undefined) {
+      const letter = ACTION_LETTER[flag.confirm];
+      return [
+        [
+          this.#deps.button(`✅ Yes: ${ACTION_NAME[flag.confirm]}`, `s:${flag.id}:y:${letter}`),
+          this.#deps.button("✖ Cancel", `s:${flag.id}:n`),
+        ],
+      ];
+    }
+    const rows: ExtensionButton[][] = [];
     const notSpam = this.#deps.button("✅ Not spam", `s:${flag.id}:h`);
     if (flag.state === "spam") {
-      return [[notSpam]];
+      rows.push([notSpam]);
+    } else if (flag.state === "open") {
+      rows.push([notSpam, this.#deps.button("🚫 Spam", `s:${flag.id}:s`)]);
     }
-    if (flag.state === "ham") {
-      return [];
+    const actions = flag.state === "ham" ? [] : this.#open(flag);
+    if (actions.length > 0) {
+      rows.push(
+        actions.map((kind) =>
+          this.#deps.button(ACTION_BUTTON[kind], `s:${flag.id}:a:${ACTION_LETTER[kind]}`),
+        ),
+      );
     }
-    return [[notSpam, this.#deps.button("🚫 Spam", `s:${flag.id}:s`)]];
+    const undo = (["ban", "mute"] as const).filter((kind) => flag.done?.[kind] !== undefined);
+    if (undo.length > 0) {
+      rows.push(
+        undo.map((kind) =>
+          this.#deps.button(`↩️ Undo ${kind}`, `s:${flag.id}:u:${ACTION_LETTER[kind]}`),
+        ),
+      );
+    }
+    return rows;
   }
 
   #load(id: string): StoredFlag | undefined {
@@ -607,13 +804,16 @@ export class SpamLabels {
 
   // ---- Presses ----------------------------------------------------------------
 
-  /** A press on a flag (`s:<flag>:h|s`) or on a reset's confirmation (`s:reset:<token>`). */
+  /**
+   * A press on a flag (`s:<flag>:h|s` a label; `s:<flag>:a|y|u:<action>` an action asked for,
+   * confirmed or undone; `s:<flag>:n` a cancel) or on a reset's confirmation (`s:reset:<token>`).
+   */
   async onPress(press: ButtonPress): Promise<ButtonAnswer | undefined> {
     const reset = /^s:reset:([A-Za-z0-9_-]{1,16})$/.exec(press.data);
     if (reset !== null) {
       return this.#resetPress(press, reset[1] as string);
     }
-    const match = /^s:([A-Za-z0-9_-]{1,16}):([hs])$/.exec(press.data);
+    const match = /^s:([A-Za-z0-9_-]{1,16}):(h|s|n|[ayu]:[dbmr])$/.exec(press.data);
     if (match === null) {
       return undefined;
     }
@@ -625,61 +825,330 @@ export class SpamLabels {
     ) {
       return { toast: "This flag is no longer open.", edit: {} };
     }
-    const label: SpamClass = match[2] === "h" ? "ham" : "spam";
-    // Who may: the owner; on a group's flag, that group's administrators (asked of Telegram now).
-    let source: LabelSource = "owner";
-    if (press.user.id !== this.#deps.ownerId) {
-      if (flag.secretary || flag.context !== "group") {
-        return { toast: "Only the bot's owner can label this." };
-      }
-      let member: ChatMemberInfo;
-      try {
-        member = await this.#deps.member(flag.chat, press.user.id);
-      } catch (error) {
-        this.#deps.log.warn("knowledge.spam.member_failed", "a presser's standing is unknown", {
-          chat_id: flag.chat,
-          error: (error as Error).message,
-        });
-        return { toast: `Telegram couldn't confirm you administer ${this.#where(flag)}.` };
-      }
-      if (member.status !== "creator" && member.status !== "administrator") {
+    const what = match[2] as string;
+    if (what === "h" || what === "s") {
+      return this.#labelPress(flag, press, what === "h" ? "ham" : "spam");
+    }
+    if (what === "n") {
+      return this.#cancelPress(flag, press);
+    }
+    const kind = LETTER_ACTION[what.slice(2)] as ModerationKind;
+    switch (what[0]) {
+      case "a":
+        return this.#askPress(flag, press, kind);
+      case "y":
+        return this.#confirmPress(flag, press, kind);
+      default:
+        return this.#undoPress(flag, press, kind);
+    }
+  }
+
+  /**
+   * Who pressed, and whether they may: the owner; on a group's flag, that group's administrators
+   * (asked of Telegram now), for a label any of them, for an action those holding its right.
+   * An answer to give instead when they may not.
+   */
+  async #presser(
+    flag: StoredFlag,
+    press: ButtonPress,
+    kind?: ModerationKind,
+  ): Promise<{ source: LabelSource } | { refused: ButtonAnswer }> {
+    if (press.user.id === this.#deps.ownerId) {
+      return { source: "owner" };
+    }
+    const doing = kind === undefined ? "label this" : "do this";
+    if (flag.secretary || flag.context !== "group" || kind === "revoke") {
+      return { refused: { toast: `Only the bot's owner can ${doing}.` } };
+    }
+    let member: ChatMemberInfo;
+    try {
+      member = await this.#deps.member(flag.chat, press.user.id);
+    } catch (error) {
+      this.#deps.log.warn("knowledge.spam.member_failed", "a presser's standing is unknown", {
+        chat_id: flag.chat,
+        error: (error as Error).message,
+      });
+      return {
+        refused: { toast: `Telegram couldn't confirm you administer ${this.#where(flag)}.` },
+      };
+    }
+    if (member.status !== "creator" && member.status !== "administrator") {
+      return {
+        refused: {
+          toast: `Only the bot's owner or an administrator of ${this.#where(flag)} can ${doing}.`,
+        },
+      };
+    }
+    if (kind !== undefined) {
+      const missing = missingRight(kind, member, flag.chatType ?? "supergroup");
+      if (missing !== undefined) {
+        this.#counted(flag, kind, "refused", press, missing);
         return {
-          toast: `Only the bot's owner or an administrator of ${this.#where(flag)} can label this.`,
+          refused: { toast: `You need the right ${missing} in ${this.#where(flag)} for this.` },
         };
       }
-      source = "admin";
     }
+    return { source: "admin" };
+  }
+
+  /** A label press: the person's label, learned, and the flag edited to say so. */
+  async #labelPress(flag: StoredFlag, press: ButtonPress, label: SpamClass): Promise<ButtonAnswer> {
+    const who = await this.#presser(flag, press);
+    if ("refused" in who) {
+      return who.refused;
+    }
+    const { source } = who;
     if (flag.state === label && (source === "admin" || flag.by === "owner")) {
       return { toast: `Already labelled ${label === "ham" ? "not spam" : "spam"}.` };
     }
+    if (!this.#label(flag, label, source, press.user.id)) {
+      return { toast: "The owner's label stands." };
+    }
+    this.#save(flag);
+    return {
+      toast: label === "ham" ? "Labelled not spam." : "Labelled spam.",
+      edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
+    };
+  }
+
+  /**
+   * Labels a flag's messages for a person, and says so on the flag; false when an owner's label
+   * stood against an administrator's.
+   */
+  #label(flag: StoredFlag, label: SpamClass, source: LabelSource, by: number): boolean {
     const project = this.#deps.project(flag.project);
     const result = this.#deps.span(
       "spam press",
       { "teleclaude.knowledge.spam.label": label, "teleclaude.knowledge.spam.by": source },
-      () => this.#labelFlag(flag, label, source, press.user.id, project?.spam),
+      () => this.#labelFlag(flag, label, source, by, project?.spam),
     );
     if (result.labelled === 0 && result.kept > 0) {
-      return { toast: "The owner's label stands." };
+      return false;
     }
     flag.state = label;
     flag.by = source === "admin" ? "admin" : "owner";
     delete flag.excerpt;
-    this.#save(flag);
     const count = `${flag.count} message${flag.count === 1 ? "" : "s"}`;
-    const by = source === "admin" ? " (an administrator's label)" : "";
+    const byWhom = source === "admin" ? " (an administrator's label)" : "";
     const released =
       result.released > 0 ? ` ${result.released} held message(s) were handed over.` : "";
-    const text =
+    flag.outcome =
       label === "ham"
-        ? `✅ Not spam${by}: ${this.#who(flag)} in ${this.#where(flag)}, ${count}. The filter learned from them.${released}`
-        : `🚫 Spam${by}: ${this.#who(flag)} in ${this.#where(flag)}, ${count}. Labelled; the filter learned from them.` +
+        ? `✅ Not spam${byWhom}: ${this.#who(flag)} in ${this.#where(flag)}, ${count}. The filter learned from them.${released}`
+        : `🚫 Spam${byWhom}: ${this.#who(flag)} in ${this.#where(flag)}, ${count}. Labelled; the filter learned from them.` +
           (result.retracted > 0
             ? ` ${result.retracted} concern(s) drawn from them were ended.`
             : "");
+    return true;
+  }
+
+  /** An action's first press: the flag asks whether to (destructive actions take two presses). */
+  async #askPress(
+    flag: StoredFlag,
+    press: ButtonPress,
+    kind: ModerationKind,
+  ): Promise<ButtonAnswer> {
+    if (!this.#open(flag).includes(kind) || flag.state === "ham") {
+      return {
+        toast: "This action isn't offered on this flag now.",
+        edit: { buttons: this.#buttons(flag) },
+      };
+    }
+    const who = await this.#presser(flag, press, kind);
+    if ("refused" in who) {
+      return who.refused;
+    }
+    flag.confirm = kind;
+    this.#save(flag);
+    this.#counted(flag, kind, "asked", press);
     return {
-      toast: label === "ham" ? "Labelled not spam." : "Labelled spam.",
-      edit: { text, buttons: this.#buttons(flag) },
+      toast: "Press Yes to go ahead.",
+      edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
     };
+  }
+
+  async #cancelPress(flag: StoredFlag, press: ButtonPress): Promise<ButtonAnswer> {
+    const kind = flag.confirm;
+    if (kind === undefined) {
+      return { toast: "This was already answered.", edit: { buttons: this.#buttons(flag) } };
+    }
+    const who = await this.#presser(flag, press, kind);
+    if ("refused" in who) {
+      return who.refused;
+    }
+    delete flag.confirm;
+    this.#save(flag);
+    this.#counted(flag, kind, "cancelled", press);
+    return {
+      toast: "Cancelled.",
+      edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
+    };
+  }
+
+  /**
+   * An action's second press: the switchboard checks the presser and the bot's right again and
+   * does it; the flag says what was done and what couldn't be, and the messages are labelled spam
+   * as 🚫 would label them.
+   */
+  async #confirmPress(
+    flag: StoredFlag,
+    press: ButtonPress,
+    kind: ModerationKind,
+  ): Promise<ButtonAnswer> {
+    if (flag.confirm !== kind) {
+      return { toast: "This was already answered.", edit: { buttons: this.#buttons(flag) } };
+    }
+    const who = await this.#presser(flag, press, kind);
+    if ("refused" in who) {
+      return who.refused;
+    }
+    const outcome = await this.#act(flag, press, kind, {
+      kind,
+      chatId: flag.chat,
+      senderId: flag.sender,
+      messageIds: flag.messages.map((message) => message.id),
+    });
+    if (outcome.status === "refused" && outcome.missing?.who !== "bot") {
+      // The presser may not after all (the switchboard asked Telegram again): nothing changes.
+      return { toast: outcome.summary };
+    }
+    delete flag.confirm;
+    const name = ACTION_NAME[kind];
+    const notes = flag.notes ?? [];
+    if (outcome.status === "refused") {
+      // The bot lost the right since the flag was sent: the button goes, and the flag says why.
+      flag.offered = (flag.offered ?? []).filter((offered) => offered !== kind);
+      flag.lacking = [
+        ...(flag.lacking ?? []),
+        lackingLine(kind, outcome.missing?.right ?? "administrator"),
+      ];
+      notes.push(`⚠️ ${name} was not done: ${outcome.summary}.`);
+    } else if (outcome.status === "failed") {
+      notes.push(`⚠️ ${name} failed: ${outcome.summary}.`);
+    } else {
+      const done = flag.done ?? {};
+      done[kind] = outcome.actionId ?? 0;
+      if (kind === "ban" && outcome.deleted !== undefined) {
+        done.delete = done.delete ?? 0;
+      }
+      flag.done = done;
+      notes.push(this.#doneLine(flag, kind, outcome, who.source));
+      if (flag.state !== "spam") {
+        this.#label(flag, "spam", who.source, press.user.id);
+      }
+    }
+    flag.notes = notes;
+    this.#save(flag);
+    return {
+      toast:
+        outcome.status === "done" ? `${name}: done.` : `${name}: ${outcome.summary}`.slice(0, 190),
+      edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
+    };
+  }
+
+  /** Undoes a ban or a mute the flag did: one press. */
+  async #undoPress(
+    flag: StoredFlag,
+    press: ButtonPress,
+    kind: ModerationKind,
+  ): Promise<ButtonAnswer> {
+    const actionId = flag.done?.[kind];
+    if ((kind !== "ban" && kind !== "mute") || actionId === undefined) {
+      return { toast: "There is nothing to undo.", edit: { buttons: this.#buttons(flag) } };
+    }
+    const who = await this.#presser(flag, press, kind);
+    if ("refused" in who) {
+      return who.refused;
+    }
+    const outcome = await this.#act(flag, press, "undo", { kind: "undo", actionId });
+    if (outcome.status === "refused" && outcome.missing?.who !== "bot") {
+      return { toast: outcome.summary };
+    }
+    const notes = flag.notes ?? [];
+    if (outcome.status === "done") {
+      const done = flag.done ?? {};
+      delete done[kind];
+      flag.done = done;
+      notes.push(
+        `↩️ ${kind === "ban" ? "Ban" : "Mute"} undone${who.source === "admin" ? " by an administrator" : ""}: ${this.#who(flag)} may ${kind === "ban" ? "join" : "write in"} ${this.#where(flag)} again.`,
+      );
+    } else {
+      notes.push(`⚠️ Undoing the ${kind} failed: ${outcome.summary}.`);
+    }
+    flag.notes = notes;
+    this.#save(flag);
+    return {
+      toast: outcome.status === "done" ? "Undone." : outcome.summary.slice(0, 190),
+      edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
+    };
+  }
+
+  /** What an action did, in a line for the flag. */
+  #doneLine(
+    flag: StoredFlag,
+    kind: ModerationKind,
+    outcome: ModerationOutcome,
+    source: LabelSource,
+  ): string {
+    const by = source === "admin" ? " (by an administrator)" : "";
+    const deleted =
+      outcome.deleted === undefined
+        ? ""
+        : ` ${outcome.deleted} message(s) deleted (Telegram skips any over 48 hours old).`;
+    const skipped =
+      outcome.skipped === undefined || outcome.skipped === 0
+        ? ""
+        : ` ${outcome.skipped} weren't theirs in the bot's record, and were left.`;
+    const note = outcome.note === undefined ? "" : ` Note: ${outcome.note}.`;
+    switch (kind) {
+      case "delete":
+        return `🗑 Deleted${by}:${deleted}${skipped}`;
+      case "ban":
+        return `⛔ Banned${by}: ${this.#who(flag)} from ${this.#where(flag)}.${deleted}${skipped}${note}`;
+      case "mute":
+        return `🔇 Muted${by}: ${this.#who(flag)} in ${this.#where(flag)}, until undone.`;
+      case "revoke":
+        return `🔒 ${outcome.summary.replace(/^./, (c) => c.toUpperCase())}.`;
+    }
+  }
+
+  /** Asks the switchboard for an action, and counts and logs how it went. */
+  async #act(
+    flag: StoredFlag,
+    press: ButtonPress,
+    kind: ModerationKind | "undo",
+    action: ModerationAction,
+  ): Promise<ModerationOutcome> {
+    let outcome: ModerationOutcome;
+    try {
+      outcome = await this.#deps.span(
+        "spam action",
+        { "teleclaude.knowledge.spam.action": kind },
+        () => this.#deps.act(press, action),
+      );
+    } catch (error) {
+      outcome = { status: "failed", summary: (error as Error).message };
+    }
+    this.#counted(flag, kind, outcome.status, press, outcome.missing?.right);
+    return outcome;
+  }
+
+  #counted(
+    flag: StoredFlag,
+    action: ModerationKind | "undo",
+    outcome: string,
+    press: ButtonPress,
+    missing?: string,
+  ): void {
+    this.#deps.metrics.actions.add(1, { action, outcome });
+    this.#deps.log.info("knowledge.spam.action", "a flag's action was pressed", {
+      chat_id: flag.chat,
+      action,
+      outcome,
+      by: press.user.id === this.#deps.ownerId ? "owner" : "admin",
+      user_id: press.user.id,
+      ...(missing !== undefined && { missing }),
+    });
   }
 
   /** A person's label of a flag's messages: learned, marked, and what followed. */

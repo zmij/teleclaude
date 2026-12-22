@@ -429,6 +429,11 @@ projects:
       flags:
         groups: # where a group's flags go; elsewhere they go to your private chat
           -1001234567890: { chat: -1009876543210, topic: 12 } # its administrators' chat (and topic)
+      actions: # the flag's action buttons, each ask (a button) or off; nothing is ever done without a press
+        delete: ask # 🗑 delete the flagged messages
+        ban: ask # ⛔ ban the sender from the group, deleting the flagged messages with it
+        mute: off # 🔇 mute the sender in a supergroup until undone; off unless you turn it on
+        revoke: ask # 🔒 in the bot's private chat, take the sender's access away, as /revoke does
 ```
 
 - **What is screened:** what the project collects, from anyone but you: people with access, bots,
@@ -465,8 +470,26 @@ projects:
 - **Group administrators:** a group's flags go to `flags.groups` (its administrators' chat or
   topic) when set. An administrator's press labels at `admin-weight`, in that group only; the bot
   asks Telegram at the press whether they administer it. Your label overrides theirs.
+- **Acting on spam:** below the labels, a flag offers what `actions` turns on and the bot may do
+  there, asked of Telegram when the flag is sent: in a group 🗑 Delete messages (the bot needs to be
+  an administrator who may delete messages), ⛔ Ban (one who may ban users; a channel posting is
+  banned as a channel) and 🔇 Mute (supergroups only); in the bot's private chat 🗑 Delete messages
+  and, for someone with access, 🔒 Revoke access. A line says which right the bot lacks for an
+  action it can't offer. Each takes two presses: the first turns the flag into the question (what
+  will happen, what can't be undone), the second does it, and the flag then says what was done and
+  what couldn't be. An action labels the messages spam, as 🚫 Spam would. Ban and Mute leave an
+  ↩️ Undo button; a deletion can't be undone (Telegram deletes only messages under 48 hours old,
+  and the bot's record keeps them, marked deleted). Ban deletes the flagged messages too, where the
+  bot and the presser may delete.
+- **Who may act:** you; on a group's flag, that group's administrators, each action only with the
+  right it needs there (asked of Telegram at the press: deleting messages for 🗑, banning users
+  for ⛔ and 🔇; in a basic group any administrator). Revoke access is yours only. The switchboard
+  checks the press, the presser's and the bot's rights again, and that the messages are the
+  sender's, before it acts; a right the bot lost meanwhile takes the button away and the flag says
+  why. Every action is recorded with the [admin tools'](admin.md), with who pressed it.
 - You label strangers' messages from their access request ([below](#strangers-messages)).
-  `spam:`'s keys `drift-sample`, `signals` and `actions` are refused until they are built.
+  `spam:`'s keys `drift-sample` and `signals`, and `actions.block-and-report` (secretary
+  chats), are refused until they are built; `actions.automatic` takes only `[]`.
 
 `/concerns` shows a 🛡 Spam page: the thresholds, the classifier's labels by source, how often the
 model agrees with the filter and with you, administrators' agreement per group, the flags, and

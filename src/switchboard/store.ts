@@ -2196,6 +2196,38 @@ export class MessageStore {
   }
 
   /**
+   * Who sent stored messages of a chat, by message id: people's and other bots' messages, not
+   * the bot's own (a spam flag's action touches only the sender's: src/switchboard/moderation.ts).
+   * An id the store doesn't hold is absent.
+   */
+  sendersOf(chatId: number, messageIds: readonly number[]): Map<number, number | undefined> {
+    const read = this.#db.prepare(
+      `SELECT sender_id FROM messages
+       WHERE chat_id = ? AND message_id = ? AND action != 'sent' AND ephemeral_id IS NULL
+       ORDER BY id DESC LIMIT 1`,
+    );
+    const senders = new Map<number, number | undefined>();
+    for (const messageId of messageIds) {
+      const row = read.get(chatId, messageId) as { sender_id: number | null } | undefined;
+      if (row !== undefined) {
+        senders.set(messageId, row.sender_id ?? undefined);
+      }
+    }
+    return senders;
+  }
+
+  /** Marks people's messages of a chat deleted (a spam flag deleted them); the store keeps them. */
+  markDeletedIn(chatId: number, messageIds: readonly number[], at = Date.now()): void {
+    const update = this.#db.prepare(
+      `UPDATE messages SET deleted_at = ?
+       WHERE chat_id = ? AND message_id = ? AND action != 'sent' AND deleted_at IS NULL`,
+    );
+    for (const messageId of messageIds) {
+      update.run(at, chatId, messageId);
+    }
+  }
+
+  /**
    * Blanks the text of a person's message and marks it deleted: it held a
    * secret (a plugin option's value the runner took, `runner-redact`), and no
    * history may show it. Only a message `senderId` sent in that chat and
