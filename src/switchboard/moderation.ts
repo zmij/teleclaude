@@ -24,6 +24,8 @@ import {
   type ModerationAction,
   type ModerationKind,
   type ModerationOutcome,
+  MUTE_MAX_MS,
+  MUTE_MIN_MS,
   missingRight,
 } from "../extension-sdk/index.js";
 import { type AdminAction, apiCall, describeAction, MEMBER_PERMISSIONS } from "../shared/admin.js";
@@ -170,6 +172,20 @@ export function parseModerationAction(value: unknown): ModerationAction {
     throw new Error("secretary must be true or false");
   }
   const secretary = r.secretary === true;
+  const duration = r.durationMs;
+  if (duration !== undefined) {
+    if (kind !== "mute") {
+      throw new Error("durationMs goes with a mute only");
+    }
+    if (
+      typeof duration !== "number" ||
+      !Number.isSafeInteger(duration) ||
+      duration < MUTE_MIN_MS ||
+      duration > MUTE_MAX_MS
+    ) {
+      throw new Error("durationMs must be from 1 minute to 366 days");
+    }
+  }
   const ids = r.messageIds;
   if (
     !Array.isArray(ids) ||
@@ -185,6 +201,7 @@ export function parseModerationAction(value: unknown): ModerationAction {
     senderId,
     messageIds: [...new Set(ids as number[])],
     ...(secretary && { secretary: true }),
+    ...(duration !== undefined && { durationMs: duration }),
   };
 }
 
@@ -365,16 +382,7 @@ export class Moderation {
         case "ban":
           return await this.#ban(press, action, theirs, bot, requestedBy);
         case "mute":
-          return await this.#run(
-            action.chatId,
-            {
-              kind: "restrict",
-              userId: action.senderId,
-              permissions: Object.fromEntries(MEMBER_PERMISSIONS.map((right) => [right, false])),
-            },
-            requestedBy,
-            `muted user ${action.senderId} until undone`,
-          );
+          return await this.#mute(action.chatId, action.senderId, action.durationMs, requestedBy);
         case "revoke":
           return await this.#revoke(action.senderId, requestedBy);
       }
@@ -572,6 +580,37 @@ export class Moderation {
         note: `their messages were not deleted: ${deleted.summary}`,
       }),
     };
+  }
+
+  /**
+   * Takes every permission from a person: for `durationMs` (Telegram's `until_date`, which the
+   * record keeps with the action), or until undone.
+   */
+  async #mute(
+    chatId: number,
+    userId: number,
+    durationMs: number | undefined,
+    requestedBy: string,
+  ): Promise<ModerationOutcome> {
+    // Rounded up: Telegram counts under 30 seconds from its own clock as forever.
+    const untilDate =
+      durationMs === undefined ? undefined : Math.ceil((this.#now() + durationMs) / 1000);
+    const outcome = await this.#run(
+      chatId,
+      {
+        kind: "restrict",
+        userId,
+        permissions: Object.fromEntries(MEMBER_PERMISSIONS.map((right) => [right, false])),
+        ...(untilDate !== undefined && { untilDate }),
+      },
+      requestedBy,
+      untilDate === undefined
+        ? `muted user ${userId} until undone`
+        : `muted user ${userId} until ${new Date(untilDate * 1000).toISOString()}`,
+    );
+    return untilDate === undefined || outcome.status !== "done"
+      ? outcome
+      : { ...outcome, until: untilDate * 1000 };
   }
 
   async #revoke(userId: number, requestedBy: string): Promise<ModerationOutcome> {

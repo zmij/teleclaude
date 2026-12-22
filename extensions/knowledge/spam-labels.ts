@@ -37,7 +37,7 @@ import type {
   StoredSecretaryMessagesQuery,
 } from "../../src/extension-sdk/index.js";
 import { missingRight, SCREEN_VERDICTS } from "../../src/extension-sdk/index.js";
-import type { ProjectConfig, SpamConfig } from "./config.js";
+import { type ProjectConfig, type SpamConfig, spanWords } from "./config.js";
 import type { Registry } from "./core/registry.js";
 import type { ModelSpamLabel } from "./extractor.js";
 import type { SpamContext, SpamSubject } from "./screening.js";
@@ -139,6 +139,11 @@ interface FlaggedMessage {
   model: ModelSpamLabel["label"];
   confidence: number;
   reason?: string;
+}
+
+/** A time as the flag shows it: `2026-12-23 14:05 UTC`. */
+function utcTime(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 /** A flag (docs/design/spam-filter.md#the-flag): one per sender and chat. */
@@ -875,8 +880,12 @@ export class SpamLabels {
           : `🗑 Delete the ${count} of ${who} in ${where}? A deletion can't be undone (Telegram deletes only messages under 48 hours old).`;
       case "ban":
         return `⛔ Ban ${who} from ${where} and delete the ${count}? They can't come back until unbanned (Undo); the deletion can't be undone.`;
-      case "mute":
-        return `🔇 Mute ${who} in ${where}? They can't write there until it is undone (Undo).`;
+      case "mute": {
+        const muteFor = this.#muteFor(flag);
+        return muteFor === undefined
+          ? `🔇 Mute ${who} in ${where}? They can't write there until it is undone (Undo).`
+          : `🔇 Mute ${who} in ${where} for ${spanWords(muteFor)}? They can't write there until it runs out, or is undone sooner (Undo).`;
+      }
       case "revoke":
         return `🔒 Take ${who}'s access to the bot away, as /revoke does? Their messages stop reaching sessions; /allow gives it back.`;
       case "block":
@@ -1152,12 +1161,14 @@ export class SpamLabels {
     if ("refused" in who) {
       return who.refused;
     }
+    const muteFor = kind === "mute" ? this.#muteFor(flag) : undefined;
     const outcome = await this.#act(flag, press, kind, {
       kind,
       chatId: flag.chat,
       senderId: flag.sender,
       messageIds: flag.messages.map((message) => message.id),
       ...(flag.secretary && { secretary: true }),
+      ...(muteFor !== undefined && { durationMs: muteFor }),
     });
     if (outcome.status === "refused" && outcome.missing?.who !== "bot") {
       // The presser may not after all (the switchboard asked Telegram again): nothing changes.
@@ -1183,7 +1194,7 @@ export class SpamLabels {
         done.delete = done.delete ?? 0;
       }
       flag.done = done;
-      notes.push(this.#doneLine(flag, kind, outcome, who.source));
+      notes.push(this.#doneLine(flag, kind, outcome, who.source, muteFor));
       if (flag.state !== "spam") {
         this.#label(flag, "spam", who.source, press.user.id);
       }
@@ -1329,6 +1340,11 @@ export class SpamLabels {
     }
   }
 
+  /** The project's `mute-for` (ms) for a flag's mute, as the config says now; none: until undone. */
+  #muteFor(flag: StoredFlag): number | undefined {
+    return this.#deps.project(flag.project)?.spam?.actions.muteForMs;
+  }
+
   /** Undoes a ban or a mute the flag did: one press. */
   async #undoPress(
     flag: StoredFlag,
@@ -1372,6 +1388,7 @@ export class SpamLabels {
     kind: ModerationKind,
     outcome: ModerationOutcome,
     source: LabelSource,
+    muteFor?: number,
   ): string {
     const by = source === "admin" ? " (by an administrator)" : "";
     const deleted =
@@ -1396,7 +1413,9 @@ export class SpamLabels {
       case "ban":
         return `⛔ Banned${by}: ${this.#who(flag)} from ${this.#where(flag)}.${deleted}${skipped}${note}`;
       case "mute":
-        return `🔇 Muted${by}: ${this.#who(flag)} in ${this.#where(flag)}, until undone.`;
+        return outcome.until === undefined
+          ? `🔇 Muted${by}: ${this.#who(flag)} in ${this.#where(flag)}, until undone.`
+          : `🔇 Muted${by}${muteFor === undefined ? "" : ` for ${spanWords(muteFor)}`}: ${this.#who(flag)} in ${this.#where(flag)}, until ${utcTime(outcome.until)} or undone sooner.`;
       case "revoke":
         return `🔒 ${outcome.summary.replace(/^./, (c) => c.toUpperCase())}.`;
     }

@@ -322,6 +322,24 @@ describe("config", () => {
     expect(() => spamOf({ actions: { automatic: ["delete"] } })).toThrow(/automatic must be empty/);
     expect(() => spamOf({ actions: { report: "ask" } })).toThrow(/not a key/);
     expect(() => spamOf({ actions: "ask" })).toThrow(/map of actions/);
+    // A mute lasts forever unless mute-for says how long: Telegram's range, refused outside it.
+    expect(spamOf({ actions: { mute: "ask" } })?.actions.muteForMs).toBeUndefined();
+    expect(spamOf({ actions: { "mute-for": "forever" } })?.actions.muteForMs).toBeUndefined();
+    expect(spamOf({ actions: { "mute-for": "30m" } })?.actions.muteForMs).toBe(30 * 60_000);
+    expect(spamOf({ actions: { "mute-for": "12h" } })?.actions.muteForMs).toBe(12 * 3_600_000);
+    expect(spamOf({ actions: { "mute-for": "1d" } })?.actions.muteForMs).toBe(86_400_000);
+    expect(spamOf({ actions: { "mute-for": "1w" } })?.actions.muteForMs).toBe(7 * 86_400_000);
+    expect(spamOf({ actions: { "mute-for": "1y" } })?.actions.muteForMs).toBe(365 * 86_400_000);
+    expect(spamOf({ actions: { "mute-for": "60s" } })?.actions.muteForMs).toBe(60_000);
+    expect(() => spamOf({ actions: { "mute-for": "30s" } })).toThrow(
+      /actions.mute-for must be from 1 minute to 366 days: Telegram treats a mute outside that as forever/,
+    );
+    expect(() => spamOf({ actions: { "mute-for": "367d" } })).toThrow(/1 minute to 366 days/);
+    expect(() => spamOf({ actions: { "mute-for": "2y" } })).toThrow(/1 minute to 366 days/);
+    expect(() => spamOf({ actions: { "mute-for": "soon" } })).toThrow(
+      /actions.mute-for must be forever or a duration such as 30m/,
+    );
+    expect(() => spamOf({ actions: { "mute-for": 60 } })).toThrow(/forever or a duration/);
     // Step 8's block and report: ask or off; the drift sample and signals are not built yet.
     expect(spamOf({ actions: { "block-and-report": "off" } })?.actions.blockAndReport).toBe("off");
     expect(() => spamOf({ actions: { "block-and-report": "yes" } })).toThrow(

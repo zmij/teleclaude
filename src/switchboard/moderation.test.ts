@@ -354,6 +354,73 @@ describe("a spam flag's actions, checked by the switchboard", () => {
     expect((await act({ kind: "undo", actionId: 9999 })).status).toBe("refused");
   });
 
+  it("mutes forever by default, and for a time with until_date by its clock", async () => {
+    const forever = await act({ kind: "mute", chatId: GROUP, senderId: SPAMMER, messageIds: [1] });
+    expect(forever).toMatchObject({
+      status: "done",
+      summary: `muted user ${SPAMMER} until undone`,
+    });
+    expect(forever.until).toBeUndefined();
+    expect(calls.at(-1)?.params).not.toHaveProperty("until_date");
+
+    const day = 24 * 60 * 60 * 1000;
+    const timed = await act({
+      kind: "mute",
+      chatId: GROUP,
+      senderId: SPAMMER,
+      messageIds: [1],
+      durationMs: day,
+    });
+    // The clock reads 5 s: until_date is 5 s + 1 day, in Unix seconds.
+    const until = 5 + 86_400;
+    expect(timed).toMatchObject({
+      status: "done",
+      until: until * 1000,
+      summary: `muted user ${SPAMMER} until ${new Date(until * 1000).toISOString()}`,
+    });
+    expect(calls.at(-1)).toMatchObject({
+      method: "restrictChatMember",
+      params: { chat_id: GROUP, user_id: SPAMMER, until_date: until },
+    });
+    // The record keeps the until time with the action.
+    const record = store.admin.action(timed.actionId as number);
+    expect(record?.action).toMatchObject({ kind: "restrict", untilDate: until });
+
+    // Undo lifts it at any time (after it ran out too: every permission back, no until_date).
+    calls = [];
+    expect(await act({ kind: "undo", actionId: timed.actionId as number })).toMatchObject({
+      status: "done",
+      summary: "lifted the mute",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.params).not.toHaveProperty("until_date");
+    expect(Object.values(calls[0]?.params.permissions as object).every((on) => on === true)).toBe(
+      true,
+    );
+  });
+
+  it("takes a mute's length from 1 minute to 366 days, for a mute only", () => {
+    const mute = { kind: "mute", chatId: GROUP, senderId: SPAMMER, messageIds: [1] };
+    expect(parseModerationAction({ ...mute, durationMs: 60_000 })).toMatchObject({
+      durationMs: 60_000,
+    });
+    expect(parseModerationAction({ ...mute, durationMs: 366 * 86_400_000 })).toMatchObject({
+      durationMs: 366 * 86_400_000,
+    });
+    expect(() => parseModerationAction({ ...mute, durationMs: 30_000 })).toThrow(
+      /1 minute to 366 days/,
+    );
+    expect(() => parseModerationAction({ ...mute, durationMs: 367 * 86_400_000 })).toThrow(
+      /1 minute to 366 days/,
+    );
+    expect(() => parseModerationAction({ ...mute, durationMs: "1d" })).toThrow(
+      /1 minute to 366 days/,
+    );
+    expect(() => parseModerationAction({ ...mute, kind: "ban", durationMs: 60_000 })).toThrow(
+      /mute only/,
+    );
+  });
+
   it("revokes access in the bot's private chat, for the owner only, and records it", async () => {
     expect(store.accessOf(SPAMMER, OWNER)).not.toBe("none");
     const outcome = await act({

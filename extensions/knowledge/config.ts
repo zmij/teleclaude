@@ -1,4 +1,4 @@
-import type { ConfigPlace } from "../../src/extension-sdk/index.js";
+import { type ConfigPlace, MUTE_MAX_MS, MUTE_MIN_MS } from "../../src/extension-sdk/index.js";
 import { formatDuration, parseDuration, parseShortDuration } from "../../src/shared/config.js";
 import { type ExcludeFilter, parseExclude } from "../../src/shared/exclude.js";
 import { KIND_NAME, MAX_TEXT } from "./core/model.js";
@@ -43,7 +43,8 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *           actions: # the flag's buttons, each ask (two presses) or off; never automatic
  *             delete: ask
  *             ban: ask # deletes the flagged messages with it
- *             mute: off # supergroups; until undone
+ *             mute: off # supergroups
+ *             mute-for: forever # or a duration from 1m to 366d, such as 30m, 1d, 1w
  *             revoke: ask # the bot's private chats: as /revoke
  *             block-and-report: ask # secretary chats: through the owner's own login (the envoy)
  * ```
@@ -138,8 +139,13 @@ export interface SpamActions {
   delete: "ask" | "off";
   /** ⛔ Ban, deleting the flagged messages with it (groups; decision 20). */
   ban: "ask" | "off";
-  /** 🔇 Mute until undone (supergroups): off unless the owner asks for it (decision 20). */
+  /** 🔇 Mute (supergroups): off unless the owner asks for it (decision 20). */
   mute: "ask" | "off";
+  /**
+   * `mute-for`: how long a mute lasts (ms), from {@link MUTE_MIN_MS} to {@link MUTE_MAX_MS};
+   * none: forever (`forever`, the default). ↩️ Undo lifts it sooner either way.
+   */
+  muteForMs?: number;
   /** 🔒 Revoke access, as /revoke (the bot's private chats; someone with access). */
   revoke: "ask" | "off";
   /**
@@ -194,8 +200,11 @@ const SPAM_KEYS = [
   "actions",
 ];
 
+/** The actions `actions:` turns on or off. */
+type ActionToggle = Exclude<keyof SpamActions, "muteForMs">;
+
 /** `actions:` keys as the config names them. */
-const ACTION_KEYS: Record<keyof SpamActions, string> = {
+const ACTION_KEYS: Record<ActionToggle, string> = {
   delete: "delete",
   ban: "ban",
   mute: "mute",
@@ -211,7 +220,7 @@ function parseActions(value: unknown, where: string): SpamActions {
   if (!isMap(value)) {
     throw new Error(`${where} must be a map of actions to ask or off`);
   }
-  checkKeys(value, [...Object.values(ACTION_KEYS), "automatic"], where);
+  checkKeys(value, [...Object.values(ACTION_KEYS), "mute-for", "automatic"], where);
   const automatic = value.automatic;
   if (
     automatic !== undefined &&
@@ -222,7 +231,7 @@ function parseActions(value: unknown, where: string): SpamActions {
       `${where}.automatic must be empty: nothing is done without a press (docs/design/spam-filter.md#decisions, decision 19)`,
     );
   }
-  const one = (key: keyof SpamActions): "ask" | "off" => {
+  const one = (key: ActionToggle): "ask" | "off" => {
     const v = value[ACTION_KEYS[key]] ?? DEFAULT_SPAM_ACTIONS[key];
     if (v !== "ask" && v !== "off") {
       throw new Error(`${where}.${ACTION_KEYS[key]} must be ask or off`);
@@ -235,7 +244,53 @@ function parseActions(value: unknown, where: string): SpamActions {
     mute: one("mute"),
     revoke: one("revoke"),
     blockAndReport: one("blockAndReport"),
+    ...muteFor(value["mute-for"], `${where}.mute-for`),
   };
+}
+
+/**
+ * `mute-for`: `forever` (the default) or a duration, `s`, `m` (minutes) and `h` as debounce
+ * takes them, `d`, `w` and `y` as retention does; outside Telegram's range refused, not clamped.
+ */
+function muteFor(value: unknown, where: string): Pick<SpamActions, "muteForMs"> {
+  if (value === undefined || value === null || value === "forever") {
+    return {};
+  }
+  const usage = `${where} must be forever or a duration such as 30m (minutes), 12h, 1d or 1w`;
+  let ms: number;
+  try {
+    ms =
+      typeof value === "string" && /[smh]\s*$/i.test(value)
+        ? parseShortDuration(value, where)
+        : parseDuration(value, where);
+  } catch {
+    throw new Error(usage);
+  }
+  if (ms < MUTE_MIN_MS || ms > MUTE_MAX_MS) {
+    throw new Error(
+      `${where} must be from 1 minute to 366 days: Telegram treats a mute outside that as forever (write forever for that)`,
+    );
+  }
+  return { muteForMs: ms };
+}
+
+const SPAN_WORDS: readonly [string, number][] = [
+  ["week", 7 * 24 * 60 * 60 * 1000],
+  ["day", 24 * 60 * 60 * 1000],
+  ["hour", 60 * 60 * 1000],
+  ["minute", 60 * 1000],
+  ["second", 1000],
+];
+
+/** A span in words, in the largest unit that divides it exactly: `1 day`, `90 minutes`. */
+export function spanWords(ms: number): string {
+  for (const [unit, size] of SPAN_WORDS) {
+    if (ms >= size && ms % size === 0) {
+      const count = ms / size;
+      return `${count} ${unit}${count === 1 ? "" : "s"}`;
+    }
+  }
+  return `${Math.round(ms / 1000)} seconds`;
 }
 
 /** A number from 0 to 1 (`above0`: above 0). */

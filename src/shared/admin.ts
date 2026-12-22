@@ -468,7 +468,7 @@ export function describeAction(action: AdminAction, chat: string): string {
     case "ban":
       return `BAN${user} from ${chat}${action.untilDate !== undefined ? ` until ${new Date(action.untilDate * 1000).toISOString()}` : ""}${action.revokeMessages === true ? ", deleting their messages" : ""}`;
     case "restrict":
-      return `restrict${user} in ${chat}: ${describeRights(action.permissions)}`;
+      return `restrict${user} in ${chat}${action.untilDate !== undefined ? ` until ${new Date(action.untilDate * 1000).toISOString()}` : ""}: ${describeRights(action.permissions)}`;
     case "promote": {
       const any = Object.values(action.rights).some(Boolean);
       return `${any ? "promote" : "demote"}${user} in ${chat}${any ? `: ${describeRights(action.rights)}` : ""}${action.customTitle !== undefined ? ` (title "${action.customTitle}")` : ""}`;
