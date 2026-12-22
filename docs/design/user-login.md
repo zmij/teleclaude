@@ -50,6 +50,9 @@ The owner's decisions on the first draft's questions (2026-12-21):
    ([Secretary mode, Telegram's terms](../secretary.md#telegrams-terms)).
 2. **The login is for backfill and groups only** (groups deferred). The live private chats stay
    with secretary mode, within what chat automation lets the bot do; the login doesn't take them.
+   _Narrowed 2026-12-22 (the owner's decision):_ a secretary reply the business bot is refused
+   for Telegram's 24-hour window may go through the login, on the owner's press or when the
+   owner asked for it ([Sending as the owner through the envoy](envoy-send.md)).
 3. **Fetching history is user-triggered only.** A tool that pulls a chat's history through the
    account runs only on the user's word: a Telegram command of theirs, or a harness command that
    asks them to acknowledge it. No session starts one on its own. _Changed 2026-12-22 (the
@@ -538,7 +541,8 @@ Following [Adding a request end to end](../../AGENTS.md#architecture-notes): req
   live: chat, sender, text, kind, the `mentioned` flag).
 - **Switchboard to service:** `history` (a chat's messages after a cursor) now (no `dialogs`:
   the backfill reads no chat list);
-  deferred: `send`, `edit`, `delete`, `read` (mark read). Each carries who asked (the owner's
+  deferred: `send` (designed for one case, a secretary reply past Telegram's window:
+  `envoy-send`, [Sending as the owner through the envoy](envoy-send.md)), `edit`, `delete`, `read` (mark read). Each carries who asked (the owner's
   command, or a session's identity and role with the owner's acknowledgement) for the record.
 - **History on the user's word only** ([decided](#decided)): the switchboard passes a `history`
   request only when the owner started it, by a Telegram command of theirs or a harness command the
@@ -578,7 +582,8 @@ update state:
   list, no contacts, no user lookup; see [the backfill, as built](#the-backfill-as-built)).
 - **Read marks:** `messages.readHistory` and the like (deferred, with the live feed).
 - **Writes** (deferred): sending, editing, forwarding and deleting messages, reacting, voting;
-  joining and leaving chats.
+  joining and leaving chats. Designed: sending a secretary reply past Telegram's window
+  ([envoy-send](envoy-send.md#the-envoy-request)).
 - **Account changes** (deferred, impersonation): profile, privacy, blocks and reports, sessions,
   payments.
 - **The login itself:** logging in and out, and the session's revocation seen.
@@ -844,6 +849,9 @@ authorization](https://core.telegram.org/api/auth), "reserved phone number prefi
    image, the Mini App page for the code and password ([as built](#the-login-through-the-bot-as-built)).
 4. **Use 1, backfill** (built): private chats imported into the secretary record on the owner's word, read
    by the knowledge backfill through its existing seam ([as built](#the-backfill-as-built)).
+
+Designed, not built: a secretary reply past Telegram's window sent through the login
+([Sending as the owner through the envoy](envoy-send.md#build-steps)).
 
 Deferred, not scheduled: use 2 (reading groups live from the allowlist, then writing, once #258
 says who may), paid messages, and use 3 (impersonation, once #258 says who may switch it on and
