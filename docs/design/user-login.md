@@ -50,6 +50,9 @@ The owner's decisions on the first draft's questions (2026-12-21):
    ([Secretary mode, Telegram's terms](../secretary.md#telegrams-terms)).
 2. **The login is for backfill and groups only** (groups deferred). The live private chats stay
    with secretary mode, within what chat automation lets the bot do; the login doesn't take them.
+   _Narrowed 2026-12-22 (the owner's decision):_ a secretary reply the business bot is refused
+   for Telegram's 24-hour window may go through the login, on the owner's press or when the
+   owner asked for it ([Sending as the owner through the envoy](envoy-send.md)).
 3. **Fetching history is user-triggered only.** A tool that pulls a chat's history through the
    account runs only on the user's word: a Telegram command of theirs, or a harness command that
    asks them to acknowledge it. No session starts one on its own. _Changed 2026-12-22 (the
@@ -295,9 +298,16 @@ storage), with `better-sqlite3` as it comes:
   dependencies' build scripts unless listed under `allowBuilds` in `pnpm-workspace.yaml` (only
   `esbuild` is today), so `better-sqlite3` gets an entry there. A native addon can't be bundled by
   esbuild: it stays external to the envoy's bundle (`dist/envoy.mjs`). The release still ships
-  bundles without `node_modules`: `teleclaude envoy install` installs the library (`@mtcute/node`
-  and `better-sqlite3`, the versions the bundle was built with) with npm into the user's data
-  folder (`~/.local/share/teleclaude/envoy-library`), where the envoy loads it; a checkout loads
+  bundles without `node_modules`: the library (`@mtcute/node` and `better-sqlite3`, the versions
+  the bundle was built with) is installed with npm into the user's data folder
+  (`~/.local/share/teleclaude/envoy-library`), where the envoy loads it. The envoy installs it by
+  itself, once per start, when it can't load it or the folder holds other versions or a native part
+  built for another Node (the folder records the Node's ABI it was installed for, and the native
+  part is tried in a Node of its own, since one loaded in the envoy couldn't be loaded again after
+  an install); a lock file in the folder keeps two installs apart. `teleclaude envoy install` does
+  the same by hand. The envoy, not the runner, installs it: the envoy is started by several paths
+  (a runner, a login, the setup from the bot, a user service) and is the only process that loads
+  the library, so the check sits where the load is. A checkout loads
   its own `node_modules`.
 - **Maintained, current layer, TypeScript first, MIT.**
 - **Updates with gap recovery**, which the deferred reader of groups needs, and FloodWait handled
@@ -525,11 +535,14 @@ Following [Adding a request end to end](../../AGENTS.md#architecture-notes): req
   against the bot's `owner-id`: [assumption 4](#assumptions-for-review)), `account-history` pages
   (a backfill's answers), `account-action` (the record of an action taken, below), `account-state`
   (built: logged in or out, revoked, deactivated, frozen, flood-waiting until, unavailable; the
-  owner hears of the changes as notices). Deferred with groups: `account-message` (a message read
+  owner hears of the changes as notices: once per account, not once per bot, as the envoy tells
+  each state on its links in turn and marks it `toldElsewhere` after the first link that took it,
+  so the other switchboards keep it without a notice). Deferred with groups: `account-message` (a message read
   live: chat, sender, text, kind, the `mentioned` flag).
 - **Switchboard to service:** `history` (a chat's messages after a cursor) now (no `dialogs`:
   the backfill reads no chat list);
-  deferred: `send`, `edit`, `delete`, `read` (mark read). Each carries who asked (the owner's
+  deferred: `send` (designed for one case, a secretary reply past Telegram's window:
+  `envoy-send`, [Sending as the owner through the envoy](envoy-send.md)), `edit`, `delete`, `read` (mark read). Each carries who asked (the owner's
   command, or a session's identity and role with the owner's acknowledgement) for the record.
 - **History on the user's word only** ([decided](#decided)): the switchboard passes a `history`
   request only when the owner started it, by a Telegram command of theirs or a harness command the
@@ -569,7 +582,8 @@ update state:
   list, no contacts, no user lookup; see [the backfill, as built](#the-backfill-as-built)).
 - **Read marks:** `messages.readHistory` and the like (deferred, with the live feed).
 - **Writes** (deferred): sending, editing, forwarding and deleting messages, reacting, voting;
-  joining and leaving chats.
+  joining and leaving chats. Designed: sending a secretary reply past Telegram's window
+  ([envoy-send](envoy-send.md#the-envoy-request)).
 - **Account changes** (deferred, impersonation): profile, privacy, blocks and reports, sessions,
   payments.
 - **The login itself:** logging in and out, and the session's revocation seen.
@@ -835,6 +849,9 @@ authorization](https://core.telegram.org/api/auth), "reserved phone number prefi
    image, the Mini App page for the code and password ([as built](#the-login-through-the-bot-as-built)).
 4. **Use 1, backfill** (built): private chats imported into the secretary record on the owner's word, read
    by the knowledge backfill through its existing seam ([as built](#the-backfill-as-built)).
+
+Designed, not built: a secretary reply past Telegram's window sent through the login
+([Sending as the owner through the envoy](envoy-send.md#build-steps)).
 
 Deferred, not scheduled: use 2 (reading groups live from the allowlist, then writing, once #258
 says who may), paid messages, and use 3 (impersonation, once #258 says who may switch it on and

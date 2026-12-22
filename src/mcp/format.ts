@@ -406,7 +406,7 @@ export function formatSecretary(bot: string, result: SecretaryResult): string {
           ? ["(none)"]
           : result.chats.map(
               (c) =>
-                `• chat_id ${c.chatId}: ${JSON.stringify({ name: c.name, username: c.username })}, ${chatWith(c)}; ${c.messages} message(s), last ${new Date(c.last).toISOString()}; ${chatSources(c)}; route ${c.route ? "on" : "off (recorded only)"}, reply ${c.reply ? "on: you may answer" : "off"}${c.byDefault === true ? " (the default)" : ""}`,
+                `• chat_id ${c.chatId}: ${JSON.stringify({ name: c.name, username: c.username })}, ${chatWith(c)}; ${c.messages} message(s), last ${new Date(c.last).toISOString()}; ${chatSources(c)}; route ${c.route ? "on" : "off (recorded only)"}, reply ${c.reply ? "on: you may answer" : "off"}${c.byDefault === true ? " (the default)" : ""}; ${replyWindow(c)}`,
             )),
       ].join("\n");
     case "history": {
@@ -477,6 +477,18 @@ export function formatSecretary(bot: string, result: SecretaryResult): string {
           : " (kept over the config; the owner's /settings save writes it into it).")
       );
   }
+}
+
+/**
+ * When the other side of a secretary chat last wrote, and whether Telegram's 24-hour window for
+ * the bot's replies is open by that record: an estimate, Telegram decides.
+ */
+function replyWindow(chat: { lastIncoming?: number; replyWindowOpen: boolean }): string {
+  const last =
+    chat.lastIncoming === undefined
+      ? "they have not written (in the record)"
+      : `they last wrote ${new Date(chat.lastIncoming).toISOString()}`;
+  return `${last}, 24-hour reply window ${chat.replyWindowOpen ? "open" : "closed"} by the record (an estimate: Telegram decides)`;
 }
 
 /** Where a secretary chat's record comes from: chat automation (live), a backfill, or both. */

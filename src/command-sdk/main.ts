@@ -298,9 +298,16 @@ export interface Client {
     },
   ): Promise<{ summary: string }>;
   react(message: number, emoji?: string): Promise<void>;
-  /** Files, as send: `topic` and `reply` work the same way. */
+  /**
+   * Files, as send: `topic` and `reply` work the same way. An app's server code may also name
+   * its own app's kept model results by `{ result, index }` (index 0-based).
+   */
   media(
-    files: (string | { path: string; kind?: string })[],
+    files: (
+      | string
+      | { path: string; kind?: string }
+      | { result: string; index: number; kind?: string }
+    )[],
     options?: Pick<SendOptions, "format" | "buttons" | "silent" | "reply" | "topic"> & {
       caption?: string;
     },

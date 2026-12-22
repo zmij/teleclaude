@@ -66,6 +66,11 @@ Each chat has two switches, independent of each other:
 - **`reply`**: the role may answer there as you. It needs no routing: the role can answer in a
   chat it only reads from the record.
 
+Telegram itself lets the bot answer for you only in chats where the other person wrote in the
+last 24 hours. Past that, it refuses the reply, and the role is told so, with when they last
+wrote by the record; you can still answer yourself. teleclaude doesn't hold replies back by its
+own clock: Telegram decides.
+
 A chat listed by its id or username alone is routed, without answers (`route` defaults to true,
 `reply` to false). You change them while the bot runs, too (see below).
 
@@ -222,6 +227,9 @@ was connected.
 
 - **`chats`** lists every chat of the record, each with how many messages it holds and where they
   came from: seen live, live and backfilled, or **backfill only** (imported, never seen live).
+  Each also shows when the other person last wrote (`lastIncoming`) and whether Telegram's
+  24-hour window for replies is open by that record (`replyWindowOpen`): an estimate, since the
+  record may miss what Telegram counts.
   Without a connection (the backfill ran first), it lists the backfill's chats.
 - **`history`** gives one chat's messages oldest first, each marked `source: "live"` or
   `source: "backfill"`. A message both recorded (an edit chat automation saw of a backfilled one)
