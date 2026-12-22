@@ -537,6 +537,24 @@ describe("replyTarget", () => {
     expect(replyTarget(inTopic(root))).toBeUndefined();
   });
 
+  it("is none for a private chat topic's created message, whose id isn't the thread's", () => {
+    const created: TgMessage = {
+      message_id: 510,
+      date: 1,
+      chat: { id: 41, type: "private" },
+      forum_topic_created: { name: "site" },
+    };
+    const message: TgMessage = {
+      message_id: 1327,
+      date: 1,
+      chat: { id: 41, type: "private" },
+      is_topic_message: true,
+      message_thread_id: 921117,
+      reply_to_message: created,
+    };
+    expect(replyTarget(message)).toBeUndefined();
+  });
+
   it("is the replied-to message for a real reply inside a topic", () => {
     const earlier: TgMessage = { message_id: 15, date: 1, chat: { id: -1, type: "supergroup" } };
     expect(replyTarget(inTopic(earlier))?.message_id).toBe(15);
