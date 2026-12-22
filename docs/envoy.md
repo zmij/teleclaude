@@ -128,12 +128,13 @@ bot, or turn on the [lazy backfill](#lazy-backfill); no session can.
   your menu once the bot has an envoy account and `secretary:`):
   - **👥 People:** whose private chats to read. **👥 Choose people** sends Telegram's own user
     picker (a reply-keyboard button under the message box): pick up to 10 people at a time, and
-    press it again for more; the picks add up, each chosen at once and a toggle. Telegram gives the
-    bot their ids, names and usernames, so picking costs your account nothing. Below them, the
-    chats secretary mode has recorded (📒), by the names the record has; **📒 All chats in the
-    record** chooses them all, and 📥 says how far a backfill read a chat already. Someone with no
-    name in either shows as their id, "(unknown)". The names are shown only there, in your private
-    chat: never in a log, a span or a session.
+    press it again for more; the picks add up, and a press on one (✖️) drops them. Telegram gives
+    the bot their ids, names and usernames, so picking costs your account nothing; 📥 says how far
+    a backfill read a chat already. Someone Telegram shares with no name shows as their id,
+    "(unknown)". The names are shown only there, in your private chat: never in a log, a span or a
+    session. Once a pick is taken into the dialogue, the picker's prompt, your shared-users message
+    and the keyboard go; the same when the dialogue closes with a picker open. The picker is the
+    only way to choose: the dialogue lists no chats, not even the record's.
 
     Choosing never reads your chat list or your contacts, and looks nobody up: with a thousand
     contacts that would only earn flood waits. The envoy asks Telegram for nothing but the
@@ -146,7 +147,7 @@ bot, or turn on the [lazy backfill](#lazy-backfill); no session can.
     dialogue shows how far it got, and **⏹ Stop the backfill** stops it.
 - **`/backfill [span] [chat ...]`:** at once, without the dialogue: a span back, as the config's
   durations (`3m`, `1y`), and chats by user id or by an `@username` the record knows; without
-  chats, the record's chats. For example `/backfill 1y @a_friend`.
+  chats, it says to choose the people. For example `/backfill 1y @a_friend`.
 
 Without `secretary:`, `/backfill` says so; without an envoy account, it points to `/envoy`.
 

@@ -1322,9 +1322,19 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    */
   type UsersRequestPurpose =
     | { kind: "allow"; grant: AllowGrant }
-    | { kind: "backfill"; take: (users: SharedUserRef[]) => void }
+    | BackfillPicker
     | { kind: "session"; sessionId: string; threadId: number | undefined; messageId?: number };
+  /** A /backfill picker: its prompt's messages, deleted once it is answered or closed. */
+  interface BackfillPicker {
+    kind: "backfill";
+    requestId: number;
+    threadId: number | undefined;
+    take: (users: SharedUserRef[]) => void;
+    prompt: number[];
+  }
   const userRequests = new UserRequests<UsersRequestPurpose>();
+  /** The /backfill pickers open (in the owner's private chat). */
+  const backfillPickers = new Set<BackfillPicker>();
 
   /** Sends a text with a reply keyboard (or its removal) and records it in the audit trail. */
   const sendWithKeyboard = async (
@@ -1341,6 +1351,41 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     });
     recordSent({ chatId, threadId: thread, messageIds, text, by });
     return messageIds;
+  };
+
+  /**
+   * Clears a /backfill picker from the chat once it is answered or closed: the reply keyboard
+   * goes (a removal sent, then deleted itself), and the given messages are deleted, the prompt and
+   * the owner's shared-users message (a bot may delete them in a private chat, within 48 hours).
+   * Each failure is logged; the rest goes on.
+   */
+  const clearPicker = async (
+    chatId: number,
+    threadId: number | undefined,
+    messageIds: readonly number[],
+  ): Promise<void> => {
+    const ids = [...messageIds];
+    try {
+      ids.push(...(await sendWithKeyboard(chatId, "👥", threadId, "switchboard", REMOVE_KEYBOARD)));
+    } catch (error) {
+      log(`removing the /backfill picker's keyboard failed: ${(error as Error).message}`);
+    }
+    for (const id of ids) {
+      try {
+        await telegram.callApi("deleteMessage", { chat_id: chatId, message_id: id });
+      } catch (error) {
+        log(`deleting the /backfill picker's message ${id} failed: ${(error as Error).message}`);
+      }
+    }
+  };
+
+  /** Closes the /backfill pickers still open: a late pick is no longer taken. */
+  const closeBackfillPickers = async (): Promise<void> => {
+    for (const picker of [...backfillPickers]) {
+      backfillPickers.delete(picker);
+      userRequests.cancel([picker.requestId]);
+      await clearPicker(bot.ownerId, picker.threadId, picker.prompt);
+    }
   };
 
   /** /allow with no one named: the owner picks the person with Telegram's user picker. */
@@ -1446,13 +1491,14 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return true;
     }
     if (purpose.kind === "backfill") {
-      // The /backfill form shows who was picked; no lookup of anyone (docs/envoy.md#backfill).
+      // The /backfill form shows who was picked, in place; no lookup of anyone
+      // (docs/envoy.md#backfill). No note: the prompt and the owner's message go.
+      backfillPickers.delete(purpose);
       purpose.take(shared.users);
-      await answer(
-        shared.users.length === 0
-          ? "Nobody was picked."
-          : `👥 ${shared.users.length} added to the backfill's choice (the /backfill form shows them).`,
-      );
+      await clearPicker(chatId, threadId ?? purpose.threadId, [
+        ...purpose.prompt,
+        message.message_id,
+      ]);
       return true;
     }
     if (purpose.kind === "allow") {
@@ -2685,11 +2731,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await answer("This bot uses no Telegram account through the envoy: set it up with /envoy.");
       return true;
     }
-    const chats =
-      parsed.chats.length > 0
-        ? parsed.chats
-        : store.business.businessChats().map((chat) => chat.chatId);
-    const error = envoyBackfills.start(account, chats, {
+    if (parsed.chats.length === 0) {
+      await answer(
+        "Choose the people first: /backfill alone opens the form with Telegram's people picker, or name them: /backfill [span] <id or @username> ...",
+      );
+      return true;
+    }
+    const error = envoyBackfills.start(account, parsed.chats, {
       since: parsed.sinceMs === undefined ? undefined : now() - parsed.sinceMs,
       threadId,
     });
@@ -6764,15 +6812,23 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     backfillForm({
       account: readBotEnvoy,
       secretary: () => liveSecretary !== undefined,
-      recordChats: () => store.business.businessChats(),
       // Telegram's own user picker: ids, names and usernames at no cost to the account.
       pickPeople: async (threadId, take) => {
-        const [requestId] = userRequests.open(bot.ownerId, [{ kind: "backfill", take }]);
+        const picker: BackfillPicker = {
+          kind: "backfill",
+          requestId: 0,
+          threadId,
+          take,
+          prompt: [],
+        };
+        const [requestId] = userRequests.open(bot.ownerId, [picker]);
         if (requestId === undefined) {
           throw new Error("no request id");
         }
+        picker.requestId = requestId;
+        backfillPickers.add(picker);
         try {
-          await sendWithKeyboard(
+          picker.prompt = await sendWithKeyboard(
             bot.ownerId,
             `Pick the people whose private chats to backfill: up to ${PICK_AT_ONCE} at a time. For more, press ${CHOOSE_PEOPLE} in the /backfill form again.`,
             threadId,
@@ -6786,10 +6842,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             ]),
           );
         } catch (error) {
+          backfillPickers.delete(picker);
           userRequests.cancel([requestId]);
           throw error;
         }
       },
+      closePickers: closeBackfillPickers,
       backfilled: (account) => {
         const read = new Map<number, number | null>();
         for (const chat of store.business.backfilledChats(account)) {

@@ -1,31 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { type LazyBackfill, parseDuration } from "../shared/config.js";
 import type { SharedUserRef } from "../shared/user-requests.js";
-import {
-  type BackfillFormDeps,
-  type BackfillPerson,
-  type BackfillState,
-  backfillForm,
-} from "./backfill-form.js";
+import { type BackfillFormDeps, type BackfillState, backfillForm } from "./backfill-form.js";
 import { FormEngine, type FormMessage, type FormPort } from "./form-engine.js";
 
 const OWNER = 7;
 const NOW = 1_800_000_000_000;
 
-/** Secretary mode's record: ten chats, newest first; one with no name, one with a username only. */
-const RECORD: BackfillPerson[] = Array.from({ length: 10 }, (_, at) => ({
-  chatId: 11 + at,
-  ...(at !== 8 && at !== 9 && { name: `Person ${11 + at}` }),
-  ...(at === 8 && { username: "nameless" }),
-}));
-
 interface Fake {
   secretary: boolean;
   account?: string | undefined;
-  record: BackfillPerson[];
   /** The pickers sent, by thread, and how to answer each. */
   pickers: { threadId: number | undefined; take: (users: SharedUserRef[]) => void }[];
   pickerFails?: Error;
+  /** How often the open pickers were closed. */
+  closed: number;
   started: { account: string; chats: number[]; since?: number; threadId?: number }[];
   running?: string;
   lazy: LazyBackfill;
@@ -38,8 +27,8 @@ function setup(overrides: Partial<Fake> = {}) {
   const fake: Fake = {
     secretary: true,
     account: "personal",
-    record: RECORD,
     pickers: [],
+    closed: 0,
     started: [],
     lazy: { on: false },
     follows: [],
@@ -74,12 +63,14 @@ function setup(overrides: Partial<Fake> = {}) {
   const deps: BackfillFormDeps = {
     account: async () => fake.account,
     secretary: () => fake.secretary,
-    recordChats: () => fake.record,
     pickPeople: async (threadId, take) => {
       if (fake.pickerFails !== undefined) {
         throw fake.pickerFails;
       }
       fake.pickers.push({ threadId, take });
+    },
+    closePickers: async () => {
+      fake.closed += 1;
     },
     backfilled: () => new Map([[12, null]]),
     running: () => fake.running,
@@ -162,21 +153,13 @@ function setup(overrides: Partial<Fake> = {}) {
 }
 
 describe("/backfill", () => {
-  it("lists the record's chats by name, the record's marked, an unnamed one as its id", async () => {
+  it("offers only Telegram's picker: no list of chats, none chosen", async () => {
     const dialogue = setup();
     await dialogue.open();
     await dialogue.press("👥 People: 0");
-    expect(dialogue.text()).toContain("the 10 chat(s) of secretary mode's record");
-    expect(dialogue.text()).toContain("▫️ 📒 Person 11");
-    expect(dialogue.text()).toContain("📥 all read");
-    expect(dialogue.buttons()).toContain("👥 Choose people");
-    expect(dialogue.buttons()).toContain("▫️ Person 11");
-    expect(dialogue.buttons()).not.toContain("▫️ Person 19");
-    expect(dialogue.buttons()).toContain("1/2");
-    await dialogue.press("›");
-    expect(dialogue.buttons()).toContain("▫️ @nameless");
-    expect(dialogue.buttons()).toContain("▫️ 20 (unknown)");
-    expect(dialogue.text()).not.toMatch(/(^|[^0-9])20([^0-9 ]|$)/m);
+    expect(dialogue.text()).toContain("Nobody yet: pick people.");
+    expect(dialogue.text()).not.toContain("record (📒)");
+    expect(dialogue.buttons()).toEqual(["👥 Choose people", "⬅️ Done"]);
   });
 
   it("takes people from Telegram's picker, the picks adding up, chosen at once", async () => {
@@ -190,7 +173,10 @@ describe("/backfill", () => {
     expect(dialogue.text()).toContain("👥 Picked: Anna Petrova.");
     expect(dialogue.text()).toContain("✅ Anna Petrova @annap");
     expect(dialogue.text()).toContain("<b>1</b> chosen");
+    expect(dialogue.fake.closed).toBe(1);
     await dialogue.press("👥 Choose people");
+    // A new picker closes the one before it.
+    expect(dialogue.fake.closed).toBe(2);
     await dialogue.pick([
       { id: 502, username: "boris" },
       { id: 503 },
@@ -198,17 +184,22 @@ describe("/backfill", () => {
     ]);
     expect(dialogue.text()).toContain("<b>3</b> chosen");
     expect(dialogue.text()).toContain("(1 chosen already)");
-    expect(dialogue.buttons()).toContain("✅ @boris");
-    expect(dialogue.buttons()).toContain("✅ 503 (unknown)");
-    // The latest picks first, then the record's chats.
-    expect(dialogue.buttons().slice(1, 5)).toEqual([
-      "✅ @boris",
-      "✅ 503 (unknown)",
-      "✅ Anna",
-      "▫️ Person 11",
-    ]);
-    await dialogue.press("✅ @boris");
+    // The latest picks first; a press drops one.
+    expect(dialogue.buttons().slice(1, 4)).toEqual(["✖️ @boris", "✖️ 503 (unknown)", "✖️ Anna"]);
+    await dialogue.press("✖️ @boris");
     expect(dialogue.text()).toContain("<b>2</b> chosen");
+    expect(dialogue.buttons()).not.toContain("✖️ @boris");
+  });
+
+  it("closes the open pickers when the form ends", async () => {
+    const dialogue = setup();
+    await dialogue.open();
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    const before = dialogue.fake.closed;
+    await dialogue.press("⬅️ Done");
+    await dialogue.press("✖️ Cancel");
+    expect(dialogue.fake.closed).toBe(before + 1);
   });
 
   it("says so when the picker can't be sent", async () => {
@@ -217,20 +208,6 @@ describe("/backfill", () => {
     await dialogue.press("👥 People: 0");
     await dialogue.press("👥 Choose people");
     expect(dialogue.text()).toContain("The picker couldn't be sent: Telegram said no");
-  });
-
-  it("chooses all of the record's chats at once, and none", async () => {
-    const dialogue = setup();
-    await dialogue.open();
-    await dialogue.press("👥 People: 0");
-    await dialogue.press("▫️ Person 13");
-    expect(dialogue.buttons()).toContain("✅ Person 13");
-    await dialogue.press("✅ Person 13");
-    expect(dialogue.buttons()).toContain("▫️ Person 13");
-    await dialogue.press("📒 All chats in the record");
-    expect(dialogue.text()).toContain("<b>10</b> chosen");
-    await dialogue.press("🧹 None");
-    expect(dialogue.text()).toContain("<b>0</b> chosen");
   });
 
   it("never shows a raw %d", async () => {
@@ -271,14 +248,15 @@ describe("/backfill", () => {
     await dialogue.press("➡️ Review and start");
     expect(dialogue.text()).toContain("Choose the people first");
     await dialogue.press("👥 People: 0");
-    await dialogue.press("▫️ Person 11");
+    await dialogue.press("👥 Choose people");
+    await dialogue.pick([{ id: 11, firstName: "Person", lastName: "11" }]);
     await dialogue.press("👥 Choose people");
     await dialogue.pick([{ id: 501, firstName: "Anna", lastName: "Petrova" }]);
     await dialogue.press("⬅️ Done");
     await dialogue.press("🗓 How far back");
     await dialogue.press("6 months");
     await dialogue.press("➡️ Review and start");
-    expect(dialogue.text()).toContain("<b>People</b> (2): Person 11, Anna Petrova");
+    expect(dialogue.text()).toContain("<b>People</b> (2): Anna Petrova, Person 11");
     expect(dialogue.text()).toContain("pages of up to 100 messages");
     expect(dialogue.text()).toContain("<code>secretary.exclude</code> applied");
     expect(dialogue.text()).toContain("from its cache");
@@ -286,7 +264,7 @@ describe("/backfill", () => {
     expect(dialogue.fake.started).toEqual([]);
     await dialogue.press("📥 Start");
     expect(dialogue.fake.started).toEqual([
-      { account: "personal", chats: [11, 501], since: NOW - parseDuration("6m"), threadId: 5 },
+      { account: "personal", chats: [501, 11], since: NOW - parseDuration("6m"), threadId: 5 },
     ]);
     expect(dialogue.text()).toContain("The backfill started");
     expect(dialogue.text()).toContain("📥 Backfill of 2 chat(s)");

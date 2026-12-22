@@ -374,7 +374,7 @@ nothing names a chat otherwise. Each chat's import handed on to the extensions (
 extension reads it for concerns) is an `envoy backfill hand-off` span under the run's, with the
 chats' count (and their ids, as above), and the extensions are told inside it, so the work they
 start from it (the transcriptions of its notes, say) is traced under the run. Choosing the
-people in `/backfill` (Telegram's user picker, the record's chats) asks the envoy nothing, so it
+people in `/backfill` (Telegram's user picker, its only way) asks the envoy nothing, so it
 has no span: a run's only MTProto calls are its `mtproto messages.getHistory` spans.
 
 `codex app-server`, which a runner asks whether Codex makes pictures on a plan (its model tools'

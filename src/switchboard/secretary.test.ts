@@ -973,7 +973,6 @@ describe("the business tables", () => {
       );
       db.close();
       const store = MessageStore.open(file);
-      expect(store.business.businessChats()).toEqual([{ chatId: 2 }]);
       // The backfill brings message 3 again (left as chat automation has it), and older ones.
       const imported = store.business.importHistory(
         "personal",
@@ -1014,8 +1013,6 @@ describe("the business tables", () => {
         [2, "edited"],
         [3, "live"],
       ]);
-      // The name the backfill's copy has fills the record's gap.
-      expect(store.business.businessChats()).toEqual([{ chatId: 2, name: "Anna" }]);
       store.close();
     } finally {
       await rm(dir, { recursive: true, force: true });
