@@ -194,8 +194,15 @@ class FakeClient implements TelegramClient {
       more: all.length > query.limit,
     };
   }
-  async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
+  /** What downloadMedia says of the files it downloads. */
+  mediaFile: { mime?: string; fileName?: string } = {};
+  async downloadMedia(
+    chatId: number,
+    messageId: number,
+    file: string,
+  ): Promise<{ mime?: string; fileName?: string }> {
     this.downloads.push({ chatId, messageId, file });
+    return this.mediaFile;
   }
   async database(): Promise<SqlDatabase> {
     return this.db as unknown as SqlDatabase;
@@ -1149,12 +1156,15 @@ describe("a backfill from the bot", () => {
     ]);
   });
 
-  it("downloads only a note a backfill fetched, and tells how it went", async () => {
+  it("downloads only a file of a message a backfill fetched, and tells how it went", async () => {
     const fs = setUp();
     const { envoy, library, links } = make(fs);
     await envoy.sync();
     const client = library.clients[0] as FakeClient;
-    client.chats.set(7, chatOf(7, 5));
+    const chat = chatOf(7, 5);
+    // Message 5 is a PDF (a bill, say): the secretary role's download.
+    chat[4] = { ...(chat[4] as HistoryMessage), kind: "document", text: "" };
+    client.chats.set(7, chat);
     envoy.linkEvent("personal", "my_bot", {
       type: "envoy-history",
       account: "personal",
@@ -1163,9 +1173,11 @@ describe("a backfill from the bot", () => {
     });
     await untilStep(links, "done");
     links.requests.length = 0;
+    client.mediaFile = { mime: "application/pdf", fileName: "bill.pdf" };
     for (const [request, messageId] of [
       ["d1", 4],
       ["d2", 3],
+      ["d3", 5],
     ] as const) {
       envoy.linkEvent("personal", "my_bot", {
         type: "envoy-media",
@@ -1177,7 +1189,10 @@ describe("a backfill from the bot", () => {
       });
     }
     await flush(20);
-    expect(client.downloads).toEqual([{ chatId: 7, messageId: 4, file: "/tmp/notes/d1.ogg" }]);
+    expect([...client.downloads].sort((a, b) => a.messageId - b.messageId)).toEqual([
+      { chatId: 7, messageId: 4, file: "/tmp/notes/d1.ogg" },
+      { chatId: 7, messageId: 5, file: "/tmp/notes/d3.ogg" },
+    ]);
     expect(
       links.requests
         .map((each) => each.body as { request: string })
@@ -1187,6 +1202,8 @@ describe("a backfill from the bot", () => {
         type: "account-media",
         request: "d1",
         ok: true,
+        mime: "application/pdf",
+        fileName: "bill.pdf",
         sessionId: "envoy:personal",
         account: "personal",
       },
@@ -1194,7 +1211,16 @@ describe("a backfill from the bot", () => {
         type: "account-media",
         request: "d2",
         ok: false,
-        error: "message 3 in chat 7 is no voice or video note a backfill fetched",
+        error: "message 3 in chat 7 is no message with a file a backfill fetched",
+        sessionId: "envoy:personal",
+        account: "personal",
+      },
+      {
+        type: "account-media",
+        request: "d3",
+        ok: true,
+        mime: "application/pdf",
+        fileName: "bill.pdf",
         sessionId: "envoy:personal",
         account: "personal",
       },

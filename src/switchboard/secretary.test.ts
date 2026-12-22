@@ -500,6 +500,72 @@ describe("Secretary", () => {
     expect(read()[0]).toEqual(["(voice)", { kind: "voice", duration: 12, failed: true }]);
   });
 
+  it("keeps a photo's (its largest size) and a document's file, for the role's download", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    const media = (messageId: number, content: Record<string, unknown>) => {
+      const update = businessUpdateOf({
+        update_id: 1,
+        business_message: { ...messageRaw({ message_id: messageId }), text: undefined, ...content },
+      });
+      if (update === undefined || update === "invalid") {
+        throw new Error("test media did not parse");
+      }
+      return update;
+    };
+    const photo = media(7, {
+      photo: [
+        { file_id: "small", file_unique_id: "u-s", width: 90, height: 60, file_size: 900 },
+        { file_id: "large", file_unique_id: "u-l", width: 1280, height: 960, file_size: 90_000 },
+      ],
+      caption: "the bill",
+    });
+    expect(photo.kind === "message" && photo.message.file).toEqual({
+      kind: "photo",
+      fileId: "large",
+      fileUniqueId: "u-l",
+      size: 90_000,
+      mime: "image/jpeg",
+    });
+    expect(photo.kind === "message" && photo.message.note).toBeUndefined();
+    await secretary.onUpdate(photo);
+    await secretary.onUpdate(
+      media(8, {
+        document: {
+          file_id: "pdf",
+          file_unique_id: "u-pdf",
+          file_name: "invoice.pdf",
+          mime_type: "application/pdf",
+          file_size: 5000,
+        },
+      }),
+    );
+    // A malformed photo keeps no file, and the message is still recorded.
+    await secretary.onUpdate(media(9, { photo: "not sizes" }));
+    expect(store.business.mediaMessage(FRIEND, 7)).toEqual({
+      chatId: FRIEND,
+      messageId: 7,
+      kind: "photo",
+      chatUsername: "friend",
+      outgoing: false,
+      fromBot: false,
+      ownerId: OWNER,
+      fileId: "large",
+      size: 90_000,
+      mime: "image/jpeg",
+    });
+    expect(store.business.mediaMessage(FRIEND, 8)).toMatchObject({
+      kind: "document",
+      fileId: "pdf",
+      mime: "application/pdf",
+    });
+    expect(store.business.mediaMessage(FRIEND, 9)).toMatchObject({ kind: "photo" });
+    expect(store.business.mediaMessage(FRIEND, 9)?.fileId).toBeUndefined();
+    // Not a note: nothing to transcribe.
+    expect(store.business.note(FRIEND, 7)).toBeUndefined();
+    expect(store.business.mediaMessage(FRIEND, 99)).toBeUndefined();
+  });
+
   it("upgrades a schema 74 store: notes recorded before keep no file", async () => {
     config = { ...BASE, chats: [] };
     await connect();

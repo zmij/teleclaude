@@ -10,7 +10,7 @@ import {
   type SecretaryHistoryPage,
   secretaryPageForward,
 } from "../shared/secretary.js";
-import type { BusinessNoteFile } from "./business-updates.js";
+import type { BusinessMediaFile, BusinessNoteFile } from "./business-updates.js";
 import type { MediaInfo } from "./media.js";
 
 /**
@@ -222,6 +222,26 @@ export interface BusinessNote {
   media: MediaInfo;
 }
 
+/** A recorded message that may have a file, for the secretary role's download. */
+export interface BusinessMediaMessage {
+  chatId: number;
+  messageId: number;
+  /** As secretary mode names kinds: photo, document, ... (a GIF may be `document`). */
+  kind: string;
+  chatUsername?: string;
+  outgoing: boolean;
+  fromBot: boolean;
+  /** The owner of the connection it was recorded through, if the connection is known. */
+  ownerId?: number;
+  /** Its file's id, when the record keeps one (a backfilled note's is the envoy's). */
+  fileId?: string;
+  /** Bytes, when known. */
+  size?: number;
+  mime?: string;
+  /** The envoy account a backfill recorded it through: its file comes through that envoy. */
+  account?: string;
+}
+
 export interface StoredConnection {
   id: string;
   userId: number;
@@ -249,6 +269,8 @@ export interface BusinessMessageRow {
   date: number;
   /** A voice or video note's file. */
   note?: BusinessNoteFile | undefined;
+  /** Any other file (a photo, a document, ...): for the secretary role's download. */
+  file?: BusinessMediaFile | undefined;
 }
 
 interface MessageRowShape extends Partial<ScreenColumns> {
@@ -535,6 +557,8 @@ export class BusinessStore {
     receivedAt: number,
     editedAt?: number,
   ): { byBot: boolean; routed: boolean; text?: string } | undefined {
+    // A note's file, or any other the message carries (the secretary role's download).
+    const file = row.note ?? row.file;
     const before = this.#db
       .prepare(
         `SELECT by_bot, routed, kind, text, date, edited_at FROM business_messages
@@ -585,7 +609,7 @@ export class BusinessStore {
           row.chatId,
           row.messageId,
         );
-      if (row.note !== undefined) {
+      if (file !== undefined) {
         // An edit's note file: the same file keeps its transcript, another one drops it.
         this.#db
           .prepare(
@@ -597,10 +621,10 @@ export class BusinessStore {
              WHERE connection_id = ? AND chat_id = ? AND message_id = ?`,
           )
           .run(
-            row.note.fileUniqueId,
-            row.note.fileUniqueId,
-            row.note.fileUniqueId,
-            ...noteValues(row.note),
+            file.fileUniqueId,
+            file.fileUniqueId,
+            file.fileUniqueId,
+            ...noteValues(file),
             row.connectionId,
             row.chatId,
             row.messageId,
@@ -636,7 +660,7 @@ export class BusinessStore {
         row.date,
         editedAt ?? null,
         receivedAt,
-        ...(row.note === undefined ? [null, null, null, null, null] : noteValues(row.note)),
+        ...(file === undefined ? [null, null, null, null, null] : noteValues(file)),
       );
     return undefined;
   }
@@ -833,6 +857,64 @@ export class BusinessStore {
         ...(row.duration !== null && { duration: row.duration }),
         ...(transcript !== undefined && { transcript }),
       },
+    };
+  }
+
+  /**
+   * A recorded message of the owner's chats (not one the bot sent as the owner), for the
+   * secretary role's download (docs/secretary.md#files): its kind, its file id when the record
+   * keeps one (a live message recorded since files were kept; a backfilled note's is the envoy's),
+   * and the envoy account a backfill recorded it through. Undefined when the record has no such
+   * message.
+   */
+  mediaMessage(chatId: number, messageId: number): BusinessMediaMessage | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT m.chat_id, m.message_id, m.connection_id, m.outgoing, m.from_bot, m.kind, m.file_id,
+                m.file_size, m.mime, m.source,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
+                c.user_id AS owner_id
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE m.chat_id = ? AND m.message_id = ? AND m.by_bot = 0
+         ORDER BY m.file_id IS NOT NULL DESC, m.received_at DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as
+      | {
+          chat_id: number;
+          message_id: number;
+          connection_id: string;
+          outgoing: number;
+          from_bot: number;
+          kind: string;
+          file_id: string | null;
+          file_size: number | null;
+          mime: string | null;
+          source: string;
+          chat_username: string | null;
+          owner_id: number | null;
+        }
+      | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    const envoyPrefix = envoyConnectionId("");
+    const account =
+      row.source === "envoy" && row.connection_id.startsWith(envoyPrefix)
+        ? row.connection_id.slice(envoyPrefix.length)
+        : undefined;
+    return {
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      kind: row.kind,
+      ...(row.chat_username !== null && { chatUsername: row.chat_username }),
+      outgoing: row.outgoing === 1,
+      fromBot: row.from_bot === 1,
+      ...(row.owner_id !== null && { ownerId: row.owner_id }),
+      ...(row.file_id !== null && { fileId: row.file_id }),
+      ...(row.file_size !== null && { size: row.file_size }),
+      ...(row.mime !== null && { mime: row.mime }),
+      ...(account !== undefined && { account }),
     };
   }
 
@@ -1309,9 +1391,9 @@ function connectionOf(row: ConnectionRowShape): StoredConnection {
   };
 }
 
-/** A note file's columns: file_id, file_unique_id, file_size, mime, duration. */
+/** A file's columns: file_id, file_unique_id, file_size, mime, duration. */
 function noteValues(
-  note: BusinessNoteFile,
+  note: BusinessNoteFile | BusinessMediaFile,
 ): [string, string, number | null, string | null, number | null] {
   return [
     note.fileId,
