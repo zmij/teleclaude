@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The envoy: a Telegram user login (unreleased) — teleclaude</title>
+<meta name="description" content="Unreleased: use the envoy to import selected private chat history into secretary mode. How login, backfill, storage and optional knowledge extraction work.">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://zmij.github.io/teleclaude/envoy.html">
+<meta property="og:title" content="The envoy: before the bot joined (unreleased) — teleclaude">
+<meta property="og:description" content="Choose the chats and the time span. See what the envoy reads, what stays on your machine and what a model can see.">
+<meta property="og:image" content="https://zmij.github.io/teleclaude/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://zmij.github.io/teleclaude/og.png">
+<link rel="stylesheet" href="./style.css">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-9otwmoE7c4ameAWdruhYb.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="mark" href="./"><span class="prompt">❯</span> teleclaude</a>
+  <nav>
+    <a href="./#act12">story</a>
+    <a href="./#shapes">shapes</a>
+    <a href="./#features">features</a>
+    <a href="./#start">start</a>
+    <a href="https://github.com/zmij/teleclaude">github ↗</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="shape-hero">
+  <p class="act-k">feature · the envoy <a class="tag" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md">unreleased</a></p>
+  <h1 class="act-h">The bot wasn’t there.<br><em>You were.</em></h1>
+  <p class="act-lede">The envoy is a Telegram client on your machine. It uses MTProto, the protocol
+    Telegram’s own apps use, to log in as you. Its job here is to bring selected private chat
+    history into <a href="secretary.html">secretary mode</a>.</p>
+  <p class="shape-q">What does giving a bot a user login actually give it?</p>
+  <ul class="facts cols">
+    <li><b>A real login.</b> You’ll see another device in Telegram. The people you select limit the
+      import, not the authority of the login. Protect it like a signed-in device.</li>
+    <li><b>One service per OS user.</b> Several bots can share the same login. A bot uses at most
+      one account. Both must name each other, and the account must be the bot owner’s.</li>
+    <li><b>Two different connections.</b> Chat Automation supplies new messages. The envoy fetches
+      older ones. Importing doesn’t send a message, mark one as read or grant permission to reply.</li>
+    <li><b>Your decision.</b> Only the owner can start a backfill or enable automatic imports.
+      The session has no tool to start one.</li>
+  </ul>
+</section>
+
+<section>
+  <div class="callout">
+    <p><b>The envoy, backfill and lazy backfill are merged but unreleased.</b> The instructions below
+      describe that version. Check Telegram’s terms and the permissions you need from the people
+      involved before importing or analysing chats. Telegram can limit or ban an account.</p>
+    <a class="btn" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#telegrams-terms">Telegram’s terms ↗</a>
+  </div>
+</section>
+
+<section id="login">
+  <h2><span class="num">01</span> Log in from the bot</h2>
+  <p class="intro-p">On the bot’s machine, after <a href="./#start">installing teleclaude</a>, run
+    <code>/teleclaude install-cli</code> once in Claude Code. Install the envoy’s library for your
+    version of Node, and do it again after each teleclaude upgrade.</p>
+<pre><code>teleclaude envoy install</code></pre>
+  <ol class="rules wide">
+    <li><span class="k">Open setup</span><span class="d">Send <code>/envoy</code> in your private
+      chat with the bot. Choose an existing account if offered, or register your own app at
+      <a href="https://my.telegram.org">my.telegram.org</a> under API development tools.</span></li>
+    <li><span class="k">Identify the app</span><span class="d">Send the numeric <code>api_id</code>
+      when prompted. The bot takes the answer out of the chat and doesn’t send it to a session.
+      The <code>api_hash</code> is a separate secret. Check where the dialogue says it will ask for it.</span></li>
+    <li><span class="k">Choose a login</span><span class="d">For QR login, scan the bot’s QR code
+      from a device already signed in, under Settings → Devices → Link Desktop Device. The QR photo
+      changes as the code expires and is deleted when login ends. Phone login through the bot
+      needs Mini App pages.</span></li>
+    <li><span class="k">Check the device</span><span class="d">Use <code>/envoy</code> to see the
+      link and login state. If you signed in to the wrong account, the bot refuses the link, but
+      the account stays signed in on the host. Log it out there.</span></li>
+  </ol>
+  <ul class="grid cases two">
+    <li><h3>With Mini App pages</h3>
+      <p>With <code>webhooks:</code> and <code>apps.public-url</code> configured, each secret gets
+        an owner-only page good for one answer within 30 minutes. The app hash, phone number,
+        login code and two-step verification password go through the bot’s local process to the
+        envoy. They don’t go into the chat, a model session, logs or traces.</p>
+      <span class="refs"><a href="apps.html">Mini Apps</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#logging-in-from-the-bot">Login details</a></span>
+    </li>
+    <li><h3>Without pages</h3>
+      <p>The bot offers QR login only. The app hash and any two-step password briefly appear in
+        the private chat. The bot deletes those replies as it receives them and keeps them out of
+        its chat history, sessions, models, logs and traces. Use the host login instead if you don’t
+        want secrets in chat. <b>Never send a Telegram login code in a chat.</b></p>
+      <span class="refs"><a href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#by-hand">Set up on the host</a></span>
+    </li>
+  </ul>
+</section>
+
+<section id="backfill">
+  <h2><span class="num">02</span> Backfill <a class="tag" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#backfill">unreleased</a></h2>
+  <p class="intro-p">Configure <a href="secretary.html#setup">secretary mode</a> and its exclusions
+    first. Then send <code>/backfill</code> to the bot in private. The dialogue is also in
+    <code>/envoy</code>.</p>
+  <ol class="rules wide">
+    <li><span class="k">People</span><span class="d">Telegram’s own picker lets you choose up to ten
+      people at a time. Pick again to add more. The bot gets the selections, not a list of your
+      contacts or chats. The names in the picker don’t go to a session, log or trace.</span></li>
+    <li><span class="k">How far back</span><span class="d">The dialogue suggests one year. Choose a
+      shorter span, type one such as <code>2w</code>, or ask for the full history.</span></li>
+    <li><span class="k">Review and start</span><span class="d">Check the people, the span and whether
+      a model will read the import. Press Start. The envoy reads up to 100 messages at a time.
+      The bot acknowledges each page before the next one is requested.</span></li>
+    <li><span class="k">Wait or stop</span><span class="d">If Telegram asks it to wait, the envoy
+      waits and retries the same page. You can stop during the wait. Pages already imported stay
+      in the record. A later run can reuse the account’s cache.</span></li>
+  </ol>
+  <p>If the login doesn’t know a chat yet, that chat can fail. Open the conversation in your
+    Telegram app and try again. The envoy doesn’t look up everyone in your address book.</p>
+</section>
+
+<section id="lazy-backfill">
+  <h2><span class="num">03</span> Lazy backfill <a class="tag" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#lazy-backfill">unreleased</a></h2>
+  <p class="intro-p">Off by default. Turn it on in <code>/backfill</code> and choose a span.
+    The first new message secretary mode records from a person whose chat hasn’t been backfilled
+    starts an import for that chat. Your own messages, edits and bots don’t trigger it.</p>
+  <ul class="facts">
+    <li>It runs once per chat. Use a manual backfill to go further back. One import runs at a time
+      per account. A manual run goes ahead of waiting automatic runs.</li>
+    <li>There’s no progress message for a lazy run. Open <code>/backfill</code> to see what’s
+      running or waiting. The bot reports failures.</li>
+    <li>A configured <code>lazy-backfill</code> takes precedence over the dialogue. This example
+      under the existing bot entry keeps automatic imports off. A span such as <code>2w</code>
+      enables them. Use the account name shown after login.</li>
+  </ul>
+<pre><code>envoy:
+  account: personal   <span class="c"># replace with your linked account</span>
+  lazy-backfill: off</code></pre>
+</section>
+
+<section id="afterwards">
+  <h2><span class="num">04</span> Three places to look</h2>
+  <ul class="grid cases three">
+    <li><h3>The bot’s record</h3>
+      <p>The import respects <code>secretary.exclude</code> and skips messages already recorded.
+        Retention for imported messages starts at import. The secretary role’s history and the
+        <code>/secretary</code> chat list show Chat Automation messages only, not the imported rows.</p>
+    </li>
+    <li><h3>The model’s findings</h3>
+      <p>If a knowledge project collects <code>secretary</code>, its extractor reads imported chats
+        automatically, even a partial import. That uses model tokens. With transcription configured
+        and <code>transcribe-live</code> on, it fetches and transcribes voice notes first. Without
+        that project there’s no automatic extraction.</p>
+      <span class="refs"><a href="secretary.html#knowledge">Who sees the results</a><a href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#what-follows-an-import">After import</a></span>
+    </li>
+    <li><h3>The envoy’s cache</h3>
+      <p>The cache belongs to the account, not the bot. Another linked bot can reuse it. An
+        exclusion from the bot’s record is not a promise that the envoy never fetched a message.
+        The audit log records actions, ids and page counts, not message text.</p>
+    </li>
+  </ul>
+</section>
+
+<section class="setup" id="storage">
+  <h2><span class="num">!!</span> A file that’s already logged in</h2>
+  <p>Under <code>~/.config/teleclaude/envoy/</code> each account has a private folder (700) and
+    files (600). <b>Never share <code>session.sqlite</code>.</b> It contains the login key and
+    cached history. The key stays with the envoy. A process running as your OS user can read it.</p>
+  <p>Logging out removes the login and its cache, not the stored app hash, audit log or what a bot
+    already imported. Stopping the service isn’t logging out.</p>
+<pre><code>teleclaude envoy status
+teleclaude envoy logout personal   <span class="c"># use the actual account name</span></code></pre>
+  <p class="fine-print"><a href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md#what-it-keeps">What it keeps</a> ·
+    <a href="https://github.com/zmij/teleclaude/blob/master/docs/configuration.md#the-envoy">Configuration</a> ·
+    <a href="https://github.com/zmij/teleclaude/blob/master/docs/design/user-login.md">Design</a></p>
+</section>
+
+<section class="pager-s">
+  <nav class="pager" aria-label="Features">
+    <a href="secretary.html">← secretary · private chats</a>
+    <a class="back" href="./#act12">back to the story</a>
+  </nav>
+</section>
+</main>
+<footer>
+  <span>teleclaude · <a href="https://github.com/zmij/teleclaude/blob/master/LICENSE">Apache-2.0</a> · v<span id="version">0.1.209</span> · under constant development</span>
+  <a href="https://github.com/zmij/teleclaude">github.com/zmij/teleclaude</a>
+  <span class="fine"><i>Connecting things that were never meant to talk to each other.</i> Not affiliated with Telegram or Anthropic.</span>
+</footer>
+<script src="./version.js"></script>
+</body>
+</html>

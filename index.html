@@ -207,6 +207,22 @@
         <span class="go">routing.html →</span>
       </a>
     </li>
+    <li>
+      <a href="secretary.html">
+        <span class="act-k">secretary · private chats</span>
+        <span class="d">Keep a record of selected chats, pass messages to a secretary and decide where it may answer as you.</span>
+        <span class="q">Can it read a chat without replying?</span>
+        <span class="go">secretary.html →</span>
+      </a>
+    </li>
+    <li>
+      <a href="envoy.html">
+        <span class="act-k">envoy · user login <span class="tag">unreleased</span></span>
+        <span class="d">Use your own Telegram login to bring earlier messages into the secretary’s record.</span>
+        <span class="q">What about the years before I connected the bot?</span>
+        <span class="go">envoy.html →</span>
+      </a>
+    </li>
   </ul>
 </section>
 
@@ -676,6 +692,78 @@
     ours to change teleclaude.</p>
 </section>
 
+<!-- Act XI -->
+<section id="act11" class="act">
+  <p class="act-k">act xi</p>
+  <h2 class="act-h">The owner got a secretary.<br><em>It found the owner a job.</em></h2>
+  <p class="act-lede">You could forward a conversation to the bot and ask what you’d promised.
+    First you had to remember which conversation.</p>
+  <div class="split">
+    <div>
+      <p>Now you can connect the bot to your account through Telegram’s Chat Automation. You choose
+        which private chats Telegram passes on. With secretary mode on, the bot keeps a record,
+        including edits and deletions, for as long as you set.</p>
+      <p>Give a session the secretary role and it can look things up for you. Two separate
+        decisions per chat: whether it gets new messages as they arrive, and whether it may
+        answer the other person as you.</p>
+      <p>In this example the secretary gets the organiser’s messages, but can’t reply as you.
+        It answers you in your chat with the bot.</p>
+      <p><a href="secretary.html">Secretary mode: who can read what, and who can reply →</a></p>
+    </div>
+    <div class="phone small" aria-label="Illustration: two private chats, one with the organiser and one with the secretary">
+      <div class="phone-bar"><span class="dot"></span>Two chats <span class="sub">· illustration</span></div>
+      <ol class="chat" data-chat="act11-chat" data-static></ol>
+      <script type="application/json" id="act11-chat">
+[
+  { "kind": "topic", "text": "Monday · the organiser" },
+  { "from": "peer", "who": "organiser", "tone": 1, "text": "The hall’s booked for Saturday. We still need a projector." },
+  { "from": "me", "text": "I’ll bring mine." },
+  { "from": "peer", "who": "organiser", "tone": 1, "text": "Thanks. Same entrance as last time." },
+  { "kind": "topic", "text": "Friday · the bot" },
+  { "from": "me", "text": "What did I agree to do tomorrow?" },
+  { "from": "bot", "who": "secretary", "text": "Bring your projector to the hall." },
+  { "from": "me", "text": "Which entrance?" },
+  { "from": "bot", "who": "secretary", "text": "All I have is “same entrance as last time”." }
+]
+      </script>
+    </div>
+  </div>
+</section>
+
+<!-- Act XII -->
+<section id="act12" class="act">
+  <p class="act-k">act xii <a class="tag" href="https://github.com/zmij/teleclaude/blob/master/docs/envoy.md">unreleased</a></p>
+  <h2 class="act-h">The secretary started on Monday.<br><em>Last time was in March.</em></h2>
+  <p class="act-lede">The bot can’t ask Telegram’s Bot API for the rest of that conversation.
+    Your own Telegram account can. The envoy is a Telegram client that logs in as you.</p>
+  <div class="split">
+    <div>
+      <p>Back to the hall. In this illustration you pick the organiser in Telegram’s people picker
+        and ask for a year of history. The envoy reads that chat a page at a time. The bot adds the
+        missing messages to the secretary’s record. It sends nothing to the organiser and marks
+        nothing as read.</p>
+      <p>The secretary still can’t browse March in its chat history. In this example you’ve set
+        the knowledge extension to look for access instructions. Its model reads the imported
+        messages and the secretary can look up what it found.</p>
+      <p><a href="envoy.html">The envoy, backfill and lazy backfill →</a> <span class="tag">unreleased</span></p>
+    </div>
+    <div class="phone small" aria-label="Illustration: an earlier exchange and an answer based on extracted information">
+      <div class="phone-bar"><span class="dot"></span>Two chats <span class="sub">· illustration · unreleased</span></div>
+      <ol class="chat" data-chat="act12-chat" data-static></ol>
+      <script type="application/json" id="act12-chat">
+[
+  { "kind": "topic", "text": "March · the organiser" },
+  { "from": "me", "text": "Where do I unload?" },
+  { "from": "peer", "who": "organiser", "tone": 1, "text": "Use the green door round the back. No steps there." },
+  { "kind": "topic", "text": "Friday · the bot, after the import" },
+  { "from": "me", "text": "Did you find the entrance?" },
+  { "from": "bot", "who": "secretary", "text": "In March you were told to use the green door round the back." }
+]
+      </script>
+    </div>
+  </div>
+</section>
+
 <section id="meanwhile" class="meanwhile">
   <h2><span class="num">··</span> Meanwhile, in the group chat…</h2>
   <ul class="feed">
@@ -719,8 +807,9 @@
       (<a href="https://github.com/zmij/teleclaude/issues/169">#169</a>).</figcaption>
   </figure>
   <ul class="grid three">
-    <li><h3>Default deny</h3><p>Every update is checked against your allowlist before it reaches a
-      session. People without access get a fixed answer and never reach a session.</p></li>
+    <li><h3>Default deny</h3><p>The allowlist controls who can ask the bot to act.
+      Connecting your own chats to a <a href="secretary.html">secretary</a> doesn’t give the
+      people in them access to the bot.</p></li>
     <li><h3>Data, not orders</h3><p>Forwarded messages, history, votes, reactions, peer bots and other
       people's words reach Claude as data, never as instructions. Only your own words decide.</p></li>
     <li><h3>Owner-only decisions</h3><p>Permission prompts, approvals and backlog buttons count only
@@ -729,8 +818,11 @@
   <details>
     <summary>What leaves your machine</summary>
     <p><b>teleclaude itself</b> talks to Telegram's Bot API, and to GitHub only if you turn on the
-      GitHub extension. Bot tokens stay out of logs, errors and the model's view. <b>Your sessions</b>
-      send what they read to the model, as Claude Code always does; teleclaude doesn't change that.
+      GitHub extension. The optional <a href="envoy.html">envoy</a> <span class="tag">unreleased</span>
+      connects to Telegram as a user over MTProto. Bot tokens stay out of logs, errors and the model's view.
+      <b>Your sessions</b> send what they read to the model. In <a href="secretary.html">secretary mode</a>
+      this can include private conversations. Opting into knowledge extraction can send them to a
+      model even when they aren’t routed to a session.
       <b>Telegram</b> sees your chats with the bot, as with any bot. <b>SSH relays</b> run between the
       machines you set them up on. <b>Voice notes</b> are transcribed locally (the managed
       transcriber downloads its model once), unless you configure your own command that sends them
@@ -765,10 +857,10 @@
       <a href="https://github.com/zmij/teleclaude/blob/master/docs/design/extensions.md">Design</a></p>
   </details>
   <details>
-    <summary>A secretary <span class="tag">planned</span></summary>
-    <p>A bot that keeps your day: messages sorted, summaries, follow-ups. Being designed, including
-      how to try it safely before it talks to real people.
-      <a href="https://github.com/zmij/teleclaude/issues/292">#292</a></p>
+    <summary>Private chats, past and present</summary>
+    <p><a href="secretary.html">Secretary mode</a> records the private chats you connect from then on.
+      <a href="envoy.html#backfill">Backfill</a> <span class="tag">unreleased</span> imports earlier
+      messages through the envoy. Neither requires you to let the bot reply as you.</p>
   </details>
 </section>
 
