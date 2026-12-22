@@ -249,6 +249,9 @@ the App's permissions allow them. The App is private (`public: false`).
   | Sign-in apps | none; shown with the `sign-in` purpose                      |
   | Mode         | the best that can work; the others locked, with why         |
 
+  To make the App for an organization you administer, press **👤 Owner: you** and pick it, or
+  press **✍️ Organization** and type its login when it isn't listed.
+
   `/github_app <name> [preset ...] [org:<org>] [mode:exposed|local|manual] [apps:<id>,...]
   [for:<role>] [repo:<owner/name> ...]` fills the fields and goes straight to GitHub
   when every field is clear (a name that passed the check, nothing else to look at); otherwise it
