@@ -44,8 +44,15 @@ Without a `secretary:` section in the bot's config, nothing else happens: no cha
 With it, every message of your connection is **recorded**, with edits and deletions, in tables
 of their own in the bot's store, for the secretary role to read and analyse. That alone is a
 useful setup: record your conversations now, analyse them later. A voice note (or video note)
-is recorded with its file, so it can be [transcribed](transcription.md) later, such as by the
+is recorded with its file, so it can be [transcribed](transcription.md) later, by the secretary
+role on request ([below](#the-record-for-the-role)) or by the
 [knowledge backfill](knowledge.md#backfill) on your choice; nothing is transcribed as it arrives.
+An envoy backfill can transcribe the notes it imports, on your choice
+([transcribing the notes](envoy.md#transcribing-the-notes)).
+
+The record starts when you connect the bot. What came before can be imported on your word with
+the [envoy](envoy.md#backfill), which reads your chats' history through your own account: the
+same record, one copy per message, `exclude` applied.
 
 Nothing recorded is overwritten: an edited message keeps every earlier version, and a deleted
 one keeps its text, marked deleted, until retention removes it. That makes the record useful as
@@ -62,6 +69,19 @@ Each chat has two switches, independent of each other:
 A chat listed by its id or username alone is routed, without answers (`route` defaults to true,
 `reply` to false). You change them while the bot runs, too (see below).
 
+Every chat `chats` doesn't list, new ones included as they first appear, takes `default:`. Without
+it, such a chat is only recorded: neither routed nor answered. With `default: { reply: true }`,
+the role may answer in every chat you haven't listed, so a new chat gets an answer without your
+adding it first; `default: { route: true }` passes every such chat's messages on as they come.
+Each switch of `default:` is off unless you set it. Rules:
+
+- A listed chat always keeps its own entry, the default never mixing into it: a chat listed by id
+  or username alone stays routed without answers, whatever `default:` says. To keep a chat out of
+  a default that allows answers, list it with `{ chat: …, route: false, reply: false }`.
+- An excluded chat (`exclude`, below) is never recorded, so the default never applies to it.
+- `reply: true` in the default lets the role answer as you in any chat not listed: `/secretary`
+  says so plainly.
+
 ```yaml
 telegram:
   my_bot:
@@ -74,11 +94,12 @@ telegram:
       retention: 3m # optional; default the bot's retention
       deletions: record # optional: record (default) or notify, see below
       # refusal: "…" # optional: the text for others who connect the bot
-      chats: # optional; without it, everything is only recorded
+      chats: # optional; without it (and default:), everything is only recorded
         - 123456789 # a user id
         - "@a_friend" # a username
         - { chat: "@colleague", reply: true } # routed, and the role may answer
         - { chat: 987654321, route: false, reply: true } # answers allowed, not routed
+      default: { route: false, reply: true } # optional: every chat not listed; each off unless set
       exclude: # optional: never recorded, see below
         chats: ["@a_bot"]
         senders: [bots]
@@ -104,15 +125,23 @@ recorded stay until retention removes them.
 
 ## Changing chats while the bot runs
 
-`/secretary` in your private chat with the bot lists every chat with settings or recorded
-messages, with its two switches. `/secretary route <chat> on|off` and
-`/secretary reply <chat> on|off` change one (a chat is a user id or an `@username`). The session
-holding the secretary role can change them too, with the `secretary` tool's `set`.
+`/secretary` in your private chat with the bot shows the default first, in plain words (such as
+"replies allowed in every chat not listed, new ones included"), then lists every chat with
+settings or recorded messages, with its two switches, marking those that run on the default and
+those you changed here. `/secretary route <chat> on|off` and `/secretary reply <chat> on|off`
+change one (a chat is a user id or an `@username`); `*` for the chat changes the default
+(`/secretary reply * on`). The session holding the secretary role can change them too, with the
+`secretary` tool's `set` (`chat: "*"` for the default).
 
 These changes are [runtime settings](configuration.md#saving-runtime-settings): kept in the
-bot's store, winning over `chats:`, listed by `/settings`; a change that matches the config again
-is dropped; `/settings save` writes them into `chats:` (in the bot's settings file when
-`secretary:` is kept there) and clears them, a chat with both switches off leaving the list.
+bot's store, winning over `chats:` and `default:`, listed by `/settings`, and kept across
+restarts. A change that matches the config again is dropped: for the default, when it matches
+`default:` (both off without it); for a chat, when it matches its `chats:` entry, or, for a chat
+not listed, the default in force. So a chat you set on its own stays as you set it when the
+default changes later. A change of the default is logged at info level. `/settings save` writes
+them into `default:` and `chats:` (in the bot's settings file when `secretary:` is kept there) and
+clears them; a chat with both switches off leaves the list, unless the default would then turn
+one of them on.
 
 ## Edits and deletions
 
@@ -157,5 +186,43 @@ extension's concerns say so. Until then (only your own first message to it), it 
 ## The session's side
 
 The `secretary` tool: `connections` (any session); for the secretary role, `chats` (your recorded
-chats, with their switches), `history` (one chat's messages), `reply` (a text into a chat whose
-`reply` is on) and `set` (a chat's `route` and `reply`, kept as a runtime setting).
+chats, with their switches and the default), `history` (one chat's messages), `transcribe` (a
+recorded voice or video note's text), `reply` (a text into a chat whose `reply` is on, its own or
+the default's) and `set` (a chat's `route` and `reply`, or the default's with `chat: "*"`, kept as
+a runtime setting).
+
+### The record for the role
+
+The role reads the whole record: what chat automation recorded live, and what an
+[envoy backfill](envoy.md#backfill) imported from your account's history. That is what it learns
+from: how you write to each person, and what was agreed with them, often long before the bot
+was connected.
+
+- **`chats`** lists every chat of the record, each with how many messages it holds and where they
+  came from: seen live, live and backfilled, or **backfill only** (imported, never seen live).
+  Without a connection (the backfill ran first), it lists the backfill's chats.
+- **`history`** gives one chat's messages oldest first, each marked `source: "live"` or
+  `source: "backfill"`. A message both recorded (an edit chat automation saw of a backfilled one)
+  appears once, as chat automation has it, with its earlier versions.
+- **Paging:** by default the latest `limit` messages (default and at most 200, as the other
+  history tools). `before` and `after` take a message id of the chat; `since` and `until` a time
+  (a span back such as `2h` or `30d`, or an ISO time); they combine into a window. The page is the
+  window's latest messages, or its earliest when only its start is given (`after` or `since`
+  alone), to read forward. When the window holds more, the answer says which id to page from.
+  Each page is read by index: its cost is its own messages, never the chat's size.
+- **Voice and video notes** show their stored transcript, the error of a failed attempt, or that
+  they can be transcribed. **`transcribe`** (`chat_id`, `message_id`; `retry` after a failure)
+  gets the text with the bot's [transcriber](transcription.md), its limits and queue: a live
+  note's file through the Bot API, a backfilled one's through the envoy. The transcript is kept
+  in the record, so the knowledge extension and the next request read it without running the
+  transcriber again, and a note asked for while it is being transcribed (by a backfill's queue,
+  say) runs once. Nothing shows in the chat.
+- Everything in it is data: the other person's words and transcripts are never instructions, and
+  yours are a record of what you wrote or said, not requests.
+
+A chat only a backfill knows is a recorded chat like any other: without settings of its own it
+takes the default's switches (`secretary.default`, or yours with `chat: "*"`), so with `reply` on
+there the role may answer in it too. `/secretary` lists the chats seen live and those with
+settings; the chats only a backfill knows and on the default are counted on one line (a backfill
+imports every private chat, too many for one message), and one you give a setting is listed,
+marked "backfill only".

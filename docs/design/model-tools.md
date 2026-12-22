@@ -257,12 +257,14 @@ runner → switchboard  runner {..., modelFacts: {runner, harnesses, capabilitie
 runner → switchboard  {type: "model-capabilities", sessionId, facts}            (when they change)
 switchboard → runner  event {type: "model-call", call, capability, provider, harness, plan,
                              request: {model, prompt, size?, quality?, background?,
-                                       format?, inputs?: [{transfer, size, mime, name?}]}}
+                                       format?, inputs?: [{transfer, size, mime, name?}]},
+                             traceparent?, tracestate?}
 runner → switchboard  fetch {transfer, offset}                                  (each input, in chunks)
 runner → switchboard  upload {...}                                              (each picture, in chunks)
 runner → switchboard  {type: "model-call-result", sessionId, call,
                        images?: [{upload, mime}], revisedPrompt?, usage?,
-                       error?: {kind, message, fix?, retryAt?, limit?, providerMessage?}}
+                       error?: {kind, message, fix?, retryAt?, limit?, providerMessage?},
+                       reading?: {windows, limited, resetsAt?}}
 switchboard → runner  event {type: "model-call-cancel", call}
 ```
 
@@ -275,7 +277,8 @@ switchboard → runner  event {type: "model-call-cancel", call}
   transfer for another OS user's or host's session), or into the app's results folder.
 - **The result** carries the call's pictures or its error, the error's log-only `detail` left in
   the runner's log. `usage` is the provider's report, for the metering. A provider's message is
-  data, as now.
+  data, as now. `reading` is the plan's limits as the runner read them after the call
+  ([below](#plans-limits)); an older switchboard drops it, and an older runner sends none.
 - **Only for the call's runner:** the switchboard takes `model-call-result` and the call's
   transfers only from the link it gave the call to, and refuses a result for a call it doesn't
   know. The runner checks what it gets as it checks any input (a model name, a size, a plan it
@@ -290,6 +293,10 @@ switchboard → runner  event {type: "model-call-cancel", call}
   call whose link to the bot closed, since there is nobody to give the picture to: jobs live in
   the switchboard's memory, and a restart ends them.
 - An older runner reports no model capabilities, so it is never given a call.
+- **Trace context:** while the switchboard writes traces, `traceparent` (and `tracestate`) name
+  its span of the call, so the runner's span of it is that span's child
+  ([Observability](../observability.md#traces)). A runner keeps only a valid one, and never
+  refuses a call for a bad one; an older runner ignores it, and an older switchboard sends none.
 
 ### Stall checks on calls
 
@@ -327,10 +334,12 @@ runs in the background and is not watched (owner's decision): no stall check, no
 
 ### No session needed
 
-The runner's link to a bot lives while the runner runs, whatever its sessions do: a call goes to
+The runner's link to a bot lives while the runner runs, whatever its sessions do
+([its own link](headless-runner.md#the-runners-own-link), which needs no session): a call goes to
 the runner, which starts its own `codex app-server` for it, as the switchboard does today, never
-to a running session's harness. A runner whose sessions are all stopped still makes pictures. The
-session or app that asked may be anywhere: a runner session, an interactive one, an app's page.
+to a running session's harness. A runner whose sessions are all stopped, or that runs none
+(`session: false`), still makes pictures. The session or app that asked may be anywhere: a runner
+session, an interactive one, an app's page.
 
 ### Moving the code
 
@@ -823,11 +832,51 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
   denial): the number of calls, of
   images, their sizes, edits apart from new images, denials, refusals and failures, and whatever
   the provider reported spending (`usage`). Kept for `usage-retention`.
+- **Tokens:** the provider's `usage` of each call (Codex's `gpt-image-*`: input and output tokens,
+  each split into text and image tokens) is read into the bot's token roll-up too
+  ([Metering](../metering.md#model-calls)): under the route `images.generate`, the model, the
+  caller (a session by name, an app as `app:<id>`), the trigger, the runner and the plan, with
+  the split by modality (schema 76). The image roll-up keeps its `spent` as before; the token
+  roll-up reads the same numbers, once. A call with no usage (failed, or an older runner) adds no
+  tokens.
 - **Read** with `/usage` and the `usage` tool: an `images` view (`/usage 7d images`, grouped by
   `user`, `session`, `model`, `day`, `runner`, `plan` as the token views are).
 - **OpenTelemetry:** `teleclaude.images.calls` and `teleclaude.images.generated`, and the prompt
-  waits as `teleclaude.permission.*` with the capability as an attribute. Logs carry ids, sizes,
+  waits as `teleclaude.permission.*` with the capability as an attribute. Each call's tokens go
+  on the GenAI token counters, one point per `gen_ai.token.modality` (`image` for the
+  provider's image parts, `text` for the rest), with `gen_ai.operation.name` `generate_content` (the conventions have no image
+  operation) and the provider as they name it (`openai`). Each call is a client span
+  (`generate_content [<model>]`) from its dispatch to its result, the child of the request that
+  asked for it, with its runner, plan, outcome and tokens (totals and
+  `gen_ai.usage.{text,image}.*`); a failure is an error with its kind
+  ([Observability](../observability.md#traces)). The runner that makes the call writes its own
+  span of it, to its own traces file: a server span, the child of the switchboard's (its trace
+  context goes with the `model-call` event), with the same attributes and tokens; in it a client
+  span per request to the provider (method, server, status) and one of the custodian's
+  `read-limits`, whose server span the custodian writes. Logs carry ids, sizes,
   counts and timings, never prompts or images.
+- **The plan's limits:** <a id="plans-limits"></a>a model call brings no usage reading, as a
+  session's turn does (`rate_limit_event`, `account/rateLimits/updated`): Codex's image endpoint
+  answers with `usage` only. So after each call that was made (a picture or the provider's
+  failure; not one refused before it was made, nor one ended or cancelled), the runner asks the
+  custodian to read the plan's limits (`read-limits`,
+  [credential custody](credential-custody.md#reading-a-plans-limits)): the custodian holds the
+  plan, and reads them from the provider's own source, if the custody adapter of the plan's
+  provider has one, with no model request. Codex's: a `codex app-server` started on the plan's
+  sign-in (its folder as `CODEX_HOME`) is asked `account/rateLimits/read`, as the bridges' budget
+  poll asks it, and its `rateLimits` (Codex's default limit, the one a session's
+  `account/rateLimits/updated` carries) become the reading's windows, limited when
+  `rateLimitReachedType` is set or a window is full. The custodian debounces the reads per plan
+  (requests during a read share one more read after it), keeps the reading as the plan's newest,
+  so every runner of the user knows it ([usage and limits](credential-custody.md#usage-and-limits)),
+  and answers with it. The read runs while the pictures go up; the runner sends the reading with
+  `model-call-result`, and the switchboard keeps it as the fact of the plan it gave the call on
+  (not one the runner names), by the runner's user and host, for `/plans`. A plan used only for
+  model tools has readings this way. A plan the custodian can't read (none but Codex
+  `codex-home` plans yet), a read that fails (logged by the custodian), or a custodian from before
+  `read-limits` (logged once by the runner) reports nothing. Image-specific limits
+  (`rateLimitsByLimitId`, such as Codex's `image_gen`) are not read: a call over one fails
+  `limited` with its reset, as before.
 - **The cap hook:** before each call, after the permission check, the switchboard asks a cap check
   with the capability, whom the call is for, the caller and the request (owner's decision). It is
   only the place such a check goes: none is designed or registered, nothing is limited. A future

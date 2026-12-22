@@ -333,6 +333,7 @@ folder the runner starts in, read when it is there, or any file you name with `-
 
 ```yaml
 dir: ~/src/project # the session's working folder; default: the folder the runner starts in
+session: true # false: no session of its own; it serves /plans, /sessions and spawns only (below)
 add-dirs: [~/src/shared-lib] # more folders the session may access (claude's --add-dir)
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (as --claude)
 harness:
@@ -403,10 +404,11 @@ teleclaude's MCP server for its tools; the tools still served only by the plugin
 a usage-limit refusal is checked against Codex's own reading of the account's limits.
 Its thread runs in Codex's `workspace-write` sandbox: it writes in its project without asking,
 and asks you for anything outside it. A `sandbox_mode` in `harness.args`
-(`-c sandbox_mode=read-only`) chooses another one instead.
+(`-c sandbox_mode=read-only`) chooses another one instead. With `custody:` its sessions run on
+Codex plans (a Codex access token; [custody](configuration.md#codex-plans)).
 `harness.args` then go to
 `codex app-server`. The keys only claude takes (`add-dirs`, `claude`, `harness.plugins`,
-`harness.settings`, `harness.tools`, `model`, `custody`, `commands`) are refused with it, rather
+`harness.settings`, `harness.tools`, `model`, `commands`) are refused with it, rather
 than left out unseen; so is `--codex`, which runs claude on Codex models through the proxy instead.
 
 The session attaches to every bot under `teleclaude.bots`, each with its roles. One of them is the
@@ -423,6 +425,35 @@ request then shows the answer, without its buttons, in all of them. Each bot's `
 holds in its own chat ("typing…" there when it is off); the other `runner:` settings (`progress`,
 `stall`, `updates`, `brief`) act on the session itself and are the runner's own bot's. The
 runner's own notices (its self-update, the Codex sign-in) go to its own bot's chat only.
+
+#### A runner with no session of its own
+
+A runner can start with nothing to run: `session: false` in its runner config. It still links to
+every bot under `teleclaude.bots` (or `--bot`'s), and it runs, as a service too, until you stop it.
+On such a bot you add plans with `/plans` (its custodian logs in to new ones), spawn sessions with
+`/spawn` or `/sessions` when you want them, and the bot's pictures can be made on its plans
+([images](images.md)):
+
+```yaml
+# ~/.config/teleclaude/services/home.yaml
+session: false
+dir: ~/work # the folder /spawn offers as the runner's own, and spawns/ goes next to it
+custody: {} # optional: run the spawns on plans (credential custody, below)
+spawn:
+  root: ~/work/spawns
+teleclaude:
+  bots:
+    my_bot: {}
+```
+
+```ini
+ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/services/home.yaml
+```
+
+Every runner, with sessions or without, has this link of its own beside its sessions', so the bot
+reaches it while none of its sessions runs there (all stopped, or not started yet). It needs a
+switchboard of this version or later; with an older one the runner says so in its log and is
+reached through its running sessions only, as before.
 
 #### Spawned sessions
 
@@ -626,7 +657,7 @@ Under the runner, your private chat with the bot is the session's terminal:
       runner:
         progress: line # none | line | each
         drafts: true # stream answers as drafts with a Stop button
-        updates: true # restart on a newly installed plugin version between turns
+        updates: true # restart on a newly installed version between turns; installed on its own: manual | ask | auto
         brief: false # a brief of each session's work in its topic (below); default off
         stall: # when to tell you a turn may be stuck; false: never
           model: 2m # no output from Claude's API
@@ -679,7 +710,14 @@ Under the runner, your private chat with the bot is the session's terminal:
   (▶️ Continue) or drop it with what waited (🗑 Drop); a message of yours goes on too, `/stop`
   drops. When Claude Code installs a newer teleclaude, the runner restarts itself on it as soon
   as nothing runs, and says so with one silent message; `--no-updates` or `updates: false` keeps
-  it on the version it started with.
+  it on the version it started with. A runner installed on its own (the installation script,
+  without Claude Code's plugin) does the same when `current` moves to another release, and
+  `updates:` says how new releases come: `manual` (as `true`), only when you run the script again;
+  `ask`, it looks for a newer release every 6 hours and asks you in your private chat with the bot,
+  with an Install button, once per version; `auto`, it installs one by itself and tells you.
+  Either way it installs as the script does, then restarts on it between turns. A runner without
+  a session of its own (`session: false`) has nowhere to ask: `ask` offers nothing there (its log
+  says so), and `auto` installs and says so in its log only.
 - **`/restart_runner`** in the session's topic restarts the whole runner, with every session of
   it, as soon as nothing runs in any of them: on the installed teleclaude version (unless
   updates are off), its config read again, no `systemctl restart` needed. `kill -USR2 <pid>`

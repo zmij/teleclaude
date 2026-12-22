@@ -256,12 +256,72 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   `-codex-device-login` into the plan's proxy folder, as `teleclaude proxy login` does today
   (through Telegram: a follow-up).
 
+## Custody adapters
+
+Credentials are the harness's, so each harness has a **custody adapter** (on its harness
+adapter, [harness adapters](harness-adapters.md#what-moves-into-the-adapters)): the provider whose
+plans it runs on, the variable of its environment a plan's token goes in by the plan's kind, and the
+variables it takes over that token (warned about, as for claude). The custodian is the same for
+every harness: it serves the kinds it knows from their own file in the plan's folder, and its
+`credentials` answer names the plan's provider and kind; the runner refuses a plan its harness's
+adapter doesn't take.
+
+| Harness     | Plans                 | The token's file              | Given as                  | Taken over it                               |
+| ----------- | --------------------- | ----------------------------- | ------------------------- | ------------------------------------------- |
+| Claude Code | claude, `setup-token` | `custody/<plan>/setup-token`  | `CLAUDE_CODE_OAUTH_TOKEN` | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` |
+| Codex       | codex, `access-token` | `custody/<plan>/access-token` | `CODEX_ACCESS_TOKEN`      | not known yet                               |
+
+A **Codex access token** follows the Claude pattern: a long-lived token made by the owner (in the
+ChatGPT workspace's settings, for Business and Enterprise workspaces), held by the custodian, given
+to the harness at each launch in its environment, with no refresh and the user's own `~/.codex`
+sign-in untouched. A ChatGPT sign-in (Plus, Pro) needs a refresher; for claude on Codex models it is
+the plan's proxy (step 6). A `codex-home` plan (a Codex CLI sign-in the CLI refreshes itself) is
+served as its folder, for model calls only ([model tools](model-tools.md)); a ChatGPT sign-in for
+Codex's own sessions is a later kind. Not checked
+yet: a real access token through `codex app-server`, and which variables Codex takes over it.
+
+### Reading a plan's limits
+
+A custody adapter may also **read a plan's limits** (`readLimits`): from the provider's own source,
+with no model request, on the plan's sign-in in its folder. The custodian does the reading, as it
+holds the plan: a runner asks it with `read-limits` (after a model call on the plan,
+[model tools](model-tools.md#plans-limits)), and the custodian reads by the adapter of the plan's
+provider, keeps the result as the plan's newest reading (as a turn's `reading`) and answers with
+it: the windows, limited or not, the reset, and when it was read. Codex's adapter reads a
+`codex-home` plan's: a `codex app-server` with the plan's folder as `CODEX_HOME`, asked
+`account/rateLimits/read`. Any other plan (a Claude plan, an `access-token` one, whose sessions
+report their own, a kind not served, one with a problem) is answered with no reading, as is a read
+that fails (logged in the custodian's log); a plan it doesn't have is an error.
+
+Reads are **debounced per plan**: a request while none of the plan's reads runs starts one; the
+requests that come while it runs share one more read after it, whose result answers them all (a
+read that began before a request can't answer it: the call behind the request may have spent the
+plan after the read began). So a burst of calls on a plan makes at most two reads at a time, and no
+clock is involved. A read takes as long as the provider's answer (`codex app-server` has its own
+deadline): it holds neither a `stop` nor the connection's next request, and the runner asks without
+the client's deadline, outside its one-at-a-time queue.
+
+While traces are on, the runner's `read-limits` carries its span's W3C trace context
+(`traceparent`, `tracestate`), and the custodian writes a server span of the read, that span's
+child, to `custodian.traces.jsonl` ([Observability](../observability.md#traces)); a request
+without one starts a trace of its own, and an older custodian ignores it.
+
+A custodian from before `read-limits` doesn't know the request: it closes the connection (and
+since then, a custodian answers a request of a type it doesn't know with an error). The runner
+takes either as no reading, logged once until a read works again; the runner's version check
+restarts a custodian of another version anyway.
+
 ## Usage and limits
 
 - The switchboard knows each plan exists and its usage and limits: **plan facts**, reported by the
   custodian. A session reports the plan it uses; its budget comes from that plan's facts.
 - **Turns first:** usage and limits a turn brings (`rate_limit_event`) are recorded as the plan's
   facts; the runner passes them to the custodian, and the newest reading wins.
+- **Model calls too:** a model call on a plan (an image, [model tools](model-tools.md#plans-limits))
+  brings no reading, so after it the runner asks the custodian to read the plan's limits
+  ([above](#reading-a-plans-limits); Codex: `account/rateLimits/read`, no model request); the
+  custodian keeps the reading, and the runner sends it with the call's result to the switchboard
+  as the plan's fact, as a turn's. A plan used only for model tools has readings this way.
 - **Polls for the rest:** a plan no turn has read within the interval is polled, on one
   configurable interval for all plans, whether or not a session of this user is on it: the account
   may be in use elsewhere.
@@ -345,8 +405,17 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    the token roll-up keeps it ([Metering](../metering.md#the-runner-and-the-plan)). Built from the
    readings: a runner's usage report (`limits`) names the plan the session's `claude` was started
    on, and the switchboard keeps the newest reading per custodian and plan in its store
-   (`plan_facts`), for [the `/plans` dialogue](#the-plans-dialogue). The polls for plans no turn
-   reads are not built.
+   (`plan_facts`), for [the `/plans` dialogue](#the-plans-dialogue). A model call's reading of
+   its plan, taken after the call ([model tools](model-tools.md#plans-limits)), comes with its
+   `model-call-result` and is kept the same way, for the plan the switchboard gave the call on.
+   The polls for plans no turn reads are not built.
+   Also built, in the custodian: each turn's reading of its plan's limits goes there (the
+   `reading` request), each model call's is read there (`read-limits`, debounced per plan), the
+   newest per plan is kept in memory and listed with the plans, and the
+   runners use them: a used-up plan isn't offered or switched to until its reset, and the runner
+   config's `custody.on-limit: switch` switches a session off a plan that runs out by itself
+   (`offer`, the default, is the owner's press), and before a turn on a plan known to be used
+   up. Left: the polls.
 5. **Adding Claude plans** through Telegram. Built in [the `/plans` dialogue](#the-plans-dialogue)
    (spawn protocol 8, `custody-login-*` queries; the custodian's `login-start`, `login-code`,
    `login-wait`, `login-cancel`): `claude setup-token` under `script` in a throwaway
@@ -381,8 +450,12 @@ the plan's `allow:` through the custodian), 🔌 Detach and 🗑 Delete.
 - **Reaching custodians:** the design has each custodian connect to the switchboards as a client;
   that connection isn't built. The dialogue reaches custodians through the runners linked to the
   bot instead (spawn protocol 7, `custody-*` queries over the existing spawn-query exchange): one
-  runner per `user@host`, the owner's own or a trusted user's. A user whose runner isn't linked is
-  not reached; a custodian is started on demand by the runner, as for a launch.
+  runner per `user@host`, the owner's own or a trusted user's. A runner is linked through
+  [its own link](headless-runner.md#the-runners-own-link) whether or not a session of it runs, so
+  a runner with no session (`session: false`) reaches its user's custodian: the owner starts the
+  bot with such a runner, adds plans in `/plans`, and spawns sessions on them later. A user whose
+  runner isn't linked is not reached ("No runner is attached" when the bot has none); a custodian
+  is started on demand by the runner, as for a launch.
 - **Detach** takes the plan off this bot's list. **Delete** lists the bots whose configs name the
   plan, then the custodian removes the entry from `custody.yaml` (keeping comments) and the plan's
   folder, and the plan is taken off those bots' lists (unless another reached custodian still has
@@ -395,7 +468,8 @@ the plan's `allow:` through the custodian), 🔌 Detach and 🗑 Delete.
 The owner's decision ([model tools](model-tools.md#the-opt-in-on-the-plan)): a plan says which
 model tools its account may be spent on, `allow: [images.generate]` in `custody.yaml`, and runners
 make those calls only on plans that allow them; a runner whose config has no `custody:` makes
-none. A runner checks its user's plans (all of them, not only its sessions' lists) when it starts
+none (as built, unless its bot has a plan list: the list turns custody on, when the runner starts
+or, for a runner that started without one, once the bot gets one in `/plans`). A runner checks its user's plans (all of them, not only its sessions' lists) when it starts
 and when it spawns a session, and reports what its harnesses can serve on them.
 
 Codex plans weren't served, and their proxies (step 6) aren't built, so a Codex plan serves model

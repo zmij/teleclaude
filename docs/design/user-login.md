@@ -1,6 +1,7 @@
 # Telegram user login over MTProto: design
 
-Status: draft, revised after the owner's first review; nothing built. The owner's brief is under
+Status: draft, revised after the owner's first review; steps 2 to 4 built (the envoy on the host,
+its login through the bot, and use 1, the backfill: [Steps](#steps)). The owner's brief is under
 [Why](#why), the owner's decisions under [Decided](#decided); what this draft still chooses on its
 own is under [Assumptions for review](#assumptions-for-review), and what is open under
 [Open questions](#open-questions). Reading and writing groups live, full impersonation and paid
@@ -51,7 +52,11 @@ The owner's decisions on the first draft's questions (2026-12-21):
    with secretary mode, within what chat automation lets the bot do; the login doesn't take them.
 3. **Fetching history is user-triggered only.** A tool that pulls a chat's history through the
    account runs only on the user's word: a Telegram command of theirs, or a harness command that
-   asks them to acknowledge it. No session starts one on its own.
+   asks them to acknowledge it. No session starts one on its own. _Changed 2026-12-22 (the
+   owner's decision):_ the owner's **lazy backfill** setting is such a word: with it on (in
+   `/backfill`, or the config's `envoy.lazy-backfill`), a person's first message in a private chat
+   no backfill read yet starts a backfill of that chat, as far back as the owner chose. The
+   owner turns it on; a session still never starts one.
 4. **Read marks are configuration**, and concern only the (deferred) live feed of the account; the
    secretary's live updates come through chat automation and aren't affected.
 5. **Groups and channels are an allowlist** (when groups are built): only those listed are read,
@@ -63,13 +68,45 @@ The owner's decisions on the first draft's questions (2026-12-21):
    message read for one bot isn't fetched again for another.
 8. **The account login has its own management**, not `/plans`: `/plans` manages LLM providers'
    credentials, and a personal Telegram account is not one.
-9. **The library is mtcute with `@mtcute/node`**, its `better-sqlite3` contained in the account
-   service ([The library](#the-library)).
+9. **The library is mtcute with `@mtcute/node`**, its `better-sqlite3` contained in the envoy
+   ([The library](#the-library)).
 10. **Messages read through the account are stored with the secretary's private messages** in the
     switchboard, one record, marked by source ([What the switchboard stores](#what-the-switchboard-stores)).
 11. **Deferred:** the live subscription to the account's updates (reading and writing groups),
     full impersonation, and paid messages. Their design stays in this document; nothing of them is
     built yet.
+12. **The service is the envoy** (`teleclaude envoy`, `envoy.yaml`, a bot's `envoy:`): it acts on
+    the owner's account for the owner's bots.
+13. **Secrets in the chat without a web server** (2026-12-22): a bot with no Mini App pages (no
+    `apps.public-url`) takes the api_hash and the 2FA password in the chat, as the dialogue's
+    secret answers: deleted the moment they arrive, stored nowhere (not in the message history
+    either), passed to the envoy alone. The phone login is offered only with the page: Telegram
+    invalidates a code sent in any chat, so without pages the login is by QR code only. `/envoy`
+    says up front which way the secrets go, so nothing fails halfway.
+14. **No account name step** (2026-12-22): the setup names a new account itself (`personal`, else
+    `personal-2`, ...), provisionally: decision 15 renames it once it logs in.
+15. **One account per Telegram user, named after its username** (2026-12-22;
+    [as built](#one-account-per-telegram-user)):
+    - `envoy.yaml` is **one registry** of the OS user's accounts, shared by all its bots: one entry
+      per logged-in Telegram user, keyed by the username once logged in. Bots refer to an entry
+      (`envoy: { account }`); an entry lists the bots it serves.
+    - **Renamed after login** to the Telegram username, lowercased and within the account name's
+      rules. With no username the name stays (no other derivation); when the name is taken, it
+      stays and the login says so.
+    - **The rename is coordinated:** the client stopped, the key renamed in `envoy.yaml` (comments
+      kept), the folder renamed, an audit entry, the client started again, and every linked
+      switchboard told (`account-renamed`), each rewriting its bot's `envoy.account` as the setup
+      writes it and linking again. Crash-safe.
+    - **A duplicate is merged** into the user's existing account: the bot added to its `bots`, its
+      session kept, the duplicate's session logged out and its folder removed, the owner told.
+    - **Provisional entries** (`personal`, `personal-N`, never logged in) are listed in `/envoy` as
+      not logged in, with a way to remove them (through the envoy, the owner only); a fresh setup
+      reuses one with the same api_id.
+    - **The walkthrough offers every existing account** ("🔗 Use account X (@username)"): choosing
+      one adds the bot to it through the envoy and writes the bot's side, with no new login if the
+      account is logged in.
+    - **Every programmatic write** to a config, settings or `envoy.yaml` file changes only the key
+      it sets; the rest stays byte for byte, comments in place.
 
 ## Goals and non-goals
 
@@ -252,13 +289,16 @@ FloodWait defaults and storage from the packages' own type declarations.
 **Chosen: mtcute**, as `@mtcute/node` (its Node platform, TCP transport, crypto and SQLite
 storage), with `better-sqlite3` as it comes:
 
-- **The native dependency stays in the account service.** The service is a process and a bundle
+- **The native dependency stays in the envoy.** The envoy is a process and a bundle
   of its own, so `better-sqlite3` (a node-gyp addon) is loaded there and nowhere else: the
   switchboard, the bridge, `ctl` and the runner keep no native code. The project denies
   dependencies' build scripts unless listed under `allowBuilds` in `pnpm-workspace.yaml` (only
   `esbuild` is today), so `better-sqlite3` gets an entry there. A native addon can't be bundled by
-  esbuild: it stays external to the service's bundle, and the release, which today ships bundles
-  without `node_modules`, has to carry or install it for the service; how is for step 2.
+  esbuild: it stays external to the envoy's bundle (`dist/envoy.mjs`). The release still ships
+  bundles without `node_modules`: `teleclaude envoy install` installs the library (`@mtcute/node`
+  and `better-sqlite3`, the versions the bundle was built with) with npm into the user's data
+  folder (`~/.local/share/teleclaude/envoy-library`), where the envoy loads it; a checkout loads
+  its own `node_modules`.
 - **Maintained, current layer, TypeScript first, MIT.**
 - **Updates with gap recovery**, which the deferred reader of groups needs, and FloodWait handled
   per call.
@@ -283,9 +323,11 @@ storage), with `better-sqlite3` as it comes:
 
 Following custody's pattern ([credential-custody.md](credential-custody.md#the-model)):
 
-- **Per OS user**, in the user's config folder: `~/.config/teleclaude/accounts.yaml` (the accounts:
-  a name, the api_id, which bots each serves, no secret) and `~/.config/teleclaude/accounts/<name>/`
-  (mode 700: the api_hash, and the library's SQLite database with the auth key, mode 600).
+- **Per OS user**, in the user's config folder: `~/.config/teleclaude/envoy.yaml` (under
+  `accounts:`, each account's name, its api_id and which bots it serves, no secret) and
+  `~/.config/teleclaude/envoy/<name>/` (mode 700: `api-hash`, the library's SQLite database
+  `session.sqlite` with the auth key and the envoy's cache, and the audit log `audit.jsonl`, all
+  mode 600).
 - **The service checks** the folder and files at each start, as the custodian does: owned by the
   user, no link, not readable or writable by others; otherwise it refuses to start the account.
 - **Never handed out.** No request returns the key or the api_hash, and nothing writes them to the
@@ -316,31 +358,123 @@ Two flows, both ending with the key stored and the bot's owner told:
 Through the owner's bot, in the account's own management (not `/plans`, which manages LLM
 providers' credentials):
 
-- The owner starts it in the private chat with the bot, in a dialogue of the account service's
+- The owner starts it in the private chat with the bot, in a dialogue of the envoy's
   (its name is for step 3): log in, see the account's state, log out.
 - The service runs the flow; the switchboard only relays the QR image or the page's link to the
   owner, and the page's answer to the service.
 - **The code and the password go through the login page**, a Mini App page, never a chat message;
   the page is never the bot's main Mini App, the one its profile and launch link open
-  ([decided](#decided)). They pass the switchboard in transit only, unless the page posts straight
+  ([decided](#decided)). _Changed 2026-12-22 (decided 13):_ a bot without pages takes the api_hash
+  and the password in the chat as secret answers, deleted at once, and offers the QR login only. They pass the switchboard in transit only, unless the page posts straight
   to the service, which has no listener of its own today; whichever is more straightforward, in
   step 3.
-- On the host: `teleclaude account login <name>` in a terminal, the code and password read without
+- On the host: `teleclaude envoy login <name>` in a terminal, the code and password read without
   echo, like custody's "the custodian's command on the host".
+
+#### The login through the bot, as built
+
+- **The dialogue is `/envoy`**, in the owner's command menu, in the private
+  chat only, like `/plans`: the account's state and link, log in with a QR code or by phone, log
+  out (asked first).
+- **A link before the login.** The envoy links an account to its bots whatever its state: without
+  a user id while it isn't logged in (the switchboard then knows the link and its state, and can
+  ask for a login), and registers again on the same link when it logs in or out. The switchboard
+  checks the owner when a user id comes; a login as someone else closes the link with the reason,
+  and the account stays logged in on the envoy until the owner logs it out on the host (the
+  switchboard has no way to log it out but through the link it just refused).
+- **The wire:** the switchboard pushes events on the link (`envoy-login`, `envoy-login-answer`,
+  `envoy-login-cancel`, `envoy-logout`); the envoy tells each step back with an `account-login`
+  request, taken only from that account's own link. The envoy takes an answer or a cancel only
+  from the link that started the login, and cancels a link's logins when it closes.
+- **The page takes the api_hash too**, not only the phone number, the code and the password: the
+  first login from the bot needs it, and it is as secret as the password. Each question is a
+  one-shot link of kind `envoy`, for the owner only, opened as a Mini App from a `web_app` button
+  (so private chats only; the page checks the launch data's user is the owner), one answer of the
+  protocol's `LOGIN_ANSWER`, 30 minutes like a secret link. The answer is held in the switchboard
+  only while it is passed to the envoy; the page logs the link's hash and what it asked.
+- **The QR code** is a photo the switchboard draws from the `tg://login` link (`qrcode`), sent
+  protected, edited in place as the token renews, deleted once the login ends however it ends.
+  Tapping the link on the phone itself isn't offered: unchecked (step 1).
+- **The setup from the bot.** `/envoy` is in the owner's menu whether or not the bot names an
+  account; without one it walks the owner through registering an app at my.telegram.org, takes
+  the api_id in the chat (a typed answer of the dialogue, deleted from the chat at once in case the
+  api_hash is pasted, never stored or routed), or an account of `envoy.yaml` to join; a new
+  account is named without asking (`personal`, else `personal-2`, ...). Its end writes both sides, the owner's actions being the opt-in: the
+  bot's `envoy: { account }` by the switchboard, into its config as `/plans` writes its plan list
+  (a config key, no runtime setting beside it; a managed bot, with no section, is refused), then
+  `account-add` on the envoy's **socket** (there is no link before the account exists): the envoy
+  edits its own `envoy.yaml` as a YAML document (comments and other accounts kept, mode 600, the
+  same checks as a hand edit: one account per bot, an account's api_id unchanged), makes the
+  account's folder (700) and records the addition in its audit log, syncs, and answers once the
+  link to the bot is made or refused. The switchboard starts the envoy for it when none runs, and
+  restarts one of another version, as a runner does (`ensure`), as it already starts the
+  custodian. The login then starts at once; its first question is the api_hash, on its page (without
+  pages: in the chat, as a secret answer, and the login by QR code only).
 
 ### Ending a login
 
-- **From the service:** `auth.logOut`, the folder deleted. Revoking from the owner's other devices
+- **From the envoy:** `teleclaude envoy logout <name>`: `auth.logOut`, the database deleted (the
+  api_hash and the audit log stay). Revoking from the owner's other devices
   (Settings, Devices) works as well: the service then sees `SESSION_REVOKED` or
   `AUTH_KEY_UNREGISTERED`, stops the account and tells the owner.
 - **The new session's announcement** (`updateNewAuthorization`, possibly unconfirmed) is the owner's
   to answer in their own apps; the service doesn't confirm itself.
 
+### One account per Telegram user
+
+As built ([decided](#decided), 15). After every login that ends (`done`), from the bot or the
+host, the envoy identifies the account, on its sync chain and then under the account's lock, as
+every other change of `envoy.yaml`:
+
+- **Another account of the envoy is logged in as the same Telegram user** (or flood-waiting): this
+  one is merged into it.
+- **Otherwise**, the name becomes the username, lowercased, if it is a valid account name and no
+  `envoy.yaml` entry, account the envoy holds or leftover folder has it; else the name is kept
+  (`kept: "no-username"` or `"taken"` on the login's end, which the dialogue and the CLI show).
+
+**The order of a rename**, chosen so that a stop at any point is finished by the next start:
+
+1. **The journal** (`envoy/renames.json`: `from`, `to`, `merged`, the bots still to tell) is written
+   first. Every later step is idempotent and checks the files' state rather than trusting memory.
+2. The account's backfills stop and its client closes, so nothing writes the folder.
+3. **The folder** is renamed, if `from`'s exists and `to`'s doesn't.
+4. **The key** is renamed in `envoy.yaml`, if `from` is there and `to` isn't, as a text edit of the
+   key alone.
+5. The audit entry (`rename`, with `from` and `to`), in the account's log.
+6. **The switchboards** are told on `from`'s links (`account-renamed`); each rewrites its bot's
+   `envoy.account` (a no-op when it names `to` already) and moves what its store keeps under the
+   old name (the record's connection, the notes' file ids, the chats backfilled). A bot that
+   answered is dropped from the journal.
+7. `from`'s links close; the account is held as `to` and its client starts again; its new links
+   tell each bot still in the journal before they register.
+
+Each sync of the envoy (at start, and after each change of `envoy.yaml`) re-reads the journal and
+finishes steps 3 and 4 for each record, and the links hand the pending bots their rename when they
+connect; a record goes once every bot took it. A stop before step 1 leaves the old name, which
+the next login renames again.
+
+**A merge** follows the same journal: the duplicate's session is logged out of Telegram (so it
+doesn't linger under Devices), its client closed, its bots added to the existing account's `bots`
+and its entry removed in one write of `envoy.yaml`, its folder removed, an audit entry (`merge`)
+in the existing account's log, and the switchboards told with `merged: true`. Recovery finishes
+the file steps; a leftover folder with a session in it is removed and the log says to end that
+session under Devices, since its logout was not certain. The merge asks no confirmation: it loses
+nothing, the merged session having been made a moment before, and the owner is told on the
+login's end and by each bot's notice.
+
+**Removing a provisional entry** (`account-remove`, the owner from `/envoy`) is refused while the
+account is logged in, flood-waiting or logging in; otherwise the links are told
+(`account-removed`, each bot dropping its `envoy:`), then the folder goes, then the entry: a stop
+in between leaves an entry without a folder, the same as one never logged in.
+
+Spans `account rename` and `account merge` (the envoy) and `envoy account renamed` (the switchboard)
+carry the account names (the username, once renamed) but no user id.
+
 ## The service and its wiring
 
 ### The process
 
-- **The account service**: one process per OS user (`teleclaude account run`), holding that user's
+- **The envoy**: one process per OS user (`teleclaude envoy run`), holding that user's
   accounts, one MTProto client each; started on demand like the custodian, or as a user service.
   One client per account keeps one owner of the auth key and its update stream (inferred: two
   clients on one key would compete for updates).
@@ -350,7 +484,7 @@ providers' credentials):
   custodian's.
 - **To the switchboards:** it connects to the switchboard of each bot its accounts serve as a client
   (as the bridge and the custodian are designed to), on the owner's private socket, and registers
-  as an account service, naming the account. A switchboard of another OS user doesn't take it: the
+  as the envoy, naming the account. A switchboard of another OS user doesn't take it: the
   account is the owner's, and the switchboard runs as the owner.
 - **Its own cache:** what it fetched (a chat's history, its peers) is kept in the account's
   database, so when several bots use one account, a message read for one isn't fetched from
@@ -364,35 +498,37 @@ A bot uses an account only when both sides say so:
 # The bot's config
 telegram:
   my_bot:
-    user-login:
-      account: personal # an account of accounts.yaml
+    envoy:
+      account: personal # an account of envoy.yaml (built)
       backfill: true # use 1
       groups: [] # use 2 (deferred): the allowlist of groups and channels
       impersonate: false # use 3 (deferred)
 ```
 
 ```yaml
-# ~/.config/teleclaude/accounts.yaml
+# ~/.config/teleclaude/envoy.yaml
 accounts:
   personal:
     api-id: 1234567
     bots: [my_bot] # the bots this account serves
 ```
 
-Each use is off until named; `groups` reads nothing unless a group or channel is listed. The keys
-are a sketch for review.
+Each use is off until named; `groups` reads nothing unless a group or channel is listed. Only
+`account` is built (step 2); the uses' keys are a sketch for review and come with their uses.
 
 ### Requests and events
 
 Following [Adding a request end to end](../../AGENTS.md#architecture-notes): requests in
 `src/shared/protocol.ts`, the switchboard's handlers, `ctl` verbs, tools in the plugin.
 
-- **Service to switchboard:** `account-hello` (the account's name and its Telegram user id, checked
+- **Service to switchboard:** `envoy` (built: the account's name and its Telegram user id, checked
   against the bot's `owner-id`: [assumption 4](#assumptions-for-review)), `account-history` pages
   (a backfill's answers), `account-action` (the record of an action taken, below), `account-state`
-  (logged in, revoked, flood-waiting until, frozen). Deferred with groups: `account-message` (a
-  message read live: chat, sender, text, kind, the `mentioned` flag).
-- **Switchboard to service:** `history` (a chat's messages after a cursor) and `dialogs` now;
+  (built: logged in or out, revoked, deactivated, frozen, flood-waiting until, unavailable; the
+  owner hears of the changes as notices). Deferred with groups: `account-message` (a message read
+  live: chat, sender, text, kind, the `mentioned` flag).
+- **Switchboard to service:** `history` (a chat's messages after a cursor) now (no `dialogs`:
+  the backfill reads no chat list);
   deferred: `send`, `edit`, `delete`, `read` (mark read). Each carries who asked (the owner's
   command, or a session's identity and role with the owner's acknowledgement) for the record.
 - **History on the user's word only** ([decided](#decided)): the switchboard passes a `history`
@@ -429,7 +565,8 @@ mentions the owner is still data: the mention says who it was for, not what to d
 update state:
 
 - **Reads in bulk:** a history fetch (`messages.getHistory`, per chat, with the range and the
-  count), the chat list (`messages.getDialogs`), a peer's or chat's full info.
+  count), a peer's or chat's full info. The backfill reads nothing but the history (no chat
+  list, no contacts, no user lookup; see [the backfill, as built](#the-backfill-as-built)).
 - **Read marks:** `messages.readHistory` and the like (deferred, with the live feed).
 - **Writes** (deferred): sending, editing, forwarding and deleting messages, reacting, voting;
   joining and leaving chats.
@@ -440,16 +577,17 @@ update state:
 A message arriving in the (deferred) live feed isn't an action; a fetch is. Each action is recorded
 twice:
 
-- **In the service's own log**, in the account's folder: the time, the method, the chat and message
+- **In the envoy's own log** (`audit.jsonl`, built), in the account's folder: the time, the method, the chat and message
   ids, who asked (bot, session identity and role, or the owner), the outcome (done, refused,
   flood-waited, failed); ids only, never texts, as the project's logs.
-- **In the switchboard's store** (`account-action`), for the owner to see from Telegram.
+- **In the switchboard's store** (`account-action`), for the owner to see from Telegram; not built
+  in step 2, which has no action but the login (its retention is [open](#open-questions)).
 
 ## The three uses
 
 ### 1. History backfill of private chats
 
-**Reading:** `messages.getDialogs` lists the chats; `messages.getHistory` pages a chat's messages
+**Reading:** `messages.getHistory` pages a chat's messages
 "ordered by date (descending)", with `offset_id`, `offset_date`, `min_id` and `max_id`
 ([messages.getHistory](https://core.telegram.org/method/messages.getHistory)); a `limit` "typically
 between 1 and 100" ([Pagination](https://core.telegram.org/api/offsets)). Telegram's takeout API
@@ -457,7 +595,7 @@ between 1 and 100" ([Pagination](https://core.telegram.org/api/offsets)). Telegr
 is enough.
 
 **On the owner's word:** a backfill runs only when the owner starts it, for the chats they name or
-all of chat automation's ([decided](#decided)). It marks nothing read: `getHistory` doesn't, and
+all of chat automation's, or by the owner's lazy backfill setting ([decided](#decided), 3). It marks nothing read: `getHistory` doesn't, and
 the service doesn't call `messages.readHistory` for it.
 
 **Limits:** none published; `FLOOD_WAIT_X` as it comes. Secret chats aren't readable. Messages
@@ -491,6 +629,82 @@ Two points:
   owner's own chat, the same as MTProto's, so (chat, message id) is the key; the import skips what
   the record has. Edits seen only through history carry the latest text, not the earlier versions
   chat automation recorded.
+
+#### The backfill, as built
+
+- **The owner's word:** `/backfill` (`src/switchboard/backfill-form.ts`), a dialogue in the
+  owner's private chat: the people chosen with Telegram's own user picker (a request-users
+  keyboard, up to 10 a press, the picks adding up; `users_shared` brings their ids, names and
+  usernames at no cost to the account; the picker is the only way in, no list of chats, not even
+  the record's: the owner's ruling; the prompt, the owner's `users_shared` message and the
+  keyboard are deleted once the pick is taken), the span (1, 3 or 6 months, 1 year, the full
+  history, or typed), a confirmation, then the run, whose progress and stop the dialogue shows; or
+  `/backfill [span] [chat ...]` at once (no chats named: it says to choose them). `/envoy` only opens it. No session tool or harness command
+  starts one; the harness command acknowledged by the owner is not built. Without `secretary:`
+  there is no record to import into, and the backfill doesn't start. No `backfill:` key in the
+  bot's config: the owner's press is the opt-in.
+- **The lazy backfill** (decided 3, changed 2026-12-22): the owner's setting in `/backfill` (the
+  bot-settings store's `envoy-lazy-backfill`), or the config's `envoy.lazy-backfill`, which wins:
+  off (the default), or a span (1 year when turned on without one) or the full history. Secretary
+  mode tells the backfill of a person's new message (not the owner's, not an edit, not a bot's);
+  a chat no backfill read (the store's `envoy_backfilled`, schema 79: each chat a run read, with
+  how far back; a longer run later extends it) and not taken since the switchboard started waits
+  for the next lazy run. Batched: whatever waits when a run can start goes in one run (one in
+  flight, one trailing), with no timer and no cap. An owner's backfill asked while a lazy one runs
+  waits for it, ahead of the lazy chats. Quiet: no progress message; the owner hears only of a
+  failure (the same failure twice in a row once).
+- **What follows:** each chat's import is handed on to the extensions as an observed
+  `secretary-imported` event (the chats, `since`, `until`; never a text), as each chat is done, and
+  for a chat read only in part at the run's end. The knowledge extension reads it through its
+  backfill's job (an import job: its project that collects `secretary`, only those chats, that
+  span; `sdk.history.secretaryMessages` takes `chats`), not a second pipeline: the job already
+  reads the record chat by chat, at its pace, skipping what was seen live or read, and transcribes
+  the notes first (with `transcribe-live`). One job at a time; imports told meanwhile wait as one
+  trailing job. The hand-off is a span under the run's, and the extensions are told inside it, so
+  the work they start from it is traced under the run. The extensions say what follows an import
+  and how it stands through their status (`imports`), which `/backfill` shows; model calls stay in
+  the extension.
+- **Transcribing the notes** (the owner's checkbox in `/backfill`, off by default; locked without
+  `transcribe:`; never for a lazy run): each page's notes without a stored transcript or a failed
+  attempt, that the transcriber takes, join the run's queue as the page is imported
+  (`EnvoyBackfills`), which feeds the bot's transcriber one note at a time, never awaited by the
+  reading. The transcriber is serial anyway; feeding it one at a time keeps the queue where Stop
+  can drop it, and lets live notes in between; no limit of its own. A note goes through the
+  secretary role's path (`secretaryNoteTranscript`: a stored transcript reused, a failure stored,
+  one run per note at a time however many ask). The reading's end ends the run for the owner and
+  the dialogue (its closing line); the progress message (one per run) goes on to the queue's
+  end, and the run's span with it, so the transcriptions' spans are its children and its
+  attributes carry the counts (`notes.queued`, `.transcribed`, `.failed`, `.dropped`). A chat's
+  `secretary-imported` hand-off waits for its queued notes, so the knowledge extension's import
+  job finds their transcripts. Stop and a closed link drop the notes still queued.
+- **The wire:** the switchboard pushes `envoy-history` (the run, the chats, `since`) and
+  `envoy-history-cancel` on the account's link; the envoy answers with `account-history` requests
+  (a page of a chat's messages, a chat done or failed, a flood wait, done or failed), the next one
+  sent once the switchboard answered the last (the page is imported by then). The chats are user
+  ids, taken as they are: the peer comes from the library's own session storage, and a chat whose
+  peer it doesn't have fails with that reason; nothing is fetched to learn it (no chat list, no
+  `users.getUsers`, no username lookup: the owner's ruling, as an account with a thousand
+  contacts would only meet flood waits). Picking costs no MTProto call; a run's only calls are
+  its `messages.getHistory` pages. One backfill per account at a time.
+- **The cache (decided 7):** each fetched message, and each chat's fetched span (contiguous, from
+  its oldest to its newest message, and whether it reaches the chat's start). A backfill tells
+  the cached span first, fetches what is newer, then what is older down to `since` or the start;
+  the span grows page by page, so a stopped run goes on where it stopped, and a second bot reads
+  from the cache.
+- **Flood waits:** the library waits out short ones itself; a longer `FLOOD_WAIT_X` comes back to
+  the backfill, which tells it (the owner sees it), waits the X seconds and asks the same page
+  again. No limit of its own.
+- **The record:** `business_messages` gains `source` (`business`, `envoy`); backfilled rows are
+  stored under the connection id `envoy:<account>`, received at the import's time (so secretary
+  mode's retention counts from the import). The import skips a (chat, message id) the record holds
+  from any source; a later live edit of a backfilled message is recorded by chat automation, and
+  the record read back (`SecretarySource`) gives its copy only. `/secretary`'s chat list and the
+  secretary role's history read chat automation's connection only, so they don't show the
+  backfilled messages yet.
+- **Voice and video notes** are recorded with an `envoy:<account>:<chat>:<message>` file id; the
+  transcriber asks the envoy (`envoy-media`, answered by `account-media`) to download such a file
+  into its private folder, and the envoy downloads only a note its cache has from a backfill. The
+  knowledge backfill's existing transcription of the secretary chats' notes needs nothing more.
 
 ### 2. Reading and writing groups as the owner (deferred)
 
@@ -613,14 +827,14 @@ authorization](https://core.telegram.org/api/auth), "reserved phone number prefi
    phone login with 2FA from a script; that a code sent in a chat is invalidated (as documented);
    whether tapping `tg://login` on the phone works; that chat automation and MTProto give the same
    message ids; the flood waits a `getHistory` backfill meets.
-2. **The service on the host:** its own bundle with `better-sqlite3` (`allowBuilds`, and how the
-   release ships it), `accounts.yaml`, the folder checks, `teleclaude account login` in a
+2. **The envoy on the host** (built): its own bundle with `better-sqlite3` (`allowBuilds`, and how the
+   release ships it), `envoy.yaml`, the folder checks, `teleclaude envoy login` in a
    terminal, the connection to a switchboard, `account-state`, the audit log, the cache. No use
    yet.
-3. **The login through the bot:** the account's management dialogue, the QR image, the Mini App
-   page for the code and password.
-4. **Use 1, backfill:** private chats imported into the secretary record on the owner's word, read
-   by the knowledge backfill through its existing seam.
+3. **The login through the bot** (built): the account's management dialogue (`/envoy`), the QR
+   image, the Mini App page for the code and password ([as built](#the-login-through-the-bot-as-built)).
+4. **Use 1, backfill** (built): private chats imported into the secretary record on the owner's word, read
+   by the knowledge backfill through its existing seam ([as built](#the-backfill-as-built)).
 
 Deferred, not scheduled: use 2 (reading groups live from the allowlist, then writing, once #258
 says who may), paid messages, and use 3 (impersonation, once #258 says who may switch it on and
@@ -630,13 +844,14 @@ what it allows).
 
 1. The service is per OS user, holding all that user's accounts, like the custodian; the
    alternative is a process per account.
-2. Its files follow custody's: `accounts.yaml` with no secret, `accounts/<name>/` mode 700, files
+2. Its files follow custody's: `envoy.yaml` with no secret, `envoy/<name>/` mode 700, files
    600, refused when others could read them.
 3. It connects to the switchboards as a client, as the custodian is designed to; the switchboard
    never connects out to it.
-4. The account must be the bot's `owner-id`; a bot opts in by `user-login:` in its config, and the
+4. The account must be the bot's `owner-id`; a bot opts in by `envoy:` in its config, and the
    account's file names the bots it serves: both sides say so.
-5. The name: "account service", `teleclaude account`.
+5. ~~The name~~: decided, the envoy (`teleclaude envoy`), by the owner on 2026-12-21
+   ([Decided](#decided) 12).
 
 ## Open questions
 

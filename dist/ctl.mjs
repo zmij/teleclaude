@@ -49,11 +49,11 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap4 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap6 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
-    var isScalar = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
-    var isSeq = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
-    function isCollection(node) {
+    var isScalar2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
+    var isSeq3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
+    function isCollection2(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
           case MAP:
@@ -62,8 +62,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    __name(isCollection, "isCollection");
-    function isNode(node) {
+    __name(isCollection2, "isCollection");
+    function isNode2(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
           case ALIAS:
@@ -74,8 +74,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    __name(isNode, "isNode");
-    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
+    __name(isNode2, "isNode");
+    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar2(node) || isCollection2(node)) && !!node.anchor, "hasAnchor");
     exports.ALIAS = ALIAS;
     exports.DOC = DOC;
     exports.MAP = MAP;
@@ -85,13 +85,13 @@ var require_identity = __commonJS({
     exports.SEQ = SEQ;
     exports.hasAnchor = hasAnchor;
     exports.isAlias = isAlias;
-    exports.isCollection = isCollection;
+    exports.isCollection = isCollection2;
     exports.isDocument = isDocument;
-    exports.isMap = isMap4;
-    exports.isNode = isNode;
+    exports.isMap = isMap6;
+    exports.isNode = isNode2;
     exports.isPair = isPair;
-    exports.isScalar = isScalar;
-    exports.isSeq = isSeq;
+    exports.isScalar = isScalar2;
+    exports.isSeq = isSeq3;
   }
 });
 
@@ -2096,7 +2096,7 @@ var require_YAMLMap = __commonJS({
       return void 0;
     }
     __name(findPair, "findPair");
-    var YAMLMap = class extends Collection.Collection {
+    var YAMLMap2 = class extends Collection.Collection {
       static {
         __name(this, "YAMLMap");
       }
@@ -2216,7 +2216,7 @@ var require_YAMLMap = __commonJS({
         });
       }
     };
-    exports.YAMLMap = YAMLMap;
+    exports.YAMLMap = YAMLMap2;
     exports.findPair = findPair;
   }
 });
@@ -2226,18 +2226,18 @@ var require_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/map.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLMap = require_YAMLMap();
+    var YAMLMap2 = require_YAMLMap();
     var map2 = {
       collection: "map",
       default: true,
-      nodeClass: YAMLMap.YAMLMap,
+      nodeClass: YAMLMap2.YAMLMap,
       tag: "tag:yaml.org,2002:map",
       resolve(map3, onError) {
         if (!identity.isMap(map3))
           onError("Expected a mapping for this tag");
         return map3;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap.YAMLMap.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap2.YAMLMap.from(schema, obj, ctx), "createNode")
     };
     exports.map = map2;
   }
@@ -2253,7 +2253,7 @@ var require_YAMLSeq = __commonJS({
     var identity = require_identity();
     var Scalar = require_Scalar();
     var toJS = require_toJS();
-    var YAMLSeq = class extends Collection.Collection {
+    var YAMLSeq2 = class extends Collection.Collection {
       static {
         __name(this, "YAMLSeq");
       }
@@ -2359,7 +2359,7 @@ var require_YAMLSeq = __commonJS({
       return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : null;
     }
     __name(asItemIndex, "asItemIndex");
-    exports.YAMLSeq = YAMLSeq;
+    exports.YAMLSeq = YAMLSeq2;
   }
 });
 
@@ -2368,18 +2368,18 @@ var require_seq = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/seq.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     var seq = {
       collection: "seq",
       default: true,
-      nodeClass: YAMLSeq.YAMLSeq,
+      nodeClass: YAMLSeq2.YAMLSeq,
       tag: "tag:yaml.org,2002:seq",
       resolve(seq2, onError) {
         if (!identity.isSeq(seq2))
           onError("Expected a sequence for this tag");
         return seq2;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq.YAMLSeq.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq2.YAMLSeq.from(schema, obj, ctx), "createNode")
     };
     exports.seq = seq;
   }
@@ -2735,7 +2735,7 @@ var require_pairs = __commonJS({
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     function resolvePairs(seq, onError) {
       if (identity.isSeq(seq)) {
         for (let i = 0; i < seq.items.length; ++i) {
@@ -2765,7 +2765,7 @@ ${cn.comment}` : item.comment;
     __name(resolvePairs, "resolvePairs");
     function createPairs(schema, iterable, ctx) {
       const { replacer } = ctx;
-      const pairs2 = new YAMLSeq.YAMLSeq(schema);
+      const pairs2 = new YAMLSeq2.YAMLSeq(schema);
       pairs2.tag = "tag:yaml.org,2002:pairs";
       let i = 0;
       if (iterable && Symbol.iterator in Object(iterable))
@@ -2814,20 +2814,20 @@ var require_omap = __commonJS({
     "use strict";
     var identity = require_identity();
     var toJS = require_toJS();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var pairs = require_pairs();
-    var YAMLOMap = class _YAMLOMap extends YAMLSeq.YAMLSeq {
+    var YAMLOMap = class _YAMLOMap extends YAMLSeq2.YAMLSeq {
       static {
         __name(this, "YAMLOMap");
       }
       constructor() {
         super();
-        this.add = YAMLMap.YAMLMap.prototype.add.bind(this);
-        this.delete = YAMLMap.YAMLMap.prototype.delete.bind(this);
-        this.get = YAMLMap.YAMLMap.prototype.get.bind(this);
-        this.has = YAMLMap.YAMLMap.prototype.has.bind(this);
-        this.set = YAMLMap.YAMLMap.prototype.set.bind(this);
+        this.add = YAMLMap2.YAMLMap.prototype.add.bind(this);
+        this.delete = YAMLMap2.YAMLMap.prototype.delete.bind(this);
+        this.get = YAMLMap2.YAMLMap.prototype.get.bind(this);
+        this.has = YAMLMap2.YAMLMap.prototype.has.bind(this);
+        this.set = YAMLMap2.YAMLMap.prototype.set.bind(this);
         this.tag = _YAMLOMap.tag;
       }
       /**
@@ -3058,8 +3058,8 @@ var require_set = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSet = class _YAMLSet extends YAMLMap.YAMLMap {
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSet = class _YAMLSet extends YAMLMap2.YAMLMap {
       static {
         __name(this, "YAMLSet");
       }
@@ -3075,7 +3075,7 @@ var require_set = __commonJS({
           pair = new Pair.Pair(key.key, null);
         else
           pair = new Pair.Pair(key, null);
-        const prev = YAMLMap.findPair(this.items, pair.key);
+        const prev = YAMLMap2.findPair(this.items, pair.key);
         if (!prev)
           this.items.push(pair);
       }
@@ -3084,13 +3084,13 @@ var require_set = __commonJS({
        * Otherwise, returns the value of that Pair's key.
        */
       get(key, keepPair) {
-        const pair = YAMLMap.findPair(this.items, key);
+        const pair = YAMLMap2.findPair(this.items, key);
         return !keepPair && identity.isPair(pair) ? identity.isScalar(pair.key) ? pair.key.value : pair.key : pair;
       }
       set(key, value) {
         if (typeof value !== "boolean")
           throw new Error(`Expected boolean value for set(key, value) in a YAML set, not ${typeof value}`);
-        const prev = YAMLMap.findPair(this.items, key);
+        const prev = YAMLMap2.findPair(this.items, key);
         if (prev && !value) {
           this.items.splice(this.items.indexOf(prev), 1);
         } else if (!prev && value) {
@@ -3504,7 +3504,7 @@ var require_Document = __commonJS({
     var applyReviver = require_applyReviver();
     var createNode = require_createNode();
     var directives = require_directives();
-    var Document = class _Document {
+    var Document2 = class _Document {
       static {
         __name(this, "Document");
       }
@@ -3798,7 +3798,7 @@ var require_Document = __commonJS({
       throw new Error("Expected a YAML collection as document contents");
     }
     __name(assertCollection, "assertCollection");
-    exports.Document = Document;
+    exports.Document = Document2;
   }
 });
 
@@ -4095,14 +4095,14 @@ var require_resolve_block_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-map.js"(exports) {
     "use strict";
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
+    var YAMLMap2 = require_YAMLMap();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     var utilMapIncludes = require_util_map_includes();
     var startColMsg = "All mapping items must start at the same column";
     function resolveBlockMap({ composeNode, composeEmptyNode }, ctx, bm, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLMap.YAMLMap;
+      const NodeClass = tag?.nodeClass ?? YAMLMap2.YAMLMap;
       const map2 = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4203,11 +4203,11 @@ var require_resolve_block_map = __commonJS({
 var require_resolve_block_seq = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-seq.js"(exports) {
     "use strict";
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveProps = require_resolve_props();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     function resolveBlockSeq({ composeNode, composeEmptyNode }, ctx, bs, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLSeq.YAMLSeq;
+      const NodeClass = tag?.nodeClass ?? YAMLSeq2.YAMLSeq;
       const seq = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4301,8 +4301,8 @@ var require_resolve_flow_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap4 = fc.start.source === "{";
-      const fcName = isMap4 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap4 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap6 = fc.start.source === "{";
+      const fcName = isMap6 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap6 ? YAMLMap2.YAMLMap : YAMLSeq2.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap4 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap6 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap4 && !sep && !props.found) {
+        if (!isMap6 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap4 && !props.found && ctx.options.strict) {
+            if (!isMap6 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,13 +4443,13 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap4) {
+          if (isMap6) {
             const map2 = coll;
             if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
             map2.items.push(pair);
           } else {
-            const map2 = new YAMLMap.YAMLMap(ctx.schema);
+            const map2 = new YAMLMap2.YAMLMap(ctx.schema);
             map2.flow = true;
             map2.items.push(pair);
             const endRange = (valueNode ?? keyNode).range;
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap4 ? "}" : "]";
+      const expectedEnd = isMap6 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -4496,8 +4496,8 @@ var require_compose_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveBlockMap = require_resolve_block_map();
     var resolveBlockSeq = require_resolve_block_seq();
     var resolveFlowCollection = require_resolve_flow_collection();
@@ -4525,7 +4525,7 @@ var require_compose_collection = __commonJS({
         }
       }
       const expType = token.type === "block-map" ? "map" : token.type === "block-seq" ? "seq" : token.start.source === "{" ? "map" : "seq";
-      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq.YAMLSeq.tagName && expType === "seq") {
+      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap2.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq2.YAMLSeq.tagName && expType === "seq") {
         return resolveCollection(CN, ctx, token, onError, tagName);
       }
       let tag = ctx.schema.tags.find((t) => t.tag === tagName && t.collection === expType);
@@ -5199,13 +5199,13 @@ var require_compose_node = __commonJS({
 var require_compose_doc = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/compose-doc.js"(exports) {
     "use strict";
-    var Document = require_Document();
+    var Document2 = require_Document();
     var composeNode = require_compose_node();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
     function composeDoc(options2, directives, { offset, start, value, end }, onError) {
       const opts = Object.assign({ _directives: directives }, options2);
-      const doc = new Document.Document(void 0, opts);
+      const doc = new Document2.Document(void 0, opts);
       const ctx = {
         atKey: false,
         atRoot: true,
@@ -5245,7 +5245,7 @@ var require_composer = __commonJS({
     "use strict";
     var node_process = __require("process");
     var directives = require_directives();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var errors = require_errors();
     var identity = require_identity();
     var composeDoc = require_compose_doc();
@@ -5439,7 +5439,7 @@ ${end.comment}` : end.comment;
           this.doc = null;
         } else if (forceDoc) {
           const opts = Object.assign({ _directives: this.directives }, this.options);
-          const doc = new Document.Document(void 0, opts);
+          const doc = new Document2.Document(void 0, opts);
           if (this.atDirectives)
             this.onError(endOffset, "MISSING_CHAR", "Missing directives-end indicator line");
           doc.range = [0, endOffset, endOffset];
@@ -5781,8 +5781,8 @@ var require_cst = __commonJS({
     var DOCUMENT = "";
     var FLOW_END = "";
     var SCALAR = "";
-    var isCollection = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
-    var isScalar = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
+    var isCollection2 = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
+    var isScalar2 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5867,8 +5867,8 @@ var require_cst = __commonJS({
     exports.DOCUMENT = DOCUMENT;
     exports.FLOW_END = FLOW_END;
     exports.SCALAR = SCALAR;
-    exports.isCollection = isCollection;
-    exports.isScalar = isScalar;
+    exports.isCollection = isCollection2;
+    exports.isScalar = isScalar2;
     exports.prettyToken = prettyToken;
     exports.tokenType = tokenType;
   }
@@ -7390,7 +7390,7 @@ var require_public_api = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/public-api.js"(exports) {
     "use strict";
     var composer = require_composer();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var errors = require_errors();
     var log = require_log();
     var identity = require_identity();
@@ -7417,7 +7417,7 @@ var require_public_api = __commonJS({
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
     __name(parseAllDocuments, "parseAllDocuments");
-    function parseDocument(source, options2 = {}) {
+    function parseDocument3(source, options2 = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options2);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options2);
@@ -7436,15 +7436,15 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
-    __name(parseDocument, "parseDocument");
-    function parse4(src, reviver, options2) {
+    __name(parseDocument3, "parseDocument");
+    function parse5(src, reviver, options2) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
       } else if (options2 === void 0 && reviver && typeof reviver === "object") {
         options2 = reviver;
       }
-      const doc = parseDocument(src, options2);
+      const doc = parseDocument3(src, options2);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7456,7 +7456,7 @@ var require_public_api = __commonJS({
       }
       return doc.toJS(Object.assign({ reviver: _reviver }, options2));
     }
-    __name(parse4, "parse");
+    __name(parse5, "parse");
     function stringify(value, replacer, options2) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
@@ -7477,12 +7477,12 @@ var require_public_api = __commonJS({
       }
       if (identity.isDocument(value) && !_replacer)
         return value.toString(options2);
-      return new Document.Document(value, _replacer, options2).toString(options2);
+      return new Document2.Document(value, _replacer, options2).toString(options2);
     }
     __name(stringify, "stringify");
-    exports.parse = parse4;
+    exports.parse = parse5;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument;
+    exports.parseDocument = parseDocument3;
     exports.stringify = stringify;
   }
 });
@@ -7492,15 +7492,15 @@ var require_dist = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/index.js"(exports) {
     "use strict";
     var composer = require_composer();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var Schema = require_Schema();
     var errors = require_errors();
     var Alias = require_Alias();
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var cst = require_cst();
     var lexer = require_lexer();
     var lineCounter = require_line_counter();
@@ -7508,7 +7508,7 @@ var require_dist = __commonJS({
     var publicApi = require_public_api();
     var visit = require_visit();
     exports.Composer = composer.Composer;
-    exports.Document = Document.Document;
+    exports.Document = Document2.Document;
     exports.Schema = Schema.Schema;
     exports.YAMLError = errors.YAMLError;
     exports.YAMLParseError = errors.YAMLParseError;
@@ -7524,8 +7524,8 @@ var require_dist = __commonJS({
     exports.isSeq = identity.isSeq;
     exports.Pair = Pair.Pair;
     exports.Scalar = Scalar.Scalar;
-    exports.YAMLMap = YAMLMap.YAMLMap;
-    exports.YAMLSeq = YAMLSeq.YAMLSeq;
+    exports.YAMLMap = YAMLMap2.YAMLMap;
+    exports.YAMLSeq = YAMLSeq2.YAMLSeq;
     exports.CST = cst;
     exports.Lexer = lexer.Lexer;
     exports.LineCounter = lineCounter.LineCounter;
@@ -9173,7 +9173,7 @@ var require_decoder = __commonJS({
           }).bind(this);
           xhr.send(null);
         }, "load"),
-        parse: /* @__PURE__ */ __name(function parse4(data) {
+        parse: /* @__PURE__ */ __name(function parse5(data) {
           var maxResolutionInPixels = this.opts.maxResolutionInMP * 1e3 * 1e3;
           var offset = 0, length = data.length;
           function readUint16() {
@@ -9740,7 +9740,7 @@ var require_filter = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.matchFilter = matchFilter;
-    exports.parse = parse4;
+    exports.parse = parse5;
     exports.preprocess = preprocess;
     var filterQueryCache = /* @__PURE__ */ new Map();
     function matchFilter(filter) {
@@ -9748,7 +9748,7 @@ var require_filter = __commonJS({
       const queries = Array.isArray(filter) ? filter : [filter];
       const key = queries.join(",");
       const predicate = (_a = filterQueryCache.get(key)) !== null && _a !== void 0 ? _a : (() => {
-        const parsed = parse4(queries);
+        const parsed = parse5(queries);
         const pred = compile(parsed);
         filterQueryCache.set(key, pred);
         return pred;
@@ -9756,10 +9756,10 @@ var require_filter = __commonJS({
       return (ctx) => predicate(ctx);
     }
     __name(matchFilter, "matchFilter");
-    function parse4(filter) {
+    function parse5(filter) {
       return Array.isArray(filter) ? filter.map((q) => q.split(":")) : [filter.split(":")];
     }
-    __name(parse4, "parse");
+    __name(parse5, "parse");
     function compile(parsed) {
       const preprocessed = parsed.flatMap((q) => check(q, preprocess(q)));
       const ltree = treeify(preprocessed);
@@ -13758,7 +13758,7 @@ var require_ms = __commonJS({
       options2 = options2 || {};
       var type = typeof val;
       if (type === "string" && val.length > 0) {
-        return parse4(val);
+        return parse5(val);
       } else if (type === "number" && isFinite(val)) {
         return options2.long ? fmtLong(val) : fmtShort(val);
       }
@@ -13766,7 +13766,7 @@ var require_ms = __commonJS({
         "val is not a non-empty string or a valid number. val=" + JSON.stringify(val)
       );
     };
-    function parse4(str) {
+    function parse5(str) {
       str = String(str);
       if (str.length > 100) {
         return;
@@ -13822,7 +13822,7 @@ var require_ms = __commonJS({
           return void 0;
       }
     }
-    __name(parse4, "parse");
+    __name(parse5, "parse");
     function fmtShort(ms) {
       var msAbs = Math.abs(ms);
       if (msAbs >= d) {
@@ -17925,7 +17925,7 @@ var require_lib2 = __commonJS({
       return !!(proto && proto.constructor.name === "AbortSignal");
     }
     __name(isAbortSignal, "isAbortSignal");
-    var Request = class _Request {
+    var Request2 = class _Request {
       static {
         __name(this, "Request");
       }
@@ -18000,14 +18000,14 @@ var require_lib2 = __commonJS({
         return new _Request(this);
       }
     };
-    Body.mixIn(Request.prototype);
-    Object.defineProperty(Request.prototype, Symbol.toStringTag, {
+    Body.mixIn(Request2.prototype);
+    Object.defineProperty(Request2.prototype, Symbol.toStringTag, {
       value: "Request",
       writable: false,
       enumerable: false,
       configurable: true
     });
-    Object.defineProperties(Request.prototype, {
+    Object.defineProperties(Request2.prototype, {
       method: { enumerable: true },
       url: { enumerable: true },
       headers: { enumerable: true },
@@ -18088,7 +18088,7 @@ var require_lib2 = __commonJS({
       }
       Body.Promise = fetch2.Promise;
       return new fetch2.Promise(function(resolve, reject) {
-        const request2 = new Request(url, opts);
+        const request2 = new Request2(url, opts);
         const options2 = getNodeRequestOptions(request2);
         const send = (options2.protocol === "https:" ? https : http).request;
         const signal = request2.signal;
@@ -18221,7 +18221,7 @@ var require_lib2 = __commonJS({
                   requestOpts.body = void 0;
                   requestOpts.headers.delete("content-length");
                 }
-                resolve(fetch2(new Request(locationURL, requestOpts)));
+                resolve(fetch2(new Request2(locationURL, requestOpts)));
                 finalize();
                 return;
             }
@@ -18324,7 +18324,7 @@ var require_lib2 = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.default = exports;
     exports.Headers = Headers;
-    exports.Request = Request;
+    exports.Request = Request2;
     exports.Response = Response2;
     exports.FetchError = FetchError;
     exports.AbortError = AbortError;
@@ -25000,17 +25000,76 @@ var require_mod2 = __commonJS({
 });
 
 // src/ctl/main.ts
-import { arch, homedir as homedir5, hostname as hostname2, platform, release, userInfo as userInfo2 } from "node:os";
+import { arch, homedir as homedir5, hostname as hostname3, platform, release, userInfo as userInfo3 } from "node:os";
 import path14 from "node:path";
 import { parseArgs } from "node:util";
 
 // src/shared/config.ts
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml4 = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
 import { readFile as readFile2, stat } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
 import path4 from "node:path";
 import { inspect } from "node:util";
+
+// src/shared/code-commands.ts
+var DIALOG_MODES = ["restart", "concurrent"];
+var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
+var DEFAULT_CODE_TIMEOUT_MS = 6e4;
+var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
+var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
+var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
+var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
+var MAX_WIRE_LINE = 1024 * 1024;
+var CODE_STORAGE_MAX_VALUE = 256 * 1024;
+var PUSH_ANSWER_TTL_MS = 10 * 6e4;
+var MAX_PUSH_DATA = 32 * 1024;
+var MAX_DIALOG_STATE = 16 * 1024;
+function parseCommandAnswer(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("the answer must be an object with request");
+  }
+  const map2 = value;
+  if (typeof map2.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map2.request)) {
+    throw new Error("request must be the id from the command request");
+  }
+  if (map2.error !== void 0) {
+    if (typeof map2.error !== "string" || map2.error.trim() === "" || map2.error.length > 1e3) {
+      throw new Error("error must be a non-empty text of up to 1000 characters");
+    }
+    if (map2.text !== void 0 || map2.data !== void 0) {
+      throw new Error("give text and/or data, or error (why there is no answer), not both");
+    }
+    return { request: map2.request, error: map2.error };
+  }
+  if (map2.text !== void 0 && (typeof map2.text !== "string" || map2.text.length > 4096)) {
+    throw new Error("text must be a text of up to 4096 characters");
+  }
+  if (map2.text === void 0 && map2.data === void 0) {
+    throw new Error("give text, data or both, or error (why there is no answer)");
+  }
+  if (map2.data !== void 0 && JSON.stringify(map2.data).length > 256 * 1024) {
+    throw new Error("data must be JSON of at most 256 KiB");
+  }
+  return {
+    request: map2.request,
+    ...typeof map2.text === "string" && { text: map2.text },
+    ...map2.data !== void 0 && { data: map2.data }
+  };
+}
+__name(parseCommandAnswer, "parseCommandAnswer");
+function parseTimeout(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value);
+  if (match === null) {
+    return void 0;
+  }
+  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
+  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
+}
+__name(parseTimeout, "parseTimeout");
 
 // src/shared/identity.ts
 import { createHash, randomBytes } from "node:crypto";
@@ -25113,7 +25172,7 @@ __name(parseRoleList, "parseRoleList");
 var sink;
 var scopedSink;
 var scope;
-function collectUnknownKeys(parse4) {
+function collectUnknownKeys(parse5) {
   const outer = sink;
   const outerScoped = scopedSink;
   const warnings = [];
@@ -25121,7 +25180,7 @@ function collectUnknownKeys(parse4) {
   sink = warnings;
   scopedSink = scoped;
   try {
-    return { value: parse4(), warnings, scoped };
+    return { value: parse5(), warnings, scoped };
   } finally {
     sink = outer;
     scopedSink = outerScoped;
@@ -25398,6 +25457,7 @@ function looseRouteDefinition(spec) {
 __name(looseRouteDefinition, "looseRouteDefinition");
 
 // src/shared/apps.ts
+var CHAT_INSTANCE = /^-?\d{1,20}$/;
 var STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"];
 var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
 var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
@@ -25638,6 +25698,7 @@ var CORE_HANDLER_TYPES = [
   "static-json",
   "storage",
   "extension",
+  "code",
   ...MODEL_ROUTE_TYPES
 ];
 var MAX_CONTENTS_FILES = 2e3;
@@ -25875,6 +25936,21 @@ function parseAppsAction(value) {
       if (user !== void 0 && user <= 0) {
         throw new Error("user must be a Telegram user id");
       }
+      const chat = integer2("chat");
+      if (chat === 0) {
+        throw new Error("chat must be a Telegram chat id");
+      }
+      const thread = integer2("thread");
+      if (thread !== void 0 && (thread <= 0 || chat === void 0)) {
+        throw new Error("thread must be a topic's id, with its chat");
+      }
+      const chatInstance = text5("chatInstance", 21);
+      if (chatInstance !== void 0 && !CHAT_INSTANCE.test(chatInstance)) {
+        throw new Error("chatInstance must be Telegram's chat_instance (an integer, as text)");
+      }
+      if (chatInstance !== void 0 && chat !== void 0) {
+        throw new Error("give chat or chatInstance, not both");
+      }
       if ((op === "set" || op === "append") && map2.value === void 0) {
         throw new Error(`${op} needs a value (any JSON)`);
       }
@@ -25891,6 +25967,9 @@ function parseAppsAction(value) {
         op,
         ...op !== "list" && { key },
         ...user !== void 0 && { user },
+        ...chat !== void 0 && { chat },
+        ...thread !== void 0 && { thread },
+        ...chatInstance !== void 0 && { chatInstance },
         ...map2.value !== void 0 && { value: map2.value },
         ...by !== void 0 && { by },
         ...prefix !== void 0 && { prefix },
@@ -25983,65 +26062,6 @@ __name(parseAppsAction, "parseAppsAction");
 // src/shared/boosts.ts
 var BOOST_THANKS_ROUTES = ["deterministic"];
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
-
-// src/shared/code-commands.ts
-var DIALOG_MODES = ["restart", "concurrent"];
-var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
-var DEFAULT_CODE_TIMEOUT_MS = 6e4;
-var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
-var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
-var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
-var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
-var MAX_WIRE_LINE = 1024 * 1024;
-var CODE_STORAGE_MAX_VALUE = 256 * 1024;
-var PUSH_ANSWER_TTL_MS = 10 * 6e4;
-var MAX_PUSH_DATA = 32 * 1024;
-var MAX_DIALOG_STATE = 16 * 1024;
-function parseCommandAnswer(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("the answer must be an object with request");
-  }
-  const map2 = value;
-  if (typeof map2.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map2.request)) {
-    throw new Error("request must be the id from the command request");
-  }
-  if (map2.error !== void 0) {
-    if (typeof map2.error !== "string" || map2.error.trim() === "" || map2.error.length > 1e3) {
-      throw new Error("error must be a non-empty text of up to 1000 characters");
-    }
-    if (map2.text !== void 0 || map2.data !== void 0) {
-      throw new Error("give text and/or data, or error (why there is no answer), not both");
-    }
-    return { request: map2.request, error: map2.error };
-  }
-  if (map2.text !== void 0 && (typeof map2.text !== "string" || map2.text.length > 4096)) {
-    throw new Error("text must be a text of up to 4096 characters");
-  }
-  if (map2.text === void 0 && map2.data === void 0) {
-    throw new Error("give text, data or both, or error (why there is no answer)");
-  }
-  if (map2.data !== void 0 && JSON.stringify(map2.data).length > 256 * 1024) {
-    throw new Error("data must be JSON of at most 256 KiB");
-  }
-  return {
-    request: map2.request,
-    ...typeof map2.text === "string" && { text: map2.text },
-    ...map2.data !== void 0 && { data: map2.data }
-  };
-}
-__name(parseCommandAnswer, "parseCommandAnswer");
-function parseTimeout(value) {
-  if (typeof value !== "string") {
-    return void 0;
-  }
-  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value);
-  if (match === null) {
-    return void 0;
-  }
-  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
-  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
-}
-__name(parseTimeout, "parseTimeout");
 
 // src/shared/custody.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -26212,8 +26232,271 @@ function parseLine(line) {
 }
 __name(parseLine, "parseLine");
 
+// src/shared/telemetry/traces.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes as randomBytes2 } from "node:crypto";
+
+// src/shared/telemetry/otlp.ts
+var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
+function anyValue(value) {
+  if (typeof value === "string") {
+    return { stringValue: value };
+  }
+  if (typeof value === "boolean") {
+    return { boolValue: value };
+  }
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
+  }
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(anyValue) } };
+  }
+  return { stringValue: "" };
+}
+__name(anyValue, "anyValue");
+function keyValues(attributes) {
+  return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
+}
+__name(keyValues, "keyValues");
+var BY_SEVERITY = new Map(
+  Object.entries(SEVERITY).map(([level, n]) => [n, level])
+);
+
+// src/shared/telemetry/traces.ts
+var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
+var NOOP = {
+  traceId: "",
+  spanId: "",
+  recording: false,
+  setAttribute() {
+  },
+  setAttributes() {
+  },
+  fail() {
+  },
+  end() {
+  }
+};
+var Tracer = class {
+  static {
+    __name(this, "Tracer");
+  }
+  #options;
+  #current = new AsyncLocalStorage();
+  constructor(options2) {
+    this.#options = options2;
+  }
+  get enabled() {
+    return this.#options.enabled;
+  }
+  /** The span current in this async call chain, if any. */
+  get current() {
+    return this.#options.enabled ? this.#current.getStore() : void 0;
+  }
+  /** The current span's trace context, to pass on to another process; none when not tracing. */
+  currentContext() {
+    const span = this.current;
+    return span === void 0 ? void 0 : traceContextOf(span);
+  }
+  start(name, options2 = {}) {
+    if (!this.#options.enabled) {
+      return NOOP;
+    }
+    const parent = options2.parent === void 0 ? this.#current.getStore() : options2.parent;
+    const linked = parent === null || parent === void 0 || "recording" in parent && !parent.recording ? void 0 : parent;
+    return new RecordingSpan(
+      name,
+      options2.kind ?? "internal",
+      linked?.traceId ?? randomBytes2(16).toString("hex"),
+      linked?.spanId,
+      linked?.traceState,
+      options2.attributes ?? {},
+      this.#options
+    );
+  }
+  /** Runs `fn` with `span` as the current span. */
+  run(span, fn) {
+    return span.recording ? this.#current.run(span, fn) : fn();
+  }
+  /**
+   * Runs `fn` with no current span: work that outlives the span it was started in (a session's
+   * life after its start's span) is not its child.
+   */
+  outside(fn) {
+    return this.#options.enabled ? this.#current.exit(fn) : fn();
+  }
+  /**
+   * Runs `fn` inside a new span that ends when it settles, failed when it
+   * throws. Disabled, it is a plain call.
+   */
+  async withSpan(name, options2, fn) {
+    if (!this.#options.enabled) {
+      return fn(NOOP);
+    }
+    const span = this.start(name, options2);
+    try {
+      return await this.#current.run(span, () => fn(span));
+    } catch (error) {
+      span.fail(error.message ?? String(error));
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+};
+var RecordingSpan = class {
+  constructor(name, kind, traceId, parentSpanId, traceState, attributes, options2) {
+    this.name = name;
+    this.kind = kind;
+    this.traceId = traceId;
+    this.parentSpanId = parentSpanId;
+    this.traceState = traceState;
+    this.options = options2;
+    this.#attributes = { ...attributes };
+    this.#start = (options2.now ?? Date.now)();
+  }
+  name;
+  kind;
+  traceId;
+  parentSpanId;
+  traceState;
+  options;
+  static {
+    __name(this, "RecordingSpan");
+  }
+  recording = true;
+  spanId = randomBytes2(8).toString("hex");
+  #attributes;
+  #start;
+  #error;
+  #ended = false;
+  setAttribute(key, value) {
+    this.#attributes[key] = value;
+  }
+  setAttributes(attributes) {
+    Object.assign(this.#attributes, attributes);
+  }
+  fail(message) {
+    this.#error = message.slice(0, 300);
+  }
+  end() {
+    if (this.#ended) {
+      return;
+    }
+    this.#ended = true;
+    const redact2 = this.options.redact ?? ((text5) => text5);
+    const attributes = {};
+    for (const [key, value] of Object.entries(this.#attributes)) {
+      if (value !== void 0) {
+        attributes[key] = typeof value === "string" ? redact2(value) : value;
+      }
+    }
+    try {
+      this.options.sink?.({
+        traceId: this.traceId,
+        spanId: this.spanId,
+        ...this.parentSpanId !== void 0 && { parentSpanId: this.parentSpanId },
+        ...this.traceState !== void 0 && { traceState: this.traceState },
+        name: this.name,
+        kind: this.kind,
+        start: this.#start,
+        end: (this.options.now ?? Date.now)(),
+        attributes,
+        ...this.#error !== void 0 && { error: redact2(this.#error) }
+      });
+    } catch {
+    }
+  }
+};
+function nanos(ms) {
+  return `${BigInt(Math.round(ms)) * 1000000n}`;
+}
+__name(nanos, "nanos");
+function encodeSpanLine(span, resource, scope2) {
+  return JSON.stringify({
+    resourceSpans: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeSpans: [
+          {
+            scope: {
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
+            },
+            spans: [
+              {
+                traceId: span.traceId,
+                spanId: span.spanId,
+                ...span.parentSpanId !== void 0 && { parentSpanId: span.parentSpanId },
+                ...span.traceState !== void 0 && { traceState: span.traceState },
+                name: span.name,
+                kind: SPAN_KIND[span.kind],
+                startTimeUnixNano: nanos(span.start),
+                endTimeUnixNano: nanos(span.end),
+                attributes: keyValues(span.attributes),
+                // STATUS_CODE_UNSET = 0, OK = 1, ERROR = 2.
+                status: span.error === void 0 ? { code: 0 } : { code: 2, message: span.error }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+}
+__name(encodeSpanLine, "encodeSpanLine");
+var TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+var TRACESTATE = /^[\x20-\x7e]{1,512}$/;
+function traceContextOf(span) {
+  if (!span.recording) {
+    return void 0;
+  }
+  return {
+    traceparent: `00-${span.traceId}-${span.spanId}-01`,
+    ...span.traceState !== void 0 && { tracestate: span.traceState }
+  };
+}
+__name(traceContextOf, "traceContextOf");
+function parseTraceContext(traceparent, tracestate) {
+  if (typeof traceparent !== "string") {
+    return void 0;
+  }
+  const head = traceparent.length > 55 && traceparent[55] === "-" ? traceparent.slice(0, 55) : traceparent;
+  const match = TRACEPARENT.exec(head);
+  if (match === null) {
+    return void 0;
+  }
+  const [, version, traceId, spanId] = match;
+  if (version === "ff" || version === "00" && head !== traceparent || /^0+$/.test(traceId) || /^0+$/.test(spanId)) {
+    return void 0;
+  }
+  const state = typeof tracestate === "string" && TRACESTATE.test(tracestate) ? tracestate : void 0;
+  return { traceId, spanId, ...state !== void 0 && { traceState: state } };
+}
+__name(parseTraceContext, "parseTraceContext");
+function traceContextFields(record2) {
+  const parsed = parseTraceContext(record2.traceparent, record2.tracestate);
+  if (parsed === void 0) {
+    return {};
+  }
+  return {
+    traceparent: record2.traceparent,
+    ...parsed.traceState !== void 0 && { tracestate: parsed.traceState }
+  };
+}
+__name(traceContextFields, "traceContextFields");
+
 // src/shared/custody.ts
 var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+// src/shared/envoy.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+
+// src/shared/yaml-preserve.ts
+var import_yaml2 = __toESM(require_dist(), 1);
+
+// src/shared/envoy.ts
+var ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 // src/shared/exclude.ts
 var MESSAGE_KINDS = [
@@ -26237,10 +26520,10 @@ var MESSAGE_KINDS = [
 ];
 var EXCLUDE_SENDERS = ["bots"];
 var KEYS = ["chats", "senders", "kinds"];
-function isMap(value) {
+function isMap3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap, "isMap");
+__name(isMap3, "isMap");
 function list(value, where, what) {
   if (value === void 0 || value === null) {
     return [];
@@ -26255,7 +26538,7 @@ function parseExclude(value, where) {
   if (value === void 0 || value === null) {
     return void 0;
   }
-  if (!isMap(value)) {
+  if (!isMap3(value)) {
     throw new Error(`${where} must be a map with chats, senders and kinds`);
   }
   for (const key of Object.keys(value)) {
@@ -27209,12 +27492,12 @@ var PROFILE_KEYS = [
 ];
 var CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
 var SANDBOX_GITHUB_APP_MOVED = "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
-function isMap2(value) {
+function isMap4(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap2, "isMap");
+__name(isMap4, "isMap");
 function map(value, where, help) {
-  if (!isMap2(value)) {
+  if (!isMap4(value)) {
     help.fail(`${where} must be a mapping`);
   }
   return value;
@@ -28187,15 +28470,15 @@ function parseHandlerConfig(record2, where, fallback, readInstructions) {
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
-function isMap3(value) {
+function isMap5(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap3, "isMap");
+__name(isMap5, "isMap");
 var noInstructionFiles = /* @__PURE__ */ __name((_value, where) => {
   throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
 }, "noInstructionFiles");
 function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles) {
-  if (!isMap3(value)) {
+  if (!isMap5(value)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
   const old = Object.keys(value).find((key) => ["handler", "model", "instructions"].includes(key));
@@ -28207,14 +28490,14 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
   checkUnknownKeys(value, ["default", "types"], where, (message) => new WidgetError(message));
   let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== void 0) {
-    if (!isMap3(value.default)) {
+    if (!isMap5(value.default)) {
       throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
     base = parseHandlerConfig(value.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value.types !== void 0) {
-    if (!isMap3(value.types)) {
+    if (!isMap5(value.types)) {
       throw new WidgetError(`${where}.types must be a map of widget types`);
     }
     for (const [type, entry] of Object.entries(value.types)) {
@@ -28224,7 +28507,7 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
           `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
         );
       }
-      if (!isMap3(entry)) {
+      if (!isMap5(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
       if (entry.route === void 0 && entry.handler === void 0 && entry.session === void 0) {
@@ -28301,6 +28584,41 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+function parseLazyBackfill(value, where) {
+  if (value === false || value === "off") {
+    return { on: false };
+  }
+  if (value === "full") {
+    return { on: true };
+  }
+  if (typeof value === "string" && /^\s*\d+\s*[hdwmy]\s*$/i.test(value)) {
+    return { on: true, spanMs: parseDuration(value, where) };
+  }
+  throw new ConfigError(`${where} must be off, full, or a span such as 3m or 1y`);
+}
+__name(parseLazyBackfill, "parseLazyBackfill");
+function parseBotEnvoy(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a mapping (account: <name>)`);
+  }
+  const entry = value;
+  rejectUnknownKeys(entry, ["account", "lazy-backfill"], where);
+  const account = entry.account;
+  if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
+    throw new ConfigError(
+      `${where}.account must name an account of envoy.yaml (letters, digits, _ and -, at most 64)`
+    );
+  }
+  const lazy = entry["lazy-backfill"];
+  return {
+    account,
+    ...lazy !== void 0 && lazy !== null && { lazyBackfill: parseLazyBackfill(lazy, `${where}.lazy-backfill`) }
+  };
+}
+__name(parseBotEnvoy, "parseBotEnvoy");
 var STRANGER_ROUTES = ["refuse", "ignore"];
 var DEFAULT_STRANGERS = {
   route: "refuse",
@@ -28650,7 +28968,7 @@ __name(loadClientConfig, "loadClientConfig");
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(managed.text);
+    raw = (0, import_yaml4.parse)(managed.text);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(
@@ -28716,7 +29034,7 @@ function parseConfigBody(text5, source, managed, options2) {
   const readSettings = options2.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text5);
+    raw = (0, import_yaml4.parse)(text5);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -28845,6 +29163,7 @@ function parseConfigBody(text5, source, managed, options2) {
             "sandboxes",
             "grants",
             "custody",
+            "envoy",
             "roles",
             "instructions",
             "instructions-file",
@@ -29037,6 +29356,7 @@ function parseConfigBody(text5, source, managed, options2) {
           sandboxProblem: /* @__PURE__ */ __name((profile) => sandboxes?.profiles.has(profile) === true ? void 0 : `${profile} is not a sandbox profile of the bot (${where}.sandboxes${sandboxes === void 0 || sandboxes.profiles.size === 0 ? " defines none" : `: ${[...sandboxes.profiles.keys()].join(", ")}`})`, "sandboxProblem")
         });
         const custody = parseBotCustody(bot.custody, `${where}.custody`);
+        const envoy = parseBotEnvoy(bot.envoy, `${where}.envoy`);
         const parsedBot = {
           name: canonical,
           environment,
@@ -29097,6 +29417,7 @@ function parseConfigBody(text5, source, managed, options2) {
           ...sandboxes !== void 0 && { sandboxes },
           ...grants !== void 0 && { grants },
           ...custody !== void 0 && { custody },
+          ...envoy !== void 0 && { envoy },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
         };
         checkTriageHandoff(parsedBot, where);
@@ -29136,6 +29457,7 @@ function parseConfigBody(text5, source, managed, options2) {
     bots,
     ...typeof defaultBot === "string" && { defaultBot },
     projects,
+    ...root.telemetry !== void 0 && { telemetry: defaultTelemetry },
     ...invalidBots.size > 0 && { invalidBots }
   };
 }
@@ -30103,9 +30425,9 @@ function routeKeysOf(map2) {
   return spec;
 }
 __name(routeKeysOf, "routeKeysOf");
-function asConfigError(parse4) {
+function asConfigError(parse5) {
   try {
-    return parse4();
+    return parse5();
   } catch (error) {
     if (error instanceof RouteError) {
       throw new ConfigError(error.message);
@@ -30191,7 +30513,11 @@ function parseAlerts(value, where) {
 __name(parseAlerts, "parseAlerts");
 function parseSecretary(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
+  rejectUnknownKeys(
+    map2,
+    ["role", "chats", "default", "retention", "deletions", "refusal", "exclude"],
+    where
+  );
   const deletions = map2.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -30236,6 +30562,18 @@ function parseSecretary(value, where) {
     }
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
+  let fallback;
+  if (map2.default !== void 0) {
+    const item = expectMap2(map2.default, `${where}.default`);
+    rejectUnknownKeys(item, ["route", "reply"], `${where}.default`);
+    const switches = { route: item.route ?? false, reply: item.reply ?? false };
+    for (const [key, value2] of Object.entries(switches)) {
+      if (typeof value2 !== "boolean") {
+        throw new ConfigError(`${where}.default.${key} must be true or false`);
+      }
+    }
+    fallback = { route: switches.route, reply: switches.reply };
+  }
   const retentionMs = map2.retention === void 0 ? void 0 : parseDuration(map2.retention, `${where}.retention`);
   let exclude;
   try {
@@ -30246,6 +30584,7 @@ function parseSecretary(value, where) {
   return {
     role,
     chats,
+    ...fallback !== void 0 && { default: fallback },
     deletions,
     refusal,
     ...retentionMs !== void 0 && { retentionMs },
@@ -31563,6 +31902,7 @@ function refuseRenamedKeys(map2, keys, where) {
 }
 __name(refuseRenamedKeys, "refuseRenamedKeys");
 var RUNNER_PROGRESS = ["none", "line", "each"];
+var RELEASE_MODES = ["manual", "ask", "auto"];
 var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
@@ -31875,10 +32215,12 @@ function parseRunner(value, where) {
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  const updates = map2.updates ?? true;
-  if (typeof updates !== "boolean") {
-    throw new ConfigError(`${where}.updates must be true or false`);
+  const given = map2.updates ?? true;
+  if (typeof given !== "boolean" && !(typeof given === "string" && RELEASE_MODES.includes(given))) {
+    throw new ConfigError(`${where}.updates must be true, false, ${RELEASE_MODES.join(", ")}`);
   }
+  const updates = given !== false;
+  const releases = typeof given === "string" ? given : "manual";
   const stall = parseRunnerStall(map2.stall, `${where}.stall`);
   const brief = map2.brief ?? false;
   if (typeof brief !== "boolean") {
@@ -31888,6 +32230,7 @@ function parseRunner(value, where) {
     progress,
     drafts,
     updates,
+    releases,
     stall,
     ...brief && { brief: true }
   };
@@ -31920,7 +32263,7 @@ function withSettings(entry, where, source, read) {
   }
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text5);
+    raw = (0, import_yaml4.parse)(text5);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -32691,7 +33034,10 @@ function usageLine(totals) {
   const input = totals.input + totals.cacheRead + totals.cacheWrite;
   const cached = input === 0 ? 0 : Math.round(totals.cacheRead / input * 100);
   const messages = `${totals.messages} message${totals.messages === 1 ? "" : "s"}`;
-  return `${shortCount(totals.output)} out \xB7 ${shortCount(input)} in (${cached}% cached) \xB7 ${messages}`;
+  const line = `${shortCount(totals.output)} out \xB7 ${shortCount(input)} in (${cached}% cached) \xB7 ${messages}`;
+  const imageOutput = totals.imageOutput ?? 0;
+  const imageInput = totals.imageInput ?? 0;
+  return imageOutput + imageInput === 0 ? line : `${line} \xB7 image tokens: ${shortCount(imageOutput)} out, ${shortCount(imageInput)} in`;
 }
 __name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
@@ -34453,9 +34799,17 @@ var SwitchboardError = class extends Error {
   }
   name = "SwitchboardError";
 };
+var requestWrapper;
 var SwitchboardConnection = class _SwitchboardConnection {
   static {
     __name(this, "SwitchboardConnection");
+  }
+  /**
+   * Every request of this process's connections goes through `wrapper` from now on (its
+   * tracing: docs/observability.md#traces); undefined: sent as they are.
+   */
+  static wrapRequests(wrapper) {
+    requestWrapper = wrapper;
   }
   #socket;
   #pending = /* @__PURE__ */ new Map();
@@ -34515,6 +34869,9 @@ var SwitchboardConnection = class _SwitchboardConnection {
   }
   /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body) {
+    return requestWrapper === void 0 ? this.#send(body) : requestWrapper((each) => this.#send(each), body);
+  }
+  #send(body) {
     if (this.#closed) {
       return Promise.reject(new Error("connection to the switchboard is closed"));
     }
@@ -34524,7 +34881,10 @@ var SwitchboardConnection = class _SwitchboardConnection {
       this.#socket.write(encode({ ...body, id }));
     });
   }
-  /** Listens for events the switchboard pushes (to a registered bridge). */
+  /**
+   * Listens for events the switchboard pushes (to a registered bridge), each with the trace
+   * context it came with, if any (docs/observability.md#traces).
+   */
   onEvent(listener) {
     this.#eventListeners.push(listener);
   }
@@ -34541,8 +34901,10 @@ var SwitchboardConnection = class _SwitchboardConnection {
   #dispatch(value) {
     const message = parseServerMessage(value);
     if (message.type === "event") {
+      const fields = traceContextFields(message);
+      const trace = fields.traceparent === void 0 ? void 0 : fields;
       for (const listener of this.#eventListeners) {
-        listener(message.event);
+        listener(message.event, trace);
       }
       return;
     }
@@ -35955,7 +36317,7 @@ async function writeLatestChat(file, chat) {
 __name(writeLatestChat, "writeLatestChat");
 
 // src/shared/project.ts
-var import_yaml3 = __toESM(require_dist(), 1);
+var import_yaml5 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
 var FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 function parseProjectFile(text5, where, baseDir) {
@@ -35969,7 +36331,7 @@ function parseProjectFile(text5, where, baseDir) {
   if (match !== null) {
     let front;
     try {
-      front = (0, import_yaml3.parse)(match[1] ?? "");
+      front = (0, import_yaml5.parse)(match[1] ?? "");
     } catch (error) {
       throw new ConfigError(
         `${where}: the frontmatter is not valid YAML: ${error.message}`
@@ -36323,16 +36685,17 @@ function namedBot(config, name) {
 __name(namedBot, "namedBot");
 
 // src/shared/telemetry/files.ts
+import {
+  appendFileSync,
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync as statSync2
+} from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import path11 from "node:path";
-
-// src/shared/telemetry/otlp.ts
-var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
-var BY_SEVERITY = new Map(
-  Object.entries(SEVERITY).map(([level, n]) => [n, level])
-);
-
-// src/shared/telemetry/files.ts
 function defaultTelemetryDir(env = process.env, platform2 = process.platform, home = homedir3()) {
   if (platform2 === "darwin") {
     return path11.join(home, "Library", "Logs", "teleclaude", "otel");
@@ -36341,6 +36704,130 @@ function defaultTelemetryDir(env = process.env, platform2 = process.platform, ho
   return path11.join(base, "teleclaude", "otel");
 }
 __name(defaultTelemetryDir, "defaultTelemetryDir");
+function safePart(part) {
+  return part.replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^\.+/, "_").slice(0, 64) || "_";
+}
+__name(safePart, "safePart");
+function processTracesFilePath(dir, kind, ...parts) {
+  return path11.join(dir, `${[kind, ...parts.map(safePart)].join("-")}.traces.jsonl`);
+}
+__name(processTracesFilePath, "processTracesFilePath");
+function tracingSection(sections) {
+  return sections.find((section) => section?.traces === true);
+}
+__name(tracingSection, "tracingSection");
+function fileTracer(options2) {
+  const { telemetry } = options2;
+  if (telemetry?.traces !== true) {
+    return new Tracer({ enabled: false });
+  }
+  const file = options2.file(telemetry.dir ?? defaultTelemetryDir());
+  let rotating;
+  try {
+    rotating = new RotatingFile({
+      file,
+      maxBytes: telemetry.logMaxBytes,
+      keep: telemetry.logFiles,
+      ...options2.shared === true && { shared: true }
+    });
+  } catch (error) {
+    options2.warn(`no telemetry file ${file}: ${error.message}`);
+    return new Tracer({ enabled: false });
+  }
+  return new Tracer({
+    enabled: true,
+    ...options2.redact !== void 0 && { redact: options2.redact },
+    sink: /* @__PURE__ */ __name((span) => rotating.append(encodeSpanLine(span, options2.resource, options2.scope)), "sink")
+  });
+}
+__name(fileTracer, "fileTracer");
+function ensurePrivateDir(dir) {
+  mkdirSync(dir, { recursive: true, mode: 448 });
+  const info = lstatSync(dir);
+  if (!info.isDirectory()) {
+    throw new Error(`${dir} is not a directory`);
+  }
+  if ((info.mode & 63) !== 0) {
+    chmodSync(dir, 448);
+  }
+}
+__name(ensurePrivateDir, "ensurePrivateDir");
+var RotatingFile = class {
+  static {
+    __name(this, "RotatingFile");
+  }
+  #options;
+  #size;
+  constructor(options2) {
+    this.#options = options2;
+    ensurePrivateDir(path11.dirname(options2.file));
+    try {
+      this.#size = statSync2(options2.file).size;
+    } catch {
+      this.#size = 0;
+    }
+  }
+  append(line) {
+    const bytes2 = Buffer.byteLength(line) + 1;
+    if (this.#options.shared === true) {
+      try {
+        this.#size = statSync2(this.#options.file).size;
+      } catch {
+        this.#size = 0;
+      }
+    }
+    if (this.#size > 0 && this.#size + bytes2 > this.#options.maxBytes) {
+      this.#rotate();
+    }
+    appendFileSync(this.#options.file, `${line}
+`, { mode: 384 });
+    this.#size += bytes2;
+  }
+  #rotate() {
+    const { file, keep } = this.#options;
+    if (keep <= 0) {
+      rmSync(file, { force: true });
+    } else {
+      rmSync(`${file}.${keep}`, { force: true });
+      for (let i = keep - 1; i >= 1; i--) {
+        try {
+          renameSync(`${file}.${i}`, `${file}.${i + 1}`);
+        } catch {
+        }
+      }
+      try {
+        renameSync(file, `${file}.1`);
+      } catch {
+      }
+    }
+    this.#size = 0;
+  }
+};
+function resourceAttributes(base, env = process.env) {
+  const extra = {};
+  for (const pair of (env.OTEL_RESOURCE_ATTRIBUTES ?? "").split(",")) {
+    const at = pair.indexOf("=");
+    if (at > 0) {
+      const key = pair.slice(0, at).trim();
+      const raw = pair.slice(at + 1).trim();
+      let value = raw;
+      try {
+        value = decodeURIComponent(raw);
+      } catch {
+      }
+      if (key !== "") {
+        extra[key] = value;
+      }
+    }
+  }
+  const service = env.OTEL_SERVICE_NAME?.trim();
+  return {
+    ...base,
+    ...extra,
+    ...service !== void 0 && service !== "" && { "service.name": service }
+  };
+}
+__name(resourceAttributes, "resourceAttributes");
 
 // src/shared/telemetry/metrics.ts
 function promName(name) {
@@ -36383,6 +36870,161 @@ function renderPrometheus(metrics) {
 `;
 }
 __name(renderPrometheus, "renderPrometheus");
+
+// src/shared/telemetry/process.ts
+import { hostname as hostname2, userInfo as userInfo2 } from "node:os";
+
+// src/shared/telemetry/http.ts
+function portOf(url) {
+  if (url.port !== "") {
+    return Number(url.port);
+  }
+  return url.protocol === "https:" ? 443 : url.protocol === "http:" ? 80 : void 0;
+}
+__name(portOf, "portOf");
+function urlOf(input) {
+  try {
+    return new URL(input instanceof Request ? input.url : String(input));
+  } catch {
+    return void 0;
+  }
+}
+__name(urlOf, "urlOf");
+function tracedFetch(tracer, fetcher) {
+  return async (input, init) => {
+    if (!tracer.enabled) {
+      return fetcher(input, init);
+    }
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const url = urlOf(input);
+    const port = url === void 0 ? void 0 : portOf(url);
+    const span = tracer.start(method, {
+      kind: "client",
+      attributes: {
+        "http.request.method": method,
+        "server.address": url?.hostname,
+        "server.port": port,
+        "url.scheme": url?.protocol.replace(/:$/, "")
+      }
+    });
+    try {
+      const response = await tracer.run(span, () => fetcher(input, init));
+      span.setAttribute("http.response.status_code", response.status);
+      if (response.status >= 400) {
+        span.setAttribute("error.type", String(response.status));
+        span.fail(`HTTP ${response.status}`);
+      }
+      return response;
+    } catch (error) {
+      const code = error.cause?.code;
+      const type = typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code) ? code : error.name ?? "Error";
+      span.setAttribute("error.type", type);
+      span.fail(type);
+      throw error;
+    } finally {
+      span.end();
+    }
+  };
+}
+__name(tracedFetch, "tracedFetch");
+
+// src/shared/telemetry/ipc.ts
+function requestSpanName(type) {
+  return `ipc ${type}`;
+}
+__name(requestSpanName, "requestSpanName");
+async function tracedRequest(tracer, send, body, attributes = {}) {
+  if (!tracer.enabled || body.traceparent !== void 0) {
+    return send(body);
+  }
+  const span = tracer.start(requestSpanName(body.type), {
+    kind: "client",
+    attributes: { "ipc.request.type": body.type, ...attributes }
+  });
+  try {
+    const reply = await tracer.run(span, () => send({ ...body, ...traceContextOf(span) }));
+    span.setAttribute("teleclaude.outcome", "ok");
+    return reply;
+  } catch (error) {
+    const kind = error instanceof SwitchboardError ? error.code : "no-answer";
+    span.setAttributes({ "teleclaude.outcome": kind, "error.type": kind });
+    span.fail(kind);
+    throw error;
+  } finally {
+    span.end();
+  }
+}
+__name(tracedRequest, "tracedRequest");
+
+// src/shared/telemetry/process.ts
+function processTracer(options2) {
+  const host = options2.host ?? hostname2();
+  const user = options2.user ?? userInfo2().username;
+  const pid = options2.pid ?? process.pid;
+  return fileTracer({
+    telemetry: options2.telemetry,
+    file: options2.file,
+    resource: resourceAttributes(
+      {
+        "service.name": `teleclaude-${options2.service}`,
+        "service.version": options2.version,
+        "service.instance.id": `${host}:${pid}`,
+        "host.name": host,
+        "process.owner": user,
+        "process.pid": pid,
+        ...options2.attributes
+      },
+      options2.env
+    ),
+    scope: { name: `teleclaude.${options2.service}`, version: options2.version },
+    ...options2.shared === true && { shared: true },
+    warn: options2.warn
+  });
+}
+__name(processTracer, "processTracer");
+function traceContextFromEnv(env) {
+  return parseTraceContext(env.TRACEPARENT, env.TRACESTATE);
+}
+__name(traceContextFromEnv, "traceContextFromEnv");
+function traceProcessRequests(tracer) {
+  SwitchboardConnection.wrapRequests((send, body) => tracedRequest(tracer(), send, body));
+  const fetcher = globalThis.fetch;
+  if (typeof fetcher === "function") {
+    globalThis.fetch = (input, init) => tracedFetch(tracer(), fetcher)(input, init);
+  }
+}
+__name(traceProcessRequests, "traceProcessRequests");
+function commandWord(word) {
+  return word !== void 0 && /^[a-z][a-z0-9-]{0,39}$/.test(word) ? word : "unknown";
+}
+__name(commandWord, "commandWord");
+async function commandSpan(tracer, name, options2, run2) {
+  if (!tracer.enabled) {
+    return run2();
+  }
+  const span = tracer.start(name, {
+    kind: options2.kind ?? "internal",
+    parent: options2.parent ?? null,
+    ...options2.attributes !== void 0 && { attributes: options2.attributes }
+  });
+  try {
+    const code = await tracer.run(span, run2);
+    span.setAttribute("process.exit.code", code);
+    if (code !== 0) {
+      span.setAttribute("error.type", `exit ${code}`);
+      span.fail(`exit ${code}`);
+    }
+    return code;
+  } catch (error) {
+    const kind = error.name ?? "Error";
+    span.setAttribute("error.type", kind);
+    span.fail(kind);
+    throw error;
+  } finally {
+    span.end();
+  }
+}
+__name(commandSpan, "commandSpan");
 
 // src/shared/transcription-env.ts
 import { execFile as execFile2 } from "node:child_process";
@@ -37091,6 +37733,9 @@ var options = {
   resume: { type: "boolean" },
   last: { type: "string" },
   "since-id": { type: "string" },
+  // secretary history: before or after a message of the chat (its id).
+  "before-id": { type: "string" },
+  "after-id": { type: "string" },
   ids: { type: "string" },
   "after-instruction": { type: "boolean" },
   unread: { type: "boolean" },
@@ -37875,9 +38520,15 @@ async function request(verb, sessionId) {
     }
     case "secretary": {
       const action = values.action ?? "connections";
-      if (action !== "connections" && action !== "chats" && action !== "history" && action !== "reply" && action !== "set") {
-        throw new Error("--action must be connections, chats, history, reply or set");
+      if (action !== "connections" && action !== "chats" && action !== "history" && action !== "reply" && action !== "set" && action !== "transcribe") {
+        throw new Error("--action must be connections, chats, history, reply, set or transcribe");
       }
+      const now = Date.now();
+      const before = integer("before-id", values["before-id"]);
+      const after = integer("after-id", values["after-id"]);
+      const since = values.since === void 0 ? void 0 : parseTimePoint(values.since, now, "since");
+      const until = values.until === void 0 ? void 0 : parseTimePoint(values.until, now, "until");
+      const messageId = integer("message", values.message);
       const chatId2 = integer("chat", values.chat);
       const onOff = /* @__PURE__ */ __name((name, value) => {
         if (value === void 0) {
@@ -37899,6 +38550,12 @@ async function request(verb, sessionId) {
         ...chatId2 !== void 0 && { chatId: chatId2 },
         ...values.username !== void 0 && { chat: values.username },
         ...limit !== void 0 && { limit },
+        ...before !== void 0 && { before },
+        ...after !== void 0 && { after },
+        ...since !== void 0 && { since },
+        ...until !== void 0 && { until },
+        ...messageId !== void 0 && { messageId },
+        ...values.retry === true && { retry: true },
         ...text5 !== void 0 && { text: text5 },
         ...route !== void 0 && { route },
         ...reply !== void 0 && { reply }
@@ -38504,7 +39161,7 @@ async function identityClaim(bot) {
   const stored = await readIdentity(identityFile(bot));
   let user;
   try {
-    user = userInfo2().username || void 0;
+    user = userInfo3().username || void 0;
   } catch {
     user = void 0;
   }
@@ -38512,7 +39169,7 @@ async function identityClaim(bot) {
     ...stored !== void 0 && { id: stored },
     name: sessionName(values.name, project),
     project: project.slice(0, 512),
-    host: hostname2().slice(0, 512) || "localhost",
+    host: hostname3().slice(0, 512) || "localhost",
     ...user !== void 0 && { user: user.slice(0, 512) },
     // What it is and where it runs, as this host and the harness's environment say.
     facts: collectFacts({
@@ -38930,7 +39587,45 @@ function configWarnings(target) {
   return target.configWarnings.length === 0 ? {} : { configWarnings: target.configWarnings };
 }
 __name(configWarnings, "configWarnings");
-main().then(
+async function ctlTracer() {
+  let bot;
+  try {
+    const config = await loadClientConfig();
+    bot = values.bot ? config.bots.get(values.bot) : resolveBot(config, { projectDir: values.project });
+  } catch {
+    bot = void 0;
+  }
+  if (bot === void 0) {
+    return new Tracer({ enabled: false });
+  }
+  return processTracer({
+    telemetry: tracingSection([bot.telemetry]),
+    file: /* @__PURE__ */ __name((dir) => processTracesFilePath(dir, "ctl", bot.fileKey), "file"),
+    service: "ctl",
+    version: readBuild().version,
+    attributes: { "teleclaude.bot": bot.fileKey },
+    shared: true,
+    warn: /* @__PURE__ */ __name((line) => process.stderr.write(`teleclaude ctl: ${line}
+`), "warn")
+  });
+}
+__name(ctlTracer, "ctlTracer");
+async function tracedMain() {
+  const tracer = await ctlTracer();
+  traceProcessRequests(() => tracer);
+  const verb = commandWord(positionals[0]);
+  return commandSpan(
+    tracer,
+    `ctl ${verb}`,
+    {
+      parent: traceContextFromEnv(process.env),
+      attributes: { "teleclaude.command": verb, "teleclaude.session": values.session || void 0 }
+    },
+    main
+  );
+}
+__name(tracedMain, "tracedMain");
+tracedMain().then(
   (code) => exitFlushed(code),
   (error) => {
     print({ ok: false, error: "failed", message: error.message });

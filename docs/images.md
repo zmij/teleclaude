@@ -191,8 +191,10 @@ one record, under the runner that made it (named as the token meters name it, so
 neither. `/usage images` (with a range and a
 grouping: `user`, `session`, `model`, `day`, `runner`, `plan`; `/usage 7d images model`) and the
 `usage` tool's `view: images` read it. OpenTelemetry has `teleclaude.images.calls` and
-`teleclaude.images.generated` ([Observability](observability.md)). No prompt and no picture is
-kept or logged.
+`teleclaude.images.generated` ([Observability](observability.md)). The tokens each call spent, as
+the provider reported them (text and image tokens apart), go to the token roll-up too, under the
+route `images.generate` (`/usage route`), and on the GenAI token counters and the call's span
+([Metering](metering.md#model-calls)). No prompt and no picture is kept or logged.
 
 ## When a call fails
 

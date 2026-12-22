@@ -26,6 +26,7 @@ guides in this folder explain each feature in depth. Commands are listed in the
 - [Claude Code's commands in the menu](#claude-codes-commands-in-the-menu): the `/h_` entries a
   runner session offers, `commands:`
 - [Credential custody](#credential-custody): plans for runner sessions, `custody.yaml`
+- [The envoy](#the-envoy): a Telegram user login for your bots, `envoy.yaml`, a bot's `envoy:`
 
 ## The config file
 
@@ -105,11 +106,12 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
 Some of a bot's settings can be changed while it runs, by a tool or a Telegram command; the
 change is kept in the bot's store and wins over the config, so a restart keeps it. They are:
 
-| Setting                     | Changed by                                              | Kept in the store's |
-| --------------------------- | ------------------------------------------------------- | ------------------- |
-| `watch: all:` (group watch) | the `all_watch` tool                                    | `all_watches`       |
-| `budget-alert`              | `/budget_alert on\|off`                                 | `bot_settings`      |
-| `secretary: chats:`         | `/secretary route\|reply`, the `secretary` tool's `set` | `bot_settings`      |
+| Setting                     | Changed by                                                                 | Kept in the store's |
+| --------------------------- | -------------------------------------------------------------------------- | ------------------- |
+| `watch: all:` (group watch) | the `all_watch` tool                                                       | `all_watches`       |
+| `budget-alert`              | `/budget_alert on\|off`                                                    | `bot_settings`      |
+| `secretary: chats:`         | `/secretary route\|reply <chat>`, the `secretary` tool's `set`             | `bot_settings`      |
+| `secretary: default:`       | `/secretary route\|reply *`, the `secretary` tool's `set` with `chat: "*"` | `bot_settings`      |
 
 A change that matches the config is dropped at once, so the config decides again. What a session
 sets for itself and sends again when it attaches (watched hashtags and topics, delegation, widget
@@ -119,7 +121,9 @@ handlers) is the session's, not the bot's, and stays out of this.
 terminal) lists the runtime settings next to what the config says. `/settings save` (or
 `teleclaude settings save --bot=<bot>`) shows the same and asks: on your Save (`--yes`, or `y` at
 the terminal's question), the switchboard writes them into the bot's section of `config.yaml`, or
-into its settings file for a key kept there, keeping the files' comments and layout. It writes a
+into its settings file for a key kept there, keeping the files' comments and layout: only the lines
+of the keys it sets change, the rest stays as you wrote it (as for every write of teleclaude's to
+`config.yaml`, a settings file or `envoy.yaml`: `/plans`, `/envoy`, an account's rename). It writes a
 backup first (`config.yaml.bak-<time>`, readable by you only), reads the file back, and puts the
 backup back when it doesn't load or doesn't say what was saved. Then it drops the runtime
 settings from the store and takes the written values as the config in force: the config alone
@@ -196,7 +200,7 @@ telegram:
         updates: true,
         brief: false,
         stall: { model: 2m, tool: 10m },
-      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (default true), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off; `tool` also watches the session's image calls, docs/images.md#when-a-call-hangs); a runner attached to several bots takes each bot's drafts for that bot's chat, and the rest from its own bot; see docs/running-as-a-service.md#the-teleclaude-runner
+      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (updates; default true; a runner installed on its own also takes manual, ask or auto for how new releases come, see docs/running-as-a-service.md), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off; `tool` also watches the session's image calls, docs/images.md#when-a-call-hangs); a runner attached to several bots takes each bot's drafts for that bot's chat, and the rest from its own bot; see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
@@ -403,7 +407,7 @@ telemetry: # optional: the switchboard's OpenTelemetry files (never sent anywher
   log-files: 3 # rotated files kept besides the current one (logs, metrics, traces)
   metrics: true # write <bot>.metrics.jsonl; false turns the file off
   metrics-interval: 30s # how often a metrics snapshot is written (5s to 60min)
-  traces: false # write spans to <bot>.traces.jsonl
+  traces: false # write spans to <bot>.traces.jsonl (and its runners' and the custodian's files)
 ```
 
 ### Reloading the config
@@ -842,7 +846,7 @@ telegram:
             max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
             exclude-categories: ["one-time codes and passwords"] # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
             kinds: # the vocabulary: none built in; adopted proposals are written here
-              decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d
+              decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d; max-age (optional, not with an age): also ended once not seen this long, such as 90d; default none
           family:
             chats: [-1001234567890] # required for any project but default: the chats it holds (a chat in one project only)
 ```
@@ -919,6 +923,7 @@ telegram:
         - 123456789 # routed, no answers
         - { chat: "@a_friend", reply: true } # route: messages go to the role as they come (the rest are only recorded); default true
         - { chat: 987654321, route: false, reply: true } # reply: the role may answer there as the owner; default false
+      default: { route: false, reply: false } # optional: the switches of every recorded chat chats doesn't list, new ones included (also changed at runtime: /secretary route|reply * on|off); each default false. A listed chat keeps its own entry; excluded chats are never recorded
       exclude: # optional: never recorded, routed or observed; same keys as the knowledge extension's exclude (chats, senders, kinds); applies from when it is set
         chats: ["@a_bot"]
         senders: [bots]
@@ -1100,13 +1105,13 @@ commands:
 
 Opt-in: runner sessions run on **plans**, accounts of yours whose credentials a **custodian**
 holds, instead of the account-wide login in `~/.claude` ([design](design/credential-custody.md)).
-Without it, sessions start on their own login as always. So far a plan is a Claude
-`setup-token` (made with `claude setup-token`, valid a year); the owner switches a session among
-its plans from Telegram ([below](#switching-plans)). A plan may also allow model tools, so its
-account makes the bot's pictures ([below](#model-tools-on-a-plan)); a Codex plan serves only that,
-so far. The owner manages the bot's plans from Telegram with **`/plans`**
-([below](#the-plans-dialogue)), logging in to new plans there too; Codex plans for sessions come
-later.
+Without it, sessions start on their own login as always. A plan is a Claude `setup-token` (made
+with `claude setup-token`, valid a year) for sessions in Claude Code, or a Codex access token for
+sessions in Codex's own harness ([below](#codex-plans)); the owner switches a session among its
+plans from Telegram ([below](#switching-plans)). A plan may also allow model tools, so its
+account makes the bot's pictures ([below](#model-tools-on-a-plan)); a Codex sign-in (kind
+`codex-home`) serves only that. The owner manages the bot's plans from Telegram with **`/plans`**
+([below](#the-plans-dialogue)), logging in to new plans there too.
 
 The plans are in `~/.config/teleclaude/custody.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name;
 each plan's secret is in its own folder, `custody/<plan>/`:
@@ -1118,6 +1123,9 @@ plans:
     kind: setup-token # a claude plan's token is in custody/sfp/setup-token
     created: 2026-12-16 # optional: when the token was made
     allow: [images.generate] # optional: the model tools this plan's account may be spent on; none without it
+  work:
+    provider: codex
+    kind: access-token # a Codex access token, in custody/work/access-token
 ```
 
 ```sh
@@ -1145,7 +1153,10 @@ bots:
 ```
 
 A runner asks its bot for the list when it starts and when it spawns a session; a session already
-running keeps the list it started with until its runner restarts. The `/plans` dialogue edits this
+running keeps the list it started with until its runner restarts. A runner that started with
+neither `custody:` nor a bot list takes the list once the bot has one (a plan made in `/plans`
+gives it one): the sessions it spawns from then on run on the bot's plans, and it checks their
+model tools. The `/plans` dialogue edits this
 list (it writes the key into the settings file when the bot has one and the key is not in the
 config yet). Choosing the bot's list rather than the runner's as the one that counts is a decision
 taken in building the dialogue, not a settled one, and may change.
@@ -1162,6 +1173,7 @@ custody:
   sessions: # a session's own list, by its name (the runner's session, or a spawn's)
     research: [work]
     mail: [] # none: this one runs on the account-wide login (claude.ai connectors need it)
+  on-limit: offer # when a plan runs out: offer a switch (the default), or switch by itself
 ```
 
 A session takes its own list under `custody.sessions`, else the list of the session it was spawned
@@ -1207,6 +1219,23 @@ stopped and the runner's own started in its place. The old one answers the stop 
 request of any runner is in flight, and refuses new ones meanwhile. Each runner does this once,
 so two runners of different versions don't take turns restarting it.
 
+### Codex plans
+
+A runner whose sessions run in Codex's own harness (`harness.name: codex`) takes Codex plans: a
+Codex **access token** (kind `access-token`), which Codex takes in `CODEX_ACCESS_TOKEN` in place of
+the sign-in in `~/.codex` ([Codex access tokens](https://developers.openai.com/codex/enterprise/access-tokens);
+OpenAI makes them for ChatGPT Business and Enterprise workspaces, in the workspace's settings, and
+they expire). The token goes in `custody/<plan>/access-token`, one line, with the same modes as a
+`setup-token`; the runner asks the custodian for it at every start of `codex app-server` and sets
+it in that process's environment only. The runner config's `custody:` is the same as for claude.
+
+Each session takes the plans of its harness's provider alone: Claude plans in Claude Code, Codex
+plans in Codex. A plan of the other provider, or of a kind its harness doesn't take, isn't
+started on: the runner logs why and tries again after the back-off, and `/plans` refuses it. The
+`proxy` kind of a Codex plan (a CLIProxyAPI sign-in, for claude on Codex models) is read but not
+served yet, and a `codex-home` one is for model tools only ([below](#model-tools-on-a-plan)). On a Codex plan the runner doesn't read the account's limits through Codex's own
+sign-in (it is not the plan's): the session's own turns report them.
+
 ### Model tools on a plan
 
 A plan's `allow:` lists the [model tools](images.md) its account may be spent on, by their grants'
@@ -1243,11 +1272,17 @@ must be on the runner's `PATH`. `teleclaude custodian status` lists what each pl
 
 **`/plans`**, sent by the owner in their private chat with the bot (not in a session's topic, where
 it is the runner's, [below](#switching-plans)), opens a dialogue with the bot's plans: one line
-each, with its provider and kind, the model tools it allows, and for a Claude plan its usage: the
-5-hour and weekly windows, with their resets, from the newest reading a session on that plan
-reported, and how long ago. A plan no session has reported on yet says so ("no reading yet"). The
+each, with its provider and kind, the model tools it allows, and its usage: the 5-hour and
+weekly windows, with their resets, from the newest reading of that plan, and how long ago. A
+reading comes from a session's turn on the plan, or after a model call made on it (an image on a
+Codex plan: the custodian asks the Codex CLI for the plan's limits, with no model request). A plan
+with no reading yet says so ("no reading yet"). The
 plans come from every custodian the bot's linked runners reach (those of the owner and of trusted
-users); with more than one, each plan is labelled with its custodian (`user@host`). A plan on the
+users); a runner is linked while it runs, whether or not a session of it runs, so a runner with no
+session of its own (`session: false`,
+[running as a service](running-as-a-service.md#a-runner-with-no-session-of-its-own)) is enough to
+add plans before any session exists. With more than one custodian, each plan is labelled with its
+custodian (`user@host`). A plan on the
 list that no custodian reached has is shown as such. ↻ Refresh asks again.
 
 Tapping a plan opens its details: its state, every usage window, and its model tools, each an
@@ -1310,3 +1345,79 @@ list.
   session of the same runner on that plan whose list has the new plan too; each goes on where it
   left off on the new plan. Only your press counts. Sessions in other runners aren't switched yet.
 - The session tells you "🔀 On plan _name_ now." once it runs there.
+- **`custody.on-limit: switch`** (in the runner config) does without your press: a session whose
+  plan runs out goes on on the next plan of its list that the custodian can serve and that no
+  reading says is used up, and tells you "🔀 Plan _sfp_ ran out: switching to _max2_."; the
+  runner's other sessions on that plan follow, as on a press. A turn about to start on a plan
+  already known to be used up switches first, so nothing is sent on it. With no such plan the
+  session pauses as with `offer`. `offer`, the default, is the pause and its button above.
+
+**Plans' limits:** each turn's reading of its plan's limits (claude's `rate_limit_event`) goes to
+the custodian, and after each model call the custodian reads the plan's limits itself (a burst of
+calls on a plan shares its reads); it keeps the newest per plan, so every runner of yours knows a plan is used up
+once one of its sessions ran into the limit, until the reset it names. A plan such a reading
+says is used up isn't offered, nor switched to by `/plans` or `on-limit: switch` (you're told
+until when). The custodian keeps readings in memory, from its sessions' turns and model calls
+only: it doesn't poll plans nothing uses yet.
+
+## The envoy
+
+Opt-in: the **envoy** logs in to your own Telegram account over MTProto, as Telegram's apps do,
+for your bots (the guide: [envoy.md](envoy.md); [design](design/user-login.md)). It is used
+for the [backfill](envoy.md#backfill) of your private chats into secretary mode's record.
+
+The owner's **`/envoy`**, in the private chat with the bot, sets both sides up without editing a
+file ([Setting it up](envoy.md#setting-it-up)): it writes the bot's `envoy: { account }` as
+`/plans` writes its plans (the bot's section of `config.yaml`, or its settings file where it has
+one), and has the envoy write `envoy.yaml` and the account's folder itself (starting the envoy when
+none runs, and restarting one of another version). By hand, the two files are:
+
+The accounts are in `~/.config/teleclaude/envoy.yaml` (or `$XDG_CONFIG_HOME/teleclaude/`), by name,
+with no secret:
+
+```yaml
+accounts:
+  personal: # the account's name: letters, digits, _ and -
+    api-id: 1234567 # your app's api_id, from my.telegram.org
+    bots: [mybot] # the bots this account serves (their names in config.yaml)
+```
+
+Each account's files are in its own folder, `envoy/<account>/`: `api-hash` (your app's api_hash,
+asked at the first login), `session.sqlite` (the login's key and the envoy's cache) and
+`audit.jsonl` (what the envoy did on the account). The envoy checks them when it starts an account
+and refuses one whose files could be read or swapped by another user: `envoy.yaml` and `envoy/`
+yours and writable by you alone, each `envoy/<account>/` mode 700, its files mode 600 and not links.
+A bot served by two accounts is refused; keys the file doesn't know are ignored with a warning.
+
+**A bot opts in** too, in its config (its settings file, where the bot has one); both sides must
+say so, and the account must be the bot's `owner-id`:
+
+```yaml
+bots:
+  mybot:
+    envoy:
+      account: personal # an account of envoy.yaml that names this bot
+      lazy-backfill: 1y # optional: off, full, or a span; wins over the owner's /backfill setting
+```
+
+Changes to `envoy:` apply on reload. The envoy reads `envoy.yaml` when it starts and on
+`teleclaude envoy status`, `login` and `logout`; when `/envoy`'s setup adds an account it edits the
+file as a YAML document (its comments and other accounts stay), writes it mode 600, and refuses an
+account already there with another api_id, or a bot another account serves. The bot's
+`envoy.account` is a config key only: there is no runtime setting of it beside the config.
+
+The owner's command menu always has **`/envoy`**: without `envoy:` the setup above; with it, the account's state, and logging it in
+(a QR code, or by phone) or out from the private chat with the bot
+([the envoy](envoy.md#logging-in-from-the-bot)). What the login asks (the api_hash the first time,
+the phone number, the code, the 2FA password) goes on a Mini App page, never in the chat, so
+asking needs the bot's `apps: { public-url: ... }` ([Mini Apps](#mini-apps-and-github-routes)); the page lasts 30
+minutes and counts towards the owner's one-shot links per hour, as a secret link does. The
+dialogue's 📥 Backfill… opens **`/backfill`** (in the owner's menu once the bot has `envoy:` and
+`secretary:`), and `/backfill [span] [chat ...]` starts a [backfill](envoy.md#backfill) at once:
+it needs `secretary:` (the record it imports into), and nothing else to set.
+
+**`lazy-backfill`** (optional) is the [lazy backfill](envoy.md#lazy-backfill): `off`, `full` (a
+chat's whole history) or a span (`3m`, `1y`) read back when a person first writes in a private chat
+no backfill read yet. Without it, the owner's setting in `/backfill` counts (off until set; 1 year
+when turned on without a span); with it, the config wins and the dialogue says so. It applies on
+reload.

@@ -49,11 +49,11 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap4 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap6 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
-    var isScalar = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
-    var isSeq = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
-    function isCollection(node) {
+    var isScalar2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
+    var isSeq3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
+    function isCollection2(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
           case MAP:
@@ -62,8 +62,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    __name(isCollection, "isCollection");
-    function isNode(node) {
+    __name(isCollection2, "isCollection");
+    function isNode2(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
           case ALIAS:
@@ -74,8 +74,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    __name(isNode, "isNode");
-    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
+    __name(isNode2, "isNode");
+    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar2(node) || isCollection2(node)) && !!node.anchor, "hasAnchor");
     exports.ALIAS = ALIAS;
     exports.DOC = DOC;
     exports.MAP = MAP;
@@ -85,13 +85,13 @@ var require_identity = __commonJS({
     exports.SEQ = SEQ;
     exports.hasAnchor = hasAnchor;
     exports.isAlias = isAlias;
-    exports.isCollection = isCollection;
+    exports.isCollection = isCollection2;
     exports.isDocument = isDocument;
-    exports.isMap = isMap4;
-    exports.isNode = isNode;
+    exports.isMap = isMap6;
+    exports.isNode = isNode2;
     exports.isPair = isPair;
-    exports.isScalar = isScalar;
-    exports.isSeq = isSeq;
+    exports.isScalar = isScalar2;
+    exports.isSeq = isSeq3;
   }
 });
 
@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path8) {
-      const ctrl = callVisitor(key, node, visitor, path8);
+    function visit_(key, node, visitor, path9) {
+      const ctrl = callVisitor(key, node, visitor, path9);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path8, ctrl);
-        return visit_(key, ctrl, visitor, path8);
+        replaceNode(key, path9, ctrl);
+        return visit_(key, ctrl, visitor, path9);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path8 = Object.freeze(path8.concat(node));
+          path9 = Object.freeze(path9.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path8);
+            const ci = visit_(i, node.items[i], visitor, path9);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path8 = Object.freeze(path8.concat(node));
-          const ck = visit_("key", node.key, visitor, path8);
+          path9 = Object.freeze(path9.concat(node));
+          const ck = visit_("key", node.key, visitor, path9);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path8);
+          const cv = visit_("value", node.value, visitor, path9);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path8) {
-      const ctrl = await callVisitor(key, node, visitor, path8);
+    async function visitAsync_(key, node, visitor, path9) {
+      const ctrl = await callVisitor(key, node, visitor, path9);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path8, ctrl);
-        return visitAsync_(key, ctrl, visitor, path8);
+        replaceNode(key, path9, ctrl);
+        return visitAsync_(key, ctrl, visitor, path9);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path8 = Object.freeze(path8.concat(node));
+          path9 = Object.freeze(path9.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path8);
+            const ci = await visitAsync_(i, node.items[i], visitor, path9);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path8 = Object.freeze(path8.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path8);
+          path9 = Object.freeze(path9.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path9);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path8);
+          const cv = await visitAsync_("value", node.value, visitor, path9);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path8) {
+    function callVisitor(key, node, visitor, path9) {
       if (typeof visitor === "function")
-        return visitor(key, node, path8);
+        return visitor(key, node, path9);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path8);
+        return visitor.Map?.(key, node, path9);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path8);
+        return visitor.Seq?.(key, node, path9);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path8);
+        return visitor.Pair?.(key, node, path9);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path8);
+        return visitor.Scalar?.(key, node, path9);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path8);
+        return visitor.Alias?.(key, node, path9);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path8, node) {
-      const parent = path8[path8.length - 1];
+    function replaceNode(key, path9, node) {
+      const parent = path9[path9.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path8, value) {
+    function collectionFromPath(schema, path9, value) {
       let v = value;
-      for (let i = path8.length - 1; i >= 0; --i) {
-        const k = path8[i];
+      for (let i = path9.length - 1; i >= 0; --i) {
+        const k = path9[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path8) => path8 == null || typeof path8 === "object" && !!path8[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path9) => path9 == null || typeof path9 === "object" && !!path9[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path8, value) {
-        if (isEmptyPath(path8))
+      addIn(path9, value) {
+        if (isEmptyPath(path9))
           this.add(value);
         else {
-          const [key, ...rest] = path8;
+          const [key, ...rest] = path9;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path8) {
-        const [key, ...rest] = path8;
+      deleteIn(path9) {
+        const [key, ...rest] = path9;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path8, keepScalar) {
-        const [key, ...rest] = path8;
+      getIn(path9, keepScalar) {
+        const [key, ...rest] = path9;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path8) {
-        const [key, ...rest] = path8;
+      hasIn(path9) {
+        const [key, ...rest] = path9;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path8, value) {
-        const [key, ...rest] = path8;
+      setIn(path9, value) {
+        const [key, ...rest] = path9;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -2096,7 +2096,7 @@ var require_YAMLMap = __commonJS({
       return void 0;
     }
     __name(findPair, "findPair");
-    var YAMLMap = class extends Collection.Collection {
+    var YAMLMap2 = class extends Collection.Collection {
       static {
         __name(this, "YAMLMap");
       }
@@ -2216,7 +2216,7 @@ var require_YAMLMap = __commonJS({
         });
       }
     };
-    exports.YAMLMap = YAMLMap;
+    exports.YAMLMap = YAMLMap2;
     exports.findPair = findPair;
   }
 });
@@ -2226,18 +2226,18 @@ var require_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/map.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLMap = require_YAMLMap();
+    var YAMLMap2 = require_YAMLMap();
     var map2 = {
       collection: "map",
       default: true,
-      nodeClass: YAMLMap.YAMLMap,
+      nodeClass: YAMLMap2.YAMLMap,
       tag: "tag:yaml.org,2002:map",
       resolve(map3, onError) {
         if (!identity.isMap(map3))
           onError("Expected a mapping for this tag");
         return map3;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap.YAMLMap.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap2.YAMLMap.from(schema, obj, ctx), "createNode")
     };
     exports.map = map2;
   }
@@ -2253,7 +2253,7 @@ var require_YAMLSeq = __commonJS({
     var identity = require_identity();
     var Scalar = require_Scalar();
     var toJS = require_toJS();
-    var YAMLSeq = class extends Collection.Collection {
+    var YAMLSeq2 = class extends Collection.Collection {
       static {
         __name(this, "YAMLSeq");
       }
@@ -2359,7 +2359,7 @@ var require_YAMLSeq = __commonJS({
       return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : null;
     }
     __name(asItemIndex, "asItemIndex");
-    exports.YAMLSeq = YAMLSeq;
+    exports.YAMLSeq = YAMLSeq2;
   }
 });
 
@@ -2368,18 +2368,18 @@ var require_seq = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/seq.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     var seq = {
       collection: "seq",
       default: true,
-      nodeClass: YAMLSeq.YAMLSeq,
+      nodeClass: YAMLSeq2.YAMLSeq,
       tag: "tag:yaml.org,2002:seq",
       resolve(seq2, onError) {
         if (!identity.isSeq(seq2))
           onError("Expected a sequence for this tag");
         return seq2;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq.YAMLSeq.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq2.YAMLSeq.from(schema, obj, ctx), "createNode")
     };
     exports.seq = seq;
   }
@@ -2735,7 +2735,7 @@ var require_pairs = __commonJS({
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     function resolvePairs(seq, onError) {
       if (identity.isSeq(seq)) {
         for (let i = 0; i < seq.items.length; ++i) {
@@ -2765,7 +2765,7 @@ ${cn.comment}` : item.comment;
     __name(resolvePairs, "resolvePairs");
     function createPairs(schema, iterable, ctx) {
       const { replacer } = ctx;
-      const pairs2 = new YAMLSeq.YAMLSeq(schema);
+      const pairs2 = new YAMLSeq2.YAMLSeq(schema);
       pairs2.tag = "tag:yaml.org,2002:pairs";
       let i = 0;
       if (iterable && Symbol.iterator in Object(iterable))
@@ -2814,20 +2814,20 @@ var require_omap = __commonJS({
     "use strict";
     var identity = require_identity();
     var toJS = require_toJS();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var pairs = require_pairs();
-    var YAMLOMap = class _YAMLOMap extends YAMLSeq.YAMLSeq {
+    var YAMLOMap = class _YAMLOMap extends YAMLSeq2.YAMLSeq {
       static {
         __name(this, "YAMLOMap");
       }
       constructor() {
         super();
-        this.add = YAMLMap.YAMLMap.prototype.add.bind(this);
-        this.delete = YAMLMap.YAMLMap.prototype.delete.bind(this);
-        this.get = YAMLMap.YAMLMap.prototype.get.bind(this);
-        this.has = YAMLMap.YAMLMap.prototype.has.bind(this);
-        this.set = YAMLMap.YAMLMap.prototype.set.bind(this);
+        this.add = YAMLMap2.YAMLMap.prototype.add.bind(this);
+        this.delete = YAMLMap2.YAMLMap.prototype.delete.bind(this);
+        this.get = YAMLMap2.YAMLMap.prototype.get.bind(this);
+        this.has = YAMLMap2.YAMLMap.prototype.has.bind(this);
+        this.set = YAMLMap2.YAMLMap.prototype.set.bind(this);
         this.tag = _YAMLOMap.tag;
       }
       /**
@@ -3058,8 +3058,8 @@ var require_set = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSet = class _YAMLSet extends YAMLMap.YAMLMap {
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSet = class _YAMLSet extends YAMLMap2.YAMLMap {
       static {
         __name(this, "YAMLSet");
       }
@@ -3075,7 +3075,7 @@ var require_set = __commonJS({
           pair = new Pair.Pair(key.key, null);
         else
           pair = new Pair.Pair(key, null);
-        const prev = YAMLMap.findPair(this.items, pair.key);
+        const prev = YAMLMap2.findPair(this.items, pair.key);
         if (!prev)
           this.items.push(pair);
       }
@@ -3084,13 +3084,13 @@ var require_set = __commonJS({
        * Otherwise, returns the value of that Pair's key.
        */
       get(key, keepPair) {
-        const pair = YAMLMap.findPair(this.items, key);
+        const pair = YAMLMap2.findPair(this.items, key);
         return !keepPair && identity.isPair(pair) ? identity.isScalar(pair.key) ? pair.key.value : pair.key : pair;
       }
       set(key, value) {
         if (typeof value !== "boolean")
           throw new Error(`Expected boolean value for set(key, value) in a YAML set, not ${typeof value}`);
-        const prev = YAMLMap.findPair(this.items, key);
+        const prev = YAMLMap2.findPair(this.items, key);
         if (prev && !value) {
           this.items.splice(this.items.indexOf(prev), 1);
         } else if (!prev && value) {
@@ -3504,7 +3504,7 @@ var require_Document = __commonJS({
     var applyReviver = require_applyReviver();
     var createNode = require_createNode();
     var directives = require_directives();
-    var Document = class _Document {
+    var Document2 = class _Document {
       static {
         __name(this, "Document");
       }
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path8, value) {
+      addIn(path9, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path8, value);
+          this.contents.addIn(path9, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path8) {
-        if (Collection.isEmptyPath(path8)) {
+      deleteIn(path9) {
+        if (Collection.isEmptyPath(path9)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path8) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path9) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path8, keepScalar) {
-        if (Collection.isEmptyPath(path8))
+      getIn(path9, keepScalar) {
+        if (Collection.isEmptyPath(path9))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path8, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path9, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path8) {
-        if (Collection.isEmptyPath(path8))
+      hasIn(path9) {
+        if (Collection.isEmptyPath(path9))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path8) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path9) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path8, value) {
-        if (Collection.isEmptyPath(path8)) {
+      setIn(path9, value) {
+        if (Collection.isEmptyPath(path9)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path8), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path9), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path8, value);
+          this.contents.setIn(path9, value);
         }
       }
       /**
@@ -3798,7 +3798,7 @@ var require_Document = __commonJS({
       throw new Error("Expected a YAML collection as document contents");
     }
     __name(assertCollection, "assertCollection");
-    exports.Document = Document;
+    exports.Document = Document2;
   }
 });
 
@@ -4095,14 +4095,14 @@ var require_resolve_block_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-map.js"(exports) {
     "use strict";
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
+    var YAMLMap2 = require_YAMLMap();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     var utilMapIncludes = require_util_map_includes();
     var startColMsg = "All mapping items must start at the same column";
     function resolveBlockMap({ composeNode, composeEmptyNode }, ctx, bm, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLMap.YAMLMap;
+      const NodeClass = tag?.nodeClass ?? YAMLMap2.YAMLMap;
       const map2 = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4203,11 +4203,11 @@ var require_resolve_block_map = __commonJS({
 var require_resolve_block_seq = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-seq.js"(exports) {
     "use strict";
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveProps = require_resolve_props();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     function resolveBlockSeq({ composeNode, composeEmptyNode }, ctx, bs, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLSeq.YAMLSeq;
+      const NodeClass = tag?.nodeClass ?? YAMLSeq2.YAMLSeq;
       const seq = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4301,8 +4301,8 @@ var require_resolve_flow_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap4 = fc.start.source === "{";
-      const fcName = isMap4 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap4 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap6 = fc.start.source === "{";
+      const fcName = isMap6 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap6 ? YAMLMap2.YAMLMap : YAMLSeq2.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap4 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap6 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap4 && !sep && !props.found) {
+        if (!isMap6 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap4 && !props.found && ctx.options.strict) {
+            if (!isMap6 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,13 +4443,13 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap4) {
+          if (isMap6) {
             const map2 = coll;
             if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
             map2.items.push(pair);
           } else {
-            const map2 = new YAMLMap.YAMLMap(ctx.schema);
+            const map2 = new YAMLMap2.YAMLMap(ctx.schema);
             map2.flow = true;
             map2.items.push(pair);
             const endRange = (valueNode ?? keyNode).range;
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap4 ? "}" : "]";
+      const expectedEnd = isMap6 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -4496,8 +4496,8 @@ var require_compose_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveBlockMap = require_resolve_block_map();
     var resolveBlockSeq = require_resolve_block_seq();
     var resolveFlowCollection = require_resolve_flow_collection();
@@ -4525,7 +4525,7 @@ var require_compose_collection = __commonJS({
         }
       }
       const expType = token.type === "block-map" ? "map" : token.type === "block-seq" ? "seq" : token.start.source === "{" ? "map" : "seq";
-      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq.YAMLSeq.tagName && expType === "seq") {
+      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap2.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq2.YAMLSeq.tagName && expType === "seq") {
         return resolveCollection(CN, ctx, token, onError, tagName);
       }
       let tag = ctx.schema.tags.find((t) => t.tag === tagName && t.collection === expType);
@@ -5199,13 +5199,13 @@ var require_compose_node = __commonJS({
 var require_compose_doc = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/compose-doc.js"(exports) {
     "use strict";
-    var Document = require_Document();
+    var Document2 = require_Document();
     var composeNode = require_compose_node();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
     function composeDoc(options, directives, { offset, start, value, end }, onError) {
       const opts = Object.assign({ _directives: directives }, options);
-      const doc = new Document.Document(void 0, opts);
+      const doc = new Document2.Document(void 0, opts);
       const ctx = {
         atKey: false,
         atRoot: true,
@@ -5245,7 +5245,7 @@ var require_composer = __commonJS({
     "use strict";
     var node_process = __require("process");
     var directives = require_directives();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var errors = require_errors();
     var identity = require_identity();
     var composeDoc = require_compose_doc();
@@ -5439,7 +5439,7 @@ ${end.comment}` : end.comment;
           this.doc = null;
         } else if (forceDoc) {
           const opts = Object.assign({ _directives: this.directives }, this.options);
-          const doc = new Document.Document(void 0, opts);
+          const doc = new Document2.Document(void 0, opts);
           if (this.atDirectives)
             this.onError(endOffset, "MISSING_CHAR", "Missing directives-end indicator line");
           doc.range = [0, endOffset, endOffset];
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path8) => {
+    visit.itemAtPath = (cst, path9) => {
       let item = cst;
-      for (const [field, index] of path8) {
+      for (const [field, index] of path9) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path8) => {
-      const parent = visit.itemAtPath(cst, path8.slice(0, -1));
-      const field = path8[path8.length - 1][0];
+    visit.parentCollection = (cst, path9) => {
+      const parent = visit.itemAtPath(cst, path9.slice(0, -1));
+      const field = path9[path9.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path8, item, visitor) {
-      let ctrl = visitor(item, path8);
+    function _visit(path9, item, visitor) {
+      let ctrl = visitor(item, path9);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path8.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path9.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path8);
+            ctrl = ctrl(item, path9);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path8) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path9) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -5781,8 +5781,8 @@ var require_cst = __commonJS({
     var DOCUMENT = "";
     var FLOW_END = "";
     var SCALAR = "";
-    var isCollection = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
-    var isScalar = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
+    var isCollection2 = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
+    var isScalar2 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5867,8 +5867,8 @@ var require_cst = __commonJS({
     exports.DOCUMENT = DOCUMENT;
     exports.FLOW_END = FLOW_END;
     exports.SCALAR = SCALAR;
-    exports.isCollection = isCollection;
-    exports.isScalar = isScalar;
+    exports.isCollection = isCollection2;
+    exports.isScalar = isScalar2;
     exports.prettyToken = prettyToken;
     exports.tokenType = tokenType;
   }
@@ -7390,7 +7390,7 @@ var require_public_api = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/public-api.js"(exports) {
     "use strict";
     var composer = require_composer();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var errors = require_errors();
     var log = require_log();
     var identity = require_identity();
@@ -7417,7 +7417,7 @@ var require_public_api = __commonJS({
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
     __name(parseAllDocuments, "parseAllDocuments");
-    function parseDocument(source, options = {}) {
+    function parseDocument3(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7436,15 +7436,15 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
-    __name(parseDocument, "parseDocument");
-    function parse4(src, reviver, options) {
+    __name(parseDocument3, "parseDocument");
+    function parse5(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument(src, options);
+      const doc = parseDocument3(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7456,7 +7456,7 @@ var require_public_api = __commonJS({
       }
       return doc.toJS(Object.assign({ reviver: _reviver }, options));
     }
-    __name(parse4, "parse");
+    __name(parse5, "parse");
     function stringify(value, replacer, options) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
@@ -7477,12 +7477,12 @@ var require_public_api = __commonJS({
       }
       if (identity.isDocument(value) && !_replacer)
         return value.toString(options);
-      return new Document.Document(value, _replacer, options).toString(options);
+      return new Document2.Document(value, _replacer, options).toString(options);
     }
     __name(stringify, "stringify");
-    exports.parse = parse4;
+    exports.parse = parse5;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument;
+    exports.parseDocument = parseDocument3;
     exports.stringify = stringify;
   }
 });
@@ -7492,15 +7492,15 @@ var require_dist = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/index.js"(exports) {
     "use strict";
     var composer = require_composer();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var Schema = require_Schema();
     var errors = require_errors();
     var Alias = require_Alias();
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var cst = require_cst();
     var lexer = require_lexer();
     var lineCounter = require_line_counter();
@@ -7508,7 +7508,7 @@ var require_dist = __commonJS({
     var publicApi = require_public_api();
     var visit = require_visit();
     exports.Composer = composer.Composer;
-    exports.Document = Document.Document;
+    exports.Document = Document2.Document;
     exports.Schema = Schema.Schema;
     exports.YAMLError = errors.YAMLError;
     exports.YAMLParseError = errors.YAMLParseError;
@@ -7524,8 +7524,8 @@ var require_dist = __commonJS({
     exports.isSeq = identity.isSeq;
     exports.Pair = Pair.Pair;
     exports.Scalar = Scalar.Scalar;
-    exports.YAMLMap = YAMLMap.YAMLMap;
-    exports.YAMLSeq = YAMLSeq.YAMLSeq;
+    exports.YAMLMap = YAMLMap2.YAMLMap;
+    exports.YAMLSeq = YAMLSeq2.YAMLSeq;
     exports.CST = cst;
     exports.Lexer = lexer.Lexer;
     exports.LineCounter = lineCounter.LineCounter;
@@ -7540,7 +7540,7 @@ var require_dist = __commonJS({
 });
 
 // src/bridge/main.ts
-import { statSync as statSync2 } from "node:fs";
+import { statSync as statSync3 } from "node:fs";
 import { parseArgs } from "node:util";
 
 // src/shared/client.ts
@@ -7608,12 +7608,38 @@ function parseLine(line) {
 __name(parseLine, "parseLine");
 
 // src/shared/config.ts
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml4 = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path3 from "node:path";
 import { inspect } from "node:util";
+
+// src/shared/code-commands.ts
+var DIALOG_MODES = ["restart", "concurrent"];
+var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
+var DEFAULT_CODE_TIMEOUT_MS = 6e4;
+var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
+var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
+var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
+var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
+var MAX_WIRE_LINE = 1024 * 1024;
+var CODE_STORAGE_MAX_VALUE = 256 * 1024;
+var PUSH_ANSWER_TTL_MS = 10 * 6e4;
+var MAX_PUSH_DATA = 32 * 1024;
+var MAX_DIALOG_STATE = 16 * 1024;
+function parseTimeout(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value);
+  if (match === null) {
+    return void 0;
+  }
+  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
+  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
+}
+__name(parseTimeout, "parseTimeout");
 
 // src/shared/identity.ts
 var MAX_IDENTITY_NAME = 64;
@@ -7654,7 +7680,7 @@ var DEFAULT_ROLES = {
 var sink;
 var scopedSink;
 var scope;
-function collectUnknownKeys(parse4) {
+function collectUnknownKeys(parse5) {
   const outer = sink;
   const outerScoped = scopedSink;
   const warnings = [];
@@ -7662,7 +7688,7 @@ function collectUnknownKeys(parse4) {
   sink = warnings;
   scopedSink = scoped;
   try {
-    return { value: parse4(), warnings, scoped };
+    return { value: parse5(), warnings, scoped };
   } finally {
     sink = outer;
     scopedSink = outerScoped;
@@ -8144,38 +8170,13 @@ var CORE_HANDLER_TYPES = [
   "static-json",
   "storage",
   "extension",
+  "code",
   ...MODEL_ROUTE_TYPES
 ];
 
 // src/shared/boosts.ts
 var BOOST_THANKS_ROUTES = ["deterministic"];
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
-
-// src/shared/code-commands.ts
-var DIALOG_MODES = ["restart", "concurrent"];
-var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
-var DEFAULT_CODE_TIMEOUT_MS = 6e4;
-var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
-var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
-var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
-var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
-var MAX_WIRE_LINE = 1024 * 1024;
-var CODE_STORAGE_MAX_VALUE = 256 * 1024;
-var PUSH_ANSWER_TTL_MS = 10 * 6e4;
-var MAX_PUSH_DATA = 32 * 1024;
-var MAX_DIALOG_STATE = 16 * 1024;
-function parseTimeout(value) {
-  if (typeof value !== "string") {
-    return void 0;
-  }
-  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value);
-  if (match === null) {
-    return void 0;
-  }
-  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
-  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
-}
-__name(parseTimeout, "parseTimeout");
 
 // src/shared/custody.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -8285,8 +8286,271 @@ function parseEntry(entry, at, helpers) {
 }
 __name(parseEntry, "parseEntry");
 
+// src/shared/telemetry/traces.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
+
+// src/shared/telemetry/otlp.ts
+var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
+function anyValue(value) {
+  if (typeof value === "string") {
+    return { stringValue: value };
+  }
+  if (typeof value === "boolean") {
+    return { boolValue: value };
+  }
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
+  }
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(anyValue) } };
+  }
+  return { stringValue: "" };
+}
+__name(anyValue, "anyValue");
+function keyValues(attributes) {
+  return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
+}
+__name(keyValues, "keyValues");
+var BY_SEVERITY = new Map(
+  Object.entries(SEVERITY).map(([level, n]) => [n, level])
+);
+
+// src/shared/telemetry/traces.ts
+var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
+var NOOP = {
+  traceId: "",
+  spanId: "",
+  recording: false,
+  setAttribute() {
+  },
+  setAttributes() {
+  },
+  fail() {
+  },
+  end() {
+  }
+};
+var Tracer = class {
+  static {
+    __name(this, "Tracer");
+  }
+  #options;
+  #current = new AsyncLocalStorage();
+  constructor(options) {
+    this.#options = options;
+  }
+  get enabled() {
+    return this.#options.enabled;
+  }
+  /** The span current in this async call chain, if any. */
+  get current() {
+    return this.#options.enabled ? this.#current.getStore() : void 0;
+  }
+  /** The current span's trace context, to pass on to another process; none when not tracing. */
+  currentContext() {
+    const span = this.current;
+    return span === void 0 ? void 0 : traceContextOf(span);
+  }
+  start(name, options = {}) {
+    if (!this.#options.enabled) {
+      return NOOP;
+    }
+    const parent = options.parent === void 0 ? this.#current.getStore() : options.parent;
+    const linked = parent === null || parent === void 0 || "recording" in parent && !parent.recording ? void 0 : parent;
+    return new RecordingSpan(
+      name,
+      options.kind ?? "internal",
+      linked?.traceId ?? randomBytes(16).toString("hex"),
+      linked?.spanId,
+      linked?.traceState,
+      options.attributes ?? {},
+      this.#options
+    );
+  }
+  /** Runs `fn` with `span` as the current span. */
+  run(span, fn) {
+    return span.recording ? this.#current.run(span, fn) : fn();
+  }
+  /**
+   * Runs `fn` with no current span: work that outlives the span it was started in (a session's
+   * life after its start's span) is not its child.
+   */
+  outside(fn) {
+    return this.#options.enabled ? this.#current.exit(fn) : fn();
+  }
+  /**
+   * Runs `fn` inside a new span that ends when it settles, failed when it
+   * throws. Disabled, it is a plain call.
+   */
+  async withSpan(name, options, fn) {
+    if (!this.#options.enabled) {
+      return fn(NOOP);
+    }
+    const span = this.start(name, options);
+    try {
+      return await this.#current.run(span, () => fn(span));
+    } catch (error) {
+      span.fail(error.message ?? String(error));
+      throw error;
+    } finally {
+      span.end();
+    }
+  }
+};
+var RecordingSpan = class {
+  constructor(name, kind, traceId, parentSpanId, traceState, attributes, options) {
+    this.name = name;
+    this.kind = kind;
+    this.traceId = traceId;
+    this.parentSpanId = parentSpanId;
+    this.traceState = traceState;
+    this.options = options;
+    this.#attributes = { ...attributes };
+    this.#start = (options.now ?? Date.now)();
+  }
+  name;
+  kind;
+  traceId;
+  parentSpanId;
+  traceState;
+  options;
+  static {
+    __name(this, "RecordingSpan");
+  }
+  recording = true;
+  spanId = randomBytes(8).toString("hex");
+  #attributes;
+  #start;
+  #error;
+  #ended = false;
+  setAttribute(key, value) {
+    this.#attributes[key] = value;
+  }
+  setAttributes(attributes) {
+    Object.assign(this.#attributes, attributes);
+  }
+  fail(message) {
+    this.#error = message.slice(0, 300);
+  }
+  end() {
+    if (this.#ended) {
+      return;
+    }
+    this.#ended = true;
+    const redact = this.options.redact ?? ((text4) => text4);
+    const attributes = {};
+    for (const [key, value] of Object.entries(this.#attributes)) {
+      if (value !== void 0) {
+        attributes[key] = typeof value === "string" ? redact(value) : value;
+      }
+    }
+    try {
+      this.options.sink?.({
+        traceId: this.traceId,
+        spanId: this.spanId,
+        ...this.parentSpanId !== void 0 && { parentSpanId: this.parentSpanId },
+        ...this.traceState !== void 0 && { traceState: this.traceState },
+        name: this.name,
+        kind: this.kind,
+        start: this.#start,
+        end: (this.options.now ?? Date.now)(),
+        attributes,
+        ...this.#error !== void 0 && { error: redact(this.#error) }
+      });
+    } catch {
+    }
+  }
+};
+function nanos(ms) {
+  return `${BigInt(Math.round(ms)) * 1000000n}`;
+}
+__name(nanos, "nanos");
+function encodeSpanLine(span, resource, scope2) {
+  return JSON.stringify({
+    resourceSpans: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeSpans: [
+          {
+            scope: {
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
+            },
+            spans: [
+              {
+                traceId: span.traceId,
+                spanId: span.spanId,
+                ...span.parentSpanId !== void 0 && { parentSpanId: span.parentSpanId },
+                ...span.traceState !== void 0 && { traceState: span.traceState },
+                name: span.name,
+                kind: SPAN_KIND[span.kind],
+                startTimeUnixNano: nanos(span.start),
+                endTimeUnixNano: nanos(span.end),
+                attributes: keyValues(span.attributes),
+                // STATUS_CODE_UNSET = 0, OK = 1, ERROR = 2.
+                status: span.error === void 0 ? { code: 0 } : { code: 2, message: span.error }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+}
+__name(encodeSpanLine, "encodeSpanLine");
+var TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+var TRACESTATE = /^[\x20-\x7e]{1,512}$/;
+function traceContextOf(span) {
+  if (!span.recording) {
+    return void 0;
+  }
+  return {
+    traceparent: `00-${span.traceId}-${span.spanId}-01`,
+    ...span.traceState !== void 0 && { tracestate: span.traceState }
+  };
+}
+__name(traceContextOf, "traceContextOf");
+function parseTraceContext(traceparent, tracestate) {
+  if (typeof traceparent !== "string") {
+    return void 0;
+  }
+  const head = traceparent.length > 55 && traceparent[55] === "-" ? traceparent.slice(0, 55) : traceparent;
+  const match = TRACEPARENT.exec(head);
+  if (match === null) {
+    return void 0;
+  }
+  const [, version, traceId, spanId] = match;
+  if (version === "ff" || version === "00" && head !== traceparent || /^0+$/.test(traceId) || /^0+$/.test(spanId)) {
+    return void 0;
+  }
+  const state = typeof tracestate === "string" && TRACESTATE.test(tracestate) ? tracestate : void 0;
+  return { traceId, spanId, ...state !== void 0 && { traceState: state } };
+}
+__name(parseTraceContext, "parseTraceContext");
+function traceContextFields(record) {
+  const parsed = parseTraceContext(record.traceparent, record.tracestate);
+  if (parsed === void 0) {
+    return {};
+  }
+  return {
+    traceparent: record.traceparent,
+    ...parsed.traceState !== void 0 && { tracestate: parsed.traceState }
+  };
+}
+__name(traceContextFields, "traceContextFields");
+
 // src/shared/custody.ts
 var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+// src/shared/envoy.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+
+// src/shared/yaml-preserve.ts
+var import_yaml2 = __toESM(require_dist(), 1);
+
+// src/shared/envoy.ts
+var ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 // src/shared/exclude.ts
 var MESSAGE_KINDS = [
@@ -8310,10 +8574,10 @@ var MESSAGE_KINDS = [
 ];
 var EXCLUDE_SENDERS = ["bots"];
 var KEYS = ["chats", "senders", "kinds"];
-function isMap(value) {
+function isMap3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap, "isMap");
+__name(isMap3, "isMap");
 function list(value, where, what) {
   if (value === void 0 || value === null) {
     return [];
@@ -8328,7 +8592,7 @@ function parseExclude(value, where) {
   if (value === void 0 || value === null) {
     return void 0;
   }
-  if (!isMap(value)) {
+  if (!isMap3(value)) {
     throw new Error(`${where} must be a map with chats, senders and kinds`);
   }
   for (const key of Object.keys(value)) {
@@ -9166,12 +9430,12 @@ var PROFILE_KEYS = [
 ];
 var CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
 var SANDBOX_GITHUB_APP_MOVED = "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
-function isMap2(value) {
+function isMap4(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap2, "isMap");
+__name(isMap4, "isMap");
 function map(value, where, help) {
-  if (!isMap2(value)) {
+  if (!isMap4(value)) {
     help.fail(`${where} must be a mapping`);
   }
   return value;
@@ -9837,15 +10101,15 @@ function parseHandlerConfig(record, where, fallback, readInstructions) {
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
-function isMap3(value) {
+function isMap5(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap3, "isMap");
+__name(isMap5, "isMap");
 var noInstructionFiles = /* @__PURE__ */ __name((_value, where) => {
   throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
 }, "noInstructionFiles");
 function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles) {
-  if (!isMap3(value)) {
+  if (!isMap5(value)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
   const old = Object.keys(value).find((key) => ["handler", "model", "instructions"].includes(key));
@@ -9857,14 +10121,14 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
   checkUnknownKeys(value, ["default", "types"], where, (message) => new WidgetError(message));
   let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== void 0) {
-    if (!isMap3(value.default)) {
+    if (!isMap5(value.default)) {
       throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
     base = parseHandlerConfig(value.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value.types !== void 0) {
-    if (!isMap3(value.types)) {
+    if (!isMap5(value.types)) {
       throw new WidgetError(`${where}.types must be a map of widget types`);
     }
     for (const [type, entry] of Object.entries(value.types)) {
@@ -9874,7 +10138,7 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
           `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
         );
       }
-      if (!isMap3(entry)) {
+      if (!isMap5(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
       if (entry.route === void 0 && entry.handler === void 0 && entry.session === void 0) {
@@ -9951,6 +10215,41 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+function parseLazyBackfill(value, where) {
+  if (value === false || value === "off") {
+    return { on: false };
+  }
+  if (value === "full") {
+    return { on: true };
+  }
+  if (typeof value === "string" && /^\s*\d+\s*[hdwmy]\s*$/i.test(value)) {
+    return { on: true, spanMs: parseDuration(value, where) };
+  }
+  throw new ConfigError(`${where} must be off, full, or a span such as 3m or 1y`);
+}
+__name(parseLazyBackfill, "parseLazyBackfill");
+function parseBotEnvoy(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a mapping (account: <name>)`);
+  }
+  const entry = value;
+  rejectUnknownKeys(entry, ["account", "lazy-backfill"], where);
+  const account = entry.account;
+  if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
+    throw new ConfigError(
+      `${where}.account must name an account of envoy.yaml (letters, digits, _ and -, at most 64)`
+    );
+  }
+  const lazy = entry["lazy-backfill"];
+  return {
+    account,
+    ...lazy !== void 0 && lazy !== null && { lazyBackfill: parseLazyBackfill(lazy, `${where}.lazy-backfill`) }
+  };
+}
+__name(parseBotEnvoy, "parseBotEnvoy");
 var STRANGER_ROUTES = ["refuse", "ignore"];
 var DEFAULT_STRANGERS = {
   route: "refuse",
@@ -10299,7 +10598,7 @@ __name(loadClientConfig, "loadClientConfig");
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(managed.text);
+    raw = (0, import_yaml4.parse)(managed.text);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(
@@ -10365,7 +10664,7 @@ function parseConfigBody(text4, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text4);
+    raw = (0, import_yaml4.parse)(text4);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -10494,6 +10793,7 @@ function parseConfigBody(text4, source, managed, options) {
             "sandboxes",
             "grants",
             "custody",
+            "envoy",
             "roles",
             "instructions",
             "instructions-file",
@@ -10686,6 +10986,7 @@ function parseConfigBody(text4, source, managed, options) {
           sandboxProblem: /* @__PURE__ */ __name((profile) => sandboxes?.profiles.has(profile) === true ? void 0 : `${profile} is not a sandbox profile of the bot (${where}.sandboxes${sandboxes === void 0 || sandboxes.profiles.size === 0 ? " defines none" : `: ${[...sandboxes.profiles.keys()].join(", ")}`})`, "sandboxProblem")
         });
         const custody = parseBotCustody(bot.custody, `${where}.custody`);
+        const envoy = parseBotEnvoy(bot.envoy, `${where}.envoy`);
         const parsedBot = {
           name: canonical,
           environment,
@@ -10746,6 +11047,7 @@ function parseConfigBody(text4, source, managed, options) {
           ...sandboxes !== void 0 && { sandboxes },
           ...grants !== void 0 && { grants },
           ...custody !== void 0 && { custody },
+          ...envoy !== void 0 && { envoy },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
         };
         checkTriageHandoff(parsedBot, where);
@@ -10785,6 +11087,7 @@ function parseConfigBody(text4, source, managed, options) {
     bots,
     ...typeof defaultBot === "string" && { defaultBot },
     projects,
+    ...root.telemetry !== void 0 && { telemetry: defaultTelemetry },
     ...invalidBots.size > 0 && { invalidBots }
   };
 }
@@ -11752,9 +12055,9 @@ function routeKeysOf(map2) {
   return spec;
 }
 __name(routeKeysOf, "routeKeysOf");
-function asConfigError(parse4) {
+function asConfigError(parse5) {
   try {
-    return parse4();
+    return parse5();
   } catch (error) {
     if (error instanceof RouteError) {
       throw new ConfigError(error.message);
@@ -11840,7 +12143,11 @@ function parseAlerts(value, where) {
 __name(parseAlerts, "parseAlerts");
 function parseSecretary(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
+  rejectUnknownKeys(
+    map2,
+    ["role", "chats", "default", "retention", "deletions", "refusal", "exclude"],
+    where
+  );
   const deletions = map2.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -11885,6 +12192,18 @@ function parseSecretary(value, where) {
     }
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
+  let fallback;
+  if (map2.default !== void 0) {
+    const item = expectMap2(map2.default, `${where}.default`);
+    rejectUnknownKeys(item, ["route", "reply"], `${where}.default`);
+    const switches = { route: item.route ?? false, reply: item.reply ?? false };
+    for (const [key, value2] of Object.entries(switches)) {
+      if (typeof value2 !== "boolean") {
+        throw new ConfigError(`${where}.default.${key} must be true or false`);
+      }
+    }
+    fallback = { route: switches.route, reply: switches.reply };
+  }
   const retentionMs = map2.retention === void 0 ? void 0 : parseDuration(map2.retention, `${where}.retention`);
   let exclude;
   try {
@@ -11895,6 +12214,7 @@ function parseSecretary(value, where) {
   return {
     role,
     chats,
+    ...fallback !== void 0 && { default: fallback },
     deletions,
     refusal,
     ...retentionMs !== void 0 && { retentionMs },
@@ -13212,6 +13532,7 @@ function refuseRenamedKeys(map2, keys, where) {
 }
 __name(refuseRenamedKeys, "refuseRenamedKeys");
 var RUNNER_PROGRESS = ["none", "line", "each"];
+var RELEASE_MODES = ["manual", "ask", "auto"];
 var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
@@ -13524,10 +13845,12 @@ function parseRunner(value, where) {
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  const updates = map2.updates ?? true;
-  if (typeof updates !== "boolean") {
-    throw new ConfigError(`${where}.updates must be true or false`);
+  const given = map2.updates ?? true;
+  if (typeof given !== "boolean" && !(typeof given === "string" && RELEASE_MODES.includes(given))) {
+    throw new ConfigError(`${where}.updates must be true, false, ${RELEASE_MODES.join(", ")}`);
   }
+  const updates = given !== false;
+  const releases = typeof given === "string" ? given : "manual";
   const stall = parseRunnerStall(map2.stall, `${where}.stall`);
   const brief = map2.brief ?? false;
   if (typeof brief !== "boolean") {
@@ -13537,6 +13860,7 @@ function parseRunner(value, where) {
     progress,
     drafts,
     updates,
+    releases,
     stall,
     ...brief && { brief: true }
   };
@@ -13569,7 +13893,7 @@ function withSettings(entry, where, source, read) {
   }
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text4);
+    raw = (0, import_yaml4.parse)(text4);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -14050,9 +14374,17 @@ var SwitchboardError = class extends Error {
   }
   name = "SwitchboardError";
 };
+var requestWrapper;
 var SwitchboardConnection = class _SwitchboardConnection {
   static {
     __name(this, "SwitchboardConnection");
+  }
+  /**
+   * Every request of this process's connections goes through `wrapper` from now on (its
+   * tracing: docs/observability.md#traces); undefined: sent as they are.
+   */
+  static wrapRequests(wrapper) {
+    requestWrapper = wrapper;
   }
   #socket;
   #pending = /* @__PURE__ */ new Map();
@@ -14112,6 +14444,9 @@ var SwitchboardConnection = class _SwitchboardConnection {
   }
   /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body) {
+    return requestWrapper === void 0 ? this.#send(body) : requestWrapper((each) => this.#send(each), body);
+  }
+  #send(body) {
     if (this.#closed) {
       return Promise.reject(new Error("connection to the switchboard is closed"));
     }
@@ -14121,7 +14456,10 @@ var SwitchboardConnection = class _SwitchboardConnection {
       this.#socket.write(encode({ ...body, id }));
     });
   }
-  /** Listens for events the switchboard pushes (to a registered bridge). */
+  /**
+   * Listens for events the switchboard pushes (to a registered bridge), each with the trace
+   * context it came with, if any (docs/observability.md#traces).
+   */
   onEvent(listener) {
     this.#eventListeners.push(listener);
   }
@@ -14138,8 +14476,10 @@ var SwitchboardConnection = class _SwitchboardConnection {
   #dispatch(value) {
     const message = parseServerMessage(value);
     if (message.type === "event") {
+      const fields = traceContextFields(message);
+      const trace = fields.traceparent === void 0 ? void 0 : fields;
       for (const listener of this.#eventListeners) {
-        listener(message.event);
+        listener(message.event, trace);
       }
       return;
     }
@@ -14709,7 +15049,7 @@ function realLegacyHost() {
 __name(realLegacyHost, "realLegacyHost");
 
 // src/shared/project.ts
-var import_yaml3 = __toESM(require_dist(), 1);
+var import_yaml5 = __toESM(require_dist(), 1);
 var MAX_PROJECT_FILE_BYTES = 64 * 1024;
 
 // src/shared/ssh-relay.ts
@@ -14939,22 +15279,319 @@ async function connectOrStartSwitchboard(target) {
 }
 __name(connectOrStartSwitchboard, "connectOrStartSwitchboard");
 
+// src/shared/telemetry/process.ts
+import { hostname as hostname2, userInfo as userInfo2 } from "node:os";
+
+// src/shared/telemetry/files.ts
+import {
+  appendFileSync,
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync as statSync2
+} from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import path6 from "node:path";
+function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
+  if (platform === "darwin") {
+    return path6.join(home, "Library", "Logs", "teleclaude", "otel");
+  }
+  const base = env.XDG_STATE_HOME || path6.join(home, ".local", "state");
+  return path6.join(base, "teleclaude", "otel");
+}
+__name(defaultTelemetryDir, "defaultTelemetryDir");
+function safePart(part) {
+  return part.replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^\.+/, "_").slice(0, 64) || "_";
+}
+__name(safePart, "safePart");
+function processTracesFilePath(dir, kind, ...parts) {
+  return path6.join(dir, `${[kind, ...parts.map(safePart)].join("-")}.traces.jsonl`);
+}
+__name(processTracesFilePath, "processTracesFilePath");
+function tracingSection(sections) {
+  return sections.find((section) => section?.traces === true);
+}
+__name(tracingSection, "tracingSection");
+function fileTracer(options) {
+  const { telemetry } = options;
+  if (telemetry?.traces !== true) {
+    return new Tracer({ enabled: false });
+  }
+  const file = options.file(telemetry.dir ?? defaultTelemetryDir());
+  let rotating;
+  try {
+    rotating = new RotatingFile({
+      file,
+      maxBytes: telemetry.logMaxBytes,
+      keep: telemetry.logFiles,
+      ...options.shared === true && { shared: true }
+    });
+  } catch (error) {
+    options.warn(`no telemetry file ${file}: ${error.message}`);
+    return new Tracer({ enabled: false });
+  }
+  return new Tracer({
+    enabled: true,
+    ...options.redact !== void 0 && { redact: options.redact },
+    sink: /* @__PURE__ */ __name((span) => rotating.append(encodeSpanLine(span, options.resource, options.scope)), "sink")
+  });
+}
+__name(fileTracer, "fileTracer");
+function ensurePrivateDir(dir) {
+  mkdirSync(dir, { recursive: true, mode: 448 });
+  const info = lstatSync(dir);
+  if (!info.isDirectory()) {
+    throw new Error(`${dir} is not a directory`);
+  }
+  if ((info.mode & 63) !== 0) {
+    chmodSync(dir, 448);
+  }
+}
+__name(ensurePrivateDir, "ensurePrivateDir");
+var RotatingFile = class {
+  static {
+    __name(this, "RotatingFile");
+  }
+  #options;
+  #size;
+  constructor(options) {
+    this.#options = options;
+    ensurePrivateDir(path6.dirname(options.file));
+    try {
+      this.#size = statSync2(options.file).size;
+    } catch {
+      this.#size = 0;
+    }
+  }
+  append(line) {
+    const bytes = Buffer.byteLength(line) + 1;
+    if (this.#options.shared === true) {
+      try {
+        this.#size = statSync2(this.#options.file).size;
+      } catch {
+        this.#size = 0;
+      }
+    }
+    if (this.#size > 0 && this.#size + bytes > this.#options.maxBytes) {
+      this.#rotate();
+    }
+    appendFileSync(this.#options.file, `${line}
+`, { mode: 384 });
+    this.#size += bytes;
+  }
+  #rotate() {
+    const { file, keep } = this.#options;
+    if (keep <= 0) {
+      rmSync(file, { force: true });
+    } else {
+      rmSync(`${file}.${keep}`, { force: true });
+      for (let i = keep - 1; i >= 1; i--) {
+        try {
+          renameSync(`${file}.${i}`, `${file}.${i + 1}`);
+        } catch {
+        }
+      }
+      try {
+        renameSync(file, `${file}.1`);
+      } catch {
+      }
+    }
+    this.#size = 0;
+  }
+};
+function resourceAttributes(base, env = process.env) {
+  const extra = {};
+  for (const pair of (env.OTEL_RESOURCE_ATTRIBUTES ?? "").split(",")) {
+    const at = pair.indexOf("=");
+    if (at > 0) {
+      const key = pair.slice(0, at).trim();
+      const raw = pair.slice(at + 1).trim();
+      let value = raw;
+      try {
+        value = decodeURIComponent(raw);
+      } catch {
+      }
+      if (key !== "") {
+        extra[key] = value;
+      }
+    }
+  }
+  const service = env.OTEL_SERVICE_NAME?.trim();
+  return {
+    ...base,
+    ...extra,
+    ...service !== void 0 && service !== "" && { "service.name": service }
+  };
+}
+__name(resourceAttributes, "resourceAttributes");
+
+// src/shared/telemetry/http.ts
+function portOf(url) {
+  if (url.port !== "") {
+    return Number(url.port);
+  }
+  return url.protocol === "https:" ? 443 : url.protocol === "http:" ? 80 : void 0;
+}
+__name(portOf, "portOf");
+function urlOf(input) {
+  try {
+    return new URL(input instanceof Request ? input.url : String(input));
+  } catch {
+    return void 0;
+  }
+}
+__name(urlOf, "urlOf");
+function tracedFetch(tracer, fetcher) {
+  return async (input, init) => {
+    if (!tracer.enabled) {
+      return fetcher(input, init);
+    }
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const url = urlOf(input);
+    const port = url === void 0 ? void 0 : portOf(url);
+    const span = tracer.start(method, {
+      kind: "client",
+      attributes: {
+        "http.request.method": method,
+        "server.address": url?.hostname,
+        "server.port": port,
+        "url.scheme": url?.protocol.replace(/:$/, "")
+      }
+    });
+    try {
+      const response = await tracer.run(span, () => fetcher(input, init));
+      span.setAttribute("http.response.status_code", response.status);
+      if (response.status >= 400) {
+        span.setAttribute("error.type", String(response.status));
+        span.fail(`HTTP ${response.status}`);
+      }
+      return response;
+    } catch (error) {
+      const code = error.cause?.code;
+      const type = typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code) ? code : error.name ?? "Error";
+      span.setAttribute("error.type", type);
+      span.fail(type);
+      throw error;
+    } finally {
+      span.end();
+    }
+  };
+}
+__name(tracedFetch, "tracedFetch");
+
+// src/shared/telemetry/ipc.ts
+function requestSpanName(type) {
+  return `ipc ${type}`;
+}
+__name(requestSpanName, "requestSpanName");
+async function tracedRequest(tracer, send, body, attributes = {}) {
+  if (!tracer.enabled || body.traceparent !== void 0) {
+    return send(body);
+  }
+  const span = tracer.start(requestSpanName(body.type), {
+    kind: "client",
+    attributes: { "ipc.request.type": body.type, ...attributes }
+  });
+  try {
+    const reply = await tracer.run(span, () => send({ ...body, ...traceContextOf(span) }));
+    span.setAttribute("teleclaude.outcome", "ok");
+    return reply;
+  } catch (error) {
+    const kind = error instanceof SwitchboardError ? error.code : "no-answer";
+    span.setAttributes({ "teleclaude.outcome": kind, "error.type": kind });
+    span.fail(kind);
+    throw error;
+  } finally {
+    span.end();
+  }
+}
+__name(tracedRequest, "tracedRequest");
+function tracedConnection(tracer, connection, options = {}) {
+  return {
+    request: /* @__PURE__ */ __name((body) => tracedRequest(tracer(), (traced) => connection.request(traced), body), "request"),
+    onEvent: /* @__PURE__ */ __name((listener) => {
+      connection.onEvent?.((event, trace) => {
+        const traces = tracer();
+        if (!traces.enabled || options.ownSpans?.has(event.type) === true) {
+          listener(event, trace);
+          return;
+        }
+        const span = traces.start(`event ${event.type}`, {
+          kind: "consumer",
+          parent: parseTraceContext(trace?.traceparent, trace?.tracestate) ?? null,
+          attributes: { "teleclaude.event.type": event.type }
+        });
+        try {
+          traces.run(span, () => listener(event, trace));
+        } catch (error) {
+          const kind = error.name ?? "Error";
+          span.setAttribute("error.type", kind);
+          span.fail(kind);
+          throw error;
+        } finally {
+          span.end();
+        }
+      });
+    }, "onEvent"),
+    onClose: /* @__PURE__ */ __name((listener) => connection.onClose(listener), "onClose"),
+    close: /* @__PURE__ */ __name(() => connection.close(), "close")
+  };
+}
+__name(tracedConnection, "tracedConnection");
+
+// src/shared/telemetry/process.ts
+function processTracer(options) {
+  const host = options.host ?? hostname2();
+  const user = options.user ?? userInfo2().username;
+  const pid = options.pid ?? process.pid;
+  return fileTracer({
+    telemetry: options.telemetry,
+    file: options.file,
+    resource: resourceAttributes(
+      {
+        "service.name": `teleclaude-${options.service}`,
+        "service.version": options.version,
+        "service.instance.id": `${host}:${pid}`,
+        "host.name": host,
+        "process.owner": user,
+        "process.pid": pid,
+        ...options.attributes
+      },
+      options.env
+    ),
+    scope: { name: `teleclaude.${options.service}`, version: options.version },
+    ...options.shared === true && { shared: true },
+    warn: options.warn
+  });
+}
+__name(processTracer, "processTracer");
+function traceProcessRequests(tracer) {
+  SwitchboardConnection.wrapRequests((send, body) => tracedRequest(tracer(), send, body));
+  const fetcher = globalThis.fetch;
+  if (typeof fetcher === "function") {
+    globalThis.fetch = (input, init) => tracedFetch(tracer(), fetcher)(input, init);
+  }
+}
+__name(traceProcessRequests, "traceProcessRequests");
+
 // src/shared/version.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function readBuild(fromFile = fileURLToPath2(import.meta.url)) {
   const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path6.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path7.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile = fileURLToPath2(import.meta.url)) {
-  let dir = path6.dirname(fromFile);
+  let dir = path7.dirname(fromFile);
   for (let level = 0; level < 5; level++) {
-    if (existsSync2(path6.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync2(path7.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path6.dirname(dir);
+    dir = path7.dirname(dir);
   }
   return void 0;
 }
@@ -14969,7 +15606,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path6.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path7.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -15214,7 +15851,7 @@ __name(sleep, "sleep");
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { open as open3, readFile as readFile4, rename as rename2, stat as stat3, unlink, writeFile } from "node:fs/promises";
-import path7 from "node:path";
+import path8 from "node:path";
 import { createInterface } from "node:readline";
 var BUDGET_RUN_TIMEOUT_MS = 6e4;
 var STALE_LOCK_MS = 2 * BUDGET_RUN_TIMEOUT_MS;
@@ -15238,7 +15875,7 @@ var BudgetPoller = class {
     this.#options = options;
     this.#clock = options.clock ?? Date.now;
     const account = createHash2("sha256").update(options.account ?? "").digest("hex").slice(0, 12);
-    const base = path7.join(options.dir, `budget-${options.source}-${account}`);
+    const base = path8.join(options.dir, `budget-${options.source}-${account}`);
     this.#cache = `${base}.json`;
     this.#lock = `${base}.lock`;
   }
@@ -15669,10 +16306,202 @@ var FactsReporter = class {
   }
 };
 
+// src/shared/telemetry/jsonrpc.ts
+function messageOf(line) {
+  try {
+    const value = JSON.parse(line);
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(messageOf, "messageOf");
+function idKey(id) {
+  return typeof id === "number" || typeof id === "string" ? `${typeof id}:${id}` : void 0;
+}
+__name(idKey, "idKey");
+function codeOf(error) {
+  const code = error?.code;
+  if (typeof code === "number" && Number.isInteger(code)) {
+    return String(code);
+  }
+  return typeof code === "string" && /^[A-Za-z0-9_]{1,40}$/.test(code) ? code : void 0;
+}
+__name(codeOf, "codeOf");
+var MAX_METHODS = 32;
+function tracedLineProcess(tracer, start, name) {
+  if (!tracer.enabled) {
+    return start;
+  }
+  return (...args) => {
+    const child = start(...args);
+    const span = tracer.start(name, {
+      kind: "client",
+      attributes: { "rpc.system": "jsonrpc", "teleclaude.process": name }
+    });
+    const pending = /* @__PURE__ */ new Map();
+    const methods = /* @__PURE__ */ new Set();
+    let requests = 0;
+    let ended = false;
+    const lineListeners = [];
+    const exitListeners = [];
+    const end = /* @__PURE__ */ __name((outcome, error) => {
+      if (ended) {
+        return;
+      }
+      ended = true;
+      for (const request of pending.values()) {
+        request.setAttributes({ "teleclaude.outcome": "ended", "error.type": "ended" });
+        request.fail("ended");
+        request.end();
+      }
+      pending.clear();
+      span.setAttributes({
+        "rpc.methods": [...methods].join(","),
+        "teleclaude.requests": requests,
+        "teleclaude.outcome": outcome
+      });
+      if (error !== void 0) {
+        span.setAttribute("error.type", error);
+        span.fail(error);
+      }
+      span.end();
+    }, "end");
+    child.onLine((line) => {
+      const message = messageOf(line);
+      const key = message === void 0 ? void 0 : idKey(message.id);
+      const request = key === void 0 ? void 0 : pending.get(key);
+      if (message !== void 0 && key !== void 0 && request !== void 0) {
+        pending.delete(key);
+        if (message.error !== void 0) {
+          const code = codeOf(message.error) ?? "error";
+          request.setAttributes({
+            "teleclaude.outcome": "error",
+            "error.type": code,
+            ...code !== "error" && { "rpc.jsonrpc.error_code": Number(code) }
+          });
+          request.fail(code);
+        } else {
+          request.setAttribute("teleclaude.outcome", "ok");
+        }
+        request.end();
+      }
+      for (const listener of lineListeners) {
+        listener(line);
+      }
+    });
+    child.onExit((error) => {
+      const code = error === void 0 ? void 0 : codeOf(error) ?? error.name ?? "Error";
+      end(code === void 0 ? "exited" : "failed", code);
+      for (const listener of exitListeners) {
+        listener(error);
+      }
+    });
+    return {
+      write: /* @__PURE__ */ __name((line) => {
+        const message = messageOf(line);
+        const method = typeof message?.method === "string" ? message.method.slice(0, 80) : void 0;
+        const key = message === void 0 ? void 0 : idKey(message.id);
+        if (method !== void 0 && !ended) {
+          if (methods.size < MAX_METHODS) {
+            methods.add(method);
+          }
+          if (key !== void 0) {
+            requests += 1;
+            pending.get(key)?.end();
+            pending.set(
+              key,
+              tracer.start(method, {
+                kind: "client",
+                parent: span,
+                attributes: {
+                  "rpc.system": "jsonrpc",
+                  "rpc.method": method,
+                  "rpc.jsonrpc.request_id": String(message?.id)
+                }
+              })
+            );
+          }
+        }
+        child.write(line);
+      }, "write"),
+      onLine: /* @__PURE__ */ __name((listener) => {
+        lineListeners.push(listener);
+      }, "onLine"),
+      onExit: /* @__PURE__ */ __name((listener) => {
+        exitListeners.push(listener);
+      }, "onExit"),
+      kill: /* @__PURE__ */ __name(() => {
+        end("done");
+        child.kill();
+      }, "kill")
+    };
+  };
+}
+__name(tracedLineProcess, "tracedLineProcess");
+
+// src/bridge/traces.ts
+function bridgeTracer(options) {
+  return processTracer({
+    telemetry: tracingSection([options.telemetry]),
+    file: /* @__PURE__ */ __name((dir) => processTracesFilePath(dir, "bridge", options.bot, options.session), "file"),
+    service: "bridge",
+    version: options.version,
+    attributes: { "teleclaude.bot": options.bot, "teleclaude.session": options.session },
+    warn: options.warn,
+    ...options.env !== void 0 && { env: options.env },
+    ...options.host !== void 0 && { host: options.host },
+    ...options.user !== void 0 && { user: options.user },
+    ...options.pid !== void 0 && { pid: options.pid }
+  });
+}
+__name(bridgeTracer, "bridgeTracer");
+function tracedBridgeConnection(tracer, connection) {
+  return tracedConnection(tracer, connection);
+}
+__name(tracedBridgeConnection, "tracedBridgeConnection");
+function budgetTracing(tracer) {
+  if (tracer === void 0) {
+    return {};
+  }
+  return {
+    spawnCodex: /* @__PURE__ */ __name(() => tracedLineProcess(tracer(), () => spawnCodex(), "codex app-server")(), "spawnCodex"),
+    runClaude: /* @__PURE__ */ __name((args, timeoutMs) => tracedClaudeRun(tracer(), runClaude)(args, timeoutMs), "runClaude")
+  };
+}
+__name(budgetTracing, "budgetTracing");
+function tracedClaudeRun(tracer, run3) {
+  if (!tracer.enabled) {
+    return run3;
+  }
+  return async (args, timeoutMs) => {
+    const last = args.at(-1) ?? "";
+    const command = /^\/[a-z-]{1,30}$/.test(last) ? last : void 0;
+    const span = tracer.start(command === void 0 ? "claude" : `claude ${command}`, {
+      kind: "client",
+      attributes: { "process.executable.name": "claude", "teleclaude.command": command }
+    });
+    try {
+      const output = await tracer.run(span, () => run3(args, timeoutMs));
+      span.setAttribute("teleclaude.outcome", "ok");
+      return output;
+    } catch (error) {
+      const code = error.code;
+      const kind = typeof code === "number" || typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code) ? String(code) : "failed";
+      span.setAttributes({ "teleclaude.outcome": "failed", "error.type": kind });
+      span.fail(kind);
+      throw error;
+    } finally {
+      span.end();
+    }
+  };
+}
+__name(tracedClaudeRun, "tracedClaudeRun");
+
 // src/bridge/main.ts
 function installedAt(script) {
   try {
-    return { ownInstalledAt: statSync2(script).mtimeMs };
+    return { ownInstalledAt: statSync3(script).mtimeMs };
   } catch {
     return {};
   }
@@ -15707,6 +16536,18 @@ async function main() {
       controller.abort();
     }
   }, 2e3).unref();
+  const log = /* @__PURE__ */ __name((line) => {
+    process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}
+`);
+  }, "log");
+  const tracer = bridgeTracer({
+    telemetry: target.bot.telemetry,
+    bot: target.bot.fileKey,
+    session: sessionId,
+    version: readBuild().version,
+    warn: log
+  });
+  traceProcessRequests(() => tracer);
   const upgrader = new SwitchboardUpgrader({
     own: readBuild(),
     ...installedAt(switchboardScript()),
@@ -15730,10 +16571,6 @@ async function main() {
   });
   const factsConfig = target.bot.facts ?? DEFAULT_FACTS;
   const directory = values.project || process.cwd();
-  const log = /* @__PURE__ */ __name((line) => {
-    process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}
-`);
-  }, "log");
   const budgetSource = budgetSourceOf(process.env);
   const budgetDir = budgetSource === void 0 ? void 0 : await ensureRuntimeDir().catch((error) => {
     log(`the budget is not polled: ${error.message}`);
@@ -15744,7 +16581,8 @@ async function main() {
     dir: budgetDir,
     account: budgetAccountOf(budgetSource, process.env),
     everyMs: factsConfig.budgetEveryMs,
-    log
+    log,
+    ...budgetTracing(() => tracer)
   });
   const facts = new FactsReporter({
     everyMs: factsConfig.everyMs,
@@ -15771,17 +16609,17 @@ async function main() {
     connect: /* @__PURE__ */ __name(async () => {
       const connection = await connectOrStartSwitchboard(target);
       if (target.bot.remote !== void 0) {
-        return connection;
+        return tracedBridgeConnection(() => tracer, connection);
       }
       const outcome = await upgrader.check().catch((error) => {
         connection.close();
         throw error;
       });
       if (outcome !== "restarted") {
-        return connection;
+        return tracedBridgeConnection(() => tracer, connection);
       }
       connection.close();
-      return connectOrStartSwitchboard(target);
+      return tracedBridgeConnection(() => tracer, await connectOrStartSwitchboard(target));
     }, "connect"),
     emit: /* @__PURE__ */ __name((output) => {
       emit(output);

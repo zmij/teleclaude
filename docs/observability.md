@@ -1,7 +1,8 @@
 # Observability
 
 The switchboard writes its logs, metrics and (when turned on) traces as **OpenTelemetry** data in
-local files. teleclaude never sends
+local files; every other teleclaude process (the runners, the custodian, the sessions' bridges,
+`ctl`, the MCP server, the relay and the `teleclaude` commands) writes its traces next to them. teleclaude never sends
 telemetry anywhere: collecting it and shipping it to a log or metrics store is up to you, for
 example with an OpenTelemetry Collector.
 
@@ -12,6 +13,15 @@ example with an OpenTelemetry Collector.
 | Logs (OTLP/JSON)              | `~/.local/state/teleclaude/otel/<bot>.logs.jsonl` (or `$XDG_STATE_HOME/teleclaude/otel/`); macOS: `~/Library/Logs/teleclaude/otel/` |
 | Metrics (OTLP/JSON)           | `<bot>.metrics.jsonl` in the same folder, a snapshot every `metrics-interval`                                                       |
 | Traces (OTLP/JSON)            | `<bot>.traces.jsonl` in the same folder, only with `traces: true`                                                                   |
+| A runner's traces             | `runner-<name>.traces.jsonl` in the same folder, when one of its bots has `traces: true` ([Traces](#traces))                        |
+| A sandbox runner's traces     | `runner-sandbox-<profile>[-<creator>].traces.jsonl` in the same folder, when its bot's (or the top-level) `traces` is `true`        |
+| The custodian's traces        | `custodian.traces.jsonl` in the same folder, when the config's or one of its bots' `traces` is `true`                               |
+| The envoy's traces            | `envoy.traces.jsonl` in the same folder ([the envoy](envoy.md)), when the config's or one of its bots' `traces` is `true`           |
+| A session's bridge's traces   | `bridge-<bot>-<session>.traces.jsonl` in the same folder, when its bot's `traces` is `true`                                         |
+| `ctl`'s traces                | `ctl-<bot>.traces.jsonl` in the same folder, shared by every run for the bot, when its `traces` is `true`                           |
+| The MCP server's traces       | `mcp-<session>.traces.jsonl` in the same folder (`teleclaude mcp`, `mcp call`), when the config's or a bot's `traces` is `true`     |
+| The relay's traces            | `relay-<bot>.traces.jsonl` in the same folder (`teleclaude relay`), when its bot's `traces` is `true`                               |
+| The commands' traces          | `cli.traces.jsonl` in the same folder, shared by the other `teleclaude` commands, when the config's or a bot's `traces` is `true`   |
 | Rotated copies                | the same name with `.1`, `.2`, … (`.1` is the newest)                                                                               |
 | Crashes and warnings, as text | the runtime log, `$XDG_RUNTIME_DIR/teleclaude/<bot>.log` (as before)                                                                |
 
@@ -75,54 +85,54 @@ counters ([Metering](metering.md#opentelemetry)). Outcomes of Bot API calls are 
 `bad_request` (400), `forbidden` (401, 403), `not_found` (404), `conflict` (409),
 `rate_limited` (429), `server` (5xx), `error` (anything else) and `network` (no answer).
 
-| Metric                                 | Type      | Unit    | Attributes                                | What                                                                   |
-| -------------------------------------- | --------- | ------- | ----------------------------------------- | ---------------------------------------------------------------------- |
-| `teleclaude.telegram.requests`         | counter   |         | `method`,`outcome`                        | Bot API calls                                                          |
-| `teleclaude.telegram.request.duration` | histogram | s       | `method`                                  | Bot API call time (not `getUpdates`, which long-polls)                 |
-| `teleclaude.telegram.rate_limited`     | counter   |         | `method`                                  | Calls refused with 429                                                 |
-| `teleclaude.telegram.retry_after`      | counter   | s       |                                           | Total `retry_after` Telegram asked for                                 |
-| `teleclaude.polling.stops`             | counter   |         | `reason`                                  | Times polling stopped (`conflict`, `unauthorized`, `error`)            |
-| `teleclaude.updates`                   | counter   |         | `type`                                    | Updates received (`message`, `callback_query`, ...)                    |
-| `teleclaude.update.lag`                | histogram | s       |                                           | From a message being sent to the switchboard receiving it              |
-| `teleclaude.messages.routed`           | counter   |         | `action`                                  | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...)         |
-| `teleclaude.backlog.held`              | counter   |         |                                           | Late messages kept but not delivered                                   |
-| `teleclaude.tags.matched`              | counter   |         | `tag`, `target`                           | Messages with a watched hashtag ([Hashtag watch](tags.md#telemetry))   |
-| `teleclaude.messages.sent`             | counter   |         | `by`                                      | Messages the bot sent (`session` or `switchboard`)                     |
-| `teleclaude.session.events`            | counter   |         | `type`                                    | Events pushed to sessions                                              |
-| `teleclaude.session.events.unattached` | counter   |         | `type`                                    | Events for the attached session while none was                         |
-| `teleclaude.ipc.requests`              | counter   |         | `type`,`outcome`                          | IPC requests (`outcome` is `ok` or the error code)                     |
-| `teleclaude.ipc.request.duration`      | histogram | s       | `type`                                    | IPC request time                                                       |
-| `teleclaude.transcriptions`            | counter   |         | `outcome`                                 | Transcriptions run (`ok`, `failed`)                                    |
-| `teleclaude.transcription.duration`    | histogram | s       |                                           | Transcription time                                                     |
-| `teleclaude.store.pruned`              | counter   |         |                                           | Messages deleted past the retention period                             |
-| `teleclaude.widget.queries`            | counter   |         | `route`                                   | Widget requests: `session`, or why answered empty at once              |
-| `teleclaude.widget.answers`            | counter   |         | `by`                                      | Widget requests answered (`agent`, `triage`, `delegate`, `auto-empty`) |
-| `teleclaude.widget.answer.duration`    | histogram | s       | `by`                                      | From a widget request to its answer                                    |
-| `teleclaude.permission.requests`       | counter   |         |                                           | Permission prompts put to the owner in Telegram                        |
-| `teleclaude.permission.outcomes`       | counter   |         | `outcome`                                 | Relayed prompts decided (`allowed`, `denied`, `timed-out`, `closed-*`) |
-| `teleclaude.permission.duration`       | histogram | s       | `outcome`                                 | From a relayed prompt to its outcome                                   |
-| `teleclaude.images.calls`              | counter   |         | `provider`,`model`,`caller`,`outcome`     | Image model calls (`done`, `denied`, `refused`, `failed`)              |
-| `teleclaude.images.generated`          | counter   |         | `provider`,`model`,`caller`               | Images the image model made                                            |
-| `teleclaude.alerts`                    | counter   |         | `kind`,`phase`                            | Owner alerts (`raised`, `sent`, `suppressed`, `recovered`, `failed`)   |
-| `gen_ai.client.inference.usage.*`      | counter   | {token} | see [Metering](metering.md#opentelemetry) | Tokens the sessions spent, per model, route and trigger                |
-| `teleclaude.meters`                    | counter   |         | see [Metering](metering.md#opentelemetry) | Meters received ([Metering](metering.md))                              |
-| `teleclaude.build.info`                | gauge     |         |                                           | Always 1; the resource carries the version                             |
-| `teleclaude.start_time`                | gauge     | s       |                                           | When the switchboard started (Unix time)                               |
-| `teleclaude.polling.active`            | gauge     |         |                                           | 1 while polling Telegram                                               |
-| `teleclaude.polling.last_ok`           | gauge     | s       |                                           | When `getUpdates` last succeeded (Unix time)                           |
-| `teleclaude.update.last`               | gauge     | s       |                                           | When the last update arrived (Unix time)                               |
-| `teleclaude.ipc.connections`           | gauge     |         |                                           | Open IPC connections                                                   |
-| `teleclaude.ipc.sessions`              | gauge     |         |                                           | Registered sessions                                                    |
-| `teleclaude.ipc.attached`              | gauge     |         |                                           | 1 while a session is attached                                          |
-| `teleclaude.transcription.queue`       | gauge     |         |                                           | Voice notes waiting to be transcribed                                  |
-| `teleclaude.polls.open`                | gauge     |         |                                           | Open polls                                                             |
-| `teleclaude.admin.pending`             | gauge     |         |                                           | Admin actions waiting for the owner's confirmation                     |
-| `teleclaude.widgets`                   | gauge     |         |                                           | Widgets in flight                                                      |
-| `teleclaude.permission.pending`        | gauge     |         |                                           | Relayed permission prompts waiting for an answer                       |
-| `teleclaude.typing.active`             | gauge     |         |                                           | Chats showing the bot typing                                           |
-| `teleclaude.store.size`                | gauge     | By      |                                           | The store's database file                                              |
-| `teleclaude.process.memory.rss`        | gauge     | By      |                                           | Resident memory                                                        |
-| `teleclaude.event_loop.delay`          | gauge     | s       |                                           | Event-loop delay, p99 since the previous snapshot                      |
+| Metric                                 | Type      | Unit    | Attributes                                | What                                                                              |
+| -------------------------------------- | --------- | ------- | ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `teleclaude.telegram.requests`         | counter   |         | `method`,`outcome`                        | Bot API calls                                                                     |
+| `teleclaude.telegram.request.duration` | histogram | s       | `method`                                  | Bot API call time (not `getUpdates`, which long-polls)                            |
+| `teleclaude.telegram.rate_limited`     | counter   |         | `method`                                  | Calls refused with 429                                                            |
+| `teleclaude.telegram.retry_after`      | counter   | s       |                                           | Total `retry_after` Telegram asked for                                            |
+| `teleclaude.polling.stops`             | counter   |         | `reason`                                  | Times polling stopped (`conflict`, `unauthorized`, `error`)                       |
+| `teleclaude.updates`                   | counter   |         | `type`                                    | Updates received (`message`, `callback_query`, ...)                               |
+| `teleclaude.update.lag`                | histogram | s       |                                           | From a message being sent to the switchboard receiving it                         |
+| `teleclaude.messages.routed`           | counter   |         | `action`                                  | What routing did (`forward`, `ignore`, `refuse`, `stale`, ...)                    |
+| `teleclaude.backlog.held`              | counter   |         |                                           | Late messages kept but not delivered                                              |
+| `teleclaude.tags.matched`              | counter   |         | `tag`, `target`                           | Messages with a watched hashtag ([Hashtag watch](tags.md#telemetry))              |
+| `teleclaude.messages.sent`             | counter   |         | `by`                                      | Messages the bot sent (`session` or `switchboard`)                                |
+| `teleclaude.session.events`            | counter   |         | `type`                                    | Events pushed to sessions                                                         |
+| `teleclaude.session.events.unattached` | counter   |         | `type`                                    | Events for the attached session while none was                                    |
+| `teleclaude.ipc.requests`              | counter   |         | `type`,`outcome`                          | IPC requests (`outcome` is `ok` or the error code)                                |
+| `teleclaude.ipc.request.duration`      | histogram | s       | `type`                                    | IPC request time                                                                  |
+| `teleclaude.transcriptions`            | counter   |         | `outcome`                                 | Transcriptions run (`ok`, `failed`)                                               |
+| `teleclaude.transcription.duration`    | histogram | s       |                                           | Transcription time                                                                |
+| `teleclaude.store.pruned`              | counter   |         |                                           | Messages deleted past the retention period                                        |
+| `teleclaude.widget.queries`            | counter   |         | `route`                                   | Widget requests: `session`, or why answered empty at once                         |
+| `teleclaude.widget.answers`            | counter   |         | `by`                                      | Widget requests answered (`agent`, `triage`, `delegate`, `auto-empty`)            |
+| `teleclaude.widget.answer.duration`    | histogram | s       | `by`                                      | From a widget request to its answer                                               |
+| `teleclaude.permission.requests`       | counter   |         |                                           | Permission prompts put to the owner in Telegram                                   |
+| `teleclaude.permission.outcomes`       | counter   |         | `outcome`                                 | Relayed prompts decided (`allowed`, `denied`, `timed-out`, `closed-*`)            |
+| `teleclaude.permission.duration`       | histogram | s       | `outcome`                                 | From a relayed prompt to its outcome                                              |
+| `teleclaude.images.calls`              | counter   |         | `provider`,`model`,`caller`,`outcome`     | Image model calls (`done`, `denied`, `refused`, `failed`)                         |
+| `teleclaude.images.generated`          | counter   |         | `provider`,`model`,`caller`               | Images the image model made                                                       |
+| `teleclaude.alerts`                    | counter   |         | `kind`,`phase`                            | Owner alerts (`raised`, `sent`, `suppressed`, `recovered`, `failed`)              |
+| `gen_ai.client.inference.usage.*`      | counter   | {token} | see [Metering](metering.md#opentelemetry) | Tokens the sessions and model calls spent, per model, route, trigger and modality |
+| `teleclaude.meters`                    | counter   |         | see [Metering](metering.md#opentelemetry) | Meters received ([Metering](metering.md))                                         |
+| `teleclaude.build.info`                | gauge     |         |                                           | Always 1; the resource carries the version                                        |
+| `teleclaude.start_time`                | gauge     | s       |                                           | When the switchboard started (Unix time)                                          |
+| `teleclaude.polling.active`            | gauge     |         |                                           | 1 while polling Telegram                                                          |
+| `teleclaude.polling.last_ok`           | gauge     | s       |                                           | When `getUpdates` last succeeded (Unix time)                                      |
+| `teleclaude.update.last`               | gauge     | s       |                                           | When the last update arrived (Unix time)                                          |
+| `teleclaude.ipc.connections`           | gauge     |         |                                           | Open IPC connections                                                              |
+| `teleclaude.ipc.sessions`              | gauge     |         |                                           | Registered sessions                                                               |
+| `teleclaude.ipc.attached`              | gauge     |         |                                           | 1 while a session is attached                                                     |
+| `teleclaude.transcription.queue`       | gauge     |         |                                           | Voice notes waiting to be transcribed                                             |
+| `teleclaude.polls.open`                | gauge     |         |                                           | Open polls                                                                        |
+| `teleclaude.admin.pending`             | gauge     |         |                                           | Admin actions waiting for the owner's confirmation                                |
+| `teleclaude.widgets`                   | gauge     |         |                                           | Widgets in flight                                                                 |
+| `teleclaude.permission.pending`        | gauge     |         |                                           | Relayed permission prompts waiting for an answer                                  |
+| `teleclaude.typing.active`             | gauge     |         |                                           | Chats showing the bot typing                                                      |
+| `teleclaude.store.size`                | gauge     | By      |                                           | The store's database file                                                         |
+| `teleclaude.process.memory.rss`        | gauge     | By      |                                           | Resident memory                                                                   |
+| `teleclaude.event_loop.delay`          | gauge     | s       |                                           | Event-loop delay, p99 since the previous snapshot                                 |
 
 A metric with nothing recorded yet is left out of the snapshot.
 
@@ -136,20 +146,288 @@ not listen on any port.
 ## Traces
 
 Traces are **off** by default; `traces: true` turns them on. Off, no span is created and no
-file is opened, so they cost nothing. On, each span is one line of `<bot>.traces.jsonl`, an
-OTLP/JSON `ExportTraceServiceRequest`, written when the span ends.
+file is opened, so they cost nothing. On, each span is one line of a traces file, an OTLP/JSON
+`ExportTraceServiceRequest`, written when the span ends.
 
-| Span                | Kind     | Parent                                                      |
-| ------------------- | -------- | ----------------------------------------------------------- |
-| `telegram update`   | consumer | starts a trace for each update received                     |
-| `ipc <type>`        | server   | starts a trace for each request from a session or `ctl`     |
-| `telegram <method>` | client   | the update or request that made the call (not `getUpdates`) |
-| `transcribe`        | internal | the request or update that asked for it                     |
-| `admin <kind>`      | internal | the request; it ends when the owner confirms or cancels     |
+Each process writes the spans of its own work, to its own file: work another process does for it
+is that process's span, the child of the caller's. The caller passes its span with the work as
+W3C trace context (`traceparent`, and `tracestate` when it has one), and the callee's span takes
+the same trace id with the caller's span as its parent, so a collector that reads all the files
+joins them into one trace. A callee given no context (an older caller) starts a trace of its own;
+an older callee ignores the context.
+
+| Span                              | Kind     | Written by                        | Parent                                                                                           |
+| --------------------------------- | -------- | --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `telegram update`                 | consumer | the switchboard (`<bot>`)         | starts a trace for each update received                                                          |
+| `ipc <type>`                      | server   | the switchboard                   | the caller's `ipc <type>` client span when it passed one, else a trace                           |
+| `telegram <method>`               | client   | the switchboard                   | the update or request that made the call (not `getUpdates`)                                      |
+| `transcribe`                      | internal | the switchboard                   | the request or update that asked for it                                                          |
+| `<METHOD> <route>`                | server   | the switchboard                   | starts a trace for each request to an app's route (`<mount>_tc/api/<name>`)                      |
+| `code <kind>`                     | internal | the switchboard                   | what started the run: a route's request (`app-request`), an update, a job, a timer               |
+| `admin <kind>`                    | internal | the switchboard                   | the request; it ends when the owner confirms or cancels                                          |
+| `generate_content [<model>]`      | client   | the switchboard                   | the request or update that asked for the model call, if any                                      |
+| `envoy login`                     | internal | the switchboard                   | starts a trace for each login from `/envoy`, to its end                                          |
+| `envoy login <step>`              | internal | the switchboard                   | its `envoy login` span: one per step (`qr`, `ask`, `answered`, `done`, `failed`)                 |
+| `envoy logout`                    | internal | the switchboard                   | starts a trace for a logout from `/envoy`                                                        |
+| `envoy backfill`                  | internal | the switchboard                   | starts a trace for each backfill (`/backfill`, or a lazy one), to its end                        |
+| `envoy backfill hand-off`         | producer | the switchboard                   | its `envoy backfill` span: what a chat's import hands on to the extensions (knowledge)           |
+| `envoy setup <step>`              | internal | the switchboard                   | starts a trace for each step of `/envoy`'s setup (`guide`, `api-id`, `existing`)                 |
+| `envoy setup`                     | internal | the switchboard                   | starts a trace for the setup's end: the bot's side, the envoy's `account-add`, the login's start |
+| `envoy setup bot`                 | internal | the switchboard                   | its `envoy setup` span: the bot's `envoy: { account }` written into its config                   |
+| `account-add`                     | client   | the switchboard                   | its `envoy setup` span: the request to the envoy (the envoy's server span is its child)          |
+| `envoy account renamed`           | internal | the switchboard                   | the span current when the envoy told it its account was renamed or merged                        |
+| `ipc <type>`                      | client   | every other process               | the span current when it asked: one per request to a switchboard                                 |
+| `event <type>`                    | consumer | a runner, a bridge                | the switchboard's span the event was written in (none: a trace)                                  |
+| `generate_content <model>`        | server   | a runner                          | the switchboard's `generate_content` span of the call                                            |
+| `POST`, `GET`                     | client   | a runner, a command               | a runner's `generate_content` span (a provider request), else the span current                   |
+| `codex app-server`                | client   | a runner, a bridge, the custodian | the span current when it started the process (a call, a check, a read, a poll)                   |
+| `<method>` (JSON-RPC)             | client   | a runner, a bridge, the custodian | its `codex app-server` span: one per request to the process                                      |
+| `read-limits`, `plans`, ...       | client   | a runner, a command               | the span current when it asked: one per request to the custodian                                 |
+| `read-limits`, `plans`, ...       | server   | the custodian (`custodian`)       | the runner's client span of the request                                                          |
+| `login <provider>`                | client   | the custodian                     | its `login-start` span: the login's process, to the login's end                                  |
+| `status`, `login-start`, ...      | client   | a command (`cli`)                 | the span current when it asked: one per request to the envoy                                     |
+| `status`, `login-start`, ...      | server   | the envoy (`envoy`)               | the command's client span of the request, else a trace                                           |
+| `account start`                   | internal | the envoy                         | starts a trace for each account's start (its database opened, `getMe`)                           |
+| `login <method>`                  | internal | the envoy                         | its `login-start` span, or the switchboard's `envoy login` span: the login, to its end           |
+| `account rename`, `account merge` | internal | the envoy                         | the login's parent: the account named after its user, or merged into the user's account          |
+| `logout`                          | server   | the envoy                         | the switchboard's `envoy logout` span                                                            |
+| `backfill`                        | server   | the envoy                         | the switchboard's `envoy backfill` span: the run, to its end; its MTProto calls are its children |
+| `download note`                   | server   | the envoy                         | the transcription's span that asked for a backfilled note's file                                 |
+| `mtproto <method>`                | client   | the envoy                         | the span current when it called: one per MTProto call to Telegram                                |
+| `spawn`                           | server   | a runner                          | the switchboard's span that asked for the spawn                                                  |
+| `invoke_agent [<session>]`        | client   | a runner                          | the span the input that started the turn was written in, else a trace                            |
+| `execute_tool <tool>`             | internal | a runner                          | its turn's `invoke_agent` span                                                                   |
+| `model capabilities`              | internal | a runner                          | starts a trace for each check of its model tools                                                 |
+| `sign-in codex`                   | client   | a runner                          | starts a trace: the Codex proxy's device login                                                   |
+| `session start`                   | internal | a sandbox runner                  | starts a trace for each of its sessions' starts                                                  |
+| `git <subcommand>`                | client   | a sandbox runner                  | its `session start` span (a clone, a fetch, a worktree, a config)                                |
+| `claude /usage`                   | client   | a runner, a bridge                | a poll of a Claude plan's limits (`claude -p /usage`): the event that asked, else a trace        |
+| `ctl <verb>`                      | internal | ctl (`ctl-<bot>`)                 | the span that ran it (`TRACEPARENT`: an MCP server's call), else a trace                         |
+| `tools/call <tool>`, `<method>`   | server   | the MCP server (`mcp-<session>`)  | the client's span (`_meta.traceparent`), else a trace                                            |
+| `teleclaude relay`                | server   | the relay (`relay-<bot>`)         | starts a trace for each connection it relays                                                     |
+| `teleclaude <command>`            | internal | a command (`cli`)                 | the span that ran it (`TRACEPARENT`), else a trace                                               |
+| `telegram <method>`               | client   | `teleclaude setup`                | its `teleclaude setup` span                                                                      |
+
+A request to a Mini App's route (`POST /apps/game/_tc/api/draw`) is a server span with
+`http.request.method`, `http.route`, `http.response.status_code` (an error from 500 up),
+`teleclaude.app`, `teleclaude.app.route`, `teleclaude.app.handler` (the route's type) and
+`teleclaude.app.chat_via`: where the chat the app was opened from came from, `link` (a
+[link token](apps.md#links-that-know-their-chat)), `telegram` (the launch data) or `none` (never
+the chat itself). Each run
+of a program the switchboard starts, a code command's or an app's
+[server code](apps.md#server-code), is a `code <kind>` span (`code command`, `code button`,
+`code app-request`, ...), the child of what started it, with `teleclaude.code.program` (the
+command, `job-<name>` or `app-<id>`), `teleclaude.code.kind`, `teleclaude.code.calls`,
+`process.exit.code`, `teleclaude.code.timed_out`, and for an app's run `teleclaude.app`,
+`teleclaude.app.route` and `teleclaude.app.request`; a failed run is an error of `exit <code>`,
+`timeout` or `spawn`. What the run asks for (its sends' `telegram` spans) is under it, and the
+program gets its context as `TRACEPARENT` (and `TRACESTATE`). Neither span holds a request's body,
+an answer or a message's text.
+
+Every process passes its context on with what it asks of another one: the switchboard with every
+event it writes (`traceparent` and `tracestate` beside the event), and with the model calls
+(`model-call`) and spawns (`spawn`) it gives a runner; a runner with every request to a
+switchboard and every request to its custodian; every other process with every request to a
+switchboard (and to the custodian); the MCP server with each `ctl` it runs, in its environment
+(`TRACEPARENT`, `TRACESTATE`, as OpenTelemetry's environment carriers have it). The `ipc` client span of a model call's transfers
+(`fetch`, `upload`) and of its answer (`model-call-result`) carry `teleclaude.model_call`.
+
+A runner writes its traces when one of its bots has `traces: true` (its own bot first: that bot's
+`telemetry:` gives the folder and rotation); the custodian, which serves the OS user rather than a
+bot, when the config's top-level `telemetry:` or one of its bots' has it. Their resource carries
+`service.name` (`teleclaude-runner`, `teleclaude-custodian`), `service.version`,
+`service.instance.id`, `host.name`, `process.owner` and `process.pid`; a runner's also
+`teleclaude.runner` (its name), `teleclaude.runner.user` (`user@host`) and `teleclaude.bot`.
+
+The other processes write theirs by the same switch, each to its own file, with the same resource
+(`service.name` `teleclaude-<bridge|ctl|mcp|relay|cli>`, and `teleclaude.bot`,
+`teleclaude.session` where they have one):
+
+- **A session's bridge** (the child Claude Code starts for each session), while its bot has
+  `traces: true`: each request to the switchboard (`register`, `session-facts`, the upgrade check's
+  `status`) in an `ipc` client span, each event it passes on to the session in an `event <type>`
+  consumer span, and its polls of the account's limits as a runner's are: `claude /usage` with its
+  failure's code, never the reading, and `codex app-server` with its `account/rateLimits/read`. One
+  file per session: they stay in the folder after it ends, for the collector to read.
+- **`ctl`**, each run for a bot that has `traces: true`: a `ctl <verb>` span (`teleclaude.command`,
+  `teleclaude.session`, `process.exit.code`, an error `exit <code>` for a code other than 0), its
+  requests to the switchboard (uploads and downloads included) inside it; the child of the MCP
+  server's call that ran it. What it runs locally (the transcription environment's installer) is
+  the time of that span.
+- **The MCP server** (`teleclaude mcp`, and `teleclaude mcp call`, the mod's one call per process),
+  when the config's top-level `telemetry:` or one of its bots' has it: a server span per request
+  (the MCP conventions' `tools/call <tool>`, `initialize`, ...) with `mcp.method.name`,
+  `gen_ai.tool.name`, `gen_ai.operation.name` (`execute_tool`), `jsonrpc.request.id` and
+  `network.transport` (`pipe`); a failed tool is an error of type `tool_error`, a JSON-RPC error
+  one with its code (`rpc.jsonrpc.error_code`). Never the arguments or the text.
+- **The relay** (`teleclaude relay`, a session's connection from another host over ssh), while its
+  bot has `traces: true`: a `teleclaude relay` span for each connection, from its start to its end
+  (`teleclaude.bot`, `teleclaude.sandbox.profile`, `process.exit.code`), with its proof of the user
+  inside. What it relays is the session's own requests, whose spans that session and the
+  switchboard write.
+- **The other `teleclaude` commands** (`share`, `join`, `settings`, `jobs`, `git-credential`,
+  `github-token`, `github-app`, `service`, `setup`, `proxy`, `migrate`, `custodian status|stop`),
+  when the config's top-level `telemetry:` or one of its bots' (the command's bot, when it names
+  one) has it: a `teleclaude <command>` span with `process.exit.code`, its requests to switchboards
+  and to the custodian, its HTTP requests (the proxy's download) and `setup`'s Bot API calls
+  (`telegram getMe`, `telegram getUpdates`, as the switchboard's) inside it. The programs a command
+  runs (`systemctl`, `brew`, `ssh`, CLIProxyAPI's login) are the time of its span.
+
+`ctl`, `mcp call` and the commands run once per request, so many of them write one file: it is
+rotated at its size whichever of them wrote it.
+
+A sandbox runner (`teleclaude run --sandbox`) is a runner: the same writer, rotation and switch, by
+the telemetry of the bot config on its host (the named bot's, else the top-level section). In a
+container that has no config of its own, mount one with a top-level `telemetry:` to have its traces.
+Its name is `sandbox-<profile>`, with `-<creator>` when it runs one creator's sessions alone
+(`--creator`), and its resource adds `teleclaude.sandbox.profile`; it writes the same spans as a
+runner for what it does (its requests and the switchboard's events, its sessions' turns), and a
+`session start` span for each of its sessions: `teleclaude.sandbox.profile`,
+`teleclaude.sandbox.per`, how it ended (`started`, `failed`), with its folders, its worktree, its
+tokens, its clones and its first naming and credentials inside it. Its creators' ids
+(`teleclaude.sandbox.creator`, in the resource too) and their sessions' names (which are made of
+their names) go on its spans only with `include-user-ids: true`; without, its turns are named
+`sandbox <profile>`.
 
 A metered request's span also carries its token counts and what started the work: the trigger's
 kind and id, and with `include-user-ids: true` the person, chat and topic
 ([Metering](metering.md#opentelemetry)).
+A model call ([Model tools](design/model-tools.md#metering)) has a span of its own, from its
+dispatch to a runner to its result: `gen_ai.operation.name` (`generate_content`: the conventions
+name no operation for image generation), `gen_ai.provider.name` (`openai` for Codex),
+`gen_ai.output.type` (`image`), `gen_ai.request.model` (when the config names one),
+`gen_ai.response.model`, `teleclaude.capability`, `teleclaude.provider`, `teleclaude.runner` and
+`teleclaude.plan` (as the token meters name them), `teleclaude.outcome` (`done` or the failure's
+kind), `teleclaude.images`, and the tokens the provider reported: `gen_ai.usage.input_tokens`,
+`gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens` and their parts by modality,
+`gen_ai.usage.{text,image}.{input,output}_tokens` (each only when not zero). A failed call is an
+error with its kind as the message and `error.type`; it carries no tokens. A call is the child of
+the span current when it was asked (a session's `ipc` request), else it starts a trace.
+
+That span is the switchboard's view of the call, from dispatch to result; the runner that makes it
+writes its own, a server span with the same GenAI attributes and tokens, plus `teleclaude.harness`
+and `teleclaude.model_call` (the call's id), from the event to its answer (`teleclaude.outcome`
+`ended` when the switchboard ended it first). Inside it, each request to the provider (Codex's image
+endpoint: one per picture) is a client span with `http.request.method`, `server.address`,
+`server.port`, `url.scheme` and `http.response.status_code`, an error from status 400 on (never the
+URL's path or query, the headers or the bodies); and the custodian's read of the plan's limits
+after the call is a `read-limits` client span (`teleclaude.plan`, `teleclaude.outcome` `read` or
+`none`, `teleclaude.limited`), whose server span is the custodian's. A spawn's span on the runner
+carries `teleclaude.spawn` (the request's id) and, once started, `teleclaude.session` and
+`teleclaude.spawn.lifetime`; a refused one is an error of kind `refused`, without its reason.
+
+A request's client span carries `ipc.request.type` and `teleclaude.outcome` (`ok`, or the
+switchboard's error code, which is also its `error.type`; `no-answer` when the connection closed
+first); an event's consumer span `teleclaude.event.type`, and what its handler starts (a turn's
+input, a part's call, a `/sessions` answer) is its child. A request to the custodian is named by its
+type on both sides, with `teleclaude.custodian.request`, the plan it names, and `teleclaude.outcome`
+(`ok`, `refused`: an error without the custodian's words); a login's process span carries the
+provider, the plan, `process.exit.code` and how the login ended (`done`, `failed`, `cancelled`).
+
+The envoy writes `envoy.traces.jsonl` by the custodian's switch (`service.name`
+`teleclaude-envoy`). A request to it is named by its type on both sides, with
+`teleclaude.envoy.request`, the account it names (`teleclaude.envoy.account`), a login's method and
+`teleclaude.outcome` (`ok`, `refused`; `no-answer` on the client when the connection closed first);
+its links to the bots' switchboards are `ipc envoy` and `ipc account-state` client spans. An MTProto
+call's span carries `rpc.system` `telegram`, `rpc.method` (the method's name, such as `users.getFullUser`),
+the account, `teleclaude.outcome` (`ok`, or Telegram's error, such as `FLOOD_WAIT`, also its
+`error.type`) and `teleclaude.telegram.flood_wait_s` when the library waited out a flood wait
+before retrying. `account start` carries the account's state found (`teleclaude.envoy.state`),
+and `login <method>` how the login ended, and who started it (`teleclaude.envoy.by`: `host`, or
+`bot` with `teleclaude.bot`). After a login, `account rename` and `account merge`
+([the account's name](envoy.md#the-accounts-name)) carry the account's old name
+(`teleclaude.envoy.account`), its new one or the account it was merged into
+(`teleclaude.envoy.account.to`), who logged in (`teleclaude.envoy.by`) and `teleclaude.outcome`
+(`done`, `failed`); never the Telegram user's id. None of them carries a message's text, the phone
+number, a code, the 2FA password, the api_hash or the key.
+
+A login from the bot's `/envoy` ([the envoy](envoy.md#logging-in-from-the-bot)) is the
+switchboard's `envoy login` span, with the account, the method and how it ended
+(`teleclaude.outcome`: `done`, `failed`, `cancelled`, `replaced`, `no-page`, `not-linked`); each
+step is a child span with `teleclaude.envoy.login.step`, and an asked step what it asked
+(`teleclaude.envoy.login.ask`: `api-hash`, `phone`, `code`, `password`) and whether it asks again
+(`teleclaude.envoy.login.retry`), and where it is answered (`teleclaude.envoy.login.via`: `page`,
+or `chat` when the bot has no pages), never the answer; the `done` step says whether the envoy
+renamed the account (`teleclaude.envoy.renamed`) or merged it into another
+(`teleclaude.envoy.merged`), and the switchboard's `envoy account renamed` span, when the envoy
+tells it, carries both names and `teleclaude.envoy.merged`. The envoy's `login <method>` span is its
+child, through the link. The page that takes an answer logs `links.envoy_minted`,
+`links.envoy_answered` and `links.envoy_refused` with the link's hash and what it asks, never the
+answer.
+
+`/envoy`'s [setup](envoy.md#from-the-bot) is a span per step, `envoy setup <step>` with
+`teleclaude.envoy.setup.step` (`guide`, with whether `envoy.yaml` has accounts to offer,
+`teleclaude.envoy.setup.accounts`; `api-id`, with whether the answer was taken,
+`teleclaude.envoy.setup.valid`; `existing`, an account of `envoy.yaml` used, with whether it is
+logged in, `teleclaude.envoy.setup.logged_in`; `remove`, an entry not logged in removed, with
+whether the envoy did, `teleclaude.envoy.setup.removed`), then the
+`envoy setup` span of its end, with the account, the login's method, whether the account was
+there (`teleclaude.envoy.setup.existing`), whether the envoy made it (`teleclaude.envoy.created`)
+and how it ended (`teleclaude.outcome`: `login`, `logged-in`, `bot-not-recorded`, `envoy-refused`,
+`link-waiting`, `link-refused`). Its children are `envoy setup bot` (the bot's config written) and
+the envoy's `version` and `account-add` client spans, whose server spans on the envoy are theirs
+(`account-add` with `teleclaude.bot`, `teleclaude.envoy.created` and the link's state,
+`teleclaude.envoy.link`). The api_id isn't put on a span, nor is anything the owner typed.
+
+A [backfill](envoy.md#backfill) is the switchboard's `envoy backfill` span, with the account, how
+many chats (`teleclaude.envoy.backfill.chats`), whether it has a span back
+(`teleclaude.envoy.backfill.since`), how it ended (`teleclaude.outcome`: `done`, `failed`,
+`cancelled`, `link-closed`, `not-linked`) and its counts: messages new in the record
+(`teleclaude.envoy.backfill.imported`), there already (`.present`), left out by
+`secretary.exclude` (`.excluded`), told from the envoy's cache (`.cached`) and fetched from
+Telegram (`.fetched`), with `teleclaude.telegram.flood_wait_s`, the seconds Telegram asked it to
+wait. The envoy's `backfill` span is its child (the account, the bot, the chats, the outcome, the
+counts and the waits), and each `mtproto messages.getHistory` call is the child of that. A
+backfilled note's file is the envoy's `download note` span. None of them carries a message's
+text.
+
+The history comes in pages of up to 100 messages (one `mtproto messages.getHistory` each), each
+imported and acknowledged before the next is asked for: `.cached` and `.fetched` count the
+messages those pages told. A lazy backfill's run has `teleclaude.envoy.backfill.lazy` `true`, and
+the chats' ids (`teleclaude.envoy.backfill.chat_ids`) only with the bot's `include-user-ids`;
+nothing names a chat otherwise. Each chat's import handed on to the extensions (the knowledge
+extension reads it for concerns) is an `envoy backfill hand-off` span under the run's, with the
+chats' count (and their ids, as above), and the extensions are told inside it, so the work they
+start from it (the transcriptions of its notes, say) is traced under the run. Choosing the
+people in `/backfill` (Telegram's user picker, its only way) asks the envoy nothing, so it
+has no span: a run's only MTProto calls are its `mtproto messages.getHistory` spans.
+
+`codex app-server`, which a runner asks whether Codex makes pictures on a plan (its model tools'
+check, and each call's access check before the provider's request) and the custodian asks for a
+plan's limits (`account/rateLimits/read`), is a client span per process: `rpc.system` `jsonrpc`,
+`rpc.methods` (the methods asked), `teleclaude.requests` and `teleclaude.outcome` (`done`, `exited`,
+`failed` with the start's error code, `ENOENT` for a missing CLI); inside it each request is a
+client span named by its method with `rpc.method`, `rpc.jsonrpc.request_id` and its outcome, an
+error answer failing it with its JSON-RPC code (`rpc.jsonrpc.error_code`, `error.type`), one the
+process ended before answering with `ended`. Never the params or the results: no token, account or
+prompt.
+
+A harness session's turn, as the runner reads it off the harness's output, is an `invoke_agent`
+client span (the GenAI conventions' agent invocation): `gen_ai.agent.name` (the session's name),
+`gen_ai.provider.name`, `gen_ai.request.model` and `gen_ai.response.model` (from the harness's
+init), `teleclaude.harness`, `teleclaude.plan`, `teleclaude.outcome` (`ok`, `failed`, `exited` when
+the harness ended mid-turn), `teleclaude.answered`, `teleclaude.tool_calls`, and an API error's
+kind (`teleclaude.api_error`, `error.type`). Each tool call in it is an `execute_tool <tool>` span
+(`gen_ai.tool.name`, `gen_ai.tool.call.id`), ended by its result, or by the turn's end (`ended`).
+Never the input, the answer, a tool's arguments or its output.
+
+A runner's other HTTP requests (its update checks and downloads, its probes of the Codex proxy and
+the proxy's model list) are `GET`/`POST` client spans like a model call's provider requests. A
+check of its model tools is a `model capabilities` span (`teleclaude.reason`: `start`, `spawn`;
+`teleclaude.capabilities`, `teleclaude.ready`), its requests to the custodian and its harnesses'
+checks inside it. A sandbox runner's git commands are `git <subcommand>` client spans with
+`teleclaude.git.command` and `process.exit.code` (an error from a code other than 0), never their
+other arguments (a URL, a path) or output.
+
+A runner's polls of its harnesses' limits are traced too: a Codex plan's poll is a
+`codex app-server` span with its `account/rateLimits/read`, as above, and a Claude plan's is a
+`claude /usage` client span (`process.executable.name`, `teleclaude.command`, `teleclaude.outcome`,
+and a failure's code in `error.type`: `ETIMEDOUT`, an exit code), never the reading itself.
+
+A harness's own requests to its model provider (Claude Code's, Codex's, and the Codex proxy's,
+CLIProxyAPI) are made inside those programs, which write no spans and take no trace context: they
+are the time of the turn's `invoke_agent` span, not spans of their own.
+
 A failed span has status error and a short message (an error code or a redacted error).
 Spans follow the same rule as the logs: ids, method names, types and codes, never message
 content, and token-shaped text is redacted.
@@ -256,7 +534,7 @@ telemetry: # top level; a bot can override any key under its own telemetry:
   log-files: 3 # rotated files kept besides the current one (logs, metrics and traces)
   metrics: true # false: no metrics file (ctl metrics still answers)
   metrics-interval: 30s # how often a snapshot is written: 5s to 60min
-  traces: false # true: write spans to <bot>.traces.jsonl
+  traces: false # true: write spans to <bot>.traces.jsonl (and the runners' and custodian's files)
 ```
 
 ## Reading the logs from a session

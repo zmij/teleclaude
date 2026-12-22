@@ -173,7 +173,8 @@ without an equivalent says so as a capability, and nothing is allowed silently i
   source: claude's `rate_limit_event` and `/usage`, Codex's `account/rateLimits/*`. The pause and
   the check of a refusal against a reading stay in the runner.
 - **Custody plans** become harness-specific: credentials are the harness's, so custody gets
-  adapters of its own, one per harness that has plans to hold.
+  adapters of its own, one per harness that has plans to hold
+  ([custody adapters](credential-custody.md#custody-adapters)).
 - **Harness commands and skills** (`/h_`, the plugin menu, briefs through `/recap`) are naturally
   harness-specific; considered separately.
 - **Model calls** ([model tools](model-tools.md#where-model-calls-run), the owner's decision): the
@@ -298,8 +299,14 @@ interactive Claude Code sessions.
 - **One launcher for both:** `~/.local/bin/teleclaude` (the `install-cli` launcher) runs the
   plugin's version when Claude Code has it, else `current`, so the two never both serve.
 - **Updates:** the plugin's as before; on its own, running the script again (the two releases
-  before stay, for a running service to finish on). A runner installed on its own doesn't update
-  itself yet: today's self-update follows the plugin cache.
+  before stay, for a running service to finish on). A runner installed on its own follows
+  `current` as a plugin's runner follows the plugin: it restarts on the release `current` points
+  at once its sessions are idle. The bot's `runner.updates` says how new releases come: `manual`
+  (`true`), only by the script; `ask`, the runner looks for one every 6 hours (GitHub's
+  `releases/latest`) and offers it to the owner with an Install button, once per version; `auto`,
+  it installs it by itself. It installs as the script does (`src/runner/releases.ts`): the archive
+  checked against its SHA-256, unpacked beside the others, `current` moved, the two releases before
+  kept, one runner at a time (a lock in the installation).
 
 ## Protocol versions
 
@@ -322,8 +329,6 @@ a dependency.
 
 ## Open questions
 
-- **The installation script:** a runner installed on its own updating itself, as one on the plugin
-  does.
 - **Hooks:** the list, as needs show.
 
 ## Steps

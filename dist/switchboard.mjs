@@ -49,11 +49,11 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap6 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap8 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
-    var isScalar3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
-    var isSeq2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
-    function isCollection(node) {
+    var isScalar4 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
+    var isSeq4 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
+    function isCollection2(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
           case MAP:
@@ -62,8 +62,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    __name(isCollection, "isCollection");
-    function isNode(node) {
+    __name(isCollection2, "isCollection");
+    function isNode2(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
           case ALIAS:
@@ -74,8 +74,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    __name(isNode, "isNode");
-    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar3(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
+    __name(isNode2, "isNode");
+    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar4(node) || isCollection2(node)) && !!node.anchor, "hasAnchor");
     exports.ALIAS = ALIAS;
     exports.DOC = DOC;
     exports.MAP = MAP;
@@ -85,13 +85,13 @@ var require_identity = __commonJS({
     exports.SEQ = SEQ;
     exports.hasAnchor = hasAnchor;
     exports.isAlias = isAlias;
-    exports.isCollection = isCollection;
+    exports.isCollection = isCollection2;
     exports.isDocument = isDocument;
-    exports.isMap = isMap6;
-    exports.isNode = isNode;
+    exports.isMap = isMap8;
+    exports.isNode = isNode2;
     exports.isPair = isPair;
-    exports.isScalar = isScalar3;
-    exports.isSeq = isSeq2;
+    exports.isScalar = isScalar4;
+    exports.isSeq = isSeq4;
   }
 });
 
@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path32) {
-      const ctrl = callVisitor(key, node, visitor, path32);
+    function visit_(key, node, visitor, path33) {
+      const ctrl = callVisitor(key, node, visitor, path33);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path32, ctrl);
-        return visit_(key, ctrl, visitor, path32);
+        replaceNode(key, path33, ctrl);
+        return visit_(key, ctrl, visitor, path33);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path32 = Object.freeze(path32.concat(node));
+          path33 = Object.freeze(path33.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path32);
+            const ci = visit_(i, node.items[i], visitor, path33);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path32 = Object.freeze(path32.concat(node));
-          const ck = visit_("key", node.key, visitor, path32);
+          path33 = Object.freeze(path33.concat(node));
+          const ck = visit_("key", node.key, visitor, path33);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path32);
+          const cv = visit_("value", node.value, visitor, path33);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path32) {
-      const ctrl = await callVisitor(key, node, visitor, path32);
+    async function visitAsync_(key, node, visitor, path33) {
+      const ctrl = await callVisitor(key, node, visitor, path33);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path32, ctrl);
-        return visitAsync_(key, ctrl, visitor, path32);
+        replaceNode(key, path33, ctrl);
+        return visitAsync_(key, ctrl, visitor, path33);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path32 = Object.freeze(path32.concat(node));
+          path33 = Object.freeze(path33.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path32);
+            const ci = await visitAsync_(i, node.items[i], visitor, path33);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path32 = Object.freeze(path32.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path32);
+          path33 = Object.freeze(path33.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path33);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path32);
+          const cv = await visitAsync_("value", node.value, visitor, path33);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path32) {
+    function callVisitor(key, node, visitor, path33) {
       if (typeof visitor === "function")
-        return visitor(key, node, path32);
+        return visitor(key, node, path33);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path32);
+        return visitor.Map?.(key, node, path33);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path32);
+        return visitor.Seq?.(key, node, path33);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path32);
+        return visitor.Pair?.(key, node, path33);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path32);
+        return visitor.Scalar?.(key, node, path33);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path32);
+        return visitor.Alias?.(key, node, path33);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path32, node) {
-      const parent = path32[path32.length - 1];
+    function replaceNode(key, path33, node) {
+      const parent = path33[path33.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -625,8 +625,8 @@ var require_Node = __commonJS({
         };
         const res = toJS.toJS(this, "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count: count3, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count3);
+          for (const { count: count4, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count4);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
     };
@@ -737,13 +737,13 @@ var require_Alias = __commonJS({
         const anchor = anchors2 && source && anchors2.get(source);
         return anchor ? anchor.count * anchor.aliasCount : 0;
       } else if (identity.isCollection(node)) {
-        let count3 = 0;
+        let count4 = 0;
         for (const item of node.items) {
           const c = getAliasCount(doc, item, anchors2);
-          if (c > count3)
-            count3 = c;
+          if (c > count4)
+            count4 = c;
         }
-        return count3;
+        return count4;
       } else if (identity.isPair(node)) {
         const kc = getAliasCount(doc, node.key, anchors2);
         const vc = getAliasCount(doc, node.value, anchors2);
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path32, value) {
+    function collectionFromPath(schema, path33, value) {
       let v = value;
-      for (let i = path32.length - 1; i >= 0; --i) {
-        const k = path32[i];
+      for (let i = path33.length - 1; i >= 0; --i) {
+        const k = path33[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path32) => path32 == null || typeof path32 === "object" && !!path32[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path33) => path33 == null || typeof path33 === "object" && !!path33[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection2 = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path32, value) {
-        if (isEmptyPath(path32))
+      addIn(path33, value) {
+        if (isEmptyPath(path33))
           this.add(value);
         else {
-          const [key, ...rest] = path32;
+          const [key, ...rest] = path33;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path32) {
-        const [key, ...rest] = path32;
+      deleteIn(path33) {
+        const [key, ...rest] = path33;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path32, keepScalar) {
-        const [key, ...rest] = path32;
+      getIn(path33, keepScalar) {
+        const [key, ...rest] = path33;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path32) {
-        const [key, ...rest] = path32;
+      hasIn(path33) {
+        const [key, ...rest] = path33;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path32, value) {
-        const [key, ...rest] = path32;
+      setIn(path33, value) {
+        const [key, ...rest] = path33;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -1221,8 +1221,8 @@ var require_stringifyString = __commonJS({
             case "u":
               {
                 str2 += json2.slice(start, i);
-                const code5 = json2.substr(i + 2, 4);
-                switch (code5) {
+                const code6 = json2.substr(i + 2, 4);
+                switch (code6) {
                   case "0000":
                     str2 += "\\0";
                     break;
@@ -1248,8 +1248,8 @@ var require_stringifyString = __commonJS({
                     str2 += "\\P";
                     break;
                   default:
-                    if (code5.substr(0, 2) === "00")
-                      str2 += "\\x" + code5.substr(2);
+                    if (code6.substr(0, 2) === "00")
+                      str2 += "\\x" + code6.substr(2);
                     else
                       str2 += json2.substr(i, 6);
                 }
@@ -2096,7 +2096,7 @@ var require_YAMLMap = __commonJS({
       return void 0;
     }
     __name(findPair, "findPair");
-    var YAMLMap3 = class extends Collection2.Collection {
+    var YAMLMap4 = class extends Collection2.Collection {
       static {
         __name(this, "YAMLMap");
       }
@@ -2216,7 +2216,7 @@ var require_YAMLMap = __commonJS({
         });
       }
     };
-    exports.YAMLMap = YAMLMap3;
+    exports.YAMLMap = YAMLMap4;
     exports.findPair = findPair;
   }
 });
@@ -2226,18 +2226,18 @@ var require_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/map.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLMap3 = require_YAMLMap();
+    var YAMLMap4 = require_YAMLMap();
     var map2 = {
       collection: "map",
       default: true,
-      nodeClass: YAMLMap3.YAMLMap,
+      nodeClass: YAMLMap4.YAMLMap,
       tag: "tag:yaml.org,2002:map",
       resolve(map3, onError) {
         if (!identity.isMap(map3))
           onError("Expected a mapping for this tag");
         return map3;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap3.YAMLMap.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap4.YAMLMap.from(schema, obj, ctx), "createNode")
     };
     exports.map = map2;
   }
@@ -2253,7 +2253,7 @@ var require_YAMLSeq = __commonJS({
     var identity = require_identity();
     var Scalar = require_Scalar();
     var toJS = require_toJS();
-    var YAMLSeq2 = class extends Collection2.Collection {
+    var YAMLSeq3 = class extends Collection2.Collection {
       static {
         __name(this, "YAMLSeq");
       }
@@ -2359,7 +2359,7 @@ var require_YAMLSeq = __commonJS({
       return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : null;
     }
     __name(asItemIndex, "asItemIndex");
-    exports.YAMLSeq = YAMLSeq2;
+    exports.YAMLSeq = YAMLSeq3;
   }
 });
 
@@ -2368,18 +2368,18 @@ var require_seq = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/seq.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLSeq2 = require_YAMLSeq();
+    var YAMLSeq3 = require_YAMLSeq();
     var seq = {
       collection: "seq",
       default: true,
-      nodeClass: YAMLSeq2.YAMLSeq,
+      nodeClass: YAMLSeq3.YAMLSeq,
       tag: "tag:yaml.org,2002:seq",
       resolve(seq2, onError) {
         if (!identity.isSeq(seq2))
           onError("Expected a sequence for this tag");
         return seq2;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq2.YAMLSeq.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq3.YAMLSeq.from(schema, obj, ctx), "createNode")
     };
     exports.seq = seq;
   }
@@ -2735,7 +2735,7 @@ var require_pairs = __commonJS({
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLSeq2 = require_YAMLSeq();
+    var YAMLSeq3 = require_YAMLSeq();
     function resolvePairs(seq, onError) {
       if (identity.isSeq(seq)) {
         for (let i = 0; i < seq.items.length; ++i) {
@@ -2765,7 +2765,7 @@ ${cn.comment}` : item.comment;
     __name(resolvePairs, "resolvePairs");
     function createPairs(schema, iterable, ctx) {
       const { replacer } = ctx;
-      const pairs3 = new YAMLSeq2.YAMLSeq(schema);
+      const pairs3 = new YAMLSeq3.YAMLSeq(schema);
       pairs3.tag = "tag:yaml.org,2002:pairs";
       let i = 0;
       if (iterable && Symbol.iterator in Object(iterable))
@@ -2814,20 +2814,20 @@ var require_omap = __commonJS({
     "use strict";
     var identity = require_identity();
     var toJS = require_toJS();
-    var YAMLMap3 = require_YAMLMap();
-    var YAMLSeq2 = require_YAMLSeq();
+    var YAMLMap4 = require_YAMLMap();
+    var YAMLSeq3 = require_YAMLSeq();
     var pairs2 = require_pairs();
-    var YAMLOMap = class _YAMLOMap extends YAMLSeq2.YAMLSeq {
+    var YAMLOMap = class _YAMLOMap extends YAMLSeq3.YAMLSeq {
       static {
         __name(this, "YAMLOMap");
       }
       constructor() {
         super();
-        this.add = YAMLMap3.YAMLMap.prototype.add.bind(this);
-        this.delete = YAMLMap3.YAMLMap.prototype.delete.bind(this);
-        this.get = YAMLMap3.YAMLMap.prototype.get.bind(this);
-        this.has = YAMLMap3.YAMLMap.prototype.has.bind(this);
-        this.set = YAMLMap3.YAMLMap.prototype.set.bind(this);
+        this.add = YAMLMap4.YAMLMap.prototype.add.bind(this);
+        this.delete = YAMLMap4.YAMLMap.prototype.delete.bind(this);
+        this.get = YAMLMap4.YAMLMap.prototype.get.bind(this);
+        this.has = YAMLMap4.YAMLMap.prototype.has.bind(this);
+        this.set = YAMLMap4.YAMLMap.prototype.set.bind(this);
         this.tag = _YAMLOMap.tag;
       }
       /**
@@ -3058,8 +3058,8 @@ var require_set = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap3 = require_YAMLMap();
-    var YAMLSet = class _YAMLSet extends YAMLMap3.YAMLMap {
+    var YAMLMap4 = require_YAMLMap();
+    var YAMLSet = class _YAMLSet extends YAMLMap4.YAMLMap {
       static {
         __name(this, "YAMLSet");
       }
@@ -3075,7 +3075,7 @@ var require_set = __commonJS({
           pair = new Pair.Pair(key.key, null);
         else
           pair = new Pair.Pair(key, null);
-        const prev = YAMLMap3.findPair(this.items, pair.key);
+        const prev = YAMLMap4.findPair(this.items, pair.key);
         if (!prev)
           this.items.push(pair);
       }
@@ -3084,13 +3084,13 @@ var require_set = __commonJS({
        * Otherwise, returns the value of that Pair's key.
        */
       get(key, keepPair) {
-        const pair = YAMLMap3.findPair(this.items, key);
+        const pair = YAMLMap4.findPair(this.items, key);
         return !keepPair && identity.isPair(pair) ? identity.isScalar(pair.key) ? pair.key.value : pair.key : pair;
       }
       set(key, value) {
         if (typeof value !== "boolean")
           throw new Error(`Expected boolean value for set(key, value) in a YAML set, not ${typeof value}`);
-        const prev = YAMLMap3.findPair(this.items, key);
+        const prev = YAMLMap4.findPair(this.items, key);
         if (prev && !value) {
           this.items.splice(this.items.indexOf(prev), 1);
         } else if (!prev && value) {
@@ -3214,9 +3214,9 @@ var require_timestamp = __commonJS({
         const match = str2.match(timestamp.test);
         if (!match)
           throw new Error("!!timestamp expects a date, starting with yyyy-mm-dd");
-        const [, year, month, day2, hour, minute, second] = match.map(Number);
+        const [, year, month, day3, hour, minute, second] = match.map(Number);
         const millisec = match[7] ? Number((match[7] + "00").substr(1, 3)) : 0;
-        let date = Date.UTC(year, month - 1, day2, hour || 0, minute || 0, second || 0, millisec);
+        let date = Date.UTC(year, month - 1, day3, hour || 0, minute || 0, second || 0, millisec);
         const tz = match[8];
         if (tz && tz !== "Z") {
           let d = parseSexagesimal(tz, false);
@@ -3504,7 +3504,7 @@ var require_Document = __commonJS({
     var applyReviver = require_applyReviver();
     var createNode = require_createNode();
     var directives = require_directives();
-    var Document = class _Document {
+    var Document2 = class _Document {
       static {
         __name(this, "Document");
       }
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path32, value) {
+      addIn(path33, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path32, value);
+          this.contents.addIn(path33, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path32) {
-        if (Collection2.isEmptyPath(path32)) {
+      deleteIn(path33) {
+        if (Collection2.isEmptyPath(path33)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path32) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path33) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path32, keepScalar) {
-        if (Collection2.isEmptyPath(path32))
+      getIn(path33, keepScalar) {
+        if (Collection2.isEmptyPath(path33))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path32, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path33, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path32) {
-        if (Collection2.isEmptyPath(path32))
+      hasIn(path33) {
+        if (Collection2.isEmptyPath(path33))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path32) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path33) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path32, value) {
-        if (Collection2.isEmptyPath(path32)) {
+      setIn(path33, value) {
+        if (Collection2.isEmptyPath(path33)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path32), value);
+          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path33), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path32, value);
+          this.contents.setIn(path33, value);
         }
       }
       /**
@@ -3768,8 +3768,8 @@ var require_Document = __commonJS({
         };
         const res = toJS.toJS(this.contents, jsonArg ?? "", ctx);
         if (typeof onAnchor === "function")
-          for (const { count: count3, res: res2 } of ctx.anchors.values())
-            onAnchor(res2, count3);
+          for (const { count: count4, res: res2 } of ctx.anchors.values())
+            onAnchor(res2, count4);
         return typeof reviver === "function" ? applyReviver.applyReviver(reviver, { "": res }, "", res) : res;
       }
       /**
@@ -3798,7 +3798,7 @@ var require_Document = __commonJS({
       throw new Error("Expected a YAML collection as document contents");
     }
     __name(assertCollection, "assertCollection");
-    exports.Document = Document;
+    exports.Document = Document2;
   }
 });
 
@@ -3810,10 +3810,10 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLError");
       }
-      constructor(name, pos, code5, message) {
+      constructor(name, pos, code6, message) {
         super();
         this.name = name;
-        this.code = code5;
+        this.code = code6;
         this.message = message;
         this.pos = pos;
       }
@@ -3822,16 +3822,16 @@ var require_errors = __commonJS({
       static {
         __name(this, "YAMLParseError");
       }
-      constructor(pos, code5, message) {
-        super("YAMLParseError", pos, code5, message);
+      constructor(pos, code6, message) {
+        super("YAMLParseError", pos, code6, message);
       }
     };
     var YAMLWarning = class extends YAMLError {
       static {
         __name(this, "YAMLWarning");
       }
-      constructor(pos, code5, message) {
-        super("YAMLWarning", pos, code5, message);
+      constructor(pos, code6, message) {
+        super("YAMLWarning", pos, code6, message);
       }
     };
     var prettifyError = /* @__PURE__ */ __name((src, lc) => (error2) => {
@@ -3856,12 +3856,12 @@ var require_errors = __commonJS({
         lineStr = prev + lineStr;
       }
       if (/[^ ]/.test(lineStr)) {
-        let count3 = 1;
+        let count4 = 1;
         const end = error2.linePos[1];
         if (end?.line === line && end.col > col) {
-          count3 = Math.max(1, Math.min(end.col - col, 80 - ci));
+          count4 = Math.max(1, Math.min(end.col - col, 80 - ci));
         }
-        const pointer = " ".repeat(ci) + "^".repeat(count3);
+        const pointer = " ".repeat(ci) + "^".repeat(count4);
         error2.message += `:
 
 ${lineStr}
@@ -4095,14 +4095,14 @@ var require_resolve_block_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-map.js"(exports) {
     "use strict";
     var Pair = require_Pair();
-    var YAMLMap3 = require_YAMLMap();
+    var YAMLMap4 = require_YAMLMap();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     var utilMapIncludes = require_util_map_includes();
     var startColMsg = "All mapping items must start at the same column";
     function resolveBlockMap({ composeNode, composeEmptyNode }, ctx, bm, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLMap3.YAMLMap;
+      const NodeClass = tag?.nodeClass ?? YAMLMap4.YAMLMap;
       const map2 = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4203,11 +4203,11 @@ var require_resolve_block_map = __commonJS({
 var require_resolve_block_seq = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-seq.js"(exports) {
     "use strict";
-    var YAMLSeq2 = require_YAMLSeq();
+    var YAMLSeq3 = require_YAMLSeq();
     var resolveProps = require_resolve_props();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     function resolveBlockSeq({ composeNode, composeEmptyNode }, ctx, bs, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLSeq2.YAMLSeq;
+      const NodeClass = tag?.nodeClass ?? YAMLSeq3.YAMLSeq;
       const seq = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4301,8 +4301,8 @@ var require_resolve_flow_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap3 = require_YAMLMap();
-    var YAMLSeq2 = require_YAMLSeq();
+    var YAMLMap4 = require_YAMLMap();
+    var YAMLSeq3 = require_YAMLSeq();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap6 = fc.start.source === "{";
-      const fcName = isMap6 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap6 ? YAMLMap3.YAMLMap : YAMLSeq2.YAMLSeq);
+      const isMap8 = fc.start.source === "{";
+      const fcName = isMap8 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap8 ? YAMLMap4.YAMLMap : YAMLSeq3.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap6 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap8 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap6 && !sep && !props.found) {
+        if (!isMap8 && !sep && !props.found) {
           const valueNode = value ? composeNode(ctx, value, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap6 && !props.found && ctx.options.strict) {
+            if (!isMap8 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,13 +4443,13 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap6) {
+          if (isMap8) {
             const map2 = coll;
             if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
             map2.items.push(pair);
           } else {
-            const map2 = new YAMLMap3.YAMLMap(ctx.schema);
+            const map2 = new YAMLMap4.YAMLMap(ctx.schema);
             map2.flow = true;
             map2.items.push(pair);
             const endRange = (valueNode ?? keyNode).range;
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap6 ? "}" : "]";
+      const expectedEnd = isMap8 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -4496,8 +4496,8 @@ var require_compose_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
-    var YAMLMap3 = require_YAMLMap();
-    var YAMLSeq2 = require_YAMLSeq();
+    var YAMLMap4 = require_YAMLMap();
+    var YAMLSeq3 = require_YAMLSeq();
     var resolveBlockMap = require_resolve_block_map();
     var resolveBlockSeq = require_resolve_block_seq();
     var resolveFlowCollection = require_resolve_flow_collection();
@@ -4525,7 +4525,7 @@ var require_compose_collection = __commonJS({
         }
       }
       const expType = token.type === "block-map" ? "map" : token.type === "block-seq" ? "seq" : token.start.source === "{" ? "map" : "seq";
-      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap3.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq2.YAMLSeq.tagName && expType === "seq") {
+      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap4.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq3.YAMLSeq.tagName && expType === "seq") {
         return resolveCollection(CN, ctx, token, onError, tagName);
       }
       let tag = ctx.schema.tags.find((t) => t.tag === tagName && t.collection === expType);
@@ -4753,7 +4753,7 @@ var require_resolve_flow_scalar = __commonJS({
       const { offset, type, source, end } = scalar;
       let _type;
       let value;
-      const _onError = /* @__PURE__ */ __name((rel, code5, msg) => onError(offset + rel, code5, msg), "_onError");
+      const _onError = /* @__PURE__ */ __name((rel, code6, msg) => onError(offset + rel, code6, msg), "_onError");
       switch (type) {
         case "scalar":
           _type = Scalar.Scalar.PLAIN;
@@ -4957,9 +4957,9 @@ var require_resolve_flow_scalar = __commonJS({
     function parseCharCode(source, offset, length, onError) {
       const cc = source.substr(offset, length);
       const ok = cc.length === length && /^[0-9a-fA-F]+$/.test(cc);
-      const code5 = ok ? parseInt(cc, 16) : NaN;
+      const code6 = ok ? parseInt(cc, 16) : NaN;
       try {
-        return String.fromCodePoint(code5);
+        return String.fromCodePoint(code6);
       } catch {
         const raw = source.substr(offset - 2, length + 2);
         onError(offset - 2, "BAD_DQ_ESCAPE", `Invalid escape sequence ${raw}`);
@@ -5199,13 +5199,13 @@ var require_compose_node = __commonJS({
 var require_compose_doc = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/compose-doc.js"(exports) {
     "use strict";
-    var Document = require_Document();
+    var Document2 = require_Document();
     var composeNode = require_compose_node();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
     function composeDoc(options, directives, { offset, start, value, end }, onError) {
       const opts = Object.assign({ _directives: directives }, options);
-      const doc = new Document.Document(void 0, opts);
+      const doc = new Document2.Document(void 0, opts);
       const ctx = {
         atKey: false,
         atRoot: true,
@@ -5245,7 +5245,7 @@ var require_composer = __commonJS({
     "use strict";
     var node_process = __require("process");
     var directives = require_directives();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var errors = require_errors();
     var identity = require_identity();
     var composeDoc = require_compose_doc();
@@ -5295,12 +5295,12 @@ var require_composer = __commonJS({
         this.prelude = [];
         this.errors = [];
         this.warnings = [];
-        this.onError = (source, code5, message, warning) => {
+        this.onError = (source, code6, message, warning) => {
           const pos = getErrorPos(source);
           if (warning)
-            this.warnings.push(new errors.YAMLWarning(pos, code5, message));
+            this.warnings.push(new errors.YAMLWarning(pos, code6, message));
           else
-            this.errors.push(new errors.YAMLParseError(pos, code5, message));
+            this.errors.push(new errors.YAMLParseError(pos, code6, message));
         };
         this.directives = new directives.Directives({ version: options.version || "1.2" });
         this.options = options;
@@ -5439,7 +5439,7 @@ ${end.comment}` : end.comment;
           this.doc = null;
         } else if (forceDoc) {
           const opts = Object.assign({ _directives: this.directives }, this.options);
-          const doc = new Document.Document(void 0, opts);
+          const doc = new Document2.Document(void 0, opts);
           if (this.atDirectives)
             this.onError(endOffset, "MISSING_CHAR", "Missing directives-end indicator line");
           doc.range = [0, endOffset, endOffset];
@@ -5462,12 +5462,12 @@ var require_cst_scalar = __commonJS({
     var stringifyString = require_stringifyString();
     function resolveAsScalar(token, strict = true, onError) {
       if (token) {
-        const _onError = /* @__PURE__ */ __name((pos, code5, message) => {
+        const _onError = /* @__PURE__ */ __name((pos, code6, message) => {
           const offset = typeof pos === "number" ? pos : Array.isArray(pos) ? pos[0] : pos.offset;
           if (onError)
-            onError(offset, code5, message);
+            onError(offset, code6, message);
           else
-            throw new errors.YAMLParseError([offset, offset + 1], code5, message);
+            throw new errors.YAMLParseError([offset, offset + 1], code6, message);
         }, "_onError");
         switch (token.type) {
           case "scalar":
@@ -5496,10 +5496,10 @@ var require_cst_scalar = __commonJS({
         case "|":
         case ">": {
           const he = source.indexOf("\n");
-          const head6 = source.substring(0, he);
+          const head8 = source.substring(0, he);
           const body = source.substring(he + 1) + "\n";
           const props = [
-            { type: "block-scalar-header", offset, indent, source: head6 }
+            { type: "block-scalar-header", offset, indent, source: head8 }
           ];
           if (!addEndtoBlockProps(props, end))
             props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -5561,19 +5561,19 @@ var require_cst_scalar = __commonJS({
     __name(setScalarValue, "setScalarValue");
     function setBlockScalarValue(token, source) {
       const he = source.indexOf("\n");
-      const head6 = source.substring(0, he);
+      const head8 = source.substring(0, he);
       const body = source.substring(he + 1) + "\n";
       if (token.type === "block-scalar") {
         const header = token.props[0];
         if (header.type !== "block-scalar-header")
           throw new Error("Invalid block scalar header");
-        header.source = head6;
+        header.source = head8;
         token.source = body;
       } else {
         const { offset } = token;
         const indent = "indent" in token ? token.indent : -1;
         const props = [
-          { type: "block-scalar-header", offset, indent, source: head6 }
+          { type: "block-scalar-header", offset, indent, source: head8 }
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
           props.push({ type: "newline", offset: -1, indent, source: "\n" });
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path32) => {
+    visit.itemAtPath = (cst, path33) => {
       let item = cst;
-      for (const [field2, index] of path32) {
+      for (const [field2, index] of path33) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path32) => {
-      const parent = visit.itemAtPath(cst, path32.slice(0, -1));
-      const field2 = path32[path32.length - 1][0];
+    visit.parentCollection = (cst, path33) => {
+      const parent = visit.itemAtPath(cst, path33.slice(0, -1));
+      const field2 = path33[path33.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path32, item, visitor) {
-      let ctrl = visitor(item, path32);
+    function _visit(path33, item, visitor) {
+      let ctrl = visitor(item, path33);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path32.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path33.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path32);
+            ctrl = ctrl(item, path33);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path32) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path33) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -5781,8 +5781,8 @@ var require_cst = __commonJS({
     var DOCUMENT = "";
     var FLOW_END = "";
     var SCALAR = "";
-    var isCollection = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
-    var isScalar3 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
+    var isCollection2 = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
+    var isScalar4 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5867,8 +5867,8 @@ var require_cst = __commonJS({
     exports.DOCUMENT = DOCUMENT;
     exports.FLOW_END = FLOW_END;
     exports.SCALAR = SCALAR;
-    exports.isCollection = isCollection;
-    exports.isScalar = isScalar3;
+    exports.isCollection = isCollection2;
+    exports.isScalar = isScalar4;
     exports.prettyToken = prettyToken;
     exports.tokenType = tokenType;
   }
@@ -7390,7 +7390,7 @@ var require_public_api = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/public-api.js"(exports) {
     "use strict";
     var composer = require_composer();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var errors = require_errors();
     var log2 = require_log();
     var identity = require_identity();
@@ -7417,7 +7417,7 @@ var require_public_api = __commonJS({
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
     __name(parseAllDocuments, "parseAllDocuments");
-    function parseDocument2(source, options = {}) {
+    function parseDocument4(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7436,15 +7436,15 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
-    __name(parseDocument2, "parseDocument");
-    function parse5(src, reviver, options) {
+    __name(parseDocument4, "parseDocument");
+    function parse6(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument2(src, options);
+      const doc = parseDocument4(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log2.warn(doc.options.logLevel, warning));
@@ -7456,7 +7456,7 @@ var require_public_api = __commonJS({
       }
       return doc.toJS(Object.assign({ reviver: _reviver }, options));
     }
-    __name(parse5, "parse");
+    __name(parse6, "parse");
     function stringify2(value, replacer, options) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
@@ -7477,12 +7477,12 @@ var require_public_api = __commonJS({
       }
       if (identity.isDocument(value) && !_replacer)
         return value.toString(options);
-      return new Document.Document(value, _replacer, options).toString(options);
+      return new Document2.Document(value, _replacer, options).toString(options);
     }
     __name(stringify2, "stringify");
-    exports.parse = parse5;
+    exports.parse = parse6;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument2;
+    exports.parseDocument = parseDocument4;
     exports.stringify = stringify2;
   }
 });
@@ -7492,15 +7492,15 @@ var require_dist = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/index.js"(exports) {
     "use strict";
     var composer = require_composer();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var Schema = require_Schema();
     var errors = require_errors();
     var Alias = require_Alias();
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLMap3 = require_YAMLMap();
-    var YAMLSeq2 = require_YAMLSeq();
+    var YAMLMap4 = require_YAMLMap();
+    var YAMLSeq3 = require_YAMLSeq();
     var cst = require_cst();
     var lexer = require_lexer();
     var lineCounter = require_line_counter();
@@ -7508,7 +7508,7 @@ var require_dist = __commonJS({
     var publicApi = require_public_api();
     var visit = require_visit();
     exports.Composer = composer.Composer;
-    exports.Document = Document.Document;
+    exports.Document = Document2.Document;
     exports.Schema = Schema.Schema;
     exports.YAMLError = errors.YAMLError;
     exports.YAMLParseError = errors.YAMLParseError;
@@ -7524,8 +7524,8 @@ var require_dist = __commonJS({
     exports.isSeq = identity.isSeq;
     exports.Pair = Pair.Pair;
     exports.Scalar = Scalar.Scalar;
-    exports.YAMLMap = YAMLMap3.YAMLMap;
-    exports.YAMLSeq = YAMLSeq2.YAMLSeq;
+    exports.YAMLMap = YAMLMap4.YAMLMap;
+    exports.YAMLSeq = YAMLSeq3.YAMLSeq;
     exports.CST = cst;
     exports.Lexer = lexer.Lexer;
     exports.LineCounter = lineCounter.LineCounter;
@@ -7536,6 +7536,4615 @@ var require_dist = __commonJS({
     exports.stringify = publicApi.stringify;
     exports.visit = visit.visit;
     exports.visitAsync = visit.visitAsync;
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/can-promise.js
+var require_can_promise = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/can-promise.js"(exports, module) {
+    module.exports = function() {
+      return typeof Promise === "function" && Promise.prototype && Promise.prototype.then;
+    };
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/utils.js
+var require_utils = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/utils.js"(exports) {
+    var toSJISFunction;
+    var CODEWORDS_COUNT = [
+      0,
+      // Not used
+      26,
+      44,
+      70,
+      100,
+      134,
+      172,
+      196,
+      242,
+      292,
+      346,
+      404,
+      466,
+      532,
+      581,
+      655,
+      733,
+      815,
+      901,
+      991,
+      1085,
+      1156,
+      1258,
+      1364,
+      1474,
+      1588,
+      1706,
+      1828,
+      1921,
+      2051,
+      2185,
+      2323,
+      2465,
+      2611,
+      2761,
+      2876,
+      3034,
+      3196,
+      3362,
+      3532,
+      3706
+    ];
+    exports.getSymbolSize = /* @__PURE__ */ __name(function getSymbolSize(version) {
+      if (!version) throw new Error('"version" cannot be null or undefined');
+      if (version < 1 || version > 40) throw new Error('"version" should be in range from 1 to 40');
+      return version * 4 + 17;
+    }, "getSymbolSize");
+    exports.getSymbolTotalCodewords = /* @__PURE__ */ __name(function getSymbolTotalCodewords(version) {
+      return CODEWORDS_COUNT[version];
+    }, "getSymbolTotalCodewords");
+    exports.getBCHDigit = function(data) {
+      let digit = 0;
+      while (data !== 0) {
+        digit++;
+        data >>>= 1;
+      }
+      return digit;
+    };
+    exports.setToSJISFunction = /* @__PURE__ */ __name(function setToSJISFunction(f) {
+      if (typeof f !== "function") {
+        throw new Error('"toSJISFunc" is not a valid function.');
+      }
+      toSJISFunction = f;
+    }, "setToSJISFunction");
+    exports.isKanjiModeEnabled = function() {
+      return typeof toSJISFunction !== "undefined";
+    };
+    exports.toSJIS = /* @__PURE__ */ __name(function toSJIS(kanji) {
+      return toSJISFunction(kanji);
+    }, "toSJIS");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/error-correction-level.js
+var require_error_correction_level = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/error-correction-level.js"(exports) {
+    exports.L = { bit: 1 };
+    exports.M = { bit: 0 };
+    exports.Q = { bit: 3 };
+    exports.H = { bit: 2 };
+    function fromString(string) {
+      if (typeof string !== "string") {
+        throw new Error("Param is not a string");
+      }
+      const lcStr = string.toLowerCase();
+      switch (lcStr) {
+        case "l":
+        case "low":
+          return exports.L;
+        case "m":
+        case "medium":
+          return exports.M;
+        case "q":
+        case "quartile":
+          return exports.Q;
+        case "h":
+        case "high":
+          return exports.H;
+        default:
+          throw new Error("Unknown EC Level: " + string);
+      }
+    }
+    __name(fromString, "fromString");
+    exports.isValid = /* @__PURE__ */ __name(function isValid(level) {
+      return level && typeof level.bit !== "undefined" && level.bit >= 0 && level.bit < 4;
+    }, "isValid");
+    exports.from = /* @__PURE__ */ __name(function from(value, defaultValue) {
+      if (exports.isValid(value)) {
+        return value;
+      }
+      try {
+        return fromString(value);
+      } catch (e) {
+        return defaultValue;
+      }
+    }, "from");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/bit-buffer.js
+var require_bit_buffer = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/bit-buffer.js"(exports, module) {
+    function BitBuffer() {
+      this.buffer = [];
+      this.length = 0;
+    }
+    __name(BitBuffer, "BitBuffer");
+    BitBuffer.prototype = {
+      get: /* @__PURE__ */ __name(function(index) {
+        const bufIndex = Math.floor(index / 8);
+        return (this.buffer[bufIndex] >>> 7 - index % 8 & 1) === 1;
+      }, "get"),
+      put: /* @__PURE__ */ __name(function(num, length) {
+        for (let i = 0; i < length; i++) {
+          this.putBit((num >>> length - i - 1 & 1) === 1);
+        }
+      }, "put"),
+      getLengthInBits: /* @__PURE__ */ __name(function() {
+        return this.length;
+      }, "getLengthInBits"),
+      putBit: /* @__PURE__ */ __name(function(bit) {
+        const bufIndex = Math.floor(this.length / 8);
+        if (this.buffer.length <= bufIndex) {
+          this.buffer.push(0);
+        }
+        if (bit) {
+          this.buffer[bufIndex] |= 128 >>> this.length % 8;
+        }
+        this.length++;
+      }, "putBit")
+    };
+    module.exports = BitBuffer;
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/bit-matrix.js
+var require_bit_matrix = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/bit-matrix.js"(exports, module) {
+    function BitMatrix(size) {
+      if (!size || size < 1) {
+        throw new Error("BitMatrix size must be defined and greater than 0");
+      }
+      this.size = size;
+      this.data = new Uint8Array(size * size);
+      this.reservedBit = new Uint8Array(size * size);
+    }
+    __name(BitMatrix, "BitMatrix");
+    BitMatrix.prototype.set = function(row, col, value, reserved) {
+      const index = row * this.size + col;
+      this.data[index] = value;
+      if (reserved) this.reservedBit[index] = true;
+    };
+    BitMatrix.prototype.get = function(row, col) {
+      return this.data[row * this.size + col];
+    };
+    BitMatrix.prototype.xor = function(row, col, value) {
+      this.data[row * this.size + col] ^= value;
+    };
+    BitMatrix.prototype.isReserved = function(row, col) {
+      return this.reservedBit[row * this.size + col];
+    };
+    module.exports = BitMatrix;
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/alignment-pattern.js
+var require_alignment_pattern = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/alignment-pattern.js"(exports) {
+    var getSymbolSize = require_utils().getSymbolSize;
+    exports.getRowColCoords = /* @__PURE__ */ __name(function getRowColCoords(version) {
+      if (version === 1) return [];
+      const posCount = Math.floor(version / 7) + 2;
+      const size = getSymbolSize(version);
+      const intervals = size === 145 ? 26 : Math.ceil((size - 13) / (2 * posCount - 2)) * 2;
+      const positions = [size - 7];
+      for (let i = 1; i < posCount - 1; i++) {
+        positions[i] = positions[i - 1] - intervals;
+      }
+      positions.push(6);
+      return positions.reverse();
+    }, "getRowColCoords");
+    exports.getPositions = /* @__PURE__ */ __name(function getPositions(version) {
+      const coords = [];
+      const pos = exports.getRowColCoords(version);
+      const posLength = pos.length;
+      for (let i = 0; i < posLength; i++) {
+        for (let j = 0; j < posLength; j++) {
+          if (i === 0 && j === 0 || // top-left
+          i === 0 && j === posLength - 1 || // bottom-left
+          i === posLength - 1 && j === 0) {
+            continue;
+          }
+          coords.push([pos[i], pos[j]]);
+        }
+      }
+      return coords;
+    }, "getPositions");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/finder-pattern.js
+var require_finder_pattern = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/finder-pattern.js"(exports) {
+    var getSymbolSize = require_utils().getSymbolSize;
+    var FINDER_PATTERN_SIZE = 7;
+    exports.getPositions = /* @__PURE__ */ __name(function getPositions(version) {
+      const size = getSymbolSize(version);
+      return [
+        // top-left
+        [0, 0],
+        // top-right
+        [size - FINDER_PATTERN_SIZE, 0],
+        // bottom-left
+        [0, size - FINDER_PATTERN_SIZE]
+      ];
+    }, "getPositions");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/mask-pattern.js
+var require_mask_pattern = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/mask-pattern.js"(exports) {
+    exports.Patterns = {
+      PATTERN000: 0,
+      PATTERN001: 1,
+      PATTERN010: 2,
+      PATTERN011: 3,
+      PATTERN100: 4,
+      PATTERN101: 5,
+      PATTERN110: 6,
+      PATTERN111: 7
+    };
+    var PenaltyScores = {
+      N1: 3,
+      N2: 3,
+      N3: 40,
+      N4: 10
+    };
+    exports.isValid = /* @__PURE__ */ __name(function isValid(mask) {
+      return mask != null && mask !== "" && !isNaN(mask) && mask >= 0 && mask <= 7;
+    }, "isValid");
+    exports.from = /* @__PURE__ */ __name(function from(value) {
+      return exports.isValid(value) ? parseInt(value, 10) : void 0;
+    }, "from");
+    exports.getPenaltyN1 = /* @__PURE__ */ __name(function getPenaltyN1(data) {
+      const size = data.size;
+      let points = 0;
+      let sameCountCol = 0;
+      let sameCountRow = 0;
+      let lastCol = null;
+      let lastRow = null;
+      for (let row = 0; row < size; row++) {
+        sameCountCol = sameCountRow = 0;
+        lastCol = lastRow = null;
+        for (let col = 0; col < size; col++) {
+          let module2 = data.get(row, col);
+          if (module2 === lastCol) {
+            sameCountCol++;
+          } else {
+            if (sameCountCol >= 5) points += PenaltyScores.N1 + (sameCountCol - 5);
+            lastCol = module2;
+            sameCountCol = 1;
+          }
+          module2 = data.get(col, row);
+          if (module2 === lastRow) {
+            sameCountRow++;
+          } else {
+            if (sameCountRow >= 5) points += PenaltyScores.N1 + (sameCountRow - 5);
+            lastRow = module2;
+            sameCountRow = 1;
+          }
+        }
+        if (sameCountCol >= 5) points += PenaltyScores.N1 + (sameCountCol - 5);
+        if (sameCountRow >= 5) points += PenaltyScores.N1 + (sameCountRow - 5);
+      }
+      return points;
+    }, "getPenaltyN1");
+    exports.getPenaltyN2 = /* @__PURE__ */ __name(function getPenaltyN2(data) {
+      const size = data.size;
+      let points = 0;
+      for (let row = 0; row < size - 1; row++) {
+        for (let col = 0; col < size - 1; col++) {
+          const last = data.get(row, col) + data.get(row, col + 1) + data.get(row + 1, col) + data.get(row + 1, col + 1);
+          if (last === 4 || last === 0) points++;
+        }
+      }
+      return points * PenaltyScores.N2;
+    }, "getPenaltyN2");
+    exports.getPenaltyN3 = /* @__PURE__ */ __name(function getPenaltyN3(data) {
+      const size = data.size;
+      let points = 0;
+      let bitsCol = 0;
+      let bitsRow = 0;
+      for (let row = 0; row < size; row++) {
+        bitsCol = bitsRow = 0;
+        for (let col = 0; col < size; col++) {
+          bitsCol = bitsCol << 1 & 2047 | data.get(row, col);
+          if (col >= 10 && (bitsCol === 1488 || bitsCol === 93)) points++;
+          bitsRow = bitsRow << 1 & 2047 | data.get(col, row);
+          if (col >= 10 && (bitsRow === 1488 || bitsRow === 93)) points++;
+        }
+      }
+      return points * PenaltyScores.N3;
+    }, "getPenaltyN3");
+    exports.getPenaltyN4 = /* @__PURE__ */ __name(function getPenaltyN4(data) {
+      let darkCount = 0;
+      const modulesCount = data.data.length;
+      for (let i = 0; i < modulesCount; i++) darkCount += data.data[i];
+      const k = Math.abs(Math.ceil(darkCount * 100 / modulesCount / 5) - 10);
+      return k * PenaltyScores.N4;
+    }, "getPenaltyN4");
+    function getMaskAt(maskPattern, i, j) {
+      switch (maskPattern) {
+        case exports.Patterns.PATTERN000:
+          return (i + j) % 2 === 0;
+        case exports.Patterns.PATTERN001:
+          return i % 2 === 0;
+        case exports.Patterns.PATTERN010:
+          return j % 3 === 0;
+        case exports.Patterns.PATTERN011:
+          return (i + j) % 3 === 0;
+        case exports.Patterns.PATTERN100:
+          return (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0;
+        case exports.Patterns.PATTERN101:
+          return i * j % 2 + i * j % 3 === 0;
+        case exports.Patterns.PATTERN110:
+          return (i * j % 2 + i * j % 3) % 2 === 0;
+        case exports.Patterns.PATTERN111:
+          return (i * j % 3 + (i + j) % 2) % 2 === 0;
+        default:
+          throw new Error("bad maskPattern:" + maskPattern);
+      }
+    }
+    __name(getMaskAt, "getMaskAt");
+    exports.applyMask = /* @__PURE__ */ __name(function applyMask(pattern, data) {
+      const size = data.size;
+      for (let col = 0; col < size; col++) {
+        for (let row = 0; row < size; row++) {
+          if (data.isReserved(row, col)) continue;
+          data.xor(row, col, getMaskAt(pattern, row, col));
+        }
+      }
+    }, "applyMask");
+    exports.getBestMask = /* @__PURE__ */ __name(function getBestMask(data, setupFormatFunc) {
+      const numPatterns = Object.keys(exports.Patterns).length;
+      let bestPattern = 0;
+      let lowerPenalty = Infinity;
+      for (let p = 0; p < numPatterns; p++) {
+        setupFormatFunc(p);
+        exports.applyMask(p, data);
+        const penalty = exports.getPenaltyN1(data) + exports.getPenaltyN2(data) + exports.getPenaltyN3(data) + exports.getPenaltyN4(data);
+        exports.applyMask(p, data);
+        if (penalty < lowerPenalty) {
+          lowerPenalty = penalty;
+          bestPattern = p;
+        }
+      }
+      return bestPattern;
+    }, "getBestMask");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/error-correction-code.js
+var require_error_correction_code = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/error-correction-code.js"(exports) {
+    var ECLevel = require_error_correction_level();
+    var EC_BLOCKS_TABLE = [
+      // L  M  Q  H
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      1,
+      2,
+      2,
+      4,
+      1,
+      2,
+      4,
+      4,
+      2,
+      4,
+      4,
+      4,
+      2,
+      4,
+      6,
+      5,
+      2,
+      4,
+      6,
+      6,
+      2,
+      5,
+      8,
+      8,
+      4,
+      5,
+      8,
+      8,
+      4,
+      5,
+      8,
+      11,
+      4,
+      8,
+      10,
+      11,
+      4,
+      9,
+      12,
+      16,
+      4,
+      9,
+      16,
+      16,
+      6,
+      10,
+      12,
+      18,
+      6,
+      10,
+      17,
+      16,
+      6,
+      11,
+      16,
+      19,
+      6,
+      13,
+      18,
+      21,
+      7,
+      14,
+      21,
+      25,
+      8,
+      16,
+      20,
+      25,
+      8,
+      17,
+      23,
+      25,
+      9,
+      17,
+      23,
+      34,
+      9,
+      18,
+      25,
+      30,
+      10,
+      20,
+      27,
+      32,
+      12,
+      21,
+      29,
+      35,
+      12,
+      23,
+      34,
+      37,
+      12,
+      25,
+      34,
+      40,
+      13,
+      26,
+      35,
+      42,
+      14,
+      28,
+      38,
+      45,
+      15,
+      29,
+      40,
+      48,
+      16,
+      31,
+      43,
+      51,
+      17,
+      33,
+      45,
+      54,
+      18,
+      35,
+      48,
+      57,
+      19,
+      37,
+      51,
+      60,
+      19,
+      38,
+      53,
+      63,
+      20,
+      40,
+      56,
+      66,
+      21,
+      43,
+      59,
+      70,
+      22,
+      45,
+      62,
+      74,
+      24,
+      47,
+      65,
+      77,
+      25,
+      49,
+      68,
+      81
+    ];
+    var EC_CODEWORDS_TABLE = [
+      // L  M  Q  H
+      7,
+      10,
+      13,
+      17,
+      10,
+      16,
+      22,
+      28,
+      15,
+      26,
+      36,
+      44,
+      20,
+      36,
+      52,
+      64,
+      26,
+      48,
+      72,
+      88,
+      36,
+      64,
+      96,
+      112,
+      40,
+      72,
+      108,
+      130,
+      48,
+      88,
+      132,
+      156,
+      60,
+      110,
+      160,
+      192,
+      72,
+      130,
+      192,
+      224,
+      80,
+      150,
+      224,
+      264,
+      96,
+      176,
+      260,
+      308,
+      104,
+      198,
+      288,
+      352,
+      120,
+      216,
+      320,
+      384,
+      132,
+      240,
+      360,
+      432,
+      144,
+      280,
+      408,
+      480,
+      168,
+      308,
+      448,
+      532,
+      180,
+      338,
+      504,
+      588,
+      196,
+      364,
+      546,
+      650,
+      224,
+      416,
+      600,
+      700,
+      224,
+      442,
+      644,
+      750,
+      252,
+      476,
+      690,
+      816,
+      270,
+      504,
+      750,
+      900,
+      300,
+      560,
+      810,
+      960,
+      312,
+      588,
+      870,
+      1050,
+      336,
+      644,
+      952,
+      1110,
+      360,
+      700,
+      1020,
+      1200,
+      390,
+      728,
+      1050,
+      1260,
+      420,
+      784,
+      1140,
+      1350,
+      450,
+      812,
+      1200,
+      1440,
+      480,
+      868,
+      1290,
+      1530,
+      510,
+      924,
+      1350,
+      1620,
+      540,
+      980,
+      1440,
+      1710,
+      570,
+      1036,
+      1530,
+      1800,
+      570,
+      1064,
+      1590,
+      1890,
+      600,
+      1120,
+      1680,
+      1980,
+      630,
+      1204,
+      1770,
+      2100,
+      660,
+      1260,
+      1860,
+      2220,
+      720,
+      1316,
+      1950,
+      2310,
+      750,
+      1372,
+      2040,
+      2430
+    ];
+    exports.getBlocksCount = /* @__PURE__ */ __name(function getBlocksCount(version, errorCorrectionLevel) {
+      switch (errorCorrectionLevel) {
+        case ECLevel.L:
+          return EC_BLOCKS_TABLE[(version - 1) * 4 + 0];
+        case ECLevel.M:
+          return EC_BLOCKS_TABLE[(version - 1) * 4 + 1];
+        case ECLevel.Q:
+          return EC_BLOCKS_TABLE[(version - 1) * 4 + 2];
+        case ECLevel.H:
+          return EC_BLOCKS_TABLE[(version - 1) * 4 + 3];
+        default:
+          return void 0;
+      }
+    }, "getBlocksCount");
+    exports.getTotalCodewordsCount = /* @__PURE__ */ __name(function getTotalCodewordsCount(version, errorCorrectionLevel) {
+      switch (errorCorrectionLevel) {
+        case ECLevel.L:
+          return EC_CODEWORDS_TABLE[(version - 1) * 4 + 0];
+        case ECLevel.M:
+          return EC_CODEWORDS_TABLE[(version - 1) * 4 + 1];
+        case ECLevel.Q:
+          return EC_CODEWORDS_TABLE[(version - 1) * 4 + 2];
+        case ECLevel.H:
+          return EC_CODEWORDS_TABLE[(version - 1) * 4 + 3];
+        default:
+          return void 0;
+      }
+    }, "getTotalCodewordsCount");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/galois-field.js
+var require_galois_field = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/galois-field.js"(exports) {
+    var EXP_TABLE = new Uint8Array(512);
+    var LOG_TABLE = new Uint8Array(256);
+    (/* @__PURE__ */ __name(function initTables() {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        EXP_TABLE[i] = x;
+        LOG_TABLE[x] = i;
+        x <<= 1;
+        if (x & 256) {
+          x ^= 285;
+        }
+      }
+      for (let i = 255; i < 512; i++) {
+        EXP_TABLE[i] = EXP_TABLE[i - 255];
+      }
+    }, "initTables"))();
+    exports.log = /* @__PURE__ */ __name(function log2(n) {
+      if (n < 1) throw new Error("log(" + n + ")");
+      return LOG_TABLE[n];
+    }, "log");
+    exports.exp = /* @__PURE__ */ __name(function exp(n) {
+      return EXP_TABLE[n];
+    }, "exp");
+    exports.mul = /* @__PURE__ */ __name(function mul(x, y) {
+      if (x === 0 || y === 0) return 0;
+      return EXP_TABLE[LOG_TABLE[x] + LOG_TABLE[y]];
+    }, "mul");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/polynomial.js
+var require_polynomial = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/polynomial.js"(exports) {
+    var GF = require_galois_field();
+    exports.mul = /* @__PURE__ */ __name(function mul(p1, p2) {
+      const coeff = new Uint8Array(p1.length + p2.length - 1);
+      for (let i = 0; i < p1.length; i++) {
+        for (let j = 0; j < p2.length; j++) {
+          coeff[i + j] ^= GF.mul(p1[i], p2[j]);
+        }
+      }
+      return coeff;
+    }, "mul");
+    exports.mod = /* @__PURE__ */ __name(function mod(divident, divisor) {
+      let result = new Uint8Array(divident);
+      while (result.length - divisor.length >= 0) {
+        const coeff = result[0];
+        for (let i = 0; i < divisor.length; i++) {
+          result[i] ^= GF.mul(divisor[i], coeff);
+        }
+        let offset = 0;
+        while (offset < result.length && result[offset] === 0) offset++;
+        result = result.slice(offset);
+      }
+      return result;
+    }, "mod");
+    exports.generateECPolynomial = /* @__PURE__ */ __name(function generateECPolynomial(degree) {
+      let poly = new Uint8Array([1]);
+      for (let i = 0; i < degree; i++) {
+        poly = exports.mul(poly, new Uint8Array([1, GF.exp(i)]));
+      }
+      return poly;
+    }, "generateECPolynomial");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/reed-solomon-encoder.js
+var require_reed_solomon_encoder = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/reed-solomon-encoder.js"(exports, module) {
+    var Polynomial = require_polynomial();
+    function ReedSolomonEncoder(degree) {
+      this.genPoly = void 0;
+      this.degree = degree;
+      if (this.degree) this.initialize(this.degree);
+    }
+    __name(ReedSolomonEncoder, "ReedSolomonEncoder");
+    ReedSolomonEncoder.prototype.initialize = /* @__PURE__ */ __name(function initialize(degree) {
+      this.degree = degree;
+      this.genPoly = Polynomial.generateECPolynomial(this.degree);
+    }, "initialize");
+    ReedSolomonEncoder.prototype.encode = /* @__PURE__ */ __name(function encode2(data) {
+      if (!this.genPoly) {
+        throw new Error("Encoder not initialized");
+      }
+      const paddedData = new Uint8Array(data.length + this.degree);
+      paddedData.set(data);
+      const remainder = Polynomial.mod(paddedData, this.genPoly);
+      const start = this.degree - remainder.length;
+      if (start > 0) {
+        const buff = new Uint8Array(this.degree);
+        buff.set(remainder, start);
+        return buff;
+      }
+      return remainder;
+    }, "encode");
+    module.exports = ReedSolomonEncoder;
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/version-check.js
+var require_version_check = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/version-check.js"(exports) {
+    exports.isValid = /* @__PURE__ */ __name(function isValid(version) {
+      return !isNaN(version) && version >= 1 && version <= 40;
+    }, "isValid");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/regex.js
+var require_regex = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/regex.js"(exports) {
+    var numeric = "[0-9]+";
+    var alphanumeric = "[A-Z $%*+\\-./:]+";
+    var kanji = "(?:[u3000-u303F]|[u3040-u309F]|[u30A0-u30FF]|[uFF00-uFFEF]|[u4E00-u9FAF]|[u2605-u2606]|[u2190-u2195]|u203B|[u2010u2015u2018u2019u2025u2026u201Cu201Du2225u2260]|[u0391-u0451]|[u00A7u00A8u00B1u00B4u00D7u00F7])+";
+    kanji = kanji.replace(/u/g, "\\u");
+    var byte = "(?:(?![A-Z0-9 $%*+\\-./:]|" + kanji + ")(?:.|[\r\n]))+";
+    exports.KANJI = new RegExp(kanji, "g");
+    exports.BYTE_KANJI = new RegExp("[^A-Z0-9 $%*+\\-./:]+", "g");
+    exports.BYTE = new RegExp(byte, "g");
+    exports.NUMERIC = new RegExp(numeric, "g");
+    exports.ALPHANUMERIC = new RegExp(alphanumeric, "g");
+    var TEST_KANJI = new RegExp("^" + kanji + "$");
+    var TEST_NUMERIC = new RegExp("^" + numeric + "$");
+    var TEST_ALPHANUMERIC = new RegExp("^[A-Z0-9 $%*+\\-./:]+$");
+    exports.testKanji = /* @__PURE__ */ __name(function testKanji(str2) {
+      return TEST_KANJI.test(str2);
+    }, "testKanji");
+    exports.testNumeric = /* @__PURE__ */ __name(function testNumeric(str2) {
+      return TEST_NUMERIC.test(str2);
+    }, "testNumeric");
+    exports.testAlphanumeric = /* @__PURE__ */ __name(function testAlphanumeric(str2) {
+      return TEST_ALPHANUMERIC.test(str2);
+    }, "testAlphanumeric");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/mode.js
+var require_mode = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/mode.js"(exports) {
+    var VersionCheck = require_version_check();
+    var Regex = require_regex();
+    exports.NUMERIC = {
+      id: "Numeric",
+      bit: 1 << 0,
+      ccBits: [10, 12, 14]
+    };
+    exports.ALPHANUMERIC = {
+      id: "Alphanumeric",
+      bit: 1 << 1,
+      ccBits: [9, 11, 13]
+    };
+    exports.BYTE = {
+      id: "Byte",
+      bit: 1 << 2,
+      ccBits: [8, 16, 16]
+    };
+    exports.KANJI = {
+      id: "Kanji",
+      bit: 1 << 3,
+      ccBits: [8, 10, 12]
+    };
+    exports.MIXED = {
+      bit: -1
+    };
+    exports.getCharCountIndicator = /* @__PURE__ */ __name(function getCharCountIndicator(mode, version) {
+      if (!mode.ccBits) throw new Error("Invalid mode: " + mode);
+      if (!VersionCheck.isValid(version)) {
+        throw new Error("Invalid version: " + version);
+      }
+      if (version >= 1 && version < 10) return mode.ccBits[0];
+      else if (version < 27) return mode.ccBits[1];
+      return mode.ccBits[2];
+    }, "getCharCountIndicator");
+    exports.getBestModeForData = /* @__PURE__ */ __name(function getBestModeForData(dataStr) {
+      if (Regex.testNumeric(dataStr)) return exports.NUMERIC;
+      else if (Regex.testAlphanumeric(dataStr)) return exports.ALPHANUMERIC;
+      else if (Regex.testKanji(dataStr)) return exports.KANJI;
+      else return exports.BYTE;
+    }, "getBestModeForData");
+    exports.toString = /* @__PURE__ */ __name(function toString(mode) {
+      if (mode && mode.id) return mode.id;
+      throw new Error("Invalid mode");
+    }, "toString");
+    exports.isValid = /* @__PURE__ */ __name(function isValid(mode) {
+      return mode && mode.bit && mode.ccBits;
+    }, "isValid");
+    function fromString(string) {
+      if (typeof string !== "string") {
+        throw new Error("Param is not a string");
+      }
+      const lcStr = string.toLowerCase();
+      switch (lcStr) {
+        case "numeric":
+          return exports.NUMERIC;
+        case "alphanumeric":
+          return exports.ALPHANUMERIC;
+        case "kanji":
+          return exports.KANJI;
+        case "byte":
+          return exports.BYTE;
+        default:
+          throw new Error("Unknown mode: " + string);
+      }
+    }
+    __name(fromString, "fromString");
+    exports.from = /* @__PURE__ */ __name(function from(value, defaultValue) {
+      if (exports.isValid(value)) {
+        return value;
+      }
+      try {
+        return fromString(value);
+      } catch (e) {
+        return defaultValue;
+      }
+    }, "from");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/version.js
+var require_version = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/version.js"(exports) {
+    var Utils = require_utils();
+    var ECCode = require_error_correction_code();
+    var ECLevel = require_error_correction_level();
+    var Mode = require_mode();
+    var VersionCheck = require_version_check();
+    var G18 = 1 << 12 | 1 << 11 | 1 << 10 | 1 << 9 | 1 << 8 | 1 << 5 | 1 << 2 | 1 << 0;
+    var G18_BCH = Utils.getBCHDigit(G18);
+    function getBestVersionForDataLength(mode, length, errorCorrectionLevel) {
+      for (let currentVersion = 1; currentVersion <= 40; currentVersion++) {
+        if (length <= exports.getCapacity(currentVersion, errorCorrectionLevel, mode)) {
+          return currentVersion;
+        }
+      }
+      return void 0;
+    }
+    __name(getBestVersionForDataLength, "getBestVersionForDataLength");
+    function getReservedBitsCount(mode, version) {
+      return Mode.getCharCountIndicator(mode, version) + 4;
+    }
+    __name(getReservedBitsCount, "getReservedBitsCount");
+    function getTotalBitsFromDataArray(segments, version) {
+      let totalBits = 0;
+      segments.forEach(function(data) {
+        const reservedBits = getReservedBitsCount(data.mode, version);
+        totalBits += reservedBits + data.getBitsLength();
+      });
+      return totalBits;
+    }
+    __name(getTotalBitsFromDataArray, "getTotalBitsFromDataArray");
+    function getBestVersionForMixedData(segments, errorCorrectionLevel) {
+      for (let currentVersion = 1; currentVersion <= 40; currentVersion++) {
+        const length = getTotalBitsFromDataArray(segments, currentVersion);
+        if (length <= exports.getCapacity(currentVersion, errorCorrectionLevel, Mode.MIXED)) {
+          return currentVersion;
+        }
+      }
+      return void 0;
+    }
+    __name(getBestVersionForMixedData, "getBestVersionForMixedData");
+    exports.from = /* @__PURE__ */ __name(function from(value, defaultValue) {
+      if (VersionCheck.isValid(value)) {
+        return parseInt(value, 10);
+      }
+      return defaultValue;
+    }, "from");
+    exports.getCapacity = /* @__PURE__ */ __name(function getCapacity(version, errorCorrectionLevel, mode) {
+      if (!VersionCheck.isValid(version)) {
+        throw new Error("Invalid QR Code version");
+      }
+      if (typeof mode === "undefined") mode = Mode.BYTE;
+      const totalCodewords = Utils.getSymbolTotalCodewords(version);
+      const ecTotalCodewords = ECCode.getTotalCodewordsCount(version, errorCorrectionLevel);
+      const dataTotalCodewordsBits = (totalCodewords - ecTotalCodewords) * 8;
+      if (mode === Mode.MIXED) return dataTotalCodewordsBits;
+      const usableBits = dataTotalCodewordsBits - getReservedBitsCount(mode, version);
+      switch (mode) {
+        case Mode.NUMERIC:
+          return Math.floor(usableBits / 10 * 3);
+        case Mode.ALPHANUMERIC:
+          return Math.floor(usableBits / 11 * 2);
+        case Mode.KANJI:
+          return Math.floor(usableBits / 13);
+        case Mode.BYTE:
+        default:
+          return Math.floor(usableBits / 8);
+      }
+    }, "getCapacity");
+    exports.getBestVersionForData = /* @__PURE__ */ __name(function getBestVersionForData(data, errorCorrectionLevel) {
+      let seg;
+      const ecl = ECLevel.from(errorCorrectionLevel, ECLevel.M);
+      if (Array.isArray(data)) {
+        if (data.length > 1) {
+          return getBestVersionForMixedData(data, ecl);
+        }
+        if (data.length === 0) {
+          return 1;
+        }
+        seg = data[0];
+      } else {
+        seg = data;
+      }
+      return getBestVersionForDataLength(seg.mode, seg.getLength(), ecl);
+    }, "getBestVersionForData");
+    exports.getEncodedBits = /* @__PURE__ */ __name(function getEncodedBits(version) {
+      if (!VersionCheck.isValid(version) || version < 7) {
+        throw new Error("Invalid QR Code version");
+      }
+      let d = version << 12;
+      while (Utils.getBCHDigit(d) - G18_BCH >= 0) {
+        d ^= G18 << Utils.getBCHDigit(d) - G18_BCH;
+      }
+      return version << 12 | d;
+    }, "getEncodedBits");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/format-info.js
+var require_format_info = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/format-info.js"(exports) {
+    var Utils = require_utils();
+    var G15 = 1 << 10 | 1 << 8 | 1 << 5 | 1 << 4 | 1 << 2 | 1 << 1 | 1 << 0;
+    var G15_MASK = 1 << 14 | 1 << 12 | 1 << 10 | 1 << 4 | 1 << 1;
+    var G15_BCH = Utils.getBCHDigit(G15);
+    exports.getEncodedBits = /* @__PURE__ */ __name(function getEncodedBits(errorCorrectionLevel, mask) {
+      const data = errorCorrectionLevel.bit << 3 | mask;
+      let d = data << 10;
+      while (Utils.getBCHDigit(d) - G15_BCH >= 0) {
+        d ^= G15 << Utils.getBCHDigit(d) - G15_BCH;
+      }
+      return (data << 10 | d) ^ G15_MASK;
+    }, "getEncodedBits");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/numeric-data.js
+var require_numeric_data = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/numeric-data.js"(exports, module) {
+    var Mode = require_mode();
+    function NumericData(data) {
+      this.mode = Mode.NUMERIC;
+      this.data = data.toString();
+    }
+    __name(NumericData, "NumericData");
+    NumericData.getBitsLength = /* @__PURE__ */ __name(function getBitsLength(length) {
+      return 10 * Math.floor(length / 3) + (length % 3 ? length % 3 * 3 + 1 : 0);
+    }, "getBitsLength");
+    NumericData.prototype.getLength = /* @__PURE__ */ __name(function getLength() {
+      return this.data.length;
+    }, "getLength");
+    NumericData.prototype.getBitsLength = /* @__PURE__ */ __name(function getBitsLength() {
+      return NumericData.getBitsLength(this.data.length);
+    }, "getBitsLength");
+    NumericData.prototype.write = /* @__PURE__ */ __name(function write2(bitBuffer) {
+      let i, group, value;
+      for (i = 0; i + 3 <= this.data.length; i += 3) {
+        group = this.data.substr(i, 3);
+        value = parseInt(group, 10);
+        bitBuffer.put(value, 10);
+      }
+      const remainingNum = this.data.length - i;
+      if (remainingNum > 0) {
+        group = this.data.substr(i);
+        value = parseInt(group, 10);
+        bitBuffer.put(value, remainingNum * 3 + 1);
+      }
+    }, "write");
+    module.exports = NumericData;
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/alphanumeric-data.js
+var require_alphanumeric_data = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/alphanumeric-data.js"(exports, module) {
+    var Mode = require_mode();
+    var ALPHA_NUM_CHARS = [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F",
+      "G",
+      "H",
+      "I",
+      "J",
+      "K",
+      "L",
+      "M",
+      "N",
+      "O",
+      "P",
+      "Q",
+      "R",
+      "S",
+      "T",
+      "U",
+      "V",
+      "W",
+      "X",
+      "Y",
+      "Z",
+      " ",
+      "$",
+      "%",
+      "*",
+      "+",
+      "-",
+      ".",
+      "/",
+      ":"
+    ];
+    function AlphanumericData(data) {
+      this.mode = Mode.ALPHANUMERIC;
+      this.data = data;
+    }
+    __name(AlphanumericData, "AlphanumericData");
+    AlphanumericData.getBitsLength = /* @__PURE__ */ __name(function getBitsLength(length) {
+      return 11 * Math.floor(length / 2) + 6 * (length % 2);
+    }, "getBitsLength");
+    AlphanumericData.prototype.getLength = /* @__PURE__ */ __name(function getLength() {
+      return this.data.length;
+    }, "getLength");
+    AlphanumericData.prototype.getBitsLength = /* @__PURE__ */ __name(function getBitsLength() {
+      return AlphanumericData.getBitsLength(this.data.length);
+    }, "getBitsLength");
+    AlphanumericData.prototype.write = /* @__PURE__ */ __name(function write2(bitBuffer) {
+      let i;
+      for (i = 0; i + 2 <= this.data.length; i += 2) {
+        let value = ALPHA_NUM_CHARS.indexOf(this.data[i]) * 45;
+        value += ALPHA_NUM_CHARS.indexOf(this.data[i + 1]);
+        bitBuffer.put(value, 11);
+      }
+      if (this.data.length % 2) {
+        bitBuffer.put(ALPHA_NUM_CHARS.indexOf(this.data[i]), 6);
+      }
+    }, "write");
+    module.exports = AlphanumericData;
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/byte-data.js
+var require_byte_data = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/byte-data.js"(exports, module) {
+    var Mode = require_mode();
+    function ByteData(data) {
+      this.mode = Mode.BYTE;
+      if (typeof data === "string") {
+        this.data = new TextEncoder().encode(data);
+      } else {
+        this.data = new Uint8Array(data);
+      }
+    }
+    __name(ByteData, "ByteData");
+    ByteData.getBitsLength = /* @__PURE__ */ __name(function getBitsLength(length) {
+      return length * 8;
+    }, "getBitsLength");
+    ByteData.prototype.getLength = /* @__PURE__ */ __name(function getLength() {
+      return this.data.length;
+    }, "getLength");
+    ByteData.prototype.getBitsLength = /* @__PURE__ */ __name(function getBitsLength() {
+      return ByteData.getBitsLength(this.data.length);
+    }, "getBitsLength");
+    ByteData.prototype.write = function(bitBuffer) {
+      for (let i = 0, l = this.data.length; i < l; i++) {
+        bitBuffer.put(this.data[i], 8);
+      }
+    };
+    module.exports = ByteData;
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/kanji-data.js
+var require_kanji_data = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/kanji-data.js"(exports, module) {
+    var Mode = require_mode();
+    var Utils = require_utils();
+    function KanjiData(data) {
+      this.mode = Mode.KANJI;
+      this.data = data;
+    }
+    __name(KanjiData, "KanjiData");
+    KanjiData.getBitsLength = /* @__PURE__ */ __name(function getBitsLength(length) {
+      return length * 13;
+    }, "getBitsLength");
+    KanjiData.prototype.getLength = /* @__PURE__ */ __name(function getLength() {
+      return this.data.length;
+    }, "getLength");
+    KanjiData.prototype.getBitsLength = /* @__PURE__ */ __name(function getBitsLength() {
+      return KanjiData.getBitsLength(this.data.length);
+    }, "getBitsLength");
+    KanjiData.prototype.write = function(bitBuffer) {
+      let i;
+      for (i = 0; i < this.data.length; i++) {
+        let value = Utils.toSJIS(this.data[i]);
+        if (value >= 33088 && value <= 40956) {
+          value -= 33088;
+        } else if (value >= 57408 && value <= 60351) {
+          value -= 49472;
+        } else {
+          throw new Error(
+            "Invalid SJIS character: " + this.data[i] + "\nMake sure your charset is UTF-8"
+          );
+        }
+        value = (value >>> 8 & 255) * 192 + (value & 255);
+        bitBuffer.put(value, 13);
+      }
+    };
+    module.exports = KanjiData;
+  }
+});
+
+// node_modules/.pnpm/dijkstrajs@1.0.3/node_modules/dijkstrajs/dijkstra.js
+var require_dijkstra = __commonJS({
+  "node_modules/.pnpm/dijkstrajs@1.0.3/node_modules/dijkstrajs/dijkstra.js"(exports, module) {
+    "use strict";
+    var dijkstra = {
+      single_source_shortest_paths: /* @__PURE__ */ __name(function(graph, s, d) {
+        var predecessors = {};
+        var costs = {};
+        costs[s] = 0;
+        var open10 = dijkstra.PriorityQueue.make();
+        open10.push(s, 0);
+        var closest2, u, v, cost_of_s_to_u, adjacent_nodes, cost_of_e, cost_of_s_to_u_plus_cost_of_e, cost_of_s_to_v, first_visit;
+        while (!open10.empty()) {
+          closest2 = open10.pop();
+          u = closest2.value;
+          cost_of_s_to_u = closest2.cost;
+          adjacent_nodes = graph[u] || {};
+          for (v in adjacent_nodes) {
+            if (adjacent_nodes.hasOwnProperty(v)) {
+              cost_of_e = adjacent_nodes[v];
+              cost_of_s_to_u_plus_cost_of_e = cost_of_s_to_u + cost_of_e;
+              cost_of_s_to_v = costs[v];
+              first_visit = typeof costs[v] === "undefined";
+              if (first_visit || cost_of_s_to_v > cost_of_s_to_u_plus_cost_of_e) {
+                costs[v] = cost_of_s_to_u_plus_cost_of_e;
+                open10.push(v, cost_of_s_to_u_plus_cost_of_e);
+                predecessors[v] = u;
+              }
+            }
+          }
+        }
+        if (typeof d !== "undefined" && typeof costs[d] === "undefined") {
+          var msg = ["Could not find a path from ", s, " to ", d, "."].join("");
+          throw new Error(msg);
+        }
+        return predecessors;
+      }, "single_source_shortest_paths"),
+      extract_shortest_path_from_predecessor_list: /* @__PURE__ */ __name(function(predecessors, d) {
+        var nodes = [];
+        var u = d;
+        var predecessor;
+        while (u) {
+          nodes.push(u);
+          predecessor = predecessors[u];
+          u = predecessors[u];
+        }
+        nodes.reverse();
+        return nodes;
+      }, "extract_shortest_path_from_predecessor_list"),
+      find_path: /* @__PURE__ */ __name(function(graph, s, d) {
+        var predecessors = dijkstra.single_source_shortest_paths(graph, s, d);
+        return dijkstra.extract_shortest_path_from_predecessor_list(
+          predecessors,
+          d
+        );
+      }, "find_path"),
+      /**
+       * A very naive priority queue implementation.
+       */
+      PriorityQueue: {
+        make: /* @__PURE__ */ __name(function(opts) {
+          var T = dijkstra.PriorityQueue, t = {}, key;
+          opts = opts || {};
+          for (key in T) {
+            if (T.hasOwnProperty(key)) {
+              t[key] = T[key];
+            }
+          }
+          t.queue = [];
+          t.sorter = opts.sorter || T.default_sorter;
+          return t;
+        }, "make"),
+        default_sorter: /* @__PURE__ */ __name(function(a, b) {
+          return a.cost - b.cost;
+        }, "default_sorter"),
+        /**
+         * Add a new item to the queue and ensure the highest priority element
+         * is at the front of the queue.
+         */
+        push: /* @__PURE__ */ __name(function(value, cost) {
+          var item = { value, cost };
+          this.queue.push(item);
+          this.queue.sort(this.sorter);
+        }, "push"),
+        /**
+         * Return the highest priority element in the queue.
+         */
+        pop: /* @__PURE__ */ __name(function() {
+          return this.queue.shift();
+        }, "pop"),
+        empty: /* @__PURE__ */ __name(function() {
+          return this.queue.length === 0;
+        }, "empty")
+      }
+    };
+    if (typeof module !== "undefined") {
+      module.exports = dijkstra;
+    }
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/segments.js
+var require_segments = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/segments.js"(exports) {
+    var Mode = require_mode();
+    var NumericData = require_numeric_data();
+    var AlphanumericData = require_alphanumeric_data();
+    var ByteData = require_byte_data();
+    var KanjiData = require_kanji_data();
+    var Regex = require_regex();
+    var Utils = require_utils();
+    var dijkstra = require_dijkstra();
+    function getStringByteLength(str2) {
+      return unescape(encodeURIComponent(str2)).length;
+    }
+    __name(getStringByteLength, "getStringByteLength");
+    function getSegments(regex, mode, str2) {
+      const segments = [];
+      let result;
+      while ((result = regex.exec(str2)) !== null) {
+        segments.push({
+          data: result[0],
+          index: result.index,
+          mode,
+          length: result[0].length
+        });
+      }
+      return segments;
+    }
+    __name(getSegments, "getSegments");
+    function getSegmentsFromString(dataStr) {
+      const numSegs = getSegments(Regex.NUMERIC, Mode.NUMERIC, dataStr);
+      const alphaNumSegs = getSegments(Regex.ALPHANUMERIC, Mode.ALPHANUMERIC, dataStr);
+      let byteSegs;
+      let kanjiSegs;
+      if (Utils.isKanjiModeEnabled()) {
+        byteSegs = getSegments(Regex.BYTE, Mode.BYTE, dataStr);
+        kanjiSegs = getSegments(Regex.KANJI, Mode.KANJI, dataStr);
+      } else {
+        byteSegs = getSegments(Regex.BYTE_KANJI, Mode.BYTE, dataStr);
+        kanjiSegs = [];
+      }
+      const segs = numSegs.concat(alphaNumSegs, byteSegs, kanjiSegs);
+      return segs.sort(function(s1, s2) {
+        return s1.index - s2.index;
+      }).map(function(obj) {
+        return {
+          data: obj.data,
+          mode: obj.mode,
+          length: obj.length
+        };
+      });
+    }
+    __name(getSegmentsFromString, "getSegmentsFromString");
+    function getSegmentBitsLength(length, mode) {
+      switch (mode) {
+        case Mode.NUMERIC:
+          return NumericData.getBitsLength(length);
+        case Mode.ALPHANUMERIC:
+          return AlphanumericData.getBitsLength(length);
+        case Mode.KANJI:
+          return KanjiData.getBitsLength(length);
+        case Mode.BYTE:
+          return ByteData.getBitsLength(length);
+      }
+    }
+    __name(getSegmentBitsLength, "getSegmentBitsLength");
+    function mergeSegments(segs) {
+      return segs.reduce(function(acc, curr) {
+        const prevSeg = acc.length - 1 >= 0 ? acc[acc.length - 1] : null;
+        if (prevSeg && prevSeg.mode === curr.mode) {
+          acc[acc.length - 1].data += curr.data;
+          return acc;
+        }
+        acc.push(curr);
+        return acc;
+      }, []);
+    }
+    __name(mergeSegments, "mergeSegments");
+    function buildNodes(segs) {
+      const nodes = [];
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        switch (seg.mode) {
+          case Mode.NUMERIC:
+            nodes.push([
+              seg,
+              { data: seg.data, mode: Mode.ALPHANUMERIC, length: seg.length },
+              { data: seg.data, mode: Mode.BYTE, length: seg.length }
+            ]);
+            break;
+          case Mode.ALPHANUMERIC:
+            nodes.push([
+              seg,
+              { data: seg.data, mode: Mode.BYTE, length: seg.length }
+            ]);
+            break;
+          case Mode.KANJI:
+            nodes.push([
+              seg,
+              { data: seg.data, mode: Mode.BYTE, length: getStringByteLength(seg.data) }
+            ]);
+            break;
+          case Mode.BYTE:
+            nodes.push([
+              { data: seg.data, mode: Mode.BYTE, length: getStringByteLength(seg.data) }
+            ]);
+        }
+      }
+      return nodes;
+    }
+    __name(buildNodes, "buildNodes");
+    function buildGraph(nodes, version) {
+      const table = {};
+      const graph = { start: {} };
+      let prevNodeIds = ["start"];
+      for (let i = 0; i < nodes.length; i++) {
+        const nodeGroup = nodes[i];
+        const currentNodeIds = [];
+        for (let j = 0; j < nodeGroup.length; j++) {
+          const node = nodeGroup[j];
+          const key = "" + i + j;
+          currentNodeIds.push(key);
+          table[key] = { node, lastCount: 0 };
+          graph[key] = {};
+          for (let n = 0; n < prevNodeIds.length; n++) {
+            const prevNodeId = prevNodeIds[n];
+            if (table[prevNodeId] && table[prevNodeId].node.mode === node.mode) {
+              graph[prevNodeId][key] = getSegmentBitsLength(table[prevNodeId].lastCount + node.length, node.mode) - getSegmentBitsLength(table[prevNodeId].lastCount, node.mode);
+              table[prevNodeId].lastCount += node.length;
+            } else {
+              if (table[prevNodeId]) table[prevNodeId].lastCount = node.length;
+              graph[prevNodeId][key] = getSegmentBitsLength(node.length, node.mode) + 4 + Mode.getCharCountIndicator(node.mode, version);
+            }
+          }
+        }
+        prevNodeIds = currentNodeIds;
+      }
+      for (let n = 0; n < prevNodeIds.length; n++) {
+        graph[prevNodeIds[n]].end = 0;
+      }
+      return { map: graph, table };
+    }
+    __name(buildGraph, "buildGraph");
+    function buildSingleSegment(data, modesHint) {
+      let mode;
+      const bestMode = Mode.getBestModeForData(data);
+      mode = Mode.from(modesHint, bestMode);
+      if (mode !== Mode.BYTE && mode.bit < bestMode.bit) {
+        throw new Error('"' + data + '" cannot be encoded with mode ' + Mode.toString(mode) + ".\n Suggested mode is: " + Mode.toString(bestMode));
+      }
+      if (mode === Mode.KANJI && !Utils.isKanjiModeEnabled()) {
+        mode = Mode.BYTE;
+      }
+      switch (mode) {
+        case Mode.NUMERIC:
+          return new NumericData(data);
+        case Mode.ALPHANUMERIC:
+          return new AlphanumericData(data);
+        case Mode.KANJI:
+          return new KanjiData(data);
+        case Mode.BYTE:
+          return new ByteData(data);
+      }
+    }
+    __name(buildSingleSegment, "buildSingleSegment");
+    exports.fromArray = /* @__PURE__ */ __name(function fromArray(array) {
+      return array.reduce(function(acc, seg) {
+        if (typeof seg === "string") {
+          acc.push(buildSingleSegment(seg, null));
+        } else if (seg.data) {
+          acc.push(buildSingleSegment(seg.data, seg.mode));
+        }
+        return acc;
+      }, []);
+    }, "fromArray");
+    exports.fromString = /* @__PURE__ */ __name(function fromString(data, version) {
+      const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
+      const nodes = buildNodes(segs);
+      const graph = buildGraph(nodes, version);
+      const path33 = dijkstra.find_path(graph.map, "start", "end");
+      const optimizedSegs = [];
+      for (let i = 1; i < path33.length - 1; i++) {
+        optimizedSegs.push(graph.table[path33[i]].node);
+      }
+      return exports.fromArray(mergeSegments(optimizedSegs));
+    }, "fromString");
+    exports.rawSplit = /* @__PURE__ */ __name(function rawSplit(data) {
+      return exports.fromArray(
+        getSegmentsFromString(data, Utils.isKanjiModeEnabled())
+      );
+    }, "rawSplit");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/qrcode.js
+var require_qrcode = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/core/qrcode.js"(exports) {
+    var Utils = require_utils();
+    var ECLevel = require_error_correction_level();
+    var BitBuffer = require_bit_buffer();
+    var BitMatrix = require_bit_matrix();
+    var AlignmentPattern = require_alignment_pattern();
+    var FinderPattern = require_finder_pattern();
+    var MaskPattern = require_mask_pattern();
+    var ECCode = require_error_correction_code();
+    var ReedSolomonEncoder = require_reed_solomon_encoder();
+    var Version = require_version();
+    var FormatInfo = require_format_info();
+    var Mode = require_mode();
+    var Segments = require_segments();
+    function setupFinderPattern(matrix, version) {
+      const size = matrix.size;
+      const pos = FinderPattern.getPositions(version);
+      for (let i = 0; i < pos.length; i++) {
+        const row = pos[i][0];
+        const col = pos[i][1];
+        for (let r = -1; r <= 7; r++) {
+          if (row + r <= -1 || size <= row + r) continue;
+          for (let c = -1; c <= 7; c++) {
+            if (col + c <= -1 || size <= col + c) continue;
+            if (r >= 0 && r <= 6 && (c === 0 || c === 6) || c >= 0 && c <= 6 && (r === 0 || r === 6) || r >= 2 && r <= 4 && c >= 2 && c <= 4) {
+              matrix.set(row + r, col + c, true, true);
+            } else {
+              matrix.set(row + r, col + c, false, true);
+            }
+          }
+        }
+      }
+    }
+    __name(setupFinderPattern, "setupFinderPattern");
+    function setupTimingPattern(matrix) {
+      const size = matrix.size;
+      for (let r = 8; r < size - 8; r++) {
+        const value = r % 2 === 0;
+        matrix.set(r, 6, value, true);
+        matrix.set(6, r, value, true);
+      }
+    }
+    __name(setupTimingPattern, "setupTimingPattern");
+    function setupAlignmentPattern(matrix, version) {
+      const pos = AlignmentPattern.getPositions(version);
+      for (let i = 0; i < pos.length; i++) {
+        const row = pos[i][0];
+        const col = pos[i][1];
+        for (let r = -2; r <= 2; r++) {
+          for (let c = -2; c <= 2; c++) {
+            if (r === -2 || r === 2 || c === -2 || c === 2 || r === 0 && c === 0) {
+              matrix.set(row + r, col + c, true, true);
+            } else {
+              matrix.set(row + r, col + c, false, true);
+            }
+          }
+        }
+      }
+    }
+    __name(setupAlignmentPattern, "setupAlignmentPattern");
+    function setupVersionInfo(matrix, version) {
+      const size = matrix.size;
+      const bits = Version.getEncodedBits(version);
+      let row, col, mod;
+      for (let i = 0; i < 18; i++) {
+        row = Math.floor(i / 3);
+        col = i % 3 + size - 8 - 3;
+        mod = (bits >> i & 1) === 1;
+        matrix.set(row, col, mod, true);
+        matrix.set(col, row, mod, true);
+      }
+    }
+    __name(setupVersionInfo, "setupVersionInfo");
+    function setupFormatInfo(matrix, errorCorrectionLevel, maskPattern) {
+      const size = matrix.size;
+      const bits = FormatInfo.getEncodedBits(errorCorrectionLevel, maskPattern);
+      let i, mod;
+      for (i = 0; i < 15; i++) {
+        mod = (bits >> i & 1) === 1;
+        if (i < 6) {
+          matrix.set(i, 8, mod, true);
+        } else if (i < 8) {
+          matrix.set(i + 1, 8, mod, true);
+        } else {
+          matrix.set(size - 15 + i, 8, mod, true);
+        }
+        if (i < 8) {
+          matrix.set(8, size - i - 1, mod, true);
+        } else if (i < 9) {
+          matrix.set(8, 15 - i - 1 + 1, mod, true);
+        } else {
+          matrix.set(8, 15 - i - 1, mod, true);
+        }
+      }
+      matrix.set(size - 8, 8, 1, true);
+    }
+    __name(setupFormatInfo, "setupFormatInfo");
+    function setupData(matrix, data) {
+      const size = matrix.size;
+      let inc = -1;
+      let row = size - 1;
+      let bitIndex = 7;
+      let byteIndex = 0;
+      for (let col = size - 1; col > 0; col -= 2) {
+        if (col === 6) col--;
+        while (true) {
+          for (let c = 0; c < 2; c++) {
+            if (!matrix.isReserved(row, col - c)) {
+              let dark = false;
+              if (byteIndex < data.length) {
+                dark = (data[byteIndex] >>> bitIndex & 1) === 1;
+              }
+              matrix.set(row, col - c, dark);
+              bitIndex--;
+              if (bitIndex === -1) {
+                byteIndex++;
+                bitIndex = 7;
+              }
+            }
+          }
+          row += inc;
+          if (row < 0 || size <= row) {
+            row -= inc;
+            inc = -inc;
+            break;
+          }
+        }
+      }
+    }
+    __name(setupData, "setupData");
+    function createData(version, errorCorrectionLevel, segments) {
+      const buffer = new BitBuffer();
+      segments.forEach(function(data) {
+        buffer.put(data.mode.bit, 4);
+        buffer.put(data.getLength(), Mode.getCharCountIndicator(data.mode, version));
+        data.write(buffer);
+      });
+      const totalCodewords = Utils.getSymbolTotalCodewords(version);
+      const ecTotalCodewords = ECCode.getTotalCodewordsCount(version, errorCorrectionLevel);
+      const dataTotalCodewordsBits = (totalCodewords - ecTotalCodewords) * 8;
+      if (buffer.getLengthInBits() + 4 <= dataTotalCodewordsBits) {
+        buffer.put(0, 4);
+      }
+      while (buffer.getLengthInBits() % 8 !== 0) {
+        buffer.putBit(0);
+      }
+      const remainingByte = (dataTotalCodewordsBits - buffer.getLengthInBits()) / 8;
+      for (let i = 0; i < remainingByte; i++) {
+        buffer.put(i % 2 ? 17 : 236, 8);
+      }
+      return createCodewords(buffer, version, errorCorrectionLevel);
+    }
+    __name(createData, "createData");
+    function createCodewords(bitBuffer, version, errorCorrectionLevel) {
+      const totalCodewords = Utils.getSymbolTotalCodewords(version);
+      const ecTotalCodewords = ECCode.getTotalCodewordsCount(version, errorCorrectionLevel);
+      const dataTotalCodewords = totalCodewords - ecTotalCodewords;
+      const ecTotalBlocks = ECCode.getBlocksCount(version, errorCorrectionLevel);
+      const blocksInGroup2 = totalCodewords % ecTotalBlocks;
+      const blocksInGroup1 = ecTotalBlocks - blocksInGroup2;
+      const totalCodewordsInGroup1 = Math.floor(totalCodewords / ecTotalBlocks);
+      const dataCodewordsInGroup1 = Math.floor(dataTotalCodewords / ecTotalBlocks);
+      const dataCodewordsInGroup2 = dataCodewordsInGroup1 + 1;
+      const ecCount = totalCodewordsInGroup1 - dataCodewordsInGroup1;
+      const rs = new ReedSolomonEncoder(ecCount);
+      let offset = 0;
+      const dcData = new Array(ecTotalBlocks);
+      const ecData = new Array(ecTotalBlocks);
+      let maxDataSize = 0;
+      const buffer = new Uint8Array(bitBuffer.buffer);
+      for (let b = 0; b < ecTotalBlocks; b++) {
+        const dataSize = b < blocksInGroup1 ? dataCodewordsInGroup1 : dataCodewordsInGroup2;
+        dcData[b] = buffer.slice(offset, offset + dataSize);
+        ecData[b] = rs.encode(dcData[b]);
+        offset += dataSize;
+        maxDataSize = Math.max(maxDataSize, dataSize);
+      }
+      const data = new Uint8Array(totalCodewords);
+      let index = 0;
+      let i, r;
+      for (i = 0; i < maxDataSize; i++) {
+        for (r = 0; r < ecTotalBlocks; r++) {
+          if (i < dcData[r].length) {
+            data[index++] = dcData[r][i];
+          }
+        }
+      }
+      for (i = 0; i < ecCount; i++) {
+        for (r = 0; r < ecTotalBlocks; r++) {
+          data[index++] = ecData[r][i];
+        }
+      }
+      return data;
+    }
+    __name(createCodewords, "createCodewords");
+    function createSymbol(data, version, errorCorrectionLevel, maskPattern) {
+      let segments;
+      if (Array.isArray(data)) {
+        segments = Segments.fromArray(data);
+      } else if (typeof data === "string") {
+        let estimatedVersion = version;
+        if (!estimatedVersion) {
+          const rawSegments = Segments.rawSplit(data);
+          estimatedVersion = Version.getBestVersionForData(rawSegments, errorCorrectionLevel);
+        }
+        segments = Segments.fromString(data, estimatedVersion || 40);
+      } else {
+        throw new Error("Invalid data");
+      }
+      const bestVersion = Version.getBestVersionForData(segments, errorCorrectionLevel);
+      if (!bestVersion) {
+        throw new Error("The amount of data is too big to be stored in a QR Code");
+      }
+      if (!version) {
+        version = bestVersion;
+      } else if (version < bestVersion) {
+        throw new Error(
+          "\nThe chosen QR Code version cannot contain this amount of data.\nMinimum version required to store current data is: " + bestVersion + ".\n"
+        );
+      }
+      const dataBits = createData(version, errorCorrectionLevel, segments);
+      const moduleCount = Utils.getSymbolSize(version);
+      const modules = new BitMatrix(moduleCount);
+      setupFinderPattern(modules, version);
+      setupTimingPattern(modules);
+      setupAlignmentPattern(modules, version);
+      setupFormatInfo(modules, errorCorrectionLevel, 0);
+      if (version >= 7) {
+        setupVersionInfo(modules, version);
+      }
+      setupData(modules, dataBits);
+      if (isNaN(maskPattern)) {
+        maskPattern = MaskPattern.getBestMask(
+          modules,
+          setupFormatInfo.bind(null, modules, errorCorrectionLevel)
+        );
+      }
+      MaskPattern.applyMask(maskPattern, modules);
+      setupFormatInfo(modules, errorCorrectionLevel, maskPattern);
+      return {
+        modules,
+        version,
+        errorCorrectionLevel,
+        maskPattern,
+        segments
+      };
+    }
+    __name(createSymbol, "createSymbol");
+    exports.create = /* @__PURE__ */ __name(function create(data, options) {
+      if (typeof data === "undefined" || data === "") {
+        throw new Error("No input text");
+      }
+      let errorCorrectionLevel = ECLevel.M;
+      let version;
+      let mask;
+      if (typeof options !== "undefined") {
+        errorCorrectionLevel = ECLevel.from(options.errorCorrectionLevel, ECLevel.M);
+        version = Version.from(options.version);
+        mask = MaskPattern.from(options.maskPattern);
+        if (options.toSJISFunc) {
+          Utils.setToSJISFunction(options.toSJISFunc);
+        }
+      }
+      return createSymbol(data, version, errorCorrectionLevel, mask);
+    }, "create");
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/chunkstream.js
+var require_chunkstream = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/chunkstream.js"(exports, module) {
+    "use strict";
+    var util = __require("util");
+    var Stream = __require("stream");
+    var ChunkStream = module.exports = function() {
+      Stream.call(this);
+      this._buffers = [];
+      this._buffered = 0;
+      this._reads = [];
+      this._paused = false;
+      this._encoding = "utf8";
+      this.writable = true;
+    };
+    util.inherits(ChunkStream, Stream);
+    ChunkStream.prototype.read = function(length, callback) {
+      this._reads.push({
+        length: Math.abs(length),
+        // if length < 0 then at most this length
+        allowLess: length < 0,
+        func: callback
+      });
+      process.nextTick(
+        function() {
+          this._process();
+          if (this._paused && this._reads && this._reads.length > 0) {
+            this._paused = false;
+            this.emit("drain");
+          }
+        }.bind(this)
+      );
+    };
+    ChunkStream.prototype.write = function(data, encoding) {
+      if (!this.writable) {
+        this.emit("error", new Error("Stream not writable"));
+        return false;
+      }
+      let dataBuffer;
+      if (Buffer.isBuffer(data)) {
+        dataBuffer = data;
+      } else {
+        dataBuffer = Buffer.from(data, encoding || this._encoding);
+      }
+      this._buffers.push(dataBuffer);
+      this._buffered += dataBuffer.length;
+      this._process();
+      if (this._reads && this._reads.length === 0) {
+        this._paused = true;
+      }
+      return this.writable && !this._paused;
+    };
+    ChunkStream.prototype.end = function(data, encoding) {
+      if (data) {
+        this.write(data, encoding);
+      }
+      this.writable = false;
+      if (!this._buffers) {
+        return;
+      }
+      if (this._buffers.length === 0) {
+        this._end();
+      } else {
+        this._buffers.push(null);
+        this._process();
+      }
+    };
+    ChunkStream.prototype.destroySoon = ChunkStream.prototype.end;
+    ChunkStream.prototype._end = function() {
+      if (this._reads.length > 0) {
+        this.emit("error", new Error("Unexpected end of input"));
+      }
+      this.destroy();
+    };
+    ChunkStream.prototype.destroy = function() {
+      if (!this._buffers) {
+        return;
+      }
+      this.writable = false;
+      this._reads = null;
+      this._buffers = null;
+      this.emit("close");
+    };
+    ChunkStream.prototype._processReadAllowingLess = function(read) {
+      this._reads.shift();
+      let smallerBuf = this._buffers[0];
+      if (smallerBuf.length > read.length) {
+        this._buffered -= read.length;
+        this._buffers[0] = smallerBuf.slice(read.length);
+        read.func.call(this, smallerBuf.slice(0, read.length));
+      } else {
+        this._buffered -= smallerBuf.length;
+        this._buffers.shift();
+        read.func.call(this, smallerBuf);
+      }
+    };
+    ChunkStream.prototype._processRead = function(read) {
+      this._reads.shift();
+      let pos = 0;
+      let count4 = 0;
+      let data = Buffer.alloc(read.length);
+      while (pos < read.length) {
+        let buf = this._buffers[count4++];
+        let len = Math.min(buf.length, read.length - pos);
+        buf.copy(data, pos, 0, len);
+        pos += len;
+        if (len !== buf.length) {
+          this._buffers[--count4] = buf.slice(len);
+        }
+      }
+      if (count4 > 0) {
+        this._buffers.splice(0, count4);
+      }
+      this._buffered -= read.length;
+      read.func.call(this, data);
+    };
+    ChunkStream.prototype._process = function() {
+      try {
+        while (this._buffered > 0 && this._reads && this._reads.length > 0) {
+          let read = this._reads[0];
+          if (read.allowLess) {
+            this._processReadAllowingLess(read);
+          } else if (this._buffered >= read.length) {
+            this._processRead(read);
+          } else {
+            break;
+          }
+        }
+        if (this._buffers && !this.writable) {
+          this._end();
+        }
+      } catch (ex) {
+        this.emit("error", ex);
+      }
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/interlace.js
+var require_interlace = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/interlace.js"(exports) {
+    "use strict";
+    var imagePasses = [
+      {
+        // pass 1 - 1px
+        x: [0],
+        y: [0]
+      },
+      {
+        // pass 2 - 1px
+        x: [4],
+        y: [0]
+      },
+      {
+        // pass 3 - 2px
+        x: [0, 4],
+        y: [4]
+      },
+      {
+        // pass 4 - 4px
+        x: [2, 6],
+        y: [0, 4]
+      },
+      {
+        // pass 5 - 8px
+        x: [0, 2, 4, 6],
+        y: [2, 6]
+      },
+      {
+        // pass 6 - 16px
+        x: [1, 3, 5, 7],
+        y: [0, 2, 4, 6]
+      },
+      {
+        // pass 7 - 32px
+        x: [0, 1, 2, 3, 4, 5, 6, 7],
+        y: [1, 3, 5, 7]
+      }
+    ];
+    exports.getImagePasses = function(width, height) {
+      let images = [];
+      let xLeftOver = width % 8;
+      let yLeftOver = height % 8;
+      let xRepeats = (width - xLeftOver) / 8;
+      let yRepeats = (height - yLeftOver) / 8;
+      for (let i = 0; i < imagePasses.length; i++) {
+        let pass = imagePasses[i];
+        let passWidth = xRepeats * pass.x.length;
+        let passHeight = yRepeats * pass.y.length;
+        for (let j = 0; j < pass.x.length; j++) {
+          if (pass.x[j] < xLeftOver) {
+            passWidth++;
+          } else {
+            break;
+          }
+        }
+        for (let j = 0; j < pass.y.length; j++) {
+          if (pass.y[j] < yLeftOver) {
+            passHeight++;
+          } else {
+            break;
+          }
+        }
+        if (passWidth > 0 && passHeight > 0) {
+          images.push({ width: passWidth, height: passHeight, index: i });
+        }
+      }
+      return images;
+    };
+    exports.getInterlaceIterator = function(width) {
+      return function(x, y, pass) {
+        let outerXLeftOver = x % imagePasses[pass].x.length;
+        let outerX = (x - outerXLeftOver) / imagePasses[pass].x.length * 8 + imagePasses[pass].x[outerXLeftOver];
+        let outerYLeftOver = y % imagePasses[pass].y.length;
+        let outerY = (y - outerYLeftOver) / imagePasses[pass].y.length * 8 + imagePasses[pass].y[outerYLeftOver];
+        return outerX * 4 + outerY * width * 4;
+      };
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/paeth-predictor.js
+var require_paeth_predictor = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/paeth-predictor.js"(exports, module) {
+    "use strict";
+    module.exports = /* @__PURE__ */ __name(function paethPredictor(left, above, upLeft) {
+      let paeth2 = left + above - upLeft;
+      let pLeft = Math.abs(paeth2 - left);
+      let pAbove = Math.abs(paeth2 - above);
+      let pUpLeft = Math.abs(paeth2 - upLeft);
+      if (pLeft <= pAbove && pLeft <= pUpLeft) {
+        return left;
+      }
+      if (pAbove <= pUpLeft) {
+        return above;
+      }
+      return upLeft;
+    }, "paethPredictor");
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/filter-parse.js
+var require_filter_parse = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/filter-parse.js"(exports, module) {
+    "use strict";
+    var interlaceUtils = require_interlace();
+    var paethPredictor = require_paeth_predictor();
+    function getByteWidth(width, bpp, depth) {
+      let byteWidth = width * bpp;
+      if (depth !== 8) {
+        byteWidth = Math.ceil(byteWidth / (8 / depth));
+      }
+      return byteWidth;
+    }
+    __name(getByteWidth, "getByteWidth");
+    var Filter = module.exports = function(bitmapInfo, dependencies) {
+      let width = bitmapInfo.width;
+      let height = bitmapInfo.height;
+      let interlace = bitmapInfo.interlace;
+      let bpp = bitmapInfo.bpp;
+      let depth = bitmapInfo.depth;
+      this.read = dependencies.read;
+      this.write = dependencies.write;
+      this.complete = dependencies.complete;
+      this._imageIndex = 0;
+      this._images = [];
+      if (interlace) {
+        let passes = interlaceUtils.getImagePasses(width, height);
+        for (let i = 0; i < passes.length; i++) {
+          this._images.push({
+            byteWidth: getByteWidth(passes[i].width, bpp, depth),
+            height: passes[i].height,
+            lineIndex: 0
+          });
+        }
+      } else {
+        this._images.push({
+          byteWidth: getByteWidth(width, bpp, depth),
+          height,
+          lineIndex: 0
+        });
+      }
+      if (depth === 8) {
+        this._xComparison = bpp;
+      } else if (depth === 16) {
+        this._xComparison = bpp * 2;
+      } else {
+        this._xComparison = 1;
+      }
+    };
+    Filter.prototype.start = function() {
+      this.read(
+        this._images[this._imageIndex].byteWidth + 1,
+        this._reverseFilterLine.bind(this)
+      );
+    };
+    Filter.prototype._unFilterType1 = function(rawData, unfilteredLine, byteWidth) {
+      let xComparison = this._xComparison;
+      let xBiggerThan = xComparison - 1;
+      for (let x = 0; x < byteWidth; x++) {
+        let rawByte = rawData[1 + x];
+        let f1Left = x > xBiggerThan ? unfilteredLine[x - xComparison] : 0;
+        unfilteredLine[x] = rawByte + f1Left;
+      }
+    };
+    Filter.prototype._unFilterType2 = function(rawData, unfilteredLine, byteWidth) {
+      let lastLine = this._lastLine;
+      for (let x = 0; x < byteWidth; x++) {
+        let rawByte = rawData[1 + x];
+        let f2Up = lastLine ? lastLine[x] : 0;
+        unfilteredLine[x] = rawByte + f2Up;
+      }
+    };
+    Filter.prototype._unFilterType3 = function(rawData, unfilteredLine, byteWidth) {
+      let xComparison = this._xComparison;
+      let xBiggerThan = xComparison - 1;
+      let lastLine = this._lastLine;
+      for (let x = 0; x < byteWidth; x++) {
+        let rawByte = rawData[1 + x];
+        let f3Up = lastLine ? lastLine[x] : 0;
+        let f3Left = x > xBiggerThan ? unfilteredLine[x - xComparison] : 0;
+        let f3Add = Math.floor((f3Left + f3Up) / 2);
+        unfilteredLine[x] = rawByte + f3Add;
+      }
+    };
+    Filter.prototype._unFilterType4 = function(rawData, unfilteredLine, byteWidth) {
+      let xComparison = this._xComparison;
+      let xBiggerThan = xComparison - 1;
+      let lastLine = this._lastLine;
+      for (let x = 0; x < byteWidth; x++) {
+        let rawByte = rawData[1 + x];
+        let f4Up = lastLine ? lastLine[x] : 0;
+        let f4Left = x > xBiggerThan ? unfilteredLine[x - xComparison] : 0;
+        let f4UpLeft = x > xBiggerThan && lastLine ? lastLine[x - xComparison] : 0;
+        let f4Add = paethPredictor(f4Left, f4Up, f4UpLeft);
+        unfilteredLine[x] = rawByte + f4Add;
+      }
+    };
+    Filter.prototype._reverseFilterLine = function(rawData) {
+      let filter = rawData[0];
+      let unfilteredLine;
+      let currentImage = this._images[this._imageIndex];
+      let byteWidth = currentImage.byteWidth;
+      if (filter === 0) {
+        unfilteredLine = rawData.slice(1, byteWidth + 1);
+      } else {
+        unfilteredLine = Buffer.alloc(byteWidth);
+        switch (filter) {
+          case 1:
+            this._unFilterType1(rawData, unfilteredLine, byteWidth);
+            break;
+          case 2:
+            this._unFilterType2(rawData, unfilteredLine, byteWidth);
+            break;
+          case 3:
+            this._unFilterType3(rawData, unfilteredLine, byteWidth);
+            break;
+          case 4:
+            this._unFilterType4(rawData, unfilteredLine, byteWidth);
+            break;
+          default:
+            throw new Error("Unrecognised filter type - " + filter);
+        }
+      }
+      this.write(unfilteredLine);
+      currentImage.lineIndex++;
+      if (currentImage.lineIndex >= currentImage.height) {
+        this._lastLine = null;
+        this._imageIndex++;
+        currentImage = this._images[this._imageIndex];
+      } else {
+        this._lastLine = unfilteredLine;
+      }
+      if (currentImage) {
+        this.read(currentImage.byteWidth + 1, this._reverseFilterLine.bind(this));
+      } else {
+        this._lastLine = null;
+        this.complete();
+      }
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/filter-parse-async.js
+var require_filter_parse_async = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/filter-parse-async.js"(exports, module) {
+    "use strict";
+    var util = __require("util");
+    var ChunkStream = require_chunkstream();
+    var Filter = require_filter_parse();
+    var FilterAsync = module.exports = function(bitmapInfo) {
+      ChunkStream.call(this);
+      let buffers = [];
+      let that = this;
+      this._filter = new Filter(bitmapInfo, {
+        read: this.read.bind(this),
+        write: /* @__PURE__ */ __name(function(buffer) {
+          buffers.push(buffer);
+        }, "write"),
+        complete: /* @__PURE__ */ __name(function() {
+          that.emit("complete", Buffer.concat(buffers));
+        }, "complete")
+      });
+      this._filter.start();
+    };
+    util.inherits(FilterAsync, ChunkStream);
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/constants.js
+var require_constants = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/constants.js"(exports, module) {
+    "use strict";
+    module.exports = {
+      PNG_SIGNATURE: [137, 80, 78, 71, 13, 10, 26, 10],
+      TYPE_IHDR: 1229472850,
+      TYPE_IEND: 1229278788,
+      TYPE_IDAT: 1229209940,
+      TYPE_PLTE: 1347179589,
+      TYPE_tRNS: 1951551059,
+      // eslint-disable-line camelcase
+      TYPE_gAMA: 1732332865,
+      // eslint-disable-line camelcase
+      // color-type bits
+      COLORTYPE_GRAYSCALE: 0,
+      COLORTYPE_PALETTE: 1,
+      COLORTYPE_COLOR: 2,
+      COLORTYPE_ALPHA: 4,
+      // e.g. grayscale and alpha
+      // color-type combinations
+      COLORTYPE_PALETTE_COLOR: 3,
+      COLORTYPE_COLOR_ALPHA: 6,
+      COLORTYPE_TO_BPP_MAP: {
+        0: 1,
+        2: 3,
+        3: 1,
+        4: 2,
+        6: 4
+      },
+      GAMMA_DIVISION: 1e5
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/crc.js
+var require_crc = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/crc.js"(exports, module) {
+    "use strict";
+    var crcTable = [];
+    (function() {
+      for (let i = 0; i < 256; i++) {
+        let currentCrc = i;
+        for (let j = 0; j < 8; j++) {
+          if (currentCrc & 1) {
+            currentCrc = 3988292384 ^ currentCrc >>> 1;
+          } else {
+            currentCrc = currentCrc >>> 1;
+          }
+        }
+        crcTable[i] = currentCrc;
+      }
+    })();
+    var CrcCalculator = module.exports = function() {
+      this._crc = -1;
+    };
+    CrcCalculator.prototype.write = function(data) {
+      for (let i = 0; i < data.length; i++) {
+        this._crc = crcTable[(this._crc ^ data[i]) & 255] ^ this._crc >>> 8;
+      }
+      return true;
+    };
+    CrcCalculator.prototype.crc32 = function() {
+      return this._crc ^ -1;
+    };
+    CrcCalculator.crc32 = function(buf) {
+      let crc = -1;
+      for (let i = 0; i < buf.length; i++) {
+        crc = crcTable[(crc ^ buf[i]) & 255] ^ crc >>> 8;
+      }
+      return crc ^ -1;
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/parser.js
+var require_parser2 = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/parser.js"(exports, module) {
+    "use strict";
+    var constants4 = require_constants();
+    var CrcCalculator = require_crc();
+    var Parser = module.exports = function(options, dependencies) {
+      this._options = options;
+      options.checkCRC = options.checkCRC !== false;
+      this._hasIHDR = false;
+      this._hasIEND = false;
+      this._emittedHeadersFinished = false;
+      this._palette = [];
+      this._colorType = 0;
+      this._chunks = {};
+      this._chunks[constants4.TYPE_IHDR] = this._handleIHDR.bind(this);
+      this._chunks[constants4.TYPE_IEND] = this._handleIEND.bind(this);
+      this._chunks[constants4.TYPE_IDAT] = this._handleIDAT.bind(this);
+      this._chunks[constants4.TYPE_PLTE] = this._handlePLTE.bind(this);
+      this._chunks[constants4.TYPE_tRNS] = this._handleTRNS.bind(this);
+      this._chunks[constants4.TYPE_gAMA] = this._handleGAMA.bind(this);
+      this.read = dependencies.read;
+      this.error = dependencies.error;
+      this.metadata = dependencies.metadata;
+      this.gamma = dependencies.gamma;
+      this.transColor = dependencies.transColor;
+      this.palette = dependencies.palette;
+      this.parsed = dependencies.parsed;
+      this.inflateData = dependencies.inflateData;
+      this.finished = dependencies.finished;
+      this.simpleTransparency = dependencies.simpleTransparency;
+      this.headersFinished = dependencies.headersFinished || function() {
+      };
+    };
+    Parser.prototype.start = function() {
+      this.read(constants4.PNG_SIGNATURE.length, this._parseSignature.bind(this));
+    };
+    Parser.prototype._parseSignature = function(data) {
+      let signature = constants4.PNG_SIGNATURE;
+      for (let i = 0; i < signature.length; i++) {
+        if (data[i] !== signature[i]) {
+          this.error(new Error("Invalid file signature"));
+          return;
+        }
+      }
+      this.read(8, this._parseChunkBegin.bind(this));
+    };
+    Parser.prototype._parseChunkBegin = function(data) {
+      let length = data.readUInt32BE(0);
+      let type = data.readUInt32BE(4);
+      let name = "";
+      for (let i = 4; i < 8; i++) {
+        name += String.fromCharCode(data[i]);
+      }
+      let ancillary = Boolean(data[4] & 32);
+      if (!this._hasIHDR && type !== constants4.TYPE_IHDR) {
+        this.error(new Error("Expected IHDR on beggining"));
+        return;
+      }
+      this._crc = new CrcCalculator();
+      this._crc.write(Buffer.from(name));
+      if (this._chunks[type]) {
+        return this._chunks[type](length);
+      }
+      if (!ancillary) {
+        this.error(new Error("Unsupported critical chunk type " + name));
+        return;
+      }
+      this.read(length + 4, this._skipChunk.bind(this));
+    };
+    Parser.prototype._skipChunk = function() {
+      this.read(8, this._parseChunkBegin.bind(this));
+    };
+    Parser.prototype._handleChunkEnd = function() {
+      this.read(4, this._parseChunkEnd.bind(this));
+    };
+    Parser.prototype._parseChunkEnd = function(data) {
+      let fileCrc = data.readInt32BE(0);
+      let calcCrc = this._crc.crc32();
+      if (this._options.checkCRC && calcCrc !== fileCrc) {
+        this.error(new Error("Crc error - " + fileCrc + " - " + calcCrc));
+        return;
+      }
+      if (!this._hasIEND) {
+        this.read(8, this._parseChunkBegin.bind(this));
+      }
+    };
+    Parser.prototype._handleIHDR = function(length) {
+      this.read(length, this._parseIHDR.bind(this));
+    };
+    Parser.prototype._parseIHDR = function(data) {
+      this._crc.write(data);
+      let width = data.readUInt32BE(0);
+      let height = data.readUInt32BE(4);
+      let depth = data[8];
+      let colorType = data[9];
+      let compr = data[10];
+      let filter = data[11];
+      let interlace = data[12];
+      if (depth !== 8 && depth !== 4 && depth !== 2 && depth !== 1 && depth !== 16) {
+        this.error(new Error("Unsupported bit depth " + depth));
+        return;
+      }
+      if (!(colorType in constants4.COLORTYPE_TO_BPP_MAP)) {
+        this.error(new Error("Unsupported color type"));
+        return;
+      }
+      if (compr !== 0) {
+        this.error(new Error("Unsupported compression method"));
+        return;
+      }
+      if (filter !== 0) {
+        this.error(new Error("Unsupported filter method"));
+        return;
+      }
+      if (interlace !== 0 && interlace !== 1) {
+        this.error(new Error("Unsupported interlace method"));
+        return;
+      }
+      this._colorType = colorType;
+      let bpp = constants4.COLORTYPE_TO_BPP_MAP[this._colorType];
+      this._hasIHDR = true;
+      this.metadata({
+        width,
+        height,
+        depth,
+        interlace: Boolean(interlace),
+        palette: Boolean(colorType & constants4.COLORTYPE_PALETTE),
+        color: Boolean(colorType & constants4.COLORTYPE_COLOR),
+        alpha: Boolean(colorType & constants4.COLORTYPE_ALPHA),
+        bpp,
+        colorType
+      });
+      this._handleChunkEnd();
+    };
+    Parser.prototype._handlePLTE = function(length) {
+      this.read(length, this._parsePLTE.bind(this));
+    };
+    Parser.prototype._parsePLTE = function(data) {
+      this._crc.write(data);
+      let entries = Math.floor(data.length / 3);
+      for (let i = 0; i < entries; i++) {
+        this._palette.push([data[i * 3], data[i * 3 + 1], data[i * 3 + 2], 255]);
+      }
+      this.palette(this._palette);
+      this._handleChunkEnd();
+    };
+    Parser.prototype._handleTRNS = function(length) {
+      this.simpleTransparency();
+      this.read(length, this._parseTRNS.bind(this));
+    };
+    Parser.prototype._parseTRNS = function(data) {
+      this._crc.write(data);
+      if (this._colorType === constants4.COLORTYPE_PALETTE_COLOR) {
+        if (this._palette.length === 0) {
+          this.error(new Error("Transparency chunk must be after palette"));
+          return;
+        }
+        if (data.length > this._palette.length) {
+          this.error(new Error("More transparent colors than palette size"));
+          return;
+        }
+        for (let i = 0; i < data.length; i++) {
+          this._palette[i][3] = data[i];
+        }
+        this.palette(this._palette);
+      }
+      if (this._colorType === constants4.COLORTYPE_GRAYSCALE) {
+        this.transColor([data.readUInt16BE(0)]);
+      }
+      if (this._colorType === constants4.COLORTYPE_COLOR) {
+        this.transColor([
+          data.readUInt16BE(0),
+          data.readUInt16BE(2),
+          data.readUInt16BE(4)
+        ]);
+      }
+      this._handleChunkEnd();
+    };
+    Parser.prototype._handleGAMA = function(length) {
+      this.read(length, this._parseGAMA.bind(this));
+    };
+    Parser.prototype._parseGAMA = function(data) {
+      this._crc.write(data);
+      this.gamma(data.readUInt32BE(0) / constants4.GAMMA_DIVISION);
+      this._handleChunkEnd();
+    };
+    Parser.prototype._handleIDAT = function(length) {
+      if (!this._emittedHeadersFinished) {
+        this._emittedHeadersFinished = true;
+        this.headersFinished();
+      }
+      this.read(-length, this._parseIDAT.bind(this, length));
+    };
+    Parser.prototype._parseIDAT = function(length, data) {
+      this._crc.write(data);
+      if (this._colorType === constants4.COLORTYPE_PALETTE_COLOR && this._palette.length === 0) {
+        throw new Error("Expected palette not found");
+      }
+      this.inflateData(data);
+      let leftOverLength = length - data.length;
+      if (leftOverLength > 0) {
+        this._handleIDAT(leftOverLength);
+      } else {
+        this._handleChunkEnd();
+      }
+    };
+    Parser.prototype._handleIEND = function(length) {
+      this.read(length, this._parseIEND.bind(this));
+    };
+    Parser.prototype._parseIEND = function(data) {
+      this._crc.write(data);
+      this._hasIEND = true;
+      this._handleChunkEnd();
+      if (this.finished) {
+        this.finished();
+      }
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/bitmapper.js
+var require_bitmapper = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/bitmapper.js"(exports) {
+    "use strict";
+    var interlaceUtils = require_interlace();
+    var pixelBppMapper = [
+      // 0 - dummy entry
+      function() {
+      },
+      // 1 - L
+      // 0: 0, 1: 0, 2: 0, 3: 0xff
+      function(pxData, data, pxPos, rawPos) {
+        if (rawPos === data.length) {
+          throw new Error("Ran out of data");
+        }
+        let pixel = data[rawPos];
+        pxData[pxPos] = pixel;
+        pxData[pxPos + 1] = pixel;
+        pxData[pxPos + 2] = pixel;
+        pxData[pxPos + 3] = 255;
+      },
+      // 2 - LA
+      // 0: 0, 1: 0, 2: 0, 3: 1
+      function(pxData, data, pxPos, rawPos) {
+        if (rawPos + 1 >= data.length) {
+          throw new Error("Ran out of data");
+        }
+        let pixel = data[rawPos];
+        pxData[pxPos] = pixel;
+        pxData[pxPos + 1] = pixel;
+        pxData[pxPos + 2] = pixel;
+        pxData[pxPos + 3] = data[rawPos + 1];
+      },
+      // 3 - RGB
+      // 0: 0, 1: 1, 2: 2, 3: 0xff
+      function(pxData, data, pxPos, rawPos) {
+        if (rawPos + 2 >= data.length) {
+          throw new Error("Ran out of data");
+        }
+        pxData[pxPos] = data[rawPos];
+        pxData[pxPos + 1] = data[rawPos + 1];
+        pxData[pxPos + 2] = data[rawPos + 2];
+        pxData[pxPos + 3] = 255;
+      },
+      // 4 - RGBA
+      // 0: 0, 1: 1, 2: 2, 3: 3
+      function(pxData, data, pxPos, rawPos) {
+        if (rawPos + 3 >= data.length) {
+          throw new Error("Ran out of data");
+        }
+        pxData[pxPos] = data[rawPos];
+        pxData[pxPos + 1] = data[rawPos + 1];
+        pxData[pxPos + 2] = data[rawPos + 2];
+        pxData[pxPos + 3] = data[rawPos + 3];
+      }
+    ];
+    var pixelBppCustomMapper = [
+      // 0 - dummy entry
+      function() {
+      },
+      // 1 - L
+      // 0: 0, 1: 0, 2: 0, 3: 0xff
+      function(pxData, pixelData, pxPos, maxBit) {
+        let pixel = pixelData[0];
+        pxData[pxPos] = pixel;
+        pxData[pxPos + 1] = pixel;
+        pxData[pxPos + 2] = pixel;
+        pxData[pxPos + 3] = maxBit;
+      },
+      // 2 - LA
+      // 0: 0, 1: 0, 2: 0, 3: 1
+      function(pxData, pixelData, pxPos) {
+        let pixel = pixelData[0];
+        pxData[pxPos] = pixel;
+        pxData[pxPos + 1] = pixel;
+        pxData[pxPos + 2] = pixel;
+        pxData[pxPos + 3] = pixelData[1];
+      },
+      // 3 - RGB
+      // 0: 0, 1: 1, 2: 2, 3: 0xff
+      function(pxData, pixelData, pxPos, maxBit) {
+        pxData[pxPos] = pixelData[0];
+        pxData[pxPos + 1] = pixelData[1];
+        pxData[pxPos + 2] = pixelData[2];
+        pxData[pxPos + 3] = maxBit;
+      },
+      // 4 - RGBA
+      // 0: 0, 1: 1, 2: 2, 3: 3
+      function(pxData, pixelData, pxPos) {
+        pxData[pxPos] = pixelData[0];
+        pxData[pxPos + 1] = pixelData[1];
+        pxData[pxPos + 2] = pixelData[2];
+        pxData[pxPos + 3] = pixelData[3];
+      }
+    ];
+    function bitRetriever(data, depth) {
+      let leftOver = [];
+      let i = 0;
+      function split() {
+        if (i === data.length) {
+          throw new Error("Ran out of data");
+        }
+        let byte = data[i];
+        i++;
+        let byte8, byte7, byte6, byte5, byte4, byte3, byte2, byte1;
+        switch (depth) {
+          default:
+            throw new Error("unrecognised depth");
+          case 16:
+            byte2 = data[i];
+            i++;
+            leftOver.push((byte << 8) + byte2);
+            break;
+          case 4:
+            byte2 = byte & 15;
+            byte1 = byte >> 4;
+            leftOver.push(byte1, byte2);
+            break;
+          case 2:
+            byte4 = byte & 3;
+            byte3 = byte >> 2 & 3;
+            byte2 = byte >> 4 & 3;
+            byte1 = byte >> 6 & 3;
+            leftOver.push(byte1, byte2, byte3, byte4);
+            break;
+          case 1:
+            byte8 = byte & 1;
+            byte7 = byte >> 1 & 1;
+            byte6 = byte >> 2 & 1;
+            byte5 = byte >> 3 & 1;
+            byte4 = byte >> 4 & 1;
+            byte3 = byte >> 5 & 1;
+            byte2 = byte >> 6 & 1;
+            byte1 = byte >> 7 & 1;
+            leftOver.push(byte1, byte2, byte3, byte4, byte5, byte6, byte7, byte8);
+            break;
+        }
+      }
+      __name(split, "split");
+      return {
+        get: /* @__PURE__ */ __name(function(count4) {
+          while (leftOver.length < count4) {
+            split();
+          }
+          let returner = leftOver.slice(0, count4);
+          leftOver = leftOver.slice(count4);
+          return returner;
+        }, "get"),
+        resetAfterLine: /* @__PURE__ */ __name(function() {
+          leftOver.length = 0;
+        }, "resetAfterLine"),
+        end: /* @__PURE__ */ __name(function() {
+          if (i !== data.length) {
+            throw new Error("extra data found");
+          }
+        }, "end")
+      };
+    }
+    __name(bitRetriever, "bitRetriever");
+    function mapImage8Bit(image, pxData, getPxPos, bpp, data, rawPos) {
+      let imageWidth = image.width;
+      let imageHeight = image.height;
+      let imagePass = image.index;
+      for (let y = 0; y < imageHeight; y++) {
+        for (let x = 0; x < imageWidth; x++) {
+          let pxPos = getPxPos(x, y, imagePass);
+          pixelBppMapper[bpp](pxData, data, pxPos, rawPos);
+          rawPos += bpp;
+        }
+      }
+      return rawPos;
+    }
+    __name(mapImage8Bit, "mapImage8Bit");
+    function mapImageCustomBit(image, pxData, getPxPos, bpp, bits, maxBit) {
+      let imageWidth = image.width;
+      let imageHeight = image.height;
+      let imagePass = image.index;
+      for (let y = 0; y < imageHeight; y++) {
+        for (let x = 0; x < imageWidth; x++) {
+          let pixelData = bits.get(bpp);
+          let pxPos = getPxPos(x, y, imagePass);
+          pixelBppCustomMapper[bpp](pxData, pixelData, pxPos, maxBit);
+        }
+        bits.resetAfterLine();
+      }
+    }
+    __name(mapImageCustomBit, "mapImageCustomBit");
+    exports.dataToBitMap = function(data, bitmapInfo) {
+      let width = bitmapInfo.width;
+      let height = bitmapInfo.height;
+      let depth = bitmapInfo.depth;
+      let bpp = bitmapInfo.bpp;
+      let interlace = bitmapInfo.interlace;
+      let bits;
+      if (depth !== 8) {
+        bits = bitRetriever(data, depth);
+      }
+      let pxData;
+      if (depth <= 8) {
+        pxData = Buffer.alloc(width * height * 4);
+      } else {
+        pxData = new Uint16Array(width * height * 4);
+      }
+      let maxBit = Math.pow(2, depth) - 1;
+      let rawPos = 0;
+      let images;
+      let getPxPos;
+      if (interlace) {
+        images = interlaceUtils.getImagePasses(width, height);
+        getPxPos = interlaceUtils.getInterlaceIterator(width, height);
+      } else {
+        let nonInterlacedPxPos = 0;
+        getPxPos = /* @__PURE__ */ __name(function() {
+          let returner = nonInterlacedPxPos;
+          nonInterlacedPxPos += 4;
+          return returner;
+        }, "getPxPos");
+        images = [{ width, height }];
+      }
+      for (let imageIndex = 0; imageIndex < images.length; imageIndex++) {
+        if (depth === 8) {
+          rawPos = mapImage8Bit(
+            images[imageIndex],
+            pxData,
+            getPxPos,
+            bpp,
+            data,
+            rawPos
+          );
+        } else {
+          mapImageCustomBit(
+            images[imageIndex],
+            pxData,
+            getPxPos,
+            bpp,
+            bits,
+            maxBit
+          );
+        }
+      }
+      if (depth === 8) {
+        if (rawPos !== data.length) {
+          throw new Error("extra data found");
+        }
+      } else {
+        bits.end();
+      }
+      return pxData;
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/format-normaliser.js
+var require_format_normaliser = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/format-normaliser.js"(exports, module) {
+    "use strict";
+    function dePalette(indata, outdata, width, height, palette) {
+      let pxPos = 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          let color = palette[indata[pxPos]];
+          if (!color) {
+            throw new Error("index " + indata[pxPos] + " not in palette");
+          }
+          for (let i = 0; i < 4; i++) {
+            outdata[pxPos + i] = color[i];
+          }
+          pxPos += 4;
+        }
+      }
+    }
+    __name(dePalette, "dePalette");
+    function replaceTransparentColor(indata, outdata, width, height, transColor) {
+      let pxPos = 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          let makeTrans = false;
+          if (transColor.length === 1) {
+            if (transColor[0] === indata[pxPos]) {
+              makeTrans = true;
+            }
+          } else if (transColor[0] === indata[pxPos] && transColor[1] === indata[pxPos + 1] && transColor[2] === indata[pxPos + 2]) {
+            makeTrans = true;
+          }
+          if (makeTrans) {
+            for (let i = 0; i < 4; i++) {
+              outdata[pxPos + i] = 0;
+            }
+          }
+          pxPos += 4;
+        }
+      }
+    }
+    __name(replaceTransparentColor, "replaceTransparentColor");
+    function scaleDepth(indata, outdata, width, height, depth) {
+      let maxOutSample = 255;
+      let maxInSample = Math.pow(2, depth) - 1;
+      let pxPos = 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          for (let i = 0; i < 4; i++) {
+            outdata[pxPos + i] = Math.floor(
+              indata[pxPos + i] * maxOutSample / maxInSample + 0.5
+            );
+          }
+          pxPos += 4;
+        }
+      }
+    }
+    __name(scaleDepth, "scaleDepth");
+    module.exports = function(indata, imageData) {
+      let depth = imageData.depth;
+      let width = imageData.width;
+      let height = imageData.height;
+      let colorType = imageData.colorType;
+      let transColor = imageData.transColor;
+      let palette = imageData.palette;
+      let outdata = indata;
+      if (colorType === 3) {
+        dePalette(indata, outdata, width, height, palette);
+      } else {
+        if (transColor) {
+          replaceTransparentColor(indata, outdata, width, height, transColor);
+        }
+        if (depth !== 8) {
+          if (depth === 16) {
+            outdata = Buffer.alloc(width * height * 4);
+          }
+          scaleDepth(indata, outdata, width, height, depth);
+        }
+      }
+      return outdata;
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/parser-async.js
+var require_parser_async = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/parser-async.js"(exports, module) {
+    "use strict";
+    var util = __require("util");
+    var zlib = __require("zlib");
+    var ChunkStream = require_chunkstream();
+    var FilterAsync = require_filter_parse_async();
+    var Parser = require_parser2();
+    var bitmapper = require_bitmapper();
+    var formatNormaliser = require_format_normaliser();
+    var ParserAsync = module.exports = function(options) {
+      ChunkStream.call(this);
+      this._parser = new Parser(options, {
+        read: this.read.bind(this),
+        error: this._handleError.bind(this),
+        metadata: this._handleMetaData.bind(this),
+        gamma: this.emit.bind(this, "gamma"),
+        palette: this._handlePalette.bind(this),
+        transColor: this._handleTransColor.bind(this),
+        finished: this._finished.bind(this),
+        inflateData: this._inflateData.bind(this),
+        simpleTransparency: this._simpleTransparency.bind(this),
+        headersFinished: this._headersFinished.bind(this)
+      });
+      this._options = options;
+      this.writable = true;
+      this._parser.start();
+    };
+    util.inherits(ParserAsync, ChunkStream);
+    ParserAsync.prototype._handleError = function(err) {
+      this.emit("error", err);
+      this.writable = false;
+      this.destroy();
+      if (this._inflate && this._inflate.destroy) {
+        this._inflate.destroy();
+      }
+      if (this._filter) {
+        this._filter.destroy();
+        this._filter.on("error", function() {
+        });
+      }
+      this.errord = true;
+    };
+    ParserAsync.prototype._inflateData = function(data) {
+      if (!this._inflate) {
+        if (this._bitmapInfo.interlace) {
+          this._inflate = zlib.createInflate();
+          this._inflate.on("error", this.emit.bind(this, "error"));
+          this._filter.on("complete", this._complete.bind(this));
+          this._inflate.pipe(this._filter);
+        } else {
+          let rowSize = (this._bitmapInfo.width * this._bitmapInfo.bpp * this._bitmapInfo.depth + 7 >> 3) + 1;
+          let imageSize = rowSize * this._bitmapInfo.height;
+          let chunkSize = Math.max(imageSize, zlib.Z_MIN_CHUNK);
+          this._inflate = zlib.createInflate({ chunkSize });
+          let leftToInflate = imageSize;
+          let emitError = this.emit.bind(this, "error");
+          this._inflate.on("error", function(err) {
+            if (!leftToInflate) {
+              return;
+            }
+            emitError(err);
+          });
+          this._filter.on("complete", this._complete.bind(this));
+          let filterWrite = this._filter.write.bind(this._filter);
+          this._inflate.on("data", function(chunk2) {
+            if (!leftToInflate) {
+              return;
+            }
+            if (chunk2.length > leftToInflate) {
+              chunk2 = chunk2.slice(0, leftToInflate);
+            }
+            leftToInflate -= chunk2.length;
+            filterWrite(chunk2);
+          });
+          this._inflate.on("end", this._filter.end.bind(this._filter));
+        }
+      }
+      this._inflate.write(data);
+    };
+    ParserAsync.prototype._handleMetaData = function(metaData) {
+      this._metaData = metaData;
+      this._bitmapInfo = Object.create(metaData);
+      this._filter = new FilterAsync(this._bitmapInfo);
+    };
+    ParserAsync.prototype._handleTransColor = function(transColor) {
+      this._bitmapInfo.transColor = transColor;
+    };
+    ParserAsync.prototype._handlePalette = function(palette) {
+      this._bitmapInfo.palette = palette;
+    };
+    ParserAsync.prototype._simpleTransparency = function() {
+      this._metaData.alpha = true;
+    };
+    ParserAsync.prototype._headersFinished = function() {
+      this.emit("metadata", this._metaData);
+    };
+    ParserAsync.prototype._finished = function() {
+      if (this.errord) {
+        return;
+      }
+      if (!this._inflate) {
+        this.emit("error", "No Inflate block");
+      } else {
+        this._inflate.end();
+      }
+    };
+    ParserAsync.prototype._complete = function(filteredData) {
+      if (this.errord) {
+        return;
+      }
+      let normalisedBitmapData;
+      try {
+        let bitmapData = bitmapper.dataToBitMap(filteredData, this._bitmapInfo);
+        normalisedBitmapData = formatNormaliser(bitmapData, this._bitmapInfo);
+        bitmapData = null;
+      } catch (ex) {
+        this._handleError(ex);
+        return;
+      }
+      this.emit("parsed", normalisedBitmapData);
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/bitpacker.js
+var require_bitpacker = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/bitpacker.js"(exports, module) {
+    "use strict";
+    var constants4 = require_constants();
+    module.exports = function(dataIn, width, height, options) {
+      let outHasAlpha = [constants4.COLORTYPE_COLOR_ALPHA, constants4.COLORTYPE_ALPHA].indexOf(
+        options.colorType
+      ) !== -1;
+      if (options.colorType === options.inputColorType) {
+        let bigEndian = (function() {
+          let buffer = new ArrayBuffer(2);
+          new DataView(buffer).setInt16(
+            0,
+            256,
+            true
+            /* littleEndian */
+          );
+          return new Int16Array(buffer)[0] !== 256;
+        })();
+        if (options.bitDepth === 8 || options.bitDepth === 16 && bigEndian) {
+          return dataIn;
+        }
+      }
+      let data = options.bitDepth !== 16 ? dataIn : new Uint16Array(dataIn.buffer);
+      let maxValue = 255;
+      let inBpp = constants4.COLORTYPE_TO_BPP_MAP[options.inputColorType];
+      if (inBpp === 4 && !options.inputHasAlpha) {
+        inBpp = 3;
+      }
+      let outBpp = constants4.COLORTYPE_TO_BPP_MAP[options.colorType];
+      if (options.bitDepth === 16) {
+        maxValue = 65535;
+        outBpp *= 2;
+      }
+      let outData = Buffer.alloc(width * height * outBpp);
+      let inIndex = 0;
+      let outIndex = 0;
+      let bgColor = options.bgColor || {};
+      if (bgColor.red === void 0) {
+        bgColor.red = maxValue;
+      }
+      if (bgColor.green === void 0) {
+        bgColor.green = maxValue;
+      }
+      if (bgColor.blue === void 0) {
+        bgColor.blue = maxValue;
+      }
+      function getRGBA() {
+        let red;
+        let green;
+        let blue;
+        let alpha = maxValue;
+        switch (options.inputColorType) {
+          case constants4.COLORTYPE_COLOR_ALPHA:
+            alpha = data[inIndex + 3];
+            red = data[inIndex];
+            green = data[inIndex + 1];
+            blue = data[inIndex + 2];
+            break;
+          case constants4.COLORTYPE_COLOR:
+            red = data[inIndex];
+            green = data[inIndex + 1];
+            blue = data[inIndex + 2];
+            break;
+          case constants4.COLORTYPE_ALPHA:
+            alpha = data[inIndex + 1];
+            red = data[inIndex];
+            green = red;
+            blue = red;
+            break;
+          case constants4.COLORTYPE_GRAYSCALE:
+            red = data[inIndex];
+            green = red;
+            blue = red;
+            break;
+          default:
+            throw new Error(
+              "input color type:" + options.inputColorType + " is not supported at present"
+            );
+        }
+        if (options.inputHasAlpha) {
+          if (!outHasAlpha) {
+            alpha /= maxValue;
+            red = Math.min(
+              Math.max(Math.round((1 - alpha) * bgColor.red + alpha * red), 0),
+              maxValue
+            );
+            green = Math.min(
+              Math.max(Math.round((1 - alpha) * bgColor.green + alpha * green), 0),
+              maxValue
+            );
+            blue = Math.min(
+              Math.max(Math.round((1 - alpha) * bgColor.blue + alpha * blue), 0),
+              maxValue
+            );
+          }
+        }
+        return { red, green, blue, alpha };
+      }
+      __name(getRGBA, "getRGBA");
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          let rgba = getRGBA(data, inIndex);
+          switch (options.colorType) {
+            case constants4.COLORTYPE_COLOR_ALPHA:
+            case constants4.COLORTYPE_COLOR:
+              if (options.bitDepth === 8) {
+                outData[outIndex] = rgba.red;
+                outData[outIndex + 1] = rgba.green;
+                outData[outIndex + 2] = rgba.blue;
+                if (outHasAlpha) {
+                  outData[outIndex + 3] = rgba.alpha;
+                }
+              } else {
+                outData.writeUInt16BE(rgba.red, outIndex);
+                outData.writeUInt16BE(rgba.green, outIndex + 2);
+                outData.writeUInt16BE(rgba.blue, outIndex + 4);
+                if (outHasAlpha) {
+                  outData.writeUInt16BE(rgba.alpha, outIndex + 6);
+                }
+              }
+              break;
+            case constants4.COLORTYPE_ALPHA:
+            case constants4.COLORTYPE_GRAYSCALE: {
+              let grayscale = (rgba.red + rgba.green + rgba.blue) / 3;
+              if (options.bitDepth === 8) {
+                outData[outIndex] = grayscale;
+                if (outHasAlpha) {
+                  outData[outIndex + 1] = rgba.alpha;
+                }
+              } else {
+                outData.writeUInt16BE(grayscale, outIndex);
+                if (outHasAlpha) {
+                  outData.writeUInt16BE(rgba.alpha, outIndex + 2);
+                }
+              }
+              break;
+            }
+            default:
+              throw new Error("unrecognised color Type " + options.colorType);
+          }
+          inIndex += inBpp;
+          outIndex += outBpp;
+        }
+      }
+      return outData;
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/filter-pack.js
+var require_filter_pack = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/filter-pack.js"(exports, module) {
+    "use strict";
+    var paethPredictor = require_paeth_predictor();
+    function filterNone(pxData, pxPos, byteWidth, rawData, rawPos) {
+      for (let x = 0; x < byteWidth; x++) {
+        rawData[rawPos + x] = pxData[pxPos + x];
+      }
+    }
+    __name(filterNone, "filterNone");
+    function filterSumNone(pxData, pxPos, byteWidth) {
+      let sum = 0;
+      let length = pxPos + byteWidth;
+      for (let i = pxPos; i < length; i++) {
+        sum += Math.abs(pxData[i]);
+      }
+      return sum;
+    }
+    __name(filterSumNone, "filterSumNone");
+    function filterSub(pxData, pxPos, byteWidth, rawData, rawPos, bpp) {
+      for (let x = 0; x < byteWidth; x++) {
+        let left = x >= bpp ? pxData[pxPos + x - bpp] : 0;
+        let val = pxData[pxPos + x] - left;
+        rawData[rawPos + x] = val;
+      }
+    }
+    __name(filterSub, "filterSub");
+    function filterSumSub(pxData, pxPos, byteWidth, bpp) {
+      let sum = 0;
+      for (let x = 0; x < byteWidth; x++) {
+        let left = x >= bpp ? pxData[pxPos + x - bpp] : 0;
+        let val = pxData[pxPos + x] - left;
+        sum += Math.abs(val);
+      }
+      return sum;
+    }
+    __name(filterSumSub, "filterSumSub");
+    function filterUp(pxData, pxPos, byteWidth, rawData, rawPos) {
+      for (let x = 0; x < byteWidth; x++) {
+        let up = pxPos > 0 ? pxData[pxPos + x - byteWidth] : 0;
+        let val = pxData[pxPos + x] - up;
+        rawData[rawPos + x] = val;
+      }
+    }
+    __name(filterUp, "filterUp");
+    function filterSumUp(pxData, pxPos, byteWidth) {
+      let sum = 0;
+      let length = pxPos + byteWidth;
+      for (let x = pxPos; x < length; x++) {
+        let up = pxPos > 0 ? pxData[x - byteWidth] : 0;
+        let val = pxData[x] - up;
+        sum += Math.abs(val);
+      }
+      return sum;
+    }
+    __name(filterSumUp, "filterSumUp");
+    function filterAvg(pxData, pxPos, byteWidth, rawData, rawPos, bpp) {
+      for (let x = 0; x < byteWidth; x++) {
+        let left = x >= bpp ? pxData[pxPos + x - bpp] : 0;
+        let up = pxPos > 0 ? pxData[pxPos + x - byteWidth] : 0;
+        let val = pxData[pxPos + x] - (left + up >> 1);
+        rawData[rawPos + x] = val;
+      }
+    }
+    __name(filterAvg, "filterAvg");
+    function filterSumAvg(pxData, pxPos, byteWidth, bpp) {
+      let sum = 0;
+      for (let x = 0; x < byteWidth; x++) {
+        let left = x >= bpp ? pxData[pxPos + x - bpp] : 0;
+        let up = pxPos > 0 ? pxData[pxPos + x - byteWidth] : 0;
+        let val = pxData[pxPos + x] - (left + up >> 1);
+        sum += Math.abs(val);
+      }
+      return sum;
+    }
+    __name(filterSumAvg, "filterSumAvg");
+    function filterPaeth(pxData, pxPos, byteWidth, rawData, rawPos, bpp) {
+      for (let x = 0; x < byteWidth; x++) {
+        let left = x >= bpp ? pxData[pxPos + x - bpp] : 0;
+        let up = pxPos > 0 ? pxData[pxPos + x - byteWidth] : 0;
+        let upleft = pxPos > 0 && x >= bpp ? pxData[pxPos + x - (byteWidth + bpp)] : 0;
+        let val = pxData[pxPos + x] - paethPredictor(left, up, upleft);
+        rawData[rawPos + x] = val;
+      }
+    }
+    __name(filterPaeth, "filterPaeth");
+    function filterSumPaeth(pxData, pxPos, byteWidth, bpp) {
+      let sum = 0;
+      for (let x = 0; x < byteWidth; x++) {
+        let left = x >= bpp ? pxData[pxPos + x - bpp] : 0;
+        let up = pxPos > 0 ? pxData[pxPos + x - byteWidth] : 0;
+        let upleft = pxPos > 0 && x >= bpp ? pxData[pxPos + x - (byteWidth + bpp)] : 0;
+        let val = pxData[pxPos + x] - paethPredictor(left, up, upleft);
+        sum += Math.abs(val);
+      }
+      return sum;
+    }
+    __name(filterSumPaeth, "filterSumPaeth");
+    var filters = {
+      0: filterNone,
+      1: filterSub,
+      2: filterUp,
+      3: filterAvg,
+      4: filterPaeth
+    };
+    var filterSums = {
+      0: filterSumNone,
+      1: filterSumSub,
+      2: filterSumUp,
+      3: filterSumAvg,
+      4: filterSumPaeth
+    };
+    module.exports = function(pxData, width, height, options, bpp) {
+      let filterTypes;
+      if (!("filterType" in options) || options.filterType === -1) {
+        filterTypes = [0, 1, 2, 3, 4];
+      } else if (typeof options.filterType === "number") {
+        filterTypes = [options.filterType];
+      } else {
+        throw new Error("unrecognised filter types");
+      }
+      if (options.bitDepth === 16) {
+        bpp *= 2;
+      }
+      let byteWidth = width * bpp;
+      let rawPos = 0;
+      let pxPos = 0;
+      let rawData = Buffer.alloc((byteWidth + 1) * height);
+      let sel = filterTypes[0];
+      for (let y = 0; y < height; y++) {
+        if (filterTypes.length > 1) {
+          let min = Infinity;
+          for (let i = 0; i < filterTypes.length; i++) {
+            let sum = filterSums[filterTypes[i]](pxData, pxPos, byteWidth, bpp);
+            if (sum < min) {
+              sel = filterTypes[i];
+              min = sum;
+            }
+          }
+        }
+        rawData[rawPos] = sel;
+        rawPos++;
+        filters[sel](pxData, pxPos, byteWidth, rawData, rawPos, bpp);
+        rawPos += byteWidth;
+        pxPos += byteWidth;
+      }
+      return rawData;
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/packer.js
+var require_packer = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/packer.js"(exports, module) {
+    "use strict";
+    var constants4 = require_constants();
+    var CrcStream = require_crc();
+    var bitPacker = require_bitpacker();
+    var filter = require_filter_pack();
+    var zlib = __require("zlib");
+    var Packer = module.exports = function(options) {
+      this._options = options;
+      options.deflateChunkSize = options.deflateChunkSize || 32 * 1024;
+      options.deflateLevel = options.deflateLevel != null ? options.deflateLevel : 9;
+      options.deflateStrategy = options.deflateStrategy != null ? options.deflateStrategy : 3;
+      options.inputHasAlpha = options.inputHasAlpha != null ? options.inputHasAlpha : true;
+      options.deflateFactory = options.deflateFactory || zlib.createDeflate;
+      options.bitDepth = options.bitDepth || 8;
+      options.colorType = typeof options.colorType === "number" ? options.colorType : constants4.COLORTYPE_COLOR_ALPHA;
+      options.inputColorType = typeof options.inputColorType === "number" ? options.inputColorType : constants4.COLORTYPE_COLOR_ALPHA;
+      if ([
+        constants4.COLORTYPE_GRAYSCALE,
+        constants4.COLORTYPE_COLOR,
+        constants4.COLORTYPE_COLOR_ALPHA,
+        constants4.COLORTYPE_ALPHA
+      ].indexOf(options.colorType) === -1) {
+        throw new Error(
+          "option color type:" + options.colorType + " is not supported at present"
+        );
+      }
+      if ([
+        constants4.COLORTYPE_GRAYSCALE,
+        constants4.COLORTYPE_COLOR,
+        constants4.COLORTYPE_COLOR_ALPHA,
+        constants4.COLORTYPE_ALPHA
+      ].indexOf(options.inputColorType) === -1) {
+        throw new Error(
+          "option input color type:" + options.inputColorType + " is not supported at present"
+        );
+      }
+      if (options.bitDepth !== 8 && options.bitDepth !== 16) {
+        throw new Error(
+          "option bit depth:" + options.bitDepth + " is not supported at present"
+        );
+      }
+    };
+    Packer.prototype.getDeflateOptions = function() {
+      return {
+        chunkSize: this._options.deflateChunkSize,
+        level: this._options.deflateLevel,
+        strategy: this._options.deflateStrategy
+      };
+    };
+    Packer.prototype.createDeflate = function() {
+      return this._options.deflateFactory(this.getDeflateOptions());
+    };
+    Packer.prototype.filterData = function(data, width, height) {
+      let packedData = bitPacker(data, width, height, this._options);
+      let bpp = constants4.COLORTYPE_TO_BPP_MAP[this._options.colorType];
+      let filteredData = filter(packedData, width, height, this._options, bpp);
+      return filteredData;
+    };
+    Packer.prototype._packChunk = function(type, data) {
+      let len = data ? data.length : 0;
+      let buf = Buffer.alloc(len + 12);
+      buf.writeUInt32BE(len, 0);
+      buf.writeUInt32BE(type, 4);
+      if (data) {
+        data.copy(buf, 8);
+      }
+      buf.writeInt32BE(
+        CrcStream.crc32(buf.slice(4, buf.length - 4)),
+        buf.length - 4
+      );
+      return buf;
+    };
+    Packer.prototype.packGAMA = function(gamma) {
+      let buf = Buffer.alloc(4);
+      buf.writeUInt32BE(Math.floor(gamma * constants4.GAMMA_DIVISION), 0);
+      return this._packChunk(constants4.TYPE_gAMA, buf);
+    };
+    Packer.prototype.packIHDR = function(width, height) {
+      let buf = Buffer.alloc(13);
+      buf.writeUInt32BE(width, 0);
+      buf.writeUInt32BE(height, 4);
+      buf[8] = this._options.bitDepth;
+      buf[9] = this._options.colorType;
+      buf[10] = 0;
+      buf[11] = 0;
+      buf[12] = 0;
+      return this._packChunk(constants4.TYPE_IHDR, buf);
+    };
+    Packer.prototype.packIDAT = function(data) {
+      return this._packChunk(constants4.TYPE_IDAT, data);
+    };
+    Packer.prototype.packIEND = function() {
+      return this._packChunk(constants4.TYPE_IEND, null);
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/packer-async.js
+var require_packer_async = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/packer-async.js"(exports, module) {
+    "use strict";
+    var util = __require("util");
+    var Stream = __require("stream");
+    var constants4 = require_constants();
+    var Packer = require_packer();
+    var PackerAsync = module.exports = function(opt) {
+      Stream.call(this);
+      let options = opt || {};
+      this._packer = new Packer(options);
+      this._deflate = this._packer.createDeflate();
+      this.readable = true;
+    };
+    util.inherits(PackerAsync, Stream);
+    PackerAsync.prototype.pack = function(data, width, height, gamma) {
+      this.emit("data", Buffer.from(constants4.PNG_SIGNATURE));
+      this.emit("data", this._packer.packIHDR(width, height));
+      if (gamma) {
+        this.emit("data", this._packer.packGAMA(gamma));
+      }
+      let filteredData = this._packer.filterData(data, width, height);
+      this._deflate.on("error", this.emit.bind(this, "error"));
+      this._deflate.on(
+        "data",
+        function(compressedData) {
+          this.emit("data", this._packer.packIDAT(compressedData));
+        }.bind(this)
+      );
+      this._deflate.on(
+        "end",
+        function() {
+          this.emit("data", this._packer.packIEND());
+          this.emit("end");
+        }.bind(this)
+      );
+      this._deflate.end(filteredData);
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/sync-inflate.js
+var require_sync_inflate = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/sync-inflate.js"(exports, module) {
+    "use strict";
+    var assert = __require("assert").ok;
+    var zlib = __require("zlib");
+    var util = __require("util");
+    var kMaxLength = __require("buffer").kMaxLength;
+    function Inflate(opts) {
+      if (!(this instanceof Inflate)) {
+        return new Inflate(opts);
+      }
+      if (opts && opts.chunkSize < zlib.Z_MIN_CHUNK) {
+        opts.chunkSize = zlib.Z_MIN_CHUNK;
+      }
+      zlib.Inflate.call(this, opts);
+      this._offset = this._offset === void 0 ? this._outOffset : this._offset;
+      this._buffer = this._buffer || this._outBuffer;
+      if (opts && opts.maxLength != null) {
+        this._maxLength = opts.maxLength;
+      }
+    }
+    __name(Inflate, "Inflate");
+    function createInflate(opts) {
+      return new Inflate(opts);
+    }
+    __name(createInflate, "createInflate");
+    function _close(engine, callback) {
+      if (callback) {
+        process.nextTick(callback);
+      }
+      if (!engine._handle) {
+        return;
+      }
+      engine._handle.close();
+      engine._handle = null;
+    }
+    __name(_close, "_close");
+    Inflate.prototype._processChunk = function(chunk2, flushFlag, asyncCb) {
+      if (typeof asyncCb === "function") {
+        return zlib.Inflate._processChunk.call(this, chunk2, flushFlag, asyncCb);
+      }
+      let self = this;
+      let availInBefore = chunk2 && chunk2.length;
+      let availOutBefore = this._chunkSize - this._offset;
+      let leftToInflate = this._maxLength;
+      let inOff = 0;
+      let buffers = [];
+      let nread = 0;
+      let error2;
+      this.on("error", function(err) {
+        error2 = err;
+      });
+      function handleChunk(availInAfter, availOutAfter) {
+        if (self._hadError) {
+          return;
+        }
+        let have = availOutBefore - availOutAfter;
+        assert(have >= 0, "have should not go down");
+        if (have > 0) {
+          let out = self._buffer.slice(self._offset, self._offset + have);
+          self._offset += have;
+          if (out.length > leftToInflate) {
+            out = out.slice(0, leftToInflate);
+          }
+          buffers.push(out);
+          nread += out.length;
+          leftToInflate -= out.length;
+          if (leftToInflate === 0) {
+            return false;
+          }
+        }
+        if (availOutAfter === 0 || self._offset >= self._chunkSize) {
+          availOutBefore = self._chunkSize;
+          self._offset = 0;
+          self._buffer = Buffer.allocUnsafe(self._chunkSize);
+        }
+        if (availOutAfter === 0) {
+          inOff += availInBefore - availInAfter;
+          availInBefore = availInAfter;
+          return true;
+        }
+        return false;
+      }
+      __name(handleChunk, "handleChunk");
+      assert(this._handle, "zlib binding closed");
+      let res;
+      do {
+        res = this._handle.writeSync(
+          flushFlag,
+          chunk2,
+          // in
+          inOff,
+          // in_off
+          availInBefore,
+          // in_len
+          this._buffer,
+          // out
+          this._offset,
+          //out_off
+          availOutBefore
+        );
+        res = res || this._writeState;
+      } while (!this._hadError && handleChunk(res[0], res[1]));
+      if (this._hadError) {
+        throw error2;
+      }
+      if (nread >= kMaxLength) {
+        _close(this);
+        throw new RangeError(
+          "Cannot create final Buffer. It would be larger than 0x" + kMaxLength.toString(16) + " bytes"
+        );
+      }
+      let buf = Buffer.concat(buffers, nread);
+      _close(this);
+      return buf;
+    };
+    util.inherits(Inflate, zlib.Inflate);
+    function zlibBufferSync(engine, buffer) {
+      if (typeof buffer === "string") {
+        buffer = Buffer.from(buffer);
+      }
+      if (!(buffer instanceof Buffer)) {
+        throw new TypeError("Not a string or buffer");
+      }
+      let flushFlag = engine._finishFlushFlag;
+      if (flushFlag == null) {
+        flushFlag = zlib.Z_FINISH;
+      }
+      return engine._processChunk(buffer, flushFlag);
+    }
+    __name(zlibBufferSync, "zlibBufferSync");
+    function inflateSync2(buffer, opts) {
+      return zlibBufferSync(new Inflate(opts), buffer);
+    }
+    __name(inflateSync2, "inflateSync");
+    module.exports = exports = inflateSync2;
+    exports.Inflate = Inflate;
+    exports.createInflate = createInflate;
+    exports.inflateSync = inflateSync2;
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/sync-reader.js
+var require_sync_reader = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/sync-reader.js"(exports, module) {
+    "use strict";
+    var SyncReader = module.exports = function(buffer) {
+      this._buffer = buffer;
+      this._reads = [];
+    };
+    SyncReader.prototype.read = function(length, callback) {
+      this._reads.push({
+        length: Math.abs(length),
+        // if length < 0 then at most this length
+        allowLess: length < 0,
+        func: callback
+      });
+    };
+    SyncReader.prototype.process = function() {
+      while (this._reads.length > 0 && this._buffer.length) {
+        let read = this._reads[0];
+        if (this._buffer.length && (this._buffer.length >= read.length || read.allowLess)) {
+          this._reads.shift();
+          let buf = this._buffer;
+          this._buffer = buf.slice(read.length);
+          read.func.call(this, buf.slice(0, read.length));
+        } else {
+          break;
+        }
+      }
+      if (this._reads.length > 0) {
+        return new Error("There are some read requests waitng on finished stream");
+      }
+      if (this._buffer.length > 0) {
+        return new Error("unrecognised content at end of stream");
+      }
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/filter-parse-sync.js
+var require_filter_parse_sync = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/filter-parse-sync.js"(exports) {
+    "use strict";
+    var SyncReader = require_sync_reader();
+    var Filter = require_filter_parse();
+    exports.process = function(inBuffer, bitmapInfo) {
+      let outBuffers = [];
+      let reader = new SyncReader(inBuffer);
+      let filter = new Filter(bitmapInfo, {
+        read: reader.read.bind(reader),
+        write: /* @__PURE__ */ __name(function(bufferPart) {
+          outBuffers.push(bufferPart);
+        }, "write"),
+        complete: /* @__PURE__ */ __name(function() {
+        }, "complete")
+      });
+      filter.start();
+      reader.process();
+      return Buffer.concat(outBuffers);
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/parser-sync.js
+var require_parser_sync = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/parser-sync.js"(exports, module) {
+    "use strict";
+    var hasSyncZlib = true;
+    var zlib = __require("zlib");
+    var inflateSync2 = require_sync_inflate();
+    if (!zlib.deflateSync) {
+      hasSyncZlib = false;
+    }
+    var SyncReader = require_sync_reader();
+    var FilterSync = require_filter_parse_sync();
+    var Parser = require_parser2();
+    var bitmapper = require_bitmapper();
+    var formatNormaliser = require_format_normaliser();
+    module.exports = function(buffer, options) {
+      if (!hasSyncZlib) {
+        throw new Error(
+          "To use the sync capability of this library in old node versions, please pin pngjs to v2.3.0"
+        );
+      }
+      let err;
+      function handleError(_err_) {
+        err = _err_;
+      }
+      __name(handleError, "handleError");
+      let metaData;
+      function handleMetaData(_metaData_) {
+        metaData = _metaData_;
+      }
+      __name(handleMetaData, "handleMetaData");
+      function handleTransColor(transColor) {
+        metaData.transColor = transColor;
+      }
+      __name(handleTransColor, "handleTransColor");
+      function handlePalette(palette) {
+        metaData.palette = palette;
+      }
+      __name(handlePalette, "handlePalette");
+      function handleSimpleTransparency() {
+        metaData.alpha = true;
+      }
+      __name(handleSimpleTransparency, "handleSimpleTransparency");
+      let gamma;
+      function handleGamma(_gamma_) {
+        gamma = _gamma_;
+      }
+      __name(handleGamma, "handleGamma");
+      let inflateDataList = [];
+      function handleInflateData(inflatedData2) {
+        inflateDataList.push(inflatedData2);
+      }
+      __name(handleInflateData, "handleInflateData");
+      let reader = new SyncReader(buffer);
+      let parser = new Parser(options, {
+        read: reader.read.bind(reader),
+        error: handleError,
+        metadata: handleMetaData,
+        gamma: handleGamma,
+        palette: handlePalette,
+        transColor: handleTransColor,
+        inflateData: handleInflateData,
+        simpleTransparency: handleSimpleTransparency
+      });
+      parser.start();
+      reader.process();
+      if (err) {
+        throw err;
+      }
+      let inflateData = Buffer.concat(inflateDataList);
+      inflateDataList.length = 0;
+      let inflatedData;
+      if (metaData.interlace) {
+        inflatedData = zlib.inflateSync(inflateData);
+      } else {
+        let rowSize = (metaData.width * metaData.bpp * metaData.depth + 7 >> 3) + 1;
+        let imageSize = rowSize * metaData.height;
+        inflatedData = inflateSync2(inflateData, {
+          chunkSize: imageSize,
+          maxLength: imageSize
+        });
+      }
+      inflateData = null;
+      if (!inflatedData || !inflatedData.length) {
+        throw new Error("bad png - invalid inflate data response");
+      }
+      let unfilteredData = FilterSync.process(inflatedData, metaData);
+      inflateData = null;
+      let bitmapData = bitmapper.dataToBitMap(unfilteredData, metaData);
+      unfilteredData = null;
+      let normalisedBitmapData = formatNormaliser(bitmapData, metaData);
+      metaData.data = normalisedBitmapData;
+      metaData.gamma = gamma || 0;
+      return metaData;
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/packer-sync.js
+var require_packer_sync = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/packer-sync.js"(exports, module) {
+    "use strict";
+    var hasSyncZlib = true;
+    var zlib = __require("zlib");
+    if (!zlib.deflateSync) {
+      hasSyncZlib = false;
+    }
+    var constants4 = require_constants();
+    var Packer = require_packer();
+    module.exports = function(metaData, opt) {
+      if (!hasSyncZlib) {
+        throw new Error(
+          "To use the sync capability of this library in old node versions, please pin pngjs to v2.3.0"
+        );
+      }
+      let options = opt || {};
+      let packer = new Packer(options);
+      let chunks = [];
+      chunks.push(Buffer.from(constants4.PNG_SIGNATURE));
+      chunks.push(packer.packIHDR(metaData.width, metaData.height));
+      if (metaData.gamma) {
+        chunks.push(packer.packGAMA(metaData.gamma));
+      }
+      let filteredData = packer.filterData(
+        metaData.data,
+        metaData.width,
+        metaData.height
+      );
+      let compressedData = zlib.deflateSync(
+        filteredData,
+        packer.getDeflateOptions()
+      );
+      filteredData = null;
+      if (!compressedData || !compressedData.length) {
+        throw new Error("bad png - invalid compressed data response");
+      }
+      chunks.push(packer.packIDAT(compressedData));
+      chunks.push(packer.packIEND());
+      return Buffer.concat(chunks);
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/png-sync.js
+var require_png_sync = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/png-sync.js"(exports) {
+    "use strict";
+    var parse6 = require_parser_sync();
+    var pack = require_packer_sync();
+    exports.read = function(buffer, options) {
+      return parse6(buffer, options || {});
+    };
+    exports.write = function(png, options) {
+      return pack(png, options);
+    };
+  }
+});
+
+// node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/png.js
+var require_png = __commonJS({
+  "node_modules/.pnpm/pngjs@5.0.0/node_modules/pngjs/lib/png.js"(exports) {
+    "use strict";
+    var util = __require("util");
+    var Stream = __require("stream");
+    var Parser = require_parser_async();
+    var Packer = require_packer_async();
+    var PNGSync = require_png_sync();
+    var PNG = exports.PNG = function(options) {
+      Stream.call(this);
+      options = options || {};
+      this.width = options.width | 0;
+      this.height = options.height | 0;
+      this.data = this.width > 0 && this.height > 0 ? Buffer.alloc(4 * this.width * this.height) : null;
+      if (options.fill && this.data) {
+        this.data.fill(0);
+      }
+      this.gamma = 0;
+      this.readable = this.writable = true;
+      this._parser = new Parser(options);
+      this._parser.on("error", this.emit.bind(this, "error"));
+      this._parser.on("close", this._handleClose.bind(this));
+      this._parser.on("metadata", this._metadata.bind(this));
+      this._parser.on("gamma", this._gamma.bind(this));
+      this._parser.on(
+        "parsed",
+        function(data) {
+          this.data = data;
+          this.emit("parsed", data);
+        }.bind(this)
+      );
+      this._packer = new Packer(options);
+      this._packer.on("data", this.emit.bind(this, "data"));
+      this._packer.on("end", this.emit.bind(this, "end"));
+      this._parser.on("close", this._handleClose.bind(this));
+      this._packer.on("error", this.emit.bind(this, "error"));
+    };
+    util.inherits(PNG, Stream);
+    PNG.sync = PNGSync;
+    PNG.prototype.pack = function() {
+      if (!this.data || !this.data.length) {
+        this.emit("error", "No data provided");
+        return this;
+      }
+      process.nextTick(
+        function() {
+          this._packer.pack(this.data, this.width, this.height, this.gamma);
+        }.bind(this)
+      );
+      return this;
+    };
+    PNG.prototype.parse = function(data, callback) {
+      if (callback) {
+        let onParsed, onError;
+        onParsed = function(parsedData) {
+          this.removeListener("error", onError);
+          this.data = parsedData;
+          callback(null, this);
+        }.bind(this);
+        onError = function(err) {
+          this.removeListener("parsed", onParsed);
+          callback(err, null);
+        }.bind(this);
+        this.once("parsed", onParsed);
+        this.once("error", onError);
+      }
+      this.end(data);
+      return this;
+    };
+    PNG.prototype.write = function(data) {
+      this._parser.write(data);
+      return true;
+    };
+    PNG.prototype.end = function(data) {
+      this._parser.end(data);
+    };
+    PNG.prototype._metadata = function(metadata) {
+      this.width = metadata.width;
+      this.height = metadata.height;
+      this.emit("metadata", metadata);
+    };
+    PNG.prototype._gamma = function(gamma) {
+      this.gamma = gamma;
+    };
+    PNG.prototype._handleClose = function() {
+      if (!this._parser.writable && !this._packer.readable) {
+        this.emit("close");
+      }
+    };
+    PNG.bitblt = function(src, dst, srcX, srcY, width, height, deltaX, deltaY) {
+      srcX |= 0;
+      srcY |= 0;
+      width |= 0;
+      height |= 0;
+      deltaX |= 0;
+      deltaY |= 0;
+      if (srcX > src.width || srcY > src.height || srcX + width > src.width || srcY + height > src.height) {
+        throw new Error("bitblt reading outside image");
+      }
+      if (deltaX > dst.width || deltaY > dst.height || deltaX + width > dst.width || deltaY + height > dst.height) {
+        throw new Error("bitblt writing outside image");
+      }
+      for (let y = 0; y < height; y++) {
+        src.data.copy(
+          dst.data,
+          (deltaY + y) * dst.width + deltaX << 2,
+          (srcY + y) * src.width + srcX << 2,
+          (srcY + y) * src.width + srcX + width << 2
+        );
+      }
+    };
+    PNG.prototype.bitblt = function(dst, srcX, srcY, width, height, deltaX, deltaY) {
+      PNG.bitblt(this, dst, srcX, srcY, width, height, deltaX, deltaY);
+      return this;
+    };
+    PNG.adjustGamma = function(src) {
+      if (src.gamma) {
+        for (let y = 0; y < src.height; y++) {
+          for (let x = 0; x < src.width; x++) {
+            let idx = src.width * y + x << 2;
+            for (let i = 0; i < 3; i++) {
+              let sample = src.data[idx + i] / 255;
+              sample = Math.pow(sample, 1 / 2.2 / src.gamma);
+              src.data[idx + i] = Math.round(sample * 255);
+            }
+          }
+        }
+        src.gamma = 0;
+      }
+    };
+    PNG.prototype.adjustGamma = function() {
+      PNG.adjustGamma(this);
+    };
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/utils.js
+var require_utils2 = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/utils.js"(exports) {
+    function hex2rgba(hex) {
+      if (typeof hex === "number") {
+        hex = hex.toString();
+      }
+      if (typeof hex !== "string") {
+        throw new Error("Color should be defined as hex string");
+      }
+      let hexCode = hex.slice().replace("#", "").split("");
+      if (hexCode.length < 3 || hexCode.length === 5 || hexCode.length > 8) {
+        throw new Error("Invalid hex color: " + hex);
+      }
+      if (hexCode.length === 3 || hexCode.length === 4) {
+        hexCode = Array.prototype.concat.apply([], hexCode.map(function(c) {
+          return [c, c];
+        }));
+      }
+      if (hexCode.length === 6) hexCode.push("F", "F");
+      const hexValue = parseInt(hexCode.join(""), 16);
+      return {
+        r: hexValue >> 24 & 255,
+        g: hexValue >> 16 & 255,
+        b: hexValue >> 8 & 255,
+        a: hexValue & 255,
+        hex: "#" + hexCode.slice(0, 6).join("")
+      };
+    }
+    __name(hex2rgba, "hex2rgba");
+    exports.getOptions = /* @__PURE__ */ __name(function getOptions(options) {
+      if (!options) options = {};
+      if (!options.color) options.color = {};
+      const margin = typeof options.margin === "undefined" || options.margin === null || options.margin < 0 ? 4 : options.margin;
+      const width = options.width && options.width >= 21 ? options.width : void 0;
+      const scale = options.scale || 4;
+      return {
+        width,
+        scale: width ? 4 : scale,
+        margin,
+        color: {
+          dark: hex2rgba(options.color.dark || "#000000ff"),
+          light: hex2rgba(options.color.light || "#ffffffff")
+        },
+        type: options.type,
+        rendererOpts: options.rendererOpts || {}
+      };
+    }, "getOptions");
+    exports.getScale = /* @__PURE__ */ __name(function getScale(qrSize, opts) {
+      return opts.width && opts.width >= qrSize + opts.margin * 2 ? opts.width / (qrSize + opts.margin * 2) : opts.scale;
+    }, "getScale");
+    exports.getImageWidth = /* @__PURE__ */ __name(function getImageWidth(qrSize, opts) {
+      const scale = exports.getScale(qrSize, opts);
+      return Math.floor((qrSize + opts.margin * 2) * scale);
+    }, "getImageWidth");
+    exports.qrToImageData = /* @__PURE__ */ __name(function qrToImageData(imgData, qr, opts) {
+      const size = qr.modules.size;
+      const data = qr.modules.data;
+      const scale = exports.getScale(size, opts);
+      const symbolSize = Math.floor((size + opts.margin * 2) * scale);
+      const scaledMargin = opts.margin * scale;
+      const palette = [opts.color.light, opts.color.dark];
+      for (let i = 0; i < symbolSize; i++) {
+        for (let j = 0; j < symbolSize; j++) {
+          let posDst = (i * symbolSize + j) * 4;
+          let pxColor = opts.color.light;
+          if (i >= scaledMargin && j >= scaledMargin && i < symbolSize - scaledMargin && j < symbolSize - scaledMargin) {
+            const iSrc = Math.floor((i - scaledMargin) / scale);
+            const jSrc = Math.floor((j - scaledMargin) / scale);
+            pxColor = palette[data[iSrc * size + jSrc] ? 1 : 0];
+          }
+          imgData[posDst++] = pxColor.r;
+          imgData[posDst++] = pxColor.g;
+          imgData[posDst++] = pxColor.b;
+          imgData[posDst] = pxColor.a;
+        }
+      }
+    }, "qrToImageData");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/png.js
+var require_png2 = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/png.js"(exports) {
+    var fs = __require("fs");
+    var PNG = require_png().PNG;
+    var Utils = require_utils2();
+    exports.render = /* @__PURE__ */ __name(function render2(qrData, options) {
+      const opts = Utils.getOptions(options);
+      const pngOpts = opts.rendererOpts;
+      const size = Utils.getImageWidth(qrData.modules.size, opts);
+      pngOpts.width = size;
+      pngOpts.height = size;
+      const pngImage = new PNG(pngOpts);
+      Utils.qrToImageData(pngImage.data, qrData, opts);
+      return pngImage;
+    }, "render");
+    exports.renderToDataURL = /* @__PURE__ */ __name(function renderToDataURL(qrData, options, cb) {
+      if (typeof cb === "undefined") {
+        cb = options;
+        options = void 0;
+      }
+      exports.renderToBuffer(qrData, options, function(err, output) {
+        if (err) cb(err);
+        let url = "data:image/png;base64,";
+        url += output.toString("base64");
+        cb(null, url);
+      });
+    }, "renderToDataURL");
+    exports.renderToBuffer = /* @__PURE__ */ __name(function renderToBuffer(qrData, options, cb) {
+      if (typeof cb === "undefined") {
+        cb = options;
+        options = void 0;
+      }
+      const png = exports.render(qrData, options);
+      const buffer = [];
+      png.on("error", cb);
+      png.on("data", function(data) {
+        buffer.push(data);
+      });
+      png.on("end", function() {
+        cb(null, Buffer.concat(buffer));
+      });
+      png.pack();
+    }, "renderToBuffer");
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path33, qrData, options, cb) {
+      if (typeof cb === "undefined") {
+        cb = options;
+        options = void 0;
+      }
+      let called = false;
+      const done = /* @__PURE__ */ __name((...args) => {
+        if (called) return;
+        called = true;
+        cb.apply(null, args);
+      }, "done");
+      const stream = fs.createWriteStream(path33);
+      stream.on("error", done);
+      stream.on("close", done);
+      exports.renderToFileStream(stream, qrData, options);
+    }, "renderToFile");
+    exports.renderToFileStream = /* @__PURE__ */ __name(function renderToFileStream(stream, qrData, options) {
+      const png = exports.render(qrData, options);
+      png.pack().pipe(stream);
+    }, "renderToFileStream");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/utf8.js
+var require_utf8 = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/utf8.js"(exports) {
+    var Utils = require_utils2();
+    var BLOCK_CHAR = {
+      WW: " ",
+      WB: "\u2584",
+      BB: "\u2588",
+      BW: "\u2580"
+    };
+    var INVERTED_BLOCK_CHAR = {
+      BB: " ",
+      BW: "\u2584",
+      WW: "\u2588",
+      WB: "\u2580"
+    };
+    function getBlockChar(top, bottom, blocks) {
+      if (top && bottom) return blocks.BB;
+      if (top && !bottom) return blocks.BW;
+      if (!top && bottom) return blocks.WB;
+      return blocks.WW;
+    }
+    __name(getBlockChar, "getBlockChar");
+    exports.render = function(qrData, options, cb) {
+      const opts = Utils.getOptions(options);
+      let blocks = BLOCK_CHAR;
+      if (opts.color.dark.hex === "#ffffff" || opts.color.light.hex === "#000000") {
+        blocks = INVERTED_BLOCK_CHAR;
+      }
+      const size = qrData.modules.size;
+      const data = qrData.modules.data;
+      let output = "";
+      let hMargin = Array(size + opts.margin * 2 + 1).join(blocks.WW);
+      hMargin = Array(opts.margin / 2 + 1).join(hMargin + "\n");
+      const vMargin = Array(opts.margin + 1).join(blocks.WW);
+      output += hMargin;
+      for (let i = 0; i < size; i += 2) {
+        output += vMargin;
+        for (let j = 0; j < size; j++) {
+          const topModule = data[i * size + j];
+          const bottomModule = data[(i + 1) * size + j];
+          output += getBlockChar(topModule, bottomModule, blocks);
+        }
+        output += vMargin + "\n";
+      }
+      output += hMargin.slice(0, -1);
+      if (typeof cb === "function") {
+        cb(null, output);
+      }
+      return output;
+    };
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path33, qrData, options, cb) {
+      if (typeof cb === "undefined") {
+        cb = options;
+        options = void 0;
+      }
+      const fs = __require("fs");
+      const utf8 = exports.render(qrData, options);
+      fs.writeFile(path33, utf8, cb);
+    }, "renderToFile");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/terminal/terminal.js
+var require_terminal = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/terminal/terminal.js"(exports) {
+    exports.render = function(qrData, options, cb) {
+      const size = qrData.modules.size;
+      const data = qrData.modules.data;
+      const black = "\x1B[40m  \x1B[0m";
+      const white = "\x1B[47m  \x1B[0m";
+      let output = "";
+      const hMargin = Array(size + 3).join(white);
+      const vMargin = Array(2).join(white);
+      output += hMargin + "\n";
+      for (let i = 0; i < size; ++i) {
+        output += white;
+        for (let j = 0; j < size; j++) {
+          output += data[i * size + j] ? black : white;
+        }
+        output += vMargin + "\n";
+      }
+      output += hMargin + "\n";
+      if (typeof cb === "function") {
+        cb(null, output);
+      }
+      return output;
+    };
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/terminal/terminal-small.js
+var require_terminal_small = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/terminal/terminal-small.js"(exports) {
+    var backgroundWhite = "\x1B[47m";
+    var backgroundBlack = "\x1B[40m";
+    var foregroundWhite = "\x1B[37m";
+    var foregroundBlack = "\x1B[30m";
+    var reset = "\x1B[0m";
+    var lineSetupNormal = backgroundWhite + foregroundBlack;
+    var lineSetupInverse = backgroundBlack + foregroundWhite;
+    var createPalette = /* @__PURE__ */ __name(function(lineSetup, foregroundWhite2, foregroundBlack2) {
+      return {
+        // 1 ... white, 2 ... black, 0 ... transparent (default)
+        "00": reset + " " + lineSetup,
+        "01": reset + foregroundWhite2 + "\u2584" + lineSetup,
+        "02": reset + foregroundBlack2 + "\u2584" + lineSetup,
+        10: reset + foregroundWhite2 + "\u2580" + lineSetup,
+        11: " ",
+        12: "\u2584",
+        20: reset + foregroundBlack2 + "\u2580" + lineSetup,
+        21: "\u2580",
+        22: "\u2588"
+      };
+    }, "createPalette");
+    var mkCodePixel = /* @__PURE__ */ __name(function(modules, size, x, y) {
+      const sizePlus = size + 1;
+      if (x >= sizePlus || y >= sizePlus || y < -1 || x < -1) return "0";
+      if (x >= size || y >= size || y < 0 || x < 0) return "1";
+      const idx = y * size + x;
+      return modules[idx] ? "2" : "1";
+    }, "mkCodePixel");
+    var mkCode = /* @__PURE__ */ __name(function(modules, size, x, y) {
+      return mkCodePixel(modules, size, x, y) + mkCodePixel(modules, size, x, y + 1);
+    }, "mkCode");
+    exports.render = function(qrData, options, cb) {
+      const size = qrData.modules.size;
+      const data = qrData.modules.data;
+      const inverse = !!(options && options.inverse);
+      const lineSetup = options && options.inverse ? lineSetupInverse : lineSetupNormal;
+      const white = inverse ? foregroundBlack : foregroundWhite;
+      const black = inverse ? foregroundWhite : foregroundBlack;
+      const palette = createPalette(lineSetup, white, black);
+      const newLine = reset + "\n" + lineSetup;
+      let output = lineSetup;
+      for (let y = -1; y < size + 1; y += 2) {
+        for (let x = -1; x < size; x++) {
+          output += palette[mkCode(data, size, x, y)];
+        }
+        output += palette[mkCode(data, size, size, y)] + newLine;
+      }
+      output += reset;
+      if (typeof cb === "function") {
+        cb(null, output);
+      }
+      return output;
+    };
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/terminal.js
+var require_terminal2 = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/terminal.js"(exports) {
+    var big = require_terminal();
+    var small = require_terminal_small();
+    exports.render = function(qrData, options, cb) {
+      if (options && options.small) {
+        return small.render(qrData, options, cb);
+      }
+      return big.render(qrData, options, cb);
+    };
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/svg-tag.js
+var require_svg_tag = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/svg-tag.js"(exports) {
+    var Utils = require_utils2();
+    function getColorAttrib(color, attrib) {
+      const alpha = color.a / 255;
+      const str2 = attrib + '="' + color.hex + '"';
+      return alpha < 1 ? str2 + " " + attrib + '-opacity="' + alpha.toFixed(2).slice(1) + '"' : str2;
+    }
+    __name(getColorAttrib, "getColorAttrib");
+    function svgCmd(cmd, x, y) {
+      let str2 = cmd + x;
+      if (typeof y !== "undefined") str2 += " " + y;
+      return str2;
+    }
+    __name(svgCmd, "svgCmd");
+    function qrToPath(data, size, margin) {
+      let path33 = "";
+      let moveBy = 0;
+      let newRow = false;
+      let lineLength = 0;
+      for (let i = 0; i < data.length; i++) {
+        const col = Math.floor(i % size);
+        const row = Math.floor(i / size);
+        if (!col && !newRow) newRow = true;
+        if (data[i]) {
+          lineLength++;
+          if (!(i > 0 && col > 0 && data[i - 1])) {
+            path33 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            moveBy = 0;
+            newRow = false;
+          }
+          if (!(col + 1 < size && data[i + 1])) {
+            path33 += svgCmd("h", lineLength);
+            lineLength = 0;
+          }
+        } else {
+          moveBy++;
+        }
+      }
+      return path33;
+    }
+    __name(qrToPath, "qrToPath");
+    exports.render = /* @__PURE__ */ __name(function render2(qrData, options, cb) {
+      const opts = Utils.getOptions(options);
+      const size = qrData.modules.size;
+      const data = qrData.modules.data;
+      const qrcodesize = size + opts.margin * 2;
+      const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
+      const path33 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
+      const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path33 + "</svg>\n";
+      if (typeof cb === "function") {
+        cb(null, svgTag);
+      }
+      return svgTag;
+    }, "render");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/svg.js
+var require_svg = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/svg.js"(exports) {
+    var svgTagRenderer = require_svg_tag();
+    exports.render = svgTagRenderer.render;
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path33, qrData, options, cb) {
+      if (typeof cb === "undefined") {
+        cb = options;
+        options = void 0;
+      }
+      const fs = __require("fs");
+      const svgTag = exports.render(qrData, options);
+      const xmlStr = '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svgTag;
+      fs.writeFile(path33, xmlStr, cb);
+    }, "renderToFile");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/canvas.js
+var require_canvas = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/canvas.js"(exports) {
+    var Utils = require_utils2();
+    function clearCanvas(ctx, canvas, size) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!canvas.style) canvas.style = {};
+      canvas.height = size;
+      canvas.width = size;
+      canvas.style.height = size + "px";
+      canvas.style.width = size + "px";
+    }
+    __name(clearCanvas, "clearCanvas");
+    function getCanvasElement() {
+      try {
+        return document.createElement("canvas");
+      } catch (e) {
+        throw new Error("You need to specify a canvas element");
+      }
+    }
+    __name(getCanvasElement, "getCanvasElement");
+    exports.render = /* @__PURE__ */ __name(function render2(qrData, canvas, options) {
+      let opts = options;
+      let canvasEl = canvas;
+      if (typeof opts === "undefined" && (!canvas || !canvas.getContext)) {
+        opts = canvas;
+        canvas = void 0;
+      }
+      if (!canvas) {
+        canvasEl = getCanvasElement();
+      }
+      opts = Utils.getOptions(opts);
+      const size = Utils.getImageWidth(qrData.modules.size, opts);
+      const ctx = canvasEl.getContext("2d");
+      const image = ctx.createImageData(size, size);
+      Utils.qrToImageData(image.data, qrData, opts);
+      clearCanvas(ctx, canvasEl, size);
+      ctx.putImageData(image, 0, 0);
+      return canvasEl;
+    }, "render");
+    exports.renderToDataURL = /* @__PURE__ */ __name(function renderToDataURL(qrData, canvas, options) {
+      let opts = options;
+      if (typeof opts === "undefined" && (!canvas || !canvas.getContext)) {
+        opts = canvas;
+        canvas = void 0;
+      }
+      if (!opts) opts = {};
+      const canvasEl = exports.render(qrData, canvas, opts);
+      const type = opts.type || "image/png";
+      const rendererOpts = opts.rendererOpts || {};
+      return canvasEl.toDataURL(type, rendererOpts.quality);
+    }, "renderToDataURL");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/browser.js
+var require_browser = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/browser.js"(exports) {
+    var canPromise = require_can_promise();
+    var QRCode2 = require_qrcode();
+    var CanvasRenderer = require_canvas();
+    var SvgRenderer = require_svg_tag();
+    function renderCanvas(renderFunc, canvas, text9, opts, cb) {
+      const args = [].slice.call(arguments, 1);
+      const argsNum = args.length;
+      const isLastArgCb = typeof args[argsNum - 1] === "function";
+      if (!isLastArgCb && !canPromise()) {
+        throw new Error("Callback required as last argument");
+      }
+      if (isLastArgCb) {
+        if (argsNum < 2) {
+          throw new Error("Too few arguments provided");
+        }
+        if (argsNum === 2) {
+          cb = text9;
+          text9 = canvas;
+          canvas = opts = void 0;
+        } else if (argsNum === 3) {
+          if (canvas.getContext && typeof cb === "undefined") {
+            cb = opts;
+            opts = void 0;
+          } else {
+            cb = opts;
+            opts = text9;
+            text9 = canvas;
+            canvas = void 0;
+          }
+        }
+      } else {
+        if (argsNum < 1) {
+          throw new Error("Too few arguments provided");
+        }
+        if (argsNum === 1) {
+          text9 = canvas;
+          canvas = opts = void 0;
+        } else if (argsNum === 2 && !canvas.getContext) {
+          opts = text9;
+          text9 = canvas;
+          canvas = void 0;
+        }
+        return new Promise(function(resolve2, reject) {
+          try {
+            const data = QRCode2.create(text9, opts);
+            resolve2(renderFunc(data, canvas, opts));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      }
+      try {
+        const data = QRCode2.create(text9, opts);
+        cb(null, renderFunc(data, canvas, opts));
+      } catch (e) {
+        cb(e);
+      }
+    }
+    __name(renderCanvas, "renderCanvas");
+    exports.create = QRCode2.create;
+    exports.toCanvas = renderCanvas.bind(null, CanvasRenderer.render);
+    exports.toDataURL = renderCanvas.bind(null, CanvasRenderer.renderToDataURL);
+    exports.toString = renderCanvas.bind(null, function(data, _, opts) {
+      return SvgRenderer.render(data, opts);
+    });
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/server.js
+var require_server = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/server.js"(exports) {
+    var canPromise = require_can_promise();
+    var QRCode2 = require_qrcode();
+    var PngRenderer = require_png2();
+    var Utf8Renderer = require_utf8();
+    var TerminalRenderer = require_terminal2();
+    var SvgRenderer = require_svg();
+    function checkParams(text9, opts, cb) {
+      if (typeof text9 === "undefined") {
+        throw new Error("String required as first argument");
+      }
+      if (typeof cb === "undefined") {
+        cb = opts;
+        opts = {};
+      }
+      if (typeof cb !== "function") {
+        if (!canPromise()) {
+          throw new Error("Callback required as last argument");
+        } else {
+          opts = cb || {};
+          cb = null;
+        }
+      }
+      return {
+        opts,
+        cb
+      };
+    }
+    __name(checkParams, "checkParams");
+    function getTypeFromFilename(path33) {
+      return path33.slice((path33.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
+    }
+    __name(getTypeFromFilename, "getTypeFromFilename");
+    function getRendererFromType(type) {
+      switch (type) {
+        case "svg":
+          return SvgRenderer;
+        case "txt":
+        case "utf8":
+          return Utf8Renderer;
+        case "png":
+        case "image/png":
+        default:
+          return PngRenderer;
+      }
+    }
+    __name(getRendererFromType, "getRendererFromType");
+    function getStringRendererFromType(type) {
+      switch (type) {
+        case "svg":
+          return SvgRenderer;
+        case "terminal":
+          return TerminalRenderer;
+        case "utf8":
+        default:
+          return Utf8Renderer;
+      }
+    }
+    __name(getStringRendererFromType, "getStringRendererFromType");
+    function render2(renderFunc, text9, params) {
+      if (!params.cb) {
+        return new Promise(function(resolve2, reject) {
+          try {
+            const data = QRCode2.create(text9, params.opts);
+            return renderFunc(data, params.opts, function(err, data2) {
+              return err ? reject(err) : resolve2(data2);
+            });
+          } catch (e) {
+            reject(e);
+          }
+        });
+      }
+      try {
+        const data = QRCode2.create(text9, params.opts);
+        return renderFunc(data, params.opts, params.cb);
+      } catch (e) {
+        params.cb(e);
+      }
+    }
+    __name(render2, "render");
+    exports.create = QRCode2.create;
+    exports.toCanvas = require_browser().toCanvas;
+    exports.toString = /* @__PURE__ */ __name(function toString(text9, opts, cb) {
+      const params = checkParams(text9, opts, cb);
+      const type = params.opts ? params.opts.type : void 0;
+      const renderer = getStringRendererFromType(type);
+      return render2(renderer.render, text9, params);
+    }, "toString");
+    exports.toDataURL = /* @__PURE__ */ __name(function toDataURL(text9, opts, cb) {
+      const params = checkParams(text9, opts, cb);
+      const renderer = getRendererFromType(params.opts.type);
+      return render2(renderer.renderToDataURL, text9, params);
+    }, "toDataURL");
+    exports.toBuffer = /* @__PURE__ */ __name(function toBuffer(text9, opts, cb) {
+      const params = checkParams(text9, opts, cb);
+      const renderer = getRendererFromType(params.opts.type);
+      return render2(renderer.renderToBuffer, text9, params);
+    }, "toBuffer");
+    exports.toFile = /* @__PURE__ */ __name(function toFile(path33, text9, opts, cb) {
+      if (typeof path33 !== "string" || !(typeof text9 === "string" || typeof text9 === "object")) {
+        throw new Error("Invalid argument");
+      }
+      if (arguments.length < 3 && !canPromise()) {
+        throw new Error("Too few arguments provided");
+      }
+      const params = checkParams(text9, opts, cb);
+      const type = params.opts.type || getTypeFromFilename(path33);
+      const renderer = getRendererFromType(type);
+      const renderToFile = renderer.renderToFile.bind(null, path33);
+      return render2(renderToFile, text9, params);
+    }, "toFile");
+    exports.toFileStream = /* @__PURE__ */ __name(function toFileStream(stream, text9, opts) {
+      if (arguments.length < 2) {
+        throw new Error("Too few arguments provided");
+      }
+      const params = checkParams(text9, opts, stream.emit.bind(stream, "error"));
+      const renderer = getRendererFromType("png");
+      const renderToFileStream = renderer.renderToFileStream.bind(null, stream);
+      render2(renderToFileStream, text9, params);
+    }, "toFileStream");
+  }
+});
+
+// node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/index.js
+var require_lib = __commonJS({
+  "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/index.js"(exports, module) {
+    module.exports = require_server();
   }
 });
 
@@ -8721,36 +13330,36 @@ var require_decoder = __commonJS({
       }
       __name(constructor, "constructor");
       function buildHuffmanTable(codeLengths, values2) {
-        var k = 0, code5 = [], i, j, length = 16;
+        var k = 0, code6 = [], i, j, length = 16;
         while (length > 0 && !codeLengths[length - 1])
           length--;
-        code5.push({ children: [], index: 0 });
-        var p = code5[0], q;
+        code6.push({ children: [], index: 0 });
+        var p = code6[0], q;
         for (i = 0; i < length; i++) {
           for (j = 0; j < codeLengths[i]; j++) {
-            p = code5.pop();
+            p = code6.pop();
             p.children[p.index] = values2[k];
             while (p.index > 0) {
-              if (code5.length === 0)
+              if (code6.length === 0)
                 throw new Error("Could not recreate Huffman Table");
-              p = code5.pop();
+              p = code6.pop();
             }
             p.index++;
-            code5.push(p);
-            while (code5.length <= i) {
-              code5.push(q = { children: [], index: 0 });
+            code6.push(p);
+            while (code6.length <= i) {
+              code6.push(q = { children: [], index: 0 });
               p.children[p.index] = q.children;
               p = q;
             }
             k++;
           }
           if (i + 1 < length) {
-            code5.push(q = { children: [], index: 0 });
+            code6.push(q = { children: [], index: 0 });
             p.children[p.index] = q.children;
             p = q;
           }
         }
-        return code5[0].children;
+        return code6[0].children;
       }
       __name(buildHuffmanTable, "buildHuffmanTable");
       function decodeScan(data, offset, frame2, components, resetInterval, spectralStart, spectralEnd, successivePrev, successive, opts) {
@@ -8809,8 +13418,8 @@ var require_decoder = __commonJS({
         __name(receiveAndExtend, "receiveAndExtend");
         function decodeBaseline(component2, zz) {
           var t = decodeHuffman(component2.huffmanTableDC);
-          var diff = t === 0 ? 0 : receiveAndExtend(t);
-          zz[0] = component2.pred += diff;
+          var diff2 = t === 0 ? 0 : receiveAndExtend(t);
+          zz[0] = component2.pred += diff2;
           var k2 = 1;
           while (k2 < 64) {
             var rs = decodeHuffman(component2.huffmanTableAC);
@@ -8830,8 +13439,8 @@ var require_decoder = __commonJS({
         __name(decodeBaseline, "decodeBaseline");
         function decodeDCFirst(component2, zz) {
           var t = decodeHuffman(component2.huffmanTableDC);
-          var diff = t === 0 ? 0 : receiveAndExtend(t) << successive;
-          zz[0] = component2.pred += diff;
+          var diff2 = t === 0 ? 0 : receiveAndExtend(t) << successive;
+          zz[0] = component2.pred += diff2;
         }
         __name(decodeDCFirst, "decodeDCFirst");
         function decodeDCSuccessive(component2, zz) {
@@ -9161,9 +13770,9 @@ var require_decoder = __commonJS({
       }
       __name(clampTo8bit, "clampTo8bit");
       constructor.prototype = {
-        load: /* @__PURE__ */ __name(function load(path32) {
+        load: /* @__PURE__ */ __name(function load(path33) {
           var xhr = new XMLHttpRequest();
-          xhr.open("GET", path32, true);
+          xhr.open("GET", path33, true);
           xhr.responseType = "arraybuffer";
           xhr.onload = (function() {
             var data = new Uint8Array(xhr.response || xhr.mozResponseArrayBuffer);
@@ -9173,7 +13782,7 @@ var require_decoder = __commonJS({
           }).bind(this);
           xhr.send(null);
         }, "load"),
-        parse: /* @__PURE__ */ __name(function parse5(data) {
+        parse: /* @__PURE__ */ __name(function parse6(data) {
           var maxResolutionInPixels = this.opts.maxResolutionInMP * 1e3 * 1e3;
           var offset = 0, length = data.length;
           function readUint16() {
@@ -9740,7 +14349,7 @@ var require_filter = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.matchFilter = matchFilter;
-    exports.parse = parse5;
+    exports.parse = parse6;
     exports.preprocess = preprocess;
     var filterQueryCache = /* @__PURE__ */ new Map();
     function matchFilter(filter) {
@@ -9748,7 +14357,7 @@ var require_filter = __commonJS({
       const queries = Array.isArray(filter) ? filter : [filter];
       const key = queries.join(",");
       const predicate = (_a = filterQueryCache.get(key)) !== null && _a !== void 0 ? _a : (() => {
-        const parsed = parse5(queries);
+        const parsed = parse6(queries);
         const pred = compile(parsed);
         filterQueryCache.set(key, pred);
         return pred;
@@ -9756,10 +14365,10 @@ var require_filter = __commonJS({
       return (ctx) => predicate(ctx);
     }
     __name(matchFilter, "matchFilter");
-    function parse5(filter) {
+    function parse6(filter) {
       return Array.isArray(filter) ? filter.map((q) => q.split(":")) : [filter.split(":")];
     }
-    __name(parse5, "parse");
+    __name(parse6, "parse");
     function compile(parsed) {
       const preprocessed = parsed.flatMap((q) => check(q, preprocess(q)));
       const ltree = treeify(preprocessed);
@@ -13758,7 +18367,7 @@ var require_ms = __commonJS({
       options = options || {};
       var type = typeof val;
       if (type === "string" && val.length > 0) {
-        return parse5(val);
+        return parse6(val);
       } else if (type === "number" && isFinite(val)) {
         return options.long ? fmtLong(val) : fmtShort(val);
       }
@@ -13766,7 +18375,7 @@ var require_ms = __commonJS({
         "val is not a non-empty string or a valid number. val=" + JSON.stringify(val)
       );
     };
-    function parse5(str2) {
+    function parse6(str2) {
       str2 = String(str2);
       if (str2.length > 100) {
         return;
@@ -13822,7 +18431,7 @@ var require_ms = __commonJS({
           return void 0;
       }
     }
-    __name(parse5, "parse");
+    __name(parse6, "parse");
     function fmtShort(ms) {
       var msAbs = Math.abs(ms);
       if (msAbs >= d) {
@@ -14054,7 +18663,7 @@ var require_common = __commonJS({
 });
 
 // node_modules/.pnpm/debug@4.4.3/node_modules/debug/src/browser.js
-var require_browser = __commonJS({
+var require_browser2 = __commonJS({
   "node_modules/.pnpm/debug@4.4.3/node_modules/debug/src/browser.js"(exports, module) {
     exports.formatArgs = formatArgs;
     exports.save = save;
@@ -14413,7 +19022,7 @@ var require_node = __commonJS({
 var require_src = __commonJS({
   "node_modules/.pnpm/debug@4.4.3/node_modules/debug/src/index.js"(exports, module) {
     if (typeof process === "undefined" || process.type === "renderer" || process.browser === true || process.__nwjs) {
-      module.exports = require_browser();
+      module.exports = require_browser2();
     } else {
       module.exports = require_node();
     }
@@ -15231,7 +19840,7 @@ var require_abort_controller = __commonJS({
 });
 
 // node_modules/.pnpm/webidl-conversions@3.0.1/node_modules/webidl-conversions/lib/index.js
-var require_lib = __commonJS({
+var require_lib2 = __commonJS({
   "node_modules/.pnpm/webidl-conversions@3.0.1/node_modules/webidl-conversions/lib/index.js"(exports, module) {
     "use strict";
     var conversions = {};
@@ -15387,7 +19996,7 @@ var require_lib = __commonJS({
 });
 
 // node_modules/.pnpm/whatwg-url@5.0.0/node_modules/whatwg-url/lib/utils.js
-var require_utils = __commonJS({
+var require_utils3 = __commonJS({
   "node_modules/.pnpm/whatwg-url@5.0.0/node_modules/whatwg-url/lib/utils.js"(exports, module) {
     "use strict";
     module.exports.mixin = /* @__PURE__ */ __name(function mixin(target, source) {
@@ -16005,14 +20614,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path32 = url.path;
-      if (path32.length === 0) {
+      const path33 = url.path;
+      if (path33.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path32.length === 1 && isNormalizedWindowsDriveLetter(path32[0])) {
+      if (url.scheme === "file" && path33.length === 1 && isNormalizedWindowsDriveLetter(path33[0])) {
         return;
       }
-      path32.pop();
+      path33.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -16858,8 +21467,8 @@ var require_URL_impl = __commonJS({
 var require_URL = __commonJS({
   "node_modules/.pnpm/whatwg-url@5.0.0/node_modules/whatwg-url/lib/URL.js"(exports, module) {
     "use strict";
-    var conversions = require_lib();
-    var utils = require_utils();
+    var conversions = require_lib2();
+    var utils = require_utils3();
     var Impl = require_URL_impl();
     var impl = utils.implSymbol;
     function URL2(url) {
@@ -17054,7 +21663,7 @@ var require_public_api2 = __commonJS({
 });
 
 // node_modules/.pnpm/node-fetch@2.7.0/node_modules/node-fetch/lib/index.js
-var require_lib2 = __commonJS({
+var require_lib3 = __commonJS({
   "node_modules/.pnpm/node-fetch@2.7.0/node_modules/node-fetch/lib/index.js"(exports, module) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -18316,8 +22925,8 @@ var require_lib2 = __commonJS({
       }
     }
     __name(destroyStream, "destroyStream");
-    fetch2.isRedirect = function(code5) {
-      return code5 === 301 || code5 === 302 || code5 === 303 || code5 === 307 || code5 === 308;
+    fetch2.isRedirect = function(code6) {
+      return code6 === 301 || code6 === 302 || code6 === 303 || code6 === 307 || code6 === 308;
     };
     fetch2.Promise = global.Promise;
     module.exports = exports = fetch2;
@@ -18361,7 +22970,7 @@ var require_types_node = __commonJS({
     exports.InputFile = void 0;
     var fs_1 = __require("fs");
     var abort_controller_1 = require_abort_controller();
-    var node_fetch_1 = require_lib2();
+    var node_fetch_1 = require_lib3();
     var path_1 = __require("path");
     var platform_node_1 = require_platform_node();
     var debug = (0, platform_node_1.debug)("grammy:warn");
@@ -18649,7 +23258,7 @@ var require_shim_node = __commonJS({
     Object.defineProperty(exports, "AbortController", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return abort_controller_1.AbortController;
     }, "get") });
-    var node_fetch_1 = require_lib2();
+    var node_fetch_1 = require_lib3();
     Object.defineProperty(exports, "fetch", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return node_fetch_1.default;
     }, "get") });
@@ -22421,7 +27030,7 @@ On the other hand, if you actually know what you're doing and you do need to ins
 });
 
 // node_modules/.pnpm/grammy@1.48.0/node_modules/grammy/out/convenience/constants.js
-var require_constants = __commonJS({
+var require_constants2 = __commonJS({
   "node_modules/.pnpm/grammy@1.48.0/node_modules/grammy/out/convenience/constants.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -24327,11 +28936,11 @@ var require_session = __commonJS({
     __name(timeoutStorage, "timeoutStorage");
     function migrationStorage(storage, migrations) {
       const versions = Object.keys(migrations).map((v) => parseInt(v)).sort((a, b) => a - b);
-      const count3 = versions.length;
-      if (count3 === 0)
+      const count4 = versions.length;
+      if (count4 === 0)
         throw new Error("No migrations given!");
       const earliest = versions[0];
-      const last = count3 - 1;
+      const last = count4 - 1;
       const latest = versions[last];
       const index = /* @__PURE__ */ new Map();
       versions.forEach((v, i) => index.set(v, i));
@@ -24350,7 +28959,7 @@ var require_session = __commonJS({
             return val;
           let { __d: value, v: current = earliest - 1 } = val;
           let i = 1 + ((_a = index.get(current)) !== null && _a !== void 0 ? _a : nextAfter(current));
-          for (; i < count3; i++)
+          for (; i < count4; i++)
             value = migrations[versions[i]](value);
           return { ...val, v: latest, __d: value };
         }, "read"),
@@ -24923,8 +29532,8 @@ var require_webhook = __commonJS({
           }
           const now = Date.now();
           task.finally(() => {
-            const diff = Date.now() - now;
-            debugErr(`Request completed ${diff} ms after timeout!`);
+            const diff2 = Date.now() - now;
+            debugErr(`Request completed ${diff2} ms after timeout!`);
           });
         }, timeout);
         task.then(resolve2).catch(reject).finally(() => clearTimeout(handle2));
@@ -24971,7 +29580,7 @@ var require_mod2 = __commonJS({
     Object.defineProperty(exports, "Context", { enumerable: true, get: /* @__PURE__ */ __name(function() {
       return context_js_1.Context;
     }, "get") });
-    __exportStar(require_constants(), exports);
+    __exportStar(require_constants2(), exports);
     __exportStar(require_inline_query(), exports);
     __exportStar(require_input_media(), exports);
     __exportStar(require_keyboard(), exports);
@@ -25007,12 +29616,124 @@ import { fileURLToPath as fileURLToPath4 } from "node:url";
 import { parseArgs } from "node:util";
 
 // src/shared/config.ts
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml4 = __toESM(require_dist(), 1);
 import { readFileSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 import { inspect } from "node:util";
+
+// src/shared/code-commands.ts
+var DIALOG_MODES = ["restart", "concurrent"];
+var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
+var DEFAULT_CODE_TIMEOUT_MS = 6e4;
+var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
+var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
+var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
+var MAX_CODE_RUNS = 8;
+var OWNER_NOTICE_LIMIT = 20;
+var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
+var TOPIC_CREATE_LIMIT = 5;
+var MAX_WIRE_LINE = 1024 * 1024;
+var CODE_STORAGE_MAX_KEYS = 1e4;
+var CODE_STORAGE_MAX_VALUE = 256 * 1024;
+var PUSH_ANSWER_TTL_MS = 10 * 6e4;
+var MAX_PUSH_DATA = 32 * 1024;
+var INLINE_DEADLINE_MS = 2500;
+var INLINE_RUNS_PER_MINUTE = 60;
+var MAX_INLINE_ANSWER_RESULTS = 50;
+var MAX_INLINE_RESULT_ID = 30;
+var MAX_STASHED_STICKERS = 50;
+var DIALOG_DEFAULT_TIMEOUT_S = 600;
+var DIALOG_MIN_TIMEOUT_S = 10;
+var DIALOG_MAX_TIMEOUT_S = 86400;
+var MAX_DIALOG_STATE = 16 * 1024;
+var MAX_PLACEHOLDER = 64;
+var WIRE_CALLS = [
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "push",
+  "storage",
+  "history",
+  "stickers",
+  "chatAction",
+  "log",
+  "inline",
+  "pick",
+  "dialog",
+  "restart",
+  "reloadConfig",
+  "timer",
+  "answer",
+  "appStorage",
+  "appPush"
+];
+var PUSH_TARGETS = ["triage", "delegate", "agent"];
+var CODE_BUTTON_PREFIX = "cmd:";
+function codeButtonLabel(command, label) {
+  return `${CODE_BUTTON_PREFIX}${command}${label}`;
+}
+__name(codeButtonLabel, "codeButtonLabel");
+function parseCodeButtonLabel(label) {
+  if (!label.startsWith(CODE_BUTTON_PREFIX)) {
+    return void 0;
+  }
+  const rest = label.slice(CODE_BUTTON_PREFIX.length);
+  const end = rest.indexOf("");
+  if (end <= 0) {
+    return void 0;
+  }
+  return { command: rest.slice(0, end), label: rest.slice(end + 1) };
+}
+__name(parseCodeButtonLabel, "parseCodeButtonLabel");
+function parseCommandAnswer(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("the answer must be an object with request");
+  }
+  const map2 = value;
+  if (typeof map2.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map2.request)) {
+    throw new Error("request must be the id from the command request");
+  }
+  if (map2.error !== void 0) {
+    if (typeof map2.error !== "string" || map2.error.trim() === "" || map2.error.length > 1e3) {
+      throw new Error("error must be a non-empty text of up to 1000 characters");
+    }
+    if (map2.text !== void 0 || map2.data !== void 0) {
+      throw new Error("give text and/or data, or error (why there is no answer), not both");
+    }
+    return { request: map2.request, error: map2.error };
+  }
+  if (map2.text !== void 0 && (typeof map2.text !== "string" || map2.text.length > 4096)) {
+    throw new Error("text must be a text of up to 4096 characters");
+  }
+  if (map2.text === void 0 && map2.data === void 0) {
+    throw new Error("give text, data or both, or error (why there is no answer)");
+  }
+  if (map2.data !== void 0 && JSON.stringify(map2.data).length > 256 * 1024) {
+    throw new Error("data must be JSON of at most 256 KiB");
+  }
+  return {
+    request: map2.request,
+    ...typeof map2.text === "string" && { text: map2.text },
+    ...map2.data !== void 0 && { data: map2.data }
+  };
+}
+__name(parseCommandAnswer, "parseCommandAnswer");
+function parseTimeout(value) {
+  if (typeof value !== "string") {
+    return void 0;
+  }
+  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value);
+  if (match === null) {
+    return void 0;
+  }
+  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
+  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
+}
+__name(parseTimeout, "parseTimeout");
 
 // src/shared/identity.ts
 import { createHash, randomBytes } from "node:crypto";
@@ -25172,7 +29893,7 @@ __name(checkRoles, "checkRoles");
 var sink;
 var scopedSink;
 var scope;
-function collectUnknownKeys(parse5) {
+function collectUnknownKeys(parse6) {
   const outer = sink;
   const outerScoped = scopedSink;
   const warnings = [];
@@ -25180,7 +29901,7 @@ function collectUnknownKeys(parse5) {
   sink = warnings;
   scopedSink = scoped;
   try {
-    return { value: parse5(), warnings, scoped };
+    return { value: parse6(), warnings, scoped };
   } finally {
     sink = outer;
     scopedSink = outerScoped;
@@ -25466,6 +30187,25 @@ var CSP_DIRECTIVES = [
   "script",
   "frame"
 ];
+var CHAT_INSTANCE = /^-?\d{1,20}$/;
+function chatScopeKey(where) {
+  if (where.chatId !== void 0) {
+    return where.threadId === void 0 ? `c${where.chatId}` : `c${where.chatId}/${where.threadId}`;
+  }
+  return where.chatInstance === void 0 ? void 0 : `i${where.chatInstance}`;
+}
+__name(chatScopeKey, "chatScopeKey");
+function chatOfScopeKey(key) {
+  const byId = /^c(-?\d{1,20})(?:\/(\d{1,12}))?$/.exec(key);
+  if (byId !== null) {
+    return {
+      chat: Number(byId[1]),
+      ...byId[2] !== void 0 && { thread: Number(byId[2]) }
+    };
+  }
+  return key.startsWith("i") && CHAT_INSTANCE.test(key.slice(1)) ? { chatInstance: key.slice(1) } : void 0;
+}
+__name(chatOfScopeKey, "chatOfScopeKey");
 var STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"];
 var STORAGE_WRITES = ["set", "delete", "incr", "append"];
 var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
@@ -25502,6 +30242,8 @@ var DEFAULT_MODEL_ROUTE_RATE = { count: 6, windowMs: 6e4 };
 var DEFAULT_ROUTE_TIMEOUT_MS = 5e3;
 var DEFAULT_MODEL_ROUTE_TIMEOUT_MS = 15e3;
 var MAX_ROUTE_TIMEOUT_MS = 12e4;
+var DEFAULT_CODE_ROUTE_RATE = DEFAULT_CODE_RATE;
+var DEFAULT_CODE_ROUTE_TIMEOUT_MS = DEFAULT_CODE_TIMEOUT_MS;
 var MAX_ROUTE_INSTRUCTIONS = 8e3;
 var ANSWER_STATUSES = [200, 400, 403, 404, 422];
 var MAX_ANSWER_BYTES = 256 * 1024;
@@ -25795,7 +30537,9 @@ var MANIFEST_KEYS = [
   "storage-bytes",
   "routes",
   "follow",
-  "images"
+  "images",
+  "server-files",
+  "send"
 ];
 function parseAppSpec(manifest, overrides, options) {
   const errors = [];
@@ -25848,6 +30592,22 @@ function parseAppSpec(manifest, overrides, options) {
       }
     }
   }
+  let serverFiles;
+  if (map2["server-files"] !== void 0) {
+    const given = map2["server-files"];
+    if (!Array.isArray(given) || given.length === 0 || given.length > MAX_APP_FILES || !given.every((file) => typeof file === "string")) {
+      errors.push(`server-files must be a list of 1-${MAX_APP_FILES} relative paths or patterns`);
+    } else {
+      serverFiles = given;
+      for (const pattern of serverFiles) {
+        const why = checkPattern(pattern);
+        if (why !== void 0) {
+          errors.push(`server-${why}`);
+        }
+      }
+    }
+  }
+  const send = parseSendTargets(map2.send, errors);
   let expiresAt;
   const expires = overrides.expires ?? map2.expires;
   if (expires !== void 0) {
@@ -25883,6 +30643,15 @@ function parseAppSpec(manifest, overrides, options) {
     }
   }
   const routes = parseRoutes(map2.routes, storage, errors, options.routeTypes);
+  const hasCode = Object.values(routes).some((route2) => route2.handler.type === "code");
+  if (!hasCode && (send !== void 0 || serverFiles !== void 0)) {
+    errors.push(
+      `${send !== void 0 ? "send" : "server-files"} is for apps with server code (a route of type code)`
+    );
+  }
+  if (typeof entry === "string" && isServerFile({ routes, serverFiles }, entry)) {
+    errors.push("the entry can't be a server file: those are never served");
+  }
   const follow = parseFollow(map2.follow, errors);
   if (map2.images !== void 0 && typeof map2.images !== "boolean") {
     errors.push("images must be true or false");
@@ -25918,10 +30687,65 @@ function parseAppSpec(manifest, overrides, options) {
     storage,
     ...storageBytes !== void 0 && { storageBytes },
     ...follow !== void 0 && { follow },
-    ...images && { images: true }
+    ...images && { images: true },
+    ...serverFiles !== void 0 && { serverFiles },
+    ...send !== void 0 && { send }
   };
 }
 __name(parseAppSpec, "parseAppSpec");
+function isServerFile(spec, file) {
+  for (const route2 of Object.values(spec.routes)) {
+    if (route2.handler.type === "code" && route2.handler.run === file) {
+      return true;
+    }
+  }
+  return spec.serverFiles?.some((pattern) => matchesPattern(pattern, file)) ?? false;
+}
+__name(isServerFile, "isServerFile");
+function parseSendTargets(value, errors) {
+  if (value === void 0) {
+    return void 0;
+  }
+  const usage = 'send must be a list of {"chat": <chat id>} or {"chat": <chat id>, "topic": <topic id>}';
+  if (!Array.isArray(value) || value.length === 0) {
+    errors.push(usage);
+    return void 0;
+  }
+  const out = [];
+  for (const [index, entry] of value.entries()) {
+    const at = `send[${index}]`;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      errors.push(`${at}: ${usage}`);
+      continue;
+    }
+    const map2 = entry;
+    const unknown = Object.keys(map2).filter((key) => key !== "chat" && key !== "topic");
+    if (unknown.length > 0) {
+      errors.push(`${at}: unknown ${unknown.join(", ")} (chat, topic)`);
+    }
+    const { chat, topic } = map2;
+    if (typeof chat !== "number" || !Number.isSafeInteger(chat) || chat === 0) {
+      errors.push(`${at}.chat must be a Telegram chat id`);
+      continue;
+    }
+    if (topic !== void 0 && (typeof topic !== "number" || !Number.isSafeInteger(topic) || topic <= 0)) {
+      errors.push(`${at}.topic must be a topic's id (its thread id)`);
+      continue;
+    }
+    out.push({ chat, ...typeof topic === "number" && { topic } });
+  }
+  return out;
+}
+__name(parseSendTargets, "parseSendTargets");
+function maySendTo(spec, openedFrom, chat, topic) {
+  if (openedFrom !== void 0 && chat === openedFrom.chat && topic === openedFrom.topic) {
+    return true;
+  }
+  return (spec.send ?? []).some(
+    (target) => target.chat === chat && (target.topic === void 0 || target.topic === topic)
+  );
+}
+__name(maySendTo, "maySendTo");
 var SOURCE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 function parseFollow(value, errors) {
   if (value === void 0) {
@@ -26006,10 +30830,8 @@ function parseStorage(value, errors) {
       }
     }
     const scope2 = map2.scope ?? "app";
-    if (scope2 === "chat") {
-      errors.push(`${at}.scope chat needs the Telegram launch, which isn't available yet`);
-    } else if (scope2 !== "app" && scope2 !== "user") {
-      errors.push(`${at}.scope must be app or user`);
+    if (scope2 !== "app" && scope2 !== "user" && scope2 !== "chat") {
+      errors.push(`${at}.scope must be app, user or chat`);
     }
     const right = /* @__PURE__ */ __name((key, fallback) => {
       const entry = map2[key] ?? fallback;
@@ -26021,7 +30843,7 @@ function parseStorage(value, errors) {
     }, "right");
     const read = right("read", "access");
     const write2 = right("write", scope2 === "user" ? "access" : "owner");
-    const count3 = /* @__PURE__ */ __name((key, fallback, max, sizes) => {
+    const count4 = /* @__PURE__ */ __name((key, fallback, max, sizes) => {
       const entry = map2[key];
       if (entry === void 0) {
         return fallback;
@@ -26033,8 +30855,8 @@ function parseStorage(value, errors) {
       }
       return parsed;
     }, "count");
-    const maxKeys = count3("max-keys", DEFAULT_MAX_KEYS, MAX_MAX_KEYS, false);
-    const maxValue = count3("max-value", DEFAULT_MAX_VALUE, MAX_MAX_VALUE, true);
+    const maxKeys = count4("max-keys", DEFAULT_MAX_KEYS, MAX_MAX_KEYS, false);
+    const maxValue = count4("max-value", DEFAULT_MAX_VALUE, MAX_MAX_VALUE, true);
     if (map2.notify !== void 0 && typeof map2.notify !== "boolean") {
       errors.push(`${at}.notify must be true or false`);
     }
@@ -26079,11 +30901,11 @@ function parseRouteAccess(value, at, errors) {
   return "owner";
 }
 __name(parseRouteAccess, "parseRouteAccess");
-function parseLimits(value, model, at, errors) {
+function parseLimits(value, kind, at, errors) {
   const limits = {
     bodyBytes: DEFAULT_ROUTE_BODY,
-    rate: model ? DEFAULT_MODEL_ROUTE_RATE : DEFAULT_ROUTE_RATE,
-    timeoutMs: model ? DEFAULT_MODEL_ROUTE_TIMEOUT_MS : DEFAULT_ROUTE_TIMEOUT_MS
+    rate: kind === "model" ? DEFAULT_MODEL_ROUTE_RATE : kind === "code" ? DEFAULT_CODE_ROUTE_RATE : DEFAULT_ROUTE_RATE,
+    timeoutMs: kind === "model" ? DEFAULT_MODEL_ROUTE_TIMEOUT_MS : kind === "code" ? DEFAULT_CODE_ROUTE_TIMEOUT_MS : DEFAULT_ROUTE_TIMEOUT_MS
   };
   if (value === void 0) {
     return limits;
@@ -26130,6 +30952,7 @@ var CORE_HANDLER_TYPES = [
   "static-json",
   "storage",
   "extension",
+  "code",
   ...MODEL_ROUTE_TYPES
 ];
 function extensionRouteOf(route2) {
@@ -26267,7 +31090,12 @@ function parseRoutes(value, storage, errors, routeTypes) {
       errors.push(`${at}.mode is for model routes (triage, delegate, agent)`);
     }
     const access2 = parseRouteAccess(route2.access, at, errors);
-    const limits = parseLimits(route2.limits, model, at, errors);
+    const limits = parseLimits(
+      route2.limits,
+      model ? "model" : handler.type === "code" ? "code" : "deterministic",
+      at,
+      errors
+    );
     switch (handler.type) {
       case "static-json": {
         const file = handler.file;
@@ -26313,8 +31141,21 @@ function parseRoutes(value, storage, errors, routeTypes) {
         }
         break;
       }
+      case "code": {
+        const known2 = Object.keys(handler).filter((key) => key !== "type" && key !== "run");
+        if (known2.length > 0) {
+          errors.push(`${at}.handler: unknown ${known2.join(", ")} (type, run)`);
+        }
+        const run4 = handler.run;
+        if (typeof run4 !== "string" || checkFilePath(run4) !== void 0 || !(run4.endsWith(".mjs") || run4.endsWith(".js"))) {
+          errors.push(`${at}.handler.run must be one of the app's .mjs or .js files`);
+          continue;
+        }
+        routes[name] = { method, access: access2, limits, handler: { type: "code", run: run4 } };
+        break;
+      }
       case "external":
-        errors.push(`${at}: external handlers are not available yet`);
+        errors.push(`${at}: external handlers are not available; use a code route (server code)`);
         break;
       default:
         if (extensionType !== void 0) {
@@ -26344,7 +31185,7 @@ function parseRoutes(value, storage, errors, routeTypes) {
           break;
         }
         errors.push(
-          `${at}.handler.type must be static-json, storage, triage, delegate, agent or a type an extension brings`
+          `${at}.handler.type must be static-json, storage, code, triage, delegate, agent or a type an extension brings`
         );
     }
   }
@@ -26680,6 +31521,21 @@ function parseAppsAction(value) {
       if (user !== void 0 && user <= 0) {
         throw new Error("user must be a Telegram user id");
       }
+      const chat = integer("chat");
+      if (chat === 0) {
+        throw new Error("chat must be a Telegram chat id");
+      }
+      const thread = integer("thread");
+      if (thread !== void 0 && (thread <= 0 || chat === void 0)) {
+        throw new Error("thread must be a topic's id, with its chat");
+      }
+      const chatInstance = text9("chatInstance", 21);
+      if (chatInstance !== void 0 && !CHAT_INSTANCE.test(chatInstance)) {
+        throw new Error("chatInstance must be Telegram's chat_instance (an integer, as text)");
+      }
+      if (chatInstance !== void 0 && chat !== void 0) {
+        throw new Error("give chat or chatInstance, not both");
+      }
       if ((op === "set" || op === "append") && map2.value === void 0) {
         throw new Error(`${op} needs a value (any JSON)`);
       }
@@ -26696,6 +31552,9 @@ function parseAppsAction(value) {
         op,
         ...op !== "list" && { key },
         ...user !== void 0 && { user },
+        ...chat !== void 0 && { chat },
+        ...thread !== void 0 && { thread },
+        ...chatInstance !== void 0 && { chatInstance },
         ...map2.value !== void 0 && { value: map2.value },
         ...by !== void 0 && { by },
         ...prefix2 !== void 0 && { prefix: prefix2 },
@@ -26808,115 +31667,6 @@ function boostRules(config, chatId3) {
 __name(boostRules, "boostRules");
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
 var BOOST_SOURCES = ["premium", "gift_code", "giveaway"];
-
-// src/shared/code-commands.ts
-var DIALOG_MODES = ["restart", "concurrent"];
-var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
-var DEFAULT_CODE_TIMEOUT_MS = 6e4;
-var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
-var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
-var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
-var MAX_CODE_RUNS = 8;
-var OWNER_NOTICE_LIMIT = 20;
-var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
-var TOPIC_CREATE_LIMIT = 5;
-var MAX_WIRE_LINE = 1024 * 1024;
-var CODE_STORAGE_MAX_KEYS = 1e4;
-var CODE_STORAGE_MAX_VALUE = 256 * 1024;
-var PUSH_ANSWER_TTL_MS = 10 * 6e4;
-var MAX_PUSH_DATA = 32 * 1024;
-var INLINE_DEADLINE_MS = 2500;
-var INLINE_RUNS_PER_MINUTE = 60;
-var MAX_INLINE_ANSWER_RESULTS = 50;
-var MAX_INLINE_RESULT_ID = 30;
-var MAX_STASHED_STICKERS = 50;
-var DIALOG_DEFAULT_TIMEOUT_S = 600;
-var DIALOG_MIN_TIMEOUT_S = 10;
-var DIALOG_MAX_TIMEOUT_S = 86400;
-var MAX_DIALOG_STATE = 16 * 1024;
-var MAX_PLACEHOLDER = 64;
-var WIRE_CALLS = [
-  "send",
-  "edit",
-  "react",
-  "media",
-  "delete",
-  "push",
-  "storage",
-  "history",
-  "stickers",
-  "chatAction",
-  "log",
-  "inline",
-  "pick",
-  "dialog",
-  "restart",
-  "reloadConfig",
-  "timer"
-];
-var PUSH_TARGETS = ["triage", "delegate", "agent"];
-var CODE_BUTTON_PREFIX = "cmd:";
-function codeButtonLabel(command, label) {
-  return `${CODE_BUTTON_PREFIX}${command}${label}`;
-}
-__name(codeButtonLabel, "codeButtonLabel");
-function parseCodeButtonLabel(label) {
-  if (!label.startsWith(CODE_BUTTON_PREFIX)) {
-    return void 0;
-  }
-  const rest = label.slice(CODE_BUTTON_PREFIX.length);
-  const end = rest.indexOf("");
-  if (end <= 0) {
-    return void 0;
-  }
-  return { command: rest.slice(0, end), label: rest.slice(end + 1) };
-}
-__name(parseCodeButtonLabel, "parseCodeButtonLabel");
-function parseCommandAnswer(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("the answer must be an object with request");
-  }
-  const map2 = value;
-  if (typeof map2.request !== "string" || !/^c[A-Za-z0-9_-]{8,40}$/.test(map2.request)) {
-    throw new Error("request must be the id from the command request");
-  }
-  if (map2.error !== void 0) {
-    if (typeof map2.error !== "string" || map2.error.trim() === "" || map2.error.length > 1e3) {
-      throw new Error("error must be a non-empty text of up to 1000 characters");
-    }
-    if (map2.text !== void 0 || map2.data !== void 0) {
-      throw new Error("give text and/or data, or error (why there is no answer), not both");
-    }
-    return { request: map2.request, error: map2.error };
-  }
-  if (map2.text !== void 0 && (typeof map2.text !== "string" || map2.text.length > 4096)) {
-    throw new Error("text must be a text of up to 4096 characters");
-  }
-  if (map2.text === void 0 && map2.data === void 0) {
-    throw new Error("give text, data or both, or error (why there is no answer)");
-  }
-  if (map2.data !== void 0 && JSON.stringify(map2.data).length > 256 * 1024) {
-    throw new Error("data must be JSON of at most 256 KiB");
-  }
-  return {
-    request: map2.request,
-    ...typeof map2.text === "string" && { text: map2.text },
-    ...map2.data !== void 0 && { data: map2.data }
-  };
-}
-__name(parseCommandAnswer, "parseCommandAnswer");
-function parseTimeout(value) {
-  if (typeof value !== "string") {
-    return void 0;
-  }
-  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value);
-  if (match === null) {
-    return void 0;
-  }
-  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
-  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
-}
-__name(parseTimeout, "parseTimeout");
 
 // src/shared/custody.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -27262,9 +32012,342 @@ function parseLine(line) {
 }
 __name(parseLine, "parseLine");
 
+// src/shared/telemetry/traces.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes as randomBytes2 } from "node:crypto";
+
+// src/shared/telemetry/otlp.ts
+var LEVELS = ["debug", "info", "warn", "error"];
+var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
+function anyValue(value) {
+  if (typeof value === "string") {
+    return { stringValue: value };
+  }
+  if (typeof value === "boolean") {
+    return { boolValue: value };
+  }
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
+  }
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(anyValue) } };
+  }
+  return { stringValue: "" };
+}
+__name(anyValue, "anyValue");
+function keyValues(attributes) {
+  return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
+}
+__name(keyValues, "keyValues");
+function encodeLogLine(record4, resource, scope2) {
+  const nanos3 = `${BigInt(Math.round(record4.time)) * 1000000n}`;
+  return JSON.stringify({
+    resourceLogs: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeLogs: [
+          {
+            scope: {
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
+            },
+            logRecords: [
+              {
+                timeUnixNano: nanos3,
+                observedTimeUnixNano: nanos3,
+                severityNumber: SEVERITY[record4.level],
+                severityText: record4.level.toUpperCase(),
+                body: { stringValue: record4.body },
+                ...record4.event !== void 0 && { eventName: record4.event },
+                attributes: keyValues(record4.attributes)
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+}
+__name(encodeLogLine, "encodeLogLine");
+function plainValue(value) {
+  const v = value ?? {};
+  if (typeof v.stringValue === "string") {
+    return v.stringValue;
+  }
+  if (typeof v.boolValue === "boolean") {
+    return v.boolValue;
+  }
+  if (v.intValue !== void 0) {
+    return Number(v.intValue);
+  }
+  if (typeof v.doubleValue === "number") {
+    return v.doubleValue;
+  }
+  const array = v.arrayValue;
+  if (array !== void 0) {
+    return (array.values ?? []).map(plainValue);
+  }
+  return null;
+}
+__name(plainValue, "plainValue");
+var BY_SEVERITY = new Map(
+  Object.entries(SEVERITY).map(([level, n]) => [n, level])
+);
+function decodeLogLine(line) {
+  let parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return void 0;
+  }
+  const record4 = parsed.resourceLogs?.[0]?.scopeLogs?.[0]?.logRecords?.[0];
+  if (record4 === void 0) {
+    return void 0;
+  }
+  const attributes = {};
+  for (const kv of record4.attributes ?? []) {
+    attributes[kv.key] = plainValue(kv.value);
+  }
+  const nanos3 = String(record4.timeUnixNano ?? "0");
+  return {
+    time: Number(BigInt(nanos3) / 1000000n),
+    level: BY_SEVERITY.get(Number(record4.severityNumber)) ?? "info",
+    body: String(record4.body?.stringValue ?? ""),
+    ...typeof record4.eventName === "string" && { event: record4.eventName },
+    attributes
+  };
+}
+__name(decodeLogLine, "decodeLogLine");
+
+// src/shared/telemetry/traces.ts
+var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
+var NOOP = {
+  traceId: "",
+  spanId: "",
+  recording: false,
+  setAttribute() {
+  },
+  setAttributes() {
+  },
+  fail() {
+  },
+  end() {
+  }
+};
+var Tracer = class {
+  static {
+    __name(this, "Tracer");
+  }
+  #options;
+  #current = new AsyncLocalStorage();
+  constructor(options) {
+    this.#options = options;
+  }
+  get enabled() {
+    return this.#options.enabled;
+  }
+  /** The span current in this async call chain, if any. */
+  get current() {
+    return this.#options.enabled ? this.#current.getStore() : void 0;
+  }
+  /** The current span's trace context, to pass on to another process; none when not tracing. */
+  currentContext() {
+    const span = this.current;
+    return span === void 0 ? void 0 : traceContextOf(span);
+  }
+  start(name, options = {}) {
+    if (!this.#options.enabled) {
+      return NOOP;
+    }
+    const parent = options.parent === void 0 ? this.#current.getStore() : options.parent;
+    const linked = parent === null || parent === void 0 || "recording" in parent && !parent.recording ? void 0 : parent;
+    return new RecordingSpan(
+      name,
+      options.kind ?? "internal",
+      linked?.traceId ?? randomBytes2(16).toString("hex"),
+      linked?.spanId,
+      linked?.traceState,
+      options.attributes ?? {},
+      this.#options
+    );
+  }
+  /** Runs `fn` with `span` as the current span. */
+  run(span, fn) {
+    return span.recording ? this.#current.run(span, fn) : fn();
+  }
+  /**
+   * Runs `fn` with no current span: work that outlives the span it was started in (a session's
+   * life after its start's span) is not its child.
+   */
+  outside(fn) {
+    return this.#options.enabled ? this.#current.exit(fn) : fn();
+  }
+  /**
+   * Runs `fn` inside a new span that ends when it settles, failed when it
+   * throws. Disabled, it is a plain call.
+   */
+  async withSpan(name, options, fn) {
+    if (!this.#options.enabled) {
+      return fn(NOOP);
+    }
+    const span = this.start(name, options);
+    try {
+      return await this.#current.run(span, () => fn(span));
+    } catch (error2) {
+      span.fail(error2.message ?? String(error2));
+      throw error2;
+    } finally {
+      span.end();
+    }
+  }
+};
+var RecordingSpan = class {
+  constructor(name, kind, traceId, parentSpanId, traceState, attributes, options) {
+    this.name = name;
+    this.kind = kind;
+    this.traceId = traceId;
+    this.parentSpanId = parentSpanId;
+    this.traceState = traceState;
+    this.options = options;
+    this.#attributes = { ...attributes };
+    this.#start = (options.now ?? Date.now)();
+  }
+  name;
+  kind;
+  traceId;
+  parentSpanId;
+  traceState;
+  options;
+  static {
+    __name(this, "RecordingSpan");
+  }
+  recording = true;
+  spanId = randomBytes2(8).toString("hex");
+  #attributes;
+  #start;
+  #error;
+  #ended = false;
+  setAttribute(key, value) {
+    this.#attributes[key] = value;
+  }
+  setAttributes(attributes) {
+    Object.assign(this.#attributes, attributes);
+  }
+  fail(message) {
+    this.#error = message.slice(0, 300);
+  }
+  end() {
+    if (this.#ended) {
+      return;
+    }
+    this.#ended = true;
+    const redact = this.options.redact ?? ((text9) => text9);
+    const attributes = {};
+    for (const [key, value] of Object.entries(this.#attributes)) {
+      if (value !== void 0) {
+        attributes[key] = typeof value === "string" ? redact(value) : value;
+      }
+    }
+    try {
+      this.options.sink?.({
+        traceId: this.traceId,
+        spanId: this.spanId,
+        ...this.parentSpanId !== void 0 && { parentSpanId: this.parentSpanId },
+        ...this.traceState !== void 0 && { traceState: this.traceState },
+        name: this.name,
+        kind: this.kind,
+        start: this.#start,
+        end: (this.options.now ?? Date.now)(),
+        attributes,
+        ...this.#error !== void 0 && { error: redact(this.#error) }
+      });
+    } catch {
+    }
+  }
+};
+function nanos(ms) {
+  return `${BigInt(Math.round(ms)) * 1000000n}`;
+}
+__name(nanos, "nanos");
+function encodeSpanLine(span, resource, scope2) {
+  return JSON.stringify({
+    resourceSpans: [
+      {
+        resource: { attributes: keyValues(resource) },
+        scopeSpans: [
+          {
+            scope: {
+              name: scope2.name,
+              ...scope2.version !== void 0 && { version: scope2.version }
+            },
+            spans: [
+              {
+                traceId: span.traceId,
+                spanId: span.spanId,
+                ...span.parentSpanId !== void 0 && { parentSpanId: span.parentSpanId },
+                ...span.traceState !== void 0 && { traceState: span.traceState },
+                name: span.name,
+                kind: SPAN_KIND[span.kind],
+                startTimeUnixNano: nanos(span.start),
+                endTimeUnixNano: nanos(span.end),
+                attributes: keyValues(span.attributes),
+                // STATUS_CODE_UNSET = 0, OK = 1, ERROR = 2.
+                status: span.error === void 0 ? { code: 0 } : { code: 2, message: span.error }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+}
+__name(encodeSpanLine, "encodeSpanLine");
+var TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+var TRACESTATE = /^[\x20-\x7e]{1,512}$/;
+function traceContextOf(span) {
+  if (!span.recording) {
+    return void 0;
+  }
+  return {
+    traceparent: `00-${span.traceId}-${span.spanId}-01`,
+    ...span.traceState !== void 0 && { tracestate: span.traceState }
+  };
+}
+__name(traceContextOf, "traceContextOf");
+function parseTraceContext(traceparent, tracestate) {
+  if (typeof traceparent !== "string") {
+    return void 0;
+  }
+  const head8 = traceparent.length > 55 && traceparent[55] === "-" ? traceparent.slice(0, 55) : traceparent;
+  const match = TRACEPARENT.exec(head8);
+  if (match === null) {
+    return void 0;
+  }
+  const [, version, traceId, spanId] = match;
+  if (version === "ff" || version === "00" && head8 !== traceparent || /^0+$/.test(traceId) || /^0+$/.test(spanId)) {
+    return void 0;
+  }
+  const state = typeof tracestate === "string" && TRACESTATE.test(tracestate) ? tracestate : void 0;
+  return { traceId, spanId, ...state !== void 0 && { traceState: state } };
+}
+__name(parseTraceContext, "parseTraceContext");
+function traceContextFields(record4) {
+  const parsed = parseTraceContext(record4.traceparent, record4.tracestate);
+  if (parsed === void 0) {
+    return {};
+  }
+  return {
+    traceparent: record4.traceparent,
+    ...parsed.traceState !== void 0 && { tracestate: parsed.traceState }
+  };
+}
+__name(traceContextFields, "traceContextFields");
+
 // src/shared/custody.ts
 var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 var PLAN_PROVIDERS = ["claude", "codex"];
+var SETUP_TOKEN = "setup-token";
+var CODEX_HOME_KIND = "codex-home";
 function custodianPaths(runtimeDir2) {
   return {
     socket: path.join(runtimeDir2, "custodian.sock"),
@@ -27290,7 +32373,7 @@ function parseCustodianReply(value) {
   }
   switch (raw.type) {
     case "credentials":
-      if (raw.provider === "codex") {
+      if (raw.provider === "codex" && raw.codexHome !== void 0) {
         return typeof raw.plan === "string" && typeof raw.codexHome === "string" && path.isAbsolute(raw.codexHome) ? {
           id: raw.id,
           ok: true,
@@ -27300,12 +32383,14 @@ function parseCustodianReply(value) {
           codexHome: raw.codexHome
         } : void 0;
       }
-      return typeof raw.plan === "string" && raw.provider === "claude" && typeof raw.token === "string" && raw.token !== "" ? {
+      return typeof raw.plan === "string" && PLAN_PROVIDERS.includes(raw.provider) && typeof raw.token === "string" && raw.token !== "" ? {
         id: raw.id,
         ok: true,
         type: "credentials",
         plan: raw.plan,
-        provider: "claude",
+        provider: raw.provider,
+        // A custodian before Codex plans named no kind: its plans were all setup-tokens.
+        kind: typeof raw.kind === "string" ? raw.kind : SETUP_TOKEN,
         token: raw.token
       } : void 0;
     case "plans":
@@ -27345,23 +32430,689 @@ function parseCustodianReply(value) {
         plan: raw.plan,
         provider: raw.provider
       } : void 0;
+    case "reading":
+      return { id: raw.id, ok: true, type: "reading" };
+    case "limits": {
+      if (typeof raw.plan !== "string") {
+        return void 0;
+      }
+      if (raw.limits === void 0) {
+        return { id: raw.id, ok: true, type: "limits", plan: raw.plan };
+      }
+      const limits = planLimitsOf(raw.limits);
+      return limits === void 0 ? void 0 : { id: raw.id, ok: true, type: "limits", plan: raw.plan, limits };
+    }
     default:
       return void 0;
   }
 }
 __name(parseCustodianReply, "parseCustodianReply");
+function planReadingOf(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return void 0;
+  }
+  const raw = value;
+  if (typeof raw.limited !== "boolean" || typeof raw.at !== "number" || !Number.isFinite(raw.at) || raw.resetsAt !== void 0 && (typeof raw.resetsAt !== "number" || !Number.isFinite(raw.resetsAt))) {
+    return void 0;
+  }
+  return {
+    limited: raw.limited,
+    ...typeof raw.resetsAt === "number" && { resetsAt: raw.resetsAt },
+    at: raw.at
+  };
+}
+__name(planReadingOf, "planReadingOf");
+var MAX_WINDOWS = 8;
+function planLimitsOf(value) {
+  const reading = planReadingOf(value);
+  if (reading === void 0) {
+    return void 0;
+  }
+  const raw = value.windows;
+  if (!Array.isArray(raw) || raw.length > MAX_WINDOWS) {
+    return void 0;
+  }
+  const windows = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) {
+      return void 0;
+    }
+    const { kind, percentUsed, resetsAt } = item;
+    if (typeof kind !== "string" || kind === "" || kind.length > 40 || typeof percentUsed !== "number" || !Number.isFinite(percentUsed) || percentUsed < 0 || resetsAt !== void 0 && (typeof resetsAt !== "number" || !Number.isSafeInteger(resetsAt) || resetsAt <= 0)) {
+      return void 0;
+    }
+    windows.push({ kind, percentUsed, ...typeof resetsAt === "number" && { resetsAt } });
+  }
+  return { windows, ...reading };
+}
+__name(planLimitsOf, "planLimitsOf");
 function isPlanInfo(value) {
   if (typeof value !== "object" || value === null) {
     return false;
   }
   const raw = value;
-  return typeof raw.name === "string" && PLAN_PROVIDERS.includes(raw.provider) && typeof raw.kind === "string" && (raw.created === void 0 || typeof raw.created === "string") && (raw.problem === void 0 || typeof raw.problem === "string") && (raw.allow === void 0 || Array.isArray(raw.allow) && raw.allow.every(isCapability));
+  return typeof raw.name === "string" && PLAN_PROVIDERS.includes(raw.provider) && typeof raw.kind === "string" && (raw.created === void 0 || typeof raw.created === "string") && (raw.problem === void 0 || typeof raw.problem === "string") && (raw.allow === void 0 || Array.isArray(raw.allow) && raw.allow.every(isCapability)) && (raw.reading === void 0 || planReadingOf(raw.reading) !== void 0);
 }
 __name(isPlanInfo, "isPlanInfo");
 function custodyLine(message) {
   return encode(message);
 }
 __name(custodyLine, "custodyLine");
+
+// src/shared/envoy.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+import path2 from "node:path";
+
+// src/shared/yaml-preserve.ts
+var import_yaml2 = __toESM(require_dist(), 1);
+var OPTIONS = { lineWidth: 0, flowCollectionPadding: false };
+function wholeText(doc) {
+  return doc.toString(OPTIONS);
+}
+__name(wholeText, "wholeText");
+var Unsupported = class extends Error {
+  static {
+    __name(this, "Unsupported");
+  }
+};
+function preservingText(original, edited) {
+  const before = (0, import_yaml2.parseDocument)(original, { keepSourceTokens: false });
+  if (before.errors.length > 0 || before.contents === null || edited.contents === null) {
+    return wholeText(edited);
+  }
+  try {
+    const splices = [];
+    diff(original, before.contents, edited.contents, splices);
+    const text9 = apply(original, splices);
+    const check = (0, import_yaml2.parseDocument)(text9);
+    if (check.errors.length === 0 && JSON.stringify(check.toJSON()) === JSON.stringify(edited.toJSON())) {
+      return text9;
+    }
+  } catch (error2) {
+    if (!(error2 instanceof Unsupported)) {
+      throw error2;
+    }
+  }
+  return wholeText(edited);
+}
+__name(preservingText, "preservingText");
+function apply(original, splices) {
+  let text9 = original;
+  for (const splice of [...splices].sort((a, b) => b.start - a.start || b.end - a.end)) {
+    text9 = `${text9.slice(0, splice.start)}${splice.text}${text9.slice(splice.end)}`;
+  }
+  return text9;
+}
+__name(apply, "apply");
+function keyOf(pair) {
+  const key = pair.key;
+  return String((0, import_yaml2.isScalar)(key) ? key.value : key);
+}
+__name(keyOf, "keyOf");
+function rangeOf(node) {
+  const range = node.range;
+  if (range === void 0 || range === null) {
+    throw new Unsupported("a node without its place in the text");
+  }
+  return range;
+}
+__name(rangeOf, "rangeOf");
+function lineStart(text9, at) {
+  return text9.lastIndexOf("\n", at - 1) + 1;
+}
+__name(lineStart, "lineStart");
+function nextLine(text9, at) {
+  if (at > 0 && text9[at - 1] === "\n") {
+    return at;
+  }
+  const end = text9.indexOf("\n", at);
+  return end === -1 ? text9.length : end + 1;
+}
+__name(nextLine, "nextLine");
+function column(text9, at) {
+  return at - lineStart(text9, at);
+}
+__name(column, "column");
+function render(_doc, value, style) {
+  const out = new import_yaml2.Document(null);
+  const node = (0, import_yaml2.isNode)(value) ? value : out.createNode(value);
+  if (style === "flow" && (0, import_yaml2.isCollection)(node)) {
+    node.flow = true;
+  }
+  out.contents = node;
+  return out.toString(OPTIONS).replace(/\n$/, "");
+}
+__name(render, "render");
+function indented(text9, indent) {
+  const pad = " ".repeat(indent);
+  return text9.split("\n").map((line) => line === "" ? line : `${pad}${line}`).join("\n");
+}
+__name(indented, "indented");
+function sameScalar(a, b) {
+  return a.value === b.value;
+}
+__name(sameScalar, "sameScalar");
+function asNode(value) {
+  return (0, import_yaml2.isNode)(value) ? value : new import_yaml2.Document().createNode(value);
+}
+__name(asNode, "asNode");
+function diff(text9, before, edited, splices) {
+  if (!(0, import_yaml2.isNode)(before)) {
+    throw new Unsupported("not a node");
+  }
+  const after = asNode(edited);
+  if ((0, import_yaml2.isScalar)(before) && (0, import_yaml2.isScalar)(after)) {
+    if (!sameScalar(before, after)) {
+      const [start, end] = rangeOf(before);
+      if (before.type === "BLOCK_FOLDED" || before.type === "BLOCK_LITERAL") {
+        throw new Unsupported("a block scalar changed");
+      }
+      const value = render(new import_yaml2.Document(), after.value, "flow");
+      const gap = start === end && text9[start - 1] === ":" ? " " : "";
+      splices.push({ start, end, text: `${gap}${value}` });
+    }
+    return;
+  }
+  if ((0, import_yaml2.isMap)(before) && (0, import_yaml2.isMap)(after)) {
+    diffMap(text9, before, after, splices);
+    return;
+  }
+  if ((0, import_yaml2.isSeq)(before) && (0, import_yaml2.isSeq)(after)) {
+    diffSeq(text9, before, after, splices);
+    return;
+  }
+  replace(text9, before, after, splices);
+}
+__name(diff, "diff");
+function replace(text9, before, after, splices) {
+  const [start, end] = rangeOf(before);
+  const flow = !(0, import_yaml2.isCollection)(before) || before.flow === true;
+  if ((0, import_yaml2.isCollection)(after) && !flow) {
+    const body = indented(render(new import_yaml2.Document(), after, "block"), column(text9, start)).trimStart();
+    splices.push({ start, end, text: `${body}
+` });
+    return;
+  }
+  if ((0, import_yaml2.isCollection)(after) && (0, import_yaml2.isScalar)(before) && after.flow !== true && after.items.length > 0) {
+    const key = lineStart(text9, start);
+    const indent = (text9.slice(key).match(/^ */)?.[0].length ?? 0) + 2;
+    const body = indented(render(new import_yaml2.Document(), after, "block"), indent);
+    splices.push({ start, end, text: `
+${body}` });
+    if (text9[start - 1] === " ") {
+      splices[splices.length - 1] = { start: start - 1, end, text: `
+${body}` };
+    }
+    return;
+  }
+  splices.push({ start, end, text: render(new import_yaml2.Document(), after, "flow") });
+}
+__name(replace, "replace");
+function diffMap(text9, before, after, splices) {
+  const old = new Map(before.items.map((pair) => [keyOf(pair), pair]));
+  const now = new Map(after.items.map((pair) => [keyOf(pair), pair]));
+  if (after.items.length === 0 && before.items.length > 0) {
+    replace(text9, before, after, splices);
+    return;
+  }
+  for (const [key, pair] of old) {
+    const kept = now.get(key);
+    if (kept === void 0) {
+      splices.push(removePair(text9, before, pair));
+      continue;
+    }
+    if ((0, import_yaml2.isNode)(pair.value)) {
+      diff(text9, pair.value, kept.value, splices);
+    } else if (kept.value !== null && kept.value !== void 0) {
+      throw new Unsupported("a value where there was none");
+    }
+  }
+  const added = after.items.filter((pair) => !old.has(keyOf(pair)));
+  if (added.length === 0) {
+    return;
+  }
+  if (before.items.length === 0) {
+    replace(text9, before, after, splices);
+    return;
+  }
+  const doc = new import_yaml2.Document();
+  if (before.flow === true) {
+    const [, end] = rangeOf(before);
+    const close = text9.lastIndexOf("}", end - 1);
+    if (close === -1) {
+      throw new Unsupported("a flow map without its brace");
+    }
+    const inner = added.map((pair) => {
+      const map3 = doc.createNode({});
+      map3.items.push(pair);
+      map3.flow = true;
+      return render(doc, map3, "flow").replace(/^\{\s*/, "").replace(/\s*\}$/, "");
+    });
+    const padded = /\s$/.test(text9.slice(0, close)) && text9[close - 1] !== "{";
+    const head8 = text9.slice(0, close).trimEnd();
+    const start = head8.length;
+    splices.push({
+      start,
+      end: close,
+      text: `${head8.endsWith("{") ? "" : ","} ${inner.join(", ")}${padded ? " " : ""}`
+    });
+    return;
+  }
+  const first = before.items[0];
+  const last = before.items[before.items.length - 1];
+  if (first === void 0 || last === void 0 || !(0, import_yaml2.isNode)(first.key)) {
+    throw new Unsupported("a map without keys in place");
+  }
+  const indent = column(text9, rangeOf(first.key)[0]);
+  const lastEnd = (0, import_yaml2.isNode)(last.value) ? rangeOf(last.value)[1] : rangeOf(last.key)[1];
+  const at = nextLine(text9, lastEnd);
+  const map2 = doc.createNode({});
+  for (const pair of added) {
+    map2.items.push(pair);
+  }
+  const body = indented(render(doc, map2, "block"), indent);
+  splices.push({
+    start: at,
+    end: at,
+    text: `${at === text9.length && !text9.endsWith("\n") ? "\n" : ""}${body}
+`
+  });
+}
+__name(diffMap, "diffMap");
+function removePair(text9, map2, pair) {
+  if (!(0, import_yaml2.isNode)(pair.key)) {
+    throw new Unsupported("a key that is no node");
+  }
+  const start = rangeOf(pair.key)[0];
+  const end = (0, import_yaml2.isNode)(pair.value) ? rangeOf(pair.value)[1] : rangeOf(pair.key)[1];
+  if (map2.flow === true) {
+    const after = /^\s*,\s*/.exec(text9.slice(end));
+    if (after !== null) {
+      return { start, end: end + after[0].length, text: "" };
+    }
+    const before = /,\s*$/.exec(text9.slice(0, start));
+    return { start: before === null ? start : start - before[0].length, end, text: "" };
+  }
+  return { start: lineStart(text9, start), end: nextLine(text9, end), text: "" };
+}
+__name(removePair, "removePair");
+function diffSeq(text9, before, after, splices) {
+  const common = Math.min(before.items.length, after.items.length);
+  if (after.items.length < before.items.length || before.items.length === 0) {
+    replace(text9, before, after, splices);
+    return;
+  }
+  for (let i = 0; i < common; i++) {
+    diff(text9, before.items[i], after.items[i], splices);
+  }
+  const added = after.items.slice(common);
+  if (added.length === 0) {
+    return;
+  }
+  const doc = new import_yaml2.Document();
+  if (before.flow === true) {
+    const [, end2] = rangeOf(before);
+    const close = text9.lastIndexOf("]", end2 - 1);
+    if (close === -1) {
+      throw new Unsupported("a flow list without its bracket");
+    }
+    const head8 = text9.slice(0, close).trimEnd();
+    const padded = close > head8.length;
+    splices.push({
+      start: head8.length,
+      end: close,
+      text: `, ${added.map((item) => render(doc, item, "flow")).join(", ")}${padded ? " " : ""}`
+    });
+    return;
+  }
+  const [start, end] = rangeOf(before);
+  const indent = column(text9, start);
+  const at = nextLine(text9, end);
+  const list3 = doc.createNode([]);
+  for (const item of added) {
+    list3.items.push(item);
+  }
+  const body = indented(render(doc, list3, "block"), indent);
+  splices.push({
+    start: at,
+    end: at,
+    text: `${at === text9.length && !text9.endsWith("\n") ? "\n" : ""}${body}
+`
+  });
+}
+__name(diffSeq, "diffSeq");
+
+// src/shared/envoy.ts
+var ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+var BOT_NAME = /^(test:)?[A-Za-z0-9_]{1,64}$/;
+var EnvoyError = class extends Error {
+  static {
+    __name(this, "EnvoyError");
+  }
+  name = "EnvoyError";
+};
+function envoyPaths(home, env = process.env) {
+  const base = path2.join(env.XDG_CONFIG_HOME || path2.join(home, ".config"), "teleclaude");
+  return { file: path2.join(base, "envoy.yaml"), dir: path2.join(base, "envoy") };
+}
+__name(envoyPaths, "envoyPaths");
+function envoyRuntimePaths(runtimeDir2) {
+  return {
+    socket: path2.join(runtimeDir2, "envoy.sock"),
+    lock: path2.join(runtimeDir2, "envoy.lock"),
+    log: path2.join(runtimeDir2, "envoy.log")
+  };
+}
+__name(envoyRuntimePaths, "envoyRuntimePaths");
+function parseEnvoyFile(text9, file) {
+  let raw;
+  try {
+    raw = (0, import_yaml3.parse)(text9);
+  } catch (error2) {
+    throw new EnvoyError(`${file}: not valid YAML: ${error2.message}`);
+  }
+  const fail = /* @__PURE__ */ __name((message) => {
+    throw new EnvoyError(`${file}: ${message}`);
+  }, "fail");
+  const result = { accounts: /* @__PURE__ */ new Map(), warnings: [] };
+  if (raw === null || raw === void 0) {
+    return result;
+  }
+  const top = mapping(raw, "the file", fail);
+  for (const key of Object.keys(top)) {
+    if (key !== "accounts") {
+      result.warnings.push(`${file}: unknown key ${key}, ignored`);
+    }
+  }
+  if (top.accounts === void 0 || top.accounts === null) {
+    return result;
+  }
+  const servedBy = /* @__PURE__ */ new Map();
+  for (const [name, value] of Object.entries(mapping(top.accounts, "accounts", fail))) {
+    const where = `accounts.${name}`;
+    if (!ACCOUNT_NAME.test(name)) {
+      fail(`${where}: "${name}" is not an account name (letters, digits, _ and -, at most 64)`);
+    }
+    const entry = mapping(value, where, fail);
+    for (const key of Object.keys(entry)) {
+      if (!["api-id", "bots"].includes(key)) {
+        result.warnings.push(`${file}: unknown key ${where}.${key}, ignored`);
+      }
+    }
+    const apiId = entry["api-id"];
+    if (!isApiId(apiId)) {
+      fail(`${where}.api-id must be the api_id from my.telegram.org (a positive number)`);
+    }
+    const bots = [];
+    const list3 = entry.bots ?? [];
+    if (!Array.isArray(list3)) {
+      fail(`${where}.bots must be a list of bot names`);
+    }
+    for (const bot of list3) {
+      if (typeof bot !== "string" || !BOT_NAME.test(bot)) {
+        fail(`${where}.bots: ${JSON.stringify(bot)} is not a bot's name`);
+      }
+      const other = servedBy.get(bot);
+      if (other !== void 0) {
+        fail(`${where}.bots: ${String(bot)} is served by account ${other} already`);
+      }
+      servedBy.set(bot, name);
+      if (!bots.includes(bot)) {
+        bots.push(bot);
+      }
+    }
+    result.accounts.set(name, { name, apiId, bots });
+  }
+  return result;
+}
+__name(parseEnvoyFile, "parseEnvoyFile");
+function mapping(value, where, fail) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return fail(`${where} must be a mapping`);
+  }
+  return value;
+}
+__name(mapping, "mapping");
+var ACCOUNT_STATES = [
+  "logged-out",
+  "logged-in",
+  "revoked",
+  "deactivated",
+  "frozen",
+  "flood-wait",
+  "unavailable"
+];
+function isAccountState(value) {
+  return ACCOUNT_STATES.includes(value);
+}
+__name(isAccountState, "isAccountState");
+var ENVOY_LINK_KEY = /^envoy:[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+function envoyLinkKey(account) {
+  return `envoy:${account}`;
+}
+__name(envoyLinkKey, "envoyLinkKey");
+var LOGIN_ASKS = ["api-hash", "phone", "code", "password"];
+var LOGIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
+var API_HASH = /^[0-9a-fA-F]{32}$/;
+var LOGIN_ANSWER = /^[\x20-\x7e]{1,256}$/;
+function isLogin(value) {
+  return typeof value === "string" && LOGIN_ID.test(value);
+}
+__name(isLogin, "isLogin");
+function isAccount(value) {
+  return typeof value === "string" && ACCOUNT_NAME.test(value);
+}
+__name(isAccount, "isAccount");
+function isApiId(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+__name(isApiId, "isApiId");
+function parseApiId(text9) {
+  const digits = text9.trim();
+  if (!/^[0-9]{1,15}$/.test(digits)) {
+    return void 0;
+  }
+  const value = Number(digits);
+  return isApiId(value) ? value : void 0;
+}
+__name(parseApiId, "parseApiId");
+function isLoginStep(value) {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const raw = value;
+  switch (raw.kind) {
+    case "qr":
+      return typeof raw.url === "string" && typeof raw.expires === "number";
+    case "ask":
+      return LOGIN_ASKS.includes(raw.ask) && (raw.hint === void 0 || typeof raw.hint === "string") && (raw.retry === void 0 || typeof raw.retry === "boolean");
+    case "done":
+      return typeof raw.userId === "number" && (raw.account === void 0 || isAccount(raw.account)) && (raw.merged === void 0 || typeof raw.merged === "boolean") && (raw.kept === void 0 || raw.kept === "no-username" || raw.kept === "taken");
+    case "failed":
+      return typeof raw.error === "string";
+    default:
+      return false;
+  }
+}
+__name(isLoginStep, "isLoginStep");
+function isLinkInfo(value) {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const raw = value;
+  return typeof raw.bot === "string" && ["linked", "waiting", "refused"].includes(raw.state) && (raw.reason === void 0 || typeof raw.reason === "string");
+}
+__name(isLinkInfo, "isLinkInfo");
+function isAccountInfo(value) {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const raw = value;
+  return typeof raw.name === "string" && typeof raw.apiId === "number" && Array.isArray(raw.bots) && raw.bots.every((bot) => typeof bot === "string") && isAccountState(raw.state) && (raw.until === void 0 || typeof raw.until === "number") && (raw.userId === void 0 || typeof raw.userId === "number") && (raw.username === void 0 || typeof raw.username === "string") && (raw.problem === void 0 || typeof raw.problem === "string") && Array.isArray(raw.links) && raw.links.every(isLinkInfo);
+}
+__name(isAccountInfo, "isAccountInfo");
+function parseEnvoyReply(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return void 0;
+  }
+  const raw = value;
+  const id = raw.id;
+  if (typeof id !== "number" || !Number.isSafeInteger(id)) {
+    return void 0;
+  }
+  if (raw.ok === false) {
+    return typeof raw.error === "string" ? { id, ok: false, error: raw.error } : void 0;
+  }
+  if (raw.ok !== true) {
+    return void 0;
+  }
+  switch (raw.type) {
+    case "version":
+      return typeof raw.version === "string" ? { id, ok: true, type: "version", version: raw.version } : void 0;
+    case "status":
+      return typeof raw.version === "string" && (raw.library === void 0 || typeof raw.library === "string") && Array.isArray(raw.accounts) && raw.accounts.every(isAccountInfo) && Array.isArray(raw.warnings) && raw.warnings.every((each) => typeof each === "string") ? {
+        id,
+        ok: true,
+        type: "status",
+        version: raw.version,
+        ...raw.library !== void 0 && { library: raw.library },
+        accounts: raw.accounts,
+        warnings: raw.warnings
+      } : void 0;
+    case "stop":
+      return { id, ok: true, type: "stop" };
+    case "login-step":
+      return isLogin(raw.login) && isLoginStep(raw.step) ? { id, ok: true, type: "login-step", login: raw.login, step: raw.step } : void 0;
+    case "login-answered":
+    case "login-cancelled":
+      return isLogin(raw.login) ? { id, ok: true, type: raw.type, login: raw.login } : void 0;
+    case "logged-out":
+    case "account-removed":
+      return isAccount(raw.account) ? { id, ok: true, type: raw.type, account: raw.account } : void 0;
+    case "account-added":
+      return isAccount(raw.account) && typeof raw.created === "boolean" && isLinkInfo(raw.link) ? {
+        id,
+        ok: true,
+        type: "account-added",
+        account: raw.account,
+        created: raw.created,
+        link: raw.link
+      } : void 0;
+    default:
+      return void 0;
+  }
+}
+__name(parseEnvoyReply, "parseEnvoyReply");
+function envoyLine(message) {
+  return encode(message);
+}
+__name(envoyLine, "envoyLine");
+var RUN_ID = LOGIN_ID;
+var NOTE_KINDS = ["voice", "video_note"];
+function optionalString(value) {
+  return value === void 0 || typeof value === "string";
+}
+__name(optionalString, "optionalString");
+function optionalCount(value) {
+  return value === void 0 || Number.isSafeInteger(value) && value >= 0;
+}
+__name(optionalCount, "optionalCount");
+function isUserId(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+__name(isUserId, "isUserId");
+function parseHistoryNote(value) {
+  if (typeof value !== "object" || value === null) {
+    return void 0;
+  }
+  const raw = value;
+  if (!NOTE_KINDS.includes(raw.kind) || !optionalCount(raw.duration) || !optionalCount(raw.size) || !optionalString(raw.mime)) {
+    return void 0;
+  }
+  return {
+    kind: raw.kind,
+    ...raw.duration !== void 0 && { duration: raw.duration },
+    ...raw.size !== void 0 && { size: raw.size },
+    ...raw.mime !== void 0 && { mime: raw.mime }
+  };
+}
+__name(parseHistoryNote, "parseHistoryNote");
+function parseHistoryMessage(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return void 0;
+  }
+  const raw = value;
+  const from = raw.from;
+  if (!isUserId(raw.chatId) || !Number.isSafeInteger(raw.messageId) || !Number.isSafeInteger(raw.at) || typeof raw.outgoing !== "boolean" || !optionalString(raw.chatName) || !optionalString(raw.chatUsername) || !(raw.chatBot === void 0 || typeof raw.chatBot === "boolean") || typeof raw.kind !== "string" || !/^[a-z_]{1,32}$/.test(raw.kind) || typeof raw.text !== "string" || !(raw.editedAt === void 0 || Number.isSafeInteger(raw.editedAt)) || !(from === void 0 || typeof from === "object" && from !== null && Number.isSafeInteger(from.id) && optionalString(from.name) && optionalString(from.username) && (from.bot === void 0 || typeof from.bot === "boolean"))) {
+    return void 0;
+  }
+  const note2 = raw.note === void 0 ? void 0 : parseHistoryNote(raw.note);
+  if (raw.note !== void 0 && note2 === void 0) {
+    return void 0;
+  }
+  return {
+    chatId: raw.chatId,
+    messageId: raw.messageId,
+    at: raw.at,
+    outgoing: raw.outgoing,
+    ...raw.chatName !== void 0 && { chatName: raw.chatName },
+    ...raw.chatUsername !== void 0 && { chatUsername: raw.chatUsername },
+    ...raw.chatBot !== void 0 && { chatBot: raw.chatBot },
+    ...from !== void 0 && {
+      from: {
+        id: from.id,
+        ...from.name !== void 0 && { name: from.name },
+        ...from.username !== void 0 && { username: from.username },
+        ...from.bot !== void 0 && { bot: from.bot }
+      }
+    },
+    kind: raw.kind,
+    text: raw.text,
+    ...raw.editedAt !== void 0 && { editedAt: raw.editedAt },
+    ...note2 !== void 0 && { note: note2 }
+  };
+}
+__name(parseHistoryMessage, "parseHistoryMessage");
+function parseHistoryStep(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return void 0;
+  }
+  const raw = value;
+  switch (raw.kind) {
+    case "messages": {
+      if (!isUserId(raw.chatId) || typeof raw.cached !== "boolean" || !Array.isArray(raw.messages)) {
+        return void 0;
+      }
+      const messages = [];
+      for (const item of raw.messages) {
+        const message = parseHistoryMessage(item);
+        if (message === void 0 || message.chatId !== raw.chatId) {
+          return void 0;
+        }
+        messages.push(message);
+      }
+      return { kind: "messages", chatId: raw.chatId, messages, cached: raw.cached };
+    }
+    case "chat-done":
+      return isUserId(raw.chatId) && Number.isSafeInteger(raw.cached) && Number.isSafeInteger(raw.fetched) ? {
+        kind: "chat-done",
+        chatId: raw.chatId,
+        cached: raw.cached,
+        fetched: raw.fetched
+      } : void 0;
+    case "chat-failed":
+      return isUserId(raw.chatId) && typeof raw.error === "string" ? { kind: "chat-failed", chatId: raw.chatId, error: raw.error.slice(0, 500) } : void 0;
+    case "flood-wait":
+      return Number.isSafeInteger(raw.seconds) && raw.seconds >= 0 ? { kind: "flood-wait", seconds: raw.seconds } : void 0;
+    case "done":
+      return { kind: "done" };
+    case "failed":
+      return typeof raw.error === "string" ? { kind: "failed", error: raw.error.slice(0, 500) } : void 0;
+    default:
+      return void 0;
+  }
+}
+__name(parseHistoryStep, "parseHistoryStep");
 
 // src/shared/exclude.ts
 var MESSAGE_KINDS = [
@@ -27389,10 +33140,10 @@ function messageKind(raw) {
 __name(messageKind, "messageKind");
 var EXCLUDE_SENDERS = ["bots"];
 var KEYS = ["chats", "senders", "kinds"];
-function isMap(value) {
+function isMap3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap, "isMap");
+__name(isMap3, "isMap");
 function list(value, where, what) {
   if (value === void 0 || value === null) {
     return [];
@@ -27407,7 +33158,7 @@ function parseExclude(value, where) {
   if (value === void 0 || value === null) {
     return void 0;
   }
-  if (!isMap(value)) {
+  if (!isMap3(value)) {
     throw new Error(`${where} must be a map with chats, senders and kinds`);
   }
   for (const key of Object.keys(value)) {
@@ -27604,6 +33355,10 @@ function parseMarkdown(source) {
   return out.result();
 }
 __name(parseMarkdown, "parseMarkdown");
+function escapeMarkdown(text9) {
+  return text9.replace(/[\\`*_~|[\]>]/g, "\\$&").replace(/^(\s*)([-+] )/gm, "$1\\$2");
+}
+__name(escapeMarkdown, "escapeMarkdown");
 function bullet(line) {
   return line.replace(/^(\s*)[-*+] (?=\S)/, "$1\u2022 ");
 }
@@ -27842,12 +33597,12 @@ function parseAttributes(source) {
 __name(parseAttributes, "parseAttributes");
 function decodeRef(ref) {
   if (ref.startsWith("#x") || ref.startsWith("#X")) {
-    const code5 = Number.parseInt(ref.slice(2), 16);
-    return Number.isFinite(code5) && code5 > 0 && code5 <= 1114111 ? String.fromCodePoint(code5) : void 0;
+    const code6 = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code6) && code6 > 0 && code6 <= 1114111 ? String.fromCodePoint(code6) : void 0;
   }
   if (ref.startsWith("#")) {
-    const code5 = Number.parseInt(ref.slice(1), 10);
-    return Number.isFinite(code5) && code5 > 0 && code5 <= 1114111 ? String.fromCodePoint(code5) : void 0;
+    const code6 = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code6) && code6 > 0 && code6 <= 1114111 ? String.fromCodePoint(code6) : void 0;
   }
   return NAMED_REFS[ref];
 }
@@ -27867,8 +33622,8 @@ function splitRanges(text9, max) {
     }
     if (cut2 < max / 2) {
       cut2 = max;
-      const code5 = text9.charCodeAt(start + cut2 - 1);
-      if (code5 >= 55296 && code5 <= 56319) {
+      const code6 = text9.charCodeAt(start + cut2 - 1);
+      if (code6 >= 55296 && code6 <= 56319) {
         cut2--;
       }
     }
@@ -28537,32 +34292,32 @@ __name(describeReaction, "describeReaction");
 
 // src/shared/sandboxes.ts
 import { createHash as createHash3 } from "node:crypto";
-import path3 from "node:path";
+import path4 from "node:path";
 
 // src/shared/paths.ts
 import { createHash as createHash2 } from "node:crypto";
 import { chmod, lstat, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 var MAX_SOCKET_PATH = 100;
 function runtimeDir(env = process.env) {
   if (env.XDG_RUNTIME_DIR) {
-    return path2.join(env.XDG_RUNTIME_DIR, "teleclaude");
+    return path3.join(env.XDG_RUNTIME_DIR, "teleclaude");
   }
   const uid = process.getuid?.() ?? "user";
-  return path2.join(tmpdir(), `teleclaude-${uid}`);
+  return path3.join(tmpdir(), `teleclaude-${uid}`);
 }
 __name(runtimeDir, "runtimeDir");
 function botPaths(bot, dir = runtimeDir()) {
-  let socket = path2.join(dir, `${bot}.sock`);
+  let socket = path3.join(dir, `${bot}.sock`);
   if (Buffer.byteLength(socket) > MAX_SOCKET_PATH) {
     const digest = createHash2("sha256").update(bot).digest("hex").slice(0, 16);
-    socket = path2.join(dir, `${digest}.sock`);
+    socket = path3.join(dir, `${digest}.sock`);
   }
   return {
     socket,
-    lock: path2.join(dir, `${bot}.lock`),
-    log: path2.join(dir, `${bot}.log`)
+    lock: path3.join(dir, `${bot}.lock`),
+    log: path3.join(dir, `${bot}.log`)
   };
 }
 __name(botPaths, "botPaths");
@@ -28618,12 +34373,12 @@ var PROFILE_KEYS = [
 ];
 var CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
 var SANDBOX_GITHUB_APP_MOVED = "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
-function isMap2(value) {
+function isMap4(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap2, "isMap");
+__name(isMap4, "isMap");
 function map(value, where, help) {
-  if (!isMap2(value)) {
+  if (!isMap4(value)) {
     help.fail(`${where} must be a mapping`);
   }
   return value;
@@ -28927,12 +34682,12 @@ function sandboxSocketPath(fileKey, profile, dir = runtimeDir()) {
   if (profile.socket !== void 0) {
     return profile.socket;
   }
-  const socket = path3.join(dir, `${fileKey}.sandbox-${profile.name}.sock`);
+  const socket = path4.join(dir, `${fileKey}.sandbox-${profile.name}.sock`);
   if (Buffer.byteLength(socket) <= MAX_SOCKET_PATH) {
     return socket;
   }
   const digest = createHash3("sha256").update(`${fileKey}:${profile.name}`).digest("hex").slice(0, 16);
-  return path3.join(dir, `${digest}.sandbox.sock`);
+  return path4.join(dir, `${digest}.sandbox.sock`);
 }
 __name(sandboxSocketPath, "sandboxSocketPath");
 function sandboxSessionName(profile, creator) {
@@ -29069,14 +34824,14 @@ function wallClock(schedule, at) {
   const parts = new Map(
     formatOf(schedule.timezone).formatToParts(at).map((part2) => [part2.type, part2.value])
   );
-  const day2 = schedule.days.has(Number(parts.get("day")));
+  const day3 = schedule.days.has(Number(parts.get("day")));
   const weekday = schedule.weekdays.has(
     WEEKDAYS.indexOf((parts.get("weekday") ?? "").toLowerCase())
   );
   return {
     minute: Number(parts.get("minute")),
     hour: Number(parts.get("hour")),
-    dateMatches: schedule.months.has(Number(parts.get("month"))) && (schedule.eitherDay ? day2 || weekday : day2 && weekday)
+    dateMatches: schedule.months.has(Number(parts.get("month"))) && (schedule.eitherDay ? day3 || weekday : day3 && weekday)
   };
 }
 __name(wallClock, "wallClock");
@@ -29108,6 +34863,8 @@ function nextDue(schedule, from, withinMs = 10 * 366 * DAY_MINUTES * MINUTE_MS2)
 __name(nextDue, "nextDue");
 
 // src/shared/secretary.ts
+var SECRETARY_UNLISTED = { route: false, reply: false };
+var SECRETARY_DEFAULT_KEY = "*";
 function secretaryChatKey(chat) {
   return chat.id !== void 0 ? String(chat.id) : `@${chat.username ?? ""}`;
 }
@@ -29124,9 +34881,13 @@ function parseSecretaryChatKey(key) {
   return void 0;
 }
 __name(parseSecretaryChatKey, "parseSecretaryChatKey");
-function withSecretaryChats(config, settings) {
-  if (config === void 0 || settings.length === 0) {
+function withSecretaryChats(config, settings, runtimeDefault) {
+  if (config === void 0) {
     return config;
+  }
+  const base = runtimeDefault === void 0 ? config : { ...config, default: runtimeDefault };
+  if (settings.length === 0) {
+    return base;
   }
   const changed = [];
   for (const setting of settings) {
@@ -29135,7 +34896,7 @@ function withSecretaryChats(config, settings) {
       changed.push({ ...chat, route: setting.route, reply: setting.reply });
     }
   }
-  return { ...config, chats: [...changed, ...config.chats] };
+  return { ...base, chats: [...changed, ...base.chats] };
 }
 __name(withSecretaryChats, "withSecretaryChats");
 var DEFAULT_SECRETARY_ROLE = "secretary";
@@ -29150,13 +34911,30 @@ function secretaryChatOf(config, chat) {
   );
 }
 __name(secretaryChatOf, "secretaryChatOf");
+function secretarySwitchesOf(config, chat) {
+  if (config === void 0) {
+    return { ...SECRETARY_UNLISTED, byDefault: false };
+  }
+  const entry = secretaryChatOf(config, chat);
+  if (entry !== void 0) {
+    return { route: entry.route, reply: entry.reply, byDefault: false };
+  }
+  const fallback = config.default ?? SECRETARY_UNLISTED;
+  return { route: fallback.route, reply: fallback.reply, byDefault: true };
+}
+__name(secretarySwitchesOf, "secretarySwitchesOf");
 var SECRETARY_ACTIONS = [
   "connections",
   "chats",
   "history",
   "reply",
-  "set"
+  "set",
+  "transcribe"
 ];
+function secretaryPageForward(page2) {
+  return (page2.after !== void 0 || page2.since !== void 0) && page2.before === void 0 && page2.until === void 0;
+}
+__name(secretaryPageForward, "secretaryPageForward");
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
@@ -29277,9 +35055,9 @@ __name(roleFitText, "roleFitText");
 
 // src/shared/share.ts
 import { execFile } from "node:child_process";
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { randomBytes as randomBytes3 } from "node:crypto";
 import { lstat as lstat2, open, rm } from "node:fs/promises";
-import path4 from "node:path";
+import path5 from "node:path";
 import { promisify } from "node:util";
 var run = promisify(execFile);
 var SHARE_ENTRY = /^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,63}(?:@[A-Za-z0-9*][A-Za-z0-9.*-]{0,252})?$/;
@@ -29327,11 +35105,11 @@ var DEFAULT_RELAY_COMMAND = "~/.local/bin/teleclaude";
 var SSH_DESTINATION = /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.:-]*$/;
 var PROOF_TTL_MS = 3e4;
 function proofPath(socket, nonce) {
-  return path4.join(path4.dirname(socket), `.proof-${nonce}`);
+  return path5.join(path5.dirname(socket), `.proof-${nonce}`);
 }
 __name(proofPath, "proofPath");
 function newNonce() {
-  return randomBytes2(16).toString("hex");
+  return randomBytes3(16).toString("hex");
 }
 __name(newNonce, "newNonce");
 async function readProof(socket, nonce) {
@@ -29507,14 +35285,14 @@ function applyTagOverrides(config, overrides) {
 }
 __name(applyTagOverrides, "applyTagOverrides");
 function describeTagWatch(watch) {
-  const day2 = 24 * 60 * 60 * 1e3;
+  const day3 = 24 * 60 * 60 * 1e3;
   const parts = [
     watch.route === void 0 ? `#${watch.tag} (kept only)` : `#${watch.tag} \u2192 ${watch.route}${watch.model !== void 0 ? ` (${watch.model})` : ""}`,
     ...watch.session !== void 0 ? [`session ${watch.session}`] : [],
     ...watch.from === "allowed" ? ["from allowed"] : [],
     ...watch.chats !== void 0 ? [`${watch.chats.length} chat${watch.chats.length === 1 ? "" : "s"}`] : [],
     ...watch.retention !== void 0 ? [
-      watch.retention === "forever" ? "kept for ever" : `kept ${Math.max(1, Math.round(watch.retention / day2))}d`
+      watch.retention === "forever" ? "kept for ever" : `kept ${Math.max(1, Math.round(watch.retention / day3))}d`
     ] : [],
     ...watch.priority !== void 0 ? [`priority ${watch.priority}`] : [],
     ...watch.stranger !== void 0 ? [`strangers \u2192 ${watch.stranger.route ?? "kept only"}`] : [],
@@ -29641,11 +35419,11 @@ function answerForSource(answer2, source) {
   if (answer2.sources === void 0 || source === void 0) {
     return answer2;
   }
-  const chosen = (source.ownerInvited ? answer2.sources.get("owner-invited") : void 0) ?? answer2.sources.get(source.kind);
-  if (chosen === "off") {
+  const chosen2 = (source.ownerInvited ? answer2.sources.get("owner-invited") : void 0) ?? answer2.sources.get(source.kind);
+  if (chosen2 === "off") {
     return void 0;
   }
-  return chosen ?? answer2;
+  return chosen2 ?? answer2;
 }
 __name(answerForSource, "answerForSource");
 var DEFAULT_WELCOME_MAX_PER_MINUTE = 5;
@@ -29824,8 +35602,8 @@ function parseWidgetAction(value) {
   const record4 = value;
   switch (record4.kind) {
     case "create": {
-      const path32 = record4.layoutPath;
-      if (typeof path32 !== "string" || !path32.startsWith("/") || path32.length > 4096) {
+      const path33 = record4.layoutPath;
+      if (typeof path33 !== "string" || !path33.startsWith("/") || path33.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record4, "width");
@@ -29856,7 +35634,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record4, "threadId");
       return {
         kind: "create",
-        layoutPath: path32,
+        layoutPath: path33,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -29975,15 +35753,15 @@ function parseHandlerConfig(record4, where, fallback, readInstructions) {
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
-function isMap3(value) {
+function isMap5(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-__name(isMap3, "isMap");
+__name(isMap5, "isMap");
 var noInstructionFiles = /* @__PURE__ */ __name((_value, where) => {
   throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
 }, "noInstructionFiles");
 function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles) {
-  if (!isMap3(value)) {
+  if (!isMap5(value)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
   const old = Object.keys(value).find((key) => ["handler", "model", "instructions"].includes(key));
@@ -29995,14 +35773,14 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
   checkUnknownKeys(value, ["default", "types"], where, (message) => new WidgetError(message));
   let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value.default !== void 0) {
-    if (!isMap3(value.default)) {
+    if (!isMap5(value.default)) {
       throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
     base = parseHandlerConfig(value.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value.types !== void 0) {
-    if (!isMap3(value.types)) {
+    if (!isMap5(value.types)) {
       throw new WidgetError(`${where}.types must be a map of widget types`);
     }
     for (const [type, entry] of Object.entries(value.types)) {
@@ -30012,7 +35790,7 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
           `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
         );
       }
-      if (!isMap3(entry)) {
+      if (!isMap5(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
       if (entry.route === void 0 && entry.handler === void 0 && entry.session === void 0) {
@@ -30026,7 +35804,7 @@ function parseWidgetsConfig(value, where, readInstructions = noInstructionFiles)
 __name(parseWidgetsConfig, "parseWidgetsConfig");
 
 // src/shared/config.ts
-var BOT_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+var BOT_NAME2 = /^[A-Za-z0-9_-]{1,64}$/;
 var ENVIRONMENT_SECTIONS = [
   ["telegram", "production"],
   ["telegram-test", "test"]
@@ -30099,6 +35877,45 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+function parseLazyBackfill(value, where) {
+  if (value === false || value === "off") {
+    return { on: false };
+  }
+  if (value === "full") {
+    return { on: true };
+  }
+  if (typeof value === "string" && /^\s*\d+\s*[hdwmy]\s*$/i.test(value)) {
+    return { on: true, spanMs: parseDuration(value, where) };
+  }
+  throw new ConfigError(`${where} must be off, full, or a span such as 3m or 1y`);
+}
+__name(parseLazyBackfill, "parseLazyBackfill");
+function formatLazyBackfill(setting) {
+  return !setting.on ? "off" : setting.spanMs === void 0 ? "full" : formatDuration(setting.spanMs);
+}
+__name(formatLazyBackfill, "formatLazyBackfill");
+function parseBotEnvoy(value, where) {
+  if (value === void 0 || value === null) {
+    return void 0;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ConfigError(`${where} must be a mapping (account: <name>)`);
+  }
+  const entry = value;
+  rejectUnknownKeys(entry, ["account", "lazy-backfill"], where);
+  const account = entry.account;
+  if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
+    throw new ConfigError(
+      `${where}.account must name an account of envoy.yaml (letters, digits, _ and -, at most 64)`
+    );
+  }
+  const lazy = entry["lazy-backfill"];
+  return {
+    account,
+    ...lazy !== void 0 && lazy !== null && { lazyBackfill: parseLazyBackfill(lazy, `${where}.lazy-backfill`) }
+  };
+}
+__name(parseBotEnvoy, "parseBotEnvoy");
 var STRANGER_ROUTES = ["refuse", "ignore"];
 function dmSession(config, userId) {
   if (config === void 0) {
@@ -30264,7 +36081,7 @@ function parseTelemetry(value, base, where) {
       throw new ConfigError(`${where}.dir must be a folder path`);
     }
     const dir = expandHome(map2.dir.trim());
-    if (!path5.isAbsolute(dir)) {
+    if (!path6.isAbsolute(dir)) {
       throw new ConfigError(`${where}.dir must be absolute (or start with ~/)`);
     }
     out.dir = dir;
@@ -30417,12 +36234,12 @@ function defaultConfigPath(env = process.env) {
   if (env.TELECLAUDE_CONFIG) {
     return env.TELECLAUDE_CONFIG;
   }
-  const base = env.XDG_CONFIG_HOME || path5.join(homedir(), ".config");
-  return path5.join(base, "teleclaude", "config.yaml");
+  const base = env.XDG_CONFIG_HOME || path6.join(homedir(), ".config");
+  return path6.join(base, "teleclaude", "config.yaml");
 }
 __name(defaultConfigPath, "defaultConfigPath");
 function managedBotsPath(configFile = defaultConfigPath()) {
-  return path5.join(path5.dirname(configFile), "managed-bots.yaml");
+  return path6.join(path6.dirname(configFile), "managed-bots.yaml");
 }
 __name(managedBotsPath, "managedBotsPath");
 async function readPrivate(file, optional) {
@@ -30459,7 +36276,7 @@ __name(loadConfig, "loadConfig");
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(managed.text);
+    raw = (0, import_yaml4.parse)(managed.text);
   } catch (error2) {
     const line = error2.linePos?.[0]?.line;
     throw new ConfigError(
@@ -30525,7 +36342,7 @@ function parseConfigBody(text9, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text9);
+    raw = (0, import_yaml4.parse)(text9);
   } catch (error2) {
     throw new ConfigError(`${source}: invalid YAML: ${error2.message}`);
   }
@@ -30577,7 +36394,7 @@ function parseConfigBody(text9, source, managed, options) {
       const canonical2 = canonicalBotName(environment, name);
       const outerScope = setWarningScope(canonical2);
       try {
-        if (!BOT_NAME.test(name)) {
+        if (!BOT_NAME2.test(name)) {
           throw new ConfigError(`${where}: bot names may contain only letters, digits, _ and -`);
         }
         const settings = withSettings(expectMap2(value, where), where, source, readSettings);
@@ -30654,6 +36471,7 @@ function parseConfigBody(text9, source, managed, options) {
             "sandboxes",
             "grants",
             "custody",
+            "envoy",
             "roles",
             "instructions",
             "instructions-file",
@@ -30846,6 +36664,7 @@ function parseConfigBody(text9, source, managed, options) {
           sandboxProblem: /* @__PURE__ */ __name((profile) => sandboxes?.profiles.has(profile) === true ? void 0 : `${profile} is not a sandbox profile of the bot (${where}.sandboxes${sandboxes === void 0 || sandboxes.profiles.size === 0 ? " defines none" : `: ${[...sandboxes.profiles.keys()].join(", ")}`})`, "sandboxProblem")
         });
         const custody = parseBotCustody(bot.custody, `${where}.custody`);
+        const envoy = parseBotEnvoy(bot.envoy, `${where}.envoy`);
         const parsedBot = {
           name: canonical2,
           environment,
@@ -30906,6 +36725,7 @@ function parseConfigBody(text9, source, managed, options) {
           ...sandboxes !== void 0 && { sandboxes },
           ...grants !== void 0 && { grants },
           ...custody !== void 0 && { custody },
+          ...envoy !== void 0 && { envoy },
           ...managedBy.has(canonical2) && { managedBy: managedBy.get(canonical2) }
         };
         checkTriageHandoff(parsedBot, where);
@@ -30945,6 +36765,7 @@ function parseConfigBody(text9, source, managed, options) {
     bots,
     ...typeof defaultBot === "string" && { defaultBot },
     projects,
+    ...root.telemetry !== void 0 && { telemetry: defaultTelemetry },
     ...invalidBots.size > 0 && { invalidBots }
   };
 }
@@ -31004,13 +36825,13 @@ function parseCommandEntries(value, where, options = {}) {
       ],
       at
     );
-    const code5 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
-    if (code5 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
+    const code6 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (code6 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code5 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+    if (code6 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
       throw new ConfigError(
         `${at}: access, limits, inline and dialog are for commands with a handler`
       );
@@ -31028,7 +36849,7 @@ function parseCommandEntries(value, where, options = {}) {
       if (map2.response !== void 0 || map2.photo !== void 0 || name === "start") {
         throw new ConfigError(`${at}: a command that opens an app has no response or photo`);
       }
-      if (code5 !== void 0) {
+      if (code6 !== void 0) {
         throw new ConfigError(`${at}: a command either opens an app or has a handler`);
       }
     }
@@ -31051,7 +36872,7 @@ function parseCommandEntries(value, where, options = {}) {
       ...photo !== void 0 && { photo },
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
-      ...code5 !== void 0 && { code: code5 },
+      ...code6 !== void 0 && { code: code6 },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -31070,10 +36891,10 @@ function checkHandlerFiles(dir, run4, at) {
   if (!info2.isDirectory()) {
     throw new ConfigError(`${at}.dir: ${dir} is not a folder`);
   }
-  if (typeof run4 !== "string" || run4.trim() === "" || path5.isAbsolute(run4) || run4.split(/[\\/]/).includes("..")) {
+  if (typeof run4 !== "string" || run4.trim() === "" || path6.isAbsolute(run4) || run4.split(/[\\/]/).includes("..")) {
     throw new ConfigError(`${at}.run must be a file in the handler's folder`);
   }
-  const file = path5.join(dir, run4.trim());
+  const file = path6.join(dir, run4.trim());
   let isFile = false;
   try {
     isFile = statSync(file).isFile();
@@ -31117,10 +36938,10 @@ function parseCodeCommand(map2, at, baseDir) {
   }
   const expanded = expandHome(handler.dir.trim());
   let dir;
-  if (path5.isAbsolute(expanded)) {
+  if (path6.isAbsolute(expanded)) {
     dir = expanded;
   } else if (baseDir !== void 0) {
-    dir = path5.resolve(baseDir, expanded);
+    dir = path6.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${at}.handler.dir must be an absolute path (or start with ~/)`);
   }
@@ -31204,12 +37025,12 @@ function parseJobs(value, where, baseDir) {
     if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code5 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    const code6 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
     jobs.set(name, {
       schedule,
       ...chat !== void 0 && { chatId: chat },
       ...thread !== void 0 && { threadId: thread },
-      code: { ...code5, access: "owner" }
+      code: { ...code6, access: "owner" }
     });
   }
   return jobs;
@@ -31233,7 +37054,7 @@ function checkCodeSpec(value, at) {
   rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
-  if (handler.type !== "code" || typeof handler.dir !== "string" || !path5.isAbsolute(handler.dir)) {
+  if (handler.type !== "code" || typeof handler.dir !== "string" || !path6.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run4 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
@@ -31266,14 +37087,14 @@ function checkPhoto(value, where, baseDir) {
   }
   const expanded = expandHome(value.trim());
   let file;
-  if (path5.isAbsolute(expanded)) {
+  if (path6.isAbsolute(expanded)) {
     file = expanded;
   } else if (baseDir !== void 0) {
-    file = path5.resolve(baseDir, expanded);
+    file = path6.resolve(baseDir, expanded);
   } else {
     throw new ConfigError(`${where} must be an absolute path (or start with ~/)`);
   }
-  if (!PHOTO_EXTENSIONS.includes(path5.extname(file).toLowerCase())) {
+  if (!PHOTO_EXTENSIONS.includes(path6.extname(file).toLowerCase())) {
     throw new ConfigError(`${where}: ${file} must be a ${PHOTO_EXTENSIONS.join(", ")} image`);
   }
   let info2;
@@ -31832,9 +37653,9 @@ function routeKeysOf(map2) {
   return spec;
 }
 __name(routeKeysOf, "routeKeysOf");
-function asConfigError(parse5) {
+function asConfigError(parse6) {
   try {
-    return parse5();
+    return parse6();
   } catch (error2) {
     if (error2 instanceof RouteError) {
       throw new ConfigError(error2.message);
@@ -31920,7 +37741,11 @@ function parseAlerts(value, where) {
 __name(parseAlerts, "parseAlerts");
 function parseSecretary(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
+  rejectUnknownKeys(
+    map2,
+    ["role", "chats", "default", "retention", "deletions", "refusal", "exclude"],
+    where
+  );
   const deletions = map2.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -31965,6 +37790,18 @@ function parseSecretary(value, where) {
     }
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
+  let fallback;
+  if (map2.default !== void 0) {
+    const item = expectMap2(map2.default, `${where}.default`);
+    rejectUnknownKeys(item, ["route", "reply"], `${where}.default`);
+    const switches2 = { route: item.route ?? false, reply: item.reply ?? false };
+    for (const [key, value2] of Object.entries(switches2)) {
+      if (typeof value2 !== "boolean") {
+        throw new ConfigError(`${where}.default.${key} must be true or false`);
+      }
+    }
+    fallback = { route: switches2.route, reply: switches2.reply };
+  }
   const retentionMs = map2.retention === void 0 ? void 0 : parseDuration(map2.retention, `${where}.retention`);
   let exclude;
   try {
@@ -31975,6 +37812,7 @@ function parseSecretary(value, where) {
   return {
     role,
     chats,
+    ...fallback !== void 0 && { default: fallback },
     deletions,
     refusal,
     ...retentionMs !== void 0 && { retentionMs },
@@ -31988,7 +37826,7 @@ function parsePeerLimits(value, where) {
   }
   const map2 = expectMap2(value, where);
   rejectUnknownKeys(map2, ["rate-per-minute", "max-chain"], where);
-  const count3 = /* @__PURE__ */ __name((key, fallback) => {
+  const count4 = /* @__PURE__ */ __name((key, fallback) => {
     const n = map2[key];
     if (n === void 0) {
       return fallback;
@@ -31999,8 +37837,8 @@ function parsePeerLimits(value, where) {
     return n;
   }, "count");
   return {
-    ratePerMinute: count3("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
-    maxChain: count3("max-chain", DEFAULT_PEER_LIMITS.maxChain)
+    ratePerMinute: count4("rate-per-minute", DEFAULT_PEER_LIMITS.ratePerMinute),
+    maxChain: count4("max-chain", DEFAULT_PEER_LIMITS.maxChain)
   };
 }
 __name(parsePeerLimits, "parsePeerLimits");
@@ -33254,7 +39092,7 @@ function optionalBoolean(value, where) {
 }
 __name(optionalBoolean, "optionalBoolean");
 function expandHome(file) {
-  return file === "~" || file.startsWith("~/") ? path5.join(homedir(), file.slice(1)) : file;
+  return file === "~" || file.startsWith("~/") ? path6.join(homedir(), file.slice(1)) : file;
 }
 __name(expandHome, "expandHome");
 function expectBot(value, bots, invalidBots, where) {
@@ -33268,13 +39106,13 @@ function resolvePath(value, where, baseDir) {
     throw new ConfigError(`${where} must be a path`);
   }
   const expanded = expandHome(value.trim());
-  if (path5.isAbsolute(expanded)) {
-    return path5.resolve(expanded);
+  if (path6.isAbsolute(expanded)) {
+    return path6.resolve(expanded);
   }
   if (baseDir === void 0) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path5.resolve(baseDir, expanded);
+  return path6.resolve(baseDir, expanded);
 }
 __name(resolvePath, "resolvePath");
 function botSettingsFile(entry, where, source) {
@@ -33288,7 +39126,7 @@ function botSettingsFile(entry, where, source) {
   return resolvePath(
     settings,
     `${where}.settings`,
-    path5.isAbsolute(source) ? path5.dirname(source) : void 0
+    path6.isAbsolute(source) ? path6.dirname(source) : void 0
   );
 }
 __name(botSettingsFile, "botSettingsFile");
@@ -33307,6 +39145,7 @@ function refuseRenamedKeys(map2, keys, where) {
 }
 __name(refuseRenamedKeys, "refuseRenamedKeys");
 var RUNNER_PROGRESS = ["none", "line", "each"];
+var RELEASE_MODES = ["manual", "ask", "auto"];
 var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
@@ -33570,14 +39409,14 @@ function parseRolePick(value, where, baseDir) {
     if (limits !== void 0 && expectMap2(limits, `${where}.limits`).rate !== void 0) {
       throw new ConfigError(`${where}.limits.rate: a pick runs for each piece of work; no rate`);
     }
-    const code5 = parseCodeCommand({ handler, limits }, where, baseDir);
+    const code6 = parseCodeCommand({ handler, limits }, where, baseDir);
     const timeout = limits !== void 0 && expectMap2(limits, `${where}.limits`).timeout !== void 0;
     return {
       route: "deterministic",
       handler: {
-        ...code5,
+        ...code6,
         access: "owner",
-        limits: { ...code5.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
+        limits: { ...code6.limits, ...timeout ? {} : { timeoutMs: PICK_DEADLINE_MS } }
       }
     };
   }
@@ -33619,10 +39458,12 @@ function parseRunner(value, where) {
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  const updates = map2.updates ?? true;
-  if (typeof updates !== "boolean") {
-    throw new ConfigError(`${where}.updates must be true or false`);
+  const given = map2.updates ?? true;
+  if (typeof given !== "boolean" && !(typeof given === "string" && RELEASE_MODES.includes(given))) {
+    throw new ConfigError(`${where}.updates must be true, false, ${RELEASE_MODES.join(", ")}`);
   }
+  const updates = given !== false;
+  const releases = typeof given === "string" ? given : "manual";
   const stall = parseRunnerStall(map2.stall, `${where}.stall`);
   const brief = map2.brief ?? false;
   if (typeof brief !== "boolean") {
@@ -33632,6 +39473,7 @@ function parseRunner(value, where) {
     progress,
     drafts,
     updates,
+    releases,
     stall,
     ...brief && { brief: true }
   };
@@ -33654,7 +39496,7 @@ function withSettings(entry, where, source, read) {
   const file = resolvePath(
     settings,
     at,
-    path5.isAbsolute(source) ? path5.dirname(source) : void 0
+    path6.isAbsolute(source) ? path6.dirname(source) : void 0
   );
   let text9;
   try {
@@ -33664,7 +39506,7 @@ function withSettings(entry, where, source, read) {
   }
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text9);
+    raw = (0, import_yaml4.parse)(text9);
   } catch (error2) {
     const line = error2.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -33704,22 +39546,22 @@ function withSettings(entry, where, source, read) {
       bot: { ...own, ...rest, extensions: { ...inConfig, ...inFile } },
       keys: new Set(Object.keys(rest)),
       fileExtensions: new Set(Object.keys(inFile)),
-      dir: path5.dirname(file)
+      dir: path6.dirname(file)
     };
   }
   return {
     bot: { ...own, ...values2 },
     keys: new Set(Object.keys(values2)),
-    dir: path5.dirname(file)
+    dir: path6.dirname(file)
   };
 }
 __name(withSettings, "withSettings");
 function normaliseDir(dir, where) {
-  const expanded = dir === "~" || dir.startsWith("~/") ? path5.join(homedir(), dir.slice(1)) : dir;
-  if (!path5.isAbsolute(expanded)) {
+  const expanded = dir === "~" || dir.startsWith("~/") ? path6.join(homedir(), dir.slice(1)) : dir;
+  if (!path6.isAbsolute(expanded)) {
     throw new ConfigError(`${where}: paths must be absolute or start with ~/`);
   }
-  return path5.resolve(expanded);
+  return path6.resolve(expanded);
 }
 __name(normaliseDir, "normaliseDir");
 function configuredRoles(bot) {
@@ -34343,11 +40185,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text9("description", 0, 255) };
     case "set-photo": {
-      const path32 = text9("path", 1, 4096);
-      if (!path32.startsWith("/")) {
+      const path33 = text9("path", 1, 4096);
+      if (!path33.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path32 };
+      return { kind: "set-photo", path: path33 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -34587,9 +40429,9 @@ var ChannelError = class extends Error {
     __name(this, "ChannelError");
   }
   code;
-  constructor(code5, message) {
+  constructor(code6, message) {
     super(message);
-    this.code = code5;
+    this.code = code6;
   }
 };
 function jsonLength(value) {
@@ -34656,7 +40498,10 @@ function usageLine(totals) {
   const input = totals.input + totals.cacheRead + totals.cacheWrite;
   const cached = input === 0 ? 0 : Math.round(totals.cacheRead / input * 100);
   const messages = `${totals.messages} message${totals.messages === 1 ? "" : "s"}`;
-  return `${shortCount(totals.output)} out \xB7 ${shortCount(input)} in (${cached}% cached) \xB7 ${messages}`;
+  const line = `${shortCount(totals.output)} out \xB7 ${shortCount(input)} in (${cached}% cached) \xB7 ${messages}`;
+  const imageOutput = totals.imageOutput ?? 0;
+  const imageInput = totals.imageInput ?? 0;
+  return imageOutput + imageInput === 0 ? line : `${line} \xB7 image tokens: ${shortCount(imageOutput)} out, ${shortCount(imageInput)} in`;
 }
 __name(usageLine, "usageLine");
 var RANGE_TEXT = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" };
@@ -34674,14 +40519,14 @@ function usageRowName(by, row) {
 __name(usageRowName, "usageRowName");
 function formatUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
-  const head6 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
+  const head8 = `${RANGE_TEXT[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
-    return `${head6}: nothing metered.`;
+    return `${head8}: nothing metered.`;
   }
   const rows = report.rows.map(
     (row) => `\u2022 ${usageRowName(report.by, row)}: ${usageLine(row)}`
   );
-  return [head6, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
+  return [head8, ...rows, `Total: ${usageLine(report.total)}`].join("\n");
 }
 __name(formatUsage, "formatUsage");
 
@@ -34719,14 +40564,14 @@ function imageUsageLine(totals) {
 __name(imageUsageLine, "imageUsageLine");
 function formatImageUsage(report) {
   const span = report.from === report.to ? report.from : `${report.from} to ${report.to}`;
-  const head6 = `Images: ${RANGE_TEXT2[report.range]} (UTC, ${span}), by ${report.by}`;
+  const head8 = `Images: ${RANGE_TEXT2[report.range]} (UTC, ${span}), by ${report.by}`;
   if (report.rows.length === 0) {
-    return `${head6}: no image calls.`;
+    return `${head8}: no image calls.`;
   }
   const rows = report.rows.map(
     (row) => `\u2022 ${usageRowName(report.by, row)}: ${imageUsageLine(row)}`
   );
-  return [head6, ...rows, `Total: ${imageUsageLine(report.total)}`].join("\n");
+  return [head8, ...rows, `Total: ${imageUsageLine(report.total)}`].join("\n");
 }
 __name(formatImageUsage, "formatImageUsage");
 
@@ -34788,13 +40633,13 @@ function modelInfoOf(value) {
   if (!isRecord(value) || typeof value.model !== "string" || !MODEL_NAME2.test(value.model)) {
     return void 0;
   }
-  const count3 = /* @__PURE__ */ __name((key) => {
+  const count4 = /* @__PURE__ */ __name((key) => {
     const n = value[key];
     return typeof n === "number" && Number.isSafeInteger(n) && n >= 1 ? n : void 0;
   }, "count");
   const sizes = Array.isArray(value.sizes) ? value.sizes.filter((size) => typeof size === "string" && /^[\w-]{1,32}$/.test(size)).slice(0, MAX_SIZES) : void 0;
-  const maxCount = count3("maxCount");
-  const maxInputs = count3("maxInputs");
+  const maxCount = count4("maxCount");
+  const maxInputs = count4("maxInputs");
   return {
     model: value.model,
     edits: value.edits === true,
@@ -35147,20 +40992,20 @@ function clockText(at, now, timeZone) {
     hourCycle: "h23",
     ...zone
   }).format(at);
-  const day2 = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
+  const day3 = /* @__PURE__ */ __name((ms) => new Intl.DateTimeFormat("en-CA", {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
     ...zone
   }).format(ms), "day");
-  if (day2(at) === day2(now)) {
+  if (day3(at) === day3(now)) {
     return time;
   }
   if (at - now < 6 * 24 * 60 * 60 * 1e3) {
     const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "short", ...zone }).format(at);
     return `${weekday} ${time}`;
   }
-  return `${day2(at)} ${time}`;
+  return `${day3(at)} ${time}`;
 }
 __name(clockText, "clockText");
 
@@ -35169,7 +41014,7 @@ var BUDGET_SOURCES = ["claude", "codex"];
 var BUDGET_SEVERITIES = ["normal", "warning", "critical"];
 var WARNING_PERCENT = 75;
 var CRITICAL_PERCENT = 90;
-var MAX_WINDOWS = 16;
+var MAX_WINDOWS2 = 16;
 var MAX_TEXT2 = 40;
 function levelOf(window2) {
   if (window2.severity !== void 0) {
@@ -35191,8 +41036,8 @@ function parseBudgetFact(value, where = "budget") {
   if (typeof source !== "string" || !BUDGET_SOURCES.includes(source)) {
     throw new Error(`${where}.source must be one of ${BUDGET_SOURCES.join(", ")}`);
   }
-  if (!Array.isArray(record4.windows) || record4.windows.length > MAX_WINDOWS) {
-    throw new Error(`${where}.windows must be a list of at most ${MAX_WINDOWS}`);
+  if (!Array.isArray(record4.windows) || record4.windows.length > MAX_WINDOWS2) {
+    throw new Error(`${where}.windows must be a list of at most ${MAX_WINDOWS2}`);
   }
   const windows = record4.windows.map(
     (item, index) => parseWindow(item, `${where}.windows[${index}]`)
@@ -35266,7 +41111,7 @@ __name(parseCredits, "parseCredits");
 function budgetFromLimits(windows, limited, resetsAt, at) {
   return {
     source: "claude",
-    windows: windows.slice(0, MAX_WINDOWS).map((window2) => ({
+    windows: windows.slice(0, MAX_WINDOWS2).map((window2) => ({
       kind: window2.kind.slice(0, MAX_TEXT2),
       percent: clampPercent(window2.percentUsed),
       ...window2.resetsAt !== void 0 && { resetsAt: window2.resetsAt }
@@ -35723,8 +41568,8 @@ function lifetimeOf(value) {
   return value;
 }
 __name(lifetimeOf, "lifetimeOf");
-function plainAbsolute(path32) {
-  return path32.startsWith("/") && path32.length <= 4096 && !path32.includes("\0") && !path32.split("/").includes("..");
+function plainAbsolute(path33) {
+  return path33.startsWith("/") && path33.length <= 4096 && !path33.includes("\0") && !path33.split("/").includes("..");
 }
 __name(plainAbsolute, "plainAbsolute");
 function parseSpawnSpec(value) {
@@ -35734,11 +41579,11 @@ function parseSpawnSpec(value) {
   if (where.kind === "same" || where.kind === "root") {
     folder = { kind: where.kind };
   } else if (where.kind === "path") {
-    const { path: path32 } = where;
-    if (typeof path32 !== "string" || !plainAbsolute(path32)) {
+    const { path: path33 } = where;
+    if (typeof path33 !== "string" || !plainAbsolute(path33)) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
-    folder = { kind: "path", path: path32 };
+    folder = { kind: "path", path: path33 };
   } else if (where.kind === "extension") {
     const { extension } = where;
     if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -35981,8 +41826,8 @@ function parseCustodyLoginPrompt(value) {
   if (typeof answer2.url !== "string" || answer2.url.length > 4e3 || !/^https:\/\/\S+$/.test(answer2.url)) {
     throw new Error("url must be an https address");
   }
-  const code5 = text6(answer2.code, "code", 100, true);
-  return { url: answer2.url, ...code5 !== void 0 && { code: code5 } };
+  const code6 = text6(answer2.code, "code", 100, true);
+  return { url: answer2.url, ...code6 !== void 0 && { code: code6 } };
 }
 __name(parseCustodyLoginPrompt, "parseCustodyLoginPrompt");
 function parseCustodyLoginDone(value) {
@@ -36092,13 +41937,13 @@ function parseChoicePage(value, limit) {
     const item = record2(value2, "items[]");
     const detail = text6(item.detail, "items[].detail", MAX_CHOICE_TEXT, true);
     const unavailable = text6(item.unavailable, "items[].unavailable", MAX_CHOICE_TEXT, true);
-    const path32 = item.path === void 0 ? void 0 : absolute(item.path, "items[].path");
+    const path33 = item.path === void 0 ? void 0 : absolute(item.path, "items[].path");
     return {
       id: required(item.id, "items[].id", 4096),
       label: required(item.label, "items[].label", MAX_CHOICE_LABEL),
       ...detail !== void 0 && { detail },
       ...unavailable !== void 0 && { unavailable },
-      ...path32 !== void 0 && { path: path32 }
+      ...path33 !== void 0 && { path: path33 }
     };
   });
   return {
@@ -36390,11 +42235,11 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map2 = object(value, "source");
   if (map2.path !== void 0) {
-    const path32 = text7(map2, "path", MAX_PATH, true);
-    if (!path32.startsWith("/")) {
+    const path33 = text7(map2, "path", MAX_PATH, true);
+    if (!path33.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
-    return { path: path32 };
+    return { path: path33 };
   }
   const messageId = optionalInteger(map2, "messageId");
   if (messageId === void 0 || messageId <= 0) {
@@ -36566,11 +42411,11 @@ function parseAt(text9, timezone) {
       `"${text9}" is not an ISO 8601 time such as 2026-12-24T20:30, 2026-12-24T20:30:00+01:00 or 2026-12-24T19:30Z`
     );
   }
-  const [, year, month, day2, hour, minute, second, fraction, offset] = match;
+  const [, year, month, day3, hour, minute, second, fraction, offset] = match;
   const fields = [
     Number(year),
     Number(month) - 1,
-    Number(day2),
+    Number(day3),
     Number(hour),
     Number(minute),
     Number(second ?? 0),
@@ -36982,6 +42827,21 @@ var LIMITS = {
 };
 var FILES_TOO_OLD_REASON = "its teleclaude plugin is too old to receive files; update it";
 var WRAP_STATUSES = ["online", "waiting"];
+function parseModelCallReading(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ProtocolError("reading must be an object");
+  }
+  const record4 = value;
+  if (typeof record4.limited !== "boolean") {
+    throw new ProtocolError("reading.limited must be a boolean");
+  }
+  return {
+    windows: parseLimitWindows(record4.windows),
+    limited: record4.limited,
+    ...record4.resetsAt !== void 0 && { resetsAt: parseResetsAt(record4.resetsAt) }
+  };
+}
+__name(parseModelCallReading, "parseModelCallReading");
 var MAX_LIMIT_WINDOWS = 8;
 function parseLimitWindows(value) {
   if (value === void 0) {
@@ -37053,6 +42913,7 @@ var RUNNER_COMMANDS = [
   }
 ];
 var MAX_WRAP_COMMANDS = 100;
+var RUNNER_LINK_KEY = /^runner:[A-Za-z0-9_-]{8,64}$/;
 var WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
 var MAX_WRAP_COMMAND_DESCRIPTION = 256;
 var MAX_SESSION_MESSAGE = 16e3;
@@ -37259,7 +43120,7 @@ function parseRequest(value) {
     throw new ProtocolError("request must be an object");
   }
   const record4 = value;
-  const request = parseRequestKind(record4);
+  const request = { ...parseRequestKind(record4), ...traceContextFields(record4) };
   if (record4.meter === void 0) {
     if (request.type === "meter") {
       throw new ProtocolError("a meter request needs meter");
@@ -37306,7 +43167,7 @@ function parseMeterModel(value, index) {
   if (typeof model !== "string" || !MODEL_ID.test(model)) {
     throw new ProtocolError(`${where}.model must be a model id`);
   }
-  const count3 = /* @__PURE__ */ __name((name) => {
+  const count4 = /* @__PURE__ */ __name((name) => {
     const n = record4[name] ?? 0;
     if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > MAX_METER_TOKENS) {
       throw new ProtocolError(`${where}.${name} must be a whole number of tokens`);
@@ -37315,10 +43176,10 @@ function parseMeterModel(value, index) {
   }, "count");
   return {
     model,
-    input: count3("input"),
-    output: count3("output"),
-    cacheRead: count3("cacheRead"),
-    cacheWrite: count3("cacheWrite")
+    input: count4("input"),
+    output: count4("output"),
+    cacheRead: count4("cacheRead"),
+    cacheWrite: count4("cacheWrite")
   };
 }
 __name(parseMeterModel, "parseMeterModel");
@@ -37389,7 +43250,14 @@ function parseRequestKind(record4) {
     }
     case "meter":
       return { id, type, sessionId };
-    case "runner": {
+    case "runner":
+    case "runner-link": {
+      if (type === "runner-link" && !RUNNER_LINK_KEY.test(sessionId)) {
+        throw new ProtocolError("a runner's own link names its key, runner:<id>");
+      }
+      if (type === "runner" && RUNNER_LINK_KEY.test(sessionId)) {
+        throw new ProtocolError("a runner session's id is not a runner link's key");
+      }
       const { spawnDefault } = record4;
       if (spawnDefault !== void 0 && !SPAWN_LIFETIMES.includes(spawnDefault)) {
         throw new ProtocolError(`spawnDefault must be one of ${SPAWN_LIFETIMES.join(", ")}`);
@@ -37402,6 +43270,13 @@ function parseRequestKind(record4) {
         throw new ProtocolError("spawnProtocol must be a whole number");
       }
       const ended = record4.endedSpawns === void 0 ? void 0 : spawnIds(record4.endedSpawns);
+      const { identity } = record4;
+      if (identity !== void 0 && !isUuid(identity)) {
+        throw new ProtocolError("identity must be a session identity (a UUID)");
+      }
+      if (record4.placeEvents !== void 0 && typeof record4.placeEvents !== "boolean") {
+        throw new ProtocolError("placeEvents must be a boolean");
+      }
       let parts;
       let report;
       let offered;
@@ -37422,14 +43297,112 @@ function parseRequestKind(record4) {
         sessionId,
         name: field(record4, "name", LIMITS.label),
         ...spawnDefault !== void 0 && { spawnDefault },
-        ...record4.harness === true && { harness: true },
+        // A runner's own link takes no harness commands: they are its sessions'.
+        ...type === "runner" && record4.harness === true && { harness: true },
         ...spawnProtocol !== void 0 && { spawnProtocol },
         ...parts !== void 0 && { extensions: parts },
         ...report !== void 0 && { busy: report },
         ...offered !== void 0 && { models: offered },
         ...modelFacts !== void 0 && { modelFacts },
-        ...ended !== void 0 && ended.length > 0 && { endedSpawns: ended }
+        ...ended !== void 0 && ended.length > 0 && { endedSpawns: ended },
+        ...type === "runner" && identity !== void 0 && { identity },
+        ...type === "runner" && record4.placeEvents === true && { placeEvents: true }
       };
+    }
+    case "envoy":
+    case "account-state":
+    case "account-login":
+    case "account-history":
+    case "account-media":
+    case "account-renamed":
+    case "account-removed": {
+      const account = record4.account;
+      if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
+        throw new ProtocolError("account must be an account's name");
+      }
+      if (type === "account-renamed") {
+        const { from, merged } = record4;
+        if (typeof from !== "string" || !ACCOUNT_NAME.test(from) || from === account) {
+          throw new ProtocolError("from must be another account's name");
+        }
+        if (sessionId !== envoyLinkKey(account) && sessionId !== envoyLinkKey(from)) {
+          throw new ProtocolError("a rename goes on the link of either name, envoy:<account>");
+        }
+        if (merged !== void 0 && typeof merged !== "boolean") {
+          throw new ProtocolError("merged must be true or false");
+        }
+        return { id, type, sessionId, account, from, ...merged === true && { merged: true } };
+      }
+      if (!ENVOY_LINK_KEY.test(sessionId) || sessionId !== envoyLinkKey(account)) {
+        throw new ProtocolError("an envoy's link names its key, envoy:<account>");
+      }
+      if (type === "envoy") {
+        const { userId } = record4;
+        if (userId !== void 0 && (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0)) {
+          throw new ProtocolError("userId must be a Telegram user id");
+        }
+        return {
+          id,
+          type,
+          sessionId,
+          account,
+          ...userId !== void 0 && { userId },
+          version: field(record4, "version", LIMITS.label)
+        };
+      }
+      if (type === "account-login") {
+        const { login, step } = record4;
+        if (typeof login !== "string" || !LOGIN_ID.test(login)) {
+          throw new ProtocolError("login must be a login's id");
+        }
+        if (!isLoginStep(step)) {
+          throw new ProtocolError("step must be a login's step");
+        }
+        return { id, type, sessionId, account, login, step };
+      }
+      if (type === "account-history") {
+        const { run: run4 } = record4;
+        if (typeof run4 !== "string" || !RUN_ID.test(run4)) {
+          throw new ProtocolError("run must be a backfill's id");
+        }
+        const step = parseHistoryStep(record4.step);
+        if (step === void 0) {
+          throw new ProtocolError("step must be a backfill's step");
+        }
+        return { id, type, sessionId, account, run: run4, step };
+      }
+      if (type === "account-removed") {
+        return { id, type, sessionId, account };
+      }
+      if (type === "account-media") {
+        const { request, ok, error: error2 } = record4;
+        if (typeof request !== "string" || !RUN_ID.test(request)) {
+          throw new ProtocolError("request must be a download's id");
+        }
+        if (typeof ok !== "boolean") {
+          throw new ProtocolError("ok must be true or false");
+        }
+        if (error2 !== void 0 && typeof error2 !== "string") {
+          throw new ProtocolError("error must be a text");
+        }
+        return {
+          id,
+          type,
+          sessionId,
+          account,
+          request,
+          ok,
+          ...typeof error2 === "string" && { error: error2.slice(0, 500) }
+        };
+      }
+      const { state, until } = record4;
+      if (!isAccountState(state)) {
+        throw new ProtocolError(`state must be one of ${ACCOUNT_STATES.join(", ")}`);
+      }
+      if (until !== void 0 && (typeof until !== "number" || !Number.isSafeInteger(until))) {
+        throw new ProtocolError("until must be a time in ms since epoch");
+      }
+      return { id, type, sessionId, account, state, ...until !== void 0 && { until } };
     }
     case "model-capabilities": {
       const facts = parseModelFacts(record4.facts);
@@ -37503,6 +43476,7 @@ function parseRequestKind(record4) {
         throw new ProtocolError("revisedPrompt must be a string");
       }
       const usage = parseModelCallUsage(record4.usage);
+      const reading = record4.reading === void 0 ? void 0 : parseModelCallReading(record4.reading);
       return {
         id,
         type,
@@ -37511,7 +43485,8 @@ function parseRequestKind(record4) {
         ...images !== void 0 && images.length > 0 && { images },
         ...typeof revisedPrompt === "string" && revisedPrompt !== "" && { revisedPrompt: revisedPrompt.slice(0, 4e3) },
         ...usage !== void 0 && { usage },
-        ...error2 !== void 0 && { error: error2 }
+        ...error2 !== void 0 && { error: error2 },
+        ...reading !== void 0 && { reading }
       };
     }
     case "runner-check": {
@@ -38332,12 +44307,14 @@ function parseRequestKind(record4) {
     case "secretary": {
       const action = record4.action;
       if (typeof action !== "string" || !SECRETARY_ACTIONS.includes(action)) {
-        throw new ProtocolError("action must be connections, chats, history, reply or set");
+        throw new ProtocolError(
+          "action must be connections, chats, history, reply, set or transcribe"
+        );
       }
       const chatId3 = optionalInteger2(record4, "chatId");
       const chat = record4.chat;
-      if (chat !== void 0 && (typeof chat !== "string" || !/^@[A-Za-z0-9_]{3,64}$/.test(chat))) {
-        throw new ProtocolError("chat must be an @username");
+      if (chat !== void 0 && (typeof chat !== "string" || !(/^@[A-Za-z0-9_]{3,64}$/.test(chat) || action === "set" && chat === "*"))) {
+        throw new ProtocolError("chat must be an @username (or * for set's default)");
       }
       const switches2 = {};
       for (const key of ["route", "reply"]) {
@@ -38361,12 +44338,32 @@ function parseRequestKind(record4) {
       if (limit !== void 0 && limit < 1) {
         throw new ProtocolError("limit must be a positive integer");
       }
-      if ((action === "history" || action === "reply") && chatId3 === void 0) {
+      if ((action === "history" || action === "reply" || action === "transcribe") && chatId3 === void 0) {
         throw new ProtocolError(`${action} needs chatId`);
       }
       const text9 = record4.text;
       if (action === "reply" && (typeof text9 !== "string" || text9.trim() === "")) {
         throw new ProtocolError("reply needs a text");
+      }
+      const page2 = {};
+      for (const key of ["before", "after", "since", "until"]) {
+        const value = optionalInteger2(record4, key);
+        if (value !== void 0) {
+          if (value < 1) {
+            throw new ProtocolError(`${key} must be a positive integer`);
+          }
+          page2[key] = value;
+        }
+      }
+      if (page2.since !== void 0 && page2.until !== void 0 && page2.since > page2.until) {
+        throw new ProtocolError("since must not be later than until");
+      }
+      const messageId = optionalInteger2(record4, "messageId");
+      if (action === "transcribe" && (messageId === void 0 || messageId < 1)) {
+        throw new ProtocolError("transcribe needs messageId");
+      }
+      if (record4.retry !== void 0 && typeof record4.retry !== "boolean") {
+        throw new ProtocolError("retry must be true or false");
       }
       return {
         id,
@@ -38376,6 +44373,9 @@ function parseRequestKind(record4) {
         ...chatId3 !== void 0 && { chatId: chatId3 },
         ...action === "set" && typeof chat === "string" && { chat },
         ...limit !== void 0 && { limit },
+        ...action === "history" && page2,
+        ...action === "transcribe" && { messageId },
+        ...action === "transcribe" && record4.retry === true && { retry: true },
         ...action === "reply" && { text: text9 },
         ...action === "set" && switches2
       };
@@ -38918,11 +44918,11 @@ function parseHistoryRange(value) {
     case "after-instruction":
       return { kind: "after-instruction" };
     case "last": {
-      const count3 = optionalInteger2(range, "count");
-      if (count3 === void 0 || count3 < 1) {
+      const count4 = optionalInteger2(range, "count");
+      if (count4 === void 0 || count4 < 1) {
         throw new ProtocolError("range.count must be a positive integer");
       }
-      return { kind: "last", count: Math.min(count3, MAX_HISTORY_MESSAGES) };
+      return { kind: "last", count: Math.min(count4, MAX_HISTORY_MESSAGES) };
     }
     case "list": {
       const ids = range.ids;
@@ -39489,9 +45489,9 @@ __name(parseSessionConcerns, "parseSessionConcerns");
 
 // src/shared/client.ts
 var SwitchboardError = class extends Error {
-  constructor(code5, message) {
+  constructor(code6, message) {
     super(message);
-    this.code = code5;
+    this.code = code6;
   }
   code;
   static {
@@ -39499,9 +45499,17 @@ var SwitchboardError = class extends Error {
   }
   name = "SwitchboardError";
 };
+var requestWrapper;
 var SwitchboardConnection = class _SwitchboardConnection {
   static {
     __name(this, "SwitchboardConnection");
+  }
+  /**
+   * Every request of this process's connections goes through `wrapper` from now on (its
+   * tracing: docs/observability.md#traces); undefined: sent as they are.
+   */
+  static wrapRequests(wrapper) {
+    requestWrapper = wrapper;
   }
   #socket;
   #pending = /* @__PURE__ */ new Map();
@@ -39561,6 +45569,9 @@ var SwitchboardConnection = class _SwitchboardConnection {
   }
   /** Sends a request and resolves with the switchboard's reply, or rejects with a {@link SwitchboardError}. */
   request(body) {
+    return requestWrapper === void 0 ? this.#send(body) : requestWrapper((each) => this.#send(each), body);
+  }
+  #send(body) {
     if (this.#closed) {
       return Promise.reject(new Error("connection to the switchboard is closed"));
     }
@@ -39570,7 +45581,10 @@ var SwitchboardConnection = class _SwitchboardConnection {
       this.#socket.write(encode({ ...body, id }));
     });
   }
-  /** Listens for events the switchboard pushes (to a registered bridge). */
+  /**
+   * Listens for events the switchboard pushes (to a registered bridge), each with the trace
+   * context it came with, if any (docs/observability.md#traces).
+   */
   onEvent(listener) {
     this.#eventListeners.push(listener);
   }
@@ -39587,8 +45601,10 @@ var SwitchboardConnection = class _SwitchboardConnection {
   #dispatch(value) {
     const message = parseServerMessage(value);
     if (message.type === "event") {
+      const fields = traceContextFields(message);
+      const trace = fields.traceparent === void 0 ? void 0 : fields;
       for (const listener of this.#eventListeners) {
-        listener(message.event);
+        listener(message.event, trace);
       }
       return;
     }
@@ -39703,7 +45719,7 @@ var RestartError = class extends Error {
 };
 async function restartSwitchboard(target, deps) {
   const timeoutMs = deps.timeoutMs ?? 1e4;
-  const connect4 = deps.connect ?? ((socket) => SwitchboardConnection.connect(socket));
+  const connect5 = deps.connect ?? ((socket) => SwitchboardConnection.connect(socket));
   const alive = deps.ownProcessAlive ?? ownProcessAlive;
   const kill = deps.kill ?? ((pid2, signal) => process.kill(pid2, signal));
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -39723,7 +45739,7 @@ async function restartSwitchboard(target, deps) {
   }, "waitForExit");
   let reason;
   try {
-    const connection = await connect4(target.socket);
+    const connection = await connect5(target.socket);
     try {
       await connection.request({
         type: "shutdown",
@@ -39773,7 +45789,7 @@ __name(ownProcessAlive, "ownProcessAlive");
 
 // src/shared/scope.ts
 import { existsSync } from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 var SCOPE_PREFIX = "teleclaude-switchboard-";
 function escapeUnitName(text9) {
   let out = "";
@@ -39805,7 +45821,7 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path6.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path7.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 function scopeCommand(unit, command) {
@@ -39946,132 +45962,52 @@ import {
   statSync as statSync2
 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import path7 from "node:path";
-
-// src/shared/telemetry/otlp.ts
-var LEVELS = ["debug", "info", "warn", "error"];
-var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
-function anyValue(value) {
-  if (typeof value === "string") {
-    return { stringValue: value };
-  }
-  if (typeof value === "boolean") {
-    return { boolValue: value };
-  }
-  if (typeof value === "number") {
-    return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
-  }
-  if (Array.isArray(value)) {
-    return { arrayValue: { values: value.map(anyValue) } };
-  }
-  return { stringValue: "" };
-}
-__name(anyValue, "anyValue");
-function keyValues(attributes) {
-  return Object.entries(attributes).filter((entry) => entry[1] !== void 0).map(([key, value]) => ({ key, value: anyValue(value) }));
-}
-__name(keyValues, "keyValues");
-function encodeLogLine(record4, resource, scope2) {
-  const nanos3 = `${BigInt(Math.round(record4.time)) * 1000000n}`;
-  return JSON.stringify({
-    resourceLogs: [
-      {
-        resource: { attributes: keyValues(resource) },
-        scopeLogs: [
-          {
-            scope: {
-              name: scope2.name,
-              ...scope2.version !== void 0 && { version: scope2.version }
-            },
-            logRecords: [
-              {
-                timeUnixNano: nanos3,
-                observedTimeUnixNano: nanos3,
-                severityNumber: SEVERITY[record4.level],
-                severityText: record4.level.toUpperCase(),
-                body: { stringValue: record4.body },
-                ...record4.event !== void 0 && { eventName: record4.event },
-                attributes: keyValues(record4.attributes)
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  });
-}
-__name(encodeLogLine, "encodeLogLine");
-function plainValue(value) {
-  const v = value ?? {};
-  if (typeof v.stringValue === "string") {
-    return v.stringValue;
-  }
-  if (typeof v.boolValue === "boolean") {
-    return v.boolValue;
-  }
-  if (v.intValue !== void 0) {
-    return Number(v.intValue);
-  }
-  if (typeof v.doubleValue === "number") {
-    return v.doubleValue;
-  }
-  const array = v.arrayValue;
-  if (array !== void 0) {
-    return (array.values ?? []).map(plainValue);
-  }
-  return null;
-}
-__name(plainValue, "plainValue");
-var BY_SEVERITY = new Map(
-  Object.entries(SEVERITY).map(([level, n]) => [n, level])
-);
-function decodeLogLine(line) {
-  let parsed;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return void 0;
-  }
-  const record4 = parsed.resourceLogs?.[0]?.scopeLogs?.[0]?.logRecords?.[0];
-  if (record4 === void 0) {
-    return void 0;
-  }
-  const attributes = {};
-  for (const kv of record4.attributes ?? []) {
-    attributes[kv.key] = plainValue(kv.value);
-  }
-  const nanos3 = String(record4.timeUnixNano ?? "0");
-  return {
-    time: Number(BigInt(nanos3) / 1000000n),
-    level: BY_SEVERITY.get(Number(record4.severityNumber)) ?? "info",
-    body: String(record4.body?.stringValue ?? ""),
-    ...typeof record4.eventName === "string" && { event: record4.eventName },
-    attributes
-  };
-}
-__name(decodeLogLine, "decodeLogLine");
-
-// src/shared/telemetry/files.ts
+import path8 from "node:path";
 function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
   if (platform === "darwin") {
-    return path7.join(home, "Library", "Logs", "teleclaude", "otel");
+    return path8.join(home, "Library", "Logs", "teleclaude", "otel");
   }
-  const base = env.XDG_STATE_HOME || path7.join(home, ".local", "state");
-  return path7.join(base, "teleclaude", "otel");
+  const base = env.XDG_STATE_HOME || path8.join(home, ".local", "state");
+  return path8.join(base, "teleclaude", "otel");
 }
 __name(defaultTelemetryDir, "defaultTelemetryDir");
 function logFilePath(dir, bot) {
-  return path7.join(dir, `${bot}.logs.jsonl`);
+  return path8.join(dir, `${bot}.logs.jsonl`);
 }
 __name(logFilePath, "logFilePath");
 function metricsFilePath(dir, bot) {
-  return path7.join(dir, `${bot}.metrics.jsonl`);
+  return path8.join(dir, `${bot}.metrics.jsonl`);
 }
 __name(metricsFilePath, "metricsFilePath");
 function tracesFilePath(dir, bot) {
-  return path7.join(dir, `${bot}.traces.jsonl`);
+  return path8.join(dir, `${bot}.traces.jsonl`);
 }
 __name(tracesFilePath, "tracesFilePath");
+function fileTracer(options) {
+  const { telemetry } = options;
+  if (telemetry?.traces !== true) {
+    return new Tracer({ enabled: false });
+  }
+  const file = options.file(telemetry.dir ?? defaultTelemetryDir());
+  let rotating;
+  try {
+    rotating = new RotatingFile({
+      file,
+      maxBytes: telemetry.logMaxBytes,
+      keep: telemetry.logFiles,
+      ...options.shared === true && { shared: true }
+    });
+  } catch (error2) {
+    options.warn(`no telemetry file ${file}: ${error2.message}`);
+    return new Tracer({ enabled: false });
+  }
+  return new Tracer({
+    enabled: true,
+    ...options.redact !== void 0 && { redact: options.redact },
+    sink: /* @__PURE__ */ __name((span) => rotating.append(encodeSpanLine(span, options.resource, options.scope)), "sink")
+  });
+}
+__name(fileTracer, "fileTracer");
 function ensurePrivateDir(dir) {
   mkdirSync(dir, { recursive: true, mode: 448 });
   const info2 = lstatSync(dir);
@@ -40091,7 +46027,7 @@ var RotatingFile = class {
   #size;
   constructor(options) {
     this.#options = options;
-    ensurePrivateDir(path7.dirname(options.file));
+    ensurePrivateDir(path8.dirname(options.file));
     try {
       this.#size = statSync2(options.file).size;
     } catch {
@@ -40100,6 +46036,13 @@ var RotatingFile = class {
   }
   append(line) {
     const bytes2 = Buffer.byteLength(line) + 1;
+    if (this.#options.shared === true) {
+      try {
+        this.#size = statSync2(this.#options.file).size;
+      } catch {
+        this.#size = 0;
+      }
+    }
     if (this.#size > 0 && this.#size + bytes2 > this.#options.maxBytes) {
       this.#rotate();
     }
@@ -40284,183 +46227,15 @@ function parseLevel(value) {
 }
 __name(parseLevel, "parseLevel");
 
-// src/shared/telemetry/traces.ts
-import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes as randomBytes3 } from "node:crypto";
-var SPAN_KIND = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
-var NOOP = {
-  traceId: "",
-  spanId: "",
-  recording: false,
-  setAttribute() {
-  },
-  setAttributes() {
-  },
-  fail() {
-  },
-  end() {
-  }
-};
-var Tracer = class {
-  static {
-    __name(this, "Tracer");
-  }
-  #options;
-  #current = new AsyncLocalStorage();
-  constructor(options) {
-    this.#options = options;
-  }
-  get enabled() {
-    return this.#options.enabled;
-  }
-  /** The span current in this async call chain, if any. */
-  get current() {
-    return this.#options.enabled ? this.#current.getStore() : void 0;
-  }
-  start(name, options = {}) {
-    if (!this.#options.enabled) {
-      return NOOP;
-    }
-    const parent = options.parent === void 0 ? this.#current.getStore() : options.parent;
-    const recordingParent = parent !== null && parent?.recording === true ? parent : void 0;
-    return new RecordingSpan(
-      name,
-      options.kind ?? "internal",
-      recordingParent?.traceId ?? randomBytes3(16).toString("hex"),
-      recordingParent?.spanId,
-      options.attributes ?? {},
-      this.#options
-    );
-  }
-  /** Runs `fn` with `span` as the current span. */
-  run(span, fn) {
-    return span.recording ? this.#current.run(span, fn) : fn();
-  }
-  /**
-   * Runs `fn` inside a new span that ends when it settles, failed when it
-   * throws. Disabled, it is a plain call.
-   */
-  async withSpan(name, options, fn) {
-    if (!this.#options.enabled) {
-      return fn(NOOP);
-    }
-    const span = this.start(name, options);
-    try {
-      return await this.#current.run(span, () => fn(span));
-    } catch (error2) {
-      span.fail(error2.message ?? String(error2));
-      throw error2;
-    } finally {
-      span.end();
-    }
-  }
-};
-var RecordingSpan = class {
-  constructor(name, kind, traceId, parentSpanId, attributes, options) {
-    this.name = name;
-    this.kind = kind;
-    this.traceId = traceId;
-    this.parentSpanId = parentSpanId;
-    this.options = options;
-    this.#attributes = { ...attributes };
-    this.#start = (options.now ?? Date.now)();
-  }
-  name;
-  kind;
-  traceId;
-  parentSpanId;
-  options;
-  static {
-    __name(this, "RecordingSpan");
-  }
-  recording = true;
-  spanId = randomBytes3(8).toString("hex");
-  #attributes;
-  #start;
-  #error;
-  #ended = false;
-  setAttribute(key, value) {
-    this.#attributes[key] = value;
-  }
-  setAttributes(attributes) {
-    Object.assign(this.#attributes, attributes);
-  }
-  fail(message) {
-    this.#error = message.slice(0, 300);
-  }
-  end() {
-    if (this.#ended) {
-      return;
-    }
-    this.#ended = true;
-    const redact = this.options.redact ?? ((text9) => text9);
-    const attributes = {};
-    for (const [key, value] of Object.entries(this.#attributes)) {
-      if (value !== void 0) {
-        attributes[key] = typeof value === "string" ? redact(value) : value;
-      }
-    }
-    try {
-      this.options.sink?.({
-        traceId: this.traceId,
-        spanId: this.spanId,
-        ...this.parentSpanId !== void 0 && { parentSpanId: this.parentSpanId },
-        name: this.name,
-        kind: this.kind,
-        start: this.#start,
-        end: (this.options.now ?? Date.now)(),
-        attributes,
-        ...this.#error !== void 0 && { error: redact(this.#error) }
-      });
-    } catch {
-    }
-  }
-};
-function nanos(ms) {
-  return `${BigInt(Math.round(ms)) * 1000000n}`;
-}
-__name(nanos, "nanos");
-function encodeSpanLine(span, resource, scope2) {
-  return JSON.stringify({
-    resourceSpans: [
-      {
-        resource: { attributes: keyValues(resource) },
-        scopeSpans: [
-          {
-            scope: {
-              name: scope2.name,
-              ...scope2.version !== void 0 && { version: scope2.version }
-            },
-            spans: [
-              {
-                traceId: span.traceId,
-                spanId: span.spanId,
-                ...span.parentSpanId !== void 0 && { parentSpanId: span.parentSpanId },
-                name: span.name,
-                kind: SPAN_KIND[span.kind],
-                startTimeUnixNano: nanos(span.start),
-                endTimeUnixNano: nanos(span.end),
-                attributes: keyValues(span.attributes),
-                // STATUS_CODE_UNSET = 0, OK = 1, ERROR = 2.
-                status: span.error === void 0 ? { code: 0 } : { code: 2, message: span.error }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  });
-}
-__name(encodeSpanLine, "encodeSpanLine");
-
 // src/switchboard/app.ts
-import { mkdtemp as mkdtemp5, readFile as readFile16, rm as rm15, stat as stat19 } from "node:fs/promises";
-import { tmpdir as tmpdir6 } from "node:os";
-import path31 from "node:path";
+var import_qrcode = __toESM(require_lib(), 1);
+import { mkdtemp as mkdtemp5, readFile as readFile16, rm as rm15, stat as stat20 } from "node:fs/promises";
+import { homedir as homedir5, tmpdir as tmpdir6 } from "node:os";
+import path32 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
-// src/runner/custody.ts
+// src/envoy/cli.ts
 import { connect as connect2 } from "node:net";
 
 // src/shared/launcher.ts
@@ -40486,8 +46261,8 @@ async function connectOrStart(options) {
         stdio: ["ignore", log2.fd, log2.fd],
         env: options.env ?? process.env
       });
-      child.on("exit", (code5, signal) => {
-        state.exited ??= { code: code5, signal };
+      child.on("exit", (code6, signal) => {
+        state.exited ??= { code: code6, signal };
       });
       child.on("error", (error2) => {
         state.exited ??= { code: null, signal: null, spawnError: error2.message };
@@ -40626,11 +46401,159 @@ function switchboardEnv(env = process.env) {
 }
 __name(switchboardEnv, "switchboardEnv");
 
+// src/envoy/cli.ts
+var ENVOY_SCOPE = "teleclaude-envoy.scope";
+function askOver(socket, request) {
+  return new Promise((resolve2, reject) => {
+    const decoder = new NdjsonDecoder(64 * 1024);
+    let settled = false;
+    const done = /* @__PURE__ */ __name((error2, reply) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      socket.removeAllListeners("data");
+      socket.end();
+      if (error2 !== void 0) {
+        reject(error2);
+      } else {
+        resolve2(reply);
+      }
+    }, "done");
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk2) => {
+      let values2;
+      try {
+        values2 = decoder.push(chunk2);
+      } catch {
+        done(new Error("the envoy's answer is not valid"));
+        return;
+      }
+      for (const value of values2) {
+        const reply = parseEnvoyReply(value);
+        done(
+          reply === void 0 || reply.id !== request.id ? new Error("the envoy's answer is not valid") : void 0,
+          reply
+        );
+        return;
+      }
+    });
+    socket.once("error", (error2) => done(new Error(`the envoy: ${error2.message}`)));
+    socket.once("close", () => done(new Error("the envoy closed the connection")));
+    socket.write(envoyLine(request));
+  });
+}
+__name(askOver, "askOver");
+function connectSocket(file) {
+  return new Promise((resolve2, reject) => {
+    const socket = connect2(file);
+    socket.once("connect", () => {
+      socket.off("error", reject);
+      resolve2(socket);
+    });
+    socket.once("error", reject);
+  });
+}
+__name(connectSocket, "connectSocket");
+function envoyAsker(script) {
+  return async (request, start) => {
+    const paths = envoyRuntimePaths(await ensureRuntimeDir());
+    const socket = start ? await connectOrStart({
+      connect: /* @__PURE__ */ __name(() => connectSocket(paths.socket), "connect"),
+      command: [process.execPath, "--no-deprecation", script, "run"],
+      logPath: paths.log,
+      env: switchboardEnv(),
+      what: "the envoy",
+      ...canUseScope() && { scopeUnit: ENVOY_SCOPE }
+    }) : await connectSocket(paths.socket);
+    return askOver(socket, request);
+  };
+}
+__name(envoyAsker, "envoyAsker");
+async function envoyRunning() {
+  const paths = envoyRuntimePaths(await ensureRuntimeDir());
+  try {
+    (await connectSocket(paths.socket)).destroy();
+    return true;
+  } catch {
+    return false;
+  }
+}
+__name(envoyRunning, "envoyRunning");
+function tracedEnvoySend(tracer, send) {
+  return async (request, start) => {
+    const traces = tracer();
+    if (!traces.enabled || request.traceparent !== void 0) {
+      return send(request, start);
+    }
+    const span = traces.start(request.type, {
+      kind: "client",
+      attributes: {
+        "teleclaude.envoy.request": request.type,
+        "teleclaude.envoy.account": "account" in request ? request.account : void 0
+      }
+    });
+    try {
+      const reply = await traces.run(
+        span,
+        () => send({ ...request, ...traceContextOf(span) }, start)
+      );
+      if (reply.ok) {
+        span.setAttribute("teleclaude.outcome", "ok");
+      } else {
+        span.setAttributes({ "teleclaude.outcome": "refused", "error.type": "refused" });
+        span.fail("refused");
+      }
+      return reply;
+    } catch (error2) {
+      span.setAttributes({ "teleclaude.outcome": "no-answer", "error.type": "no-answer" });
+      span.fail("no-answer");
+      throw error2;
+    } finally {
+      span.end();
+    }
+  };
+}
+__name(tracedEnvoySend, "tracedEnvoySend");
+var nextId = 1;
+var GONE_TIMEOUT_MS = 5e3;
+async function ensureEnvoy(deps) {
+  let theirs;
+  try {
+    const reply = await deps.send({ id: nextId++, type: "version" }, true);
+    theirs = reply.ok && reply.type === "version" ? reply.version : "an older version";
+  } catch (error2) {
+    if (!await deps.running()) {
+      throw error2;
+    }
+    theirs = "an older version";
+  }
+  if (theirs === deps.version) {
+    return;
+  }
+  deps.err(`the envoy runs ${theirs}, this command ${deps.version}: restarting it`);
+  try {
+    await deps.send({ id: nextId++, type: "stop" }, false);
+  } catch {
+  }
+  for (let waited = 0; await deps.running(); waited += 50) {
+    if (waited >= GONE_TIMEOUT_MS) {
+      deps.err("the old envoy is still there; going on with it");
+      return;
+    }
+    await deps.sleep(50);
+  }
+  await deps.send({ id: nextId++, type: "version" }, true);
+}
+__name(ensureEnvoy, "ensureEnvoy");
+
 // src/runner/custody.ts
+import { connect as connect3 } from "node:net";
 var CUSTODIAN_SCOPE = "teleclaude-custodian.scope";
 var REQUEST_TIMEOUT_MS = 1e4;
 var OAUTH_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN";
-function askOver(socket, request, wait = false) {
+var OVERRIDING_KEYS = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
+function askOver2(socket, request, wait = false) {
   return new Promise((resolve2, reject) => {
     const decoder = new NdjsonDecoder(64 * 1024);
     const timer = wait ? void 0 : setTimeout(() => {
@@ -40676,10 +46599,10 @@ function askOver(socket, request, wait = false) {
     socket.write(custodyLine(request));
   });
 }
-__name(askOver, "askOver");
-function connectSocket(file) {
+__name(askOver2, "askOver");
+function connectSocket2(file) {
   return new Promise((resolve2, reject) => {
-    const socket = connect2(file);
+    const socket = connect3(file);
     socket.once("connect", () => {
       socket.off("error", reject);
       resolve2(socket);
@@ -40687,34 +46610,52 @@ function connectSocket(file) {
     socket.once("error", reject);
   });
 }
-__name(connectSocket, "connectSocket");
+__name(connectSocket2, "connectSocket");
 async function askCustodian(request, options) {
   const runtime = await ensureRuntimeDir();
   const paths = custodianPaths(runtime);
   const socket = options.start ? await connectOrStart({
-    connect: /* @__PURE__ */ __name(() => connectSocket(paths.socket), "connect"),
+    connect: /* @__PURE__ */ __name(() => connectSocket2(paths.socket), "connect"),
     command: [process.execPath, "--no-deprecation", options.script, "custodian", "run"],
     logPath: paths.log,
     env: switchboardEnv(),
     what: "the custodian",
     ...canUseScope() && { scopeUnit: CUSTODIAN_SCOPE }
-  }) : await connectSocket(paths.socket);
-  return askOver(socket, request, options.wait === true);
+  }) : await connectSocket2(paths.socket);
+  return askOver2(socket, request, options.wait === true);
 }
 __name(askCustodian, "askCustodian");
-var nextId = 1;
-async function claudeCredentials(plan, ask) {
-  const reply = await ask({ id: nextId++, type: "credentials", plan });
+var nextId2 = 1;
+async function planCredentials(plan, ask, adapter, harness) {
+  const reply = await ask({ id: nextId2++, type: "credentials", plan });
   if (!reply.ok) {
     throw new Error(reply.error);
   }
   if (reply.type !== "credentials" || reply.plan !== plan) {
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
-  if (reply.provider !== "claude") {
-    throw new Error(`plan ${plan} is a ${reply.provider} plan, not a Claude one`);
+  if (!("token" in reply)) {
+    throw new Error(
+      `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}), for model calls: a session in ${harness} doesn't run on it`
+    );
   }
-  return { [OAUTH_TOKEN_ENV]: new Secret(reply.token) };
+  const env = reply.provider === adapter.provider ? adapter.tokenEnv[reply.kind] : void 0;
+  if (env === void 0) {
+    const kinds = Object.keys(adapter.tokenEnv).join(", ");
+    throw new Error(
+      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${kinds})`
+    );
+  }
+  return { [env]: new Secret(reply.token) };
+}
+__name(planCredentials, "planCredentials");
+var CLAUDE_CUSTODY = {
+  provider: "claude",
+  tokenEnv: { [SETUP_TOKEN]: OAUTH_TOKEN_ENV },
+  overridingKeys: OVERRIDING_KEYS
+};
+function claudeCredentials(plan, ask) {
+  return planCredentials(plan, ask, CLAUDE_CUSTODY, "claude");
 }
 __name(claudeCredentials, "claudeCredentials");
 
@@ -40774,10 +46715,44 @@ function formatJobsReport(report) {
 }
 __name(formatJobsReport, "formatJobsReport");
 
+// src/shared/model-call-tokens.ts
+function count3(usage, key) {
+  const value = usage[key];
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_METER_TOKENS ? value : void 0;
+}
+__name(count3, "count");
+function modelCallTokens(usage) {
+  if (usage === void 0) {
+    return void 0;
+  }
+  const side = /* @__PURE__ */ __name((name) => {
+    const text9 = count3(usage, `${name}_tokens_details.text_tokens`) ?? 0;
+    const image = count3(usage, `${name}_tokens_details.image_tokens`) ?? 0;
+    const total = count3(usage, `${name}_tokens`) ?? text9 + image;
+    const heldImage = Math.min(image, total);
+    return { total, image: heldImage, text: Math.min(text9, total - heldImage) };
+  }, "side");
+  const input = side("input");
+  const output = side("output");
+  if (input.total === 0 && output.total === 0) {
+    return void 0;
+  }
+  return {
+    input: input.total,
+    output: output.total,
+    cacheRead: Math.min(count3(usage, "input_tokens_details.cached_tokens") ?? 0, input.total),
+    inputText: input.text,
+    inputImage: input.image,
+    outputText: output.text,
+    outputImage: output.image
+  };
+}
+__name(modelCallTokens, "modelCallTokens");
+
 // src/shared/telemetry/query.ts
 import { createReadStream, existsSync as existsSync2, writeFileSync } from "node:fs";
 import { stat as stat3 } from "node:fs/promises";
-import path8 from "node:path";
+import path9 from "node:path";
 import { createInterface } from "node:readline";
 var MAX_PAGE_RECORDS = 50;
 var MAX_PAGE_BYTES = 8 * 1024;
@@ -40921,7 +46896,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
     return summary;
   }
   if (mode === "file") {
-    if (query.toDir === void 0 || !path8.isAbsolute(query.toDir)) {
+    if (query.toDir === void 0 || !path9.isAbsolute(query.toDir)) {
       throw new LogsQueryError(
         "file mode needs to_dir: the absolute path of an existing directory"
       );
@@ -40936,7 +46911,7 @@ async function queryLogs(files, query, options = { bot: "bot" }) {
       throw new LogsQueryError(`${query.toDir} is not a directory`);
     }
     const stamp = new Date((options.now ?? Date.now)()).toISOString().replace(/[:.]/g, "-");
-    const file = path8.join(query.toDir, `teleclaude-${options.bot}-logs-${stamp}.jsonl`);
+    const file = path9.join(query.toDir, `teleclaude-${options.bot}-logs-${stamp}.jsonl`);
     const lines = [];
     for await (const record4 of readRecords(files)) {
       if (matches2(record4, query)) {
@@ -40993,20 +46968,20 @@ __name(queryLogs, "queryLogs");
 
 // src/shared/version.ts
 import { existsSync as existsSync3, readFileSync as readFileSync2 } from "node:fs";
-import path9 from "node:path";
+import path10 from "node:path";
 import { fileURLToPath } from "node:url";
 function readBuild(fromFile2 = fileURLToPath(import.meta.url)) {
   const root = pluginRoot(fromFile2);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path9.join(root, ".claude-plugin", "plugin.json"));
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path10.join(root, ".claude-plugin", "plugin.json"));
 }
 __name(readBuild, "readBuild");
 function pluginRoot(fromFile2 = fileURLToPath(import.meta.url)) {
-  let dir = path9.dirname(fromFile2);
+  let dir = path10.dirname(fromFile2);
   for (let level = 0; level < 5; level++) {
-    if (existsSync3(path9.join(dir, ".claude-plugin", "plugin.json"))) {
+    if (existsSync3(path10.join(dir, ".claude-plugin", "plugin.json"))) {
       return dir;
     }
-    dir = path9.dirname(dir);
+    dir = path10.dirname(dir);
   }
   return void 0;
 }
@@ -41021,7 +46996,7 @@ function buildIn(root, manifest) {
   } catch {
   }
   try {
-    const release = readFileSync2(path9.join(root, "RELEASE"), "utf8");
+    const release = readFileSync2(path10.join(root, "RELEASE"), "utf8");
     const match = /built from ([0-9a-f]{7,})/.exec(release);
     if (match !== null) {
       return { version, source: match[1].slice(0, 12) };
@@ -41317,8 +47292,8 @@ function describeMedia(media) {
   if (media.emoji !== void 0) {
     parts.push(media.emoji);
   }
-  const head6 = KIND_NAMES[media.kind];
-  return `[${parts.length === 0 ? head6 : `${head6} ${parts.join(", ")}`}]`;
+  const head8 = KIND_NAMES[media.kind];
+  return `[${parts.length === 0 ? head8 : `${head8} ${parts.join(", ")}`}]`;
 }
 __name(describeMedia, "describeMedia");
 function toDescription(media) {
@@ -41331,16 +47306,16 @@ function toDescription(media) {
   if (transcript === void 0) {
     return summary;
   }
-  const head6 = [
+  const head8 = [
     KIND_NAMES[media.kind],
     ...media.duration !== void 0 ? [formatSeconds(media.duration)] : []
   ].join(" ");
   return transcript.ok ? {
     ...summary,
-    description: `[${head6}, transcribed] ${transcript.text || "(no speech recognised)"}`,
+    description: `[${head8}, transcribed] ${transcript.text || "(no speech recognised)"}`,
     transcription: "ok",
     transcript: transcript.text
-  } : { ...summary, description: `[${head6}, transcription failed]`, transcription: "failed" };
+  } : { ...summary, description: `[${head8}, transcription failed]`, transcription: "failed" };
 }
 __name(toDescription, "toDescription");
 function formatBytes(bytes2) {
@@ -41414,8 +47389,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path32) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path32)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path33) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path33)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 __name(kindForPath, "kindForPath");
@@ -41521,7 +47496,7 @@ var BOT_COMMANDS = {
     ownerOnly: true
   },
   secretary: {
-    description: "Secretary mode's chats: /secretary, /secretary route|reply <chat> on|off",
+    description: "Secretary mode's chats: /secretary, /secretary route|reply <chat>|* on|off",
     ownerOnly: true
   },
   grants: {
@@ -41665,7 +47640,7 @@ function repliesToAddressed(message, bot, access2) {
 __name(repliesToAddressed, "repliesToAddressed");
 function replyTarget(message) {
   const target = message.reply_to_message;
-  if (target === void 0) {
+  if (target === void 0 || target.forum_topic_created !== void 0) {
     return void 0;
   }
   return message.is_topic_message === true && target.message_id === message.message_thread_id ? void 0 : target;
@@ -41688,8 +47663,8 @@ function textWithLinks(text9, entities) {
 __name(textWithLinks, "textWithLinks");
 function serviceText(message) {
   if (message.boost_added !== void 0) {
-    const count3 = message.boost_added.boost_count;
-    return count3 > 1 ? `[boosted the group \xD7${count3}]` : "[boosted the group]";
+    const count4 = message.boost_added.boost_count;
+    return count4 > 1 ? `[boosted the group \xD7${count4}]` : "[boosted the group]";
   }
   return void 0;
 }
@@ -41726,7 +47701,7 @@ function senderName(user) {
 __name(senderName, "senderName");
 
 // src/switchboard/welcome.ts
-import path10 from "node:path";
+import path11 from "node:path";
 var WELCOME_RIGHT = "can_send_welcome_messages";
 var WELCOME_HELPER_TIMEOUT_MS = 2 * 6e4;
 var DEDUPE_MS = 6e4;
@@ -41892,7 +47867,7 @@ var WelcomeService = class {
       joiner,
       instructions: definition?.instructions ?? "",
       ...definition?.model !== void 0 && { model: definition.model },
-      ...answer2.photos.length > 0 && { photos: answer2.photos.map((p) => path10.basename(p)) },
+      ...answer2.photos.length > 0 && { photos: answer2.photos.map((p) => path11.basename(p)) },
       deadline: now + this.#helperTimeoutMs,
       ...routeNames(answer2)
     };
@@ -41928,7 +47903,7 @@ var WelcomeService = class {
     }
     let photos = [];
     if (photo !== void 0) {
-      const file = pending3.answer.photos.find((p) => path10.basename(p) === photo);
+      const file = pending3.answer.photos.find((p) => path11.basename(p) === photo);
       if (file === void 0) {
         throw new Error(`${photo} is not one of this welcome's pictures`);
       }
@@ -42797,7 +48772,7 @@ __name(recoveryText, "recoveryText");
 // src/switchboard/app-files.ts
 import { randomBytes as randomBytes4 } from "node:crypto";
 import { mkdir as mkdir2, readFile as readFile4, rm as rm2, writeFile } from "node:fs/promises";
-import path11 from "node:path";
+import path12 from "node:path";
 
 // src/switchboard/image.ts
 var import_jpeg_js = __toESM(require_jpeg_js(), 1);
@@ -43040,12 +49015,12 @@ function crc32(bytes2) {
 }
 __name(crc32, "crc32");
 function chunk(type, body) {
-  const head6 = Buffer.alloc(8);
-  head6.writeUInt32BE(body.length, 0);
-  head6.write(type, 4, "latin1");
+  const head8 = Buffer.alloc(8);
+  head8.writeUInt32BE(body.length, 0);
+  head8.write(type, 4, "latin1");
   const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([head6.subarray(4), body])), 0);
-  return Buffer.concat([head6, body, crc]);
+  crc.writeUInt32BE(crc32(Buffer.concat([head8.subarray(4), body])), 0);
+  return Buffer.concat([head8, body, crc]);
 }
 __name(chunk, "chunk");
 function encodePng(image) {
@@ -43316,12 +49291,12 @@ function distanceTo(set, width, height) {
     }
     return d;
   }, "line");
-  const column = new Float64Array(height);
+  const column2 = new Float64Array(height);
   for (let x = 0; x < width; x++) {
     for (let y = 0; y < height; y++) {
-      column[y] = grid[y * width + x];
+      column2[y] = grid[y * width + x];
     }
-    const d = line(column, height);
+    const d = line(column2, height);
     for (let y = 0; y < height; y++) {
       grid[y * width + x] = d[y];
     }
@@ -43533,7 +49508,7 @@ var AppFiles = class {
     if (why !== void 0) {
       throw new Error(why);
     }
-    return id === void 0 ? path11.join(this.#dir, appId) : path11.join(this.#dir, appId, id);
+    return id === void 0 ? path12.join(this.#dir, appId) : path12.join(this.#dir, appId, id);
   }
   /** Writes a result's files and records how long it is kept (`keepMs`; none: until deleted). */
   async write(appId, images, keepMs) {
@@ -43545,7 +49520,7 @@ var AppFiles = class {
     try {
       for (const [index, image] of images.entries()) {
         const name = `${index + 1}.${extensionOf2(image.mime)}`;
-        await writeFile(path11.join(folder, name), image.bytes, { flag: "wx", mode: 384 });
+        await writeFile(path12.join(folder, name), image.bytes, { flag: "wx", mode: 384 });
         const header = sniff(image.bytes);
         files.push({
           name,
@@ -43585,7 +49560,7 @@ var AppFiles = class {
       return void 0;
     }
     const file = this.get(appId, id)?.files.find((known2) => known2.name === name);
-    return file === void 0 ? void 0 : { path: path11.join(this.#folder(appId, id), file.name), mime: file.mime };
+    return file === void 0 ? void 0 : { path: path12.join(this.#folder(appId, id), file.name), mime: file.mime };
   }
   /** A kept result's file's bytes (an earlier result as a new call's input). */
   async read(appId, id, index) {
@@ -43595,7 +49570,7 @@ var AppFiles = class {
       return void 0;
     }
     return {
-      bytes: await readFile4(path11.join(this.#folder(appId, id), file.name)),
+      bytes: await readFile4(path12.join(this.#folder(appId, id), file.name)),
       mime: file.mime
     };
   }
@@ -43709,9 +49684,9 @@ function bearerOf(header) {
 __name(bearerOf, "bearerOf");
 
 // src/switchboard/apps-http.ts
-import { randomBytes as randomBytes10 } from "node:crypto";
+import { randomBytes as randomBytes11 } from "node:crypto";
 import { readFile as readFile6 } from "node:fs/promises";
-import path14 from "node:path";
+import path15 from "node:path";
 
 // src/switchboard/app-requests.ts
 import { randomBytes as randomBytes6 } from "node:crypto";
@@ -43728,13 +49703,13 @@ function answerResponse(answer2) {
   }
   const own = answer2.body;
   const ownError = own !== null && typeof own === "object" && own.error !== null && typeof own.error === "object" ? own.error : void 0;
-  const code5 = ANSWER_CODES[answer2.status] ?? "server";
+  const code6 = ANSWER_CODES[answer2.status] ?? "server";
   return {
     status: answer2.status,
     body: {
       error: {
-        code: typeof ownError?.code === "string" ? ownError.code : code5,
-        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code5
+        code: typeof ownError?.code === "string" ? ownError.code : code6,
+        message: typeof ownError?.message === "string" ? ownError.message : typeof answer2.body === "string" ? answer2.body : code6
       },
       ...ownError === void 0 && answer2.body !== void 0 && { body: answer2.body }
     }
@@ -44435,7 +50410,8 @@ export interface TeleclaudeApp extends AppContext {
   api: { call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T> };
   /**
    * The app's storage namespaces (app.json "storage"), within their read and
-   * write rights; per person in "user" scope. get resolves undefined for a
+   * write rights; per person in "user" scope, per chat opened from in "chat" scope (403 when
+   * opened from no chat). get resolves undefined for a
    * key that isn't set.
    */
   storage: {
@@ -44448,7 +50424,8 @@ export interface TeleclaudeApp extends AppContext {
   };
   /**
    * Live events (_tc/events): "app" (everyone who may open the app), "user"
-   * (this person only: async answers, per-person storage notify), "_version"
+   * (this person only: async answers, per-person storage notify), "chat" (pages opened
+   * from the same chat: per-chat storage notify), "_version"
    * and the named channels sessions push to. One stream serves every
    * subscription; it reconnects by itself and resumes where it left off, or
    * reports "reset" when events were missed (read the state again then).
@@ -44549,16 +50526,19 @@ export declare function connect(options?: {
 `;
 
 // src/switchboard/apps-service.ts
-import { createHash as createHash5, randomBytes as randomBytes9 } from "node:crypto";
+import { createHash as createHash5, randomBytes as randomBytes10 } from "node:crypto";
 import { readdir as readdir2, rename as rename2, rm as rm4 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
-import path13 from "node:path";
+import path14 from "node:path";
 
 // src/switchboard/app-events.ts
 import { randomBytes as randomBytes7 } from "node:crypto";
 function canSee(audience, person2) {
   const owner = person2.access === "owner";
   if (audience.userId !== void 0 && person2.userId !== audience.userId) {
+    return false;
+  }
+  if (audience.chatKey !== void 0 && person2.chatKey !== audience.chatKey) {
     return false;
   }
   if (audience.access !== void 0 && audience.access !== "app") {
@@ -44607,13 +50587,13 @@ var AppEvents = class {
     if (app === void 0) {
       return this.#subs.size;
     }
-    let count3 = 0;
+    let count4 = 0;
     for (const sub of this.#subs) {
       if (sub.app === app) {
-        count3 += 1;
+        count4 += 1;
       }
     }
-    return count3;
+    return count4;
   }
   /**
    * Adds an event to an app's log and sends it to the open streams that may
@@ -44650,13 +50630,13 @@ var AppEvents = class {
   }
   /** How many open streams of an app would get an event with this channel and audience. */
   reach(app, channel, audience) {
-    let count3 = 0;
+    let count4 = 0;
     for (const sub of this.#subs) {
       if (sub.app === app && (sub.channels === void 0 || sub.channels.has(channel)) && canSee(audience, sub.person)) {
-        count3 += 1;
+        count4 += 1;
       }
     }
-    return count3;
+    return count4;
   }
   /**
    * Opens a stream: replays what came after `lastEventId` (or starts with a
@@ -44802,10 +50782,20 @@ data: {}
 
 // src/switchboard/app-storage.ts
 var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
-function refuse(status, code5, message) {
-  return { ok: false, status, code: code5, message };
+function refuse(status, code6, message) {
+  return { ok: false, status, code: code6, message };
 }
 __name(refuse, "refuse");
+function whose(scope2, scopeKey) {
+  if (scopeKey === "") {
+    return {};
+  }
+  if (scope2 === "chat") {
+    return chatOfScopeKey(scopeKey) ?? {};
+  }
+  return { user: Number(scopeKey) };
+}
+__name(whose, "whose");
 function runStorage(store, target, request) {
   const { app, ns } = target;
   if (request.op === "list") {
@@ -44824,7 +50814,7 @@ function runStorage(store, target, request) {
         items: rows.map((row) => ({
           key: row.key,
           value: JSON.parse(row.json),
-          ...target.scopeKey === void 0 && row.scopeKey !== "" && { user: Number(row.scopeKey) }
+          ...target.scopeKey === void 0 && whose(target.spec.scope, row.scopeKey)
         }))
       }
     };
@@ -44835,7 +50825,11 @@ function runStorage(store, target, request) {
   }
   const key = request.key;
   if (target.scopeKey === void 0) {
-    return refuse(400, "bad_request", `${ns} is per person: say whose key`);
+    return refuse(
+      400,
+      "bad_request",
+      target.spec.scope === "chat" ? `${ns} is per chat: say which chat's key` : `${ns} is per person: say whose key`
+    );
   }
   const scopeKey = target.scopeKey;
   const existing = store.storageGet(app, ns, scopeKey, key);
@@ -44916,11 +50910,11 @@ __name(write, "write");
 import { createHash as createHash4, randomBytes as randomBytes8 } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat as lstat4, mkdir as mkdir3, open as open3, readdir, readFile as readFile5, rm as rm3 } from "node:fs/promises";
-import path12 from "node:path";
+import path13 from "node:path";
 var MAX_WALK_ENTRIES = 5e3;
 var MANIFEST_FILE = "app.json";
 async function readManifest(dir) {
-  const file = path12.join(dir, MANIFEST_FILE);
+  const file = path13.join(dir, MANIFEST_FILE);
   try {
     const info2 = await lstat4(file);
     if (info2.isSymbolicLink() || !info2.isFile()) {
@@ -44943,11 +50937,11 @@ async function readManifest(dir) {
 }
 __name(readManifest, "readManifest");
 async function checkFolder(dir, home) {
-  if (!path12.isAbsolute(dir)) {
+  if (!path13.isAbsolute(dir)) {
     return "dir must be an absolute path";
   }
-  const resolved = path12.resolve(dir);
-  if (resolved === "/" || resolved === path12.resolve(home)) {
+  const resolved = path13.resolve(dir);
+  if (resolved === "/" || resolved === path13.resolve(home)) {
     return "dir must be a folder of its own, not / or the home directory";
   }
   try {
@@ -44967,7 +50961,7 @@ __name(checkFolder, "checkFolder");
 async function walk(dir) {
   const entries = [];
   const visit = /* @__PURE__ */ __name(async (rel, depth) => {
-    const items = await readdir(path12.join(dir, rel), { withFileTypes: true });
+    const items = await readdir(path13.join(dir, rel), { withFileTypes: true });
     for (const item of items) {
       const childRel = rel === "" ? item.name : `${rel}/${item.name}`;
       if (item.isDirectory()) {
@@ -44986,7 +50980,7 @@ async function walk(dir) {
       if (item.isSymbolicLink()) {
         entries.push({ rel: childRel, kind: "symlink", size: 0 });
       } else if (item.isFile()) {
-        const info2 = await lstat4(path12.join(dir, childRel));
+        const info2 = await lstat4(path13.join(dir, childRel));
         entries.push({ rel: childRel, kind: "file", size: info2.size });
       } else {
         entries.push({ rel: childRel, kind: "other", size: 0 });
@@ -45005,7 +50999,7 @@ async function selectFiles(dir, spec, limits) {
   }
   const errors = [];
   const skipped2 = [];
-  const chosen = /* @__PURE__ */ new Map();
+  const chosen2 = /* @__PURE__ */ new Map();
   const provided = Object.entries(limits.provided ?? {});
   if (spec.files === void 0) {
     for (const entry of walked) {
@@ -45021,15 +51015,24 @@ async function selectFiles(dir, spec, limits) {
         skipped2.push(`${entry.rel} (${why.includes("extension") ? "extension" : "name"})`);
         continue;
       }
-      chosen.set(entry.rel, entry.size);
+      chosen2.set(entry.rel, entry.size);
     }
   } else {
-    for (const pattern of spec.files) {
+    const runs = Object.values(spec.routes).flatMap(
+      (route2) => route2.handler.type === "code" ? [route2.handler.run] : []
+    );
+    const listed = [
+      ...spec.files.map((pattern) => ({ pattern, field: "files" })),
+      ...(spec.serverFiles ?? []).map((pattern) => ({ pattern, field: "server-files" })),
+      // A missing run file is reported with its route, below.
+      ...runs.map((pattern) => ({ pattern, field: void 0 }))
+    ];
+    for (const { pattern, field: field2 } of listed) {
       const matches3 = walked.filter(
         (entry) => matchesPattern(pattern, entry.rel) && !provided.some(([name]) => name === entry.rel)
       );
-      if (matches3.length === 0 && !provided.some(([name]) => matchesPattern(pattern, name))) {
-        errors.push(`files: ${JSON.stringify(pattern)} matches no file`);
+      if (matches3.length === 0 && field2 !== void 0 && !provided.some(([name]) => matchesPattern(pattern, name))) {
+        errors.push(`${field2}: ${JSON.stringify(pattern)} matches no file`);
       }
       for (const entry of matches3) {
         if (entry.kind === "symlink") {
@@ -45045,35 +51048,48 @@ async function selectFiles(dir, spec, limits) {
           errors.push(why);
           continue;
         }
-        chosen.set(entry.rel, entry.size);
+        chosen2.set(entry.rel, entry.size);
       }
     }
   }
   for (const [name, size] of provided) {
-    chosen.set(name, size);
+    chosen2.set(name, size);
   }
-  if (!chosen.has(spec.entry)) {
+  if (!chosen2.has(spec.entry)) {
     errors.push(`the entry ${spec.entry} is missing (or not among the app's files)`);
   }
+  if (spec.files === void 0 && spec.serverFiles !== void 0) {
+    for (const pattern of spec.serverFiles) {
+      if (![...chosen2.keys()].some((file) => matchesPattern(pattern, file))) {
+        errors.push(`server-files: ${JSON.stringify(pattern)} matches no file`);
+      }
+    }
+  }
   for (const [name, route2] of Object.entries(spec.routes)) {
-    if (route2.handler.type === "static-json" && !chosen.has(route2.handler.file)) {
+    if (route2.handler.type === "static-json" && !chosen2.has(route2.handler.file)) {
       errors.push(`routes.${name}: ${route2.handler.file} is not among the app's files`);
     }
-    if ("instructionsFile" in route2.handler && route2.handler.instructionsFile !== void 0 && !chosen.has(route2.handler.instructionsFile)) {
+    if (route2.handler.type === "static-json" && isServerFile(spec, route2.handler.file)) {
+      errors.push(`routes.${name}: ${route2.handler.file} is a server file, never served`);
+    }
+    if (route2.handler.type === "code" && !chosen2.has(route2.handler.run)) {
+      errors.push(`routes.${name}: ${route2.handler.run} is missing (or not among the app's files)`);
+    }
+    if ("instructionsFile" in route2.handler && route2.handler.instructionsFile !== void 0 && !chosen2.has(route2.handler.instructionsFile)) {
       errors.push(
         `routes.${name}: instructions-file ${route2.handler.instructionsFile} is not among the app's files (a .txt file, say)`
       );
     }
   }
-  if (chosen.size > MAX_APP_FILES) {
-    errors.push(`${chosen.size} files; an app may have at most ${MAX_APP_FILES}`);
+  if (chosen2.size > MAX_APP_FILES) {
+    errors.push(`${chosen2.size} files; an app may have at most ${MAX_APP_FILES}`);
   }
-  const total = [...chosen.values()].reduce((sum, size) => sum + size, 0);
+  const total = [...chosen2.values()].reduce((sum, size) => sum + size, 0);
   if (total > limits.maxBytes) {
     errors.push(`the files hold ${total} bytes; an app may hold at most ${limits.maxBytes}`);
   }
   return {
-    files: [...chosen].map(([rel, size]) => ({ rel, size })).sort((a, b) => a.rel < b.rel ? -1 : 1),
+    files: [...chosen2].map(([rel, size]) => ({ rel, size })).sort((a, b) => a.rel < b.rel ? -1 : 1),
     skipped: skipped2,
     errors
   };
@@ -45085,7 +51101,7 @@ async function copyFiles(dir, files, target, maxBytes) {
   try {
     await mkdir3(target, { recursive: true, mode: 448 });
     for (const { rel } of files) {
-      const handle2 = await open3(path12.join(dir, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
+      const handle2 = await open3(path13.join(dir, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
       let data;
       try {
         const info2 = await handle2.stat();
@@ -45103,8 +51119,8 @@ async function copyFiles(dir, files, target, maxBytes) {
       if (total > maxBytes) {
         throw new Error(`the files hold more than ${maxBytes} bytes`);
       }
-      const destination = path12.join(target, rel);
-      await mkdir3(path12.dirname(destination), { recursive: true, mode: 448 });
+      const destination = path13.join(target, rel);
+      await mkdir3(path13.dirname(destination), { recursive: true, mode: 448 });
       const output = await open3(destination, "wx", 384);
       try {
         await output.writeFile(data);
@@ -45115,9 +51131,9 @@ async function copyFiles(dir, files, target, maxBytes) {
     }
   } catch (error2) {
     await rm3(target, { recursive: true, force: true });
-    const code5 = error2.code;
+    const code6 = error2.code;
     return {
-      error: code5 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
+      error: code6 === "ELOOP" ? "a file became a symlink while publishing; publish again" : `copying the files failed: ${error2.message}`
     };
   }
   return { files: out };
@@ -45127,8 +51143,8 @@ async function writeProvidedFiles(files, target) {
   const out = {};
   for (const [rel, text9] of Object.entries(files)) {
     const data = Buffer.from(text9, "utf8");
-    const destination = path12.join(target, rel);
-    await mkdir3(path12.dirname(destination), { recursive: true, mode: 448 });
+    const destination = path13.join(target, rel);
+    await mkdir3(path13.dirname(destination), { recursive: true, mode: 448 });
     const output = await open3(destination, "wx", 384);
     try {
       await output.writeFile(data);
@@ -45157,7 +51173,7 @@ function tempName() {
 __name(tempName, "tempName");
 
 // src/switchboard/init-data.ts
-import { createHmac as createHmac2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { createHmac as createHmac2, randomBytes as randomBytes9, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 var INIT_DATA_MAX = 4096;
 var INIT_DATA_MAX_AGE_S = 3600;
 var INIT_DATA_MAX_SKEW_S = 300;
@@ -45216,6 +51232,8 @@ function checkInitData(raw, key, nowMs) {
   }
   const startParam = fields.get("start_param");
   const chatType = fields.get("chat_type");
+  const chatInstance = fields.get("chat_instance");
+  const chat = chatOf(fields.get("chat"));
   const firstName = displayText(user.first_name);
   const username = displayText(user.username);
   return {
@@ -45226,11 +51244,27 @@ function checkInitData(raw, key, nowMs) {
       ...username !== void 0 && { username },
       authDate,
       ...startParam !== void 0 && startParam !== "" && { startParam },
-      ...chatType !== void 0 && { chatType }
+      ...chatType !== void 0 && { chatType },
+      ...chatInstance !== void 0 && /^-?\d{1,20}$/.test(chatInstance) && { chatInstance },
+      ...chat !== void 0 && { chat }
     }
   };
 }
 __name(checkInitData, "checkInitData");
+function chatOf(json2) {
+  if (json2 === void 0) {
+    return void 0;
+  }
+  try {
+    const chat = JSON.parse(json2);
+    const id = chat?.id;
+    const type = chat?.type;
+    return typeof id === "number" && Number.isSafeInteger(id) && id !== 0 && typeof type === "string" && /^[a-z]{1,20}$/.test(type) ? { id, type } : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(chatOf, "chatOf");
 function displayText(value) {
   return typeof value === "string" && value !== "" && value.length <= 256 ? value : void 0;
 }
@@ -45244,6 +51278,25 @@ function splitStartParam(value) {
   return at < 0 ? { app: value } : { app: value.slice(0, at), param: value.slice(at + 2) };
 }
 __name(splitStartParam, "splitStartParam");
+var CHAT_TOKEN = /^tc[0-9a-f]{32}$/;
+function newChatToken() {
+  return `tc${randomBytes9(16).toString("hex")}`;
+}
+__name(newChatToken, "newChatToken");
+function withChatToken(token, param) {
+  return param === void 0 || param === "" ? token : `${token}__${param}`;
+}
+__name(withChatToken, "withChatToken");
+function splitChatToken(param) {
+  const at = param.indexOf("__");
+  const token = at < 0 ? param : param.slice(0, at);
+  if (!CHAT_TOKEN.test(token)) {
+    return void 0;
+  }
+  const rest = at < 0 ? "" : param.slice(at + 2);
+  return { token, ...rest !== "" && { param: rest } };
+}
+__name(splitChatToken, "splitChatToken");
 
 // src/switchboard/apps-service.ts
 var DISCARDED_KEPT_MS = 7 * DAY_MS;
@@ -45262,7 +51315,7 @@ function hashToken(token) {
 }
 __name(hashToken, "hashToken");
 function newToken() {
-  return randomBytes9(32).toString("base64url");
+  return randomBytes10(32).toString("base64url");
 }
 __name(newToken, "newToken");
 var AppsService = class {
@@ -45374,7 +51427,7 @@ var AppsService = class {
   }
   /** The folder an app's current version is served from. */
   versionDir(app) {
-    return path13.join(this.#deps.dir, app.id, String(app.version));
+    return path14.join(this.#deps.dir, app.id, String(app.version));
   }
   /** The plain URL of an app (no secret in it). */
   url(app) {
@@ -45388,22 +51441,51 @@ var AppsService = class {
    * (`direct-link: main-app`), or `t.me/<bot>/<name>?startapp=...` through a
    * `/newapp` Mini App; undefined without `direct-link` or before the bot
    * knows its username.
+   *
+   * With `postedIn`, the link is the one the switchboard posts in that chat
+   * (and topic): the app's part of `startapp` starts with that chat's link
+   * token (`<token>[__<param>]`), so a launch from it knows where it was
+   * opened (docs/apps.md#links-that-know-their-chat).
    */
-  directLink(app, param) {
+  directLink(app, param, postedIn) {
     const bot = this.#deps.botUsername?.();
     if (bot === void 0 || bot === "") {
       return void 0;
     }
     const own = this.#deps.store.directLinkOf(app.id);
+    const name = this.#deps.config.directLink;
+    if (own === void 0 && name === void 0) {
+      return void 0;
+    }
+    if (postedIn !== void 0) {
+      param = withChatToken(this.chatLinkToken(app.id, postedIn.chatId, postedIn.threadId), param);
+    }
     if (own !== void 0) {
       return param === void 0 || param === "" ? `https://t.me/${bot}/${own}` : `https://t.me/${bot}/${own}?startapp=${param}`;
     }
-    const name = this.#deps.config.directLink;
     if (name === void 0) {
       return void 0;
     }
     const start = startParamOf(app.id, param);
     return name === DIRECT_LINK_MAIN ? `https://t.me/${bot}?startapp=${start}` : `https://t.me/${bot}/${name}?startapp=${start}`;
+  }
+  /**
+   * The link token of an app's links in a chat (and topic): the one issued
+   * before, else a new one (random, so no one can make one up for a chat).
+   */
+  chatLinkToken(app, chatId3, threadId) {
+    const store = this.#deps.store;
+    const known2 = store.chatLinkToken(app, chatId3, threadId);
+    if (known2 !== void 0) {
+      return known2;
+    }
+    const token = newChatToken();
+    store.addChatLink(
+      token,
+      { app, chatId: chatId3, ...threadId !== void 0 && { threadId } },
+      this.#now()
+    );
+    return token;
   }
   /** Bot commands of scratch apps: name → description and app. */
   commands() {
@@ -45462,6 +51544,113 @@ var AppsService = class {
         }
     }
   }
+  /**
+   * Runs `fn` in an HTTP server span (a route's request), its status code set
+   * from the response when it is done. Without a tracer, a plain call.
+   */
+  async serverSpan(name, attributes, res, fn) {
+    const tracer = this.#deps.tracer;
+    if (tracer === void 0 || !tracer.enabled) {
+      await fn();
+      return;
+    }
+    await tracer.withSpan(name, { kind: "server", attributes }, async (span) => {
+      await fn();
+      span.setAttribute("http.response.status_code", res.statusCode);
+      if (res.statusCode >= 500) {
+        span.fail(String(res.statusCode));
+      }
+    });
+  }
+  /**
+   * Runs an app's server code for a request to a code route
+   * (docs/apps.md#server-code), in the app's published folder: it reaches its
+   * own app's storage (every namespace and scope) and live events, and posts
+   * where the app was opened from (when Telegram said) or where its manifest's
+   * `send` lists. Undefined when this switchboard runs no server code.
+   */
+  async runCode(app, route2, spec, request) {
+    const code6 = this.#deps.code;
+    if (code6 === void 0 || spec.handler.type !== "code") {
+      return void 0;
+    }
+    const by = `app ${app.id}/${route2}`;
+    const run4 = {
+      handler: { type: "code", dir: this.versionDir(app), run: spec.handler.run, args: [] },
+      access: "access",
+      limits: {
+        rate: spec.limits.rate,
+        timeoutMs: spec.limits.timeoutMs,
+        storageBytes: this.storageCap(app)
+      }
+    };
+    const openedFrom = request.launch?.chatId;
+    const openedIn = request.launch?.threadId;
+    const context = {
+      // Its own app's only: the app's id is put over anything the code names.
+      // A chat namespace's keys are the run's chat's unless the code names another.
+      storage: /* @__PURE__ */ __name(async (args) => {
+        const runChat = typeof args.ns === "string" && app.spec.storage[args.ns]?.scope === "chat" && args.chat === void 0 && args.chatInstance === void 0 && args.op !== "list" ? runChatArgs(request.launch) : {};
+        const action = parseAppsAction({ ...args, ...runChat, kind: "storage", app: app.id });
+        return (await this.run(action, by)).storage;
+      }, "storage"),
+      push: /* @__PURE__ */ __name(async (args) => {
+        const action = parseAppsAction({ ...args, kind: "push", app: app.id });
+        return (await this.run(action, by)).event;
+      }, "push"),
+      maySend: /* @__PURE__ */ __name((chat, thread) => maySendTo(
+        app.spec,
+        openedFrom === void 0 ? void 0 : { chat: openedFrom, ...openedIn !== void 0 && { topic: openedIn } },
+        chat,
+        thread
+      ), "maySend"),
+      ...openedFrom !== void 0 && { openedFrom },
+      ...openedFrom !== void 0 && openedIn !== void 0 && { openedIn }
+    };
+    const names = this.nameOf(request.userId);
+    const launch = request.launch;
+    this.#deps.events.info("apps.code_request", "an app's server code runs", {
+      app: app.id,
+      route: route2,
+      request: request.request
+    });
+    return code6.appRequest(
+      run4,
+      {
+        app: {
+          id: app.id,
+          title: app.title,
+          version: app.version,
+          url: this.url(app),
+          route: route2,
+          method: request.method,
+          ...request.path !== void 0 && { path: request.path },
+          ...request.query !== void 0 && { query: request.query },
+          ...request.body !== void 0 && { body: request.body },
+          request: request.request,
+          ...launch?.chatType !== void 0 && { chatType: launch.chatType },
+          ...launch?.chatInstance !== void 0 && { chatInstance: launch.chatInstance },
+          ...launch?.chatVia !== void 0 && { chatVia: launch.chatVia }
+        },
+        user: {
+          id: request.userId,
+          ...names?.firstName !== void 0 && { name: names.firstName },
+          ...names?.username !== void 0 && { username: names.username },
+          access: request.access
+        },
+        ...openedFrom !== void 0 && {
+          chat: {
+            id: openedFrom,
+            // A link token's chat may not be where the link was tapped (a forwarded
+            // link): its type follows from its id, not from the launch data.
+            type: launch?.chatVia === "link" ? chatTypeOfId(openedFrom) : launch?.chatType ?? "group"
+          }
+        },
+        ...openedFrom !== void 0 && openedIn !== void 0 && { thread: openedIn }
+      },
+      context
+    );
+  }
   /** The bytes an app's storage may hold: the config's cap, or the app's own lower one. */
   storageCap(app) {
     const config = this.#deps.config.storageBytes ?? DEFAULT_STORAGE_BYTES;
@@ -45486,8 +51675,9 @@ var AppsService = class {
       });
       if (spec.notify) {
         const perUser = spec.scope === "user" && scopeKey !== void 0 && scopeKey !== "";
+        const perChat = spec.scope === "chat" && scopeKey !== void 0;
         this.channels.push(app.id, {
-          channel: perUser ? "user" : "app",
+          channel: perUser ? "user" : perChat ? "chat" : "app",
           type: "storage",
           data: {
             ns,
@@ -45501,7 +51691,8 @@ var AppsService = class {
           },
           audience: {
             right: spec.read,
-            ...perUser && { userId: Number(scopeKey) }
+            ...perUser && { userId: Number(scopeKey) },
+            ...perChat && { chatKey: scopeKey }
           }
         });
       }
@@ -45572,14 +51763,34 @@ var AppsService = class {
         `${app.id} has no storage namespace ${action.ns}` + (declared.length > 0 ? ` (it has ${declared.join(", ")})` : "")
       );
     }
+    const namesChat = action.chat !== void 0 || action.chatInstance !== void 0;
     let scopeKey = "";
     if (spec.scope === "user") {
       scopeKey = action.user === void 0 ? void 0 : String(action.user);
       if (scopeKey === void 0 && action.op !== "list") {
         throw new AppsError(`${action.ns} is per person: give user, whose key it is`);
       }
-    } else if (action.user !== void 0) {
-      throw new AppsError(`${action.ns} is shared by the app: leave out user`);
+      if (namesChat) {
+        throw new AppsError(`${action.ns} is per person: leave out chat`);
+      }
+    } else if (spec.scope === "chat") {
+      scopeKey = chatScopeKey({
+        ...action.chat !== void 0 && { chatId: action.chat },
+        ...action.thread !== void 0 && { threadId: action.thread },
+        ...action.chatInstance !== void 0 && { chatInstance: action.chatInstance }
+      });
+      if (scopeKey === void 0 && action.op !== "list") {
+        throw new AppsError(
+          `${action.ns} is per chat: give chat (and thread, for a topic), or chatInstance, whose key it is`
+        );
+      }
+      if (action.user !== void 0) {
+        throw new AppsError(`${action.ns} is per chat: leave out user`);
+      }
+    } else if (action.user !== void 0 || namesChat) {
+      throw new AppsError(
+        `${action.ns} is shared by the app: leave out ${action.user !== void 0 ? "user" : "chat"}`
+      );
     }
     const answer2 = this.storage(app, action.ns, scopeKey, {
       op: action.op,
@@ -45595,7 +51806,8 @@ var AppsService = class {
       }
       throw new AppsError(answer2.message);
     }
-    const where = `${app.id} ${action.ns}${scopeKey !== void 0 && scopeKey !== "" ? ` (user ${scopeKey})` : ""}`;
+    const whose2 = scopeKey === void 0 || scopeKey === "" ? "" : spec.scope === "chat" ? ` (chat ${describeStorageChat(scopeKey)})` : ` (user ${scopeKey})`;
+    const where = `${app.id} ${action.ns}${whose2}`;
     const summaries = {
       get: `${where}: ${action.key}`,
       set: `Set ${action.key} in ${where}`,
@@ -45682,7 +51894,7 @@ var AppsService = class {
       throw new AppsError(read.error);
     }
     const manifest = read.manifest !== null && typeof read.manifest === "object" && !Array.isArray(read.manifest) ? read.manifest : {};
-    const guessedId = action.id ?? (typeof manifest.id === "string" ? manifest.id : idFromFolder(path13.basename(action.dir)));
+    const guessedId = action.id ?? (typeof manifest.id === "string" ? manifest.id : idFromFolder(path14.basename(action.dir)));
     const before = guessedId === void 0 ? void 0 : this.#apps.get(guessedId);
     const previous = before !== void 0 && before.kind === "scratch" && before.discardedAt === void 0 ? before : void 0;
     const kept = [
@@ -45702,7 +51914,7 @@ var AppsService = class {
         ...action.expires !== void 0 && { expires: action.expires }
       },
       {
-        folder: path13.basename(action.dir),
+        folder: path14.basename(action.dir),
         now,
         allowPublic: false,
         ...this.#routeTypes(),
@@ -45771,8 +51983,8 @@ var AppsService = class {
     if (selection.errors.length > 0) {
       throw new AppsError(selection.errors.join("\n"));
     }
-    const appDir = path13.join(this.#deps.dir, spec.id);
-    const temp = path13.join(appDir, tempName());
+    const appDir = path14.join(this.#deps.dir, spec.id);
+    const temp = path14.join(appDir, tempName());
     const copied = await copyFiles(action.dir, selection.files, temp, config.maxAppBytes);
     if ("error" in copied) {
       throw new AppsError(copied.error);
@@ -45800,7 +52012,7 @@ var AppsService = class {
       };
     }
     const version = (existing?.version ?? 0) + 1;
-    await rename2(temp, path13.join(appDir, String(version)));
+    await rename2(temp, path14.join(appDir, String(version)));
     for (const other of replaced) {
       await this.#discard(other, `replaced by ${spec.id}`);
     }
@@ -45817,7 +52029,7 @@ var AppsService = class {
       spec,
       files,
       digest,
-      sourceDir: path13.resolve(action.dir),
+      sourceDir: path14.resolve(action.dir),
       ...command !== void 0 && { command },
       createdBy: live ? existing.createdBy ?? by : by,
       createdAt: live ? existing.createdAt : now,
@@ -45826,7 +52038,7 @@ var AppsService = class {
     };
     this.#save(record4);
     if (live) {
-      this.#dropLater(path13.join(appDir, String(existing.version)));
+      this.#dropLater(path14.join(appDir, String(existing.version)));
     }
     if (moved) {
       this.channels.closeApp(spec.id);
@@ -45849,6 +52061,14 @@ var AppsService = class {
     if (modelRoutes.length > 0) {
       notes.push(
         `model routes ${modelRoutes.map(([name]) => name).join(", ")} come to this session (or its helpers) as app requests; answer each with app_answer. They answer 503 while no session is attached`
+      );
+    }
+    const codeRoutes = Object.entries(spec.routes).filter(
+      ([, route2]) => route2.handler.type === "code"
+    );
+    if (codeRoutes.length > 0) {
+      notes.push(
+        `code routes ${codeRoutes.map(([name]) => name).join(", ")} run the app's server code from this version, as the owner's OS user (docs/apps.md#server-code); its files are never served`
       );
     }
     if (moved) {
@@ -45898,7 +52118,7 @@ var AppsService = class {
     const { command: _command, ...rest } = app;
     this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
     this.channels.closeApp(app.id);
-    await rm4(path13.join(this.#deps.dir, app.id), { recursive: true, force: true });
+    await rm4(path14.join(this.#deps.dir, app.id), { recursive: true, force: true });
     if (app.command !== void 0) {
       this.#deps.onCommandsChange();
     }
@@ -45924,7 +52144,7 @@ var AppsService = class {
           this.#deps.store.remove(app.id);
           this.#apps.delete(app.id);
           this.channels.closeApp(app.id);
-          await rm4(path13.join(this.#deps.dir, app.id), { recursive: true, force: true });
+          await rm4(path14.join(this.#deps.dir, app.id), { recursive: true, force: true });
         }
       }
     }
@@ -45959,7 +52179,7 @@ var AppsService = class {
     const parsed = parseAppSpec(
       manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
-      { folder: path13.basename(config.dir), now, allowPublic: true, ...this.#routeTypes() }
+      { folder: path14.basename(config.dir), now, allowPublic: true, ...this.#routeTypes() }
     );
     if ("errors" in parsed) {
       const patched = config.manifest === void 0 ? "" : " (with the config's manifest: patch)";
@@ -45992,8 +52212,8 @@ var AppsService = class {
       this.#apps.delete(config.id);
     }
     const current = this.#apps.get(config.id);
-    const appDir = path13.join(this.#deps.dir, config.id);
-    const temp = path13.join(appDir, tempName());
+    const appDir = path14.join(this.#deps.dir, config.id);
+    const temp = path14.join(appDir, tempName());
     const copied = await copyFiles(
       config.dir,
       selection.files.filter((file) => !Object.hasOwn(provided, file.rel)),
@@ -46016,7 +52236,7 @@ var AppsService = class {
       return `${config.id}: unchanged, version ${current.version} at ${this.url(current)}`;
     }
     const version = (current?.version ?? 0) + 1;
-    await rename2(temp, path13.join(appDir, String(version)));
+    await rename2(temp, path14.join(appDir, String(version)));
     if (current !== void 0 && current.mount !== config.mount) {
       this.#deps.store.revoke(config.id);
     }
@@ -46037,7 +52257,7 @@ var AppsService = class {
     };
     this.#save(record4);
     if (current !== void 0) {
-      this.#dropLater(path13.join(appDir, String(current.version)));
+      this.#dropLater(path14.join(appDir, String(current.version)));
       if (current.mount !== config.mount) {
         this.channels.closeApp(config.id);
       } else {
@@ -46060,14 +52280,14 @@ var AppsService = class {
     }
     for (const id of ids) {
       const app = this.#apps.get(id);
-      const folder = path13.join(this.#deps.dir, id);
+      const folder = path14.join(this.#deps.dir, id);
       if (app === void 0 || app.discardedAt !== void 0) {
         await rm4(folder, { recursive: true, force: true });
         continue;
       }
       for (const name of await readdir2(folder).catch(() => [])) {
         if (name !== String(app.version)) {
-          await rm4(path13.join(folder, name), { recursive: true, force: true });
+          await rm4(path14.join(folder, name), { recursive: true, force: true });
         }
       }
     }
@@ -46236,15 +52456,18 @@ var AppsService = class {
       throw new AppsError("a shared link goes in a group: give the group's chat_id");
     }
     const post = this.#deps.postShared;
-    const url = this.directLink(app, action.param);
+    if (app.spec.access === "owner" && this.directLink(app) !== void 0) {
+      throw new AppsError(
+        `only the owner may open ${app.id}; change its access before sharing it in a group`
+      );
+    }
+    const url = post === void 0 ? void 0 : this.directLink(app, action.param, {
+      chatId: chatId3,
+      ...action.threadId !== void 0 && { threadId: action.threadId }
+    });
     if (post === void 0 || url === void 0) {
       throw new AppsError(
         this.#deps.config.directLink === void 0 && this.#deps.store.directLinkOf(app.id) === void 0 ? `shared links need a Mini App: set apps.direct-link to main-app (the main Mini App), or record a /newapp link for ${app.id} (apps direct_link_setup; docs/apps.md)` : "the bot doesn't know its username yet; try again in a moment"
-      );
-    }
-    if (app.spec.access === "owner") {
-      throw new AppsError(
-        `only the owner may open ${app.id}; change its access before sharing it in a group`
       );
     }
     const wait = this.#rateLimit(chatId3);
@@ -46405,17 +52628,24 @@ var AppsService = class {
         message: `launch data refused: ${checked.reason}`
       };
     }
-    const { userId, startParam } = checked.data;
+    const { userId, startParam, chat, chatType, chatInstance } = checked.data;
     this.noteUser({ id: userId, ...nameFields(checked.data) });
+    const kind = chatType ?? chat?.type;
+    const launch = {
+      ...chat !== void 0 && { chatId: chat.id, chatVia: "telegram" },
+      ...kind !== void 0 && { chatType: kind },
+      ...chatInstance !== void 0 && { chatInstance }
+    };
     let param;
     if (startParam !== void 0 && startParamIs === "param") {
-      param = /^[A-Za-z0-9_-]{1,64}$/.test(startParam) ? startParam : void 0;
+      param = this.#takeChatToken(app, startParam, launch);
+      param = param !== void 0 && /^[A-Za-z0-9_-]{1,64}$/.test(param) ? param : void 0;
     } else if (startParam !== void 0 && startParamIs === "app") {
       const split = splitStartParam(startParam);
       if (split.app !== app.id) {
         return { status: 403, code: "forbidden", message: "this launch is for another app" };
       }
-      param = split.param;
+      param = split.param === void 0 ? void 0 : this.#takeChatToken(app, split.param, launch);
     }
     if (await this.openerAccess(app.spec.access, userId) === void 0) {
       this.#deps.events.info("apps.launch_refused", "a Mini App launch was refused", {
@@ -46433,14 +52663,40 @@ var AppsService = class {
       ...param !== void 0 && param !== "" && { param },
       createdAt: now,
       lastAt: now,
-      telegram: true
+      telegram: true,
+      ...Object.keys(launch).length > 0 && { launch }
     });
     this.touch(app);
     this.#deps.events.info("apps.launched", "a Mini App launch signed someone in", {
       app: app.id,
-      user_id: userId
+      user_id: userId,
+      chat_via: launch.chatVia ?? "none"
     });
     return { token, userId };
+  }
+  /**
+   * The app's part of a launch's signed `start_param`, without the link token
+   * it starts with when that is one of this app's: the launch is then opened
+   * from the token's chat and topic (over what Telegram's launch data said).
+   * Anything else is the app's own, returned untouched.
+   */
+  #takeChatToken(app, param, launch) {
+    const split = splitChatToken(param);
+    if (split === void 0) {
+      return param;
+    }
+    const link = this.#deps.store.chatLink(split.token);
+    if (link === void 0 || link.app !== app.id) {
+      return param;
+    }
+    launch.chatId = link.chatId;
+    launch.chatVia = "link";
+    if (link.threadId === void 0) {
+      delete launch.threadId;
+    } else {
+      launch.threadId = link.threadId;
+    }
+    return split.param;
   }
   /**
    * Signs a person in from a direct link: the bot's launcher
@@ -46454,7 +52710,7 @@ var AppsService = class {
    * apps this person may open (none they may not); `chosen` then opens one
    * of them, checked as by launch().
    */
-  async launchByLink(raw, chosen, via) {
+  async launchByLink(raw, chosen2, via) {
     const check = this.#deps.checkInitData;
     if (check === void 0) {
       return { status: 404, code: "not_found", message: "Mini App launches are not set up" };
@@ -46487,7 +52743,7 @@ var AppsService = class {
       return app2 !== void 0 && app2.discardedAt === void 0 && await this.openerAccess(app2.spec.access, userId) !== void 0 ? app2 : void 0;
     }, "opens");
     if (via !== void 0) {
-      if (chosen === void 0 || chosen === via) {
+      if (chosen2 === void 0 || chosen2 === via) {
         const app3 = await opens(via);
         if (app3 === void 0) {
           return choose();
@@ -46495,7 +52751,7 @@ var AppsService = class {
         const outcome3 = await this.launch(app3, raw, "param");
         return "status" in outcome3 ? outcome3 : { app: app3, ...outcome3 };
       }
-      const app2 = await opens(chosen);
+      const app2 = await opens(chosen2);
       if (app2 === void 0) {
         return { status: 404, code: "not_found", message: "there is no such app (any more)" };
       }
@@ -46505,13 +52761,13 @@ var AppsService = class {
     let appId;
     if (startParam !== void 0) {
       appId = splitStartParam(startParam).app;
-      if (chosen !== void 0 && chosen !== appId) {
+      if (chosen2 !== void 0 && chosen2 !== appId) {
         return { status: 403, code: "forbidden", message: "this launch is for another app" };
       }
-    } else if (chosen === void 0) {
+    } else if (chosen2 === void 0) {
       return choose();
     } else {
-      appId = chosen;
+      appId = chosen2;
     }
     const app = this.#apps.get(appId);
     if (app === void 0 || app.discardedAt !== void 0) {
@@ -46529,9 +52785,11 @@ var AppsService = class {
    * How an app button (`{text, app}` in `buttons`) goes out in a chat: the
    * Mini App itself in a private chat; elsewhere the app's direct link when
    * one is set up, else a button whose press sends the presser their own
-   * entry link (as the app's command does). Throws AppsError for an unknown app.
+   * entry link (as the app's command does). A direct link carries the chat's
+   * (and topic's) link token, so the app knows where it was opened from.
+   * Throws AppsError for an unknown app.
    */
-  appButton(appId, chatId3) {
+  appButton(appId, chatId3, threadId) {
     const app = this.#apps.get(appId);
     if (app === void 0 || app.discardedAt !== void 0) {
       throw new AppsError(`there is no app ${appId}`);
@@ -46539,7 +52797,10 @@ var AppsService = class {
     if (chatId3 > 0 && this.launches) {
       return { web_app: { url: this.url(app) } };
     }
-    const direct = this.directLink(app);
+    const direct = this.directLink(app, void 0, {
+      chatId: chatId3,
+      ...threadId !== void 0 && { threadId }
+    });
     return direct === void 0 ? "press" : { url: direct };
   }
   /**
@@ -46783,6 +53044,31 @@ ${lines.join("\n")}`,
     }
   }
 };
+function runChatArgs(launch) {
+  if (launch?.chatId !== void 0) {
+    return {
+      chat: launch.chatId,
+      ...launch.threadId !== void 0 && { thread: launch.threadId }
+    };
+  }
+  return launch?.chatInstance === void 0 ? {} : { chatInstance: launch.chatInstance };
+}
+__name(runChatArgs, "runChatArgs");
+function describeStorageChat(scopeKey) {
+  const chat = chatOfScopeKey(scopeKey);
+  if (chat === void 0) {
+    return scopeKey;
+  }
+  if ("chatInstance" in chat) {
+    return `instance ${chat.chatInstance}`;
+  }
+  return chat.thread === void 0 ? String(chat.chat) : `${chat.chat} topic ${chat.thread}`;
+}
+__name(describeStorageChat, "describeStorageChat");
+function chatTypeOfId(id) {
+  return id > 0 ? "private" : id <= -1e12 ? "supergroup" : "group";
+}
+__name(chatTypeOfId, "chatTypeOfId");
 var MAX_NAMES = 1e4;
 function nameFields(data) {
   return {
@@ -46910,7 +53196,7 @@ var AppsHttp = class {
         page(res, 404, "Mini App launches are not set up for this bot.");
         return;
       }
-      const nonce = randomBytes10(16).toString("base64");
+      const nonce = randomBytes11(16).toString("base64");
       const script = `<script nonce="${nonce}">(function(){var tg=window.Telegram&&window.Telegram.WebApp;if(tg){try{tg.ready();}catch(e){}}var p=document.getElementById("m"),l=document.getElementById("l");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}var data=decodeURIComponent(m[1]);function go(app){p.textContent="Opening\u2026";l.textContent="";fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(app?{initData:data,app:app}:{initData:data})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}else if(r.ok&&b&&Array.isArray(b.choose)){choose(b.choose);}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});}function choose(apps){if(!apps.length){p.textContent="Nothing to open here yet.";return;}p.textContent="Open an app:";apps.forEach(function(a){var b=document.createElement("button");b.textContent=a.title;b.onclick=function(){go(a.id);};var i=document.createElement("li");i.appendChild(b);l.appendChild(i);});}go();})();</script>`;
       const inset = /* @__PURE__ */ __name((side, fallback) => `calc(var(--tg-safe-area-inset-${side},${fallback}) + var(--tg-content-safe-area-inset-${side},0px) + 1em)`, "inset");
       const style = `body{margin:0;font:16px system-ui,sans-serif;padding:${inset("top", "env(safe-area-inset-top,0px)")} ${inset("right", "0px")} ${inset("bottom", "env(safe-area-inset-bottom,0px)")} ${inset("left", "0px")};background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#000)}ul{list-style:none;margin:0;padding:0}button{display:block;width:100%;margin:.4em 0;padding:.8em;font:inherit;border:0;border-radius:8px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}`;
@@ -46953,8 +53239,8 @@ var AppsHttp = class {
     }
     const value = body.value;
     const initData = value?.initData;
-    const chosen = value?.app;
-    if (typeof initData !== "string" || chosen !== void 0 && (typeof chosen !== "string" || checkAppId(chosen) !== void 0)) {
+    const chosen2 = value?.app;
+    if (typeof initData !== "string" || chosen2 !== void 0 && (typeof chosen2 !== "string" || checkAppId(chosen2) !== void 0)) {
       json(
         res,
         400,
@@ -46963,7 +53249,7 @@ var AppsHttp = class {
       );
       return;
     }
-    const outcome = await this.#apps.launchByLink(initData, chosen, via);
+    const outcome = await this.#apps.launchByLink(initData, chosen2, via);
     if ("status" in outcome) {
       json(res, outcome.status, headers, error(outcome.code, outcome.message));
       return;
@@ -47019,7 +53305,7 @@ var AppsHttp = class {
     const { app, token } = outcome;
     const sandbox = app.spec.isolation === "sandbox";
     const target = sandbox ? `${this.#apps.sandboxPage(app, hashToken(token))}#tc_token=${this.#apps.bearer(app, hashToken(token)).token}` : `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes10(16).toString("base64");
+    const nonce = randomBytes11(16).toString("base64");
     const body = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p>Opening ${escapeHtml(app.title)}\u2026 <a href="${escapeHtml(target)}">Continue</a></p><script nonce="${nonce}">location.replace(${JSON.stringify(target)});</script>`;
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
@@ -47110,7 +53396,7 @@ var AppsHttp = class {
    */
   #launchPage(res, app, headers) {
     const target = `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes10(16).toString("base64");
+    const nonce = randomBytes11(16).toString("base64");
     const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
     const script = this.#apps.launches ? `<script nonce="${nonce}">(function(){var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};var tried=Number(sessionStorage.getItem(k)||0);if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}p.textContent="Opening "+${JSON.stringify(app.title)}+"\u2026";fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));if(b.page){location.replace(b.page+(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token));}else{location.reload();}}else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});}).catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>` : "";
     const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
@@ -47158,6 +53444,7 @@ var AppsHttp = class {
           ...identified.session.param !== void 0 && { param: identified.session.param },
           hash: identified.hash,
           ...identified.session.telegram === true && { telegram: true },
+          ...identified.session.launch !== void 0 && { launch: identified.session.launch },
           version: bearer.version
         };
       }
@@ -47170,7 +53457,8 @@ var AppsHttp = class {
           access: identified.access,
           ...identified.session.param !== void 0 && { param: identified.session.param },
           hash: identified.hash,
-          ...identified.session.telegram === true && { telegram: true }
+          ...identified.session.telegram === true && { telegram: true },
+          ...identified.session.launch !== void 0 && { launch: identified.session.launch }
         };
       }
     }
@@ -47264,8 +53552,9 @@ var AppsHttp = class {
     const file = app.files[rel];
     const type = contentType ?? contentTypeOf(rel);
     const root = this.#apps.versionDir(app);
-    const absolute2 = path14.join(root, rel);
-    if (file === void 0 || type === void 0 || !absolute2.startsWith(`${root}${path14.sep}`)) {
+    const absolute2 = path15.join(root, rel);
+    if (file === void 0 || type === void 0 || !absolute2.startsWith(`${root}${path15.sep}`) || // The server code's files are published with the app, never served.
+    isServerFile(app.spec, rel)) {
       json(res, 404, headers, error("not_found", "no such file"));
       return;
     }
@@ -47398,31 +53687,22 @@ var AppsHttp = class {
         });
         return;
       }
-      switch (route2.handler.type) {
-        case "static-json":
-          if (restPath.length > 0) {
-            json(res, 404, headers, error("not_found", `${name} takes no path`));
-            return;
-          }
-          await this.#serveFile(
-            req,
-            res,
-            app,
-            route2.handler.file,
-            headers,
-            "application/json; charset=utf-8"
-          );
-          return;
-        case "storage":
-          await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
-          return;
-        case "extension":
-          await this.#extensionRoute(req, res, app, name, route2, restPath, person2, headers);
-          return;
-        default:
-          await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
-          return;
-      }
+      const routePath = `${this.#apps.basePath}${app.mount}_tc/api/${name}`;
+      await this.#apps.serverSpan(
+        `${asked} ${routePath}`,
+        {
+          "http.request.method": asked,
+          "http.route": routePath,
+          "teleclaude.app": app.id,
+          "teleclaude.app.route": name,
+          "teleclaude.app.handler": route2.handler.type === "extension" ? route2.handler.routeType : route2.handler.type,
+          // Where the run's chat came from: a link token, Telegram's launch data, or none.
+          "teleclaude.app.chat_via": person2.launch?.chatVia ?? "none"
+        },
+        res,
+        () => this.#route(req, res, app, name, route2, restPath, person2, headers)
+      );
+      return;
     }
     if (sub === "events") {
       this.#events(req, res, app, person2, headers);
@@ -47433,6 +53713,95 @@ var AppsHttp = class {
       return;
     }
     json(res, 404, headers, error("not_found", "not found"));
+  }
+  /** Answers a request to one of an app's routes, by its handler's type. */
+  async #route(req, res, app, name, route2, restPath, person2, headers) {
+    switch (route2.handler.type) {
+      case "code":
+        await this.#codeRoute(req, res, app, name, route2, restPath, person2, headers);
+        return;
+      case "static-json":
+        if (restPath.length > 0) {
+          json(res, 404, headers, error("not_found", `${name} takes no path`));
+          return;
+        }
+        await this.#serveFile(
+          req,
+          res,
+          app,
+          route2.handler.file,
+          headers,
+          "application/json; charset=utf-8"
+        );
+        return;
+      case "storage":
+        await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
+        return;
+      case "extension":
+        await this.#extensionRoute(req, res, app, name, route2, restPath, person2, headers);
+        return;
+      default:
+        await this.#modelRoute(req, res, app, name, route2, restPath, person2, headers);
+        return;
+    }
+  }
+  /**
+   * A route the app's server code answers (docs/apps.md#server-code): a run
+   * of its `run` file with the request (the verified person, where Telegram
+   * said the app was opened from, what the page sent), whose answer is the
+   * response. A run that fails answers 500, one that is stopped 504; the
+   * reasons go to the switchboard's log, never to the page.
+   */
+  async #codeRoute(req, res, app, name, route2, restPath, person2, headers) {
+    if (person2.userId === void 0) {
+      json(res, 403, headers, error("forbidden", "public visitors may only read"));
+      return;
+    }
+    let body;
+    if (route2.method === "POST") {
+      const read = await readJson(req, route2.limits.bodyBytes);
+      if (!read.ok) {
+        json(res, read.status, headers, error(read.code, read.message));
+        return;
+      }
+      body = read.value;
+    }
+    const query = Object.fromEntries(queryOf(req));
+    const request = `r${randomBytes11(12).toString("base64url")}`;
+    const outcome = await this.#apps.runCode(app, name, route2, {
+      request,
+      method: route2.method,
+      ...restPath.length > 0 && { path: restPath.join("/") },
+      ...Object.keys(query).length > 0 && { query },
+      ...body !== void 0 && { body },
+      userId: person2.userId,
+      access: person2.access,
+      ...person2.launch !== void 0 && { launch: person2.launch }
+    });
+    if (outcome === void 0) {
+      json(res, 503, headers, error("unavailable", "server code can't run on this switchboard"));
+      return;
+    }
+    if (!outcome.ok) {
+      this.#apps.events.warn("apps.code_failed", "an app's server code gave no answer", {
+        app: app.id,
+        route: name,
+        request,
+        reason: outcome.reason,
+        error: outcome.error
+      });
+      if (outcome.reason === "busy") {
+        json(res, 503, headers, error("unavailable", "too much is running; try again"), {
+          "retry-after": "5"
+        });
+      } else if (outcome.reason === "timeout") {
+        json(res, 504, headers, error("timeout", "the server code took too long"));
+      } else {
+        json(res, 500, headers, error("internal", "the server code failed"));
+      }
+      return;
+    }
+    sendAnswer(res, headers, { status: outcome.status, body: outcome.body });
   }
   /**
    * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
@@ -47823,12 +54192,14 @@ var AppsHttp = class {
     const key = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
     let open10 = true;
     let started = false;
+    const chatKey = person2.launch === void 0 ? void 0 : chatScopeKey(person2.launch);
     const opened = this.#apps.channels.subscribe(
       {
         app: app.id,
         person: {
           ...person2.userId !== void 0 && { userId: person2.userId },
-          access: person2.access
+          access: person2.access,
+          ...chatKey !== void 0 && { chatKey }
         },
         key,
         ...channels !== void 0 && { channels },
@@ -47910,8 +54281,8 @@ var AppsHttp = class {
   /** A route's instructions file, from the version served; undefined when it can't be read. */
   async #readInstructions(app, rel) {
     const root = this.#apps.versionDir(app);
-    const absolute2 = path14.join(root, rel);
-    if (app.files[rel] === void 0 || !absolute2.startsWith(`${root}${path14.sep}`)) {
+    const absolute2 = path15.join(root, rel);
+    if (app.files[rel] === void 0 || !absolute2.startsWith(`${root}${path15.sep}`)) {
       return void 0;
     }
     try {
@@ -47922,7 +54293,23 @@ var AppsHttp = class {
     }
   }
   #answerStorage(res, app, ns, scope2, person2, request, headers) {
-    const scopeKey = scope2 === "user" ? String(person2.userId) : "";
+    let scopeKey = scope2 === "user" ? String(person2.userId) : "";
+    if (scope2 === "chat") {
+      const chatKey = person2.launch === void 0 ? void 0 : chatScopeKey(person2.launch);
+      if (chatKey === void 0) {
+        json(
+          res,
+          403,
+          headers,
+          error(
+            "forbidden",
+            `${ns} is kept per chat, and this app wasn't opened from a chat: open it from a link or button the bot posted in the chat`
+          )
+        );
+        return;
+      }
+      scopeKey = chatKey;
+    }
     const answer2 = this.#apps.storage(app, ns, scopeKey, request);
     if (!answer2.ok) {
       json(res, answer2.status, headers, error(answer2.code, answer2.message));
@@ -48076,8 +54463,8 @@ function sendAnswer(res, headers, answer2) {
   json(res, status, headers, body);
 }
 __name(sendAnswer, "sendAnswer");
-function error(code5, message) {
-  return { error: { code: code5, message } };
+function error(code6, message) {
+  return { error: { code: code6, message } };
 }
 __name(error, "error");
 function json(res, status, headers, body, extra = {}) {
@@ -48165,13 +54552,13 @@ function withAttribution(formatted, line) {
   if (line === void 0 || line === "") {
     return formatted;
   }
-  const head6 = `${line}
+  const head8 = `${line}
 `;
-  const shift = head6.length;
+  const shift = head8.length;
   const italic = { type: "italic", offset: 0, length: line.length };
   return {
     ...formatted,
-    text: formatted.text === "" ? line : `${head6}${formatted.text}`,
+    text: formatted.text === "" ? line : `${head8}${formatted.text}`,
     entities: [
       italic,
       ...formatted.entities.map((entity) => ({ ...entity, offset: entity.offset + shift }))
@@ -48184,446 +54571,6 @@ function withAttributionPlain(text9, line) {
 ${text9}`;
 }
 __name(withAttributionPlain, "withAttributionPlain");
-
-// src/switchboard/boosts.ts
-var BoostService = class {
-  static {
-    __name(this, "BoostService");
-  }
-  #deps;
-  #now;
-  constructor(deps) {
-    this.#deps = deps;
-    this.#now = deps.now ?? Date.now;
-  }
-  /** A `chat_boost` or `removed_chat_boost` update. */
-  async onBoost(update) {
-    const chatId3 = update.chat.id;
-    const user = update.user;
-    const who2 = {
-      ...user !== void 0 && { userId: user.id },
-      ...user?.username !== void 0 && { username: user.username }
-    };
-    const attributes = {
-      chat_id: chatId3,
-      boost_source: update.source,
-      ...user !== void 0 && { user_id: user.id },
-      ...user?.username !== void 0 && { username: user.username },
-      user_name: this.#deps.events.personName(senderName(user))
-    };
-    if (update.kind === "added") {
-      this.#deps.store.added({
-        chatId: chatId3,
-        boostId: update.boostId,
-        ...who2,
-        source: update.source,
-        addedAt: update.addedAt * 1e3,
-        expiresAt: update.expiresAt * 1e3
-      });
-    } else {
-      this.#deps.store.removed({
-        chatId: chatId3,
-        boostId: update.boostId,
-        ...who2,
-        source: update.source,
-        removedAt: update.removedAt * 1e3
-      });
-    }
-    const count3 = this.#deps.store.active(chatId3, this.#now()).length;
-    this.#deps.events.info(
-      update.kind === "added" ? "chat.boost.added" : "chat.boost.removed",
-      update.kind === "added" ? "a group was boosted" : "a group boost was removed",
-      { ...attributes, boosts_active: count3 }
-    );
-    const rules = boostRules(this.#deps.config(), chatId3);
-    if (rules === void 0) {
-      return;
-    }
-    if (rules.notifyOwner) {
-      await this.#notifyOwner(update, count3);
-    }
-    if (update.kind === "added") {
-      await this.#thank(rules, update, count3);
-    }
-  }
-  /**
-   * The group's "boosted the group" service message: logged; the boost itself
-   * comes (to administrators) as a `chat_boost` update.
-   */
-  onServiceMessage(message) {
-    if (message.boost_added === void 0) {
-      return;
-    }
-    this.#deps.events.info("chat.boost.message", "a group's boost service message", {
-      chat_id: message.chat.id,
-      message_id: message.message_id,
-      boost_count: message.boost_added.boost_count,
-      ...message.from !== void 0 && { user_id: message.from.id },
-      ...message.from?.username !== void 0 && { username: message.from.username },
-      user_name: this.#deps.events.personName(senderName(message.from))
-    });
-  }
-  /** The group's active boosts and boosters, for `info`; undefined when none are known. */
-  describe(chatId3) {
-    const now = this.#now();
-    const boosters = this.#deps.store.boosters(chatId3, now);
-    const total = boosters.reduce((sum, b) => sum + b.boosts, 0);
-    if (total === 0) {
-      return void 0;
-    }
-    const names = boosters.map((b) => {
-      const name = b.username !== void 0 ? `@${b.username}` : b.userId !== void 0 ? `user ${b.userId}` : "unclaimed giveaway";
-      return b.boosts > 1 ? `${name} \xD7${b.boosts}` : name;
-    });
-    return `${total} active (${names.join(", ")})`;
-  }
-  async #thank(rules, update, count3) {
-    const thanks = rules.thanks;
-    const user = update.user;
-    if (thanks === void 0 || user === void 0 || user.is_bot === true) {
-      return;
-    }
-    const values2 = boostValues(user, update.chat.title, count3);
-    const text9 = renderTemplate(thanks.text, thanks.format, values2);
-    try {
-      await this.#deps.post({
-        chatId: update.chat.id,
-        ...thanks.topic !== void 0 && { threadId: thanks.topic },
-        ...thanks.visibility === "ephemeral" && { ephemeralTo: user.id },
-        text: text9
-      });
-    } catch (error2) {
-      this.#deps.events.warn("chat.boost.thanks_failed", "thanking a booster failed", {
-        chat_id: update.chat.id,
-        user_id: user.id,
-        error: error2.message
-      });
-    }
-  }
-  async #notifyOwner(update, count3) {
-    const user = update.user;
-    const who2 = user === void 0 ? "An unclaimed giveaway" : user.username !== void 0 ? `@${user.username}` : senderName(user) ?? `User ${user.id}`;
-    const group = update.chat.title ?? `chat ${update.chat.id}`;
-    const source = update.source.replace("_", " ");
-    const text9 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count3}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count3}.`;
-    try {
-      await this.#deps.tellOwner(text9);
-    } catch (error2) {
-      this.#deps.events.warn("chat.boost.notice_failed", "telling the owner of a boost failed", {
-        chat_id: update.chat.id,
-        error: error2.message
-      });
-    }
-  }
-};
-function boostValues(user, group, count3) {
-  const name = [user.first_name, user.last_name].filter((part2) => part2 !== void 0 && part2 !== "").join(" ") || (user.username !== void 0 ? `@${user.username}` : `user ${user.id}`);
-  return {
-    name,
-    first_name: user.first_name ?? name,
-    username: user.username !== void 0 ? `@${user.username}` : name,
-    group: group ?? "the group",
-    count: String(count3)
-  };
-}
-__name(boostValues, "boostValues");
-
-// src/switchboard/chat-migration.ts
-function chatId2(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value !== 0 ? value : void 0;
-}
-__name(chatId2, "chatId");
-function migrationOfMessage(message) {
-  const to = chatId2(message.migrate_to_chat_id);
-  if (to !== void 0) {
-    return { from: message.chat.id, to };
-  }
-  const from = chatId2(message.migrate_from_chat_id);
-  return from === void 0 ? void 0 : { from, to: message.chat.id };
-}
-__name(migrationOfMessage, "migrationOfMessage");
-function migratedTo(error2) {
-  const record4 = error2 ?? {};
-  return record4.error_code === 400 ? chatId2(record4.parameters?.migrate_to_chat_id) : void 0;
-}
-__name(migratedTo, "migratedTo");
-var CHAT_COLUMNS = [
-  { table: "messages", column: "chat_id" },
-  { table: "polls", column: "chat_id" },
-  { table: "reactions", column: "chat_id" },
-  { table: "reaction_counts", column: "chat_id", keyed: true },
-  { table: "reaction_subscriptions", column: "chat_id", keyed: true },
-  { table: "topics", column: "chat_id", keyed: true },
-  { table: "buttons", column: "chat_id" },
-  { table: "button_presses", column: "chat_id" },
-  { table: "bot_membership", column: "chat_id", keyed: true },
-  { table: "member_events", column: "chat_id" },
-  { table: "member_watches", column: "chat_id", keyed: true },
-  { table: "admin_actions", column: "chat_id" },
-  { table: "admin_actions", column: "confirm_chat" },
-  { table: "all_watches", column: "chat_id", keyed: true },
-  { table: "access_requests", column: "last_chat_id" },
-  { table: "boosts", column: "chat_id", keyed: true },
-  { table: "dialogs", column: "chat_id" },
-  { table: "dialog_messages", column: "chat_id", keyed: true },
-  { table: "dm_topics", column: "chat_id", keyed: true },
-  { table: "fan_outs", column: "chat_id" },
-  { table: "join_requests", column: "chat_id", keyed: true },
-  { table: "moved_messages", column: "chat_id", keyed: true },
-  { table: "one_shot_links", column: "chat_id" },
-  { table: "one_shot_links", column: "sent_chat_id" },
-  { table: "restart_notes", column: "chat_id" },
-  { table: "welcomes", column: "chat_id", keyed: true },
-  { table: "welcome_messages", column: "chat_id", keyed: true },
-  { table: "widgets", column: "chat_id" }
-];
-var CHAT_JSON_COLUMNS = [
-  { table: "timers", key: "id", column: "spec" },
-  { table: "identity_settings", key: "identity", column: "settings" }
-];
-function replaceNumber(value, from, to) {
-  if (value === from) {
-    return to;
-  }
-  if (Array.isArray(value)) {
-    let changed = false;
-    const next = value.map((item) => {
-      const replaced = replaceNumber(item, from, to);
-      changed ||= replaced !== void 0;
-      return replaced ?? item;
-    });
-    return changed ? next : void 0;
-  }
-  if (value !== null && typeof value === "object") {
-    let changed = false;
-    const next = {};
-    for (const [key, item] of Object.entries(value)) {
-      const replaced = replaceNumber(item, from, to);
-      changed ||= replaced !== void 0;
-      next[key] = replaced ?? item;
-    }
-    return changed ? next : void 0;
-  }
-  return void 0;
-}
-__name(replaceNumber, "replaceNumber");
-function rekeyChat(db, from, to) {
-  const moved = {};
-  const count3 = /* @__PURE__ */ __name((table, changes) => {
-    if (Number(changes) > 0) {
-      moved[table] = (moved[table] ?? 0) + Number(changes);
-    }
-  }, "count");
-  if (from === to) {
-    return moved;
-  }
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    for (const { table, column, keyed } of CHAT_COLUMNS) {
-      const update = db.prepare(`UPDATE OR IGNORE "${table}" SET "${column}" = ? WHERE "${column}" = ?`).run(to, from);
-      count3(table, update.changes);
-      if (keyed) {
-        db.prepare(`DELETE FROM "${table}" WHERE "${column}" = ?`).run(from);
-      }
-    }
-    const prefix2 = `${from}:`;
-    const made = db.prepare("UPDATE OR IGNORE made_by SET key = ? || substr(key, ?) WHERE substr(key, 1, ?) = ?").run(`${to}:`, prefix2.length + 1, prefix2.length, prefix2);
-    count3("made_by", made.changes);
-    db.prepare("DELETE FROM made_by WHERE substr(key, 1, ?) = ?").run(prefix2.length, prefix2);
-    for (const { table, key, column } of CHAT_JSON_COLUMNS) {
-      const rows = db.prepare(`SELECT "${key}" AS k, "${column}" AS v FROM "${table}" WHERE "${column}" LIKE ?`).all(`%${from}%`);
-      const write2 = db.prepare(`UPDATE "${table}" SET "${column}" = ? WHERE "${key}" = ?`);
-      for (const row of rows) {
-        let parsed;
-        try {
-          parsed = JSON.parse(row.v);
-        } catch {
-          continue;
-        }
-        const replaced = replaceNumber(parsed, from, to);
-        if (replaced !== void 0) {
-          count3(table, write2.run(JSON.stringify(replaced), row.k).changes);
-        }
-      }
-    }
-    db.exec("COMMIT");
-  } catch (error2) {
-    db.exec("ROLLBACK");
-    throw error2;
-  }
-  return moved;
-}
-__name(rekeyChat, "rekeyChat");
-function storedChatTitle(db, ...chats) {
-  for (const chat of chats) {
-    const membership = db.prepare("SELECT title FROM bot_membership WHERE chat_id = ? AND title IS NOT NULL").get(chat);
-    if (membership !== void 0) {
-      return membership.title;
-    }
-    const message = db.prepare(
-      "SELECT chat_title FROM messages WHERE chat_id = ? AND chat_title IS NOT NULL ORDER BY id DESC LIMIT 1"
-    ).get(chat);
-    if (message !== void 0) {
-      return message.chat_title;
-    }
-  }
-  return void 0;
-}
-__name(storedChatTitle, "storedChatTitle");
-function kebab(key) {
-  return key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-}
-__name(kebab, "kebab");
-function configMentions(config, id) {
-  const found = [];
-  const seen = /* @__PURE__ */ new Set();
-  const walk2 = /* @__PURE__ */ __name((value, path32) => {
-    if (value === id || typeof value === "string" && value.trim() === String(id)) {
-      found.push(path32 || "(top)");
-      return;
-    }
-    if (value === null || typeof value !== "object" || seen.has(value)) {
-      return;
-    }
-    seen.add(value);
-    if (Array.isArray(value)) {
-      for (const [index, item] of value.entries()) {
-        walk2(item, `${path32}[${index}]`);
-      }
-    } else if (value instanceof Map) {
-      for (const [key, item] of value) {
-        if (key === id) {
-          found.push(`${path32}[${String(key)}]`);
-        }
-        walk2(item, path32 === "" ? String(key) : `${path32}.${String(key)}`);
-      }
-    } else if (value instanceof Set) {
-      if (value.has(id)) {
-        found.push(path32);
-      }
-      for (const item of value) {
-        if (item !== null && typeof item === "object") {
-          walk2(item, `${path32}[]`);
-        }
-      }
-    } else if (Object.getPrototypeOf(value) === Object.prototype) {
-      for (const [key, item] of Object.entries(value)) {
-        walk2(item, path32 === "" ? kebab(key) : `${path32}.${kebab(key)}`);
-      }
-    }
-  }, "walk");
-  walk2(config, "");
-  return found;
-}
-__name(configMentions, "configMentions");
-function migrationNotice(migration, title2, moved, mentions) {
-  const name = title2 === void 0 ? "A group" : `The group \u201C${title2}\u201D`;
-  const rows = Object.values(moved).reduce((sum, n) => sum + n, 0);
-  const lines = [
-    `${name} became a supergroup: its chat id changed from ${migration.from} to ${migration.to}.`,
-    rows > 0 ? `What the bot kept of it (history, polls, watches and the rest) moved to the new id.` : "The bot had nothing stored for it."
-  ];
-  if (mentions.length > 0) {
-    lines.push(
-      "",
-      `The bot's config still names the old id; change it to ${migration.to} there:`,
-      ...mentions.map((where) => `\u2022 ${where}`)
-    );
-  }
-  return lines.join("\n");
-}
-__name(migrationNotice, "migrationNotice");
-function migrationPort(port, migrated) {
-  async function retried(chat, go) {
-    try {
-      return await go(void 0);
-    } catch (error2) {
-      const to = migratedTo(error2);
-      if (to === void 0 || typeof chat !== "number" || chat === to) {
-        throw error2;
-      }
-      await migrated({ from: chat, to });
-      return go(to);
-    }
-  }
-  __name(retried, "retried");
-  const byFirst = /* @__PURE__ */ new Set(["send", "sendMedia", "sendPhotoFile", "sendTyping"]);
-  const byParams = /* @__PURE__ */ new Set(["sendPoll", "callApi", "callApiWithFiles"]);
-  return new Proxy(port, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (typeof value !== "function") {
-        return value;
-      }
-      const method = value.bind(target);
-      if (typeof property === "string" && byFirst.has(property)) {
-        return (...args) => retried(args[0], (to) => method(...to === void 0 ? args : [to, ...args.slice(1)]));
-      }
-      if (typeof property === "string" && byParams.has(property)) {
-        const at = property === "sendPoll" ? 0 : 1;
-        return (...args) => {
-          const params = args[at];
-          return retried(params?.chat_id, (to) => {
-            if (to === void 0) {
-              return method(...args);
-            }
-            const next = [...args];
-            next[at] = { ...params, chat_id: to };
-            return method(...next);
-          });
-        };
-      }
-      return method;
-    }
-  });
-}
-__name(migrationPort, "migrationPort");
-var ChatMigrations = class {
-  static {
-    __name(this, "ChatMigrations");
-  }
-  /** Old chat id → new, for the migrations handled since the switchboard started. */
-  #handled = /* @__PURE__ */ new Map();
-  #deps;
-  constructor(deps) {
-    this.#deps = deps;
-  }
-  /**
-   * The new id of a chat whose migration was handled: a send retried to it is
-   * recorded there, not under the old id the caller named.
-   */
-  movedTo(from) {
-    return this.#handled.get(from);
-  }
-  /** Moves the chat's rows and tells the owner, the first time this pair is seen. */
-  async handle(migration, title2) {
-    if (this.#handled.get(migration.from) === migration.to || migration.from === migration.to) {
-      return;
-    }
-    const deps = this.#deps;
-    const name = title2 ?? deps.title(migration);
-    this.#handled.set(migration.from, migration.to);
-    let moved;
-    try {
-      moved = deps.move(migration);
-    } catch (error2) {
-      this.#handled.delete(migration.from);
-      throw error2;
-    }
-    deps.log(
-      `chat ${migration.from} became supergroup ${migration.to}: moved ${JSON.stringify(moved)}`
-    );
-    try {
-      await deps.tellOwner(
-        migrationNotice(migration, name, moved, deps.configMentions(migration.from))
-      );
-    } catch (error2) {
-      deps.log(
-        `telling the owner about chat ${migration.from}'s migration failed: ${error2.message}`
-      );
-    }
-  }
-};
 
 // src/switchboard/form-engine.ts
 var RESTARTING_LINE = "\u{1F504} Restarting the switchboard\u2026";
@@ -48668,6 +54615,30 @@ function pagedRows(buttons, paging) {
   return [...pairs(buttons), ...paging.length > 0 ? [paging] : []];
 }
 __name(pagedRows, "pagedRows");
+function promptText(ask, error2) {
+  let question;
+  try {
+    question = parseMarkdown(ask);
+  } catch (failed2) {
+    if (!(failed2 instanceof FormatError)) {
+      throw failed2;
+    }
+    question = { text: ask.replace(/\\(.)|\*\*|~~|\|\||`/g, "$1"), entities: [] };
+  }
+  const head8 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
+
+`}\u270D\uFE0F `;
+  return {
+    text: `${head8}${question.text}
+
+Reply here, or send /cancel to go back to the form.`,
+    entities: question.entities.map((entity) => ({
+      ...entity,
+      offset: entity.offset + head8.length
+    }))
+  };
+}
+__name(promptText, "promptText");
 var escapeHtml2 = /* @__PURE__ */ __name((value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "escapeHtml");
 var HOME = { id: "form" };
 var FormEngine = class {
@@ -48841,6 +54812,15 @@ ${line}`);
     return next;
   }
   #close(live) {
+    if (!live.closed) {
+      try {
+        this.#definition.closed?.(live.state);
+      } catch (error2) {
+        this.#port.log(
+          `the /${this.#definition.name} form's clear-up failed: ${error2.message}`
+        );
+      }
+    }
     live.closed = true;
     if (this.#live === live) {
       this.#live = void 0;
@@ -49037,11 +55017,7 @@ ${RESTARTING_LINE}` });
       });
     }
     await this.#dropPrompt(live);
-    const text9 = `${error2 === void 0 ? "" : `\u26A0\uFE0F ${error2}
-
-`}\u270D\uFE0F ${field2.ask}
-
-Reply here, or send /cancel to go back to the form.`;
+    const text9 = promptText(field2.ask, error2);
     const thread = await this.#port.sendsTo?.(live.chatId, live.threadId) ?? live.threadId;
     live.promptId = await this.#port.prompt(
       live.chatId,
@@ -49080,6 +55056,7 @@ Reply here, or send /cancel to go back to the form.`;
   }
   /** The form back at the bottom of the chat, after a prompt. */
   async #reform(live, note2) {
+    const stay = live.awaiting?.stay === true;
     if (live.dialog !== void 0) {
       this.#port.endDialog(live.dialog);
       live.dialog = void 0;
@@ -49098,7 +55075,9 @@ Reply here, or send /cancel to go back to the form.`;
     }
     live.awaiting = void 0;
     live.note = note2;
-    live.stack = [HOME];
+    if (!stay) {
+      live.stack = [HOME];
+    }
     await this.#show(live);
   }
   async #act(live) {
@@ -49174,7 +55153,7 @@ Reply here, or send /cancel to go back to the form.`;
       }
     }
     const buttons = [];
-    const render = ++live.render;
+    const render2 = ++live.render;
     const rows = built.rows.map(
       (row) => row.map((button) => {
         if (button.locked === void 0) {
@@ -49191,13 +55170,13 @@ Reply here, or send /cancel to go back to the form.`;
         buttons.push(button);
         return {
           text: button.locked === void 0 ? button.text : `\u{1F512} ${button.text.replace(/^🔒 /, "")}`,
-          data: `${this.#definition.name}:${live.id}:${render}:${buttons.length - 1}`
+          data: `${this.#definition.name}:${live.id}:${render2}:${buttons.length - 1}`
         };
       })
     ).filter((row) => row.length > 0);
-    live.renders.set(render, buttons);
+    live.renders.set(render2, buttons);
     for (const old of [...live.renders.keys()]) {
-      if (old <= render - 4) {
+      if (old <= render2 - 4) {
         live.renders.delete(old);
       }
     }
@@ -49279,6 +55258,1669 @@ var FormRegistry = class {
       }
     }
     return void 0;
+  }
+};
+
+// src/switchboard/backfill-form.ts
+var SPAN_CHOICES = [
+  { label: "1 month", value: "1m" },
+  { label: "3 months", value: "3m" },
+  { label: "6 months", value: "6m" },
+  { label: "1 year", value: "1y" }
+];
+var CHOOSE_PEOPLE = "\u{1F465} Choose people";
+var PICK_AT_ONCE = MAX_USERS_QUANTITY;
+var LAZY_DEFAULT = { on: true, spanMs: parseDuration("1y") };
+var head = /* @__PURE__ */ __name((title2) => `\u{1F4E5} <b>${title2}</b>`, "head");
+function transcribeButton(on) {
+  return `${on ? "\u2705" : "\u2B1C"} \u{1F399} Transcribe notes`;
+}
+__name(transcribeButton, "transcribeButton");
+function spanText(span) {
+  return span.ms === void 0 ? "the full history" : `the last ${formatDuration(span.ms)}`;
+}
+__name(spanText, "spanText");
+function lazyText(setting) {
+  return !setting.on ? "off" : setting.spanMs === void 0 ? "on, the full history" : `on, the last ${formatDuration(setting.spanMs)}`;
+}
+__name(lazyText, "lazyText");
+function day(at) {
+  return new Date(at).toISOString().slice(0, 10);
+}
+__name(day, "day");
+function personText(person2) {
+  return person2.name ?? (person2.username === void 0 ? `${person2.chatId} (unknown)` : `@${person2.username}`);
+}
+__name(personText, "personText");
+function personLabel(person2) {
+  const name = personText(person2);
+  return name.length > 28 ? `${name.slice(0, 27)}\u2026` : name;
+}
+__name(personLabel, "personLabel");
+function sharedPerson(user) {
+  const name = [user.firstName, user.lastName].filter(Boolean).join(" ");
+  return {
+    chatId: user.id,
+    ...name !== "" && { name },
+    ...user.username !== void 0 && { username: user.username }
+  };
+}
+__name(sharedPerson, "sharedPerson");
+function chosen(state) {
+  return state.picked.map((person2) => person2.chatId);
+}
+__name(chosen, "chosen");
+function addPicked(state, users) {
+  const people = users.map(sharedPerson);
+  const ids = new Set(people.map((person2) => person2.chatId));
+  const before = new Set(chosen(state));
+  state.picked = [...people, ...state.picked.filter((person2) => !ids.has(person2.chatId))];
+  return [...ids].filter((id) => !before.has(id)).length;
+}
+__name(addPicked, "addPicked");
+function backfillForm(deps) {
+  const pressed = /* @__PURE__ */ __name((run4) => (ctx) => {
+    delete ctx.state.done;
+    return run4(ctx);
+  }, "pressed");
+  let unwatch;
+  const follow = /* @__PURE__ */ __name((live) => {
+    unwatch?.();
+    const off = deps.whenEnded((html) => {
+      off();
+      if (unwatch === off) {
+        unwatch = void 0;
+      }
+      live.update((c) => c.finish(`${head("Backfill")}
+
+${html}`));
+    });
+    unwatch = off;
+    return { view: { id: "running" } };
+  }, "follow");
+  const names = /* @__PURE__ */ __name((state, chats) => {
+    const byId = new Map(state.picked.map((person2) => [person2.chatId, person2]));
+    const shown = chats.slice(0, 10).map((chat) => escapeHtml2(personText(byId.get(chat) ?? { chatId: chat })));
+    return `${shown.join(", ")}${chats.length > 10 ? ` and ${chats.length - 10} more` : ""}`;
+  }, "names");
+  const choosePeople = /* @__PURE__ */ __name(async (ctx) => {
+    const later = ctx.later;
+    await deps.closePickers();
+    try {
+      await deps.pickPeople(
+        ctx.state.threadId,
+        (users) => later((c) => {
+          const added = addPicked(c.state, users);
+          c.note(
+            users.length === 0 ? "\u{1F465} Nobody was picked." : `\u{1F465} Picked: ${escapeHtml2(users.map((user) => personText(sharedPerson(user))).join(", "))}${added < users.length ? ` (${users.length - added} chosen already)` : ""}.`
+          );
+        })
+      );
+      ctx.note(
+        `\u{1F465} Pick the people with the \u201C${CHOOSE_PEOPLE}\u201D button under the message box, up to ${PICK_AT_ONCE} at a time; press it again for more.`
+      );
+    } catch (error2) {
+      ctx.note(`The picker couldn't be sent: ${escapeHtml2(error2.message)}`);
+    }
+  }, "choosePeople");
+  const customSpan = {
+    ask: "How far back? A span such as 2w, 45d, 2m (months) or 2y.",
+    placeholder: "2m",
+    take: /* @__PURE__ */ __name((text9, ctx) => {
+      try {
+        ctx.state.span = { ms: parseDuration(text9, "the span") };
+      } catch (error2) {
+        return error2.message;
+      }
+      return void 0;
+    }, "take")
+  };
+  const lazyNow = /* @__PURE__ */ __name(() => {
+    const configured = deps.lazy.configured();
+    return configured === void 0 ? { setting: deps.lazy.stored(), configured: false } : { setting: configured, configured: true };
+  }, "lazyNow");
+  const views = {
+    chats: /* @__PURE__ */ __name((ref, ctx) => {
+      const state = ctx.state;
+      const { items, page: page2, pages } = pageOf(state.picked, ref.page ?? 0);
+      const read = new Map(state.backfilled);
+      const lines = items.map((person2) => {
+        const username = person2.username === void 0 || person2.name === void 0 ? "" : ` @${escapeHtml2(person2.username)}`;
+        const since = read.get(person2.chatId);
+        const done = since === void 0 ? "" : ` \xB7 \u{1F4E5} ${since === null ? "all read" : `read since ${day(since)}`}`;
+        return `\u2705 ${escapeHtml2(personText(person2))}${username}${done}`;
+      });
+      const drops = items.map((person2) => ({
+        text: `\u2716\uFE0F ${personLabel(person2)}`,
+        run: pressed((c) => {
+          c.state.picked = c.state.picked.filter((each) => each.chatId !== person2.chatId);
+          c.replace({ id: "chats", page: page2 });
+        })
+      }));
+      const html = [
+        head("People to backfill"),
+        `Pick people with \u201C${CHOOSE_PEOPLE}\u201D (Telegram's own picker, ${PICK_AT_ONCE} at a time, as often as you like); press one below to drop them. \u{1F4E5} shows how far a backfill read a chat.`,
+        `<b>${state.picked.length}</b> chosen.`,
+        "",
+        ...lines.length === 0 ? ["<i>Nobody yet: pick people.</i>"] : lines
+      ].join("\n");
+      return {
+        html,
+        rows: [
+          [{ text: CHOOSE_PEOPLE, run: pressed(choosePeople) }],
+          ...pagedRows(
+            drops,
+            pager(
+              page2,
+              pages,
+              page2 + 1 < pages,
+              (next, c) => c.replace({ id: "chats", page: next })
+            )
+          )
+        ],
+        back: "\u2B05\uFE0F Done"
+      };
+    }, "chats"),
+    span: /* @__PURE__ */ __name((_ref, ctx) => ({
+      html: `${head("How far back?")}
+Now: ${spanText(ctx.state.span)}. A chat read before goes on from the envoy's cache; only what is missing is fetched.`,
+      rows: [
+        ...[0, 2].map(
+          (at) => SPAN_CHOICES.slice(at, at + 2).map(
+            (choice) => ({
+              text: choice.label,
+              run: pressed((c) => {
+                c.state.span = { ms: parseDuration(choice.value) };
+                c.home();
+              })
+            })
+          )
+        ),
+        [
+          {
+            text: "Full history",
+            run: pressed((c) => {
+              c.state.span = {};
+              c.home();
+            })
+          },
+          { text: "\u270D\uFE0F Another span", run: pressed((c) => c.ask(customSpan)) }
+        ]
+      ],
+      back: "\u2B05\uFE0F Back"
+    }), "span"),
+    lazy: /* @__PURE__ */ __name(() => {
+      const { setting, configured } = lazyNow();
+      const html = [
+        head("Lazy backfill"),
+        `Now: <b>${lazyText(setting)}</b>${configured ? " (set by the config's <code>envoy.lazy-backfill</code>, which wins: change it there)" : ""}.`,
+        "",
+        "When it is on, the first message a person writes in a private chat no backfill read yet (as secretary mode records it) has that chat backfilled too, as far back as chosen: once per chat, quietly. You hear of it only when it fails. Chats that come up while one runs are read together by the next."
+      ].join("\n");
+      const set = /* @__PURE__ */ __name((value) => pressed((c) => {
+        deps.lazy.set(value);
+        c.state.done = `\u26A1 Lazy backfill: ${lazyText(value)}.`;
+        c.home();
+      }), "set");
+      const locked = configured ? "The config's envoy.lazy-backfill sets it." : void 0;
+      const choice = /* @__PURE__ */ __name((text9, value) => ({
+        text: text9,
+        run: set(value),
+        ...locked !== void 0 && { locked }
+      }), "choice");
+      return {
+        html,
+        rows: [
+          [choice("Off", { on: false }), choice("On, 1 year", LAZY_DEFAULT)],
+          [
+            choice("1 month", { on: true, spanMs: parseDuration("1m") }),
+            choice("3 months", { on: true, spanMs: parseDuration("3m") })
+          ],
+          [
+            choice("6 months", { on: true, spanMs: parseDuration("6m") }),
+            choice("Full history", { on: true })
+          ]
+        ],
+        back: "\u2B05\uFE0F Back"
+      };
+    }, "lazy"),
+    running: /* @__PURE__ */ __name(() => {
+      const running = deps.running();
+      return {
+        html: [
+          head("Backfill"),
+          "",
+          "\u{1F4E5} The backfill started: a message shows how far it got.",
+          ...running === void 0 ? [] : [escapeHtml2(running)]
+        ].join("\n"),
+        rows: [
+          [
+            {
+              text: "\u23F9 Stop the backfill",
+              run: /* @__PURE__ */ __name((c) => {
+                unwatch?.();
+                unwatch = void 0;
+                c.finish(
+                  `${head("Backfill")}
+
+${deps.stop() ? "\u23F9 The backfill is stopped; what it imported stays." : "No backfill is under way."}`
+                );
+              }, "run")
+            }
+          ]
+        ],
+        back: false
+      };
+    }, "running"),
+    confirm: /* @__PURE__ */ __name((_ref, ctx) => {
+      const state = ctx.state;
+      const follows = deps.followUps().follows;
+      const html = [
+        head(`Backfill through ${escapeHtml2(state.account)}?`),
+        "",
+        `<b>People</b> (${state.picked.length}): ${names(state, chosen(state))}`,
+        `<b>How far back</b>: ${spanText(state.span)}`,
+        `<b>Voice and video notes</b>: ${state.transcribe ? "transcribed as each page is imported, one at a time with the bot's transcriber, beside the reading (which doesn't wait for them); a note with a transcript already is not run again, a failure is noted and the rest go on, and Stop drops the notes still waiting" : "not transcribed"}`,
+        "",
+        "The envoy reads each chat's history in pages of up to 100 messages, and each page is imported into secretary mode's record before it asks for the next: one record per message, <code>secretary.exclude</code> applied, nothing marked read. What an earlier backfill fetched comes from its cache, and a stopped backfill goes on where it ended. Telegram may ask it to wait between pages (a flood wait); it waits and goes on. A message here shows how far it got.",
+        ...follows.length === 0 ? [] : ["", ...follows.map(escapeHtml2)]
+      ].join("\n");
+      return {
+        html,
+        rows: [
+          [
+            {
+              text: "\u{1F4E5} Start",
+              run: pressed((c) => {
+                c.state.confirmed = true;
+                c.act();
+              })
+            }
+          ]
+        ],
+        back: "\u2B05\uFE0F Back"
+      };
+    }, "confirm")
+  };
+  const fields = /* @__PURE__ */ __name((state) => {
+    const { setting, configured } = lazyNow();
+    const transcriber = deps.transcriber();
+    if (transcriber !== void 0) {
+      state.transcribe = false;
+    }
+    return [
+      {
+        button: `\u{1F465} People: ${state.picked.length}`,
+        line: `<b>People</b>: ${state.picked.length === 0 ? "<i>none chosen</i>" : names(state, chosen(state))}`,
+        open: { id: "chats", page: 0 }
+      },
+      {
+        button: "\u{1F5D3} How far back",
+        line: `<b>How far back</b>: ${spanText(state.span)}`,
+        open: { id: "span" }
+      },
+      {
+        button: transcribeButton(state.transcribe),
+        line: `<b>Transcribe voice and video notes</b>: ${state.transcribe ? "yes, beside the reading" : "no"}`,
+        open: /* @__PURE__ */ __name((ctx) => {
+          delete ctx.state.done;
+          ctx.state.transcribe = !ctx.state.transcribe;
+          ctx.home();
+        }, "open"),
+        ...transcriber !== void 0 && { locked: transcriber }
+      },
+      {
+        button: "\u26A1 Lazy backfill",
+        line: `<b>Lazy backfill</b>: ${lazyText(setting)}${configured ? " (the config's)" : ""}`,
+        open: { id: "lazy" }
+      }
+    ];
+  }, "fields");
+  return {
+    name: "backfill",
+    loading: `${head("Backfill")}
+
+<i>Opening\u2026</i>`,
+    cancelled: "\u{1F4E5} Closed: nothing was started.",
+    closed: /* @__PURE__ */ __name(() => {
+      unwatch?.();
+      unwatch = void 0;
+      void deps.closePickers();
+    }, "closed"),
+    title: /* @__PURE__ */ __name((state) => {
+      const lines = [
+        head("Backfill"),
+        "Your private chats' history, imported into secretary mode's record through the envoy (docs/envoy.md#backfill)."
+      ];
+      const running = deps.running();
+      if (running !== void 0) {
+        lines.push("", escapeHtml2(running));
+      }
+      const waiting = deps.lazy.waiting();
+      if (waiting > 0) {
+        lines.push(`\u26A1 ${waiting} chat(s) wait for the lazy backfill.`);
+      }
+      for (const progress of deps.followUps().progress) {
+        lines.push(`\u{1F9E0} ${escapeHtml2(progress)}`);
+      }
+      if (state.done !== void 0) {
+        lines.push("", state.done);
+      }
+      return lines.join("\n");
+    }, "title"),
+    fields,
+    // The notes of a run that ended reading may still be transcribed: they can be dropped here.
+    extraRows: /* @__PURE__ */ __name(() => deps.transcribing() ? [
+      [
+        {
+          text: "\u23F9 Stop transcribing",
+          run: pressed((c) => {
+            c.state.done = deps.stopTranscribing() ? "\u23F9 The notes still waiting are dropped; the one being transcribed finishes." : "No notes are being transcribed.";
+            c.home();
+          })
+        }
+      ]
+    ] : [], "extraRows"),
+    missing: /* @__PURE__ */ __name((state) => state.follow !== true && state.picked.length === 0 ? "Choose the people first." : void 0, "missing"),
+    view: /* @__PURE__ */ __name((ref, ctx) => {
+      const draw = views[ref.id];
+      return draw === void 0 ? { html: "?", rows: [] } : draw(ref, ctx);
+    }, "view"),
+    action: {
+      button: "\u27A1\uFE0F Review and start",
+      run: /* @__PURE__ */ __name(async (state, _progress, live) => {
+        if (state.follow === true) {
+          delete state.follow;
+          return deps.ownRun() ? follow(live) : { retry: "No backfill is under way now." };
+        }
+        if (state.confirmed !== true) {
+          return { view: { id: "confirm" } };
+        }
+        delete state.confirmed;
+        const since = state.span.ms === void 0 ? void 0 : deps.now() - state.span.ms;
+        const error2 = deps.start(
+          state.account,
+          chosen(state),
+          since,
+          state.threadId,
+          state.transcribe && deps.transcriber() === void 0
+        );
+        return error2 === void 0 ? follow(live) : { retry: `The backfill didn't start: ${error2}` };
+      }, "run")
+    },
+    init: /* @__PURE__ */ __name(async (input) => {
+      if (!deps.secretary()) {
+        return {
+          refuse: `${head("Backfill")}
+
+A backfill imports your private chats' history into secretary mode's record, and this bot keeps none: set <code>secretary:</code> in its config first (docs/secretary.md).`
+        };
+      }
+      const account = await deps.account();
+      if (account === void 0) {
+        return {
+          refuse: `${head("Backfill")}
+
+A backfill reads your chats through your own Telegram account, and this bot uses none yet: set it up with /envoy (docs/envoy.md).`
+        };
+      }
+      const following = deps.ownRun();
+      return {
+        state: {
+          account,
+          ...input.threadId !== void 0 && { threadId: input.threadId },
+          picked: [],
+          backfilled: [...deps.backfilled(account)],
+          span: { ms: parseDuration("1y") },
+          // Off until the owner ticks it (their choice to make, per run).
+          transcribe: false,
+          ...following && { follow: true }
+        },
+        // Opened while the owner's run goes on: it shows that run, with Stop alone.
+        ...following && { act: true }
+      };
+    }, "init")
+  };
+}
+__name(backfillForm, "backfillForm");
+
+// src/switchboard/boosts.ts
+var BoostService = class {
+  static {
+    __name(this, "BoostService");
+  }
+  #deps;
+  #now;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+  }
+  /** A `chat_boost` or `removed_chat_boost` update. */
+  async onBoost(update) {
+    const chatId3 = update.chat.id;
+    const user = update.user;
+    const who2 = {
+      ...user !== void 0 && { userId: user.id },
+      ...user?.username !== void 0 && { username: user.username }
+    };
+    const attributes = {
+      chat_id: chatId3,
+      boost_source: update.source,
+      ...user !== void 0 && { user_id: user.id },
+      ...user?.username !== void 0 && { username: user.username },
+      user_name: this.#deps.events.personName(senderName(user))
+    };
+    if (update.kind === "added") {
+      this.#deps.store.added({
+        chatId: chatId3,
+        boostId: update.boostId,
+        ...who2,
+        source: update.source,
+        addedAt: update.addedAt * 1e3,
+        expiresAt: update.expiresAt * 1e3
+      });
+    } else {
+      this.#deps.store.removed({
+        chatId: chatId3,
+        boostId: update.boostId,
+        ...who2,
+        source: update.source,
+        removedAt: update.removedAt * 1e3
+      });
+    }
+    const count4 = this.#deps.store.active(chatId3, this.#now()).length;
+    this.#deps.events.info(
+      update.kind === "added" ? "chat.boost.added" : "chat.boost.removed",
+      update.kind === "added" ? "a group was boosted" : "a group boost was removed",
+      { ...attributes, boosts_active: count4 }
+    );
+    const rules = boostRules(this.#deps.config(), chatId3);
+    if (rules === void 0) {
+      return;
+    }
+    if (rules.notifyOwner) {
+      await this.#notifyOwner(update, count4);
+    }
+    if (update.kind === "added") {
+      await this.#thank(rules, update, count4);
+    }
+  }
+  /**
+   * The group's "boosted the group" service message: logged; the boost itself
+   * comes (to administrators) as a `chat_boost` update.
+   */
+  onServiceMessage(message) {
+    if (message.boost_added === void 0) {
+      return;
+    }
+    this.#deps.events.info("chat.boost.message", "a group's boost service message", {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      boost_count: message.boost_added.boost_count,
+      ...message.from !== void 0 && { user_id: message.from.id },
+      ...message.from?.username !== void 0 && { username: message.from.username },
+      user_name: this.#deps.events.personName(senderName(message.from))
+    });
+  }
+  /** The group's active boosts and boosters, for `info`; undefined when none are known. */
+  describe(chatId3) {
+    const now = this.#now();
+    const boosters = this.#deps.store.boosters(chatId3, now);
+    const total = boosters.reduce((sum, b) => sum + b.boosts, 0);
+    if (total === 0) {
+      return void 0;
+    }
+    const names = boosters.map((b) => {
+      const name = b.username !== void 0 ? `@${b.username}` : b.userId !== void 0 ? `user ${b.userId}` : "unclaimed giveaway";
+      return b.boosts > 1 ? `${name} \xD7${b.boosts}` : name;
+    });
+    return `${total} active (${names.join(", ")})`;
+  }
+  async #thank(rules, update, count4) {
+    const thanks = rules.thanks;
+    const user = update.user;
+    if (thanks === void 0 || user === void 0 || user.is_bot === true) {
+      return;
+    }
+    const values2 = boostValues(user, update.chat.title, count4);
+    const text9 = renderTemplate(thanks.text, thanks.format, values2);
+    try {
+      await this.#deps.post({
+        chatId: update.chat.id,
+        ...thanks.topic !== void 0 && { threadId: thanks.topic },
+        ...thanks.visibility === "ephemeral" && { ephemeralTo: user.id },
+        text: text9
+      });
+    } catch (error2) {
+      this.#deps.events.warn("chat.boost.thanks_failed", "thanking a booster failed", {
+        chat_id: update.chat.id,
+        user_id: user.id,
+        error: error2.message
+      });
+    }
+  }
+  async #notifyOwner(update, count4) {
+    const user = update.user;
+    const who2 = user === void 0 ? "An unclaimed giveaway" : user.username !== void 0 ? `@${user.username}` : senderName(user) ?? `User ${user.id}`;
+    const group = update.chat.title ?? `chat ${update.chat.id}`;
+    const source = update.source.replace("_", " ");
+    const text9 = update.kind === "added" ? `\u{1F680} ${who2} boosted "${group}" (${source}). Active boosts: ${count4}.` : `${who2}'s boost of "${group}" was removed (${source}). Active boosts: ${count4}.`;
+    try {
+      await this.#deps.tellOwner(text9);
+    } catch (error2) {
+      this.#deps.events.warn("chat.boost.notice_failed", "telling the owner of a boost failed", {
+        chat_id: update.chat.id,
+        error: error2.message
+      });
+    }
+  }
+};
+function boostValues(user, group, count4) {
+  const name = [user.first_name, user.last_name].filter((part2) => part2 !== void 0 && part2 !== "").join(" ") || (user.username !== void 0 ? `@${user.username}` : `user ${user.id}`);
+  return {
+    name,
+    first_name: user.first_name ?? name,
+    username: user.username !== void 0 ? `@${user.username}` : name,
+    group: group ?? "the group",
+    count: String(count4)
+  };
+}
+__name(boostValues, "boostValues");
+
+// src/switchboard/business-store.ts
+var BUSINESS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS business_connections (
+    id          TEXT    PRIMARY KEY,
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT,
+    username    TEXT,
+    user_chat_id INTEGER,
+    enabled     INTEGER NOT NULL,
+    rights      TEXT    NOT NULL,     -- JSON: the rights that are on
+    date        INTEGER NOT NULL,     -- when Telegram says it was made (ms)
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS business_messages (
+    connection_id TEXT    NOT NULL,
+    chat_id       INTEGER NOT NULL,
+    message_id    INTEGER NOT NULL,
+    chat_name     TEXT,
+    chat_username TEXT,
+    outgoing      INTEGER NOT NULL,   -- the owner's side (by hand or by the bot)
+    by_bot        INTEGER NOT NULL DEFAULT 0,
+    from_id       INTEGER,
+    from_name     TEXT,
+    from_username TEXT,
+    from_bot      INTEGER NOT NULL DEFAULT 0,
+    kind          TEXT    NOT NULL,
+    text          TEXT,
+    date          INTEGER NOT NULL,   -- send time (ms)
+    edited_at     INTEGER,
+    deleted_at    INTEGER,
+    received_at   INTEGER NOT NULL,
+    PRIMARY KEY (connection_id, chat_id, message_id)
+  );
+  CREATE INDEX IF NOT EXISTS business_messages_by_received ON business_messages (received_at);
+`;
+var BUSINESS_EDITS_STEP = `
+  CREATE TABLE IF NOT EXISTS business_message_edits (
+    connection_id TEXT    NOT NULL,
+    chat_id       INTEGER NOT NULL,
+    message_id    INTEGER NOT NULL,
+    kind          TEXT    NOT NULL,
+    text          TEXT,
+    valid_from    INTEGER NOT NULL,   -- when this version was written (send or edit time, ms)
+    replaced_at   INTEGER NOT NULL    -- when the next version replaced it (ms)
+  );
+  CREATE INDEX IF NOT EXISTS business_edits_by_message
+    ON business_message_edits (connection_id, chat_id, message_id);
+`;
+var BUSINESS_EDITS_COLUMNS = [
+  [
+    "business_messages",
+    "routed",
+    "ALTER TABLE business_messages ADD COLUMN routed INTEGER NOT NULL DEFAULT 0"
+  ],
+  [
+    "business_connections",
+    "refused_at",
+    "ALTER TABLE business_connections ADD COLUMN refused_at INTEGER"
+  ]
+];
+var BUSINESS_NOTE_COLUMNS = [
+  ["file_id", "ALTER TABLE business_messages ADD COLUMN file_id TEXT"],
+  ["file_unique_id", "ALTER TABLE business_messages ADD COLUMN file_unique_id TEXT"],
+  ["file_size", "ALTER TABLE business_messages ADD COLUMN file_size INTEGER"],
+  ["mime", "ALTER TABLE business_messages ADD COLUMN mime TEXT"],
+  ["duration", "ALTER TABLE business_messages ADD COLUMN duration INTEGER"],
+  ["transcript", "ALTER TABLE business_messages ADD COLUMN transcript TEXT"],
+  ["transcript_status", "ALTER TABLE business_messages ADD COLUMN transcript_status TEXT"],
+  ["transcribed_at", "ALTER TABLE business_messages ADD COLUMN transcribed_at INTEGER"]
+];
+var BUSINESS_SOURCE_COLUMNS = [
+  ["source", "ALTER TABLE business_messages ADD COLUMN source TEXT NOT NULL DEFAULT 'business'"]
+];
+var BUSINESS_SOURCE_INDEX = `
+  CREATE INDEX IF NOT EXISTS business_messages_by_message ON business_messages (chat_id, message_id);
+`;
+var ENVOY_BACKFILLED_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS envoy_backfilled (
+    account TEXT NOT NULL,
+    chat_id INTEGER NOT NULL,
+    since   INTEGER,           -- ms since epoch; NULL: the whole history
+    at      INTEGER NOT NULL,  -- ms since epoch, when it was done
+    PRIMARY KEY (account, chat_id)
+  );
+`;
+var BUSINESS_READ_INDEXES = `
+  CREATE INDEX IF NOT EXISTS business_messages_by_chat_date ON business_messages (chat_id, date);
+  CREATE INDEX IF NOT EXISTS business_messages_by_chat_username
+    ON business_messages (chat_id, chat_username);
+  CREATE INDEX IF NOT EXISTS business_messages_by_chat_sender
+    ON business_messages (chat_id, from_bot, outgoing);
+`;
+function envoyConnectionId(account) {
+  return `envoy:${account}`;
+}
+__name(envoyConnectionId, "envoyConnectionId");
+function envoyNoteFileId(account, chatId3, messageId) {
+  return `envoy:${account}:${chatId3}:${messageId}`;
+}
+__name(envoyNoteFileId, "envoyNoteFileId");
+function parseEnvoyNoteFileId(fileId) {
+  const match = /^envoy:([A-Za-z0-9][A-Za-z0-9_-]{0,63}):(\d+):(\d+)$/.exec(fileId);
+  if (match === null) {
+    return void 0;
+  }
+  const chatId3 = Number(match[2]);
+  const messageId = Number(match[3]);
+  return Number.isSafeInteger(chatId3) && Number.isSafeInteger(messageId) ? { account: match[1], chatId: chatId3, messageId } : void 0;
+}
+__name(parseEnvoyNoteFileId, "parseEnvoyNoteFileId");
+function secretaryHistoryQuery(connectionId, chatId3, query, position) {
+  const where = [
+    "m.chat_id = ?",
+    "(m.connection_id = ? OR m.source = 'envoy')",
+    `NOT (m.source = 'envoy' AND EXISTS (SELECT 1 FROM business_messages s
+         WHERE s.connection_id = ? AND s.chat_id = m.chat_id AND s.message_id = m.message_id))`
+  ];
+  const params = [chatId3, connectionId, connectionId];
+  if (query.since !== void 0) {
+    where.push("m.date >= ?");
+    params.push(query.since);
+  }
+  if (query.until !== void 0) {
+    where.push("m.date <= ?");
+    params.push(query.until);
+  }
+  for (const [id, op] of [
+    [query.before, "<"],
+    [query.after, ">"]
+  ]) {
+    if (id === void 0) {
+      continue;
+    }
+    const at = position(id);
+    if (at === void 0) {
+      return void 0;
+    }
+    where.push(`m.date ${op}= ? AND (m.date ${op} ? OR m.rowid ${op} ?)`);
+    params.push(at.at, at.at, at.seq);
+  }
+  const ascending = secretaryPageForward(query);
+  const order = ascending ? "" : " DESC";
+  params.push(Math.max(1, query.limit) + 1);
+  return {
+    sql: `SELECT m.rowid AS seq, m.connection_id, m.chat_id, m.message_id, m.outgoing, m.by_bot,
+                m.from_id, m.from_name, m.from_username, m.from_bot, m.kind, m.text, m.date,
+                m.edited_at, m.deleted_at, m.source, m.duration, m.file_id IS NOT NULL AS has_file,
+                m.transcript, m.transcript_status
+         FROM business_messages m
+         WHERE ${where.join(" AND ")}
+         ORDER BY m.date${order}, m.rowid${order} LIMIT ?`,
+    params,
+    ascending
+  };
+}
+__name(secretaryHistoryQuery, "secretaryHistoryQuery");
+var CHAT_FACTS_SQL = `
+  SELECT live,
+    -- Asked only of a chat not seen live: its rows are then a backfill's, the first one found.
+    CASE WHEN live THEN 1 ELSE EXISTS (SELECT 1 FROM business_messages
+      WHERE chat_id = ? AND source = 'envoy') END AS recorded,
+    (SELECT chat_name FROM business_messages WHERE chat_id = ? ORDER BY date DESC LIMIT 1) AS name,
+    (SELECT MAX(chat_username) FROM business_messages WHERE chat_id = ?) AS username,
+    EXISTS (SELECT 1 FROM business_messages
+            WHERE chat_id = ? AND from_bot = 1 AND outgoing = 0) AS bot,
+    EXISTS (SELECT 1 FROM business_messages
+            WHERE chat_id = ? AND from_bot = 0 AND outgoing = 0) AS person
+  FROM (SELECT EXISTS (SELECT 1 FROM business_messages
+          WHERE connection_id = ? AND chat_id = ?) AS live)`;
+function chatFactsParams(connectionId, chatId3) {
+  return [chatId3, chatId3, chatId3, chatId3, chatId3, connectionId, chatId3];
+}
+__name(chatFactsParams, "chatFactsParams");
+function transcriptOf(status, text9) {
+  return status === "ok" ? { ok: true, text: text9 ?? "" } : status === "failed" ? { ok: false, error: text9 ?? "unknown error" } : void 0;
+}
+__name(transcriptOf, "transcriptOf");
+function storedBusinessQuery(query) {
+  const where = [
+    "m.by_bot = 0",
+    `NOT (m.source = 'envoy' AND EXISTS (SELECT 1 FROM business_messages s
+         WHERE s.chat_id = m.chat_id AND s.message_id = m.message_id AND s.source = 'business'))`
+  ];
+  const params = [];
+  if (query.since !== void 0) {
+    where.push("m.date >= ?");
+    params.push(query.since);
+  }
+  if (query.until !== void 0) {
+    where.push("m.date <= ?");
+    params.push(query.until);
+  }
+  if (query.after !== void 0) {
+    where.push("(m.chat_id, m.date, m.rowid) > (?, ?, ?)");
+    params.push(query.after.chatId, query.after.at, query.after.seq);
+  }
+  if (query.chats !== void 0) {
+    where.push("m.chat_id IN (SELECT value FROM json_each(?))");
+    params.push(JSON.stringify(query.chats));
+  }
+  params.push(Math.max(1, Math.min(query.limit, 1e3)));
+  return {
+    sql: `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
+                m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
+                m.duration, m.file_id IS NOT NULL AS has_file, m.transcript, m.transcript_status,
+                c.user_id AS owner_id,
+                EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
+                          AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE ${where.join(" AND ")}
+         ORDER BY m.chat_id, m.date, m.rowid LIMIT ?`,
+    params
+  };
+}
+__name(storedBusinessQuery, "storedBusinessQuery");
+var BusinessStore = class {
+  static {
+    __name(this, "BusinessStore");
+  }
+  #db;
+  constructor(db) {
+    this.#db = db;
+  }
+  /** Stores a connection as Telegram last reported it; returns the one it replaced. */
+  putConnection(connection) {
+    const before = this.connection(connection.id);
+    this.#db.prepare(
+      `INSERT INTO business_connections (id, user_id, user_name, username, user_chat_id, enabled, rights, date, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, user_name = excluded.user_name,
+           username = excluded.username, user_chat_id = excluded.user_chat_id, enabled = excluded.enabled,
+           rights = excluded.rights, date = excluded.date, updated_at = excluded.updated_at`
+    ).run(
+      connection.id,
+      connection.userId,
+      connection.userName ?? null,
+      connection.username ?? null,
+      connection.userChatId ?? null,
+      connection.enabled ? 1 : 0,
+      JSON.stringify(connection.rights),
+      connection.date,
+      connection.updatedAt
+    );
+    return before;
+  }
+  connection(id) {
+    const row = this.#db.prepare("SELECT * FROM business_connections WHERE id = ?").get(id);
+    return row === void 0 ? void 0 : connectionOf(row);
+  }
+  connections() {
+    return this.#db.prepare("SELECT * FROM business_connections ORDER BY updated_at DESC").all().map(connectionOf);
+  }
+  /**
+   * Records a message, or an edit of one recorded before (its text and kind
+   * change, `edited_at` is set; who sent it stays). Returns the row as it was
+   * before, if there was one.
+   */
+  record(row, receivedAt, editedAt) {
+    const before = this.#db.prepare(
+      `SELECT by_bot, routed, kind, text, date, edited_at FROM business_messages
+         WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
+    ).get(row.connectionId, row.chatId, row.messageId);
+    if (before !== void 0) {
+      if (before.text !== (row.text ?? null) || before.kind !== row.kind) {
+        this.#db.prepare(
+          `INSERT INTO business_message_edits (connection_id, chat_id, message_id, kind, text, valid_from, replaced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          row.connectionId,
+          row.chatId,
+          row.messageId,
+          before.kind,
+          before.text,
+          before.edited_at ?? before.date,
+          editedAt ?? receivedAt
+        );
+      }
+      this.#db.prepare(
+        `UPDATE business_messages SET text = ?, kind = ?, edited_at = COALESCE(?, edited_at),
+             by_bot = MAX(by_bot, ?), chat_name = COALESCE(?, chat_name), chat_username = COALESCE(?, chat_username)
+           WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
+      ).run(
+        row.text ?? null,
+        row.kind,
+        editedAt ?? null,
+        row.byBot ? 1 : 0,
+        row.chatName ?? null,
+        row.chatUsername ?? null,
+        row.connectionId,
+        row.chatId,
+        row.messageId
+      );
+      if (row.note !== void 0) {
+        this.#db.prepare(
+          `UPDATE business_messages SET
+               transcript = CASE WHEN file_unique_id IS ? THEN transcript ELSE NULL END,
+               transcript_status = CASE WHEN file_unique_id IS ? THEN transcript_status ELSE NULL END,
+               transcribed_at = CASE WHEN file_unique_id IS ? THEN transcribed_at ELSE NULL END,
+               file_id = ?, file_unique_id = ?, file_size = ?, mime = ?, duration = ?
+             WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
+        ).run(
+          row.note.fileUniqueId,
+          row.note.fileUniqueId,
+          row.note.fileUniqueId,
+          ...noteValues(row.note),
+          row.connectionId,
+          row.chatId,
+          row.messageId
+        );
+      }
+      return {
+        byBot: before.by_bot === 1,
+        routed: before.routed === 1,
+        ...before.text !== null && { text: before.text }
+      };
+    }
+    this.#db.prepare(
+      `INSERT INTO business_messages (connection_id, chat_id, message_id, chat_name, chat_username, outgoing,
+           by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at,
+           file_id, file_unique_id, file_size, mime, duration)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      row.connectionId,
+      row.chatId,
+      row.messageId,
+      row.chatName ?? null,
+      row.chatUsername ?? null,
+      row.outgoing ? 1 : 0,
+      row.byBot ? 1 : 0,
+      row.from?.id ?? null,
+      row.from?.name ?? null,
+      row.from?.username ?? null,
+      row.from?.bot === true ? 1 : 0,
+      row.kind,
+      row.text ?? null,
+      row.date,
+      editedAt ?? null,
+      receivedAt,
+      ...row.note === void 0 ? [null, null, null, null, null] : noteValues(row.note)
+    );
+    return void 0;
+  }
+  /**
+   * Imports a backfill's messages (docs/envoy.md#backfill) under the account's connection,
+   * marked `envoy`, received now. A message the record holds already, from chat automation or an
+   * earlier backfill, is left as it is: one record per message. Returns how many were new.
+   */
+  importHistory(account, messages, receivedAt) {
+    const present = this.#db.prepare(
+      "SELECT 1 FROM business_messages WHERE chat_id = ? AND message_id = ? LIMIT 1"
+    );
+    const insert = this.#db.prepare(
+      `INSERT INTO business_messages (connection_id, chat_id, message_id, chat_name, chat_username, outgoing,
+         by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at,
+         file_id, file_unique_id, file_size, mime, duration, source)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'envoy')`
+    );
+    const connectionId = envoyConnectionId(account);
+    let added = 0;
+    for (const message of messages) {
+      if (present.get(message.chatId, message.messageId) !== void 0) {
+        continue;
+      }
+      const note2 = message.note;
+      const fileId = note2 === void 0 ? null : envoyNoteFileId(account, message.chatId, message.messageId);
+      insert.run(
+        connectionId,
+        message.chatId,
+        message.messageId,
+        message.chatName ?? null,
+        message.chatUsername ?? null,
+        message.outgoing ? 1 : 0,
+        message.from?.id ?? null,
+        message.from?.name ?? null,
+        message.from?.username ?? null,
+        message.from?.bot === true ? 1 : 0,
+        message.kind,
+        message.text === "" ? null : message.text,
+        message.at,
+        message.editedAt ?? null,
+        receivedAt,
+        fileId,
+        fileId === null ? null : `envoy:${message.chatId}:${message.messageId}`,
+        note2?.size ?? null,
+        note2?.mime ?? null,
+        note2?.duration ?? null
+      );
+      added += 1;
+    }
+    return added;
+  }
+  /**
+   * How far back an account's backfill read a chat: `null` for the whole history, a time (ms) for
+   * since then; undefined when no backfill read it.
+   */
+  backfilledSince(account, chatId3) {
+    const row = this.#db.prepare("SELECT since FROM envoy_backfilled WHERE account = ? AND chat_id = ?").get(account, chatId3);
+    return row === void 0 ? void 0 : row.since;
+  }
+  /** The chats an account's backfill read, by chat id. */
+  backfilledChats(account) {
+    const rows = this.#db.prepare("SELECT chat_id FROM envoy_backfilled WHERE account = ?").all(account);
+    return new Set(rows.map((row) => row.chat_id));
+  }
+  /**
+   * Records that a backfill read a chat back to `since` (undefined: the whole history), keeping
+   * the earlier of the two when it read it before.
+   */
+  recordBackfilled(account, chatId3, since, at) {
+    this.#db.prepare(
+      `INSERT INTO envoy_backfilled (account, chat_id, since, at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (account, chat_id) DO UPDATE SET
+           since = CASE WHEN envoy_backfilled.since IS NULL OR excluded.since IS NULL THEN NULL
+                        ELSE MIN(envoy_backfilled.since, excluded.since) END,
+           at = excluded.at`
+    ).run(account, chatId3, since ?? null, at);
+  }
+  /**
+   * An envoy account renamed, or merged into another (docs/envoy.md#the-accounts-name): what its
+   * backfills recorded follows it, the messages' connection and note file ids, and the chats read
+   * with how far back (the earlier of the two kept when both read a chat). A message both names
+   * hold stays under the old one. In one transaction.
+   */
+  renameEnvoyAccount(from, to) {
+    const oldConnection = envoyConnectionId(from);
+    const newConnection = envoyConnectionId(to);
+    const oldPrefix = `${oldConnection}:`;
+    this.#db.exec("BEGIN");
+    try {
+      for (const table of ["business_messages", "business_message_edits"]) {
+        this.#db.prepare(`UPDATE OR IGNORE ${table} SET connection_id = ? WHERE connection_id = ?`).run(newConnection, oldConnection);
+      }
+      this.#db.prepare(
+        "UPDATE business_messages SET file_id = ? || substr(file_id, ?) WHERE substr(file_id, 1, ?) = ?"
+      ).run(`${newConnection}:`, oldPrefix.length + 1, oldPrefix.length, oldPrefix);
+      this.#db.prepare(
+        `INSERT INTO envoy_backfilled (account, chat_id, since, at)
+             SELECT ?, chat_id, since, at FROM envoy_backfilled WHERE account = ?
+           ON CONFLICT (account, chat_id) DO UPDATE SET
+             since = CASE WHEN envoy_backfilled.since IS NULL OR excluded.since IS NULL THEN NULL
+                          ELSE MIN(envoy_backfilled.since, excluded.since) END,
+             at = MAX(envoy_backfilled.at, excluded.at)`
+      ).run(to, from);
+      this.#db.prepare("DELETE FROM envoy_backfilled WHERE account = ?").run(from);
+      this.#db.exec("COMMIT");
+    } catch (error2) {
+      this.#db.exec("ROLLBACK");
+      throw error2;
+    }
+  }
+  /** A chat of the record by its username (any source), for naming one to backfill. */
+  chatByUsername(username) {
+    const row = this.#db.prepare(
+      "SELECT chat_id FROM business_messages WHERE lower(chat_username) = lower(?) LIMIT 1"
+    ).get(username);
+    return row?.chat_id;
+  }
+  /**
+   * A recorded voice or video note of the owner's chats (not one the bot sent
+   * as the owner) with its file, to transcribe it; undefined when the record
+   * has none such, or keeps no file for it (recorded before schema 75).
+   */
+  note(chatId3, messageId) {
+    const row = this.#db.prepare(
+      `SELECT m.chat_id, m.message_id, m.outgoing, m.from_bot, m.kind, m.file_id, m.file_unique_id,
+                m.file_size, m.mime, m.duration, m.transcript, m.transcript_status,
+                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
+                  WHERE u.chat_id = m.chat_id)) AS chat_username,
+                c.user_id AS owner_id
+         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
+         WHERE m.chat_id = ? AND m.message_id = ? AND m.by_bot = 0 AND m.file_id IS NOT NULL
+           AND m.kind IN ('voice', 'video_note')
+         ORDER BY m.received_at DESC LIMIT 1`
+    ).get(chatId3, messageId);
+    if (row === void 0) {
+      return void 0;
+    }
+    const transcript = transcriptOf(row.transcript_status, row.transcript);
+    return {
+      chatId: row.chat_id,
+      messageId: row.message_id,
+      ...row.chat_username !== null && { chatUsername: row.chat_username },
+      outgoing: row.outgoing === 1,
+      fromBot: row.from_bot === 1,
+      ...row.owner_id !== null && { ownerId: row.owner_id },
+      media: {
+        kind: row.kind,
+        fileId: row.file_id,
+        fileUniqueId: row.file_unique_id ?? "",
+        ...row.mime !== null && { mime: row.mime },
+        ...row.file_size !== null && { size: row.file_size },
+        ...row.duration !== null && { duration: row.duration },
+        ...transcript !== void 0 && { transcript }
+      }
+    };
+  }
+  /**
+   * Stores a recorded note's transcript (or the error of a failed attempt);
+   * returns whether there was such a note to store it on.
+   */
+  saveTranscript(chatId3, messageId, result, at = Date.now()) {
+    const changed = this.#db.prepare(
+      `UPDATE business_messages SET transcript = ?, transcript_status = ?, transcribed_at = ?
+         WHERE chat_id = ? AND message_id = ? AND file_id IS NOT NULL`
+    ).run(
+      result.ok ? result.text : result.error,
+      result.ok ? "ok" : "failed",
+      at,
+      chatId3,
+      messageId
+    );
+    return Number(changed.changes) > 0;
+  }
+  /** Marks messages deleted (Telegram's deleted_business_messages); the text stays until retention. */
+  deleted(connectionId, chatId3, messageIds, at) {
+    let changed = 0;
+    const statement = this.#db.prepare(
+      "UPDATE business_messages SET deleted_at = ? WHERE connection_id = ? AND chat_id = ? AND message_id = ? AND deleted_at IS NULL"
+    );
+    for (const id of messageIds) {
+      changed += Number(statement.run(at, connectionId, chatId3, id).changes);
+    }
+    return changed;
+  }
+  /** One recorded message, if kept. */
+  find(connectionId, chatId3, messageId) {
+    const row = this.#db.prepare(
+      `SELECT chat_id, message_id, outgoing, by_bot, from_id, from_name, from_username, from_bot,
+                kind, text, date, edited_at, deleted_at
+         FROM business_messages WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
+    ).get(connectionId, chatId3, messageId);
+    return row === void 0 ? void 0 : recordOf(row);
+  }
+  /** Marks a message routed to the secretary role: its edits follow it. */
+  markRouted(connectionId, chatId3, messageId) {
+    this.#db.prepare(
+      "UPDATE business_messages SET routed = 1 WHERE connection_id = ? AND chat_id = ? AND message_id = ?"
+    ).run(connectionId, chatId3, messageId);
+  }
+  /** A message's earlier versions, oldest first. */
+  versions(connectionId, chatId3, messageId) {
+    const rows = this.#db.prepare(
+      `SELECT kind, text, valid_from, replaced_at FROM business_message_edits
+         WHERE connection_id = ? AND chat_id = ? AND message_id = ? ORDER BY replaced_at, rowid`
+    ).all(connectionId, chatId3, messageId);
+    return rows.map((row) => ({
+      kind: row.kind,
+      ...row.text !== null && { text: row.text },
+      validFrom: row.valid_from,
+      replacedAt: row.replaced_at
+    }));
+  }
+  /** When this user was last refused (any of their connections), if ever. */
+  refusedAt(userId) {
+    const row = this.#db.prepare("SELECT MAX(refused_at) AS at FROM business_connections WHERE user_id = ?").get(userId);
+    return row?.at ?? void 0;
+  }
+  /** Notes that this user was refused now. */
+  noteRefused(userId, at) {
+    this.#db.prepare("UPDATE business_connections SET refused_at = ? WHERE user_id = ?").run(at, userId);
+  }
+  /** Whether a bot ever wrote in the chat (it is a chat with a bot). */
+  isBotChat(connectionId, chatId3) {
+    return this.#db.prepare(
+      "SELECT 1 FROM business_messages WHERE connection_id = ? AND chat_id = ? AND from_bot = 1 AND outgoing = 0 LIMIT 1"
+    ).get(connectionId, chatId3) !== void 0;
+  }
+  /**
+   * The owner's chats, most recent first: those of the connection (chat automation, live) and
+   * those an envoy backfill imported (docs/envoy.md#backfill), a chat only a backfill knows
+   * included. A message both recorded counts once. One aggregate over the record, for a list
+   * asked for; what one chat's work needs is {@link chatFacts}, by index.
+   */
+  chats(connectionId) {
+    const rows = this.#db.prepare(
+      `SELECT chat_id, MAX(chat_name) AS name, MAX(chat_username) AS username,
+                MAX(CASE WHEN outgoing = 0 THEN from_bot ELSE 0 END) AS bot,
+                MAX(CASE WHEN outgoing = 0 AND from_bot = 0 THEN 1 ELSE 0 END) AS person,
+                COUNT(DISTINCT message_id) AS messages, MAX(date) AS last,
+                MAX(connection_id = ?) AS live, MAX(source = 'envoy') AS backfilled
+         FROM business_messages WHERE connection_id = ? OR source = 'envoy'
+         GROUP BY chat_id ORDER BY last DESC`
+    ).all(connectionId, connectionId);
+    return rows.map((row) => ({
+      chatId: row.chat_id,
+      ...row.name !== null && { name: row.name },
+      ...row.username !== null && { username: row.username },
+      bot: row.bot === 1,
+      person: row.bot !== 1 && row.person === 1,
+      messages: row.messages,
+      last: row.last,
+      live: row.live === 1,
+      backfilled: row.backfilled === 1
+    }));
+  }
+  /**
+   * What one chat's work needs of it (history's header, a reply, a deletion's notice): its name
+   * (the latest message's), username, who wrote there, and whether chat automation recorded it
+   * on the connection (else only a backfill knows it). Every part a lookup by index, never the
+   * chat's rows; undefined when the record holds nothing of it.
+   */
+  chatFacts(connectionId, chatId3) {
+    const row = this.#db.prepare(CHAT_FACTS_SQL).get(...chatFactsParams(connectionId, chatId3));
+    if (row.recorded !== 1) {
+      return void 0;
+    }
+    return {
+      chatId: chatId3,
+      ...row.name !== null && { name: row.name },
+      ...row.username !== null && { username: row.username },
+      bot: row.bot === 1,
+      person: row.bot !== 1 && row.person === 1,
+      live: row.live === 1
+    };
+  }
+  /**
+   * A page of one chat's record for the secretary role (the `secretary` tool's history), oldest
+   * first: chat automation's messages on the connection and what an envoy backfill imported,
+   * each marked by its source; a message both recorded is read once, as chat automation has it.
+   * The window is `since`..`until` (send times), before and after a message of the chat; the
+   * page is its latest `limit`, or its earliest when only its start is given (paging forward).
+   * `more`: the window holds more past the page's far end. Read by index (schema 80): a page
+   * costs its own rows, never the chat's size. Undefined when `before` or `after` names no
+   * message of the chat's record.
+   */
+  history(connectionId, chatId3, query) {
+    const plan = secretaryHistoryQuery(
+      connectionId,
+      chatId3,
+      query,
+      (messageId) => this.#position(connectionId, chatId3, messageId)
+    );
+    if (plan === void 0) {
+      return void 0;
+    }
+    const rows = this.#db.prepare(plan.sql).all(...plan.params);
+    const limit = Math.max(1, query.limit);
+    const more = rows.length > limit;
+    const page2 = rows.slice(0, limit);
+    if (!plan.ascending) {
+      page2.reverse();
+    }
+    const messages = page2.map((row) => {
+      const transcript = transcriptOf(row.transcript_status, row.transcript);
+      const record4 = {
+        ...recordOf(row),
+        ...row.source === "envoy" && { backfilled: true },
+        ...(row.kind === "voice" || row.kind === "video_note") && {
+          note: {
+            kind: row.kind,
+            ...row.duration !== null && { duration: row.duration },
+            file: row.has_file === 1,
+            ...transcript !== void 0 && { transcript }
+          }
+        }
+      };
+      if (row.edited_at === null) {
+        return record4;
+      }
+      const versions = this.versions(row.connection_id, chatId3, row.message_id);
+      return versions.length === 0 ? record4 : { ...record4, versions };
+    });
+    return { messages, more };
+  }
+  /** Where a message of a chat's record sits in it (send time, row), as history reads it. */
+  #position(connectionId, chatId3, messageId) {
+    const row = this.#db.prepare(
+      `SELECT date, rowid AS seq FROM business_messages
+         WHERE chat_id = ? AND message_id = ? AND (connection_id = ? OR source = 'envoy')
+         ORDER BY connection_id = ? DESC LIMIT 1`
+    ).get(chatId3, messageId, connectionId, connectionId);
+    return row === void 0 ? void 0 : { at: row.date, seq: row.seq };
+  }
+  /** A chat's last `limit` messages, oldest first (both sources, as {@link history}). */
+  messages(connectionId, chatId3, limit) {
+    return this.history(connectionId, chatId3, { limit })?.messages ?? [];
+  }
+  /**
+   * The record read back for an extension (`sdk.history.secretaryMessages`):
+   * chat by chat (across the owner's connections), each in time order, after
+   * a cursor. Never what the bot sent as the owner (it was never observed).
+   * Each message with its latest text; a sender the record doesn't name is the
+   * owner on their side, the other person on theirs.
+   */
+  stored(query) {
+    const { sql, params } = storedBusinessQuery(query);
+    const rows = this.#db.prepare(sql).all(...params);
+    return rows.map((row) => {
+      const outgoing = row.outgoing === 1;
+      const transcript = transcriptOf(row.transcript_status, row.transcript);
+      return {
+        seq: row.seq,
+        chatId: row.chat_id,
+        ...row.chat_name !== null && { chatName: row.chat_name },
+        ...row.chat_username !== null && { chatUsername: row.chat_username },
+        ...row.chat_bot === 1 && { chatBot: true },
+        messageId: row.message_id,
+        at: row.date,
+        outgoing,
+        from: {
+          id: row.from_id ?? (outgoing ? row.owner_id ?? 0 : row.chat_id),
+          ...row.from_name !== null && { name: row.from_name },
+          ...row.from_bot === 1 && { bot: true }
+        },
+        kind: row.kind,
+        ...row.text !== null && { text: row.text },
+        ...row.edited_at !== null && { edited: true },
+        ...row.deleted_at !== null && { deleted: true },
+        ...(row.kind === "voice" || row.kind === "video_note") && {
+          note: {
+            kind: row.kind,
+            ...row.duration !== null && { duration: row.duration },
+            file: row.has_file === 1,
+            ...transcript !== void 0 && { transcript }
+          }
+        }
+      };
+    });
+  }
+  /** Deletes messages received before `before`; returns how many. */
+  pruneBefore(before) {
+    const pruned = Number(
+      this.#db.prepare("DELETE FROM business_messages WHERE received_at < ?").run(before).changes
+    );
+    this.#db.exec(
+      `DELETE FROM business_message_edits WHERE NOT EXISTS (SELECT 1 FROM business_messages m
+         WHERE m.connection_id = business_message_edits.connection_id
+           AND m.chat_id = business_message_edits.chat_id AND m.message_id = business_message_edits.message_id)`
+    );
+    return pruned;
+  }
+};
+function connectionOf(row) {
+  let rights = [];
+  try {
+    const parsed = JSON.parse(row.rights);
+    if (Array.isArray(parsed)) {
+      rights = parsed.filter((right) => typeof right === "string");
+    }
+  } catch {
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    ...row.user_name !== null && { userName: row.user_name },
+    ...row.username !== null && { username: row.username },
+    ...row.user_chat_id !== null && { userChatId: row.user_chat_id },
+    enabled: row.enabled === 1,
+    rights,
+    date: row.date,
+    updatedAt: row.updated_at
+  };
+}
+__name(connectionOf, "connectionOf");
+function noteValues(note2) {
+  return [
+    note2.fileId,
+    note2.fileUniqueId,
+    note2.size ?? null,
+    note2.mime ?? null,
+    note2.duration ?? null
+  ];
+}
+__name(noteValues, "noteValues");
+function recordOf(row) {
+  return {
+    chatId: row.chat_id,
+    messageId: row.message_id,
+    direction: row.outgoing === 1 ? "outgoing" : "incoming",
+    ...row.by_bot === 1 && { byBot: true },
+    ...row.from_id !== null && {
+      from: {
+        id: row.from_id,
+        ...row.from_name !== null && { name: row.from_name },
+        ...row.from_username !== null && { username: row.from_username },
+        ...row.from_bot === 1 && { bot: true }
+      }
+    },
+    ...row.text !== null && { text: row.text },
+    kind: row.kind,
+    date: row.date,
+    ...row.edited_at !== null && { editedAt: row.edited_at },
+    ...row.deleted_at !== null && { deletedAt: row.deleted_at }
+  };
+}
+__name(recordOf, "recordOf");
+
+// src/switchboard/chat-migration.ts
+function chatId2(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value !== 0 ? value : void 0;
+}
+__name(chatId2, "chatId");
+function migrationOfMessage(message) {
+  const to = chatId2(message.migrate_to_chat_id);
+  if (to !== void 0) {
+    return { from: message.chat.id, to };
+  }
+  const from = chatId2(message.migrate_from_chat_id);
+  return from === void 0 ? void 0 : { from, to: message.chat.id };
+}
+__name(migrationOfMessage, "migrationOfMessage");
+function migratedTo(error2) {
+  const record4 = error2 ?? {};
+  return record4.error_code === 400 ? chatId2(record4.parameters?.migrate_to_chat_id) : void 0;
+}
+__name(migratedTo, "migratedTo");
+var CHAT_COLUMNS = [
+  { table: "messages", column: "chat_id" },
+  { table: "polls", column: "chat_id" },
+  { table: "reactions", column: "chat_id" },
+  { table: "reaction_counts", column: "chat_id", keyed: true },
+  { table: "reaction_subscriptions", column: "chat_id", keyed: true },
+  { table: "topics", column: "chat_id", keyed: true },
+  { table: "buttons", column: "chat_id" },
+  { table: "button_presses", column: "chat_id" },
+  { table: "bot_membership", column: "chat_id", keyed: true },
+  { table: "member_events", column: "chat_id" },
+  { table: "member_watches", column: "chat_id", keyed: true },
+  { table: "admin_actions", column: "chat_id" },
+  { table: "admin_actions", column: "confirm_chat" },
+  { table: "all_watches", column: "chat_id", keyed: true },
+  { table: "access_requests", column: "last_chat_id" },
+  { table: "boosts", column: "chat_id", keyed: true },
+  { table: "dialogs", column: "chat_id" },
+  { table: "dialog_messages", column: "chat_id", keyed: true },
+  { table: "dm_topics", column: "chat_id", keyed: true },
+  { table: "fan_outs", column: "chat_id" },
+  { table: "join_requests", column: "chat_id", keyed: true },
+  { table: "moved_messages", column: "chat_id", keyed: true },
+  { table: "one_shot_links", column: "chat_id" },
+  { table: "one_shot_links", column: "sent_chat_id" },
+  { table: "restart_notes", column: "chat_id" },
+  { table: "welcomes", column: "chat_id", keyed: true },
+  { table: "welcome_messages", column: "chat_id", keyed: true },
+  { table: "widgets", column: "chat_id" },
+  // Where a Telegram launch opened an app from: its server code posts there.
+  { table: "app_sessions", column: "chat_id" },
+  // The chat an app's link was posted in: launches from it open the app from there.
+  { table: "app_chat_links", column: "chat_id" }
+];
+var CHAT_JSON_COLUMNS = [
+  { table: "timers", key: "id", column: "spec" },
+  { table: "identity_settings", key: "identity", column: "settings" }
+];
+function replaceNumber(value, from, to) {
+  if (value === from) {
+    return to;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((item) => {
+      const replaced = replaceNumber(item, from, to);
+      changed ||= replaced !== void 0;
+      return replaced ?? item;
+    });
+    return changed ? next : void 0;
+  }
+  if (value !== null && typeof value === "object") {
+    let changed = false;
+    const next = {};
+    for (const [key, item] of Object.entries(value)) {
+      const replaced = replaceNumber(item, from, to);
+      changed ||= replaced !== void 0;
+      next[key] = replaced ?? item;
+    }
+    return changed ? next : void 0;
+  }
+  return void 0;
+}
+__name(replaceNumber, "replaceNumber");
+function rekeyChat(db, from, to) {
+  const moved = {};
+  const count4 = /* @__PURE__ */ __name((table, changes) => {
+    if (Number(changes) > 0) {
+      moved[table] = (moved[table] ?? 0) + Number(changes);
+    }
+  }, "count");
+  if (from === to) {
+    return moved;
+  }
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const { table, column: column2, keyed } of CHAT_COLUMNS) {
+      const update = db.prepare(`UPDATE OR IGNORE "${table}" SET "${column2}" = ? WHERE "${column2}" = ?`).run(to, from);
+      count4(table, update.changes);
+      if (keyed) {
+        db.prepare(`DELETE FROM "${table}" WHERE "${column2}" = ?`).run(from);
+      }
+    }
+    const prefix2 = `${from}:`;
+    const made = db.prepare("UPDATE OR IGNORE made_by SET key = ? || substr(key, ?) WHERE substr(key, 1, ?) = ?").run(`${to}:`, prefix2.length + 1, prefix2.length, prefix2);
+    count4("made_by", made.changes);
+    db.prepare("DELETE FROM made_by WHERE substr(key, 1, ?) = ?").run(prefix2.length, prefix2);
+    const scope2 = `c${from}`;
+    const inChat2 = "(scope_key = ? OR substr(scope_key, 1, ?) = ?)";
+    const kept = db.prepare(
+      `UPDATE OR IGNORE app_storage SET scope_key = ? || substr(scope_key, ?) WHERE ${inChat2}`
+    ).run(`c${to}`, scope2.length + 1, scope2, scope2.length + 1, `${scope2}/`);
+    count4("app_storage", kept.changes);
+    db.prepare(`DELETE FROM app_storage WHERE ${inChat2}`).run(scope2, scope2.length + 1, `${scope2}/`);
+    for (const { table, key, column: column2 } of CHAT_JSON_COLUMNS) {
+      const rows = db.prepare(`SELECT "${key}" AS k, "${column2}" AS v FROM "${table}" WHERE "${column2}" LIKE ?`).all(`%${from}%`);
+      const write2 = db.prepare(`UPDATE "${table}" SET "${column2}" = ? WHERE "${key}" = ?`);
+      for (const row of rows) {
+        let parsed;
+        try {
+          parsed = JSON.parse(row.v);
+        } catch {
+          continue;
+        }
+        const replaced = replaceNumber(parsed, from, to);
+        if (replaced !== void 0) {
+          count4(table, write2.run(JSON.stringify(replaced), row.k).changes);
+        }
+      }
+    }
+    db.exec("COMMIT");
+  } catch (error2) {
+    db.exec("ROLLBACK");
+    throw error2;
+  }
+  return moved;
+}
+__name(rekeyChat, "rekeyChat");
+function storedChatTitle(db, ...chats) {
+  for (const chat of chats) {
+    const membership = db.prepare("SELECT title FROM bot_membership WHERE chat_id = ? AND title IS NOT NULL").get(chat);
+    if (membership !== void 0) {
+      return membership.title;
+    }
+    const message = db.prepare(
+      "SELECT chat_title FROM messages WHERE chat_id = ? AND chat_title IS NOT NULL ORDER BY id DESC LIMIT 1"
+    ).get(chat);
+    if (message !== void 0) {
+      return message.chat_title;
+    }
+  }
+  return void 0;
+}
+__name(storedChatTitle, "storedChatTitle");
+function kebab(key) {
+  return key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+__name(kebab, "kebab");
+function configMentions(config, id) {
+  const found = [];
+  const seen = /* @__PURE__ */ new Set();
+  const walk2 = /* @__PURE__ */ __name((value, path33) => {
+    if (value === id || typeof value === "string" && value.trim() === String(id)) {
+      found.push(path33 || "(top)");
+      return;
+    }
+    if (value === null || typeof value !== "object" || seen.has(value)) {
+      return;
+    }
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const [index, item] of value.entries()) {
+        walk2(item, `${path33}[${index}]`);
+      }
+    } else if (value instanceof Map) {
+      for (const [key, item] of value) {
+        if (key === id) {
+          found.push(`${path33}[${String(key)}]`);
+        }
+        walk2(item, path33 === "" ? String(key) : `${path33}.${String(key)}`);
+      }
+    } else if (value instanceof Set) {
+      if (value.has(id)) {
+        found.push(path33);
+      }
+      for (const item of value) {
+        if (item !== null && typeof item === "object") {
+          walk2(item, `${path33}[]`);
+        }
+      }
+    } else if (Object.getPrototypeOf(value) === Object.prototype) {
+      for (const [key, item] of Object.entries(value)) {
+        walk2(item, path33 === "" ? kebab(key) : `${path33}.${kebab(key)}`);
+      }
+    }
+  }, "walk");
+  walk2(config, "");
+  return found;
+}
+__name(configMentions, "configMentions");
+function migrationNotice(migration, title2, moved, mentions) {
+  const name = title2 === void 0 ? "A group" : `The group \u201C${title2}\u201D`;
+  const rows = Object.values(moved).reduce((sum, n) => sum + n, 0);
+  const lines = [
+    `${name} became a supergroup: its chat id changed from ${migration.from} to ${migration.to}.`,
+    rows > 0 ? `What the bot kept of it (history, polls, watches and the rest) moved to the new id.` : "The bot had nothing stored for it."
+  ];
+  if (mentions.length > 0) {
+    lines.push(
+      "",
+      `The bot's config still names the old id; change it to ${migration.to} there:`,
+      ...mentions.map((where) => `\u2022 ${where}`)
+    );
+  }
+  return lines.join("\n");
+}
+__name(migrationNotice, "migrationNotice");
+function migrationPort(port, migrated) {
+  async function retried(chat, go) {
+    try {
+      return await go(void 0);
+    } catch (error2) {
+      const to = migratedTo(error2);
+      if (to === void 0 || typeof chat !== "number" || chat === to) {
+        throw error2;
+      }
+      await migrated({ from: chat, to });
+      return go(to);
+    }
+  }
+  __name(retried, "retried");
+  const byFirst = /* @__PURE__ */ new Set(["send", "sendMedia", "sendPhotoFile", "sendTyping"]);
+  const byParams = /* @__PURE__ */ new Set(["sendPoll", "callApi", "callApiWithFiles"]);
+  return new Proxy(port, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (typeof value !== "function") {
+        return value;
+      }
+      const method = value.bind(target);
+      if (typeof property === "string" && byFirst.has(property)) {
+        return (...args) => retried(args[0], (to) => method(...to === void 0 ? args : [to, ...args.slice(1)]));
+      }
+      if (typeof property === "string" && byParams.has(property)) {
+        const at = property === "sendPoll" ? 0 : 1;
+        return (...args) => {
+          const params = args[at];
+          return retried(params?.chat_id, (to) => {
+            if (to === void 0) {
+              return method(...args);
+            }
+            const next = [...args];
+            next[at] = { ...params, chat_id: to };
+            return method(...next);
+          });
+        };
+      }
+      return method;
+    }
+  });
+}
+__name(migrationPort, "migrationPort");
+var ChatMigrations = class {
+  static {
+    __name(this, "ChatMigrations");
+  }
+  /** Old chat id → new, for the migrations handled since the switchboard started. */
+  #handled = /* @__PURE__ */ new Map();
+  #deps;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /**
+   * The new id of a chat whose migration was handled: a send retried to it is
+   * recorded there, not under the old id the caller named.
+   */
+  movedTo(from) {
+    return this.#handled.get(from);
+  }
+  /** Moves the chat's rows and tells the owner, the first time this pair is seen. */
+  async handle(migration, title2) {
+    if (this.#handled.get(migration.from) === migration.to || migration.from === migration.to) {
+      return;
+    }
+    const deps = this.#deps;
+    const name = title2 ?? deps.title(migration);
+    this.#handled.set(migration.from, migration.to);
+    let moved;
+    try {
+      moved = deps.move(migration);
+    } catch (error2) {
+      this.#handled.delete(migration.from);
+      throw error2;
+    }
+    deps.log(
+      `chat ${migration.from} became supergroup ${migration.to}: moved ${JSON.stringify(moved)}`
+    );
+    try {
+      await deps.tellOwner(
+        migrationNotice(migration, name, moved, deps.configMentions(migration.from))
+      );
+    } catch (error2) {
+      deps.log(
+        `telling the owner about chat ${migration.from}'s migration failed: ${error2.message}`
+      );
+    }
   }
 };
 
@@ -49446,8 +57088,8 @@ var SpawnQueries = class {
     );
   }
   /** The code the owner got from Claude's page, for the login waiting for it. */
-  async custodyLoginCode(link, login, code5) {
-    await this.custody(link, { what: "custody-login-code", login, code: code5 });
+  async custodyLoginCode(link, login, code6) {
+    await this.custody(link, { what: "custody-login-code", login, code: code6 });
   }
   /** How a login ends: the plan it made. */
   async custodyLoginWait(link, login) {
@@ -49649,7 +57291,7 @@ var SpawnQueries = class {
 // src/switchboard/clean-form.ts
 var code = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
 var short = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
-var head = /* @__PURE__ */ __name((title2) => `\u{1F9F9} <b>${title2}</b>`, "head");
+var head2 = /* @__PURE__ */ __name((title2) => `\u{1F9F9} <b>${title2}</b>`, "head");
 function removable(entry) {
   return entry.inUse === void 0 && (entry.state === "empty" || entry.state === "clean" || entry.state === "missing");
 }
@@ -49752,7 +57394,7 @@ function cleanForm(deps) {
       const entry = entryOf(ctx.state, ref);
       const why = entry?.state === "dirty" ? "It has uncommitted, unpushed or stashed work." : "It is not under version control: nothing tells whether it holds work.";
       return {
-        html: `${head(`Remove ${escapeHtml2(ref.name)}'s folder?`)}
+        html: `${head2(`Remove ${escapeHtml2(ref.name)}'s folder?`)}
 
 ${entry === void 0 ? code(short(ref.folder)) : folderText(entry)}
 ${why} What is in it is lost.`,
@@ -49813,11 +57455,11 @@ ${why} What is in it is lost.`,
   ), "clean");
   return {
     name: "clean",
-    loading: `${head("Clean up")}
+    loading: `${head2("Clean up")}
 
 <i>Asking the runners\u2026</i>`,
     cancelled: "\u{1F9F9} Clean-up closed: the folders stay.",
-    title: /* @__PURE__ */ __name((state) => `${head("Clean up")}
+    title: /* @__PURE__ */ __name((state) => `${head2("Clean up")}
 The folders ended spawns left. \u2728 goes at a press; \u26A0\uFE0F and \u2754 ask first.${state.done === void 0 ? "" : `
 
 ${state.done}`}`, "title"),
@@ -49868,9 +57510,22 @@ __name(cleanForm, "cleanForm");
 
 // src/switchboard/code-commands.ts
 import { spawn as spawn2 } from "node:child_process";
-import { randomBytes as randomBytes11 } from "node:crypto";
+import { randomBytes as randomBytes12 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
-import path15 from "node:path";
+import path16 from "node:path";
+var APP_RUN_CALLS = [
+  "answer",
+  "appStorage",
+  "appPush",
+  "send",
+  "media",
+  "log"
+];
+var APP_ONLY_CALLS = ["answer", "appStorage", "appPush"];
+function appRunName(app) {
+  return `app-${app}`;
+}
+__name(appRunName, "appRunName");
 var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
 var PICK_RUN_CALLS = ["storage", "log", "send", "pick"];
 var JOB_RUN_CALLS = [
@@ -49975,7 +57630,7 @@ var CodeCommands = class {
       recent.push(now);
     }
     this.#recent.set(key, recent);
-    const stateDir = path15.join(this.#deps.stateRoot, name);
+    const stateDir = path16.join(this.#deps.stateRoot, name);
     mkdirSync2(stateDir, { recursive: true, mode: 448 });
     const invocation = { v: 1, command: name, stateDir, ...call };
     this.#running += 1;
@@ -50015,7 +57670,7 @@ var CodeCommands = class {
     recent.push(now);
     this.#recentInline.set(key, recent);
     this.#unanswered.get(key)?.();
-    const stateDir = path15.join(this.#deps.stateRoot, name);
+    const stateDir = path16.join(this.#deps.stateRoot, name);
     mkdirSync2(stateDir, { recursive: true, mode: 448 });
     const invocation = {
       v: 1,
@@ -50096,7 +57751,7 @@ var CodeCommands = class {
     if (this.#running >= MAX_CODE_RUNS) {
       return Promise.reject(new Error("too much is running"));
     }
-    const stateDir = path15.join(this.#deps.stateRoot, name);
+    const stateDir = path16.join(this.#deps.stateRoot, name);
     mkdirSync2(stateDir, { recursive: true, mode: 448 });
     const invocation = {
       v: 1,
@@ -50191,6 +57846,72 @@ var CodeCommands = class {
     );
   }
   /**
+   * Runs an app's server code for a request to one of its routes (kind
+   * app-request, docs/apps.md#server-code) and resolves with its answer as
+   * soon as it gives one (the `answer` call), so the page has it while the run
+   * may go on (posting, say) until its timeout. Without an answer: `failed`
+   * when the run ended (or failed), `timeout` when it was stopped, `busy` when
+   * too much is running. The route's access and rate were checked by the apps'
+   * side; the program runs in `spec.handler.dir`, the app's published folder.
+   */
+  appRequest(spec, call, context) {
+    if (this.#running >= MAX_CODE_RUNS) {
+      return Promise.resolve({
+        ok: false,
+        reason: "busy",
+        error: "too much is running; try again in a moment"
+      });
+    }
+    const name = appRunName(call.app.id);
+    const stateDir = path16.join(this.#deps.stateRoot, name);
+    mkdirSync2(stateDir, { recursive: true, mode: 448 });
+    const invocation = {
+      v: 1,
+      kind: "app-request",
+      command: name,
+      args: "",
+      user: call.user,
+      ...call.chat !== void 0 && { chat: call.chat },
+      ...call.thread !== void 0 && { thread: call.thread },
+      app: call.app,
+      stateDir
+    };
+    return new Promise((resolve2) => {
+      const slot = {
+        context,
+        settled: false,
+        deliver: /* @__PURE__ */ __name((status, body) => {
+          if (!slot.settled) {
+            slot.settled = true;
+            resolve2({ ok: true, status, body });
+          }
+        }, "deliver")
+      };
+      const target = {
+        chatId: context.openedFrom ?? 0,
+        threadId: void 0,
+        userId: call.user.id,
+        replyToEphemeral: void 0,
+        by: `app ${call.app.id}/${call.app.route}`,
+        app: slot
+      };
+      this.#running += 1;
+      void this.#runProcess(name, spec, invocation, target).then((outcome) => {
+        if (!slot.settled) {
+          slot.settled = true;
+          const timedOut = outcome.ok && outcome.timedOut;
+          resolve2({
+            ok: false,
+            reason: timedOut ? "timeout" : "failed",
+            error: outcome.ok && outcome.error !== void 0 ? outcome.error : "the run ended without answering"
+          });
+        }
+      }).finally(() => {
+        this.#running -= 1;
+      });
+    });
+  }
+  /**
    * Records a model's answer to a push, or (`error`) why it has none: a
    * waiting push is given up at once. Throws with why it can't be.
    */
@@ -50271,7 +57992,7 @@ var CodeCommands = class {
       throw new Error("data must be JSON of at most 128 KiB");
     }
     this.#prunePushes();
-    const id = `c${randomBytes11(12).toString("base64url")}`;
+    const id = `c${randomBytes12(12).toString("base64url")}`;
     const timeoutMs = request.timeoutMs;
     const deadline2 = timeoutMs === void 0 ? void 0 : this.#now() + timeoutMs;
     const chat = { id: this.#deps.ownerId, type: "private" };
@@ -50345,7 +58066,7 @@ var CodeCommands = class {
   }
   #spawn(spec, env) {
     const { dir, run: run4, args } = spec.handler;
-    const file = path15.join(dir, run4);
+    const file = path16.join(dir, run4);
     const node = /\.(mjs|cjs|js)$/.test(run4);
     const command = node ? process.execPath : file;
     const argv = node ? [file, ...args] : args;
@@ -50355,17 +58076,35 @@ var CodeCommands = class {
     return spawn2(command, argv, { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], shell: false });
   }
   #runProcess(name, spec, invocation, target, started) {
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start(`code ${invocation.kind}`, {
+      attributes: {
+        "teleclaude.code.program": name,
+        "teleclaude.code.kind": invocation.kind,
+        ...invocation.app !== void 0 && {
+          "teleclaude.app": invocation.app.id,
+          "teleclaude.app.route": invocation.app.route,
+          "teleclaude.app.request": invocation.app.request
+        }
+      }
+    });
+    const context = span === void 0 ? void 0 : traceContextOf(span);
     const env = {
       ...process.env,
       TELECLAUDE_COMMAND: name,
       TELECLAUDE_STATE_DIR: invocation.stateDir,
-      ...this.#deps.sdkPath !== void 0 && { TELECLAUDE_SDK: this.#deps.sdkPath }
+      ...this.#deps.sdkPath !== void 0 && { TELECLAUDE_SDK: this.#deps.sdkPath },
+      // The program's own spans, if it writes any, are the run's children.
+      ...context !== void 0 && { TRACEPARENT: context.traceparent },
+      ...context?.tracestate !== void 0 && { TRACESTATE: context.tracestate }
     };
-    return new Promise((resolve2) => {
+    const start = /* @__PURE__ */ __name((resolve2) => {
       let child;
       try {
         child = this.#spawn(spec, env);
       } catch (error2) {
+        span?.fail(error2.message);
+        span?.end();
         resolve2({
           ok: true,
           exitCode: null,
@@ -50448,9 +58187,29 @@ var CodeCommands = class {
             error: error2
           });
         }
+        if (span !== void 0) {
+          span.setAttributes({
+            "teleclaude.code.calls": calls,
+            ...exitCode !== null && { "process.exit.code": exitCode },
+            ...timedOut && { "teleclaude.code.timed_out": true }
+          });
+          if (error2 !== void 0) {
+            span.fail(
+              timedOut ? "timeout" : spawnError !== void 0 ? "spawn" : `exit ${exitCode ?? "signal"}`
+            );
+          }
+          span.end();
+        }
         resolve2({ ok: true, exitCode, timedOut, calls, ...error2 !== void 0 && { error: error2 } });
       });
       write2(invocation);
+    }, "start");
+    return new Promise((resolve2) => {
+      if (tracer !== void 0 && span !== void 0) {
+        tracer.run(span, () => start(resolve2));
+      } else {
+        start(resolve2);
+      }
     });
   }
   async #onLine(name, spec, invocation, target, line, write2, timeLeft) {
@@ -50499,6 +58258,18 @@ var CodeCommands = class {
     return result;
   }
   async #dispatch(name, spec, invocation, target, call, args, timeLeft) {
+    if (invocation.kind === "app-request") {
+      const slot = target.app;
+      if (!APP_RUN_CALLS.includes(call) || slot === void 0) {
+        throw new CallError(
+          `${call} is not for an app's server code: it may answer, use its app's storage and events (appStorage, appPush), send, media and log`
+        );
+      }
+      return this.#appCall(name, target, slot, call, args);
+    }
+    if (APP_ONLY_CALLS.includes(call)) {
+      throw new CallError(`${call} is for an app's server code (kind app-request)`);
+    }
     const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen";
     if (inlineRun) {
       if (!INLINE_RUN_CALLS.includes(call) || call === "send" && args.to !== "owner" || call === "stickers" && args.op === "send") {
@@ -50587,20 +58358,7 @@ var CodeCommands = class {
         return {};
       }
       case "media": {
-        const files = args.files;
-        if (!Array.isArray(files) || files.length < 1 || files.length > 10) {
-          throw new CallError("files must list 1 to 10 files: {path, kind?}");
-        }
-        const parsed = files.map((file) => {
-          const entry = typeof file === "string" ? { path: file } : file;
-          if (typeof entry.path !== "string" || !path15.isAbsolute(entry.path)) {
-            throw new CallError("each file needs an absolute path");
-          }
-          if (entry.kind !== void 0 && typeof entry.kind !== "string") {
-            throw new CallError("kind must be photo, document, video, audio, voice or animation");
-          }
-          return { path: entry.path, ...typeof entry.kind === "string" && { kind: entry.kind } };
-        });
+        const parsed = filesOf(args);
         const caption = args.caption === void 0 ? void 0 : requireText(args.caption, "caption", 1024);
         const { where, choice } = await this.#topicTarget(name, target, args);
         const reply = replyOf(args, invocation);
@@ -50652,6 +58410,113 @@ var CodeCommands = class {
         return {};
       }
     }
+  }
+  /**
+   * A call of an app's server code: its answer to the page, its app's storage
+   * and live events (the apps' side checks them, for that app only), and
+   * posts to the chats the app may post to.
+   */
+  async #appCall(name, target, slot, call, args) {
+    switch (call) {
+      case "answer": {
+        if (slot.settled) {
+          throw new CallError("the request was answered already (or its run took too long)");
+        }
+        const status = args.status ?? 200;
+        if (typeof status !== "number" || !ANSWER_STATUSES.includes(status)) {
+          throw new CallError(`status must be one of ${ANSWER_STATUSES.join(", ")}`);
+        }
+        const body = args.body ?? {};
+        const size = Buffer.byteLength(JSON.stringify(body));
+        if (size > MAX_ANSWER_BYTES) {
+          throw new CallError(`body is ${size} bytes as JSON; at most ${MAX_ANSWER_BYTES}`);
+        }
+        slot.deliver(status, body);
+        return {};
+      }
+      case "appStorage":
+        return this.#appContext(() => slot.context.storage(args));
+      case "appPush":
+        return this.#appContext(() => slot.context.push(args));
+      case "log": {
+        const text9 = requireText(args.text, "text", 2e3);
+        this.#deps.events.info("commands.log", text9, { command: name });
+        return {};
+      }
+      case "send":
+      case "media": {
+        for (const key of ["to", "topic", "ephemeral", "forceReply", "once"]) {
+          if (args[key] !== void 0 && args[key] !== false) {
+            throw new CallError(
+              `${key} is not for an app's server code: give chat and thread (a topic's id)`
+            );
+          }
+        }
+        const where = this.#appWhere(target, slot, args);
+        const buttons = appButtonsOf(args);
+        const replyTo = args.reply === void 0 ? void 0 : requireId(args.reply, "reply");
+        if (call === "send") {
+          const text9 = requireText(args.text, "text", 4096 * 4);
+          return this.#deps.host.send(where, text9, {
+            ...formatOf2(args),
+            ...buttons,
+            ...args.silent === true && { silent: true },
+            ...replyTo !== void 0 && { replyTo }
+          });
+        }
+        const files = filesOf(args);
+        const caption = args.caption === void 0 ? void 0 : requireText(args.caption, "caption", 1024);
+        return this.#deps.host.media(where, files, {
+          ...caption !== void 0 && { caption },
+          ...formatOf2(args),
+          ...buttons,
+          ...args.silent === true && { silent: true },
+          ...replyTo !== void 0 && { replyTo }
+        });
+      }
+      default:
+        throw new CallError(`${call} is not for an app's server code`);
+    }
+  }
+  /** Runs one of the apps' side's checks, its refusal as the call's error. */
+  async #appContext(fn) {
+    try {
+      return await fn();
+    } catch (error2) {
+      throw new CallError(error2.message);
+    }
+  }
+  /**
+   * Where an app's post goes: `chat` (default: the chat it was opened from,
+   * when its link or Telegram said) and `thread` (default, in that chat: the
+   * topic its link was posted in), if the app may post there.
+   */
+  #appWhere(target, slot, args) {
+    const chat = args.chat ?? slot.context.openedFrom;
+    if (chat === void 0) {
+      throw new CallError(
+        "give chat: neither its link nor Telegram said which chat the app was opened from (list the chats it posts to in its manifest's send)"
+      );
+    }
+    if (typeof chat !== "number" || !Number.isSafeInteger(chat) || chat === 0) {
+      throw new CallError("chat must be a Telegram chat id");
+    }
+    const thread = args.thread ?? (chat === slot.context.openedFrom ? slot.context.openedIn : void 0);
+    if (thread !== void 0 && (typeof thread !== "number" || !Number.isSafeInteger(thread) || thread <= 0)) {
+      throw new CallError("thread must be a topic's id");
+    }
+    if (!slot.context.maySend(chat, thread)) {
+      throw new CallError(
+        `this app may not post to ${chat}${thread === void 0 ? "" : ` (topic ${thread})`}: only to the chat it was opened from, and the chats and topics its manifest's send lists`
+      );
+    }
+    return {
+      chatId: chat,
+      threadId: thread,
+      userId: target.userId,
+      replyToEphemeral: void 0,
+      by: target.by
+    };
   }
   /**
    * `restart` (the owner's runs only): the switchboard restarts and reports
@@ -51015,7 +58880,7 @@ var CodeCommands = class {
       throw new CallError("too little of the run's time is left to wait for an answer");
     }
     this.#prunePushes();
-    const request = `c${randomBytes11(12).toString("base64url")}`;
+    const request = `c${randomBytes12(12).toString("base64url")}`;
     const deadline2 = this.#now() + (wait ? left - 1e3 : PUSH_ANSWER_TTL_MS);
     const pending3 = { command: name, target, wait, deadline: deadline2 };
     const answer2 = new Promise((resolve2) => {
@@ -51137,7 +59002,7 @@ var CodeCommands = class {
       case "add": {
         const source = args.source;
         const file = typeof source === "string" ? source : source?.path;
-        if (typeof file !== "string" || !path15.isAbsolute(file)) {
+        if (typeof file !== "string" || !path16.isAbsolute(file)) {
           throw new CallError("source must be a picture file: {path} (absolute)");
         }
         const as = args.as ?? "sticker";
@@ -51235,6 +59100,45 @@ function buttonsOf(command, args) {
   };
 }
 __name(buttonsOf, "buttonsOf");
+function appButtonsOf(args) {
+  if (args.buttons === void 0) {
+    return {};
+  }
+  let rows;
+  try {
+    rows = parseButtons(args.buttons);
+  } catch (error2) {
+    throw new CallError(error2.message);
+  }
+  for (const row of rows) {
+    for (const button of row) {
+      if (!("url" in button || "copy" in button || "app" in button)) {
+        throw new CallError(
+          "an app's server code may send link, copy and app buttons only: a pressed button would have nobody to answer it"
+        );
+      }
+    }
+  }
+  return { buttons: rows };
+}
+__name(appButtonsOf, "appButtonsOf");
+function filesOf(args) {
+  const files = args.files;
+  if (!Array.isArray(files) || files.length < 1 || files.length > 10) {
+    throw new CallError("files must list 1 to 10 files: {path, kind?}");
+  }
+  return files.map((file) => {
+    const entry = typeof file === "string" ? { path: file } : file;
+    if (typeof entry.path !== "string" || !path16.isAbsolute(entry.path)) {
+      throw new CallError("each file needs an absolute path");
+    }
+    if (entry.kind !== void 0 && typeof entry.kind !== "string") {
+      throw new CallError("kind must be photo, document, video, audio, voice or animation");
+    }
+    return { path: entry.path, ...typeof entry.kind === "string" && { kind: entry.kind } };
+  });
+}
+__name(filesOf, "filesOf");
 function topicNameOf(value) {
   if (typeof value !== "string" || value.trim() === "" || value.trim().length > 128 || /[\r\n]/.test(value)) {
     throw new CallError("topic must be a topic's name: 1 to 128 characters on one line");
@@ -51711,6 +59615,16 @@ var USAGE_SOURCE_STEP = `
   DROP TABLE usage_daily;
   ALTER TABLE usage_daily_sourced RENAME TO usage_daily;
 `;
+var USAGE_MODALITY_COLUMNS = [
+  ["text_input", "ALTER TABLE usage_daily ADD COLUMN text_input INTEGER NOT NULL DEFAULT 0"],
+  ["image_input", "ALTER TABLE usage_daily ADD COLUMN image_input INTEGER NOT NULL DEFAULT 0"],
+  ["text_output", "ALTER TABLE usage_daily ADD COLUMN text_output INTEGER NOT NULL DEFAULT 0"],
+  ["image_output", "ALTER TABLE usage_daily ADD COLUMN image_output INTEGER NOT NULL DEFAULT 0"]
+];
+function callerSession(caller) {
+  return caller.kind === "session" ? { id: `session:${caller.name}`, label: caller.name } : { id: `app:${caller.name}`, label: `app:${caller.name}` };
+}
+__name(callerSession, "callerSession");
 function utcDay(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
@@ -51781,6 +59695,16 @@ function labelUsers(report, nameOf3) {
   };
 }
 __name(labelUsers, "labelUsers");
+function presentModalities(split) {
+  const present = {};
+  for (const [name, value] of Object.entries(split)) {
+    if (value > 0) {
+      present[name] = value;
+    }
+  }
+  return present;
+}
+__name(presentModalities, "presentModalities");
 var UsageStore = class {
   static {
     __name(this, "UsageStore");
@@ -51792,8 +59716,9 @@ var UsageStore = class {
     this.#add = db.prepare(`
       INSERT INTO usage_daily (day, session_id, session_label, model, route,
                                trigger_kind, trigger_id, user_id, chat_id, thread_id,
-                               runner, plan, input, output, cache_read, cache_write, messages)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               runner, plan, input, output, cache_read, cache_write, messages,
+                               text_input, image_input, text_output, image_output)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (day, session_id, model, route, trigger_kind, trigger_id, user_id, chat_id,
                    thread_id, runner, plan) DO UPDATE SET
         session_label = excluded.session_label,
@@ -51801,7 +59726,11 @@ var UsageStore = class {
         output = output + excluded.output,
         cache_read = cache_read + excluded.cache_read,
         cache_write = cache_write + excluded.cache_write,
-        messages = messages + excluded.messages
+        messages = messages + excluded.messages,
+        text_input = text_input + excluded.text_input,
+        image_input = image_input + excluded.image_input,
+        text_output = text_output + excluded.text_output,
+        image_output = image_output + excluded.image_output
     `);
   }
   /**
@@ -51810,7 +59739,7 @@ var UsageStore = class {
    * counted once, under its main model.
    */
   add(meter, session, message, now = Date.now(), trigger = UNKNOWN_TRIGGER, source = {}) {
-    const day2 = utcDay(now);
+    const day3 = utcDay(now);
     let unmarked = message ? mainModel(meter) : void 0;
     for (const model of meter.models) {
       const counted = model.model === unmarked ? 1 : 0;
@@ -51818,7 +59747,7 @@ var UsageStore = class {
         unmarked = void 0;
       }
       this.#add.run(
-        day2,
+        day3,
         session.id,
         session.label,
         model.model,
@@ -51834,24 +59763,64 @@ var UsageStore = class {
         model.output,
         model.cacheRead,
         model.cacheWrite,
-        counted
+        counted,
+        0,
+        0,
+        0,
+        0
       );
     }
+  }
+  /**
+   * Adds a model call's tokens to its day's roll-up, under its route (its capability), its
+   * caller, what started it, and the runner and plan that made it: no message, and the
+   * modality split as the provider reported it. The roll-up's `input` is the uncached part, as
+   * a meter's.
+   */
+  addModelCall(call, now = Date.now()) {
+    const session = callerSession(call.caller);
+    const { tokens, trigger, source = {} } = call;
+    this.#add.run(
+      utcDay(now),
+      session.id,
+      session.label,
+      call.model,
+      call.route,
+      trigger.kind,
+      trigger.id ?? "",
+      trigger.user ?? 0,
+      trigger.chatId ?? 0,
+      trigger.threadId ?? 0,
+      source.runner ?? "",
+      source.plan ?? "",
+      tokens.input - tokens.cacheRead,
+      tokens.output,
+      tokens.cacheRead,
+      0,
+      0,
+      tokens.inputText,
+      tokens.inputImage,
+      tokens.outputText,
+      tokens.outputImage
+    );
   }
   /** The roll-up over a range, grouped by one of its columns ({@link UsageBy}). */
   report(range, by, now = Date.now()) {
     const from = rangeStart(range, now);
     const to = utcDay(now);
-    const column = COLUMN[by];
+    const column2 = COLUMN[by];
     const rows = this.#db.prepare(
-      `SELECT ${column} AS key, sum(input) AS input, sum(output) AS output,
+      `SELECT ${column2} AS key, sum(input) AS input, sum(output) AS output,
                 sum(cache_read) AS cacheRead, sum(cache_write) AS cacheWrite,
-                sum(messages) AS messages
+                sum(messages) AS messages, sum(text_input) AS textInput,
+                sum(image_input) AS imageInput, sum(text_output) AS textOutput,
+                sum(image_output) AS imageOutput
            FROM usage_daily WHERE day >= ? AND day <= ?
-          GROUP BY ${column}
+          GROUP BY ${column2}
           ORDER BY ${by === "day" ? "key" : "output DESC, key"}`
     ).all(from, to);
-    const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 };
+    const sums = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 };
+    const split = { textInput: 0, imageInput: 0, textOutput: 0, imageOutput: 0 };
     const clean = rows.map((row) => {
       const out = {
         key: String(row.key),
@@ -51861,13 +59830,21 @@ var UsageStore = class {
         cacheWrite: Number(row.cacheWrite),
         messages: Number(row.messages)
       };
-      total.input += out.input;
-      total.output += out.output;
-      total.cacheRead += out.cacheRead;
-      total.cacheWrite += out.cacheWrite;
-      total.messages += out.messages;
-      return out;
+      for (const name of Object.keys(sums)) {
+        sums[name] += out[name];
+      }
+      const modalities = {
+        textInput: Number(row.textInput),
+        imageInput: Number(row.imageInput),
+        textOutput: Number(row.textOutput),
+        imageOutput: Number(row.imageOutput)
+      };
+      for (const name of Object.keys(split)) {
+        split[name] += modalities[name];
+      }
+      return { ...out, ...presentModalities(modalities) };
     });
+    const total = { ...sums, ...presentModalities(split) };
     return { range, by, from, to, rows: clean, total };
   }
   /** Drops roll-ups of days before `before` (ms); returns how many rows went. */
@@ -52337,7 +60314,7 @@ function helpText(owner) {
       "/restart_switchboard: restart my switchboard; I say so once it is back",
       "/timers: every timer sessions set, with a button to cancel each",
       "/jobs: every scheduled job, its next run and how the last one went",
-      "/secretary [route|reply <chat> on|off]: secretary mode's chats: which come to the secretary, where it may answer as you",
+      "/secretary [route|reply <chat>|* on|off]: secretary mode's chats and their default (*): which come to the secretary, where it may answer as you",
       "/grants: who may use model tools (image generation) without asking you, and who is denied; revoke any of them",
       "/plans: the plans the runner sessions run on (custody), with their usage; log in to a new one; a plan's model tools, detach or delete it"
     );
@@ -53265,6 +61242,30 @@ __name(businessUpdateOf, "businessUpdateOf");
 // src/switchboard/telemetry.ts
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
+// src/shared/telemetry/genai.ts
+var MODEL_CALL_OPERATION = "generate_content";
+function genAiProvider(provider) {
+  return provider === "codex" ? "openai" : provider;
+}
+__name(genAiProvider, "genAiProvider");
+function modelCallSpanName(model) {
+  return model === void 0 ? MODEL_CALL_OPERATION : `${MODEL_CALL_OPERATION} ${model}`;
+}
+__name(modelCallSpanName, "modelCallSpanName");
+function modelCallTokenAttributes(tokens) {
+  const all = [
+    ["gen_ai.usage.input_tokens", tokens.input],
+    ["gen_ai.usage.output_tokens", tokens.output],
+    ["gen_ai.usage.cache_read.input_tokens", tokens.cacheRead],
+    ["gen_ai.usage.text.input_tokens", tokens.inputText],
+    ["gen_ai.usage.image.input_tokens", tokens.inputImage],
+    ["gen_ai.usage.text.output_tokens", tokens.outputText],
+    ["gen_ai.usage.image.output_tokens", tokens.outputImage]
+  ];
+  return Object.fromEntries(all.filter(([, count4]) => count4 > 0));
+}
+__name(modelCallTokenAttributes, "modelCallTokenAttributes");
+
 // src/shared/telemetry/metrics.ts
 function seriesKey(attributes) {
   return JSON.stringify(
@@ -53510,8 +61511,8 @@ function numberValue(value) {
 __name(numberValue, "numberValue");
 
 // src/switchboard/telemetry.ts
-function classifyApiError(code5) {
-  switch (code5) {
+function classifyApiError(code6) {
+  switch (code6) {
     case 400:
       return "bad_request";
     case 401:
@@ -53524,7 +61525,7 @@ function classifyApiError(code5) {
     case 429:
       return "rate_limited";
     default:
-      return code5 !== void 0 && code5 >= 500 ? "server" : "error";
+      return code6 !== void 0 && code6 >= 500 ? "server" : "error";
   }
 }
 __name(classifyApiError, "classifyApiError");
@@ -53928,8 +61929,8 @@ var SwitchboardTelemetry = class {
   routed(action) {
     this.#routed.add(1, { action });
   }
-  backlogHeld(count3) {
-    this.#backlogHeld.add(count3);
+  backlogHeld(count4) {
+    this.#backlogHeld.add(count4);
   }
   /** A message with a watched tag; `tag` is one of the watched tags, so labels stay bounded. */
   tagged(tag, target) {
@@ -53944,7 +61945,8 @@ var SwitchboardTelemetry = class {
    * (strictly positive measurements only, as the conventions ask), and the
    * request itself, with what started its work; that goes on the request's
    * span too (the span current when it is recorded). The modality is
-   * `unknown`: usage reports don't split it.
+   * `text`: a turn is text unless it says otherwise (`unknown` is kept for what
+   * isn't known, such as audio or video).
    */
   metered(meter, session, message, trigger = UNKNOWN_TRIGGER) {
     const triggered = triggerMetricAttributes(trigger, this.#includeUserIds);
@@ -53958,7 +61960,7 @@ var SwitchboardTelemetry = class {
       const attributes = {
         "gen_ai.operation.name": "chat",
         "gen_ai.provider.name": "anthropic",
-        "gen_ai.token.modality": "unknown",
+        "gen_ai.token.modality": "text",
         "gen_ai.response.model": model.model,
         "teleclaude.session": session,
         "teleclaude.route": meter.route,
@@ -53970,16 +61972,16 @@ var SwitchboardTelemetry = class {
         [this.#tokens.cacheRead, model.cacheRead],
         [this.#tokens.cacheWrite, model.cacheWrite]
       ];
-      for (const [counter, count3] of counts) {
-        if (count3 > 0) {
-          counter.add(count3, attributes);
+      for (const [counter, count4] of counts) {
+        if (count4 > 0) {
+          counter.add(count4, attributes);
         }
       }
     }
   }
-  sent(by, count3) {
-    if (count3 > 0) {
-      this.#sent.add(count3, { by });
+  sent(by, count4) {
+    if (count4 > 0) {
+      this.#sent.add(count4, { by });
     }
   }
   sessionEvent(type, delivered) {
@@ -53997,9 +61999,9 @@ var SwitchboardTelemetry = class {
     this.#transcriptions.add(1, { outcome });
     this.#transcriptionDuration.record(seconds);
   }
-  kept(count3, reason = "keep") {
-    if (count3 > 0) {
-      this.#kept.add(count3, { reason });
+  kept(count4, reason = "keep") {
+    if (count4 > 0) {
+      this.#kept.add(count4, { reason });
     }
   }
   widgetQuery(route2) {
@@ -54019,6 +62021,68 @@ var SwitchboardTelemetry = class {
     this.#permissionOutcomes.add(1, { outcome });
     this.#permissionDuration.record(seconds, { outcome });
   }
+  /**
+   * A model call's tokens on the GenAI usage counters, one measurement per modality as the
+   * conventions ask (`gen_ai.token.modality`: `image` for the provider's image parts, `text` for
+   * the rest, cache reads included: tokens are text unless the provider says otherwise), strictly
+   * positive ones only, with what started it.
+   */
+  meteredModelCall(call) {
+    const { tokens } = call;
+    const base = {
+      "gen_ai.operation.name": MODEL_CALL_OPERATION,
+      "gen_ai.provider.name": genAiProvider(call.provider),
+      "gen_ai.response.model": call.model,
+      "teleclaude.route": call.route,
+      "teleclaude.caller": call.caller.kind,
+      [call.caller.kind === "session" ? "teleclaude.session" : "teleclaude.app"]: call.caller.name,
+      ...triggerMetricAttributes(call.trigger, this.#includeUserIds)
+    };
+    const counts = [
+      [this.#tokens.input, "text", tokens.inputText],
+      [this.#tokens.input, "image", tokens.inputImage],
+      [this.#tokens.input, "text", tokens.input - tokens.inputText - tokens.inputImage],
+      [this.#tokens.output, "text", tokens.outputText],
+      [this.#tokens.output, "image", tokens.outputImage],
+      [this.#tokens.output, "text", tokens.output - tokens.outputText - tokens.outputImage],
+      [this.#tokens.cacheRead, "text", tokens.cacheRead]
+    ];
+    for (const [counter, modality, count4] of counts) {
+      if (count4 > 0) {
+        counter.add(count4, { ...base, "gen_ai.token.modality": modality });
+      }
+    }
+  }
+  /**
+   * Runs a model call in a span of its own (`generate_content <model>`, client), from its
+   * dispatch to its result, the child of the request or update that asked for it: the GenAI
+   * attributes, the runner and plan that made it, how it ended, and its tokens. A failure is
+   * an error with its kind (`error.type`), never the prompt, a picture or the provider's words.
+   */
+  async modelCall(request, call) {
+    const span = this.tracer.start(modelCallSpanName(request.model), {
+      kind: "client",
+      attributes: {
+        "gen_ai.operation.name": MODEL_CALL_OPERATION,
+        "gen_ai.provider.name": genAiProvider(request.provider),
+        "gen_ai.output.type": request.capability === "images.generate" ? "image" : void 0,
+        "gen_ai.request.model": request.model,
+        "teleclaude.capability": request.capability,
+        "teleclaude.provider": request.provider
+      }
+    });
+    try {
+      const outcome = await this.tracer.run(span, call);
+      endModelCallSpan(span, outcome);
+      return outcome;
+    } catch (error2) {
+      span.setAttribute("error.type", "exception");
+      span.fail(error2.message ?? String(error2));
+      throw error2;
+    } finally {
+      span.end();
+    }
+  }
   imageCall(call, images) {
     const attributes = { provider: call.provider, model: call.model, caller: call.caller };
     this.#imageCalls.add(1, { ...attributes, outcome: call.outcome });
@@ -54029,9 +62093,9 @@ var SwitchboardTelemetry = class {
   pinRecorded(source) {
     this.#pins.add(1, { source });
   }
-  pruned(count3) {
-    if (count3 > 0) {
-      this.#pruned.add(count3);
+  pruned(count4) {
+    if (count4 > 0) {
+      this.#pruned.add(count4);
     }
   }
   snapshot() {
@@ -54065,6 +62129,26 @@ var SwitchboardTelemetry = class {
     this.#loopDelay.disable();
   }
 };
+function endModelCallSpan(span, outcome) {
+  const source = outcome.source;
+  span.setAttributes({
+    "gen_ai.response.model": outcome.model,
+    "teleclaude.runner": source?.runner ?? outcome.runner,
+    "teleclaude.plan": outcome.plan,
+    "teleclaude.outcome": outcome.ok ? "done" : outcome.failure.kind
+  });
+  if (!outcome.ok) {
+    span.setAttribute("error.type", outcome.failure.kind);
+    span.fail(outcome.failure.kind);
+    return;
+  }
+  span.setAttribute("teleclaude.images", outcome.images.length);
+  const tokens = modelCallTokens(outcome.usage);
+  if (tokens !== void 0) {
+    span.setAttributes(modelCallTokenAttributes(tokens));
+  }
+}
+__name(endModelCallSpan, "endModelCallSpan");
 
 // src/switchboard/unrecognised.ts
 function describeUpdate(raw) {
@@ -54770,8 +62854,8 @@ var Telegram = class {
   async callApiWithFiles(method, params) {
     return this.callApi(method, withInputFiles(params));
   }
-  async setChatPhoto(chatId3, path32) {
-    await this.#api.setChatPhoto(chatId3, new import_grammy.InputFile(path32));
+  async setChatPhoto(chatId3, path33) {
+    await this.#api.setChatPhoto(chatId3, new import_grammy.InputFile(path33));
   }
   async setCommands(commands, scope2) {
     const list3 = commands.map(({ command, description, ephemeral }) => ({
@@ -54910,9 +62994,9 @@ var Telegram = class {
           kind: "count",
           chatId: update.chat.id,
           messageId: update.message_id,
-          counts: update.reactions.map((count3) => ({
-            type: count3.type,
-            total: count3.total_count
+          counts: update.reactions.map((count4) => ({
+            type: count4.type,
+            total: count4.total_count
           })),
           date: update.date
         });
@@ -55239,6 +63323,10 @@ var DmTopicStore = class {
     this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'topic:%'").run(chatId3, threadId);
     this.set(chatId3, sessionRole(identity), threadId, at);
   }
+  /** Forgets a thread of a chat as a topic by name (`topic:<name>`); the thread itself stays. */
+  dropNamed(chatId3, threadId) {
+    this.#db.prepare("DELETE FROM dm_topics WHERE chat_id = ? AND thread_id = ? AND role LIKE 'topic:%'").run(chatId3, threadId);
+  }
   /** Whether a session other than `identity` has its own topic in a chat. */
   hasOtherSession(chatId3, identity) {
     const row = this.#db.prepare(
@@ -55402,6 +63490,24 @@ var DmTopics = class {
       throw new Error(`the owner's chat has ${MAX_NAMED_TOPICS} named topics already`);
     }
     return this.#create(chatId3, role);
+  }
+  /** The owner's-chat topic by this name ({@link named}), if known, without creating anything. */
+  namedKnown(name) {
+    const trimmed = name.trim();
+    return trimmed === "" ? void 0 : this.known(this.#deps.ownerId, `topic:${trimmed}`);
+  }
+  /**
+   * Forgets a thread of the owner's chat as a topic by name: a runner session's, moved to its
+   * identity's own topic. A later {@link named} of that name makes a new one.
+   */
+  forgetNamed(threadId) {
+    try {
+      this.#deps.store.dropNamed(this.#deps.ownerId, threadId);
+    } catch (error2) {
+      this.#deps.log(
+        `forgetting the topic ${threadId} by name failed: ${error2.message}`
+      );
+    }
   }
   /** A known standing topic, without creating anything. */
   known(chatId3, role) {
@@ -55594,14 +63700,14 @@ function dmTopicPort(port, threads) {
 __name(dmTopicPort, "dmTopicPort");
 
 // src/switchboard/drops.ts
-import { randomBytes as randomBytes14 } from "node:crypto";
+import { randomBytes as randomBytes15 } from "node:crypto";
 import { createWriteStream as createWriteStream2 } from "node:fs";
 import { chmod as chmod2, lstat as lstat5, mkdir as mkdir4, open as open4, readdir as readdir3, realpath, rename as rename4, rm as rm6, stat as stat5 } from "node:fs/promises";
-import path16 from "node:path";
+import path17 from "node:path";
 import { pipeline as pipeline2 } from "node:stream/promises";
 
 // src/switchboard/drop-pages.ts
-import { randomBytes as randomBytes12 } from "node:crypto";
+import { randomBytes as randomBytes13 } from "node:crypto";
 var STYLE = `
 :root{--bg:#f2f2f7;--card:#fff;--text:#1c1c1e;--muted:#6e6e73;--line:#d1d1d6;--accent:#2a8bf2;--accent-soft:rgba(42,139,242,.1);--ok:#34c759;--bad:#ff3b30;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--text:#f2f2f7;--muted:#98989f;--line:#3a3a3c;--accent:#4ea1ff;--accent-soft:rgba(78,161,255,.14)}}
@@ -55844,7 +63950,7 @@ function pageHeaders(nonce) {
 }
 __name(pageHeaders, "pageHeaders");
 function shell(title2, body, attributes = "", script) {
-  const nonce = script === void 0 ? void 0 : randomBytes12(16).toString("base64");
+  const nonce = script === void 0 ? void 0 : randomBytes13(16).toString("base64");
   return {
     status: 200,
     contentType: "text/html; charset=utf-8",
@@ -55874,6 +63980,107 @@ function secretPage(view) {
   );
 }
 __name(secretPage, "secretPage");
+var ENVOY_SCRIPT = `
+const value = $("value");
+const launch = /[#&]tgWebAppData=([^&]*)/.exec(location.hash);
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { try { tg.ready(); } catch {} }
+if (!launch) {
+  $("form").hidden = true;
+  problem("Open this page from its button in your chat with the bot.");
+}
+if ($("show")) {
+  $("show").addEventListener("click", () => {
+    const shown = value.type === "password";
+    value.type = shown ? "text" : "password";
+    $("show").setAttribute("aria-pressed", String(shown));
+    $("show").title = shown ? "Hide" : "Show";
+  });
+}
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!launch) return;
+  problem("");
+  const body = new TextEncoder().encode(value.value.trim());
+  if (body.length === 0) { problem("Type it in first."); return; }
+  const button = $("send");
+  button.disabled = true;
+  button.textContent = "Sending\u2026";
+  let answer = {};
+  let status = 0;
+  try {
+    const response = await fetch(location.pathname, {
+      method: "POST",
+      headers: { "X-Teleclaude": "1", "X-Init-Data": decodeURIComponent(launch[1]), "Content-Type": "text/plain; charset=utf-8" },
+      body,
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    status = response.status;
+    try { answer = await response.json(); } catch {}
+  } catch {
+    body.fill(0);
+    problem("It didn't get through. Try again.");
+    button.disabled = false;
+    button.textContent = "Send";
+    return;
+  }
+  body.fill(0);
+  if (status === 200) {
+    value.value = "";
+    $("form").hidden = true;
+    $("done").hidden = false;
+    if (tg) { setTimeout(() => { try { tg.close(); } catch {} }, 1500); }
+    return;
+  }
+  problem(answer.error || ("It failed (" + status + ")."));
+  button.textContent = "Send";
+  if (status !== 409 && status !== 410 && status !== 403) { button.disabled = false; }
+});
+`;
+var ENVOY_ASKS = {
+  "api-hash": {
+    what: "The api_hash of your app",
+    help: "From my.telegram.org, API development tools: 32 letters and digits. It is kept on the bot's machine, for the envoy alone.",
+    type: "password",
+    mode: "text",
+    placeholder: "0123456789abcdef\u2026"
+  },
+  phone: {
+    what: "The account's phone number",
+    help: "In international form, with the country code. Telegram sends the login code to the account's other devices.",
+    type: "tel",
+    mode: "tel",
+    placeholder: "+44 20 7946 0000"
+  },
+  code: {
+    what: "The login code",
+    help: "Telegram sent it to the account's other devices (a message from Telegram). Type it here only: never send it in a chat, where Telegram invalidates it.",
+    type: "text",
+    mode: "numeric",
+    placeholder: "12345"
+  },
+  password: {
+    what: "Your two-step verification password",
+    help: "The account's cloud password. It goes to the envoy for this login and is never stored.",
+    type: "password",
+    mode: "text",
+    placeholder: "Password"
+  }
+};
+function envoyPage(view) {
+  const ask = ENVOY_ASKS[view.ask];
+  const masked = ask.type === "password";
+  const hint = view.hint === void 0 ? "" : view.ask === "password" ? `<p class="sub">Its hint: ${escapeHtml3(view.hint)}</p>` : "";
+  return shell(
+    view.label,
+    `<h1>${escapeHtml3(view.label)}</h1>` + subLine(ask.what, view.expiresText) + (view.retry ? `<div class="msg bad">That wasn't right: try again.</div>` : "") + hint + `<form id="form" autocomplete="off"><label class="visually-hidden" for="value">${escapeHtml3(ask.what)}</label><div class="field"><input id="value" type="${ask.type}" inputmode="${ask.mode}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${escapeHtml3(ask.placeholder)}" autofocus>` + (masked ? `<button type="button" id="show" title="Show" aria-pressed="false">${ICON_EYE}</button>` : "") + `</div>` + PROBLEM + `<button id="send" class="primary" type="submit">Send</button></form><div id="done" class="done" hidden>${ICON_DONE}<h2>Passed on</h2><p>The envoy has it. You can close this page.</p></div><p class="foot">${ICON_LOCK}<span>${escapeHtml3(ask.help)} It goes straight to the bot's machine and on to the envoy, never through a chat, a session or a log.</span></p>`,
+    view.expiresAt === void 0 ? "" : ` data-expires="${view.expiresAt}"`,
+    ENVOY_SCRIPT
+  );
+}
+__name(envoyPage, "envoyPage");
 function uploadPage(view) {
   return shell(
     view.label,
@@ -55899,18 +64106,18 @@ __name(sizeText, "sizeText");
 // src/switchboard/http-routes.ts
 import { Transform as Transform2 } from "node:stream";
 var CORE_PREFIX = "/_tc/";
-function routeProblem(path32, owner) {
-  if (!path32.startsWith("/") || path32.includes("..") || path32.includes("//") || path32.length > 200) {
-    return `a route's path starts with / and has no empty or .. segments (${path32})`;
+function routeProblem(path33, owner) {
+  if (!path33.startsWith("/") || path33.includes("..") || path33.includes("//") || path33.length > 200) {
+    return `a route's path starts with / and has no empty or .. segments (${path33})`;
   }
-  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(path32)) {
-    return `a route's path is made of A-Z, a-z, 0-9, ., _, ~ and - segments (${path32})`;
+  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(path33)) {
+    return `a route's path is made of A-Z, a-z, 0-9, ., _, ~ and - segments (${path33})`;
   }
   if (owner === "core") {
     return void 0;
   }
-  if (path32 === HEALTH_PATH || path32 === "/_tc" || path32.startsWith(CORE_PREFIX)) {
-    return `${path32} is teleclaude's own (/health and /_tc/ are reserved)`;
+  if (path33 === HEALTH_PATH || path33 === "/_tc" || path33.startsWith(CORE_PREFIX)) {
+    return `${path33} is teleclaude's own (/health and /_tc/ are reserved)`;
   }
   return void 0;
 }
@@ -55940,8 +64147,8 @@ var HttpRoutes = class {
     this.#routes.set(definition.path, { owner, definition });
   }
   /** Removes a route (an extension turned off). */
-  remove(path32) {
-    this.#routes.delete(path32);
+  remove(path33) {
+    this.#routes.delete(path33);
   }
   /** The route at a path under the base path: exact, else one segment under one that takes them. */
   match(subPath) {
@@ -56000,7 +64207,7 @@ function limitBody(source, cap, declared, onChunk) {
 __name(limitBody, "limitBody");
 
 // src/switchboard/one-shot-links.ts
-import { createHash as createHash7, randomBytes as randomBytes13 } from "node:crypto";
+import { createHash as createHash7, randomBytes as randomBytes14 } from "node:crypto";
 var ONE_SHOT_LINKS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS one_shot_links (
     token_hash  TEXT    PRIMARY KEY,
@@ -56031,7 +64238,7 @@ function shortHash(token) {
 }
 __name(shortHash, "shortHash");
 function newLinkToken() {
-  return randomBytes13(32).toString("base64url");
+  return randomBytes14(32).toString("base64url");
 }
 __name(newLinkToken, "newLinkToken");
 var LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -56077,7 +64284,7 @@ var OneShotLinkStore = class {
       spec = {};
     }
     return {
-      kind: row.kind === "secret" ? "secret" : "upload",
+      kind: row.kind === "secret" || row.kind === "envoy" ? row.kind : "upload",
       userId: row.user_id,
       ...row.chat_id !== null && { chatId: row.chat_id },
       ...row.identity !== null && { identity: row.identity },
@@ -56205,8 +64412,8 @@ function classifySendFailure(error2) {
     return { kind: "other" };
   }
   const cause = record4.error ?? record4.cause;
-  const code5 = typeof record4.code === "string" ? record4.code : cause?.code;
-  if (record4.name === "HttpError" || typeof code5 === "string" && NETWORK_CODES.has(code5) || /fetch failed|network|socket hang up/i.test(text9)) {
+  const code6 = typeof record4.code === "string" ? record4.code : cause?.code;
+  if (record4.name === "HttpError" || typeof code6 === "string" && NETWORK_CODES.has(code6) || /fetch failed|network|socket hang up/i.test(text9)) {
     return { kind: "retry" };
   }
   return { kind: "other" };
@@ -56285,9 +64492,10 @@ __name(sendTeapot, "sendTeapot");
 // src/switchboard/drops.ts
 var DROP_PATH = "/_tc/drop";
 function uploadFolder(dir, token, at) {
-  return path16.join(dir, `${new Date(at).toISOString().slice(0, 10)}-${shortHash(token)}`);
+  return path17.join(dir, `${new Date(at).toISOString().slice(0, 10)}-${shortHash(token)}`);
 }
 __name(uploadFolder, "uploadFolder");
+var ENVOY_ANSWER_MAX_BYTES = 256;
 function answerJson(status, value) {
   return {
     status,
@@ -56429,6 +64637,50 @@ var Drops = class {
     };
   }
   /**
+   * Mints the page of an envoy login's question (docs/envoy.md#logging-in-from-the-bot) for the
+   * bot's owner: a Mini App page (`web_app`, opened from the owner's private chat), never the
+   * bot's main Mini App. It lasts as a secret link does, and works once; the answer goes to the
+   * envoy ({@link DropsDeps.envoyAnswer}), never to a file, the store, a log or a session. The URL
+   * goes into the dialogue's button only; `hash` ends it ({@link endEnvoy}).
+   */
+  mintEnvoy(spec) {
+    const userId = this.#deps.ownerId;
+    const now = this.#now();
+    if (this.#deps.store.countSince(userId, now - 36e5) >= OWNER_LINKS_PER_HOUR2) {
+      throw new Error(
+        `too many links for the owner in the last hour (${OWNER_LINKS_PER_HOUR2}); try again later`
+      );
+    }
+    const token = newLinkToken();
+    const hash = hashLinkToken(token);
+    const expiresAt = now + DEFAULT_SECRET_EXPIRY_MS;
+    this.#deps.store.add(hash, {
+      kind: "envoy",
+      userId,
+      label: ENVOY_LABELS[spec.ask],
+      spec: {
+        login: spec.login,
+        ask: spec.ask,
+        ...spec.hint !== void 0 && { hint: spec.hint },
+        ...spec.retry === true && { retry: true }
+      },
+      createdAt: now,
+      expiresAt
+    });
+    this.#deps.events.info("links.envoy_minted", "an envoy login's page was made", {
+      link: hash.slice(0, 8),
+      ask: spec.ask
+    });
+    return { url: `${this.#deps.publicUrl}${DROP_PATH}/${token}`, hash, expiresAt };
+  }
+  /** Ends an envoy login's page (its login moved on or ended): it answers 409 from now on. */
+  endEnvoy(hash) {
+    const link = this.#deps.store.get(hash);
+    if (link?.kind === "envoy" && link.state !== "used") {
+      this.#deps.store.finish(hash, this.#now());
+    }
+  }
+  /**
    * Takes the buttons off links that expired unused (their messages say they
    * expired), forgets links that ended a while ago, and uploads older than
    * `keep-uploads`.
@@ -56446,7 +64698,7 @@ var Drops = class {
     const dir = this.#deps.uploadsDir;
     const entries = await readdir3(dir).catch(() => []);
     for (const entry of entries) {
-      const folder = path16.join(dir, entry);
+      const folder = path17.join(dir, entry);
       const info2 = await lstat5(folder).catch(() => void 0);
       if (info2 === void 0 || !info2.isDirectory() || now - info2.mtimeMs < keep) {
         continue;
@@ -56478,32 +64730,32 @@ var Drops = class {
   async #secretTarget(target, label, short4) {
     const roots = await this.#secretRoots();
     if (target === void 0) {
-      return path16.join(roots[0], `${secretNameFrom(label)}-${short4}`);
+      return path17.join(roots[0], `${secretNameFrom(label)}-${short4}`);
     }
     if (!target.startsWith("/")) {
       if (!SECRET_NAME.test(target)) {
         throw new SecretTargetError(`${target} is not a file name (letters, digits, ., _, -)`);
       }
-      return path16.join(roots[0], target);
+      return path17.join(roots[0], target);
     }
     return await this.#checkTarget(target, roots);
   }
   /** An absolute target's real folder must be an allowed one (or inside one); not a link itself. */
   async #checkTarget(target, roots) {
-    const name = path16.basename(target);
+    const name = path17.basename(target);
     if (name === "" || name === "." || name === "..") {
       throw new SecretTargetError(`${target} names no file`);
     }
-    const folder = await realpath(path16.dirname(target)).catch(() => void 0);
+    const folder = await realpath(path17.dirname(target)).catch(() => void 0);
     if (folder === void 0) {
-      throw new SecretTargetError(`${path16.dirname(target)} doesn't exist`);
+      throw new SecretTargetError(`${path17.dirname(target)} doesn't exist`);
     }
-    if (!roots.some((root) => folder === root || folder.startsWith(`${root}${path16.sep}`))) {
+    if (!roots.some((root) => folder === root || folder.startsWith(`${root}${path17.sep}`))) {
       throw new SecretTargetError(
         `${target} is outside the folders a secret may be written to: the bot's secrets folder and apps.links.secret-folders`
       );
     }
-    const final = path16.join(folder, name);
+    const final = path17.join(folder, name);
     const existing = await lstat5(final).catch(() => void 0);
     if (existing !== void 0 && !existing.isFile()) {
       throw new SecretTargetError(`${final} is there and isn't a plain file`);
@@ -56532,7 +64784,14 @@ var Drops = class {
       request.discard();
       const expiresText = `${new Date(link.expiresAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
       const max = Number(link.spec.maxBytes) || this.maxUploadBytes;
-      const answer2 = link.kind === "secret" ? secretPage({
+      const answer2 = link.kind === "envoy" ? envoyPage({
+        label: link.label,
+        ask: envoyAskOf(link),
+        ...typeof link.spec.hint === "string" && { hint: link.spec.hint },
+        retry: link.spec.retry === true,
+        expiresText,
+        expiresAt: link.expiresAt
+      }) : link.kind === "secret" ? secretPage({
         label: link.label,
         maxBytes: SECRET_MAX_BYTES,
         expiresText,
@@ -56551,7 +64810,77 @@ var Drops = class {
       request.discard();
       return failure2(403, "This must come from the link's own page.");
     }
-    return link.kind === "secret" ? await this.#secret(request, hash, link) : await this.#upload(request, token, hash, link);
+    return link.kind === "envoy" ? await this.#envoy(request, hash, link) : link.kind === "secret" ? await this.#secret(request, hash, link) : await this.#upload(request, token, hash, link);
+  }
+  /**
+   * An answer to an envoy login's question: only from the owner, in the Mini App Telegram opened
+   * (its launch data checked), one short line, passed to the envoy and nowhere else. Its buffer is
+   * zeroed once passed on; a log line names the link and the question, never the answer.
+   */
+  async #envoy(request, hash, link) {
+    const check = this.#deps.checkInitData;
+    const raw = request.headers["x-init-data"];
+    const launch = check === void 0 || raw === void 0 ? void 0 : check(raw, this.#now());
+    if (launch?.ok !== true || launch.data.userId !== link.userId) {
+      request.discard();
+      this.#deps.events.warn("links.envoy_refused", "an envoy login's page refused an answer", {
+        link: hash.slice(0, 8),
+        why: launch === void 0 ? "no launch data" : launch.ok ? "another person" : launch.reason
+      });
+      return failure2(403, "Open this page from its button in your chat with the bot.");
+    }
+    if (request.length === void 0 || request.length === 0) {
+      request.discard();
+      return failure2(411, "Nothing was entered.");
+    }
+    if (request.length > ENVOY_ANSWER_MAX_BYTES) {
+      request.discard();
+      return failure2(413, "That is too long.");
+    }
+    const login = typeof link.spec.login === "string" ? link.spec.login : void 0;
+    const pass = this.#deps.envoyAnswer;
+    if (login === void 0 || pass === void 0) {
+      request.discard();
+      return failure2(410, "This login has ended. Start a new one with /envoy.");
+    }
+    if (!this.#deps.store.claim(hash, this.#now())) {
+      request.discard();
+      return failure2(409, "This page was used already, or is being used right now.");
+    }
+    const chunks = [];
+    let value;
+    try {
+      for await (const chunk2 of request.body(ENVOY_ANSWER_MAX_BYTES)) {
+        chunks.push(chunk2);
+      }
+      value = Buffer.concat(chunks);
+      const text9 = value.toString("utf8").trim();
+      if (!LOGIN_ANSWER.test(text9)) {
+        this.#deps.store.release(hash);
+        return failure2(
+          400,
+          "That can't be passed on: it takes one line of plain characters (letters, digits, spaces and punctuation, without accents)."
+        );
+      }
+      if (!pass(login, text9)) {
+        this.#deps.store.finish(hash, this.#now());
+        return failure2(410, "This login has ended. Start a new one with /envoy.");
+      }
+      this.#deps.store.finish(hash, this.#now());
+      this.#deps.events.info("links.envoy_answered", "an envoy login's question was answered", {
+        link: hash.slice(0, 8),
+        ask: envoyAskOf(link)
+      });
+      return answerJson(200, { ok: true });
+    } catch (error2) {
+      this.#deps.store.release(hash);
+      return error2 instanceof BodyTooLarge ? failure2(413, "That is too long.") : failure2(400, "It was cut off. Try again.");
+    } finally {
+      value?.fill(0);
+      for (const chunk2 of chunks) {
+        chunk2.fill(0);
+      }
+    }
   }
   /** Edits the messages of links that expired unused: their buttons go. */
   async sweepExpired() {
@@ -56662,7 +64991,7 @@ var Drops = class {
     }
     const at = this.#now();
     const folder = uploadFolder(this.#deps.uploadsDir, token, at);
-    const final = path16.join(folder, name);
+    const final = path17.join(folder, name);
     const part2 = `${final}.part`;
     try {
       await mkdir4(this.#deps.uploadsDir, { recursive: true, mode: 448 });
@@ -56763,9 +65092,9 @@ var Drops = class {
   }
 };
 async function writeOnce(target, value) {
-  const temp = path16.join(
-    path16.dirname(target),
-    `.${path16.basename(target)}.${randomBytes14(6).toString("hex")}.tmp`
+  const temp = path17.join(
+    path17.dirname(target),
+    `.${path17.basename(target)}.${randomBytes15(6).toString("hex")}.tmp`
   );
   const handle2 = await open4(temp, "wx", 384);
   try {
@@ -56797,6 +65126,17 @@ function describeSpan(ms) {
   return `${Math.round(hours / 24)} days`;
 }
 __name(describeSpan, "describeSpan");
+var ENVOY_LABELS = {
+  "api-hash": "Your app's api_hash",
+  phone: "The account's phone number",
+  code: "The login code",
+  password: "Your two-step verification password"
+};
+function envoyAskOf(link) {
+  const ask = link.spec.ask;
+  return LOGIN_ASKS.includes(ask) ? ask : "code";
+}
+__name(envoyAskOf, "envoyAskOf");
 
 // src/switchboard/edits.ts
 var OLD_MESSAGE_MS = 24 * 60 * 60 * 1e3;
@@ -56873,6 +65213,1473 @@ var EditRelay = class {
     this.#pending.clear();
   }
 };
+
+// src/switchboard/envoy-backfill.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { stat as stat6 } from "node:fs/promises";
+var drained = /* @__PURE__ */ __name((run4) => run4.notes === void 0 || run4.notes.pending.length === 0 && !run4.notes.inFlight, "drained");
+var esc = /* @__PURE__ */ __name((text9) => text9.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), "esc");
+function sinceText(since) {
+  return since === void 0 ? "all of their history" : `since ${new Date(since).toISOString().slice(0, 10)}`;
+}
+__name(sinceText, "sinceText");
+function parseBackfillArgs(text9, byUsername) {
+  let sinceMs;
+  const chats = [];
+  for (const word of text9.trim().split(/\s+/).filter((each) => each !== "")) {
+    if (/^\d+[hdwmy]$/i.test(word) && sinceMs === void 0 && chats.length === 0) {
+      sinceMs = parseDuration(word, "the span back");
+      continue;
+    }
+    if (/^\d+$/.test(word)) {
+      const id2 = Number(word);
+      if (!Number.isSafeInteger(id2) || id2 <= 0) {
+        return { error: `${word} is not a user id` };
+      }
+      chats.push(id2);
+      continue;
+    }
+    const username = /^@?([A-Za-z0-9_]{4,32})$/.exec(word)?.[1];
+    const id = username === void 0 ? void 0 : byUsername(username);
+    if (id === void 0) {
+      return {
+        error: `${word} is no chat of secretary mode's record: name a chat by its user id, or by an @username the record knows. Usage: /backfill [3m] [@chat or id ...]`
+      };
+    }
+    chats.push(id);
+  }
+  return { ...sinceMs !== void 0 && { sinceMs }, chats };
+}
+__name(parseBackfillArgs, "parseBackfillArgs");
+var EnvoyBackfills = class {
+  static {
+    __name(this, "EnvoyBackfills");
+  }
+  #deps;
+  #run;
+  /** A run the owner asked for while a lazy one runs: it starts next. */
+  #queued;
+  /** The runs whose notes are being transcribed, oldest first (the reading may have ended). */
+  #transcribing = [];
+  /** A note is with the transcriber. */
+  #feeding = false;
+  /** The chats a lazy backfill waits to take, by account. */
+  #pending = /* @__PURE__ */ new Map();
+  /** The chats a lazy backfill took since the switchboard started (`account chat`): never again. */
+  #taken = /* @__PURE__ */ new Set();
+  /** The last lazy failure the owner was told of: the same one isn't told again in a row. */
+  #lastLazyFailure;
+  #downloads = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  #id() {
+    return (this.#deps.newId ?? (() => randomUUID2().replaceAll("-", "")))();
+  }
+  /**
+   * The run under way (and one waiting for it), and the transcription of runs that ended reading,
+   * as lines for the dialogues; none: none.
+   */
+  running() {
+    const lines = [];
+    for (const run5 of this.#transcribing) {
+      if (run5 !== this.#run) {
+        lines.push(`${this.#line(run5)}
+${this.#notesLine(run5)}`);
+      }
+    }
+    const run4 = this.#run;
+    if (run4 !== void 0) {
+      lines.push(
+        run4.notes === void 0 ? this.#line(run4) : `${this.#line(run4)}
+${this.#notesLine(run4)}`
+      );
+      const queued = this.#queued;
+      if (queued !== void 0) {
+        lines.push(`\u23F3 Your backfill of ${queued.chats.length} chat(s) starts after it.`);
+      }
+    }
+    return lines.length === 0 ? void 0 : lines.join("\n");
+  }
+  /** Whether the notes of a run whose reading ended are still being transcribed. */
+  get transcribing() {
+    return this.#transcribing.some((run4) => run4 !== this.#run);
+  }
+  /** Whether runs can transcribe their notes (the bot has a transcriber). */
+  get canTranscribe() {
+    return this.#deps.transcription !== void 0;
+  }
+  /** How a run's notes' transcription stands, as a line. */
+  #notesLine(run4) {
+    const notes = run4.notes;
+    if (notes === void 0) {
+      return "";
+    }
+    const left = notes.pending.length + (notes.inFlight ? 1 : 0);
+    return `\u{1F399} Notes: ${left} queued, ${notes.done} transcribed${notes.failed > 0 ? `, ${notes.failed} failed` : ""}${notes.dropped > 0 ? `, ${notes.dropped} dropped` : ""}`;
+  }
+  /** Whether the run under way is the owner's (a lazy one isn't). */
+  get ownRun() {
+    return this.#run !== void 0 && !this.#run.lazy;
+  }
+  /** How many chats wait for a lazy run. */
+  waiting() {
+    let count4 = 0;
+    for (const chats of this.#pending.values()) {
+      count4 += chats.size;
+    }
+    return count4;
+  }
+  #line(run4) {
+    const head8 = run4.lazy ? "\u26A1 Lazy backfill" : "\u{1F4E5} Backfill";
+    const wait = run4.waiting === void 0 ? "" : ` \xB7 \u23F3 Telegram asked to wait ${run4.waiting} s`;
+    return `${head8} of ${run4.chats} chat(s), ${sinceText(run4.since)}: ${run4.done + run4.failed} done${run4.failed > 0 ? ` (${run4.failed} failed)` : ""}, ${run4.imported} message(s) new in the record, ${run4.present} there already${run4.excluded > 0 ? `, ${run4.excluded} excluded` : ""}${wait}`;
+  }
+  /**
+   * Starts a backfill of these chats (the other users' ids); an error's text when it can't start
+   * (no secretary record, one under way, the envoy not linked).
+   */
+  start(account, chats, options = {}) {
+    if (this.#deps.secretary() === void 0) {
+      return "a backfill imports into secretary mode's record, and this bot keeps none: set secretary: in its config first (docs/secretary.md)";
+    }
+    const unique = [...new Set(chats)];
+    if (unique.length === 0) {
+      return "there are no chats to backfill: secretary mode's record has none yet (name them: /backfill <chat> ...)";
+    }
+    if (options.transcribe === true && this.#deps.transcription === void 0) {
+      return "transcribing the notes needs a transcriber, and this bot has none: set transcribe: in its config (docs/transcription.md)";
+    }
+    if (this.#run !== void 0) {
+      if (!this.#run.lazy || this.#queued !== void 0) {
+        return "a backfill is under way already";
+      }
+      this.#queued = {
+        account,
+        chats: unique,
+        ...options.since !== void 0 && { since: options.since },
+        ...options.threadId !== void 0 && { threadId: options.threadId },
+        ...options.transcribe === true && { transcribe: true }
+      };
+      this.#deps.log(`envoy backfill: ${unique.length} chat(s) wait for the lazy run under way`);
+      return void 0;
+    }
+    return this.#begin(account, unique, options, false);
+  }
+  /**
+   * A person wrote in a chat through secretary mode: with the lazy backfill on, a chat no backfill
+   * read yet waits for the next lazy run, which starts at once when none is under way.
+   */
+  lazy(account, chatId3) {
+    const setting = this.#deps.lazySetting?.() ?? { on: false };
+    if (!setting.on || this.#deps.secretary() === void 0) {
+      return;
+    }
+    const key = `${account} ${chatId3}`;
+    if (this.#taken.has(key) || this.#deps.backfilled?.since(account, chatId3) !== void 0) {
+      return;
+    }
+    this.#taken.add(key);
+    const chats = this.#pending.get(account) ?? /* @__PURE__ */ new Set();
+    chats.add(chatId3);
+    this.#pending.set(account, chats);
+    this.#pump();
+  }
+  /** Starts what waits, when no run is under way: the owner's run first, then the lazy chats. */
+  #pump() {
+    if (this.#run !== void 0) {
+      return;
+    }
+    const queued = this.#queued;
+    if (queued !== void 0) {
+      this.#queued = void 0;
+      const error2 = this.#begin(queued.account, queued.chats, queued, false);
+      if (error2 === void 0) {
+        return;
+      }
+      this.#deps.log(`envoy backfill: the backfill that waited didn't start: ${error2}`);
+      void this.#deps.notify?.(`\u{1F4E5} Your backfill that waited didn't start: ${esc(error2)}`);
+    }
+    for (const [account, chats] of this.#pending) {
+      this.#pending.delete(account);
+      const setting = this.#deps.lazySetting?.() ?? { on: false };
+      if (!setting.on || chats.size === 0) {
+        continue;
+      }
+      const since = setting.spanMs === void 0 ? void 0 : this.#deps.now() - setting.spanMs;
+      const error2 = this.#begin(account, [...chats], { since }, true);
+      if (error2 === void 0) {
+        return;
+      }
+      this.#lazyFailed(`${chats.size} chat(s) waited, and the backfill didn't start: ${error2}`);
+    }
+  }
+  /** Tells the owner a lazy run failed, unless the last failure they heard of was this one. */
+  #lazyFailed(text9) {
+    this.#deps.log(`envoy lazy backfill: ${text9}`);
+    const reason = text9.replace(/^\d+ /, "");
+    if (this.#lastLazyFailure === reason) {
+      return;
+    }
+    this.#lastLazyFailure = reason;
+    void this.#deps.notify?.(`\u26A1 Lazy backfill: ${esc(text9)}`).catch(
+      (error2) => this.#deps.log(
+        `envoy lazy backfill: telling the owner failed: ${error2.message}`
+      )
+    );
+  }
+  #begin(account, unique, options, lazy) {
+    const transcribe = !lazy && options.transcribe === true && this.#deps.transcription !== void 0;
+    const id = this.#id();
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start("envoy backfill", {
+      kind: "internal",
+      parent: null,
+      attributes: {
+        "teleclaude.envoy.account": account,
+        "teleclaude.envoy.backfill.chats": unique.length,
+        "teleclaude.envoy.backfill.since": options.since !== void 0,
+        "teleclaude.envoy.backfill.lazy": lazy,
+        "teleclaude.envoy.backfill.transcribe": transcribe,
+        ...lazy && this.#deps.includeUserIds === true && {
+          "teleclaude.envoy.backfill.chat_ids": unique.map(String)
+        }
+      }
+    });
+    const event = {
+      type: "envoy-history",
+      account,
+      run: id,
+      chats: unique,
+      ...options.since !== void 0 && { since: options.since }
+    };
+    const sent = span === void 0 || tracer === void 0 ? this.#deps.send(account, event) : tracer.run(span, () => this.#deps.send(account, event));
+    if (!sent) {
+      span?.setAttribute("teleclaude.outcome", "not-linked");
+      span?.fail("not-linked");
+      span?.end();
+      return "the envoy isn't linked to this bot now: is it running?";
+    }
+    this.#run = {
+      id,
+      account,
+      chats: unique.length,
+      lazy,
+      ...options.since !== void 0 && { since: options.since },
+      ...options.threadId !== void 0 && { threadId: options.threadId },
+      done: 0,
+      failed: 0,
+      imported: 0,
+      present: 0,
+      excluded: 0,
+      fromCache: 0,
+      fetched: 0,
+      waited: 0,
+      unhanded: /* @__PURE__ */ new Set(),
+      ...span !== void 0 && { span },
+      ...transcribe && {
+        notes: {
+          pending: [],
+          inFlight: false,
+          queued: 0,
+          done: 0,
+          failed: 0,
+          dropped: 0,
+          open: /* @__PURE__ */ new Map(),
+          held: /* @__PURE__ */ new Set()
+        }
+      }
+    };
+    if (this.#run.notes !== void 0) {
+      this.#transcribing.push(this.#run);
+    }
+    this.#deps.log(
+      `envoy ${lazy ? "lazy " : ""}backfill: ${unique.length} chat(s) of account ${account} asked${transcribe ? ", its notes transcribed" : ""}`
+    );
+    if (!lazy) {
+      this.#show(this.#run);
+    }
+    return void 0;
+  }
+  /**
+   * Drops the notes the runs that ended reading still wait to transcribe (the one in flight
+   * finishes); false when none were being transcribed.
+   */
+  stopTranscribing() {
+    const draining = this.#transcribing.filter((run4) => run4 !== this.#run);
+    for (const run4 of draining) {
+      this.#drop(run4);
+    }
+    return draining.length > 0;
+  }
+  /**
+   * Stops the run under way (the envoy is told) and drops the notes it queued (the one in flight
+   * finishes); false when there is none.
+   */
+  stop() {
+    const run4 = this.#run;
+    if (run4 === void 0) {
+      return false;
+    }
+    this.#deps.send(run4.account, { type: "envoy-history-cancel", run: run4.id });
+    this.#end(run4, "cancelled", "\u2716 Stopped by you.");
+    return true;
+  }
+  #show(run4, end) {
+    if (run4.lazy) {
+      return;
+    }
+    const line = run4.notes === void 0 ? this.#line(run4) : `${this.#line(run4)}
+${this.#notesLine(run4)}`;
+    const html = end === void 0 ? line : `${line}
+
+${end}`;
+    void this.#deps.progress(html, run4.threadId, run4.id).catch((error2) => {
+      this.#deps.log(`envoy backfill: the progress message failed: ${error2.message}`);
+    });
+  }
+  /** The reading ended (the run counts as done); its notes' transcription may go on. */
+  #end(run4, outcome, text9) {
+    if (this.#run !== run4) {
+      return;
+    }
+    this.#run = void 0;
+    delete run4.waiting;
+    if (outcome === "cancelled" || outcome === "link-closed") {
+      this.#drop(run4);
+    }
+    run4.ended = text9;
+    this.#handOnOrHold(run4, [...run4.unhanded]);
+    run4.span?.setAttribute("teleclaude.outcome", outcome);
+    run4.span?.setAttribute("teleclaude.envoy.backfill.imported", run4.imported);
+    run4.span?.setAttribute("teleclaude.envoy.backfill.present", run4.present);
+    run4.span?.setAttribute("teleclaude.envoy.backfill.excluded", run4.excluded);
+    run4.span?.setAttribute("teleclaude.envoy.backfill.cached", run4.fromCache);
+    run4.span?.setAttribute("teleclaude.envoy.backfill.fetched", run4.fetched);
+    if (run4.waited > 0) {
+      run4.span?.setAttribute("teleclaude.telegram.flood_wait_s", run4.waited);
+    }
+    if (outcome !== "done") {
+      run4.span?.setAttribute("error.type", outcome);
+      run4.span?.fail(outcome);
+    }
+    if (run4.lazy) {
+      if (outcome !== "done" && outcome !== "cancelled") {
+        this.#lazyFailed(
+          `a run of ${run4.chats} chat(s) ended: ${text9.replace(/^❌ It ended: /, "")}`
+        );
+      } else if (run4.failed > 0) {
+        this.#lazyFailed(`${run4.failed} of ${run4.chats} chat(s) couldn't be read`);
+      } else {
+        this.#lastLazyFailure = void 0;
+      }
+    } else {
+      const closing = drained(run4) ? text9 : `${text9}
+\u{1F399} The notes are still being transcribed: the progress message shows how it goes.`;
+      this.#show(run4, closing);
+      this.#deps.progressDone(closing);
+    }
+    this.#deps.log(
+      `envoy ${run4.lazy ? "lazy " : ""}backfill of account ${run4.account}: ${outcome} (${run4.imported} new, ${run4.present} present, ${run4.excluded} excluded, ${run4.failed} chat(s) failed)`
+    );
+    if (drained(run4)) {
+      this.#finish(run4);
+    }
+    this.#pump();
+  }
+  /** The run is over, its transcription too: its span ends, its progress message is left. */
+  #finish(run4) {
+    const at = this.#transcribing.indexOf(run4);
+    if (at >= 0) {
+      this.#transcribing.splice(at, 1);
+    }
+    const notes = run4.notes;
+    if (notes !== void 0) {
+      run4.span?.setAttribute("teleclaude.envoy.backfill.notes.queued", notes.queued);
+      run4.span?.setAttribute("teleclaude.envoy.backfill.notes.transcribed", notes.done);
+      run4.span?.setAttribute("teleclaude.envoy.backfill.notes.failed", notes.failed);
+      run4.span?.setAttribute("teleclaude.envoy.backfill.notes.dropped", notes.dropped);
+      this.#deps.log(
+        `envoy backfill of account ${run4.account}: its notes: ${notes.done} transcribed, ${notes.failed} failed, ${notes.dropped} dropped of ${notes.queued} queued`
+      );
+    }
+    run4.span?.end();
+    this.#deps.progressClosed?.(run4.id);
+  }
+  /** Drops the notes a run still queues (the one in flight finishes); their chats are handed on. */
+  #drop(run4) {
+    const notes = run4.notes;
+    if (notes === void 0 || notes.pending.length === 0) {
+      return;
+    }
+    const dropped = notes.pending.splice(0);
+    notes.dropped += dropped.length;
+    for (const note2 of dropped) {
+      this.#noteFinished(run4, note2.chatId);
+    }
+    this.#deps.log(`envoy backfill: ${dropped.length} note(s) dropped from the transcription`);
+    if (run4.ended !== void 0) {
+      this.#show(run4, run4.ended);
+      if (drained(run4)) {
+        this.#finish(run4);
+      }
+    }
+  }
+  /** One of a chat's notes is finished (transcribed, failed or dropped). */
+  #noteFinished(run4, chatId3) {
+    const notes = run4.notes;
+    const left = (notes.open.get(chatId3) ?? 1) - 1;
+    if (left > 0) {
+      notes.open.set(chatId3, left);
+      return;
+    }
+    notes.open.delete(chatId3);
+    if (notes.held.delete(chatId3)) {
+      this.#handOn(run4, [chatId3]);
+    }
+  }
+  /** Hands these chats on now, or, for a chat whose notes are still queued, once they are done. */
+  #handOnOrHold(run4, chats) {
+    const now = [];
+    for (const chat of chats) {
+      if (run4.notes?.open.has(chat) === true) {
+        run4.unhanded.delete(chat);
+        run4.notes.held.add(chat);
+      } else {
+        now.push(chat);
+      }
+    }
+    this.#handOn(run4, now);
+  }
+  /** Queues the notes of a page just imported that want a transcript, and feeds the transcriber. */
+  #queueNotes(run4, messages) {
+    const notes = run4.notes;
+    const transcription = this.#deps.transcription;
+    if (notes === void 0 || transcription === void 0) {
+      return;
+    }
+    for (const message of messages) {
+      if (message.note === void 0 || !transcription.wants(message.chatId, message.messageId)) {
+        continue;
+      }
+      notes.pending.push({ chatId: message.chatId, messageId: message.messageId });
+      notes.queued += 1;
+      notes.open.set(message.chatId, (notes.open.get(message.chatId) ?? 0) + 1);
+    }
+    this.#feed();
+  }
+  /**
+   * Gives the transcriber the next queued note when none of the runs' is with it: the oldest
+   * run's first. Never awaited: the reading goes on meanwhile.
+   */
+  #feed() {
+    const transcription = this.#deps.transcription;
+    if (this.#feeding || transcription === void 0) {
+      return;
+    }
+    const run4 = this.#transcribing.find((each) => (each.notes?.pending.length ?? 0) > 0);
+    const notes = run4?.notes;
+    const note2 = notes?.pending.shift();
+    if (run4 === void 0 || notes === void 0 || note2 === void 0) {
+      return;
+    }
+    this.#feeding = true;
+    notes.inFlight = true;
+    const go = /* @__PURE__ */ __name(async () => transcription.transcribe(note2.chatId, note2.messageId), "go");
+    const tracer = this.#deps.tracer;
+    const job = run4.span === void 0 || tracer === void 0 ? go() : tracer.run(run4.span, go);
+    void job.then(
+      () => {
+        notes.done += 1;
+      },
+      (error2) => {
+        notes.failed += 1;
+        this.#deps.log(`envoy backfill: transcribing a note failed: ${error2.message}`);
+      }
+    ).finally(() => {
+      this.#feeding = false;
+      notes.inFlight = false;
+      this.#noteFinished(run4, note2.chatId);
+      if (run4.ended === void 0) {
+        this.#show(run4);
+      } else {
+        this.#show(run4, run4.ended);
+        if (drained(run4)) {
+          this.#finish(run4);
+        }
+      }
+      this.#feed();
+    });
+  }
+  /**
+   * A step the envoy told (`account-history`). A page is imported before this resolves, so the
+   * envoy sends the next page after; a step of no run under way is refused (the envoy stops).
+   */
+  async step(account, runId, step) {
+    const run4 = this.#run;
+    if (run4 === void 0 || run4.id !== runId || run4.account !== account) {
+      throw new Error("no such backfill under way");
+    }
+    switch (step.kind) {
+      case "messages": {
+        delete run4.waiting;
+        const exclude = this.#deps.secretary()?.exclude;
+        const kept = [];
+        for (const message of step.messages) {
+          const excluded = excludedBy(exclude, {
+            chatId: message.chatId,
+            chatUsername: message.chatUsername,
+            fromBot: !message.outgoing && message.from?.bot === true,
+            kind: message.kind
+          });
+          if (excluded === void 0) {
+            kept.push(message);
+          } else {
+            run4.excluded += 1;
+          }
+        }
+        const added = this.#deps.importHistory(account, kept, this.#deps.now());
+        if (added > 0) {
+          for (const message of kept) {
+            run4.unhanded.add(message.chatId);
+          }
+        }
+        run4.imported += added;
+        run4.present += kept.length - added;
+        this.#queueNotes(run4, kept);
+        if (step.cached) {
+          run4.fromCache += step.messages.length;
+        } else {
+          run4.fetched += step.messages.length;
+        }
+        return;
+      }
+      case "chat-done":
+        run4.done += 1;
+        this.#deps.backfilled?.record(account, step.chatId, run4.since, this.#deps.now());
+        if (run4.unhanded.has(step.chatId)) {
+          this.#handOnOrHold(run4, [step.chatId]);
+        }
+        this.#show(run4);
+        return;
+      case "chat-failed":
+        run4.failed += 1;
+        this.#deps.log(`envoy backfill: chat ${step.chatId} couldn't be read: ${step.error}`);
+        this.#show(run4);
+        return;
+      case "flood-wait":
+        run4.waiting = step.seconds;
+        run4.waited += step.seconds;
+        this.#show(run4);
+        return;
+      case "done":
+        this.#end(run4, "done", "\u2705 Done.");
+        return;
+      case "failed":
+        this.#end(run4, "failed", `\u274C It ended: ${esc(step.error)}`);
+        return;
+    }
+  }
+  /**
+   * Hands these chats' imported history on to the extensions, in a span of its own under the
+   * run's: the work they start from it is traced under it.
+   */
+  #handOn(run4, chats) {
+    const imported = this.#deps.imported;
+    for (const chat of chats) {
+      run4.unhanded.delete(chat);
+    }
+    if (imported === void 0 || chats.length === 0) {
+      return;
+    }
+    const tracer = this.#deps.tracer;
+    const span = tracer?.start("envoy backfill hand-off", {
+      kind: "producer",
+      ...run4.span !== void 0 && { parent: run4.span },
+      attributes: {
+        "teleclaude.envoy.account": run4.account,
+        "teleclaude.envoy.backfill.chats": chats.length,
+        "teleclaude.envoy.backfill.lazy": run4.lazy,
+        ...run4.lazy && this.#deps.includeUserIds === true && {
+          "teleclaude.envoy.backfill.chat_ids": chats.map(String)
+        }
+      }
+    });
+    const until = this.#deps.now();
+    try {
+      if (span === void 0 || tracer === void 0) {
+        imported(chats, run4.since, until);
+      } else {
+        tracer.run(span, () => imported(chats, run4.since, until));
+      }
+    } catch (error2) {
+      span?.fail(error2.message);
+      this.#deps.log(
+        `envoy backfill: handing on what was imported failed: ${error2.message}`
+      );
+    } finally {
+      span?.end();
+    }
+  }
+  /** The account's link closed: its run and downloads end. */
+  linkClosed(account, why) {
+    const run4 = this.#run;
+    if (run4?.account === account) {
+      this.#end(
+        run4,
+        "link-closed",
+        `\u274C It ended: ${esc(why ?? "the envoy's link to this bot closed")}`
+      );
+    }
+    for (const [request, download] of this.#downloads) {
+      if (download.account === account) {
+        this.#downloads.delete(request);
+        download.reject(new Error(why ?? "the envoy's link to this bot closed"));
+      }
+    }
+  }
+  /**
+   * Downloads a backfilled note's file into `file` (absolute; the envoy creates it) through the
+   * account's envoy; resolves to its size once the envoy says it is done.
+   */
+  async download(account, chatId3, messageId, file) {
+    const request = this.#id();
+    const done = new Promise((resolve2, reject) => {
+      this.#downloads.set(request, { account, resolve: resolve2, reject });
+    });
+    const sent = this.#deps.send(account, {
+      type: "envoy-media",
+      account,
+      request,
+      chatId: chatId3,
+      messageId,
+      file
+    });
+    if (!sent) {
+      this.#downloads.delete(request);
+      throw new Error(`the envoy (account ${account}) isn't linked to this bot now`);
+    }
+    await done;
+    return (await stat6(file)).size;
+  }
+  /** How a download ended (`account-media`). */
+  downloaded(account, request, ok, error2) {
+    const download = this.#downloads.get(request);
+    if (download?.account !== account) {
+      return;
+    }
+    this.#downloads.delete(request);
+    if (ok) {
+      download.resolve();
+    } else {
+      download.reject(new Error(error2 ?? "the envoy couldn't download it"));
+    }
+  }
+};
+
+// src/switchboard/envoy-form.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+function loggedIn(view) {
+  return view.state === "logged-in" || view.state === "flood-wait";
+}
+__name(loggedIn, "loggedIn");
+function entryLabel(view) {
+  if (loggedIn(view)) {
+    return view.username === void 0 ? view.name : `${view.name} (@${view.username})`;
+  }
+  return view.state === void 0 ? view.name : `${view.name} (not logged in)`;
+}
+__name(entryLabel, "entryLabel");
+var DEFAULT_ACCOUNT = "personal";
+var head3 = /* @__PURE__ */ __name((title2) => `\u{1F464} <b>${title2}</b>`, "head");
+var code2 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+function stateLine(link, now) {
+  if (link === void 0) {
+    return "\u2754 The envoy hasn't linked it: it may not be running, or <code>envoy.yaml</code> doesn't name this bot (<code>teleclaude envoy status</code> on the host says).";
+  }
+  const state = link.state?.state;
+  const text9 = (() => {
+    switch (state) {
+      case void 0:
+        return "\u2754 no state told yet";
+      case "logged-in":
+        return "\u{1F7E2} logged in";
+      case "logged-out":
+        return "\u26AA logged out";
+      case "revoked":
+        return "\u26D4 its login was ended (from another device, or it expired)";
+      case "deactivated":
+        return "\u26D4 Telegram says the account is deleted";
+      case "frozen":
+        return "\u{1F9CA} Telegram froze the account: it is read-only";
+      case "flood-wait": {
+        const until = link.state?.until;
+        return until !== void 0 && until > now ? `\u23F3 Telegram asked it to wait (${Math.ceil((until - now) / 1e3)} s more)` : "\u23F3 Telegram asked it to wait";
+      }
+      case "unavailable":
+        return "\u26A0\uFE0F the envoy can't use it (<code>teleclaude envoy status</code> on the host says why)";
+    }
+  })();
+  return link.linked ? text9 : `${text9} \xB7 <i>its link is down now: the envoy may have stopped</i>`;
+}
+__name(stateLine, "stateLine");
+var ASK_TEXT = {
+  "api-hash": "The envoy needs your app's <b>api_hash</b> first (my.telegram.org, API development tools). Enter it on the page: it is kept on the bot's machine for the envoy alone.",
+  phone: "Enter the account's <b>phone number</b> on the page. Telegram then sends a login code to the account's other devices.",
+  code: "Telegram sent a <b>login code</b> to the account's other devices. Enter it on the page, <b>never in this chat</b>: Telegram invalidates a code sent in any chat.",
+  password: "The account has a <b>two-step verification password</b>: enter it on the page. It goes to the envoy for this login and is never stored."
+};
+var MY_TELEGRAM = "https://my.telegram.org";
+var API_TERMS = "https://core.telegram.org/api/terms";
+var ENVOY_DOCS = "https://github.com/zmij/teleclaude/blob/master/docs/envoy.md";
+function guideText(pages) {
+  return [
+    "\u{1F9ED} <b>Set it up</b> \xB7 step 1 of 2: your app's api_id",
+    "",
+    `The envoy logs in to your own Telegram account through an app of yours, registered at <a href="${MY_TELEGRAM}">my.telegram.org</a>:`,
+    "",
+    `1. Open <a href="${MY_TELEGRAM}">my.telegram.org</a> and log in with the account's phone number. The code comes in the Telegram app, from Telegram's own account: type it <b>only on that site</b>, never in a chat.`,
+    "2. Open <b>API development tools</b> and fill in the form: any app title (better without the word \u201CTelegram\u201D), a short name of 5 to 32 letters or digits, the URL left empty, the platform Desktop or Other. Then <b>Create application</b>.",
+    "3. The page shows the <b>api_id</b> (a number; not secret alone) and the <b>api_hash</b> (32 characters, 0\u20139 and a\u2013f; <b>secret</b>).",
+    "",
+    "An account has one app: if you made one before, the page shows it. A bare \u201CERROR\u201D on the form is a known glitch: turn a VPN or an ad blocker off, try another browser, or a plain, short title.",
+    "",
+    `Using the API is under Telegram's <a href="${API_TERMS}">API Terms of Service</a>; keeping to them is yours, as with any client you run. More in <a href="${ENVOY_DOCS}">docs/envoy.md</a>.`,
+    "",
+    pages ? "The api_id goes in this chat; the api_hash goes on a page of its own when the login asks for it, <b>never in a chat</b>." : "The api_id goes in this chat. \u26A0\uFE0F This bot has no Mini App pages (<code>apps.public-url</code>), so the api_hash and a 2FA password go in this chat too, when the login asks: each message is deleted at once (it sits in the chat a moment until then), stored nowhere and passed to the envoy alone. The login is by <b>QR code only</b>: Telegram invalidates a login code sent in any chat."
+  ].join("\n");
+}
+__name(guideText, "guideText");
+function secretsLine(pages) {
+  return pages ? "\u{1F510} What the login asks (the api_hash, a phone number, a code, a 2FA password) goes on a page of its own, never in a chat." : "\u{1F510} This bot has no Mini App pages (<code>apps.public-url</code>), so the api_hash and a 2FA password are sent in this chat: each message is deleted at once (it sits in the chat a moment until then), stored nowhere and passed to the envoy alone. The login is by <b>QR code only</b>: Telegram invalidates a login code sent in any chat.";
+}
+__name(secretsLine, "secretsLine");
+var isChatAsk = /* @__PURE__ */ __name((ask) => ask === "api-hash" || ask === "password", "isChatAsk");
+var CHAT_ASK_TEXT = {
+  "api-hash": "The envoy needs your app's <b>api_hash</b> first (my.telegram.org, API development tools): send it in reply to my prompt below. It is deleted from the chat at once and kept on the bot's machine for the envoy alone.",
+  password: "The account has a <b>two-step verification password</b>: send it in reply to my prompt below. It is deleted from the chat at once, goes to the envoy for this login and is never stored."
+};
+var CHAT_ASK_PROMPT = {
+  "api-hash": "Your app's **api_hash** (my.telegram.org, API development tools): 32 characters, 0 to 9 and a to f. Your message is deleted from the chat at once (it sits there a moment until then), stored nowhere and passed to the envoy alone.",
+  password: "The account's **two-step verification password**. Your message is deleted from the chat at once (it sits there a moment until then), stored nowhere and passed to the envoy for this login alone."
+};
+var CHAT_ASK_BUTTON = {
+  "api-hash": "\u270D\uFE0F Send the api_hash",
+  password: "\u270D\uFE0F Send the password"
+};
+var ASK_BUTTON = {
+  "api-hash": "\u{1F510} Enter the api_hash",
+  phone: "\u{1F4F1} Enter the phone number",
+  code: "\u{1F510} Enter the code",
+  password: "\u{1F510} Enter the password"
+};
+function freeName(accounts) {
+  const taken = new Set(accounts.map((account) => account.name));
+  if (!taken.has(DEFAULT_ACCOUNT)) {
+    return DEFAULT_ACCOUNT;
+  }
+  for (let n = 2; ; n++) {
+    const name = `${DEFAULT_ACCOUNT}-${n}`;
+    if (!taken.has(name)) {
+      return name;
+    }
+  }
+}
+__name(freeName, "freeName");
+function envoyForm(deps) {
+  let active;
+  const endActive = /* @__PURE__ */ __name(async (outcome, tell) => {
+    const left = active;
+    active = void 0;
+    if (left === void 0) {
+      return;
+    }
+    left.unwatch();
+    if (left.page !== void 0) {
+      deps.pages?.end(left.page);
+    }
+    if (tell) {
+      deps.send(left.account, { type: "envoy-login-cancel", login: left.id });
+    }
+    left.span?.setAttribute("teleclaude.outcome", outcome);
+    if (outcome !== "done") {
+      left.span?.setAttribute("error.type", outcome);
+      left.span?.fail(outcome);
+    }
+    left.span?.end();
+    await deps.qr.clear().catch(() => void 0);
+  }, "endActive");
+  const stepSpan = /* @__PURE__ */ __name((name, attributes) => {
+    const tracer = deps.tracer;
+    if (tracer === void 0 || active?.span === void 0) {
+      return;
+    }
+    const span = tracer.start(name, { parent: active.span, attributes });
+    span.end();
+  }, "stepSpan");
+  const onStep = /* @__PURE__ */ __name(async (c, id, step) => {
+    const login = c.state.login;
+    if (login?.id !== id || active?.id !== id) {
+      return;
+    }
+    const ended = /* @__PURE__ */ __name((phase, error2) => {
+      login.phase = phase;
+      login.error = error2;
+    }, "ended");
+    switch (step.kind) {
+      case "qr": {
+        stepSpan("envoy login qr", { "teleclaude.envoy.login.step": "qr" });
+        login.phase = "qr";
+        try {
+          await deps.qr.show(step.url, c.state.threadId);
+        } catch (error2) {
+          c.note(`The QR code couldn't be shown: ${escapeHtml2(error2.message)}`);
+        }
+        return;
+      }
+      case "ask": {
+        const pages = deps.pages;
+        stepSpan("envoy login ask", {
+          "teleclaude.envoy.login.step": "ask",
+          "teleclaude.envoy.login.ask": step.ask,
+          "teleclaude.envoy.login.retry": step.retry === true,
+          "teleclaude.envoy.login.via": pages !== void 0 ? "page" : "chat"
+        });
+        await deps.qr.clear().catch(() => void 0);
+        if (active.page !== void 0) {
+          deps.pages?.end(active.page);
+          delete active.page;
+        }
+        if (pages === void 0) {
+          if (!isChatAsk(step.ask)) {
+            ended(
+              "failed",
+              `the ${step.ask} is entered on a Mini App page, and this bot has no apps.public-url for one. Log in by QR code, or on the host: teleclaude envoy login --phone ${login.account}`
+            );
+            await endActive("no-page", true);
+            return;
+          }
+          login.phase = "ask";
+          login.ask = step.ask;
+          delete login.page;
+          if (step.retry === true) {
+            login.retry = true;
+          } else {
+            delete login.retry;
+          }
+          c.ask(chatAskField(id, step.ask));
+          return;
+        }
+        let page2;
+        try {
+          page2 = pages.mint({
+            login: id,
+            ask: step.ask,
+            ...step.hint !== void 0 && { hint: step.hint },
+            ...step.retry === true && { retry: true }
+          });
+        } catch (error2) {
+          ended("failed", error2.message);
+          await endActive("no-page", true);
+          return;
+        }
+        active.page = page2.hash;
+        login.phase = "ask";
+        login.ask = step.ask;
+        login.page = page2;
+        if (step.retry === true) {
+          login.retry = true;
+        } else {
+          delete login.retry;
+        }
+        return;
+      }
+      case "done": {
+        stepSpan("envoy login done", {
+          "teleclaude.envoy.login.step": "done",
+          "teleclaude.envoy.renamed": step.account !== void 0 && !step.merged,
+          "teleclaude.envoy.merged": step.merged === true
+        });
+        await endActive("done", false);
+        delete c.state.login;
+        const now = step.account ?? login.account;
+        c.state.account = now;
+        const named3 = step.merged === true ? `\u2705 You were logged in already, as ${code2(now)}: one account per Telegram user, so ${code2(login.account)} is merged into it (its new session logged out) and this bot uses ${code2(now)}.` : step.account !== void 0 && step.account !== login.account ? `\u2705 The envoy is logged in to ${code2(now)} (named after your Telegram username; it was ${code2(login.account)}).` : step.kept === "taken" ? `\u2705 The envoy is logged in to ${code2(now)}. It keeps that name: another account in envoy.yaml has your username's.` : `\u2705 The envoy is logged in to ${code2(now)}.`;
+        c.state.done = step.userId === deps.ownerId ? named3 : `\u26A0\uFE0F The envoy logged in to ${code2(now)} as Telegram user ${step.userId}, not as you (the bot's owner): this bot won't use it. Log it out on the host (<code>teleclaude envoy logout ${escapeHtml2(now)}</code>) and log in with your own account.`;
+        c.home();
+        return;
+      }
+      case "failed": {
+        stepSpan("envoy login failed", { "teleclaude.envoy.login.step": "failed" });
+        ended("failed", step.error);
+        await endActive("failed", false);
+        return;
+      }
+    }
+  }, "onStep");
+  const chatAskField = /* @__PURE__ */ __name((id, ask) => ({
+    ask: CHAT_ASK_PROMPT[ask],
+    placeholder: ask === "api-hash" ? "api_hash" : "password",
+    secret: true,
+    // Back to the login's view, which shows how it goes on.
+    stay: true,
+    take: /* @__PURE__ */ __name((text9, ctx) => {
+      const answer2 = text9.trim();
+      if (ask === "api-hash" && !API_HASH.test(answer2)) {
+        return "That isn't an api_hash: it is 32 characters, 0 to 9 and a to f, as my.telegram.org shows it. Your message is deleted; send the api_hash again.";
+      }
+      if (!LOGIN_ANSWER.test(answer2)) {
+        return "That can't be passed on: it takes one line of plain characters (letters, digits, spaces and punctuation, without accents). Your message is deleted.";
+      }
+      const login = ctx.state.login;
+      if (login?.id !== id || active?.id !== id || login.phase !== "ask") {
+        ctx.note("This login has ended: nothing was passed on.");
+        return void 0;
+      }
+      if (!deps.send(login.account, { type: "envoy-login-answer", login: id, answer: answer2 })) {
+        login.phase = "failed";
+        login.error = "the envoy isn't linked to this bot now: is it running?";
+        void endActive("not-linked", false);
+        return void 0;
+      }
+      stepSpan("envoy login answered", { "teleclaude.envoy.login.step": "answered" });
+      login.phase = "answered";
+      delete login.ask;
+      return void 0;
+    }, "take")
+  }), "chatAskField");
+  const startLogin = /* @__PURE__ */ __name(async (ctx, method) => {
+    const account = ctx.state.account;
+    if (account === void 0 || method === "phone" && deps.pages === void 0) {
+      return;
+    }
+    await endActive("replaced", true);
+    const id = (deps.loginId ?? (() => randomUUID3().replaceAll("-", "")))();
+    const span = deps.tracer?.start("envoy login", {
+      kind: "internal",
+      parent: null,
+      attributes: {
+        "teleclaude.envoy.account": account,
+        "teleclaude.envoy.login.method": method
+      }
+    });
+    const unwatch = deps.watch(id, account, {
+      step: /* @__PURE__ */ __name((step) => ctx.later((c) => onStep(c, id, step)), "step"),
+      answered: /* @__PURE__ */ __name(() => ctx.later((c) => {
+        const login = c.state.login;
+        if (login?.id === id && login.phase === "ask") {
+          stepSpan("envoy login answered", { "teleclaude.envoy.login.step": "answered" });
+          login.phase = "answered";
+          delete login.page;
+        }
+      }), "answered")
+    });
+    active = { id, account, unwatch, ...span !== void 0 && { span } };
+    ctx.state.login = { id, account, method, phase: "starting" };
+    const event = { type: "envoy-login", account, login: id, method };
+    const sent = span === void 0 || deps.tracer === void 0 ? deps.send(account, event) : deps.tracer.run(span, () => deps.send(account, event));
+    if (!sent) {
+      ctx.state.login.phase = "failed";
+      ctx.state.login.error = "the envoy isn't linked to this bot now: is it running?";
+      await endActive("not-linked", false);
+    }
+    ctx.open({ id: "login" });
+  }, "startLogin");
+  const cancelLogin = /* @__PURE__ */ __name(async (ctx) => {
+    const login = ctx.state.login;
+    delete ctx.state.login;
+    if (login !== void 0 && login.phase !== "failed") {
+      await endActive("cancelled", true);
+      ctx.state.done = "\u2716 The login is cancelled.";
+    }
+    ctx.home();
+  }, "cancelLogin");
+  const setupSpan = /* @__PURE__ */ __name((step, attributes = {}) => {
+    deps.tracer?.start(`envoy setup ${step}`, {
+      parent: null,
+      attributes: { "teleclaude.envoy.setup.step": step, ...attributes }
+    }).end();
+  }, "setupSpan");
+  const apiIdField = {
+    ask: "The **api_id** of your app (my.telegram.org, API development tools): the number, digits only. Not the api_hash: that goes on a page later, never in a chat.",
+    placeholder: "1234567",
+    secret: true,
+    take: /* @__PURE__ */ __name((text9, ctx) => {
+      const apiId = parseApiId(text9);
+      setupSpan("api-id", { "teleclaude.envoy.setup.valid": apiId !== void 0 });
+      if (apiId === void 0) {
+        return /^[0-9a-f]{32}$/i.test(text9.trim()) ? "That looks like the api_hash: it is deleted from the chat. Treat it as seen: if anyone else could read this chat, make a new app at my.telegram.org. The api_id is the number; send that." : "That isn't an api_id: send the number my.telegram.org shows, digits only.";
+      }
+      const setup = ctx.state.setup;
+      if (setup === void 0) {
+        return void 0;
+      }
+      const pending3 = setup.accounts.find(
+        (account) => account.apiId === apiId && !loggedIn(account)
+      );
+      if (pending3 !== void 0) {
+        setup.name = pending3.name;
+      }
+      const held = setup.accounts.find((account) => account.name === setup.name);
+      if (held !== void 0 && held.apiId !== apiId) {
+        setup.name = freeName(setup.accounts);
+      }
+      setup.apiId = apiId;
+      if (held?.apiId === apiId) {
+        setup.existing = true;
+      } else {
+        delete setup.existing;
+      }
+      setup.stage = "details";
+      return void 0;
+    }, "take")
+  };
+  const newSetup = /* @__PURE__ */ __name(async () => {
+    const accounts = await deps.setup?.accounts().catch(() => []) ?? [];
+    setupSpan("guide", { "teleclaude.envoy.setup.accounts": accounts.length > 0 });
+    return { stage: "guide", name: freeName(accounts), accounts };
+  }, "newSetup");
+  const finishSetup = /* @__PURE__ */ __name(async (ctx, method) => {
+    const setup = ctx.state.setup;
+    const work = deps.setup;
+    if (setup === void 0 || work === void 0 || setup.apiId === void 0) {
+      return;
+    }
+    const name = setup.name;
+    const run4 = /* @__PURE__ */ __name(async (span) => {
+      const outcome = /* @__PURE__ */ __name((value) => {
+        span?.setAttribute("teleclaude.outcome", value);
+        if (value !== "login" && value !== "logged-in") {
+          span?.setAttribute("error.type", value);
+          span?.fail(value);
+        }
+      }, "outcome");
+      const recorded = await work.recordBot(name);
+      if (recorded !== void 0) {
+        outcome("bot-not-recorded");
+        ctx.state.done = `\u26A0\uFE0F The bot's config couldn't name the account: ${escapeHtml2(recorded)}`;
+        return;
+      }
+      const added = await work.addAccount(name, setup.existing === true ? void 0 : setup.apiId);
+      ctx.state.account = name;
+      delete ctx.state.setup;
+      if ("error" in added) {
+        outcome("envoy-refused");
+        ctx.state.done = `\u26A0\uFE0F The bot's config names ${code2(name)} now, but the envoy didn't add it: ${escapeHtml2(added.error)}`;
+        return;
+      }
+      span?.setAttribute("teleclaude.envoy.created", added.created);
+      if (added.link.state !== "linked") {
+        outcome(`link-${added.link.state}`);
+        ctx.state.done = `\u26A0\uFE0F The envoy added ${code2(name)}, but its link to this bot is ${escapeHtml2(added.link.state)}${added.link.reason === void 0 ? "" : `: ${escapeHtml2(added.link.reason)}`}. \u21BB Refresh once it links; <code>teleclaude envoy status</code> on the host says more.`;
+        return;
+      }
+      if (deps.link(name)?.state?.state === "logged-in") {
+        outcome("logged-in");
+        ctx.state.done = `\u2705 This bot uses ${code2(name)} now, which the envoy is logged in to already.`;
+        return;
+      }
+      outcome("login");
+      await startLogin(ctx, method);
+    }, "run");
+    const tracer = deps.tracer;
+    if (tracer === void 0) {
+      await run4(void 0);
+      return;
+    }
+    await tracer.withSpan(
+      "envoy setup",
+      {
+        parent: null,
+        attributes: {
+          "teleclaude.envoy.setup.step": "finish",
+          "teleclaude.envoy.account": name,
+          "teleclaude.envoy.login.method": method,
+          "teleclaude.envoy.setup.existing": setup.existing === true
+        }
+      },
+      run4
+    );
+  }, "finishSetup");
+  const useEntry = /* @__PURE__ */ __name((c, account) => {
+    const held = c.state.setup;
+    if (held === void 0) {
+      return;
+    }
+    setupSpan("existing", { "teleclaude.envoy.setup.logged_in": loggedIn(account) });
+    held.name = account.name;
+    held.apiId = account.apiId;
+    held.existing = true;
+    held.stage = "details";
+  }, "useEntry");
+  const pressed = /* @__PURE__ */ __name((run4) => (ctx) => {
+    delete ctx.state.done;
+    return run4(ctx);
+  }, "pressed");
+  const removeEntry = /* @__PURE__ */ __name(async (c, name) => {
+    const work = deps.setup;
+    if (work === void 0) {
+      c.home();
+      return;
+    }
+    const error2 = await work.removeAccount(name);
+    setupSpan("remove", { "teleclaude.envoy.setup.removed": error2 === void 0 });
+    if (error2 !== void 0) {
+      c.state.done = `\u26A0\uFE0F ${code2(name)} wasn't removed: ${escapeHtml2(error2)}`;
+      c.home();
+      return;
+    }
+    c.state.done = `\u{1F5D1} ${code2(name)} is removed from envoy.yaml.`;
+    if (c.state.account === name) {
+      delete c.state.account;
+    }
+    const account = await deps.account();
+    if (account === void 0) {
+      c.state.setup = await newSetup();
+    } else {
+      c.state.account = account;
+    }
+    c.home();
+  }, "removeEntry");
+  const views = {
+    remove: /* @__PURE__ */ __name((_ctx, ref) => {
+      const name = typeof ref.data === "string" ? ref.data : "";
+      return {
+        html: `${head3(`Remove ${escapeHtml2(name)}?`)}
+
+The entry isn't logged in: the envoy removes it from <code>envoy.yaml</code> with its folder (its api_hash and its audit log), and every bot that names it stops naming it. You can set an account up again here.`,
+        rows: [
+          [
+            {
+              text: `\u{1F5D1} Yes, remove ${name}`,
+              run: pressed((c) => removeEntry(c, name))
+            }
+          ]
+        ],
+        back: "\u2B05\uFE0F Back"
+      };
+    }, "remove"),
+    login: /* @__PURE__ */ __name((ctx) => {
+      const login = ctx.state.login;
+      if (login === void 0) {
+        return { html: `${head3("Log in")}
+
+<i>No login under way.</i>`, rows: [] };
+      }
+      const title2 = `${head3(`Log in: ${escapeHtml2(login.account)}`)} \xB7 ${login.method === "qr" ? "QR code" : "phone"}`;
+      const cancel = { text: "\u2716 Cancel", run: cancelLogin };
+      switch (login.phase) {
+        case "failed":
+          return {
+            html: `${title2}
+
+\u274C The login ended: ${escapeHtml2(login.error ?? "no reason given")}`,
+            rows: [[{ text: "\u2B05\uFE0F Back", run: cancelLogin }]],
+            back: false
+          };
+        case "starting":
+          return {
+            html: `${title2}
+
+<i>Asking the envoy\u2026</i>`,
+            rows: [[cancel]],
+            back: false
+          };
+        case "qr":
+          return {
+            html: `${title2}
+
+Scan the QR code I sent with Telegram on another device logged in to the account: Settings \u2192 Devices \u2192 Link Desktop Device. It is replaced as it expires.`,
+            rows: [[cancel]],
+            back: false
+          };
+        case "answered":
+          return {
+            html: `${title2}
+
+<i>Passed on: waiting for Telegram\u2026</i>`,
+            rows: [[cancel]],
+            back: false
+          };
+        case "ask": {
+          const ask = login.ask ?? "code";
+          const again = login.retry === true ? "\u2757 That wasn't right: try again.\n\n" : "";
+          if (deps.pages === void 0 && isChatAsk(ask)) {
+            const id = login.id;
+            return {
+              html: `${title2}
+
+${again}${CHAT_ASK_TEXT[ask]}`,
+              rows: [
+                [{ text: CHAT_ASK_BUTTON[ask], run: /* @__PURE__ */ __name((c) => c.ask(chatAskField(id, ask)), "run") }],
+                [cancel]
+              ],
+              back: false
+            };
+          }
+          return {
+            html: `${title2}
+
+${again}${ASK_TEXT[ask]}`,
+            rows: [
+              ...login.page === void 0 ? [] : [[{ text: ASK_BUTTON[ask], webApp: login.page.url }]],
+              [cancel]
+            ],
+            back: false
+          };
+        }
+      }
+    }, "login"),
+    logout: /* @__PURE__ */ __name((ctx) => ({
+      html: `${head3(`Log ${escapeHtml2(ctx.state.account ?? "")} out?`)}
+
+The envoy logs the account out of Telegram and deletes its session and its cache; the api_hash and the audit log stay. You can log in again here.`,
+      rows: [
+        [
+          {
+            text: "\u{1F6AA} Yes, log out",
+            run: pressed(async (c) => {
+              const account = c.state.account;
+              if (account === void 0) {
+                c.home();
+                return;
+              }
+              const tracer = deps.tracer;
+              const send = /* @__PURE__ */ __name(() => deps.send(account, { type: "envoy-logout", account }), "send");
+              const sent = tracer === void 0 ? send() : await tracer.withSpan(
+                "envoy logout",
+                { parent: null, attributes: { "teleclaude.envoy.account": account } },
+                async () => send()
+              );
+              c.state.done = sent ? "\u{1F6AA} The envoy is logging the account out: \u21BB Refresh to see it." : "The envoy isn't linked to this bot now: nothing was done.";
+              c.home();
+            })
+          }
+        ]
+      ],
+      back: "\u2B05\uFE0F Back"
+    }), "logout")
+  };
+  const fields = /* @__PURE__ */ __name((state) => {
+    const setup = state.setup;
+    if (setup !== void 0) {
+      if (setup.stage === "guide") {
+        return [{ button: "", line: guideText(deps.pages !== void 0), noButton: true }];
+      }
+      return [
+        {
+          button: "",
+          line: "\u{1F9ED} <b>Set it up</b> \xB7 step 2 of 2: log in",
+          noButton: true
+        },
+        {
+          button: "",
+          line: `<b>Account</b>: ${code2(setup.name)} ${setup.existing === true ? "<i>(in envoy.yaml already)</i>" : "<i>(its name in envoy.yaml: rename it there later if you like)</i>"}`,
+          noButton: true
+        },
+        {
+          button: "\u{1F522} api_id",
+          line: `<b>api_id</b>: ${setup.apiId === void 0 ? "<i>not given</i>" : code2(String(setup.apiId))}`,
+          ...setup.existing === true ? { locked: "The account's api_id is in envoy.yaml already." } : { typed: apiIdField }
+        },
+        {
+          button: "",
+          line: `A press below: this bot's config names the account, the envoy adds it to envoy.yaml with this bot, and the login starts${setup.existing === true ? "" : deps.pages !== void 0 ? ": the api_hash on a page first" : ": the api_hash in this chat first, deleted at once"}, then ${deps.pages !== void 0 ? "a QR code to scan or your phone number" : "a QR code to scan (the only way without pages)"}.`,
+          noButton: true
+        }
+      ];
+    }
+    if (state.account === void 0) {
+      return [
+        {
+          button: "",
+          line: "<i>This bot uses no Telegram account: name one in its config (</i><code>envoy: { account }</code><i>) and in </i><code>envoy.yaml</code><i>. See docs/envoy.md.</i>",
+          noButton: true
+        }
+      ];
+    }
+    const running = deps.backfill?.running();
+    const link = deps.link(state.account);
+    const loggedIn2 = link?.state?.state === "logged-in" || link?.state?.state === "flood-wait";
+    return [
+      {
+        button: "",
+        line: `<b>Account</b>: ${code2(state.account)}
+<b>State</b>: ${stateLine(link, deps.now())}${running === void 0 ? "" : `
+${running}`}${loggedIn2 ? "" : `
+
+${secretsLine(deps.pages !== void 0)}`}`,
+        noButton: true
+      }
+    ];
+  }, "fields");
+  const extraRows = /* @__PURE__ */ __name((state) => {
+    const setup = state.setup;
+    if (setup !== void 0) {
+      if (setup.stage === "guide") {
+        return [
+          [
+            { text: "\u{1F310} my.telegram.org", url: MY_TELEGRAM },
+            { text: "\u{1F4D6} docs/envoy.md", url: ENVOY_DOCS }
+          ],
+          [{ text: "\u{1F522} Enter the api_id", run: pressed((c) => c.ask(apiIdField)) }],
+          // Every entry of the registry, whichever bots it serves: joining one adds this bot.
+          ...setup.accounts.map((account2) => [
+            {
+              text: `\u{1F517} Use account ${entryLabel(account2)}`,
+              run: pressed((c) => useEntry(c, account2))
+            },
+            ...account2.state !== void 0 && !loggedIn(account2) ? [
+              {
+                text: `\u{1F5D1} Remove ${account2.name}`,
+                run: pressed((c) => c.open({ id: "remove", data: account2.name }))
+              }
+            ] : []
+          ])
+        ];
+      }
+      const same3 = setup.accounts.filter(
+        (account2) => setup.existing !== true && account2.apiId === setup.apiId && account2.name !== setup.name && loggedIn(account2)
+      );
+      const joined = setup.accounts.find((account2) => account2.name === setup.name);
+      return [
+        ...same3.map((account2) => [
+          {
+            text: `\u{1F517} Use account ${entryLabel(account2)} instead`,
+            run: pressed((c) => useEntry(c, account2))
+          }
+        ]),
+        setup.existing === true && joined !== void 0 && loggedIn(joined) ? [{ text: "\u{1F517} Use this account", run: pressed((c) => finishSetup(c, "qr")) }] : [
+          { text: "\u{1F4F7} Set up, log in by QR code", run: pressed((c) => finishSetup(c, "qr")) },
+          ...deps.pages !== void 0 ? [
+            {
+              text: "\u{1F4F1} Set up, log in by phone",
+              run: pressed((c) => finishSetup(c, "phone"))
+            }
+          ] : []
+        ],
+        [
+          {
+            text: "\u2B05\uFE0F The instructions",
+            run: pressed((c) => {
+              if (c.state.setup !== void 0) {
+                c.state.setup.stage = "guide";
+              }
+            })
+          }
+        ]
+      ];
+    }
+    const account = state.account;
+    const link = account === void 0 ? void 0 : deps.link(account);
+    if (account !== void 0 && link === void 0 && deps.setup !== void 0) {
+      return [
+        [
+          {
+            text: "\u{1F9ED} Set it up here",
+            run: pressed(async (c) => {
+              const setup2 = await newSetup();
+              const held = setup2.accounts.find((each) => each.name === account);
+              setup2.name = account;
+              if (held !== void 0) {
+                setup2.apiId = held.apiId;
+                setup2.existing = true;
+                setup2.stage = "details";
+              }
+              c.state.setup = setup2;
+            })
+          }
+        ]
+      ];
+    }
+    if (link === void 0 || !link.linked) {
+      return [];
+    }
+    if (link.state?.state === "logged-in" || link.state?.state === "flood-wait") {
+      const backfill = deps.backfill;
+      const rows = [];
+      if (backfill !== void 0) {
+        rows.push([
+          {
+            text: "\u{1F4E5} Backfill\u2026",
+            run: pressed((c) => {
+              c.state.done = "\u{1F4E5} /backfill opened below.";
+              backfill.open(c.state.threadId);
+            })
+          }
+        ]);
+      }
+      rows.push([{ text: "\u{1F6AA} Log out", run: pressed((c) => c.open({ id: "logout" })) }]);
+      return rows;
+    }
+    const remove = deps.setup !== void 0 && account !== void 0 ? [
+      [
+        {
+          text: "\u{1F5D1} Remove this account",
+          run: pressed((c) => c.open({ id: "remove", data: account }))
+        }
+      ]
+    ] : [];
+    if (link.state?.state === "unavailable") {
+      return remove;
+    }
+    return [
+      [
+        { text: "\u{1F4F7} Log in with a QR code", run: pressed((c) => startLogin(c, "qr")) },
+        ...deps.pages !== void 0 ? [{ text: "\u{1F4F1} Log in by phone", run: pressed((c) => startLogin(c, "phone")) }] : []
+      ],
+      ...remove
+    ];
+  }, "extraRows");
+  return {
+    name: "envoy",
+    loading: `${head3("Telegram account")}
+
+<i>Looking\u2026</i>`,
+    cancelled: "\u{1F464} Closed: the account stays as it is.",
+    title: /* @__PURE__ */ __name((state) => `${head3("Telegram account")}
+The account of yours the envoy logs in to for this bot (docs/envoy.md).${state.done === void 0 ? "" : `
+
+${state.done}`}`, "title"),
+    fields,
+    extraRows,
+    view: /* @__PURE__ */ __name((ref, ctx) => {
+      const draw = views[ref.id];
+      return draw === void 0 ? { html: "?", rows: [] } : draw(ctx, ref);
+    }, "view"),
+    action: {
+      button: "\u21BB Refresh",
+      run: /* @__PURE__ */ __name(async (state) => {
+        delete state.done;
+        const account = await deps.account();
+        if (account === void 0) {
+          delete state.account;
+          if (deps.setup !== void 0 && state.setup === void 0) {
+            state.setup = await newSetup();
+          }
+        } else {
+          state.account = account;
+          delete state.setup;
+        }
+        return { view: { id: "form" } };
+      }, "run")
+    },
+    init: /* @__PURE__ */ __name(async (input) => {
+      await endActive("replaced", true);
+      const account = await deps.account();
+      const threadId = input.threadId;
+      const setup = account === void 0 && deps.setup !== void 0 ? await newSetup() : void 0;
+      return {
+        state: {
+          ...account !== void 0 && { account },
+          ...threadId !== void 0 && { threadId },
+          ...setup !== void 0 && { setup }
+        }
+      };
+    }, "init")
+  };
+}
+__name(envoyForm, "envoyForm");
 
 // src/switchboard/event-router.ts
 var EventRouter = class {
@@ -57050,7 +66857,7 @@ var EventRouter = class {
 
 // src/switchboard/extensions.ts
 import { mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync5 } from "node:fs";
-import path19 from "node:path";
+import path20 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
@@ -57098,16 +66905,16 @@ __name(checkCaps, "checkCaps");
 
 // src/switchboard/handoff.ts
 import { mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync2, rmdirSync, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import path17 from "node:path";
+import path18 from "node:path";
 function handoffPath(storeFile, extension) {
-  const dir = path17.dirname(storeFile);
-  const base = path17.basename(storeFile, ".sqlite");
-  return path17.join(dir, `${base}.handoff`, `${extension}.json`);
+  const dir = path18.dirname(storeFile);
+  const base = path18.basename(storeFile, ".sqlite");
+  return path18.join(dir, `${base}.handoff`, `${extension}.json`);
 }
 __name(handoffPath, "handoffPath");
 function writeHandoff(storeFile, extension, data) {
   const file = handoffPath(storeFile, extension);
-  mkdirSync3(path17.dirname(file), { recursive: true, mode: 448 });
+  mkdirSync3(path18.dirname(file), { recursive: true, mode: 448 });
   const temporary = `${file}.${process.pid}.tmp`;
   writeFileSync2(temporary, `${JSON.stringify(data)}
 `, { mode: 384 });
@@ -57131,21 +66938,21 @@ function removeHandoff(storeFile, extension) {
   const file = handoffPath(storeFile, extension);
   rmSync2(file, { force: true });
   try {
-    rmdirSync(path17.dirname(file));
+    rmdirSync(path18.dirname(file));
   } catch {
   }
 }
 __name(removeHandoff, "removeHandoff");
 
 // src/switchboard/settings-edit.ts
-var import_yaml4 = __toESM(require_dist(), 1);
+var import_yaml6 = __toESM(require_dist(), 1);
 import { readFileSync as readFileSync4 } from "node:fs";
 
 // src/shared/config-edit.ts
-var import_yaml3 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes15 } from "node:crypto";
-import { chmod as chmod3, open as open5, readFile as readFile7, rename as rename5, rm as rm7, stat as stat6 } from "node:fs/promises";
-import path18 from "node:path";
+var import_yaml5 = __toESM(require_dist(), 1);
+import { randomBytes as randomBytes16 } from "node:crypto";
+import { chmod as chmod3, open as open5, readFile as readFile7, rename as rename5, rm as rm7, stat as stat7 } from "node:fs/promises";
+import path19 from "node:path";
 var ConfigEditError = class extends Error {
   static {
     __name(this, "ConfigEditError");
@@ -57156,9 +66963,9 @@ function backupStamp(ms) {
 }
 __name(backupStamp, "backupStamp");
 async function replaceFile(file, text9, mode) {
-  const temp = path18.join(
-    path18.dirname(file),
-    `.${path18.basename(file)}.${randomBytes15(6).toString("hex")}.tmp`
+  const temp = path19.join(
+    path19.dirname(file),
+    `.${path19.basename(file)}.${randomBytes16(6).toString("hex")}.tmp`
   );
   const handle2 = await open5(temp, "wx", 384);
   try {
@@ -57188,16 +66995,16 @@ async function writeExclusive(file, text9) {
 __name(writeExclusive, "writeExclusive");
 async function readConfigDocument(file) {
   const original = await readFile7(file, "utf8");
-  const info2 = await stat6(file);
-  const doc = (0, import_yaml3.parseDocument)(original, { keepSourceTokens: false });
+  const info2 = await stat7(file);
+  const doc = (0, import_yaml5.parseDocument)(original, { keepSourceTokens: false });
   if (doc.errors.length > 0) {
     throw new ConfigEditError(`${file} has YAML errors; fix them first`);
   }
   return { original, mode: info2.mode, doc };
 }
 __name(readConfigDocument, "readConfigDocument");
-function documentText(doc) {
-  return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+function documentText(doc, original) {
+  return preservingText(original, doc);
 }
 __name(documentText, "documentText");
 async function writeConfigEdit(input) {
@@ -57246,7 +67053,7 @@ var SettingsEditor = class {
     const { configFile, section } = this.#deps;
     const config = await readConfigDocument(configFile);
     const entry = config.doc.getIn(section, true);
-    if (!(0, import_yaml4.isMap)(entry)) {
+    if (!(0, import_yaml6.isMap)(entry)) {
       throw new ConfigEditError(
         `${section.join(".")} isn't in ${configFile} (a bot from managed-bots.yaml has no section to edit)`
       );
@@ -57255,7 +67062,7 @@ var SettingsEditor = class {
     const settings = settingsFile === void 0 ? void 0 : { file: settingsFile, ...await readConfigDocument(settingsFile) };
     const files = /* @__PURE__ */ new Map();
     const target = /* @__PURE__ */ __name((key, prefer) => {
-      const settingsMap = settings !== void 0 && (0, import_yaml4.isMap)(settings.doc.contents);
+      const settingsMap = settings !== void 0 && (0, import_yaml6.isMap)(settings.doc.contents);
       const inSettings = settingsMap && (settings.doc.contents.has(key) || prefer && !entry.has(key));
       const source = inSettings && settings !== void 0 ? settings : { file: configFile, ...config };
       let edit = files.get(source.file);
@@ -57271,11 +67078,11 @@ var SettingsEditor = class {
         throw new ConfigEditError("an edit names no key");
       }
       const { edit, base } = target(top, change.preferSettings === true);
-      apply(edit.doc, [...base, ...change.path], change);
+      apply2(edit.doc, [...base, ...change.path], change);
     }
     const plan = [...files.values()];
     for (const edit of plan) {
-      edit.text = documentText(edit.doc);
+      edit.text = documentText(edit.doc, edit.original);
     }
     const changed = plan.filter((edit) => edit.text !== edit.original).sort((a, b) => Number(b.file === configFile) - Number(a.file === configFile));
     if (changed.length === 0) {
@@ -57343,7 +67150,7 @@ var SettingsEditor = class {
     return bot;
   }
 };
-function apply(doc, keys, change) {
+function apply2(doc, keys, change) {
   if (change.value === void 0) {
     if (doc.hasIn(keys)) {
       doc.deleteIn(keys);
@@ -57352,27 +67159,27 @@ function apply(doc, keys, change) {
   }
   if (change.ifAbsent === true && doc.hasIn(keys)) {
     const node2 = doc.getIn(keys, true);
-    if (!((0, import_yaml4.isScalar)(node2) && node2.value === null)) {
+    if (!((0, import_yaml6.isScalar)(node2) && node2.value === null)) {
       return;
     }
   }
   ensureParents(doc, keys);
   const node = doc.getIn(keys, true);
   const scalar = change.value === null || ["string", "number", "boolean"].includes(typeof change.value);
-  if ((0, import_yaml4.isScalar)(node) && scalar) {
+  if ((0, import_yaml6.isScalar)(node) && scalar) {
     node.value = change.value;
     return;
   }
   doc.setIn(keys, doc.createNode(change.value));
 }
-__name(apply, "apply");
+__name(apply2, "apply");
 function ensureParents(doc, keys) {
   for (let length = 1; length < keys.length; length++) {
     const at = keys.slice(0, length);
     const node = doc.getIn(at, true);
-    if (node === void 0 || (0, import_yaml4.isScalar)(node) && node.value === null) {
-      doc.setIn(at, new import_yaml4.YAMLMap());
-    } else if (!(0, import_yaml4.isMap)(node)) {
+    if (node === void 0 || (0, import_yaml6.isScalar)(node) && node.value === null) {
+      doc.setIn(at, new import_yaml6.YAMLMap());
+    } else if (!(0, import_yaml6.isMap)(node)) {
       throw new ConfigEditError(`${at.join(".")} isn't a map; fix it first`);
     }
   }
@@ -57411,7 +67218,7 @@ function bundledLoader(distDir) {
     if (!EXTENSION_NAME.test(name)) {
       return void 0;
     }
-    return importExtension(path19.join(distDir, "extensions", `${name}.mjs`));
+    return importExtension(path20.join(distDir, "extensions", `${name}.mjs`));
   };
 }
 __name(bundledLoader, "bundledLoader");
@@ -57426,7 +67233,7 @@ function withExtensionPaths(paths, fallback) {
     if (dir === void 0) {
       return fallback(name);
     }
-    const file = path19.join(dir, PATH_EXTENSION_MODULE);
+    const file = path20.join(dir, PATH_EXTENSION_MODULE);
     const definition = await importExtension(file);
     if (definition === void 0) {
       throw new Error(`${file} is not there (extension-paths.${name})`);
@@ -57444,7 +67251,7 @@ function withPathManifests(paths, bundled) {
     manifests.delete(name);
     let text9;
     try {
-      text9 = readFileSync5(path19.join(dir, PATH_EXTENSION_MANIFEST), "utf8");
+      text9 = readFileSync5(path20.join(dir, PATH_EXTENSION_MANIFEST), "utf8");
     } catch {
       continue;
     }
@@ -57454,7 +67261,7 @@ function withPathManifests(paths, bundled) {
 }
 __name(withPathManifests, "withPathManifests");
 function bundledManifests(distDir) {
-  const dir = path19.join(distDir, "extensions");
+  const dir = path20.join(distDir, "extensions");
   const manifests = /* @__PURE__ */ new Map();
   let files;
   try {
@@ -57467,7 +67274,7 @@ function bundledManifests(distDir) {
     if (!EXTENSION_NAME.test(name)) {
       continue;
     }
-    const parsed = JSON.parse(readFileSync5(path19.join(dir, file), "utf8"));
+    const parsed = JSON.parse(readFileSync5(path20.join(dir, file), "utf8"));
     manifests.set(name, parsed);
   }
   return manifests;
@@ -58111,9 +67918,9 @@ var ExtensionHost = class {
   }
   /** An extension's file of its own, in the bot's data folder. */
   dataPath(extension, file) {
-    const dir = path19.join(this.#deps.dataDir, `${this.#deps.bot.fileKey}.ext`, extension);
+    const dir = path20.join(this.#deps.dataDir, `${this.#deps.bot.fileKey}.ext`, extension);
     mkdirSync4(dir, { recursive: true, mode: 448 });
-    return path19.join(dir, path19.basename(file));
+    return path20.join(dir, path20.basename(file));
   }
   #source(extension, definition) {
     if (!EXTENSION_NAME.test(definition.name)) {
@@ -58609,7 +68416,7 @@ ${loaded.skills.join("\n\n")}`);
     }
   }
   /** A press of an extension's button: handled (true), or not one of theirs. */
-  async onPress(data, press, answer2, ephemeral) {
+  async onPress(data, press, answer2, ephemeral, edit) {
     if (!data.startsWith(EXTENSION_BUTTON_PREFIX)) {
       return false;
     }
@@ -58629,6 +68436,9 @@ ${loaded.skills.join("\n\n")}`);
           buttons === void 0 ? void 0 : extensionKeyboard(prefixed(loaded.name, buttons))
         );
       }
+      if (result?.edit !== void 0) {
+        await this.#editPressed(loaded.name, result.edit, edit);
+      }
       await answer2(result?.toast, result?.alert);
     } catch (error2) {
       this.#deps.events.warn("extension.press_failed", "an extension's button press failed", {
@@ -58639,6 +68449,30 @@ ${loaded.skills.join("\n\n")}`);
     }
     return true;
   }
+  /** A press's `edit` of its own message: done, or logged when it can't be (the toast still goes). */
+  async #editPressed(extension, change, edit) {
+    if (edit === void 0) {
+      this.#deps.events.warn(
+        "extension.press_edit_failed",
+        "an extension's pressed message could not be edited",
+        { extension, error: "this bot can't edit pressed messages" }
+      );
+      return;
+    }
+    try {
+      await edit({
+        ...change.text !== void 0 && { text: change.text },
+        ...change.format !== void 0 && { format: change.format },
+        keyboard: extensionKeyboard(prefixed(extension, change.buttons ?? []))
+      });
+    } catch (error2) {
+      this.#deps.events.warn(
+        "extension.press_edit_failed",
+        "an extension's pressed message could not be edited",
+        { extension, error: error2.message }
+      );
+    }
+  }
   /** Status lines: each extension, on or why off, with its own lines. */
   describe() {
     return [...this.#loaded.values()].flatMap((loaded) => {
@@ -58646,9 +68480,31 @@ ${loaded.skills.join("\n\n")}`);
         return [`extension ${loaded.name}: off (${loaded.error})`];
       }
       const status = this.#statusOf(loaded);
-      const head6 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
-      return [head6, ...(status.lines ?? []).map((line) => `  ${line}`)];
+      const head8 = `extension ${loaded.name}: ${status.ok ? "on" : `on, failing: ${status.problem ?? "unknown"}`}`;
+      return [head8, ...(status.lines ?? []).map((line) => `  ${line}`)];
     });
+  }
+  /**
+   * What the extensions do with history imported into secretary mode's record
+   * (their status's `imports`), for `/backfill`: what follows an import, and
+   * how that work stands now.
+   */
+  importFollowUps() {
+    const follows = [];
+    const progress = [];
+    for (const loaded of this.#loaded.values()) {
+      if (loaded.error !== void 0 || loaded.status === void 0) {
+        continue;
+      }
+      const imports = this.#statusOf(loaded).imports;
+      if (typeof imports?.follows === "string") {
+        follows.push(imports.follows);
+      }
+      if (typeof imports?.progress === "string") {
+        progress.push(imports.progress);
+      }
+    }
+    return { follows, progress };
   }
   /** Each extension's health, for doctor. */
   health() {
@@ -58772,6 +68628,9 @@ function readSecretaryHistory(deps, query) {
     since: query.since,
     until: query.until,
     after: query.after,
+    ...Array.isArray(query.chats) && {
+      chats: query.chats.filter((chat) => Number.isSafeInteger(chat))
+    },
     limit: query.limit
   }).map((row) => ({
     cursor: { chatId: row.chatId, at: row.at, seq: row.seq },
@@ -58883,7 +68742,7 @@ function checkPermissionRequest(request) {
 __name(checkPermissionRequest, "checkPermissionRequest");
 
 // src/switchboard/fan-out.ts
-import { randomBytes as randomBytes16 } from "node:crypto";
+import { randomBytes as randomBytes17 } from "node:crypto";
 function parseFanOut(text9) {
   const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text9);
   if (match === null) {
@@ -58971,7 +68830,7 @@ function recipientsLine(result, definedRoles) {
 }
 __name(recipientsLine, "recipientsLine");
 function newFanOutId() {
-  return `fo-${randomBytes16(6).toString("hex")}`;
+  return `fo-${randomBytes17(6).toString("hex")}`;
 }
 __name(newFanOutId, "newFanOutId");
 var FanOuts = class {
@@ -58994,10 +68853,10 @@ var FanOuts = class {
 };
 
 // src/switchboard/grants.ts
-import { randomBytes as randomBytes18 } from "node:crypto";
+import { randomBytes as randomBytes19 } from "node:crypto";
 
 // src/switchboard/permission-relay.ts
-import { randomBytes as randomBytes17 } from "node:crypto";
+import { randomBytes as randomBytes18 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -59069,13 +68928,13 @@ var PermissionRelay = class {
   }
   /** Requests waiting for an answer, for metrics. */
   get pending() {
-    let count3 = 0;
+    let count4 = 0;
     for (const request of this.#requests.values()) {
       if (request.state === "pending") {
-        count3++;
+        count4++;
       }
     }
-    return count3;
+    return count4;
   }
   stopAll() {
     for (const request of this.#requests.values()) {
@@ -59116,7 +68975,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes17(6).toString("base64url");
+    const nonce = randomBytes18(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -59545,7 +69404,7 @@ var GrantGate = class {
   }
   async #ask(call, grantFor, forText, subject) {
     const id = this.#nextId++;
-    const nonce = randomBytes18(6).toString("base64url");
+    const nonce = randomBytes19(6).toString("base64url");
     const timeoutMs = call.timeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
     const lines = {
       head: `${shorten2(call.ask.what, 64)} for ${forText}`,
@@ -59695,7 +69554,7 @@ Capability: ${call.capability}`,
     clearTimeout(pending3.timer);
     const { call, subject, forText } = pending3;
     let verdict;
-    let head6;
+    let head8;
     if (given === void 0) {
       verdict = {
         outcome: "timed-out",
@@ -59703,7 +69562,7 @@ Capability: ${call.capability}`,
         text: "the owner did not answer in time; it was denied this time, and asking again prompts again",
         for: forText
       };
-      head6 = "\u231B Timed out: denied this time";
+      head8 = "\u231B Timed out: denied this time";
     } else if (given === "once" || given === "no") {
       const allowed = given === "once";
       verdict = {
@@ -59712,7 +69571,7 @@ Capability: ${call.capability}`,
         text: allowed ? "the owner allowed it this once" : "the owner denied it",
         for: forText
       };
-      head6 = allowed ? "\u2705 Allowed once" : "\u274C Denied";
+      head8 = allowed ? "\u2705 Allowed once" : "\u274C Denied";
     } else {
       const allowed = given === "always";
       const stored = allowed ? "allow" : "deny";
@@ -59734,7 +69593,7 @@ Capability: ${call.capability}`,
         text: allowed ? `the owner allowed ${forText} this always` : `the owner denied ${forText} this always`,
         for: forText
       };
-      head6 = allowed ? "\u267E Allowed always" : "\u26D4 Denied always";
+      head8 = allowed ? "\u267E Allowed always" : "\u26D4 Denied always";
     }
     this.#events.info("grants.resolved", "a prompt about a model tool's call was decided", {
       request_id: id,
@@ -59745,7 +69604,7 @@ Capability: ${call.capability}`,
     });
     pending3.settle(verdict);
     const shown = compose2({
-      head: head6,
+      head: head8,
       line: `${pending3.lines.head}
 ${pending3.lines.line}`,
       preview: pending3.lines.preview
@@ -59796,11 +69655,11 @@ ${pending3.lines.line}`,
 };
 
 // src/switchboard/grants-form.ts
-var head2 = /* @__PURE__ */ __name((title2) => `\u{1F511} <b>${title2}</b>`, "head");
-function day(ms) {
+var head4 = /* @__PURE__ */ __name((title2) => `\u{1F511} <b>${title2}</b>`, "head");
+function day2(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
-__name(day, "day");
+__name(day2, "day");
 function buttonName(text9) {
   return text9.length <= 28 ? text9 : `${text9.slice(0, 27)}\u2026`;
 }
@@ -59837,7 +69696,7 @@ function grantsForm(deps) {
       const where = `${grant.source.kind} ${escapeHtml2(grant.source.name)}`;
       fields2.push({
         button: `\u{1F5D1} ${buttonName(who2)}`,
-        line: `${mark4} \xB7 ${escapeHtml2(who2)} \xB7 ${day(grant.givenAt)}, from ${where}`,
+        line: `${mark4} \xB7 ${escapeHtml2(who2)} \xB7 ${day2(grant.givenAt)}, from ${where}`,
         open: /* @__PURE__ */ __name((ctx) => {
           delete ctx.state.done;
           revoke3(ctx, grant);
@@ -59864,7 +69723,7 @@ function grantsForm(deps) {
   return {
     name: "grants",
     cancelled: "\u{1F511} Grants closed: they stay as they are.",
-    title: /* @__PURE__ */ __name((state) => `${head2("Grants")}
+    title: /* @__PURE__ */ __name((state) => `${head4("Grants")}
 Who may use model tools without a prompt, and who is denied without one. \u{1F5D1} revokes one at once.${state.done === void 0 ? "" : `
 
 ${state.done}`}`, "title"),
@@ -60079,7 +69938,7 @@ var GuardService = class {
       status: "approved"
     });
     if (record4.ownerMessageId !== void 0) {
-      const who2 = by === void 0 ? "" : ` by ${personText(by)}`;
+      const who2 = by === void 0 ? "" : ` by ${personText2(by)}`;
       await this.#edit(
         record4.ownerMessageId,
         `\u2705 Approved${who2}: ${applicantText(record4)} joined ${groupText(record4)}.`
@@ -60353,7 +70212,7 @@ function ownerNotice(record4, verdict, update, failed2, buttons) {
     `${DECIDED[verdict.decision]} (${BY[verdict.by]}): ${applicantText(record4)} asked to join ${groupText(record4)}.`
   ];
   if (update.link?.name !== void 0 || update.link?.creator !== void 0) {
-    const made = update.link.creator !== void 0 ? ` made by ${personText(update.link.creator)}` : "";
+    const made = update.link.creator !== void 0 ? ` made by ${personText2(update.link.creator)}` : "";
     lines.push(
       `Via ${update.link.name !== void 0 ? `the link ${JSON.stringify(update.link.name)}` : "a link"}${made}.`
     );
@@ -60399,14 +70258,14 @@ function nameOf(user) {
   return name === "" ? void 0 : name;
 }
 __name(nameOf, "nameOf");
-function personText(p) {
+function personText2(p) {
   if (p.username !== void 0) {
     return `@${p.username}`;
   }
   const name = "name" in p ? p.name : "first_name" in p ? p.first_name : void 0;
   return name ?? `user ${p.id}`;
 }
-__name(personText, "personText");
+__name(personText2, "personText");
 function applicantText(record4) {
   const name = record4.name ?? (record4.username !== void 0 ? `@${record4.username}` : "someone");
   const handle2 = record4.username !== void 0 && name !== `@${record4.username}` ? `@${record4.username}, ` : "";
@@ -60962,12 +70821,12 @@ var JobClock = class {
     this.#logLoaded();
     const timers = this.#deps.timers;
     if (timers !== void 0) {
-      const count3 = timers.store.count();
+      const count4 = timers.store.count();
       const next = timers.store.next();
       this.#deps.events.info(
         "timers.loaded",
-        count3 === 0 ? "no timers" : `${count3} timer(s) kept`,
-        { timers: count3, ...next !== void 0 && { next_due: iso(next) } }
+        count4 === 0 ? "no timers" : `${count4} timer(s) kept`,
+        { timers: count4, ...next !== void 0 && { next_due: iso(next) } }
       );
     }
     if (this.#deps.jobs.size > 0 || timers !== void 0) {
@@ -61242,11 +71101,11 @@ function roleText(role) {
   return role === "front-desk" ? "the front desk" : `role ${role}`;
 }
 __name(roleText, "roleText");
-function keptText(role, count3) {
-  if (count3 === 0) {
+function keptText(role, count4) {
+  if (count4 === 0) {
     return `Nothing is kept for ${roleText(role)} now.`;
   }
-  return `${count3} message(s) kept for ${roleText(role)}: no session holding it is available. They go to one when it is; or hand them over, or discard them.`;
+  return `${count4} message(s) kept for ${roleText(role)}: no session holding it is available. They go to one when it is; or hand them over, or discard them.`;
 }
 __name(keptText, "keptText");
 var KeptBoard = class {
@@ -61266,25 +71125,25 @@ var KeptBoard = class {
     this.#options = options;
   }
   /** A role's kept count changed: its action message is sent, or edited in place. */
-  update(role, count3) {
+  update(role, count4) {
     this.#queue = this.#queue.then(
-      () => this.#update(role, count3),
-      () => this.#update(role, count3)
+      () => this.#update(role, count4),
+      () => this.#update(role, count4)
     );
     return this.#queue;
   }
-  async #update(role, count3) {
+  async #update(role, count4) {
     let board = this.#boards.get(role);
     if (board === void 0) {
-      if (count3 === 0) {
+      if (count4 === 0) {
         return;
       }
       board = { id: this.#nextId++ };
       this.#boards.set(role, board);
       this.#roles.set(board.id, role);
     }
-    const text9 = keptText(role, count3);
-    const keyboard = count3 === 0 ? { inline_keyboard: [] } : this.#actions(board.id);
+    const text9 = keptText(role, count4);
+    const keyboard = count4 === 0 ? { inline_keyboard: [] } : this.#actions(board.id);
     this.#choices.delete(board.id);
     const { telegram, ownerId, log: log2 } = this.#options;
     if (board.messageId !== void 0) {
@@ -61295,14 +71154,14 @@ var KeptBoard = class {
           text: text9,
           reply_markup: keyboard
         });
-        if (count3 === 0) {
+        if (count4 === 0) {
           this.#boards.delete(role);
           this.#roles.delete(board.id);
         }
         return;
       } catch (error2) {
         log2(`editing the kept message for ${role} failed: ${error2.message}`);
-        if (count3 === 0) {
+        if (count4 === 0) {
           this.#boards.delete(role);
           this.#roles.delete(board.id);
           return;
@@ -61375,8 +71234,8 @@ var KeptBoard = class {
     const server = this.#options.server();
     switch (action) {
       case "d": {
-        const count3 = server.discardKept(role);
-        await answer2(`Discarded ${count3} message(s).`);
+        const count4 = server.discardKept(role);
+        await answer2(`Discarded ${count4} message(s).`);
         return true;
       }
       case "h": {
@@ -61438,10 +71297,10 @@ var KeptBoard = class {
 };
 
 // src/shared/managed-config.ts
-var import_yaml5 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes19 } from "node:crypto";
+var import_yaml7 = __toESM(require_dist(), 1);
+import { randomBytes as randomBytes20 } from "node:crypto";
 import { chmod as chmod4, mkdir as mkdir5, open as open6, readFile as readFile8, rename as rename6, rm as rm8 } from "node:fs/promises";
-import path20 from "node:path";
+import path21 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
 function sectionOf(environment) {
   const found = ENVIRONMENT_SECTIONS.find(([, env]) => env === environment);
@@ -61463,7 +71322,7 @@ async function readMaps(file) {
   }
   let raw;
   try {
-    raw = (0, import_yaml5.parse)(text9);
+    raw = (0, import_yaml7.parse)(text9);
   } catch {
     throw new ConfigError(`${file}: invalid YAML; fix or remove it`);
   }
@@ -61477,9 +71336,9 @@ async function readMaps(file) {
 }
 __name(readMaps, "readMaps");
 async function writePrivate(file, text9) {
-  const dir = path20.dirname(file);
+  const dir = path21.dirname(file);
   await mkdir5(dir, { recursive: true, mode: 448 });
-  const temp = path20.join(dir, `.${path20.basename(file)}.${randomBytes19(6).toString("hex")}.tmp`);
+  const temp = path21.join(dir, `.${path21.basename(file)}.${randomBytes20(6).toString("hex")}.tmp`);
   const handle2 = await open6(temp, "wx", 384);
   try {
     await handle2.writeFile(text9, "utf8");
@@ -61503,7 +71362,7 @@ async function namedInConfig(configFile, environment, name) {
 }
 __name(namedInConfig, "namedInConfig");
 async function writeManagedBot(entry, file = managedBotsPath()) {
-  if (!BOT_NAME.test(entry.name)) {
+  if (!BOT_NAME2.test(entry.name)) {
     throw new ConfigError(`"${entry.name}" cannot be a bot name in the config`);
   }
   const token = entry.token.reveal();
@@ -61520,7 +71379,7 @@ async function writeManagedBot(entry, file = managedBotsPath()) {
     "managed-by": entry.managedBy
   };
   root[sectionName] = section;
-  await writePrivate(file, HEADER + (0, import_yaml5.stringify)(root));
+  await writePrivate(file, HEADER + (0, import_yaml7.stringify)(root));
 }
 __name(writeManagedBot, "writeManagedBot");
 async function managedEntry(environment, name, file) {
@@ -61817,8 +71676,8 @@ async function applyManagedAction(deps, action) {
 __name(applyManagedAction, "applyManagedAction");
 
 // src/switchboard/media-service.ts
-import { lstat as lstat6, stat as stat7 } from "node:fs/promises";
-import path21 from "node:path";
+import { lstat as lstat6, stat as stat8 } from "node:fs/promises";
+import path22 from "node:path";
 var TOO_LARGE_HINT = "Ask the person to send it through an upload link instead: upload_link sends them a one-shot page that takes large files (it needs the bot's apps: public-url)";
 async function downloadMedia(store, telegram, request) {
   if (request.messageId === 0) {
@@ -61837,14 +71696,14 @@ async function downloadMedia(store, telegram, request) {
     );
   }
   const dir = request.dir;
-  if (dir === void 0 || !path21.isAbsolute(dir)) {
+  if (dir === void 0 || !path22.isAbsolute(dir)) {
     throw new Error("dir must be an absolute path");
   }
-  const info2 = await stat7(dir).catch(() => void 0);
+  const info2 = await stat8(dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${dir} is not a directory`);
   }
-  const destination = path21.join(dir, downloadName(request.chatId, request.messageId, media));
+  const destination = path22.join(dir, downloadName(request.chatId, request.messageId, media));
   if ((await lstat6(destination).catch(() => void 0))?.isSymbolicLink()) {
     throw new Error(`${destination} is a symbolic link`);
   }
@@ -61873,10 +71732,10 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
     if (filePath === void 0) {
       throw new Error("an upload was not resolved to a file");
     }
-    if (!path21.isAbsolute(filePath)) {
+    if (!path22.isAbsolute(filePath)) {
       throw new Error(`${filePath}: paths must be absolute`);
     }
-    const info2 = await stat7(filePath).catch(() => void 0);
+    const info2 = await stat8(filePath).catch(() => void 0);
     if (info2 === void 0 || !info2.isFile()) {
       throw new Error(`${filePath} is not a readable file`);
     }
@@ -62023,15 +71882,45 @@ var NOTICE_POLICY = {
   "all-watch": { quiet: true },
   "handoff-unavailable": { quiet: false },
   "chat-migrated": { quiet: false },
-  "secretary-connection": { quiet: true }
+  "secretary-connection": { quiet: true },
+  // The owner's own Telegram account: a login ended elsewhere or a frozen account is theirs to act on.
+  envoy: { quiet: false }
 };
+function envoyStateNotice(account, state, before) {
+  if (state === before || state === "flood-wait") {
+    return void 0;
+  }
+  switch (state) {
+    case "logged-in":
+      return before === void 0 || before === "flood-wait" ? void 0 : `\u{1F511} The envoy is logged in to your Telegram account (${account}).`;
+    case "logged-out":
+      return before === void 0 ? void 0 : `\u{1F511} The envoy logged out of your Telegram account (${account}).`;
+    case "revoked":
+      return `\u26A0\uFE0F The envoy's login to your Telegram account (${account}) was ended (from another device, or it expired). Log in again with /envoy, or on the host: teleclaude envoy login ${account}`;
+    case "deactivated":
+      return `\u26A0\uFE0F Telegram says your account (${account}) is deleted: the envoy stopped using it.`;
+    case "frozen":
+      return `\u26A0\uFE0F Telegram froze your account (${account}): it is read-only. See Telegram's notice in your apps.`;
+    case "unavailable":
+      return `\u26A0\uFE0F The envoy can't use your Telegram account (${account}): teleclaude envoy status on the host says why.`;
+  }
+}
+__name(envoyStateNotice, "envoyStateNotice");
+function envoyRenameNotice(from, to, merged) {
+  return merged ? `\u{1F511} Your Telegram account logged in as ${from} is the one the envoy holds as ${to} already: one account per Telegram user, so ${from} is merged into ${to} (its new session logged out, the bot uses ${to}).` : `\u{1F511} The envoy renamed the account ${from} to ${to}, after your Telegram username: this bot uses ${to}.`;
+}
+__name(envoyRenameNotice, "envoyRenameNotice");
+function envoyRemovedNotice(account) {
+  return `\u{1F511} The account ${account} (never logged in) was removed from envoy.yaml: this bot uses no Telegram account now. /envoy sets one up.`;
+}
+__name(envoyRemovedNotice, "envoyRemovedNotice");
 function noticeSilent(kind, quietNotices) {
   return quietNotices && NOTICE_POLICY[kind].quiet;
 }
 __name(noticeSilent, "noticeSilent");
 
 // src/switchboard/owner-requests.ts
-import { randomBytes as randomBytes20 } from "node:crypto";
+import { randomBytes as randomBytes21 } from "node:crypto";
 var DECIDED_KEPT_MS2 = 60 * 60 * 1e3;
 var MAX_PENDING2 = 200;
 var OWNER_TEXT_MAX = 3500;
@@ -62063,7 +71952,7 @@ var OwnerRequests = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes20(6).toString("base64url");
+    const nonce = randomBytes21(6).toString("base64url");
     const who2 = ask.creator === void 0 ? `sandbox ${ask.profile} (${ask.label})` : `${ask.creator.name}'s sandbox (${ask.profile}, ${ask.label})`;
     const text9 = `\u{1F64B} ${who2} asks:
 
@@ -62309,13 +72198,13 @@ function peerGuardNotice(verdict, chat) {
 __name(peerGuardNotice, "peerGuardNotice");
 
 // src/switchboard/plans-form.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-var head3 = /* @__PURE__ */ __name((title2) => `\u{1F3AB} <b>${title2}</b>`, "head");
+import { randomUUID as randomUUID4 } from "node:crypto";
+var head5 = /* @__PURE__ */ __name((title2) => `\u{1F3AB} <b>${title2}</b>`, "head");
 var PROVIDER_NAMES = {
   claude: "Claude",
   codex: "Codex (ChatGPT)"
 };
-var code2 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var code3 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
 function shortDuration(ms) {
   const minutes3 = Math.max(0, Math.round(ms / 6e4));
   if (minutes3 < 60) {
@@ -62505,13 +72394,13 @@ function plansForm(deps) {
         }
         delete c.state.login;
         await reload(c.state);
-        c.state.done = `\u2705 ${code2(made.plan)} is made in ${escapeHtml2(login.custodian)}.${attached}`;
+        c.state.done = `\u2705 ${code3(made.plan)} is made in ${escapeHtml2(login.custodian)}.${attached}`;
         c.home();
       });
     })();
   }, "runLogin");
   const nameField = /* @__PURE__ */ __name((custodian, provider) => ({
-    ask: `The new ${PROVIDER_NAMES[provider]} plan's name in ${custodian}: letters, digits, _ and -.`,
+    ask: `The new ${PROVIDER_NAMES[provider]} plan's name in ${escapeMarkdown(custodian)}: letters, digits, _ and -.`,
     placeholder: "work",
     take: /* @__PURE__ */ __name((text9, ctx) => {
       if (!PLAN_NAME.test(text9)) {
@@ -62526,7 +72415,7 @@ function plansForm(deps) {
         return `${custodian} isn't reached now: no runner of its user is attached.`;
       }
       const login = {
-        id: (deps.loginId ?? (() => randomUUID2().replaceAll("-", "")))(),
+        id: (deps.loginId ?? (() => randomUUID4().replaceAll("-", "")))(),
         custodian,
         provider,
         plan: text9,
@@ -62580,7 +72469,7 @@ function plansForm(deps) {
         throw new Error(`${login.custodian} isn't reached now`);
       }
       await deps.queries.custodyLoginCancel(link, login.id);
-      ctx.state.done = `\u2716 The login to ${code2(login.plan)} is cancelled: nothing was made.`;
+      ctx.state.done = `\u2716 The login to ${code3(login.plan)} is cancelled: nothing was made.`;
     } catch (error2) {
       ctx.note(`The login couldn't be cancelled: ${escapeHtml2(error2.message)}`);
     }
@@ -62636,7 +72525,7 @@ ${state.done}`, "doneLine");
     }
     try {
       await deps.queries.custodyAllow(link, ref.name, capability, on);
-      ctx.state.done = on ? `\u{1F9F0} ${code2(ref.name)} may be spent on ${code2(capability)} now. Runners take it when they check again (at their start and each spawn; the one that carried it, now).` : `\u{1F9F0} ${code2(ref.name)} isn't spent on ${code2(capability)} any more. Runners take it when they check again (at their start and each spawn; the one that carried it, now).`;
+      ctx.state.done = on ? `\u{1F9F0} ${code3(ref.name)} may be spent on ${code3(capability)} now. Runners take it when they check again (at their start and each spawn; the one that carried it, now).` : `\u{1F9F0} ${code3(ref.name)} isn't spent on ${code3(capability)} any more. Runners take it when they check again (at their start and each spawn; the one that carried it, now).`;
     } catch (error2) {
       ctx.note(`Not done: ${escapeHtml2(error2.message)}`);
     }
@@ -62644,7 +72533,7 @@ ${state.done}`, "doneLine");
   }, "toggle");
   const views = {
     "login-where": /* @__PURE__ */ __name(() => ({
-      html: `${head3("Log in to a new plan")}
+      html: `${head5("Log in to a new plan")}
 
 Whose custodian keeps it? (a user and host with a runner attached)`,
       rows: loginCustodians().map((custodian) => [
@@ -62658,7 +72547,7 @@ Whose custodian keeps it? (a user and host with a runner attached)`,
       const custodian = ctx.view.data;
       const noList = ctx.state.list === void 0 ? "\n\nThis bot has no plan list yet: the new plan starts one, and the bot's runners then use it instead of their runner config's <code>custody.plans</code>." : "";
       return {
-        html: `${head3("Log in to a new plan")} \xB7 ${escapeHtml2(custodian)}
+        html: `${head5("Log in to a new plan")} \xB7 ${escapeHtml2(custodian)}
 
 <b>Claude</b>: a <code>setup-token</code> (a year), for sessions. You sign in on Anthropic's page and send me the code it shows.
 <b>Codex (ChatGPT)</b>: a sign-in of its own, for model tools. You sign in and enter the code I show.
@@ -62676,14 +72565,14 @@ The custodian runs the provider's own login; the credentials stay with it.${noLi
       const login = ctx.state.login;
       if (login === void 0) {
         return {
-          html: `${head3("Log in")}
+          html: `${head5("Log in")}
 
 <i>No login under way.</i>`,
           rows: [],
           back: "\u2B05\uFE0F Plans"
         };
       }
-      const title2 = `${head3(`Log in: ${escapeHtml2(login.plan)}`)} \xB7 ${escapeHtml2(PROVIDER_NAMES[login.provider])} \xB7 ${escapeHtml2(login.custodian)}`;
+      const title2 = `${head5(`Log in: ${escapeHtml2(login.plan)}`)} \xB7 ${escapeHtml2(PROVIDER_NAMES[login.provider])} \xB7 ${escapeHtml2(login.custodian)}`;
       const cancel = { text: "\u2716 Cancel", run: cancelLogin };
       if (login.phase === "failed") {
         return {
@@ -62748,7 +72637,7 @@ The custodian waits for the sign-in (the code's expiry is the provider's).`,
       const fact = ref.custodian === void 0 ? void 0 : deps.facts(ref.custodian, ref.name);
       const now = deps.now();
       const where = ref.custodian === void 0 ? "" : ` \xB7 ${escapeHtml2(ref.custodian)}`;
-      const lines = [`${head3(escapeHtml2(ref.name))}${where}`, ""];
+      const lines = [`${head5(escapeHtml2(ref.name))}${where}`, ""];
       if (info2 === void 0) {
         lines.push(
           ref.custodian === void 0 ? "\u2754 No custodian reached has this plan: it may be on a user or host with no runner attached now, or gone." : "\u2754 Its custodian doesn't list it any more."
@@ -62798,7 +72687,7 @@ The custodian waits for the sign-in (the code's expiry is the provider's).`,
     detach: /* @__PURE__ */ __name((ctx) => {
       const ref = ctx.view.data;
       return {
-        html: `${head3(`Detach ${escapeHtml2(ref.name)}?`)}
+        html: `${head5(`Detach ${escapeHtml2(ref.name)}?`)}
 
 It leaves this bot's list: the bot's runners don't start sessions on it any more (a session running on it now keeps it until its runner restarts). The plan stays in its custodian, and in other bots' lists.`,
         rows: [
@@ -62809,7 +72698,7 @@ It leaves this bot's list: the bot's runners don't start sessions on it any more
                 const list3 = await deps.botPlans() ?? [];
                 try {
                   await deps.setBotPlans(list3.filter((name) => name !== ref.name));
-                  c.state.done = `\u{1F50C} ${code2(ref.name)} is detached from this bot.`;
+                  c.state.done = `\u{1F50C} ${code3(ref.name)} is detached from this bot.`;
                 } catch (error2) {
                   c.note(`Not done: ${escapeHtml2(error2.message)}`);
                 }
@@ -62824,9 +72713,9 @@ It leaves this bot's list: the bot's runners don't start sessions on it any more
     }, "detach"),
     delete: /* @__PURE__ */ __name((ctx) => {
       const ref = ctx.view.data;
-      const bots = ref.bots.length === 0 ? "No bot's config lists it." : `Bots whose config lists it, and that lose it: ${ref.bots.map(code2).join(", ")}.`;
+      const bots = ref.bots.length === 0 ? "No bot's config lists it." : `Bots whose config lists it, and that lose it: ${ref.bots.map(code3).join(", ")}.`;
       return {
-        html: `${head3(`Delete ${escapeHtml2(ref.name)}?`)}${ref.custodian === void 0 ? "" : ` \xB7 ${escapeHtml2(ref.custodian)}`}
+        html: `${head5(`Delete ${escapeHtml2(ref.name)}?`)}${ref.custodian === void 0 ? "" : ` \xB7 ${escapeHtml2(ref.custodian)}`}
 
 Its custodian removes it from <code>custody.yaml</code> and deletes its folder, with its credentials: sessions anywhere that run on it can't start on it again. Revoking the token itself is yours, in the provider's settings.
 
@@ -62858,12 +72747,12 @@ ${bots}`,
                 let detached = "";
                 if (!elsewhere) {
                   const out = await deps.detachEverywhere(ref.name);
-                  detached = (out.detached.length === 0 ? "" : ` Detached from ${out.detached.map(code2).join(", ")}.`) + (out.failed.length === 0 ? "" : ` Not detached: ${out.failed.map(escapeHtml2).join("; ")}.`);
+                  detached = (out.detached.length === 0 ? "" : ` Detached from ${out.detached.map(code3).join(", ")}.`) + (out.failed.length === 0 ? "" : ` Not detached: ${out.failed.map(escapeHtml2).join("; ")}.`);
                   await reload(c.state);
                 } else {
                   detached = " Another custodian has a plan by that name: the bots' lists keep it.";
                 }
-                c.state.done = `\u{1F5D1} ${code2(ref.name)} is deleted from ${escapeHtml2(ref.custodian)}.${detached}`;
+                c.state.done = `\u{1F5D1} ${code3(ref.name)} is deleted from ${escapeHtml2(ref.custodian)}.${detached}`;
                 c.home();
               })
             }
@@ -62895,8 +72784,12 @@ ${bots}`,
       const where = several(state) && ref.custodian !== void 0 ? ` \xB7 ${escapeHtml2(ref.custodian)}` : "";
       const about = info2 === void 0 ? "<i>no custodian reached has it</i>" : `${kindText(info2)}${toolsText(info2)}`;
       const usage = info2 === void 0 ? "" : info2.problem !== void 0 ? `
-      \u26A0\uFE0F ${escapeHtml2(info2.problem)}` : info2.provider === "claude" ? `
-      ${usageText(fact, now)}` : "";
+      \u26A0\uFE0F ${escapeHtml2(info2.problem)}` : (
+        // A Claude plan's readings come from its sessions' turns, a Codex plan's also from
+        // the model calls made on it.
+        `
+      ${usageText(fact, now)}`
+      );
       fields2.push({
         button: `${mark2(info2, fact, now)} ${ref.name}${several(state) && ref.custodian !== void 0 ? ` \xB7 ${ref.custodian}` : ""}`,
         line: `${mark2(info2, fact, now)} <b>${escapeHtml2(ref.name)}</b>${where} \xB7 ${about}${usage}`,
@@ -62934,11 +72827,11 @@ ${bots}`,
   }, "fields");
   return {
     name: "plans",
-    loading: `${head3("Plans")}
+    loading: `${head5("Plans")}
 
 <i>Asking the custodians\u2026</i>`,
     cancelled: "\u{1F3AB} Plans closed: they stay as they are.",
-    title: /* @__PURE__ */ __name((state) => `${head3("Plans")}
+    title: /* @__PURE__ */ __name((state) => `${head5("Plans")}
 The plans this bot's runner sessions run on, with their usage.${doneLine(state)}`, "title"),
     fields,
     extraRows: /* @__PURE__ */ __name(() => [[loginButton()]], "extraRows"),
@@ -63322,7 +73215,7 @@ var ANSWER_CANCEL = "Cancelled: the session won't see it.";
 var ANSWER_SEND_NOW = "Interrupting the session's turn to deliver it.";
 var ANSWER_SENDING = "Already on its way.";
 var ANSWER_NO_SESSION = "The session holding it is not connected now.";
-var keyOf = /* @__PURE__ */ __name((chatId3, messageId) => `${chatId3}:${messageId}`, "keyOf");
+var keyOf2 = /* @__PURE__ */ __name((chatId3, messageId) => `${chatId3}:${messageId}`, "keyOf");
 async function chooseMark(allowed, describe3) {
   if (allowed === void 0) {
     return FALLBACK_MARK;
@@ -63357,7 +73250,7 @@ var QueueMarks = class {
   }
   /** Whether the message is queued, and by whom. */
   holderOf(chatId3, messageId) {
-    return this.#entries.get(keyOf(chatId3, messageId))?.holder;
+    return this.#entries.get(keyOf2(chatId3, messageId))?.holder;
   }
   /**
    * The session `holder` holds these messages: each is marked and gets its
@@ -63367,7 +73260,7 @@ var QueueMarks = class {
     await Promise.all(refs.map((ref) => this.#holdOne(holder, ref)));
   }
   async #holdOne(holder, ref) {
-    const key = keyOf(ref.chatId, ref.messageId);
+    const key = keyOf2(ref.chatId, ref.messageId);
     if (this.#entries.has(key)) {
       return;
     }
@@ -63407,7 +73300,7 @@ var QueueMarks = class {
       );
       return;
     }
-    if (this.#entries.get(keyOf(ref.chatId, ref.messageId)) !== entry) {
+    if (this.#entries.get(keyOf2(ref.chatId, ref.messageId)) !== entry) {
       await this.#removeButtons(entry);
     }
   }
@@ -63421,7 +73314,7 @@ var QueueMarks = class {
     const released = [];
     const done = [];
     for (const ref of refs) {
-      const key = keyOf(ref.chatId, ref.messageId);
+      const key = keyOf2(ref.chatId, ref.messageId);
       if (this.#done.get(key) === "cancelled") {
         continue;
       }
@@ -63467,7 +73360,7 @@ var QueueMarks = class {
     }
     const chatId3 = Number(match[2]);
     const messageId = Number(match[3]);
-    const key = keyOf(chatId3, messageId);
+    const key = keyOf2(chatId3, messageId);
     const entry = this.#entries.get(key);
     if (entry === void 0) {
       const done = this.#done.get(key);
@@ -63762,13 +73655,14 @@ ${line}`
 __name(deliverOne, "deliverOne");
 
 // src/switchboard/runtime-settings.ts
-var import_yaml6 = __toESM(require_dist(), 1);
+var import_yaml8 = __toESM(require_dist(), 1);
 import { createHash as createHash8 } from "node:crypto";
 import { readFileSync as readFileSync6 } from "node:fs";
 import { readFile as readFile9 } from "node:fs/promises";
 var KEYS4 = {
   "all-watch": "watch",
   "budget-alert": "budget-alert",
+  "secretary-default": "secretary",
   "secretary-chat": "secretary"
 };
 var RuntimeSettings = class {
@@ -63793,10 +73687,16 @@ var RuntimeSettings = class {
     const secretary = this.#deps.secretaryChats;
     const secretaryConfig = secretary?.configured();
     if (secretary !== void 0 && secretaryConfig !== void 0) {
+      const configuredDefault = secretaryConfig.default ?? SECRETARY_UNLISTED;
+      const runtimeDefault = secretary.defaultOverride();
+      if (runtimeDefault !== void 0 && (runtimeDefault.route !== configuredDefault.route || runtimeDefault.reply !== configuredDefault.reply)) {
+        overrides.push({ kind: "secretary-default", ...runtimeDefault });
+      }
+      const savedDefault = runtimeDefault ?? configuredDefault;
       for (const setting of secretary.overrides()) {
         const chat = parseSecretaryChatKey(setting.key);
-        const entry = chat === void 0 ? void 0 : secretaryChatOf(secretaryConfig, chat);
-        if (chat !== void 0 && ((entry?.route ?? false) !== setting.route || (entry?.reply ?? false) !== setting.reply)) {
+        const base = chat === void 0 ? void 0 : secretaryChatOf(secretaryConfig, chat) ?? savedDefault;
+        if (base !== void 0 && (base.route !== setting.route || base.reply !== setting.reply)) {
           overrides.push({ kind: "secretary-chat", ...setting });
         }
       }
@@ -63889,7 +73789,9 @@ var RuntimeSettings = class {
       budgetAlert.adoptConfig(bot.budgetAlert === true);
       budgetAlert.clear();
     }
-    if (overrides.some((override) => override.kind === "secretary-chat")) {
+    if (overrides.some(
+      (override) => override.kind === "secretary-chat" || override.kind === "secretary-default"
+    )) {
       this.#deps.secretaryChats?.adoptConfig(bot.secretary);
       this.#deps.secretaryChats?.clear();
     }
@@ -63913,6 +73815,15 @@ var RuntimeSettings = class {
     }
   }
   #describe(override) {
+    if (override.kind === "secretary-default") {
+      const configured2 = this.#deps.secretaryChats?.configured()?.default;
+      return {
+        setting: "secretary.default",
+        by: "/secretary",
+        config: configured2 === void 0 ? "not set" : switches(configured2),
+        runtime: switches(override)
+      };
+    }
     if (override.kind === "secretary-chat") {
       const chat = parseSecretaryChatKey(override.key);
       const entry = chat === void 0 ? void 0 : secretaryChatOf(this.#deps.secretaryChats?.configured(), chat);
@@ -63964,7 +73875,7 @@ var RuntimeSettings = class {
     const configFile = this.#deps.configFile;
     const config = await readConfigDocument(configFile);
     const entry = config.doc.getIn(section, true);
-    if (!(0, import_yaml6.isMap)(entry)) {
+    if (!(0, import_yaml8.isMap)(entry)) {
       throw new ConfigEditError(`${section.join(".")} isn't in ${configFile}`);
     }
     let settings;
@@ -63974,7 +73885,7 @@ var RuntimeSettings = class {
     }
     const edits = /* @__PURE__ */ new Map();
     const target = /* @__PURE__ */ __name((key) => {
-      const inSettings = settings !== void 0 && (0, import_yaml6.isMap)(settings.doc.contents) && settings.doc.contents.has(key);
+      const inSettings = settings !== void 0 && (0, import_yaml8.isMap)(settings.doc.contents) && settings.doc.contents.has(key);
       const source = inSettings && settings !== void 0 ? settings : { file: configFile, ...config };
       let edit = edits.get(source.file);
       if (edit === void 0) {
@@ -63989,18 +73900,25 @@ var RuntimeSettings = class {
       }
       return { edit, base: inSettings ? [] : [...section] };
     }, "target");
+    const runtimeDefault = overrides.find((override) => override.kind === "secretary-default");
+    const savedDefault = runtimeDefault ?? this.#deps.secretaryChats?.configured()?.default ?? SECRETARY_UNLISTED;
     for (const override of overrides) {
       const { edit, base } = target(KEYS4[override.kind]);
       if (override.kind === "budget-alert") {
         setScalar(edit.doc, [...base, "budget-alert"], override.on);
+      } else if (override.kind === "secretary-default") {
+        ensureParents2(edit.doc, [...base, "secretary", "default"]);
+        const node = edit.doc.createNode({ route: override.route, reply: override.reply });
+        node.flow = true;
+        edit.doc.setIn([...base, "secretary", "default"], node);
       } else if (override.kind === "secretary-chat") {
-        setSecretaryChat(edit.doc, [...base, "secretary", "chats"], override);
+        setSecretaryChat(edit.doc, [...base, "secretary", "chats"], override, savedDefault);
       } else {
         const all = mapAt(edit.doc, [...base, "watch", "all"]);
         const pair = all.items.find(
-          (item) => (0, import_yaml6.isScalar)(item.key) && Number(item.key.value) === override.chatId
+          (item) => (0, import_yaml8.isScalar)(item.key) && Number(item.key.value) === override.chatId
         );
-        if (pair !== void 0 && (0, import_yaml6.isScalar)(pair.value)) {
+        if (pair !== void 0 && (0, import_yaml8.isScalar)(pair.value)) {
           pair.value.value = override.watched;
         } else if (pair !== void 0) {
           pair.value = edit.doc.createNode(override.watched);
@@ -64010,7 +73928,7 @@ var RuntimeSettings = class {
       }
     }
     for (const edit of edits.values()) {
-      edit.text = documentText(edit.doc);
+      edit.text = documentText(edit.doc, edit.original);
     }
     return [...edits.values()].sort(
       (a, b) => Number(b.file === configFile) - Number(a.file === configFile)
@@ -64051,10 +73969,19 @@ function fingerprint(overrides) {
 __name(fingerprint, "fingerprint");
 function verify(bot, overrides) {
   for (const override of overrides) {
+    if (override.kind === "secretary-default") {
+      const written = bot.secretary?.default ?? SECRETARY_UNLISTED;
+      if (written.route !== override.route || written.reply !== override.reply) {
+        throw new ConfigEditError(
+          `the written config doesn't say secretary.default: ${switches(override)}`
+        );
+      }
+      continue;
+    }
     if (override.kind === "secretary-chat") {
       const chat = parseSecretaryChatKey(override.key);
-      const entry = chat === void 0 ? void 0 : secretaryChatOf(bot.secretary, chat);
-      if ((entry?.route ?? false) !== override.route || (entry?.reply ?? false) !== override.reply) {
+      const entry = chat === void 0 ? void 0 : secretarySwitchesOf(bot.secretary, chat);
+      if (entry === void 0 || entry.route !== override.route || entry.reply !== override.reply) {
         throw new ConfigEditError(
           `the written config doesn't say secretary.chats.${override.key}: ${switches(override)}`
         );
@@ -64074,18 +74001,18 @@ function switches(chat) {
   return `route ${chat.route ? "on" : "off"}, reply ${chat.reply ? "on" : "off"}`;
 }
 __name(switches, "switches");
-function setSecretaryChat(doc, keys, setting) {
+function setSecretaryChat(doc, keys, setting, savedDefault) {
   const chat = parseSecretaryChatKey(setting.key);
   if (chat === void 0) {
     throw new ConfigEditError(`secretary.chats: ${setting.key} isn't a user id or an @username`);
   }
   ensureParents2(doc, keys);
   let list3 = doc.getIn(keys, true);
-  if (list3 === void 0 || (0, import_yaml6.isScalar)(list3) && list3.value === null) {
-    list3 = new import_yaml6.YAMLSeq();
+  if (list3 === void 0 || (0, import_yaml8.isScalar)(list3) && list3.value === null) {
+    list3 = new import_yaml8.YAMLSeq();
     doc.setIn(keys, list3);
   }
-  if (!(0, import_yaml6.isSeq)(list3)) {
+  if (!(0, import_yaml8.isSeq)(list3)) {
     throw new ConfigEditError(`${keys.join(".")} isn't a list; fix it first`);
   }
   const matches3 = /* @__PURE__ */ __name((value) => {
@@ -64095,17 +74022,17 @@ function setSecretaryChat(doc, keys, setting) {
     return typeof value === "string" && value.toLowerCase() === `@${chat.username}`;
   }, "matches");
   const index = list3.items.findIndex((item) => {
-    if ((0, import_yaml6.isScalar)(item)) {
+    if ((0, import_yaml8.isScalar)(item)) {
       return matches3(item.value);
     }
-    if ((0, import_yaml6.isMap)(item)) {
+    if ((0, import_yaml8.isMap)(item)) {
       const named4 = item.get("chat", true);
-      return (0, import_yaml6.isScalar)(named4) && matches3(named4.value);
+      return (0, import_yaml8.isScalar)(named4) && matches3(named4.value);
     }
     return false;
   });
   const named3 = "id" in chat ? chat.id : `@${chat.username}`;
-  if (!setting.route && !setting.reply) {
+  if (!setting.route && !setting.reply && !savedDefault.route && !savedDefault.reply) {
     if (index >= 0) {
       list3.items.splice(index, 1);
     }
@@ -64122,7 +74049,7 @@ function setSecretaryChat(doc, keys, setting) {
 __name(setSecretaryChat, "setSecretaryChat");
 function setScalar(doc, keys, value) {
   const node = doc.getIn(keys, true);
-  if ((0, import_yaml6.isScalar)(node)) {
+  if ((0, import_yaml8.isScalar)(node)) {
     node.value = value;
   } else {
     ensureParents2(doc, keys.slice(0, -1));
@@ -64133,14 +74060,14 @@ __name(setScalar, "setScalar");
 function mapAt(doc, keys) {
   ensureParents2(doc, keys);
   const node = doc.getIn(keys, true);
-  if ((0, import_yaml6.isMap)(node)) {
+  if ((0, import_yaml8.isMap)(node)) {
     if (node.flow === true && node.items.length === 0) {
       node.flow = false;
     }
     return node;
   }
-  if (node === void 0 || (0, import_yaml6.isScalar)(node) && node.value === null) {
-    const map2 = new import_yaml6.YAMLMap();
+  if (node === void 0 || (0, import_yaml8.isScalar)(node) && node.value === null) {
+    const map2 = new import_yaml8.YAMLMap();
     doc.setIn(keys, map2);
     return map2;
   }
@@ -64151,9 +74078,9 @@ function ensureParents2(doc, keys) {
   for (let length = 1; length < keys.length; length++) {
     const at = keys.slice(0, length);
     const node = doc.getIn(at, true);
-    if (node === void 0 || (0, import_yaml6.isScalar)(node) && node.value === null) {
-      doc.setIn(at, new import_yaml6.YAMLMap());
-    } else if (!(0, import_yaml6.isMap)(node)) {
+    if (node === void 0 || (0, import_yaml8.isScalar)(node) && node.value === null) {
+      doc.setIn(at, new import_yaml8.YAMLMap());
+    } else if (!(0, import_yaml8.isMap)(node)) {
       throw new ConfigEditError(`${at.join(".")} isn't a map; fix it first`);
     }
   }
@@ -64167,6 +74094,7 @@ __name(readFileSyncUtf8, "readFileSyncUtf8");
 // src/switchboard/secretary.ts
 var REFUSAL_INTERVAL_MS = 24 * 60 * 60 * 1e3;
 var MAX_TEXT3 = 4096;
+var NO_CONNECTION = "";
 var SecretaryError = class extends Error {
   static {
     __name(this, "SecretaryError");
@@ -64232,13 +74160,29 @@ var Secretary = class {
   }
   /** The `secretary:` in force: the config, with the runtime chat settings over it. */
   #config() {
-    return withSecretaryChats(this.#deps.config(), this.#deps.chatSettings?.list() ?? []);
+    return withSecretaryChats(
+      this.#deps.config(),
+      this.#deps.chatSettings?.list() ?? [],
+      this.#deps.chatSettings?.getDefault()
+    );
+  }
+  /**
+   * The default in force for the chats not listed: the owner's runtime one,
+   * else `secretary.default`, else off; and where it comes from.
+   */
+  defaultSwitches() {
+    const runtime = this.#deps.chatSettings?.getDefault();
+    if (runtime !== void 0) {
+      return { ...runtime, source: "runtime" };
+    }
+    const configured = this.#deps.config()?.default;
+    return configured === void 0 ? { ...SECRETARY_UNLISTED, source: "none" } : { ...configured, source: "config" };
   }
   /**
    * Changes a chat's switches at runtime (`/secretary`, the tool's `set`):
    * kept in the store over the config, or dropped when it matches the config
    * again. `chat`: a user id or `@username` (a recorded chat's username is
-   * resolved to its id).
+   * resolved to its id), or `*` for the default of the chats not listed.
    */
   setChat(chat, change) {
     const config = this.#deps.config();
@@ -64252,16 +74196,19 @@ var Secretary = class {
     if (change.route === void 0 && change.reply === void 0) {
       throw new SecretaryError("say route or reply (on or off)");
     }
+    if (chat.trim() === SECRETARY_DEFAULT_KEY) {
+      return this.#setDefault(config, settings, change);
+    }
     const named3 = parseSecretaryChatKey(chat);
     if (named3 === void 0) {
       throw new SecretaryError("a chat is a user id or an @username");
     }
     const target = this.#resolve(named3);
     const key = secretaryChatKey(target);
-    const now = secretaryChatOf(this.#config(), target);
+    const now = secretarySwitchesOf(this.#config(), target);
     const next = {
-      route: change.route ?? now?.route ?? false,
-      reply: change.reply ?? now?.reply ?? false
+      route: change.route ?? now.route,
+      reply: change.reply ?? now.reply
     };
     for (const stale of settings.list()) {
       const other = parseSecretaryChatKey(stale.key);
@@ -64269,8 +74216,8 @@ var Secretary = class {
         settings.clear(stale.key);
       }
     }
-    const configured = secretaryChatOf(config, target);
-    const matches3 = (configured?.route ?? false) === next.route && (configured?.reply ?? false) === next.reply;
+    const base = secretaryChatOf(config, target) ?? this.defaultSwitches();
+    const matches3 = base.route === next.route && base.reply === next.reply;
     if (!matches3) {
       settings.set({ key, ...next });
     }
@@ -64283,33 +74230,65 @@ var Secretary = class {
     return { action: "set", chat: key, ...next, source: matches3 ? "config" : "runtime" };
   }
   /**
+   * Changes the default of the chats not listed (`*`): kept in the store over
+   * `secretary.default`, or dropped when it matches the config again. Logged
+   * at info level: `reply` on lets the role answer as the owner in every chat
+   * not listed, new ones included.
+   */
+  #setDefault(config, settings, change) {
+    const now = this.defaultSwitches();
+    const next = { route: change.route ?? now.route, reply: change.reply ?? now.reply };
+    const configured = config.default ?? SECRETARY_UNLISTED;
+    const matches3 = configured.route === next.route && configured.reply === next.reply;
+    if (matches3) {
+      settings.clearDefault();
+    } else {
+      settings.setDefault(next);
+    }
+    this.#deps.log(
+      "secretary.default_set",
+      `the secretary default for chats not listed changed: route ${next.route ? "on" : "off"}, reply ${next.reply ? "on" : "off"}`,
+      { route: next.route, reply: next.reply, runtime: !matches3 }
+    );
+    return {
+      action: "set",
+      chat: SECRETARY_DEFAULT_KEY,
+      ...next,
+      source: matches3 ? "config" : "runtime"
+    };
+  }
+  /**
    * Every chat with settings or recorded messages: its key, name, switches,
-   * and where they come from, for `/secretary`.
+   * and where they come from, for `/secretary`. `byDefault`: not listed nor
+   * changed on its own, so it runs on the default. A chat only an envoy
+   * backfill knows (nothing of it seen live) is marked `backfillOnly`, and
+   * takes the default like any other recorded chat.
    */
   chatSettingsList() {
     const config = this.#config();
     const runtime = this.#deps.chatSettings?.list() ?? [];
-    const connection = this.#current();
-    const recorded = connection === void 0 ? [] : this.#deps.store.chats(connection.id);
+    const recorded = this.#deps.store.chats(this.#current()?.id ?? NO_CONNECTION);
     const rows = [];
     const seen = [];
-    const add = /* @__PURE__ */ __name((chat, name, bot) => {
+    const add = /* @__PURE__ */ __name((chat, name, bot, backfillOnly) => {
       const target = this.#resolve(chat);
       if (seen.some((other) => this.#sameChat(other, target))) {
         return;
       }
-      const entry = secretaryChatOf(config, target);
+      const entry = secretarySwitchesOf(config, target);
       seen.push({ ...target, route: false, reply: false });
       rows.push({
         key: secretaryChatKey(target),
         ...name !== void 0 && { name },
-        route: entry?.route === true,
-        reply: entry?.reply === true,
+        route: entry.route,
+        reply: entry.reply,
+        byDefault: entry.byDefault,
         runtime: runtime.some((setting) => {
           const other = parseSecretaryChatKey(setting.key);
           return other !== void 0 && this.#sameChat(other, target);
         }),
-        ...bot === true && { bot: true }
+        ...bot === true && { bot: true },
+        ...backfillOnly === true && { backfillOnly: true }
       });
     }, "add");
     for (const chat of config?.chats ?? []) {
@@ -64319,14 +74298,16 @@ var Secretary = class {
       add(
         chat,
         known2?.name ?? (known2?.username === void 0 ? void 0 : `@${known2.username}`),
-        known2?.bot
+        known2?.bot,
+        known2 !== void 0 && !known2.live
       );
     }
     for (const row of recorded) {
       add(
         { id: row.chatId, ...row.username !== void 0 && { username: row.username } },
         row.name ?? (row.username === void 0 ? void 0 : `@${row.username}`),
-        row.bot
+        row.bot,
+        !row.live
       );
     }
     return rows;
@@ -64336,9 +74317,8 @@ var Secretary = class {
     if (chat.id !== void 0 || chat.username === void 0) {
       return chat;
     }
-    const connection = this.#current();
-    const known2 = connection === void 0 ? void 0 : this.#deps.store.chats(connection.id).find((row) => row.username?.toLowerCase() === chat.username);
-    return known2 === void 0 ? chat : { id: known2.chatId, username: chat.username };
+    const known2 = this.#deps.store.chatByUsername(chat.username);
+    return known2 === void 0 ? chat : { id: known2, username: chat.username };
   }
   #sameChat(a, b) {
     return a.id !== void 0 && a.id === b.id || a.username !== void 0 && b.username !== void 0 && a.username.toLowerCase() === b.username.toLowerCase();
@@ -64376,25 +74356,40 @@ var Secretary = class {
   connections() {
     return this.#deps.store.connections().map((connection) => this.#info(connection));
   }
-  /** The owner's connection's chats, most recent first. */
+  /**
+   * The owner's chats, most recent first: the connection's, and those an envoy backfill imported
+   * (a chat only a backfill knows marked so). Without a connection, the backfill's alone.
+   */
   chats() {
-    const connection = this.#current();
-    if (connection === void 0) {
-      return [];
-    }
-    return this.#deps.store.chats(connection.id).map((chat) => this.#summary(chat));
+    return this.#deps.store.chats(this.#current()?.id ?? NO_CONNECTION).map((chat) => this.#summary(chat));
   }
-  /** One chat's last messages, oldest first. */
-  history(chatId3, limit) {
-    const connection = this.#current();
-    if (connection === void 0) {
-      throw new SecretaryError("the owner's account has not connected this bot");
+  /**
+   * A page of one chat's record, oldest first, chat automation's and a backfill's messages
+   * together, each marked by its source (docs/secretary.md#the-record-for-the-role).
+   */
+  history(chatId3, page2) {
+    const connectionId = this.#current()?.id ?? NO_CONNECTION;
+    const chat = this.#deps.store.chatFacts(connectionId, chatId3);
+    const read = this.#deps.store.history(connectionId, chatId3, page2);
+    if (read === void 0) {
+      throw new SecretaryError(
+        `message ${page2.before ?? page2.after} is not in the record of chat ${chatId3}`
+      );
     }
-    const chat = this.#deps.store.chats(connection.id).find((candidate) => candidate.chatId === chatId3);
+    const forward = secretaryPageForward(page2);
+    this.#deps.log("secretary.history", "the secretary role read a chat's record", {
+      chat_id: chatId3,
+      count: read.messages.length,
+      backfilled: read.messages.filter((message) => message.backfilled === true).length,
+      more: read.more,
+      forward
+    });
     return {
       action: "history",
-      chat: chat === void 0 ? void 0 : this.#summary(chat),
-      messages: this.#deps.store.messages(connection.id, chatId3, limit)
+      chat: chat === void 0 ? void 0 : this.#header(chat),
+      messages: read.messages,
+      ...read.more && { more: true },
+      ...forward && { forward: true }
     };
   }
   /** Sends a text into a chat whose `reply` is on, on the owner's behalf; returns its message id. */
@@ -64421,14 +74416,14 @@ var Secretary = class {
         "the owner's connection does not let the bot reply (Telegram's rights)"
       );
     }
-    const chat = this.#deps.store.chats(connection.id).find((known2) => known2.chatId === chatId3);
-    const entry = secretaryChatOf(config, {
+    const chat = this.#deps.store.chatFacts(connection.id, chatId3);
+    const entry = secretarySwitchesOf(config, {
       id: chatId3,
       ...chat?.username !== void 0 && { username: chat.username }
     });
-    if (entry?.reply !== true) {
+    if (!entry.reply) {
       throw new SecretaryError(
-        "replies are off in this chat (its reply switch: secretary.chats, /secretary reply, or this tool's set)"
+        "replies are off in this chat (its reply switch: secretary.chats or secretary.default, /secretary reply, or this tool's set)"
       );
     }
     const sent = await this.#deps.callApi("sendMessage", {
@@ -64478,13 +74473,13 @@ var Secretary = class {
       return;
     }
     const records = messageIds.map((id) => this.#deps.store.find(connection.id, chatId3, id)).filter((record4) => record4 !== void 0);
-    const known2 = this.#deps.store.chats(connection.id).find((chat) => chat.chatId === chatId3);
-    const entry = secretaryChatOf(config, {
+    const known2 = this.#deps.store.chatFacts(connection.id, chatId3);
+    const entry = secretarySwitchesOf(config, {
       id: chatId3,
       ...known2?.username !== void 0 && { username: known2.username }
     });
     const first = records[0];
-    if (entry?.route !== true || first === void 0) {
+    if (!entry.route || first === void 0) {
       return;
     }
     this.#deps.deliver({
@@ -64692,6 +74687,9 @@ var Secretary = class {
       this.#now(),
       edited ? message.editDate ?? this.#now() : void 0
     );
+    if (!edited && !outgoing && !fromBot && !this.#deps.store.isBotChat(connection.id, message.chat.id)) {
+      this.#deps.personMessage?.(message.chat.id);
+    }
     if (!sentByThisBot && before?.byBot !== true) {
       const chatBot = fromBot || this.#deps.store.isBotChat(connection.id, message.chat.id);
       this.#deps.observe?.({
@@ -64733,8 +74731,8 @@ var Secretary = class {
       );
       return;
     }
-    const entry = secretaryChatOf(config, message.chat);
-    if (entry?.route !== true) {
+    const entry = secretarySwitchesOf(config, message.chat);
+    if (!entry.route) {
       return;
     }
     const botChat = fromBot || this.#deps.store.isBotChat(connection.id, message.chat.id);
@@ -64774,8 +74772,8 @@ var Secretary = class {
   }
   /** An edit of a message the role got: by the bot's edit rules (edits.ts). */
   async #edit(connection, message, config, previous, outgoing) {
-    const entry = secretaryChatOf(config, message.chat);
-    if (entry?.route !== true) {
+    const entry = secretarySwitchesOf(config, message.chat);
+    if (!entry.route) {
       return;
     }
     const botChat = this.#deps.store.isBotChat(connection.id, message.chat.id);
@@ -64827,7 +74825,19 @@ var Secretary = class {
     };
   }
   #summary(chat) {
-    const entry = secretaryChatOf(this.#config(), {
+    return {
+      ...this.#header(chat),
+      messages: chat.messages,
+      last: chat.last,
+      ...chat.backfilled && { backfilled: true }
+    };
+  }
+  /**
+   * A chat with its switches: its own entry, else the default's (`byDefault`), a chat only a
+   * backfill knows as any other recorded chat.
+   */
+  #header(chat) {
+    const entry = secretarySwitchesOf(this.#config(), {
       id: chat.chatId,
       ...chat.username !== void 0 && { username: chat.username }
     });
@@ -64837,25 +74847,44 @@ var Secretary = class {
       ...chat.username !== void 0 && { username: chat.username },
       ...chat.bot && { bot: true },
       ...chat.person && { person: true },
-      route: entry?.route === true,
-      reply: entry?.reply === true,
-      messages: chat.messages,
-      last: chat.last
+      route: entry.route,
+      reply: entry.reply,
+      ...entry.byDefault && { byDefault: true },
+      ...!chat.live && { backfillOnly: true }
     };
   }
 };
-var SECRETARY_USAGE = "/secretary route <chat> on|off: whether a chat's messages come to the secretary as they arrive\n/secretary reply <chat> on|off: whether the secretary may answer there as you\nA chat is a user id or an @username. The two are independent; every chat is recorded either way. Your changes win over the config; /settings save writes them into it.";
+var SECRETARY_USAGE = "/secretary route <chat> on|off: whether a chat's messages come to the secretary as they arrive\n/secretary reply <chat> on|off: whether the secretary may answer there as you\nA chat is a user id or an @username, or * for the default: every chat not listed, new ones included. The two are independent; every chat is recorded either way. Your changes win over the config; /settings save writes them into it.";
+function defaultLine(secretary) {
+  const current = secretary.defaultSwitches();
+  const source = current.source === "runtime" ? " (changed here)" : current.source === "config" ? " (secretary.default)" : "";
+  const meaning = [
+    current.route ? "every chat not listed comes to the secretary" : "chats not listed don't come to the secretary",
+    current.reply ? "replies allowed in every chat not listed, new ones included" : "no replies in chats not listed"
+  ].join("; ");
+  return `Default (*, every chat not listed): route ${current.route ? "on" : "off"}, reply ${current.reply ? "on" : "off"}${source}: ${meaning}.`;
+}
+__name(defaultLine, "defaultLine");
 function secretaryCommand(secretary, args, configured) {
   if (!configured) {
     return "Secretary mode isn't configured for this bot (secretary: in its config), so nothing of your chats is recorded.";
   }
   const words = args.trim().split(/\s+/).filter((word) => word !== "");
   if (words.length === 0) {
-    const rows = secretary.chatSettingsList();
-    const lines = rows.length === 0 ? ["No chats recorded or set yet."] : rows.map(
-      (row) => `${row.key}${row.name === void 0 || row.name === row.key ? "" : ` (${row.name})`}${row.bot === true ? ", a bot" : ""}: route ${row.route ? "on" : "off"}, reply ${row.reply ? "on" : "off"}${row.runtime ? " (changed here)" : ""}`
+    const all = secretary.chatSettingsList();
+    const rows = all.filter((row) => row.backfillOnly !== true || !row.byDefault || row.runtime);
+    const backfillOnly = all.length - rows.length;
+    const lines = rows.length === 0 ? [backfillOnly === 0 ? "No chats recorded or set yet." : "No chats seen live or set yet."] : rows.map(
+      (row) => `${row.key}${row.name === void 0 || row.name === row.key ? "" : ` (${row.name})`}${row.bot === true ? ", a bot" : ""}${row.backfillOnly === true ? ", backfill only" : ""}: route ${row.route ? "on" : "off"}, reply ${row.reply ? "on" : "off"}` + (row.runtime ? " (changed here)" : row.byDefault ? " (default)" : "")
     );
-    return ["Secretary chats:", ...lines, "", SECRETARY_USAGE].join("\n");
+    if (backfillOnly > 0) {
+      lines.push(
+        `\u2026and ${backfillOnly} more chat${backfillOnly === 1 ? "" : "s"} only a backfill imported (never seen live), on the default; the secretary can list and read them.`
+      );
+    }
+    return [defaultLine(secretary), "", "Secretary chats:", ...lines, "", SECRETARY_USAGE].join(
+      "\n"
+    );
   }
   const [which, chat, value] = words;
   if (words.length !== 3 || which !== "route" && which !== "reply" || chat === void 0 || value !== "on" && value !== "off") {
@@ -64863,7 +74892,8 @@ function secretaryCommand(secretary, args, configured) {
   }
   try {
     const set = secretary.setChat(chat, { [which]: value === "on" });
-    return `${set.chat}: route ${set.route ? "on" : "off"}, reply ${set.reply ? "on" : "off"}` + (set.source === "config" ? " (as the config says)." : " (kept here over the config).");
+    const name = set.chat === "*" ? "Default (*, every chat not listed)" : set.chat;
+    return `${name}: route ${set.route ? "on" : "off"}, reply ${set.reply ? "on" : "off"}` + (set.source === "config" ? " (as the config says)." : " (kept here over the config).");
   } catch (error2) {
     return `Not changed: ${error2.message}.`;
   }
@@ -64872,7 +74902,7 @@ __name(secretaryCommand, "secretaryCommand");
 
 // src/switchboard/server.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 import { constants as fsConstants, readFileSync as readFileSync7 } from "node:fs";
 import {
   chmod as chmod6,
@@ -64882,12 +74912,12 @@ import {
   mkdtemp as mkdtemp2,
   readFile as readFileAsync,
   rm as rm11,
-  stat as stat12,
+  stat as stat13,
   writeFile as writeFile5
 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname, tmpdir as tmpdir3, userInfo } from "node:os";
-import path26 from "node:path";
+import path27 from "node:path";
 
 // src/switchboard/all-watch.ts
 var ALL_WATCH_UNREADABLE_FIX = "For every @all of yours there to fan out, make the bot an administrator in the group, or turn its privacy mode off in @BotFather (/setprivacy, Disable).";
@@ -65111,7 +75141,7 @@ var Attachments = class {
     const entry = { connection, at: options.at ?? Date.now(), seq: this.#nextSeq++ };
     const replaced = options.replacing === void 0 ? void 0 : this.#bySession.get(options.replacing);
     const replacedIndex = replaced === void 0 ? -1 : this.#index(replaced);
-    const head6 = this.#attached[0]?.connection;
+    const head8 = this.#attached[0]?.connection;
     const front = this.#frontConnection();
     const eligible = this.#eligible(connection);
     let standIn;
@@ -65128,10 +75158,10 @@ var Attachments = class {
       }
     } else if (options.front === true && eligible) {
       this.#attached.unshift(entry);
-      if (head6 !== void 0) {
+      if (head8 !== void 0) {
         took = "taken over";
       }
-    } else if (head6 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
+    } else if (head8 !== void 0 && front === void 0 && eligible && (this.#capable.has(connection) || this.#standIn.allowed())) {
       took = this.#attached.every((other) => this.#foreign.has(other.connection)) ? "only other OS users' sessions were attached" : "no session holding the front desk was available";
       this.#attached.unshift(entry);
     } else if (front !== void 0 && eligible && !this.#holdsRole(front) && this.#capable.has(connection)) {
@@ -65529,11 +75559,11 @@ var Attachments = class {
       }
     }
     if (candidates2.length > 0) {
-      const rank = /* @__PURE__ */ __name((candidate) => this.#headroom(candidate.connection) ? this.#readings.get(candidate.connection)?.percentUsed ?? 0 : Number.POSITIVE_INFINITY, "rank");
-      candidates2.sort((a, b) => rank(a) - rank(b));
+      const rank2 = /* @__PURE__ */ __name((candidate) => this.#headroom(candidate.connection) ? this.#readings.get(candidate.connection)?.percentUsed ?? 0 : Number.POSITIVE_INFINITY, "rank");
+      candidates2.sort((a, b) => rank2(a) - rank2(b));
       const picked = this.#pick(candidates2);
-      const chosen = candidates2.find((candidate) => candidate.sessionId === picked) ?? candidates2[0];
-      return chosen?.connection;
+      const chosen2 = candidates2.find((candidate) => candidate.sessionId === picked) ?? candidates2[0];
+      return chosen2?.connection;
     }
     if (capableOnly || !this.#standIn.allowed()) {
       return void 0;
@@ -65586,8 +75616,8 @@ var Attachments = class {
    * not allowed (the role had holders: its messages are kept instead).
    */
   #frontConnection() {
-    const head6 = this.#attached[0]?.connection;
-    return head6 !== void 0 && this.#eligible(head6) && (this.#holdsRole(head6) || this.#standIn.allowed()) ? head6 : void 0;
+    const head8 = this.#attached[0]?.connection;
+    return head8 !== void 0 && this.#eligible(head8) && (this.#holdsRole(head8) || this.#standIn.allowed()) ? head8 : void 0;
   }
   /** Whether a connection may hold the role: the owner's own, or another user's the owner chose. */
   #eligible(connection) {
@@ -65662,6 +75692,7 @@ var Attachments = class {
 
 // src/switchboard/bot-settings-store.ts
 var SECRETARY_CHAT = "secretary-chat:";
+var SECRETARY_DEFAULT = "secretary-default";
 var BOT_SETTINGS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS bot_settings (
     key        TEXT PRIMARY KEY,
@@ -65695,6 +75726,16 @@ var BotSettingsStore = class {
   budgetAlertOverride() {
     const value = this.#get("budget-alert");
     return value === void 0 ? void 0 : value === "on";
+  }
+  /**
+   * The owner's lazy backfill through the envoy (docs/envoy.md#lazy-backfill), as `/backfill`
+   * set it: `off`, `full` (the whole history), or a span (`1y`); undefined: never set.
+   */
+  lazyBackfill() {
+    return this.#get("envoy-lazy-backfill");
+  }
+  setLazyBackfill(value, now = Date.now()) {
+    this.#set("envoy-lazy-backfill", value, now);
   }
   setBudgetAlert(on, now = Date.now()) {
     this.#set("budget-alert", on ? "on" : "off", now);
@@ -65767,6 +75808,34 @@ var BotSettingsStore = class {
     } else {
       this.#delete(`${SECRETARY_CHAT}${key}`);
     }
+  }
+  /**
+   * The owner's runtime default for secretary chats not listed (`/secretary
+   * route|reply * on|off`, the tool's `set` with `chat: "*"`), winning over
+   * `secretary.default`; undefined: the config decides.
+   */
+  secretaryDefault() {
+    const value = this.#get(SECRETARY_DEFAULT);
+    if (value === void 0) {
+      return void 0;
+    }
+    try {
+      const parsed = JSON.parse(value);
+      return typeof parsed.route === "boolean" && typeof parsed.reply === "boolean" ? { route: parsed.route, reply: parsed.reply } : void 0;
+    } catch {
+      return void 0;
+    }
+  }
+  setSecretaryDefault(switches2, now = Date.now()) {
+    this.#set(
+      SECRETARY_DEFAULT,
+      JSON.stringify({ route: switches2.route, reply: switches2.reply }),
+      now
+    );
+  }
+  /** Drops the runtime default: `secretary.default` decides again. */
+  clearSecretaryDefault() {
+    this.#delete(SECRETARY_DEFAULT);
   }
   #get(key) {
     const row = this.#db.prepare("SELECT value FROM bot_settings WHERE key = ?").get(key);
@@ -66260,8 +76329,8 @@ function insideEntity(entities, at) {
 }
 __name(insideEntity, "insideEntity");
 function insidePair(text9, at) {
-  const code5 = text9.charCodeAt(at - 1);
-  return code5 >= 55296 && code5 <= 56319;
+  const code6 = text9.charCodeAt(at - 1);
+  return code6 >= 55296 && code6 <= 56319;
 }
 __name(insidePair, "insidePair");
 function splitKeepingEntities(formatted, max) {
@@ -66307,7 +76376,7 @@ function splitKeepingEntities(formatted, max) {
 __name(splitKeepingEntities, "splitKeepingEntities");
 
 // src/switchboard/hand-offs.ts
-import { randomBytes as randomBytes21 } from "node:crypto";
+import { randomBytes as randomBytes22 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import {
   chmod as chmod5,
@@ -66319,10 +76388,10 @@ import {
   readdir as readdir4,
   readFile as readFile10,
   rm as rm9,
-  stat as stat8,
+  stat as stat9,
   writeFile as writeFile2
 } from "node:fs/promises";
-import path22 from "node:path";
+import path23 from "node:path";
 var HAND_OFF_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var HAND_OFF_SWEEP_MS = 60 * 60 * 1e3;
 var MAX_HAND_OFF_BYTES = 50 * 1024 * 1024;
@@ -66368,8 +76437,8 @@ var HandOffs = class {
     }
     const folder = this.#locate();
     const base = await this.#base(folder);
-    const id = randomBytes21(16).toString("hex");
-    const dir = path22.join(base, id);
+    const id = randomBytes22(16).toString("hex");
+    const dir = path23.join(base, id);
     await mkdir6(dir, { mode: folder.gid === void 0 ? 448 : 488 });
     try {
       await this.#own(dir, folder, 488);
@@ -66378,9 +76447,9 @@ var HandOffs = class {
       for (const source of sources) {
         const name = handOffName(source.name, taken);
         taken.add(name);
-        const copy = path22.join(dir, name);
+        const copy = path23.join(dir, name);
         await copyFile(source.file, copy, constants2.COPYFILE_EXCL);
-        const { size } = await stat8(copy);
+        const { size } = await stat9(copy);
         if (size > MAX_HAND_OFF_BYTES) {
           throw new Error(`${source.name} grew past 50 MB while it was copied`);
         }
@@ -66393,7 +76462,7 @@ var HandOffs = class {
         fetched: [],
         ...recipients > 1 && { recipients, fetchedBy: {} }
       };
-      await writeFile2(path22.join(dir, RECORD), JSON.stringify(record4), { mode: 384 });
+      await writeFile2(path23.join(dir, RECORD), JSON.stringify(record4), { mode: 384 });
       return { id, files };
     } catch (error2) {
       await rm9(dir, { recursive: true, force: true }).catch(() => void 0);
@@ -66405,7 +76474,7 @@ var HandOffs = class {
     const { dir, record: record4 } = await this.#read(id);
     return {
       id,
-      files: record4.files.map((file) => ({ ...file, path: path22.join(dir, file.name) }))
+      files: record4.files.map((file) => ({ ...file, path: path23.join(dir, file.name) }))
     };
   }
   /**
@@ -66424,7 +76493,7 @@ var HandOffs = class {
     }
     const length = Math.min(TRANSFER_CHUNK_BYTES, file.size - offset);
     const buffer = Buffer.alloc(length);
-    const handle2 = await open7(path22.join(dir, file.name), "r");
+    const handle2 = await open7(path23.join(dir, file.name), "r");
     try {
       await handle2.read(buffer, 0, length, offset);
     } finally {
@@ -66490,7 +76559,7 @@ var HandOffs = class {
     if (done) {
       await rm9(dir, { recursive: true, force: true });
     } else {
-      await writeFile2(path22.join(dir, RECORD), JSON.stringify(record4), { mode: 384 });
+      await writeFile2(path23.join(dir, RECORD), JSON.stringify(record4), { mode: 384 });
     }
   }
   /**
@@ -66517,7 +76586,7 @@ var HandOffs = class {
     if (!ID.test(id)) {
       return;
     }
-    await rm9(path22.join(this.#locate().dir, id), { recursive: true, force: true });
+    await rm9(path23.join(this.#locate().dir, id), { recursive: true, force: true });
   }
   /** Removes the expired hand-offs; returns how many went. */
   async sweep() {
@@ -66528,7 +76597,7 @@ var HandOffs = class {
       if (!ID.test(entry)) {
         continue;
       }
-      const dir = path22.join(folder.dir, entry);
+      const dir = path23.join(folder.dir, entry);
       const createdAt = await readRecord(dir).then(
         (record4) => record4.createdAt,
         // No record (a hand-off cut short): by the folder's own age.
@@ -66545,7 +76614,7 @@ var HandOffs = class {
     if (!ID.test(id)) {
       throw new Error("no such hand-off");
     }
-    const dir = path22.join(this.#locate().dir, id);
+    const dir = path23.join(this.#locate().dir, id);
     const record4 = await readRecord(dir).catch(() => void 0);
     if (record4 === void 0 || this.#now() - record4.createdAt >= HAND_OFF_TTL_MS) {
       throw new Error("no such hand-off: it was fetched already, or it expired");
@@ -66586,7 +76655,7 @@ var HandOffs = class {
   }
 };
 async function checkSource(file) {
-  const info2 = await stat8(file).catch(() => void 0);
+  const info2 = await stat9(file).catch(() => void 0);
   if (info2 === void 0) {
     throw new Error(`${file} is not a readable file`);
   }
@@ -66604,7 +76673,7 @@ async function checkSource(file) {
 }
 __name(checkSource, "checkSource");
 async function readRecord(dir) {
-  const parsed = JSON.parse(await readFile10(path22.join(dir, RECORD), "utf8"));
+  const parsed = JSON.parse(await readFile10(path23.join(dir, RECORD), "utf8"));
   if (typeof parsed.createdAt !== "number" || !Array.isArray(parsed.files) || !Array.isArray(parsed.fetched)) {
     throw new Error("a broken hand-off record");
   }
@@ -66613,7 +76682,7 @@ async function readRecord(dir) {
 __name(readRecord, "readRecord");
 
 // src/switchboard/model-dispatch.ts
-import { randomBytes as randomBytes22 } from "node:crypto";
+import { randomBytes as randomBytes23 } from "node:crypto";
 var CALL_ENDED = "the call was ended before it finished";
 var RUNNER_GONE = "the runner making it went away";
 var ModelDispatch = class {
@@ -66672,21 +76741,21 @@ var ModelDispatch = class {
     }
     const turn = this.#turns.get(request.capability) ?? 0;
     this.#turns.set(request.capability, turn + 1);
-    const chosen = candidates2[turn % candidates2.length];
-    const model = modelFor(chosen, request.model).model;
-    const meterRunner = this.#deps.meterRunner?.(chosen.link);
+    const chosen2 = candidates2[turn % candidates2.length];
+    const model = modelFor(chosen2, request.model).model;
+    const meterRunner = this.#deps.meterRunner?.(chosen2.link);
     const source = {
       ...meterRunner !== void 0 && { runner: meterRunner },
-      plan: chosen.capability.plan
+      plan: chosen2.capability.plan
     };
-    const who2 = { model, runner: chosen.runner, plan: chosen.capability.plan, source };
-    const call = `mc-${randomBytes22(12).toString("hex")}`;
+    const who2 = { model, runner: chosen2.runner, plan: chosen2.capability.plan, source };
+    const call = `mc-${randomBytes23(12).toString("hex")}`;
     let inputs = [];
     try {
       inputs = await Promise.all(
         (request.inputs ?? []).map(async (input, n) => ({
           transfer: await this.#deps.offer(
-            chosen.link,
+            chosen2.link,
             input.bytes,
             `${call}-${n + 1}.${mimeExtension(input.mime)}`
           ),
@@ -66712,16 +76781,16 @@ var ModelDispatch = class {
           return;
         }
         this.#pending.delete(call);
-        this.#deps.send(chosen.link, { type: "model-call-cancel", call });
+        this.#deps.send(chosen2.link, { type: "model-call-cancel", call });
         resolve2({ ...failed("failed", CALL_ENDED), ...who2 });
       }, "onAbort");
       this.#pending.set(call, {
-        link: chosen.link,
-        runner: chosen.runner,
-        plan: chosen.capability.plan,
+        link: chosen2.link,
+        runner: chosen2.runner,
+        plan: chosen2.capability.plan,
         model,
         source,
-        limitKey: limitKey(chosen),
+        limitKey: limitKey(chosen2),
         settle: /* @__PURE__ */ __name((outcome) => {
           signal.removeEventListener("abort", onAbort);
           resolve2(outcome);
@@ -66729,15 +76798,16 @@ var ModelDispatch = class {
       });
       signal.addEventListener("abort", onAbort, { once: true });
       this.#deps.log(
-        `model call ${call} (${request.capability}) given to ${chosen.name} on plan ${chosen.capability.plan}`
+        `model call ${call} (${request.capability}) given to ${chosen2.name} on plan ${chosen2.capability.plan}`
       );
-      this.#deps.send(chosen.link, {
+      this.#deps.send(chosen2.link, {
         type: "model-call",
         call,
         capability: request.capability,
         provider: request.provider,
-        harness: chosen.capability.harness,
-        plan: chosen.capability.plan,
+        harness: chosen2.capability.harness,
+        plan: chosen2.capability.plan,
+        ...this.#deps.traceContext?.(),
         request: {
           model,
           prompt: request.prompt,
@@ -66763,6 +76833,9 @@ var ModelDispatch = class {
       return "that call was given to another runner";
     }
     this.#pending.delete(result.call);
+    if (result.reading !== void 0) {
+      this.#deps.planReading?.(link, pending3.plan, result.reading);
+    }
     const who2 = {
       model: pending3.model,
       runner: pending3.runner,
@@ -66897,11 +76970,11 @@ function factKey(user, capability) {
 __name(factKey, "factKey");
 
 // src/switchboard/multicast.ts
-import { randomBytes as randomBytes23 } from "node:crypto";
+import { randomBytes as randomBytes24 } from "node:crypto";
 var MULTICAST_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var MAX_MULTICASTS = 1e3;
 function newMulticastId() {
-  return `mc-${randomBytes23(6).toString("hex")}`;
+  return `mc-${randomBytes24(6).toString("hex")}`;
 }
 __name(newMulticastId, "newMulticastId");
 function roleTargetLabel(roles2) {
@@ -66959,8 +77032,8 @@ var Multicasts = class {
 // src/switchboard/peer-paths.ts
 import { execFile as execFile3 } from "node:child_process";
 import { constants as constants3 } from "node:fs";
-import { access, lstat as lstat8, readdir as readdir5, realpath as realpath2, stat as stat9 } from "node:fs/promises";
-import path23 from "node:path";
+import { access, lstat as lstat8, readdir as readdir5, realpath as realpath2, stat as stat10 } from "node:fs/promises";
+import path24 from "node:path";
 import { promisify as promisify2 } from "node:util";
 function permits(facts, who2, bits) {
   if (facts.uid === who2.uid) {
@@ -66973,18 +77046,18 @@ function permits(facts, who2, bits) {
 }
 __name(permits, "permits");
 async function ancestorsProblem(target, who2) {
-  let dir = path23.dirname(target);
+  let dir = path24.dirname(target);
   const seen = [];
   for (; ; ) {
     seen.push(dir);
-    const parent = path23.dirname(dir);
+    const parent = path24.dirname(dir);
     if (parent === dir) {
       break;
     }
     dir = parent;
   }
   for (const folder of seen.reverse()) {
-    const info2 = await stat9(folder);
+    const info2 = await stat10(folder);
     if (!permits(info2, who2, 1)) {
       return `${who2.user} can't pass through ${folder}`;
     }
@@ -67002,7 +77075,7 @@ async function switchboardProblem(target, mode) {
 }
 __name(switchboardProblem, "switchboardProblem");
 async function fileProblem(file, who2) {
-  if (!path23.isAbsolute(file)) {
+  if (!path24.isAbsolute(file)) {
     return `${file}: paths must be absolute`;
   }
   let real;
@@ -67011,7 +77084,7 @@ async function fileProblem(file, who2) {
   } catch {
     return `${file} does not exist`;
   }
-  const info2 = await stat9(real);
+  const info2 = await stat10(real);
   if (!info2.isFile()) {
     return `${file} is not a regular file`;
   }
@@ -67031,7 +77104,7 @@ function skipped(name) {
 __name(skipped, "skipped");
 var MAX_ENTRIES = 5e3;
 async function folderProblem(dir, who2) {
-  if (!path23.isAbsolute(dir)) {
+  if (!path24.isAbsolute(dir)) {
     return `${dir}: paths must be absolute`;
   }
   let real;
@@ -67040,7 +77113,7 @@ async function folderProblem(dir, who2) {
   } catch {
     return `${dir} does not exist`;
   }
-  const info2 = await stat9(real);
+  const info2 = await stat10(real);
   if (!info2.isDirectory()) {
     return `${dir} is not a folder`;
   }
@@ -67048,9 +77121,9 @@ async function folderProblem(dir, who2) {
   if (through !== void 0) {
     return through;
   }
-  let count3 = 0;
+  let count4 = 0;
   const visit = /* @__PURE__ */ __name(async (folder) => {
-    const facts = await stat9(folder);
+    const facts = await stat10(folder);
     if (!permits(facts, who2, 5)) {
       return `${who2.user} can't read the folder ${folder}`;
     }
@@ -67059,10 +77132,10 @@ async function folderProblem(dir, who2) {
       return switchboard;
     }
     for (const item of await readdir5(folder, { withFileTypes: true })) {
-      if (++count3 > MAX_ENTRIES) {
+      if (++count4 > MAX_ENTRIES) {
         return void 0;
       }
-      const child = path23.join(folder, item.name);
+      const child = path24.join(folder, item.name);
       if (item.isDirectory()) {
         if (!skipped(item.name)) {
           const why = await visit(child);
@@ -67108,23 +77181,23 @@ function cachedGroups(lookup = groupsOf, now = Date.now) {
 __name(cachedGroups, "cachedGroups");
 
 // src/switchboard/result-files.ts
-import { stat as stat10, writeFile as writeFile3 } from "node:fs/promises";
-import path24 from "node:path";
+import { stat as stat11, writeFile as writeFile3 } from "node:fs/promises";
+import path25 from "node:path";
 async function writeResultFiles(dir, files) {
-  if (!path24.isAbsolute(dir)) {
+  if (!path25.isAbsolute(dir)) {
     throw new Error(`${dir} is not an absolute path`);
   }
-  const info2 = await stat10(dir).catch(() => void 0);
+  const info2 = await stat11(dir).catch(() => void 0);
   if (info2 === void 0 || !info2.isDirectory()) {
     throw new Error(`${dir} is not a directory (any more)`);
   }
   const paths = [];
   for (const file of files) {
-    const name = path24.basename(file.name);
+    const name = path25.basename(file.name);
     if (name === "" || name.startsWith(".")) {
       throw new Error(`${JSON.stringify(file.name)} is not a file's name`);
     }
-    const target = path24.join(dir, name);
+    const target = path25.join(dir, name);
     await writeFile3(target, file.bytes, { flag: "wx", mode: 384 });
     paths.push(target);
   }
@@ -67133,7 +77206,7 @@ async function writeResultFiles(dir, files) {
 __name(writeResultFiles, "writeResultFiles");
 
 // src/switchboard/role-dispatch.ts
-function dispatchRole(dispatch, holders, state, lead, chosen) {
+function dispatchRole(dispatch, holders, state, lead, chosen2) {
   if (holders.length === 0) {
     return { to: [], state: dispatch === "one-active" ? {} : state };
   }
@@ -67144,8 +77217,8 @@ function dispatchRole(dispatch, holders, state, lead, chosen) {
       return { to: [...holders], state };
     case "one-active": {
       const current = ready.find((holder) => holder.id === state.active);
-      const chosen2 = current ?? (lead === void 0 ? void 0 : ready.find((holder) => holder.identity === lead)) ?? first;
-      return { to: [chosen2], state: { active: chosen2.id } };
+      const chosen3 = current ?? (lead === void 0 ? void 0 : ready.find((holder) => holder.identity === lead)) ?? first;
+      return { to: [chosen3], state: { active: chosen3.id } };
     }
     case "round-robin": {
       const pool = ready.length > 0 ? ready : holders;
@@ -67154,7 +77227,7 @@ function dispatchRole(dispatch, holders, state, lead, chosen) {
       return { to: [next], state: { last: next.id } };
     }
     case "pick": {
-      const named3 = chosen === void 0 ? void 0 : ready.find((h) => h.id === chosen);
+      const named3 = chosen2 === void 0 ? void 0 : ready.find((h) => h.id === chosen2);
       return { to: [named3 ?? first], state };
     }
     default:
@@ -67164,17 +77237,21 @@ function dispatchRole(dispatch, holders, state, lead, chosen) {
 __name(dispatchRole, "dispatchRole");
 
 // src/switchboard/runner-channel.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
+function rank(link) {
+  return link.own === true ? 2 : link.bare === true ? 1 : 0;
+}
+__name(rank, "rank");
 function peerLinks(links) {
-  const chosen = /* @__PURE__ */ new Map();
+  const chosen2 = /* @__PURE__ */ new Map();
   for (const link of links) {
     const key = link.instance ?? `link:${link.connection}:${link.hosted}`;
-    const held = chosen.get(key);
-    if (held === void 0 || link.own === true && held.own !== true) {
-      chosen.set(key, link);
+    const held = chosen2.get(key);
+    if (held === void 0 || rank(link) > rank(held)) {
+      chosen2.set(key, link);
     }
   }
-  return [...chosen.values()];
+  return [...chosen2.values()];
 }
 __name(peerLinks, "peerLinks");
 function peerOf(link, version) {
@@ -67219,8 +77296,8 @@ var RunnerChannel = class {
         code: "no-part"
       };
     }
-    const head6 = this.#deps.head();
-    if (head6 === void 0 || !head6.has(call.extension)) {
+    const head8 = this.#deps.head();
+    if (head8 === void 0 || !head8.has(call.extension)) {
       return { error: `the ${call.extension} extension is off on this bot`, code: "no-head" };
     }
     const key = `${connection}\0${call.extension}`;
@@ -67233,7 +77310,7 @@ var RunnerChannel = class {
     let timer;
     try {
       const result = await Promise.race([
-        head6.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
+        head8.call(call.extension, call.method, call.input, peerOf(found.link, found.version)),
         new Promise((_resolve, reject) => {
           timer = setTimeout(
             () => reject(new ChannelError("timeout", `no answer within ${timeoutMs} ms`)),
@@ -67261,12 +77338,12 @@ var RunnerChannel = class {
   /** A runner part's event for its switchboard part; dropped when there is none. */
   eventFromRunner(connection, hosted, event) {
     const found = this.#part(connection, hosted, event.extension);
-    const head6 = this.#deps.head();
-    if (found === void 0 || head6 === void 0 || !head6.has(event.extension)) {
+    const head8 = this.#deps.head();
+    if (found === void 0 || head8 === void 0 || !head8.has(event.extension)) {
       return;
     }
     try {
-      head6.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
+      head8.event(event.extension, event.event, event.data, peerOf(found.link, found.version));
     } catch (error2) {
       this.#deps.log(
         `${event.extension}: its ${event.event} handler failed: ${error2.message}`
@@ -67312,7 +77389,7 @@ var RunnerChannel = class {
     }
     this.#out.set(key, busy + 1);
     const timeoutMs = channelTimeout(options.timeoutMs);
-    const call = `c${randomUUID3().replaceAll("-", "").slice(0, 24)}`;
+    const call = `c${randomUUID5().replaceAll("-", "").slice(0, 24)}`;
     const answer2 = await new Promise((resolve2) => {
       const timer = setTimeout(() => {
         if (this.#pending.delete(call)) {
@@ -67500,6 +77577,15 @@ var RULES = {
   "busy-folders": refuse2("a sandbox link hosts no spawns"),
   "sandbox-runner": allow2,
   runner: refuse2("a sandbox's runner takes no terminal in the owner's chat"),
+  "runner-link": refuse2("a sandbox link hosts no spawns"),
+  // The envoy links the owner's own account, on the owner's private socket only.
+  envoy: refuse2("a sandbox link is no envoy"),
+  "account-state": refuse2("a sandbox link is no envoy"),
+  "account-login": refuse2("a sandbox link is no envoy"),
+  "account-history": refuse2("a sandbox link is no envoy"),
+  "account-media": refuse2("a sandbox link is no envoy"),
+  "account-renamed": refuse2("a sandbox link is no envoy"),
+  "account-removed": refuse2("a sandbox link is no envoy"),
   "runner-status": refuse2("a sandbox link takes no runner topic"),
   "runner-check": refuse2("a sandbox link takes no runner topic"),
   "runner-redact": refuse2("a sandbox link takes no runner topic"),
@@ -67937,7 +78023,7 @@ function setterKey(setter) {
   return setter.kind === "session" ? `session:${setter.identity}` : `code:${setter.program}:${setter.name}`;
 }
 __name(setterKey, "setterKey");
-function recordOf(row) {
+function recordOf2(row) {
   return {
     id: row.id,
     setter: row.setter,
@@ -67948,7 +78034,7 @@ function recordOf(row) {
     spec: JSON.parse(row.spec)
   };
 }
-__name(recordOf, "recordOf");
+__name(recordOf2, "recordOf");
 var COLUMNS = "id, setter, name, due, set_at, fired_at, spec";
 var TimerStore = class {
   static {
@@ -67987,22 +78073,22 @@ var TimerStore = class {
   }
   get(id) {
     const row = this.#db.prepare(`SELECT ${COLUMNS} FROM timers WHERE id = ?`).get(id);
-    return row === void 0 ? void 0 : recordOf(row);
+    return row === void 0 ? void 0 : recordOf2(row);
   }
   /** A setter's timer by the name it gave. */
   named(setter, name) {
     const row = this.#db.prepare(`SELECT ${COLUMNS} FROM timers WHERE setter = ? AND name = ?`).get(setter, name);
-    return row === void 0 ? void 0 : recordOf(row);
+    return row === void 0 ? void 0 : recordOf2(row);
   }
   /** A setter's timers (no setter: all), the soonest first. */
   list(setter) {
     const rows = setter === void 0 ? this.#db.prepare(`SELECT ${COLUMNS} FROM timers ORDER BY due, id`).all() : this.#db.prepare(`SELECT ${COLUMNS} FROM timers WHERE setter = ? ORDER BY due, id`).all(setter);
-    return rows.map(recordOf);
+    return rows.map(recordOf2);
   }
   /** The timers due at `now` or before, the earliest first. */
   due(now) {
     const rows = this.#db.prepare(`SELECT ${COLUMNS} FROM timers WHERE due <= ? ORDER BY due, id`).all(now);
-    return rows.map(recordOf);
+    return rows.map(recordOf2);
   }
   /** When the soonest timer fires; undefined with none. */
   next() {
@@ -68166,10 +78252,10 @@ var Timers = class {
 };
 
 // src/switchboard/transfers.ts
-import { randomBytes as randomBytes24 } from "node:crypto";
-import { appendFile as appendFile2, mkdir as mkdir7, mkdtemp, open as open8, readFile as readFile11, rm as rm10, stat as stat11, writeFile as writeFile4 } from "node:fs/promises";
+import { randomBytes as randomBytes25 } from "node:crypto";
+import { appendFile as appendFile2, mkdir as mkdir7, mkdtemp, open as open8, readFile as readFile11, rm as rm10, stat as stat12, writeFile as writeFile4 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import path25 from "node:path";
+import path26 from "node:path";
 var TRANSFER_TTL_MS = 10 * 60 * 1e3;
 var Transfers = class {
   static {
@@ -68184,7 +78270,7 @@ var Transfers = class {
   }
   /** The private folder, made on first use. */
   dir() {
-    this.#dir ??= mkdtemp(path25.join(this.#base, "teleclaude-transfers-")).then(async (dir) => {
+    this.#dir ??= mkdtemp(path26.join(this.#base, "teleclaude-transfers-")).then(async (dir) => {
       await mkdir7(dir, { recursive: true, mode: 448 });
       return dir;
     });
@@ -68199,10 +78285,10 @@ var Transfers = class {
     let id = chunk2.upload;
     let transfer;
     if (id === void 0) {
-      id = randomBytes24(16).toString("hex");
-      const extension = path25.extname(chunk2.name ?? "").slice(0, 16);
+      id = randomBytes25(16).toString("hex");
+      const extension = path26.extname(chunk2.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
-      transfer = this.#add(id, connection, path25.join(await this.dir(), `${id}${safe}`), true);
+      transfer = this.#add(id, connection, path26.join(await this.dir(), `${id}${safe}`), true);
       if (chunk2.name !== void 0) {
         transfer.name = chunk2.name;
       }
@@ -68231,12 +78317,12 @@ var Transfers = class {
   /** A finished upload on a connection: its file and the name it was sent with. */
   uploadedFile(connection, id) {
     const file = this.uploaded(connection, id);
-    return { file, name: this.#transfers.get(id)?.name ?? path25.basename(file) };
+    return { file, name: this.#transfers.get(id)?.name ?? path26.basename(file) };
   }
   /** Registers a downloaded file (in {@link dir}) for fetching; returns its id. */
   async downloaded(connection, file) {
-    const id = randomBytes24(16).toString("hex");
-    const { size } = await stat11(file);
+    const id = randomBytes25(16).toString("hex");
+    const { size } = await stat12(file);
     if (size > MAX_DOWNLOAD_BYTES) {
       await rm10(file, { force: true });
       throw new Error("the file is larger than 20 MB");
@@ -68250,9 +78336,9 @@ var Transfers = class {
    * download, as {@link downloaded}; returns its id.
    */
   async offer(connection, bytes2, name) {
-    const extension = path25.extname(name).slice(0, 16);
+    const extension = path26.extname(name).slice(0, 16);
     const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
-    const file = path25.join(await this.dir(), `${randomBytes24(16).toString("hex")}${safe}`);
+    const file = path26.join(await this.dir(), `${randomBytes25(16).toString("hex")}${safe}`);
     await writeFile4(file, bytes2, { mode: 384, flag: "wx" });
     return await this.downloaded(connection, file);
   }
@@ -68398,11 +78484,11 @@ var UnansweredPeers = class {
   }
   /** How many messages wait for an answer, for tests and status. */
   get size() {
-    let count3 = 0;
+    let count4 = 0;
     for (const list3 of this.#byRecipient.values()) {
-      count3 += list3.length;
+      count4 += list3.length;
     }
-    return count3;
+    return count4;
   }
   #fresh(recipientSessionId, now) {
     return (this.#byRecipient.get(recipientSessionId) ?? []).filter(
@@ -69008,14 +79094,14 @@ function sandboxPathProblem(request) {
 }
 __name(sandboxPathProblem, "sandboxPathProblem");
 async function unpackAppContents(contents, parent, uploaded) {
-  const root = path26.join(parent, contents.name);
+  const root = path27.join(parent, contents.name);
   await mkdir8(root, { mode: 448 });
   for (const file of contents.files) {
-    const target = path26.join(root, ...file.path.split("/"));
-    if (!target.startsWith(`${root}${path26.sep}`)) {
+    const target = path27.join(root, ...file.path.split("/"));
+    if (!target.startsWith(`${root}${path27.sep}`)) {
       throw new Error(`${file.path} is outside the app's folder`);
     }
-    await mkdir8(path26.dirname(target), { recursive: true, mode: 448 });
+    await mkdir8(path27.dirname(target), { recursive: true, mode: 448 });
     if (file.upload === void 0) {
       await writeFile5(target, "", { mode: 384, flag: "wx" });
     } else {
@@ -69229,6 +79315,11 @@ var SwitchboardServer = class {
    * by identity and name, not by its harness id), then dropped.
    */
   #leftIdentities = /* @__PURE__ */ new Map();
+  /**
+   * The envoy's account links (docs/design/user-login.md#the-service-and-its-wiring), by account:
+   * the connection while linked, and the account's last state, kept when the link closes.
+   */
+  #envoys = /* @__PURE__ */ new Map();
   /** Sessions run by the runner: its connection, and the owner's-chat topic it takes. */
   #runners = /* @__PURE__ */ new Map();
   /**
@@ -69437,6 +79528,20 @@ var SwitchboardServer = class {
       take: /* @__PURE__ */ __name((link, upload) => this.#transfers.take(link.connection, upload), "take"),
       // As the token meters name the runner, so `/usage ... runner` lines both views up.
       meterRunner: /* @__PURE__ */ __name((link) => this.#meterRunner(link.sessionId).runner, "meterRunner"),
+      // A call's reading of its plan: that plan's fact, by its custodian (the runner's user and
+      // host), the newest winning, as a runner session's `limits`.
+      planReading: /* @__PURE__ */ __name((link, plan, reading) => {
+        const { user, host } = this.#peerFacts(link.connection);
+        this.#options.planFact?.({
+          custodian: `${user}@${host}`,
+          plan,
+          windows: reading.windows,
+          limited: reading.limited,
+          ...reading.resetsAt !== void 0 && { resetsAt: reading.resetsAt },
+          readAt: Date.now()
+        });
+      }, "planReading"),
+      traceContext: /* @__PURE__ */ __name(() => this.#options.telemetry?.tracer.currentContext(), "traceContext"),
       now: Date.now,
       log: /* @__PURE__ */ __name((line) => this.#log(line), "log")
     });
@@ -69454,7 +79559,7 @@ var SwitchboardServer = class {
    * socket is made the group's, `0660`. Throws, without listening, otherwise.
    */
   async listenShared(config, deps = {}) {
-    const dir = path26.dirname(config.socket);
+    const dir = path27.dirname(config.socket);
     const gid = await (deps.groupId ?? groupId)(config.group);
     if (gid === void 0) {
       throw new Error(`share: there is no group ${config.group}`);
@@ -69501,12 +79606,12 @@ var SwitchboardServer = class {
     if (shared !== void 0) {
       const socket = shared.config.socket;
       return {
-        dir: path26.join(path26.dirname(socket), `${path26.basename(socket, ".sock")}.hand-offs`),
+        dir: path27.join(path27.dirname(socket), `${path27.basename(socket, ".sock")}.hand-offs`),
         gid: shared.gid
       };
     }
     return {
-      dir: this.#options.handOffsDir ?? path26.join(tmpdir3(), `teleclaude-hand-offs-${process.getuid?.() ?? "user"}`)
+      dir: this.#options.handOffsDir ?? path27.join(tmpdir3(), `teleclaude-hand-offs-${process.getuid?.() ?? "user"}`)
     };
   }
   /** Removes the expired hand-offs (hourly). */
@@ -70728,8 +80833,8 @@ var SwitchboardServer = class {
       return void 0;
     }
     const at = holders.findIndex((holder) => holder.name === answer2.trim());
-    const chosen = at < 0 ? void 0 : ready[at];
-    if (chosen === void 0) {
+    const chosen2 = at < 0 ? void 0 : ready[at];
+    if (chosen2 === void 0) {
       this.#pickFailed(
         role,
         `could not pick its holder by ${chooser?.route ?? "its pick"}: it named "${answer2.slice(0, 60)}", not one of ${holders.map((h) => h.name).join(", ")}`
@@ -70739,7 +80844,7 @@ var SwitchboardServer = class {
     if (this.#pickTold.delete(role)) {
       this.#log(`role ${role}: its pick works again`);
     }
-    return chosen.id;
+    return chosen2.id;
   }
   /**
    * A routing decision with a `pick` role's choice in it: work its route sent
@@ -70750,8 +80855,8 @@ var SwitchboardServer = class {
     if (!this.#isPickRoute(decision)) {
       return decision;
     }
-    const chosen = await this.#choosePick(decision.role, work, user);
-    const target = chosen === void 0 ? void 0 : this.#roleTarget(decision.role, false, chosen);
+    const chosen2 = await this.#choosePick(decision.role, work, user);
+    const target = chosen2 === void 0 ? void 0 : this.#roleTarget(decision.role, false, chosen2);
     return target?.session === void 0 ? decision : { ...decision, session: target.session };
   }
   /** Whether a decision sends work to a `pick` role's holder by its route: its chooser names which. */
@@ -70806,7 +80911,7 @@ var SwitchboardServer = class {
       return Promise.reject(new Error("no available session to run the triage"));
     }
     const waitMs = this.#options.pickTriageMs ?? PICK_TRIAGE_DEADLINE_MS;
-    const request = `p${randomUUID4().replaceAll("-", "").slice(0, 20)}`;
+    const request = `p${randomUUID6().replaceAll("-", "").slice(0, 20)}`;
     return new Promise((resolve2, reject) => {
       const timer = setTimeout(() => {
         if (this.#pickRequests.delete(request)) {
@@ -70859,7 +80964,7 @@ var SwitchboardServer = class {
     if (runner === void 0) {
       return Promise.reject(new Error("no available session to run the triage"));
     }
-    const request = `d${randomUUID4().replaceAll("-", "").slice(0, 20)}`;
+    const request = `d${randomUUID6().replaceAll("-", "").slice(0, 20)}`;
     return new Promise((resolve2, reject) => {
       const timer = setTimeout(() => {
         if (this.#discoverRequests.delete(request)) {
@@ -70909,9 +81014,9 @@ var SwitchboardServer = class {
    * `fanOut`: `all` gives every holder a copy (messages and watch events; a
    * request that needs one answer goes to the first holder only).
    */
-  #routeTarget(names, fanOut, chosen) {
+  #routeTarget(names, fanOut, chosen2) {
     if (names?.role !== void 0 && names.session === void 0) {
-      return this.#roleTarget(names.role, fanOut, chosen);
+      return this.#roleTarget(names.role, fanOut, chosen2);
     }
     return this.#namedTarget(names?.session);
   }
@@ -70921,7 +81026,7 @@ var SwitchboardServer = class {
    * desk role is the front desk. A bot with one session ignores roles: the
    * lone session takes it. `chosen`: the session a `pick` role's chooser named.
    */
-  #roleTarget(role, fanOut, chosen) {
+  #roleTarget(role, fanOut, chosen2) {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
     if (all.length === 1 && lone !== void 0 && !this.#roleMatters(lone) && this.#sandboxOf(lone.sessionId) === void 0 && // The owner's own chats go to a secretary role holder only, lone or not.
@@ -70944,7 +81049,7 @@ var SwitchboardServer = class {
     const dispatch = this.roleDefinition(role)?.dispatch ?? "first-available";
     const before = this.#roleStates.get(role) ?? {};
     const lead = dispatch === "one-active" ? this.#roleLead(role) : void 0;
-    const result = dispatchRole(dispatch, holders, before, lead, chosen);
+    const result = dispatchRole(dispatch, holders, before, lead, chosen2);
     this.#roleStates.set(role, result.state);
     if (dispatch === "one-active" && result.state.active !== before.active) {
       this.#roleLeadMoved(
@@ -70971,21 +81076,21 @@ var SwitchboardServer = class {
    */
   #roleStandIn(role) {
     const available = this.#attachments.attachedInOrder().filter((session) => this.#attachments.hasHeadroom(session.sessionId)).filter((session) => this.#sandboxOf(session.sessionId) === void 0);
-    const chosen = available.find((session) => this.#heldBy(session.sessionId).length === 0) ?? available[0];
-    if (chosen === void 0) {
+    const chosen2 = available.find((session) => this.#heldBy(session.sessionId).length === 0) ?? available[0];
+    if (chosen2 === void 0) {
       this.#roleStandIns.delete(role);
       return void 0;
     }
-    if (this.#roleStandIns.get(role) !== chosen.sessionId) {
-      this.#roleStandIns.set(role, chosen.sessionId);
-      const name = this.#sessionName(chosen.sessionId, chosen);
+    if (this.#roleStandIns.get(role) !== chosen2.sessionId) {
+      this.#roleStandIns.set(role, chosen2.sessionId);
+      const name = this.#sessionName(chosen2.sessionId, chosen2);
       void this.#notice(
         "roles",
         this.#options.ownerChatId,
         `${name} stands in for ${role}: no session ever held it.`
       );
     }
-    return chosen;
+    return chosen2;
   }
   /** Why a one-active role's lead moved on from `previous` by itself. */
   #leadLeftWhy(previous) {
@@ -71379,13 +81484,13 @@ var SwitchboardServer = class {
   /** How many messages are kept for a role (the front desk's included). */
   #keptCount(role) {
     const key = roleHeldKey(role);
-    let count3 = 0;
+    let count4 = 0;
     try {
-      count3 = this.#options.sessions?.heldCount?.(key) ?? 0;
+      count4 = this.#options.sessions?.heldCount?.(key) ?? 0;
     } catch (error2) {
       this.#log(`counting the messages kept for ${role} failed: ${error2.message}`);
     }
-    return count3 + (this.#heldInMemory.get(key)?.length ?? 0);
+    return count4 + (this.#heldInMemory.get(key)?.length ?? 0);
   }
   /** Notes that what is held under a key changed: a role's kept count is told to `onKept`. */
   #noteKept(identity) {
@@ -71415,8 +81520,8 @@ var SwitchboardServer = class {
       return;
     }
     this.#keptAnnounced = true;
-    for (const { role, count: count3 } of this.keptRoles()) {
-      if (count3 > 0) {
+    for (const { role, count: count4 } of this.keptRoles()) {
+      if (count4 > 0) {
         this.#noteKept(roleHeldKey(role));
       }
     }
@@ -71920,11 +82025,15 @@ var SwitchboardServer = class {
         if (threadId === void 0 && runner?.threadId !== void 0) {
           topics.adopt(identity, runner.threadId);
           threadId = runner.threadId;
+          delete runner.byName;
         } else if (threadId === void 0 && threaded) {
           threadId = await topics.ensure(identity, waitingLabel ?? name);
         }
         if (threadId === void 0) {
           continue;
+        }
+        if (runner?.byName !== void 0 && runner.threadId !== void 0 && runner.threadId !== threadId) {
+          this.#moveRunner(session.sessionId, runner, threadId);
         }
         const label = waitingLabel ?? runner?.name ?? name;
         const state = this.#ownTopics.get(identity);
@@ -72725,6 +82834,45 @@ var SwitchboardServer = class {
     current.timer.unref?.();
   }
   /**
+   * Moves a runner linked in a topic by its name to its identity's own topic, `to`: the
+   * switchboard's record at once, the runner by a `runner-place` event, or (an older runner,
+   * which takes none) by closing its link, so it links again and takes the identity's topic.
+   * The topic by name, when it was made for this link and no other runner talks there, is
+   * stray: forgotten (nothing goes there by that name again) and closed, as an ended spawn's
+   * is, keeping what was posted there; it is not deleted.
+   */
+  #moveRunner(sessionId, runner, to) {
+    const from = runner.threadId;
+    const made = runner.byName?.made === true;
+    delete runner.byName;
+    runner.threadId = to;
+    this.#log(
+      `session ${sessionId}: its runner moves from the topic ${from} by its name to its identity's topic ${to}`
+    );
+    if (from !== void 0) {
+      const status = this.#topicStatus.get(from);
+      if (status?.timer !== void 0) {
+        clearTimeout(status.timer);
+      }
+      this.#topicStatus.delete(from);
+      const shared = [...this.#runners.values()].some(
+        (other) => other !== runner && other.threadId === from
+      );
+      if (made && !shared) {
+        this.#options.sessionTopics?.forgetNamed?.(from);
+        void this.#closeTopic(from, `session ${sessionId}'s runner, moved to its identity's topic`);
+      }
+    }
+    if (runner.placeEvents === true) {
+      this.#write(runner.connection, {
+        type: "event",
+        event: { type: "runner-place", chatId: this.#options.ownerChatId, threadId: to }
+      });
+    } else {
+      this.#connections.get(runner.connection)?.destroy();
+    }
+  }
+  /**
    * A session's own topic the owner deleted, found gone by a rename: made again
    * and its state moved there, while the session is online and the topic is
    * still its own (a sandbox's topic that moved to its creator is not). A
@@ -73462,10 +83610,19 @@ var SwitchboardServer = class {
       for (const [hosted, runner] of this.#runners) {
         if (runner.connection === connection) {
           this.#runners.delete(hosted);
-          this.#log(`session ${hosted}: its runner disconnected`);
+          this.#log(
+            runner.bare === true ? `runner ${runner.name} (${hosted}): its own link closed` : `session ${hosted}: its runner disconnected`
+          );
           if (runner.threadId !== void 0) {
             this.#setTopicStatus(runner.threadId, runner.name, "offline");
           }
+        }
+      }
+      for (const [account, link] of this.#envoys) {
+        if (link.connection === connection) {
+          delete link.connection;
+          this.#log(`envoy link for account ${account} closed`);
+          this.#options.envoyLinkClosed?.(account);
         }
       }
       const sandboxClaim = this.#sandboxRunners.get(connection);
@@ -73499,17 +83656,19 @@ var SwitchboardServer = class {
     }
     let type = "invalid";
     let usage = {};
+    let parent = null;
     try {
       const parsed = parseRequest(value);
       type = parsed.type;
       usage = meterSpanAttributes(parsed.meter);
+      parent = parseTraceContext(parsed.traceparent, parsed.tracestate) ?? null;
     } catch {
     }
     const context = { outcome: "ok" };
     const started = performance.now();
     await telemetry.tracer.withSpan(
       `ipc ${type}`,
-      { kind: "server", parent: null, attributes: { "ipc.request.type": type, ...usage } },
+      { kind: "server", parent, attributes: { "ipc.request.type": type, ...usage } },
       (span) => this.#requestContext.run(context, async () => {
         await this.#handleRequest(connection, value);
         if (context.outcome !== "ok") {
@@ -73575,6 +83734,15 @@ var SwitchboardServer = class {
     if (principal.kind === "sandbox") {
       return this.#gateSandbox(connection, request, principal.profile);
     }
+    if ((request.type === "envoy" || request.type === "account-state" || request.type === "account-login" || request.type === "account-history" || request.type === "account-media" || request.type === "account-renamed" || request.type === "account-removed") && principal.kind !== "local") {
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "an envoy links on the owner's private socket only, not another OS user's"
+      );
+      return void 0;
+    }
     const owner = principal.kind === "local" ? "local" : `user:${principal.user}`;
     const holder = this.#sessionOwners.get(sessionId);
     if (principal.kind === "local") {
@@ -73583,8 +83751,8 @@ var SwitchboardServer = class {
       }
       return request;
     }
-    const refuse3 = /* @__PURE__ */ __name((message, code5 = "not-shared") => {
-      this.#respond(connection, id, code5, message);
+    const refuse3 = /* @__PURE__ */ __name((message, code6 = "not-shared") => {
+      this.#respond(connection, id, code6, message);
       return void 0;
     }, "refuse");
     if (holder !== void 0 && holder !== owner) {
@@ -73615,6 +83783,13 @@ var SwitchboardServer = class {
     }
     if (request.type === "register" && holder === void 0) {
       this.#sessionOwners.set(sessionId, owner);
+    }
+    if (request.type === "runner" && request.identity !== void 0 && !this.#identityIsUsers(request.identity, principal.user)) {
+      this.#log(
+        `runner of session ${sessionId} of ${principal.user}: another user's identity, not taken`
+      );
+      const { identity: _dropped, ...rest } = request;
+      return rest;
     }
     if (request.type === "attach") {
       const claim = request.identity;
@@ -73647,9 +83822,9 @@ var SwitchboardServer = class {
    */
   #gateSandbox(connection, request, name) {
     const { id, sessionId } = request;
-    const refuse3 = /* @__PURE__ */ __name((message, code5 = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code6 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: ${request.type} of session ${sessionId} refused: ${message}`);
-      this.#respond(connection, id, code5, message);
+      this.#respond(connection, id, code6, message);
       return void 0;
     }, "refuse");
     const config = this.#options.sandboxes;
@@ -73844,9 +84019,9 @@ var SwitchboardServer = class {
     const name = principal.profile;
     const config = this.#options.sandboxes;
     const profile = config?.profiles.get(name);
-    const refuse3 = /* @__PURE__ */ __name((message, code5 = "sandbox-refused") => {
+    const refuse3 = /* @__PURE__ */ __name((message, code6 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: its runner's ${action.kind} refused: ${message}`);
-      this.#respond(connection, id, code5, message);
+      this.#respond(connection, id, code6, message);
     }, "refuse");
     if (config === void 0 || profile === void 0) {
       refuse3(`sandbox profile ${name} is no longer configured`);
@@ -74061,7 +84236,7 @@ var SwitchboardServer = class {
       return run4(action);
     }
     const { contents, ...rest } = action;
-    const parent = await mkdtemp2(path26.join(await this.#transfers.dir(), "app-"));
+    const parent = await mkdtemp2(path27.join(await this.#transfers.dir(), "app-"));
     try {
       const dir = await unpackAppContents(
         contents,
@@ -74232,12 +84407,12 @@ var SwitchboardServer = class {
   }
   /** The images of a result for another user's session, in a hand-off: its id. */
   async #handOffImages(images) {
-    const folder = await mkdtemp2(path26.join(await this.#transfers.dir(), "images-"));
+    const folder = await mkdtemp2(path27.join(await this.#transfers.dir(), "images-"));
     try {
       const sources = [];
       for (const image of images) {
-        const name = path26.basename(image.name);
-        const file = path26.join(folder, name);
+        const name = path27.basename(image.name);
+        const file = path27.join(folder, name);
         await writeFile5(file, image.bytes, { flag: "wx", mode: 384 });
         sources.push({ file, name });
       }
@@ -74453,13 +84628,13 @@ var SwitchboardServer = class {
    * profile's `brief:`.
    */
   sandboxBriefOn(profile, creator) {
-    let chosen;
+    let chosen2;
     try {
-      chosen = this.#options.briefChoices?.get(sandboxHeldKey(profile, creator));
+      chosen2 = this.#options.briefChoices?.get(sandboxHeldKey(profile, creator));
     } catch (error2) {
       this.#log(`reading the owner's /brief failed: ${error2.message}`);
     }
-    return chosen ?? this.#options.sandboxes?.profiles.get(profile)?.brief === true;
+    return chosen2 ?? this.#options.sandboxes?.profiles.get(profile)?.brief === true;
   }
   /**
    * The sandbox session an identity is: its profile and creator, from the user its identity
@@ -74683,9 +84858,9 @@ var SwitchboardServer = class {
   async #readSessionFile(connection, principal, ref) {
     if (ref.startsWith("upload:")) {
       const { file, name } = this.#transfers.uploadedFile(connection, ref.slice("upload:".length));
-      return { bytes: await readFileAsync(file), name: path26.basename(name) };
+      return { bytes: await readFileAsync(file), name: path27.basename(name) };
     }
-    if (!path26.isAbsolute(ref)) {
+    if (!path27.isAbsolute(ref)) {
       throw new Error(`${ref}: paths must be absolute`);
     }
     if (principal.kind === "shared" && principal.host === void 0) {
@@ -74700,11 +84875,11 @@ var SwitchboardServer = class {
     } else if (principal.kind !== "local") {
       throw new Error("files travel as contents for this session: its ctl uploads them");
     }
-    const info2 = await stat12(ref).catch(() => void 0);
+    const info2 = await stat13(ref).catch(() => void 0);
     if (info2 === void 0 || !info2.isFile()) {
       throw new Error(`${ref} is not a readable file`);
     }
-    return { bytes: await readFileAsync(ref), name: path26.basename(ref) };
+    return { bytes: await readFileAsync(ref), name: path27.basename(ref) };
   }
   /**
    * Why another OS user's request may not name the files it names, or
@@ -75361,11 +85536,20 @@ var SwitchboardServer = class {
       }
       case "runner": {
         let threadId;
-        const identity = this.#identities.get(sessionId) ?? this.#knownIdentity(sessionId);
+        const identity = this.#runnerIdentity(sessionId, request.identity);
         const topics = this.#options.sessionTopics;
+        let byName;
         this.#runnersLinking.add(sessionId);
         try {
-          threadId = identity !== void 0 && topics !== void 0 ? await topics.ensure(identity.id, request.name, true) : await this.#options.runnerTopic?.(request.name);
+          if (identity !== void 0 && topics !== void 0) {
+            threadId = await topics.ensure(identity.id, request.name, true);
+          } else {
+            const before = topics?.named?.(request.name);
+            threadId = await this.#options.runnerTopic?.(request.name);
+            if (threadId !== void 0) {
+              byName = { made: before === void 0 };
+            }
+          }
         } catch (error2) {
           this.#log(`the topic for runner session ${sessionId}: ${error2.message}`);
         } finally {
@@ -75376,6 +85560,8 @@ var SwitchboardServer = class {
           connection,
           name: wrapName,
           ...threadId !== void 0 && { threadId },
+          ...byName !== void 0 && { byName },
+          ...request.placeEvents === true && { placeEvents: true },
           ...request.spawnDefault !== void 0 && { spawnDefault: request.spawnDefault },
           ...request.harness === true && { harness: true },
           ...request.spawnProtocol !== void 0 && { spawnProtocol: request.spawnProtocol },
@@ -75411,6 +85597,198 @@ var SwitchboardServer = class {
           }
         });
         this.#shareBusy();
+        return;
+      }
+      case "runner-link": {
+        const held = this.#runners.get(sessionId);
+        if (held !== void 0 && held.connection !== connection) {
+          this.#respond(connection, id, "bad-request", "another link holds that runner link key");
+          return;
+        }
+        this.#runners.set(sessionId, {
+          connection,
+          name: request.name,
+          bare: true,
+          ...request.spawnDefault !== void 0 && { spawnDefault: request.spawnDefault },
+          ...request.spawnProtocol !== void 0 && { spawnProtocol: request.spawnProtocol },
+          ...request.extensions !== void 0 && { extensions: request.extensions },
+          ...request.busy !== void 0 && { busy: request.busy },
+          ...request.models !== void 0 && { models: request.models },
+          ...request.modelFacts !== void 0 && {
+            modelFacts: request.modelFacts,
+            modelFactsAt: Date.now()
+          }
+        });
+        if (request.endedSpawns !== void 0) {
+          this.#forgetSpawnWork(request.endedSpawns);
+        }
+        this.#log(`runner ${request.name} linked (${sessionId})`);
+        this.#write(connection, { type: "response", id, ok: true });
+        this.#shareBusy();
+        return;
+      }
+      case "envoy": {
+        const named3 = await this.#options.envoyAccount?.();
+        if (named3 !== request.account) {
+          this.#log(`envoy link for account ${request.account} refused: the bot doesn't use it`);
+          this.#respond(
+            connection,
+            id,
+            "envoy-refused",
+            named3 === void 0 ? "this bot uses no envoy account (envoy: in its config)" : `this bot uses account ${named3}, not ${request.account} (envoy: in its config)`
+          );
+          return;
+        }
+        const held = this.#envoys.get(request.account);
+        if (request.userId !== void 0 && request.userId !== this.#options.ownerChatId) {
+          this.#log(`envoy link for account ${request.account} refused: not the bot's owner`);
+          if (held?.connection === connection) {
+            delete held.connection;
+            delete held.userId;
+            this.#options.envoyLinkClosed?.(
+              request.account,
+              `it logged in as Telegram user ${request.userId}, not as this bot's owner: the bot doesn't use it (log it out on the host: teleclaude envoy logout ${request.account})`
+            );
+          }
+          this.#respond(
+            connection,
+            id,
+            "envoy-refused",
+            `account ${request.account} is not this bot's owner (owner-id)`
+          );
+          return;
+        }
+        if (held?.connection !== void 0 && held.connection !== connection && this.#connections.has(held.connection)) {
+          this.#respond(connection, id, "bad-request", "another envoy links that account");
+          return;
+        }
+        const { userId: _old, ...kept } = held ?? {};
+        this.#envoys.set(request.account, {
+          ...kept,
+          connection,
+          ...request.userId !== void 0 && { userId: request.userId }
+        });
+        this.#log(
+          held?.connection === connection ? `envoy account ${request.account}: ${request.userId === void 0 ? "not logged in" : "logged in as the owner"}` : `envoy ${request.version} linked account ${request.account}${request.userId === void 0 ? " (not logged in)" : ""}`
+        );
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "account-login": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        this.#options.envoyLogin?.(request.account, request.login, request.step);
+        return;
+      }
+      case "account-history": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        const take = this.#options.envoyHistory;
+        if (take === void 0) {
+          this.#respond(connection, id, "disabled", "this bot takes no backfill");
+          return;
+        }
+        try {
+          await take(request.account, request.run, request.step);
+          this.#write(connection, { type: "response", id, ok: true });
+        } catch (error2) {
+          this.#respond(connection, id, "history-failed", error2.message);
+        }
+        return;
+      }
+      case "account-media": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        this.#options.envoyMedia?.(request.account, request.request, request.ok, request.error);
+        return;
+      }
+      case "account-renamed": {
+        const { from, account: to } = request;
+        const merged = request.merged === true;
+        const named3 = await this.#options.envoyAccount?.();
+        if (named3 === from) {
+          try {
+            await this.#options.envoyRenamed?.(from, to, merged);
+          } catch (error2) {
+            this.#log(
+              `envoy account ${from} renamed to ${to}: the config: ${error2.message}`
+            );
+            this.#respond(connection, id, "envoy-refused", error2.message);
+            return;
+          }
+          this.#log(`envoy account ${from} ${merged ? "merged into" : "renamed to"} ${to}`);
+          void this.#notice(
+            "envoy",
+            this.#options.ownerChatId,
+            envoyRenameNotice(from, to, merged)
+          );
+        }
+        const held = this.#envoys.get(from);
+        if (held !== void 0) {
+          this.#envoys.delete(from);
+          const { connection: _old, ...kept } = held;
+          if (!this.#envoys.has(to) && (named3 === from || named3 === to)) {
+            this.#envoys.set(to, kept);
+          }
+        }
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "account-removed": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        if (await this.#options.envoyAccount?.() === request.account) {
+          try {
+            await this.#options.envoyRemoved?.(request.account);
+          } catch (error2) {
+            this.#respond(connection, id, "envoy-refused", error2.message);
+            return;
+          }
+          void this.#notice(
+            "envoy",
+            this.#options.ownerChatId,
+            envoyRemovedNotice(request.account)
+          );
+        }
+        this.#envoys.delete(request.account);
+        this.#log(`envoy account ${request.account}: removed`);
+        this.#write(connection, { type: "response", id, ok: true });
+        return;
+      }
+      case "account-state": {
+        const link = this.#envoys.get(request.account);
+        if (link?.connection !== connection) {
+          this.#respond(connection, id, "not-attached", "only the account's envoy link tells it");
+          return;
+        }
+        const state = {
+          state: request.state,
+          ...request.until !== void 0 && { until: request.until }
+        };
+        const before = link.state;
+        link.state = state;
+        this.#write(connection, { type: "response", id, ok: true });
+        if (before?.state !== state.state) {
+          this.#log(`envoy account ${request.account}: ${state.state}`);
+          const text9 = envoyStateNotice(request.account, state.state, before?.state);
+          if (text9 !== void 0) {
+            void this.#notice("envoy", this.#options.ownerChatId, text9);
+          }
+        }
         return;
       }
       case "model-call-result": {
@@ -75912,6 +86290,14 @@ var SwitchboardServer = class {
             },
             ...allWatch.watched.length + allWatch.off.length > 0 && { allWatch },
             ...transcription !== void 0 && { transcription },
+            ...this.#principalOf(connection).kind === "local" && this.#envoys.size > 0 && {
+              envoys: [...this.#envoys].map(([account, link]) => ({
+                account,
+                ...link.state !== void 0 && { state: link.state.state },
+                ...link.state?.until !== void 0 && { until: link.state.until },
+                linked: link.connection !== void 0
+              }))
+            },
             connections: this.#connections.size,
             sessions: this.#attachments.size
           }
@@ -76418,12 +86804,12 @@ var SwitchboardServer = class {
         };
         try {
           if (request.type === "history-count") {
-            const count3 = historyCount(lookup);
+            const count4 = historyCount(lookup);
             this.#write(connection, {
               type: "response",
               id,
               ok: true,
-              count: { chatId: chatId3, ...count3 }
+              count: { chatId: chatId3, ...count4 }
             });
           } else {
             const page2 = await history(lookup);
@@ -76706,7 +87092,7 @@ var SwitchboardServer = class {
                 dir: await this.#transfers.dir()
               });
               const transfer = await this.#transfers.downloaded(connection, kept.path);
-              const download2 = { ...kept, path: path26.basename(kept.path), transfer };
+              const download2 = { ...kept, path: path27.basename(kept.path), transfer };
               this.#write(connection, { type: "response", id, ok: true, download: download2 });
               return;
             }
@@ -76726,7 +87112,7 @@ var SwitchboardServer = class {
             const outcome = collecting.collection.answer(this.#collectAnswerer(sessionId), {
               formatted: answerText(request.caption ?? "", request.format),
               files: request.files.map(
-                (file) => file.path !== void 0 ? path26.basename(file.path) : `upload ${file.upload ?? ""}`
+                (file) => file.path !== void 0 ? path27.basename(file.path) : `upload ${file.upload ?? ""}`
               )
             });
             if (outcome === "not-a-recipient") {
@@ -77738,7 +88124,7 @@ var SwitchboardServer = class {
     }
     const runners = this.#spawnRunners();
     const describe3 = /* @__PURE__ */ __name(() => runners.length === 0 ? "none" : runners.map((runner) => runner.name).join(", "), "describe");
-    let chosen;
+    let chosen2;
     let refusal;
     if (request.runner !== void 0) {
       const named3 = request.runner;
@@ -77746,24 +88132,24 @@ var SwitchboardServer = class {
         (runner) => runner.identity === named3 || runner.name === named3
       );
       if (matches3.length === 1) {
-        chosen = matches3[0];
+        chosen2 = matches3[0];
       } else {
         refusal = matches3.length === 0 ? `no runner session ${JSON.stringify(named3)}; runner sessions: ${describe3()}` : `more than one runner session is called ${JSON.stringify(named3)}; name it by identity`;
       }
     } else {
-      chosen = runners.find((runner) => runner.hosted === sessionId) ?? (runners.length === 1 ? runners[0] : void 0);
-      if (chosen === void 0) {
+      chosen2 = runners.find((runner) => runner.hosted === sessionId) ?? (runners.length === 1 ? runners[0] : void 0);
+      if (chosen2 === void 0) {
         refusal = runners.length === 0 ? "no runner runs on this bot: only a runner (teleclaude) spawns sessions" : `more than one runner runs; name one with runner: ${describe3()}`;
       }
     }
-    if (chosen === void 0) {
+    if (chosen2 === void 0) {
       this.#respond(connection, id, "spawn-failed", refusal ?? "no runner to start it");
       return;
     }
     const self = this.#identities.get(sessionId);
     const via = `${self?.name ?? this.#sessionName(sessionId, this.#attachments.attachedSession(sessionId))}, for the owner,`;
     const result = await this.#carrySpawn(
-      chosen,
+      chosen2,
       request.spec,
       via,
       this.#senderStamp(sessionId).attribution
@@ -77779,22 +88165,22 @@ var SwitchboardServer = class {
    * the topic `here`, else the only one, and waits for its answer.
    */
   async spawnForOwner(here, spec) {
-    const chosen = this.#ownerSpawnRunner(here);
-    if (!chosen.ok) {
-      return chosen;
+    const chosen2 = this.#ownerSpawnRunner(here);
+    if (!chosen2.ok) {
+      return chosen2;
     }
-    return this.#carrySpawn(chosen.runner, spec, "the owner", this.#ownerWork());
+    return this.#carrySpawn(chosen2.runner, spec, "the owner", this.#ownerWork());
   }
   #ownerSpawnRunner(here) {
     const runners = this.#spawnRunners();
     if (here !== void 0) {
-      const chosen = runners.find(
+      const chosen2 = runners.find(
         (runner) => runner.identity === here.identity || runner.threadId === here.threadId
       );
-      return chosen === void 0 ? {
+      return chosen2 === void 0 ? {
         ok: false,
         reason: "this session is not run by a runner (teleclaude), and only a runner spawns"
-      } : { ok: true, runner: chosen };
+      } : { ok: true, runner: chosen2 };
     }
     const [only] = runners;
     if (runners.length === 1 && only !== void 0) {
@@ -77843,9 +88229,9 @@ var SwitchboardServer = class {
     }
     const links = this.#channelLinks();
     const own = links.find((link) => link.hosted === sessionId);
-    const speaks = peerLinks(links).find(
+    const speaks = peerLinks(links.filter((link) => link.bare !== true)).find(
       (link) => own?.instance === void 0 ? link.hosted === sessionId : link.instance === own.instance
-    );
+    ) ?? (own?.bare === true ? own : void 0);
     return speaks === void 0 ? {} : { runner: speaks.identity ?? speaks.hosted };
   }
   /** The runners' links, in the order they linked, for the channel. */
@@ -77861,8 +88247,9 @@ var SwitchboardServer = class {
       extensions: runner.extensions ?? [],
       ...runner.busy !== void 0 && {
         instance: runner.busy.instance,
-        own: runner.busy.runner === runner.name
-      }
+        own: runner.bare !== true && runner.busy.runner === runner.name
+      },
+      ...runner.bare === true && { bare: true }
     }));
   }
   /**
@@ -77871,6 +88258,35 @@ var SwitchboardServer = class {
    */
   get partChannel() {
     return this.#channel;
+  }
+  /**
+   * An envoy account's link as the switchboard knows it (docs/design/user-login.md): up or not,
+   * its last state, and the Telegram user it is logged in as (only ever the owner); none: no
+   * envoy ever linked it.
+   */
+  envoyLink(account) {
+    const link = this.#envoys.get(account);
+    if (link === void 0) {
+      return void 0;
+    }
+    const linked = link.connection !== void 0 && this.#connections.has(link.connection);
+    return {
+      linked,
+      ...link.state !== void 0 && { state: link.state },
+      ...link.userId !== void 0 && { userId: link.userId }
+    };
+  }
+  /**
+   * Pushes an event to an account's envoy link (the owner's login and logout from the bot);
+   * false when it isn't linked. An answer in it is a secret: written to the link, nowhere else.
+   */
+  sendEnvoy(account, event) {
+    const connection = this.#envoys.get(account)?.connection;
+    if (connection === void 0 || !this.#connections.has(connection)) {
+      return false;
+    }
+    this.#write(connection, { type: "event", event });
+    return true;
   }
   /** The spawn form's queries to runners (docs/design/runner-extensions.md#the-choices-exchange). */
   get spawnQueries() {
@@ -77917,12 +88333,12 @@ var SwitchboardServer = class {
     if (here === void 0) {
       return { runners };
     }
-    const chosen = this.#ownerSpawnRunner(here);
-    if (!chosen.ok) {
-      return { runners, refusal: chosen.reason };
+    const chosen2 = this.#ownerSpawnRunner(here);
+    if (!chosen2.ok) {
+      return { runners, refusal: chosen2.reason };
     }
-    const instance = links.find((link) => link.hosted === chosen.runner.hosted)?.instance;
-    const peer = runners.find((runner) => runner.hosted === chosen.runner.hosted) ?? runners.find(
+    const instance = links.find((link) => link.hosted === chosen2.runner.hosted)?.instance;
+    const peer = runners.find((runner) => runner.hosted === chosen2.runner.hosted) ?? runners.find(
       (runner) => instance !== void 0 && links.find((link) => link.hosted === runner.hosted)?.instance === instance
     );
     return peer === void 0 ? { runners, refusal: "this session's runner is not attached" } : { runners, here: linkKey(peer) };
@@ -77932,13 +88348,13 @@ var SwitchboardServer = class {
    * identity, else its link's session) and waited for.
    */
   async spawnForOwnerOn(runner, spec) {
-    const chosen = this.#spawnRunners().find(
+    const chosen2 = this.#spawnRunners(true).find(
       (candidate) => candidate.identity === runner || candidate.hosted === runner
     );
-    if (chosen === void 0) {
+    if (chosen2 === void 0) {
       return { ok: false, reason: "that runner is not attached any more", gone: true };
     }
-    return this.#carrySpawn(chosen, spec, "the owner", this.#ownerWork());
+    return this.#carrySpawn(chosen2, spec, "the owner", this.#ownerWork());
   }
   /**
    * The owner's control of one of a runner's sessions (docs/design/spawning.md#the-owners-control),
@@ -77960,7 +88376,7 @@ var SwitchboardServer = class {
       const threadId = this.#spawnTopic(answer2.ended);
       this.#forgetSpawnWork([answer2.ended]);
       if (threadId !== void 0) {
-        await this.#closeTopic(threadId, control.name);
+        await this.#closeTopic(threadId, `ended spawn ${control.name}`);
       }
     }
     return answer2;
@@ -77971,12 +88387,12 @@ var SwitchboardServer = class {
    */
   sessionTopicOn(runner, name) {
     const links = this.#channelLinks();
-    const chosen = links.find((link) => (link.identity ?? link.hosted) === runner);
-    if (chosen === void 0) {
+    const chosen2 = links.find((link) => (link.identity ?? link.hosted) === runner);
+    if (chosen2 === void 0) {
       return void 0;
     }
     const match = links.find(
-      (link) => link.name === name && (link.hosted === chosen.hosted || chosen.instance !== void 0 && link.instance === chosen.instance)
+      (link) => link.name === name && (link.hosted === chosen2.hosted || chosen2.instance !== void 0 && link.instance === chosen2.instance)
     );
     if (match === void 0) {
       return void 0;
@@ -77997,17 +88413,20 @@ var SwitchboardServer = class {
     }
     return this.#options.sessionTopics?.known(identity) ?? this.#spawnRunners().find((runner) => runner.identity === identity)?.threadId;
   }
-  /** Closes an ended spawn's topic; a failure is logged, the spawn is ended all the same. */
-  async #closeTopic(threadId, name) {
+  /**
+   * Closes a topic of the owner's chat no session talks in any more: an ended spawn's, or the
+   * one a runner was moved out of (`what` names it in the log). A failure is logged, nothing more.
+   */
+  async #closeTopic(threadId, what) {
     const close = this.#options.closeRunnerTopic;
     if (close === void 0) {
       return;
     }
     try {
       await close(threadId);
-      this.#log(`closed the topic of ended spawn ${name}`);
+      this.#log(`closed the topic of ${what}`);
     } catch (error2) {
-      this.#log(`closing the topic of ended spawn ${name} failed: ${error2.message}`);
+      this.#log(`closing the topic of ${what} failed: ${error2.message}`);
     }
   }
   /** This host's name: runners on it are on "this machine" in the spawn form. */
@@ -78023,8 +88442,16 @@ var SwitchboardServer = class {
     }));
   }
   /** The runner sessions, with their runners and identities: where a spawn can go. */
-  #spawnRunners() {
-    return [...this.#runners].map(([hosted, runner]) => ({
+  #spawnRunners(withOwnLinks = false) {
+    const sessions = /* @__PURE__ */ new Set();
+    for (const runner of this.#runners.values()) {
+      if (runner.bare !== true && runner.busy !== void 0) {
+        sessions.add(runner.busy.instance);
+      }
+    }
+    return [...this.#runners].filter(
+      ([, runner]) => withOwnLinks || runner.bare !== true || runner.busy === void 0 || !sessions.has(runner.busy.instance)
+    ).map(([hosted, runner]) => ({
       hosted,
       ...runner,
       identity: this.#identities.get(hosted)?.id
@@ -78057,8 +88484,8 @@ var SwitchboardServer = class {
       };
     }
     const waitMs = this.#options.spawnAnswerMs ?? (folder.kind === "extension" ? SPAWN_EXTENSION_ANSWER_MS : SPAWN_ANSWER_MS);
-    const spawnId = `s${randomUUID4().replaceAll("-", "").slice(0, 20)}`;
-    const workId = `w${randomUUID4().replaceAll("-", "")}`;
+    const spawnId = `s${randomUUID6().replaceAll("-", "").slice(0, 20)}`;
+    const workId = `w${randomUUID6().replaceAll("-", "")}`;
     this.#noteSpawnWork(workId, attribution);
     const answer2 = await new Promise((resolve2) => {
       const timer = setTimeout(() => {
@@ -78084,7 +88511,10 @@ var SwitchboardServer = class {
           request: spawnId,
           spec,
           deadline: Date.now() + waitMs,
-          spawnId: workId
+          spawnId: workId,
+          // The span that asked for it (an IPC request's, an update's): the runner's span of
+          // the spawn is its child (docs/observability.md#traces).
+          ...this.#options.telemetry?.tracer.currentContext()
         }
       });
     });
@@ -78923,7 +89353,7 @@ var SwitchboardServer = class {
         if ("upload" in file) {
           return this.#transfers.uploadedFile(connection, file.upload);
         }
-        return { file: file.path, name: path26.basename(file.path) };
+        return { file: file.path, name: path27.basename(file.path) };
       });
       const made = await this.#handOffs.create(sources, recipients);
       return { handOff: made.id, files: made.files };
@@ -79069,20 +89499,20 @@ var SwitchboardServer = class {
       }
       target = names.join(", ");
     }
-    const chosen = fanOutRecipients(
+    const chosen2 = fanOutRecipients(
       "roles" in to ? { kind: "roles", roles: to.roles } : { kind: "all" },
       candidates2,
       defined2
     );
-    if (chosen.unknownRoles.length > 0) {
-      fail(recipientsLine(chosen, defined2));
+    if (chosen2.unknownRoles.length > 0) {
+      fail(recipientsLine(chosen2, defined2));
       return;
     }
     const hold = request.hold !== false;
     const heldFor = [];
     const skipped2 = [];
-    chosen.skipped.forEach((skip, index) => {
-      const unavailable = chosen.unavailable[index];
+    chosen2.skipped.forEach((skip, index) => {
+      const unavailable = chosen2.unavailable[index];
       const identity = unavailable === void 0 ? void 0 : identities.get(unavailable.sessionId);
       if (hold && unavailable !== void 0 && identity !== void 0) {
         heldFor.push({ candidate: unavailable, identity, skip });
@@ -79091,8 +89521,8 @@ var SwitchboardServer = class {
       }
     });
     const multicastId = newMulticastId();
-    const sent = chosen.recipients.map((recipient) => recipient.name);
-    const noFiles = request.files === void 0 ? [] : chosen.recipients.filter((recipient) => !this.#takesFiles(recipient.sessionId)).map((recipient) => `${recipient.name} (${FILES_TOO_OLD_REASON})`);
+    const sent = chosen2.recipients.map((recipient) => recipient.name);
+    const noFiles = request.files === void 0 ? [] : chosen2.recipients.filter((recipient) => !this.#takesFiles(recipient.sessionId)).map((recipient) => `${recipient.name} (${FILES_TOO_OLD_REASON})`);
     const result = {
       id: multicastId,
       target,
@@ -79106,7 +89536,7 @@ var SwitchboardServer = class {
       ) + (noFiles.length === 0 ? "" : ` Got the text without the files: ${noFiles.join("; ")}.`),
       ...noFiles.length > 0 && { filesNotReceived: noFiles }
     };
-    const reached = chosen.recipients.length + heldFor.length;
+    const reached = chosen2.recipients.length + heldFor.length;
     if (reached === 0) {
       this.#log(`multicast (${target}): no recipient`);
       this.#write(connection, {
@@ -79122,7 +89552,7 @@ var SwitchboardServer = class {
       return;
     }
     const received = /* @__PURE__ */ new Set();
-    for (const recipient of chosen.recipients) {
+    for (const recipient of chosen2.recipients) {
       received.add(recipient.sessionId);
       const identity = this.#identities.get(recipient.sessionId)?.id;
       if (identity !== void 0) {
@@ -79147,7 +89577,7 @@ var SwitchboardServer = class {
       target,
       ..."roles" in to && { roles: to.roles }
     });
-    const reachedNow = chosen.recipients.map(
+    const reachedNow = chosen2.recipients.map(
       (recipient) => this.#observedSession(recipient.sessionId)
     );
     const heldParties = heldFor.map((held) => ({
@@ -79181,11 +89611,11 @@ var SwitchboardServer = class {
       ...request.concerns !== void 0 && { concerns: request.concerns }
     });
     const role = "roles" in to ? namedRole(to.roles) : void 0;
-    const collect = role !== void 0 && this.#collects(role) && chosen.recipients.length > 0;
+    const collect = role !== void 0 && this.#collects(role) && chosen2.recipients.length > 0;
     const one = role !== void 0 && this.#answersOne(role);
     if (one && role !== void 0) {
       this.#startClaim(multicastId, role, [
-        ...chosen.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+        ...chosen2.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
         ...heldFor.map((held) => ({
           sessionId: held.candidate.sessionId,
           identity: held.identity,
@@ -79206,7 +89636,7 @@ var SwitchboardServer = class {
         multicastId,
         role,
         [
-          ...chosen.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
+          ...chosen2.recipients.map((recipient) => this.#collectRecipient(recipient.sessionId)),
           ...heldFor.map((held) => ({
             sessionId: held.candidate.sessionId,
             identity: held.identity,
@@ -79246,7 +89676,7 @@ var SwitchboardServer = class {
       ...role !== void 0 && recipient.roles.includes(role) && { role },
       ...deadline2 !== void 0 && { deadline: deadline2 }
     }), "eventFor");
-    for (const recipient of chosen.recipients) {
+    for (const recipient of chosen2.recipients) {
       const session = this.#attachments.attachedSession(recipient.sessionId);
       if (session === void 0) {
         continue;
@@ -79268,7 +89698,7 @@ var SwitchboardServer = class {
       }
     }
     this.#log(
-      `multicast ${multicastId} (${target}): ${chosen.recipients.length} recipient(s), held for ${heldFor.length}`
+      `multicast ${multicastId} (${target}): ${chosen2.recipients.length} recipient(s), held for ${heldFor.length}`
     );
     this.#write(connection, {
       type: "response",
@@ -80079,6 +90509,7 @@ var SwitchboardServer = class {
       const runner = this.#runners.get(sessionId);
       if (topics.known(identity.id) === void 0 && runner?.threadId !== void 0) {
         topics.adopt(identity.id, runner.threadId);
+        delete runner.byName;
       }
       return await topics.ensure(identity.id, identity.name);
     } catch (error2) {
@@ -80108,11 +90539,11 @@ var SwitchboardServer = class {
    * goes by (whatever its case) is refused.
    */
   renameSession(identity, raw, options = {}) {
-    const refused = /* @__PURE__ */ __name((code5, reason) => {
+    const refused = /* @__PURE__ */ __name((code6, reason) => {
       if (options.topicTitle !== void 0) {
         this.#retitle(identity, options.topicTitle);
       }
-      return { ok: false, code: code5, reason };
+      return { ok: false, code: code6, reason };
     }, "refused");
     let name;
     try {
@@ -80332,6 +90763,31 @@ var SwitchboardServer = class {
     }
     return base;
   }
+  /**
+   * The identity whose topic a linking runner takes: the one its session is attached under;
+   * else the one the runner names, when the store knows it and no other live session is
+   * attached under it (the checks of an attach; another OS user's was dropped in #gate); else
+   * the one its harness session last attached under.
+   */
+  #runnerIdentity(sessionId, presented) {
+    const live = this.#identities.get(sessionId);
+    if (live !== void 0 || presented === void 0) {
+      return live ?? this.#knownIdentity(sessionId);
+    }
+    const known2 = this.#knownIdentity(sessionId, presented);
+    if (known2?.id !== presented) {
+      this.#log(`runner of session ${sessionId}: identity ${presented} is not known, not taken`);
+      return known2;
+    }
+    const holder = this.#attachedUnder(presented, sessionId);
+    if (holder !== void 0) {
+      this.#log(
+        `runner of session ${sessionId}: identity ${presented} is attached under ${holder.label}, not taken`
+      );
+      return this.#knownIdentity(sessionId);
+    }
+    return known2;
+  }
   #knownIdentity(sessionId, presented) {
     const live = this.#identities.get(sessionId);
     if (presented === void 0 && live !== void 0) {
@@ -80546,7 +91002,13 @@ var SwitchboardServer = class {
             type: "response",
             id,
             ok: true,
-            secretary: { action: "chats", chats: secretary.chats() }
+            secretary: {
+              action: "chats",
+              chats: secretary.chats(),
+              ...secretary.defaults !== void 0 && {
+                default: secretary.defaults()
+              }
+            }
           });
           return;
         case "history":
@@ -80554,12 +91016,41 @@ var SwitchboardServer = class {
             type: "response",
             id,
             ok: true,
-            secretary: secretary.history(
-              request.chatId,
-              Math.min(request.limit ?? MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES)
-            )
+            secretary: await secretary.history(request.chatId, {
+              limit: Math.min(request.limit ?? MAX_HISTORY_MESSAGES, MAX_HISTORY_MESSAGES),
+              ...request.before !== void 0 && { before: request.before },
+              ...request.after !== void 0 && { after: request.after },
+              ...request.since !== void 0 && { since: request.since },
+              ...request.until !== void 0 && { until: request.until }
+            })
           });
           return;
+        case "transcribe": {
+          if (secretary.transcribe === void 0) {
+            this.#respond(
+              connection,
+              id,
+              "transcribe-failed",
+              "this switchboard does not transcribe"
+            );
+            return;
+          }
+          try {
+            this.#write(connection, {
+              type: "response",
+              id,
+              ok: true,
+              secretary: await secretary.transcribe(
+                request.chatId,
+                request.messageId,
+                request.retry === true
+              )
+            });
+          } catch (error2) {
+            this.#respond(connection, id, "transcribe-failed", error2);
+          }
+          return;
+        }
         case "reply": {
           const messageId = await secretary.reply(request.chatId, request.text ?? "");
           this.#write(connection, {
@@ -80602,6 +91093,10 @@ var SwitchboardServer = class {
   }
   #write(connection, message) {
     if (message.type === "event") {
+      const trace = this.#options.telemetry?.tracer.currentContext();
+      if (trace !== void 0 && message.traceparent === void 0) {
+        message = { ...message, ...trace };
+      }
       if (message.event.type === "session-message") {
         message = { ...message, event: this.#treated(connection, message.event) };
       }
@@ -80899,9 +91394,9 @@ function roleOfflineReply(role) {
 __name(roleOfflineReply, "roleOfflineReply");
 
 // src/switchboard/sessions-form.ts
-var code3 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var code4 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
 var short2 = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
-var head4 = /* @__PURE__ */ __name((title2) => `\u{1F5C2} <b>${title2}</b>`, "head");
+var head6 = /* @__PURE__ */ __name((title2) => `\u{1F5C2} <b>${title2}</b>`, "head");
 function providerLabel(provider) {
   return provider === "anthropic" ? "Anthropic" : provider === "codex" ? "Codex" : provider;
 }
@@ -80931,11 +91426,11 @@ function lifetimeText(entry) {
 }
 __name(lifetimeText, "lifetimeText");
 function modelText(entry) {
-  return `${entry.model === void 0 ? "the default model" : code3(entry.model)} (${escapeHtml2(providerLabel(entry.provider))})`;
+  return `${entry.model === void 0 ? "the default model" : code4(entry.model)} (${escapeHtml2(providerLabel(entry.provider))})`;
 }
 __name(modelText, "modelText");
 function folderText2(entry) {
-  return `${code3(short2(entry.folder))}${entry.label === void 0 ? "" : ` (${escapeHtml2(entry.label)})`}`;
+  return `${code4(short2(entry.folder))}${entry.label === void 0 ? "" : ` (${escapeHtml2(entry.label)})`}`;
 }
 __name(folderText2, "folderText");
 function when2(entry) {
@@ -80954,9 +91449,9 @@ function doneText(entry, action, model) {
     case "clear":
       return `\u{1F9F9} ${name} starts a new conversation${when2(entry)}.`;
     case "model":
-      return `\u{1F500} ${name} switches to ${code3(model ?? "")}${when2(entry)}.`;
+      return `\u{1F500} ${name} switches to ${code4(model ?? "")}${when2(entry)}.`;
     case "end":
-      return `\u{1F5D1} ${name} ended: its topic is closed, its folder ${code3(short2(entry.folder))} stays; /spawn clean removes it.`;
+      return `\u{1F5D1} ${name} ended: its topic is closed, its folder ${code4(short2(entry.folder))} stays; /spawn clean removes it.`;
     case "clean":
       return `\u{1F9F9} ${name}'s folder is removed.`;
   }
@@ -81032,7 +91527,7 @@ ${state.done}`, "doneLine");
       const entry = entryOf(ctx.state, ref);
       if (runner === void 0 || entry === void 0) {
         return {
-          html: `${head4(escapeHtml2(ref.name))}
+          html: `${head6(escapeHtml2(ref.name))}
 
 <i>It isn't there any more.</i>${doneLine(ctx.state)}`,
           rows: [],
@@ -81041,7 +91536,7 @@ ${state.done}`, "doneLine");
       }
       const where = runner.host === deps.host ? "" : ` on ${escapeHtml2(runner.host)}`;
       const html = [
-        `${head4(escapeHtml2(entry.name))} \xB7 ${escapeHtml2(runner.name)}'s runner${where}`,
+        `${head6(escapeHtml2(entry.name))} \xB7 ${escapeHtml2(runner.name)}'s runner${where}`,
         "",
         `${mark3(entry)} <b>State</b>: ${stateText2(entry)}`,
         `\u23F3 <b>Lifetime</b>: ${escapeHtml2(lifetimeText(entry))}`,
@@ -81096,7 +91591,7 @@ ${state.done}`, "doneLine");
         (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
       );
       const shown = pageOf(all, ctx.view.page ?? 0);
-      const lines = [head4(`${escapeHtml2(ref.name)}: which model?`), ""];
+      const lines = [head6(`${escapeHtml2(ref.name)}: which model?`), ""];
       if (entry !== void 0) {
         lines.push(`Now: ${modelText(entry)}. A switch waits for the end of a turn.`);
       }
@@ -81143,9 +91638,9 @@ ${state.done}`, "doneLine");
       const ref = ctx.view.data;
       const entry = entryOf(ctx.state, ref);
       const name = `<b>${escapeHtml2(ref.name)}</b>`;
-      const html = ref.action === "end" ? `${head4(`End ${escapeHtml2(ref.name)}?`)}
+      const html = ref.action === "end" ? `${head6(`End ${escapeHtml2(ref.name)}?`)}
 
-Its claude stops now, its record goes and its topic is closed. Its folder${entry === void 0 ? "" : ` ${folderText2(entry)}`} stays, and its conversation with it, to continue in a new spawn.` : `${head4(`Clear ${escapeHtml2(ref.name)}?`)}
+Its claude stops now, its record goes and its topic is closed. Its folder${entry === void 0 ? "" : ` ${folderText2(entry)}`} stays, and its conversation with it, to continue in a new spawn.` : `${head6(`Clear ${escapeHtml2(ref.name)}?`)}
 
 ${name} starts a new conversation${entry === void 0 ? "" : when2(entry)}; it keeps its name, topic, roles and folder. The current one stays in the folder's history, to continue in a new spawn.`;
       return {
@@ -81199,11 +91694,11 @@ ${name} starts a new conversation${entry === void 0 ? "" : when2(entry)}; it kee
   }, "fields");
   return {
     name: "sessions",
-    loading: `${head4("Sessions")}
+    loading: `${head6("Sessions")}
 
 <i>Asking the runners\u2026</i>`,
     cancelled: "\u{1F5C2} Sessions closed: they go on as they are.",
-    title: /* @__PURE__ */ __name((state) => `${head4("Sessions")}${state.done === void 0 ? "" : `
+    title: /* @__PURE__ */ __name((state) => `${head6("Sessions")}${state.done === void 0 ? "" : `
 
 ${state.done}`}`, "title"),
     fields,
@@ -81251,9 +91746,9 @@ function spawnVerbPointer(args) {
 __name(spawnVerbPointer, "spawnVerbPointer");
 
 // src/switchboard/spawn-form.ts
-var code4 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
+var code5 = /* @__PURE__ */ __name((value) => `<code>${escapeHtml2(value)}</code>`, "code");
 var short3 = /* @__PURE__ */ __name((dir) => dir.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~"), "short");
-var head5 = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
+var head7 = /* @__PURE__ */ __name((title2) => `\u{1F9D9} <b>${title2}</b>`, "head");
 var capital = /* @__PURE__ */ __name((word) => `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`, "capital");
 function spawnForm(deps) {
   const runners = /* @__PURE__ */ __name(() => deps.runners(void 0).runners, "runners");
@@ -81282,7 +91777,7 @@ function spawnForm(deps) {
     state.facts.set(key, found);
     return found;
   }, "factsOf");
-  const resolve2 = /* @__PURE__ */ __name(async (link, kind, option, input, edit, path32) => {
+  const resolve2 = /* @__PURE__ */ __name(async (link, kind, option, input, edit, path33) => {
     let resolved;
     try {
       resolved = await deps.queries.resolve(link, {
@@ -81306,7 +91801,7 @@ function spawnForm(deps) {
       input,
       ...edit !== void 0 && { edit },
       resolved,
-      ...path32 !== void 0 && { path: path32 }
+      ...path33 !== void 0 && { path: path33 }
     };
   }, "resolve");
   const suggestions = /* @__PURE__ */ __name((state) => {
@@ -81417,11 +91912,11 @@ function spawnForm(deps) {
     const options = facts(state).options;
     switch (folder.kind) {
       case "root":
-        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code4(short3(`${options.root}/${state.values.name ?? "<name>"}`))}`;
+        return options === void 0 ? "a new folder under the runner's spawn root" : `a new folder ${code5(short3(`${options.root}/${state.values.name ?? "<name>"}`))}`;
       case "same":
-        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code4(short3(options.folder))}`;
+        return options === void 0 ? "the runner's own folder" : `the runner's own, ${code5(short3(options.folder))}`;
       case "path":
-        return code4(short3(folder.path));
+        return code5(short3(folder.path));
       case "extension":
         return escapeHtml2(folder.resolved.summary);
     }
@@ -81482,7 +91977,8 @@ function spawnForm(deps) {
     }, "take")
   };
   const typedOption = /* @__PURE__ */ __name((kindIndex, option, ask, placeholder) => ({
-    ask,
+    // The runner's words, as plain text.
+    ask: escapeMarkdown(ask),
     placeholder,
     take: /* @__PURE__ */ __name(async (text9, ctx) => {
       const kind = facts(ctx.state).options?.kinds[kindIndex];
@@ -81499,7 +91995,8 @@ function spawnForm(deps) {
     }, "take")
   }), "typedOption");
   const typedEdit = /* @__PURE__ */ __name((ask, placeholder) => ({
-    ask,
+    // The runner's words, as plain text.
+    ask: escapeMarkdown(ask),
     placeholder,
     take: /* @__PURE__ */ __name(async (text9, ctx) => {
       const folder = ctx.state.values.folder;
@@ -81666,7 +92163,7 @@ function spawnForm(deps) {
     runner: /* @__PURE__ */ __name((ctx) => {
       const state = ctx.state;
       const shown = pageOf(runners(), ctx.view.page ?? 0);
-      const lines = [head5("Which runner starts it?"), ""];
+      const lines = [head7("Which runner starts it?"), ""];
       for (const runner of shown.items) {
         lines.push(
           `${runner.owner ? "" : "\u{1F512} "}\u{1F5A5} <b>${escapeHtml2(runner.name)}</b>: on ${escapeHtml2(machine(runner))}${runner.owner ? "" : ", a user the bot does not trust (share.trusted)"}`
@@ -81709,7 +92206,7 @@ function spawnForm(deps) {
       const link = linkOf(state.values.runner);
       const known2 = facts(state);
       const options = known2.options;
-      const lines = [head5("Where does it run?"), ""];
+      const lines = [head7("Where does it run?"), ""];
       const rows = [];
       (options?.kinds ?? []).forEach((kind, index) => {
         if (!link?.extensions.includes(kind.extension)) {
@@ -81719,8 +92216,8 @@ function spawnForm(deps) {
         rows.push([{ text: `\u{1F33F} ${kind.label}\u2026`, run: /* @__PURE__ */ __name((c) => c.open({ id: "kind", data: index }), "run") }]);
       });
       lines.push(
-        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code4(short3(options.root))}`}, named after the session`,
-        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code4(short3(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
+        `\u{1F4C1} <b>New folder</b>: ${options === void 0 ? "under the runner's spawn root" : `under ${code5(short3(options.root))}`}, named after the session`,
+        `\u{1F517} <b>Runner's</b>: ${options === void 0 ? "its own folder" : code5(short3(options.folder))}, shared with ${escapeHtml2(link?.name ?? "the runner")}`,
         "\u270D\uFE0F <b>A path</b>: type one"
       );
       if (known2.error !== void 0) {
@@ -81740,7 +92237,7 @@ function spawnForm(deps) {
             text: "\u270D\uFE0F A path\u2026",
             run: /* @__PURE__ */ __name((c) => c.ask({
               ...typedPath,
-              ask: `Which folder? An absolute path on ${link === void 0 ? "the runner's machine" : machine(link)}; it must exist.`
+              ask: `Which folder? An absolute path on ${link === void 0 ? "the runner's machine" : escapeMarkdown(machine(link))}; it must exist.`
             }), "run")
           }
         ]
@@ -81751,11 +92248,11 @@ function spawnForm(deps) {
       const index = ctx.view.data;
       const kind = facts(ctx.state).options?.kinds[index];
       if (kind === void 0) {
-        return { html: `${head5("That is gone")}
+        return { html: `${head7("That is gone")}
 
 The runner offers it no more.`, rows: [] };
       }
-      const lines = [head5(`${escapeHtml2(kind.label)}: for what?`), ""];
+      const lines = [head7(`${escapeHtml2(kind.label)}: for what?`), ""];
       for (const option of kind.options) {
         lines.push(`\u2022 <b>${escapeHtml2(option.label)}</b>: ${escapeHtml2(option.about)}`);
       }
@@ -81798,7 +92295,7 @@ The runner offers it no more.`, rows: [] };
       const data = ctx.view.data;
       const kind = facts(ctx.state).options?.kinds[data.kind];
       const option = kind?.options.find((candidate) => candidate.id === data.option);
-      const lines = [head5(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
+      const lines = [head7(`${escapeHtml2(option?.label ?? "Which one")}?`), ""];
       const several = data.links.length > 1;
       const items = data.merged.items;
       if (items.length === 0) {
@@ -81811,7 +92308,7 @@ The runner offers it no more.`, rows: [] };
         );
       }
       for (const source of data.merged.sources) {
-        const whose = several ? `${escapeHtml2(source.name)}: ` : "";
+        const whose2 = several ? `${escapeHtml2(source.name)}: ` : "";
         if (source.state === "listing") {
           lines.push(`<i>${escapeHtml2(source.name)}: still listing\u2026</i>`);
         } else if (source.state === "failed") {
@@ -81819,10 +92316,10 @@ The runner offers it no more.`, rows: [] };
             `<i>${escapeHtml2(source.name)}: did not answer (${escapeHtml2(source.note ?? "")}); \u21BB asks again</i>`
           );
         } else if (source.note !== void 0) {
-          lines.push(`<i>${whose}${escapeHtml2(source.note)}</i>`);
+          lines.push(`<i>${whose2}${escapeHtml2(source.note)}</i>`);
         }
         if (source.asOf !== void 0) {
-          lines.push(`<i>${whose}as of ${escapeHtml2(source.asOf.slice(0, 16).replace("T", " "))} UTC</i>`);
+          lines.push(`<i>${whose2}as of ${escapeHtml2(source.asOf.slice(0, 16).replace("T", " "))} UTC</i>`);
         }
       }
       const buttons = items.map((item) => {
@@ -81858,7 +92355,7 @@ The runner offers it no more.`, rows: [] };
       const data = ctx.view.data ?? { items: [] };
       const page2 = ctx.view.page ?? 0;
       const lines = [
-        head5("A fresh conversation, or an earlier one?"),
+        head7("A fresh conversation, or an earlier one?"),
         "",
         "\u{1F195} <b>Fresh</b>: a new conversation"
       ];
@@ -81910,7 +92407,7 @@ The runner offers it no more.`, rows: [] };
       const lifetime = lifetimeOf2(ctx.state);
       return {
         html: [
-          head5("How long does it live?"),
+          head7("How long does it live?"),
           "",
           "\u267E\uFE0F <b>Persistent</b>: back after every runner restart, until you end it",
           "\u23F3 <b>Transient</b>: not brought back when the runner restarts; its folder goes too, unless it has unpushed work",
@@ -81931,7 +92428,7 @@ The runner offers it no more.`, rows: [] };
     roles: /* @__PURE__ */ __name((ctx) => {
       const on = rolesOf(ctx.state);
       const shown = pageOf(deps.roles(), ctx.view.page ?? 0);
-      const lines = [head5("Which roles?"), "", "Tap a role to switch it on or off.", ""];
+      const lines = [head7("Which roles?"), "", "Tap a role to switch it on or off.", ""];
       for (const role of shown.items) {
         lines.push(
           `${on.includes(role.name) ? "\u2611" : "\u2610"} <b>${escapeHtml2(role.name)}</b> (now: ${role.holders.map(escapeHtml2).join(", ") || "nobody"})`
@@ -81978,7 +92475,7 @@ The runner offers it no more.`, rows: [] };
     }, "roles"),
     message: /* @__PURE__ */ __name(() => ({
       html: [
-        head5("Its first message?"),
+        head7("Its first message?"),
         "",
         "\u23ED <b>None</b>: it starts idle and waits in its topic",
         "\u270D\uFE0F <b>Write one</b>: it gets it as your words"
@@ -82001,7 +92498,7 @@ The runner offers it no more.`, rows: [] };
       const suggested = suggestions(ctx.state);
       return {
         html: [
-          head5("Its name?"),
+          head7("Its name?"),
           "",
           "Also its topic's name, and its folder's when it gets a new one: lowercase letters, digits and dashes.",
           "",
@@ -82030,9 +92527,9 @@ The runner offers it no more.`, rows: [] };
       const own = facts(ctx.state).options?.model.name;
       return {
         html: [
-          head5("Which model?"),
+          head7("Which model?"),
           "",
-          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code4(own)}`,
+          `\u{1F9E0} <b>The runner's</b>: ${own === void 0 ? "its default" : code5(own)}`,
           "\u{1F4CB} <b>Other</b>: the models the runner offers for spawns (its spawn.models)"
         ].join("\n"),
         rows: [
@@ -82058,7 +92555,7 @@ The runner offers it no more.`, rows: [] };
         (provider) => provider.available ? provider.models.map((model) => ({ model, provider: provider.provider })) : []
       );
       const shown = pageOf(all, ctx.view.page ?? 0);
-      const lines = [head5("Which model?"), ""];
+      const lines = [head7("Which model?"), ""];
       for (const provider of providers) {
         if (!provider.available) {
           lines.push(
@@ -82069,7 +92566,7 @@ The runner offers it no more.`, rows: [] };
         }
       }
       for (const entry of shown.items) {
-        lines.push(`\u2022 ${code4(entry.model)}: ${escapeHtml2(entry.provider)}`);
+        lines.push(`\u2022 ${code5(entry.model)}: ${escapeHtml2(entry.provider)}`);
       }
       if (all.length === 0) {
         lines.push("<i>The runner offers no other models.</i>");
@@ -82140,7 +92637,7 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3AD} Roles",
-        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code4).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
+        line: `\u{1F3AD} <b>Roles</b>: ${values2.roles === void 0 && options === void 0 ? "the runner's" : `${roles2.length === 0 ? "none" : roles2.map(code5).join(", ")}${values2.roles === void 0 ? " (the runner's)" : ""}`}`,
         open: { id: "roles", page: 0 }
       },
       {
@@ -82150,12 +92647,12 @@ The runner offers it no more.`, rows: [] };
       },
       {
         button: "\u{1F3F7} Name",
-        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code4(values2.name)}`,
+        line: `\u{1F3F7} <b>Name</b>: ${values2.name === void 0 ? "\u2014 <i>required</i>" : code5(values2.name)}`,
         open: { id: "name" }
       },
       {
         button: "\u{1F9E0} Model",
-        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code4(values2.model) : `${ownModel === void 0 ? "its default" : code4(ownModel)} (the runner's)`}`,
+        line: `\u{1F9E0} <b>Model</b>: ${values2.model !== void 0 ? code5(values2.model) : `${ownModel === void 0 ? "its default" : code5(ownModel)} (the runner's)`}`,
         ...protocol >= SPAWN_EXTENDED_PROTOCOL ? { open: { id: "model" } } : { locked: "This runner is older: it runs its own model only." }
       }
     ];
@@ -82193,11 +92690,11 @@ The runner offers it no more.`, rows: [] };
   }, "specOf");
   return {
     name: "spawn",
-    loading: `${head5("Spawn a session")}
+    loading: `${head7("Spawn a session")}
 
 <i>Asking the runner\u2026</i>`,
     cancelled: "\u{1F9D9} Spawn cancelled: nothing was created.",
-    title: /* @__PURE__ */ __name(() => head5("Spawn a session"), "title"),
+    title: /* @__PURE__ */ __name(() => head7("Spawn a session"), "title"),
     fields,
     extraRows: /* @__PURE__ */ __name((state) => {
       const folder = state.values.folder;
@@ -82237,7 +92734,7 @@ The runner offers it no more.`, rows: [] };
         if (result.ok) {
           const started = result.spawn;
           return {
-            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code4(short3(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
+            done: `\u2705 Spawned <b>${escapeHtml2(started.name)}</b> (${started.lifetime}) in ${code5(short3(started.folder))}${started.label === void 0 ? "" : ` (${escapeHtml2(started.label)})`}, run by ${escapeHtml2(started.runner)}'s runner. It answers in its own topic.`
           };
         }
         if (result.gone === true) {
@@ -82259,8 +92756,8 @@ The runner offers it no more.`, rows: [] };
       const prefill = input.prefill;
       const notes = [...prefill?.notes ?? []];
       const only = all.length === 1 && input.here === void 0 ? all[0] : void 0;
-      const chosen = here ?? (only === void 0 ? void 0 : linkKey(only));
-      if (chosen === void 0) {
+      const chosen2 = here ?? (only === void 0 ? void 0 : linkKey(only));
+      if (chosen2 === void 0) {
         notes.unshift(
           refusal !== void 0 ? `Not this topic's runner: ${refusal}. Pick the runner.` : "More than one runner is attached: pick the one that starts it."
         );
@@ -82276,8 +92773,8 @@ The runner offers it no more.`, rows: [] };
         state.values.name = prefill.name;
         state.values.nameTyped = true;
       }
-      if (chosen !== void 0) {
-        state.values.runner = chosen;
+      if (chosen2 !== void 0) {
+        state.values.runner = chosen2;
         if (prefill?.name !== void 0) {
           const problem = nameProblem(state, prefill.name);
           if (problem !== void 0) {
@@ -82655,14 +93152,14 @@ var StatusBoard = class {
 };
 
 // src/switchboard/stickers.ts
-import { createHash as createHash9, randomBytes as randomBytes25 } from "node:crypto";
-import { lstat as lstat9, mkdtemp as mkdtemp3, readFile as readFile12, rm as rm12, stat as stat14, writeFile as writeFile6 } from "node:fs/promises";
+import { createHash as createHash9, randomBytes as randomBytes26 } from "node:crypto";
+import { lstat as lstat9, mkdtemp as mkdtemp3, readFile as readFile12, rm as rm12, stat as stat15, writeFile as writeFile6 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
-import path27 from "node:path";
+import path28 from "node:path";
 
 // src/switchboard/video-sticker.ts
 import { execFile as execFile4 } from "node:child_process";
-import { stat as stat13 } from "node:fs/promises";
+import { stat as stat14 } from "node:fs/promises";
 var MAX_VIDEO_STICKER_BYTES = 256 * 1024;
 var MAX_VIDEO_STICKER_SECONDS = 3;
 function sniffVideo(bytes2) {
@@ -82738,7 +93235,7 @@ __name(ffmpegEncoder, "ffmpegEncoder");
 async function encodeVideoSticker(encoder, input, output) {
   for (const bitrate of [600, 400, 250, 150, 90]) {
     await encoder(input, output, bitrate);
-    const size = (await stat13(output)).size;
+    const size = (await stat14(output)).size;
     if (size <= MAX_VIDEO_STICKER_BYTES) {
       return size;
     }
@@ -82966,7 +93463,7 @@ var StickerService = class {
     }
     if (as === "photo") {
       const fileId = await this.#photoFileIdOf(source.path, stash.via());
-      const id = randomBytes25(9).toString("base64url");
+      const id = randomBytes26(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -82983,7 +93480,7 @@ var StickerService = class {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
-      const id = randomBytes25(9).toString("base64url");
+      const id = randomBytes26(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -83027,10 +93524,10 @@ var StickerService = class {
   }
   /** A photo's Telegram file id, posted to the stash chat as for stickers. */
   async #photoFileIdOf(file, via) {
-    if (!path27.isAbsolute(file)) {
+    if (!path28.isAbsolute(file)) {
       throw new Error("a stashed photo's source must be an absolute path");
     }
-    if (!STASH_PHOTO_TYPES.includes(path27.extname(file).toLowerCase())) {
+    if (!STASH_PHOTO_TYPES.includes(path28.extname(file).toLowerCase())) {
       throw new Error(`a stashed photo must be a ${STASH_PHOTO_TYPES.join(", ")} file`);
     }
     const info2 = await lstat9(file).catch(() => void 0);
@@ -83068,10 +93565,10 @@ var StickerService = class {
    * video sticker from a GIF or short video (needs ffmpeg). Throws with the reason.
    */
   async makeFile(source, dir, cleanup) {
-    if (!path27.isAbsolute(dir)) {
+    if (!path28.isAbsolute(dir)) {
       throw new Error("dir must be an absolute path");
     }
-    const info2 = await stat14(dir).catch(() => void 0);
+    const info2 = await stat15(dir).catch(() => void 0);
     if (info2 === void 0 || !info2.isDirectory()) {
       throw new Error(`${dir} is not a directory`);
     }
@@ -83094,7 +93591,7 @@ var StickerService = class {
         extension = "png";
       }
       const name = `sticker-${createHash9("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
-      const destination = path27.join(dir, name);
+      const destination = path28.join(dir, name);
       if ((await lstat9(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
       }
@@ -83109,8 +93606,8 @@ var StickerService = class {
   }
   /** A GIF or video, written to a temporary file, encoded as a video sticker; returns its path. */
   async #video(bytes2, format, temp) {
-    const input = path27.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
-    const output = path27.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
+    const input = path28.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
+    const output = path28.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
     await writeFile6(input, bytes2);
     await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
     return output;
@@ -83146,7 +93643,7 @@ var StickerService = class {
       }
     }
     const bytes2 = await this.#read(source, temp);
-    const file = path27.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
+    const file = path28.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
     const video = sniffVideo(bytes2);
     if (video === "webm" && bytes2.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)) {
       await writeFile6(`${file}.webm`, bytes2);
@@ -83176,10 +93673,10 @@ var StickerService = class {
   /** The bytes of a source: a local file, or a stored message's media downloaded. */
   async #read(source, temp) {
     if ("path" in source) {
-      if (!path27.isAbsolute(source.path)) {
+      if (!path28.isAbsolute(source.path)) {
         throw new Error(`${source.path}: paths must be absolute`);
       }
-      const info2 = await stat14(source.path).catch(() => void 0);
+      const info2 = await stat15(source.path).catch(() => void 0);
       if (info2 === void 0 || !info2.isFile()) {
         throw new Error(`${source.path} is not a readable file`);
       }
@@ -83195,7 +93692,7 @@ var StickerService = class {
     if (media.size !== void 0 && media.size > MAX_INPUT_BYTES) {
       throw new Error("the picture is larger than 20 MB");
     }
-    const file = path27.join(temp, `download-${source.messageId}`);
+    const file = path28.join(temp, `download-${source.messageId}`);
     await this.#o.telegram.downloadFile(media.fileId, file);
     return readFile12(file);
   }
@@ -83252,7 +93749,7 @@ var StickerService = class {
     }
   }
   async #withTemp(work) {
-    const dir = await mkdtemp3(path27.join(tmpdir4(), "teleclaude-sticker-"));
+    const dir = await mkdtemp3(path28.join(tmpdir4(), "teleclaude-sticker-"));
     try {
       return await work(dir);
     } finally {
@@ -83320,7 +93817,7 @@ __name(encodeUnder, "encodeUnder");
 // src/switchboard/store.ts
 import { chmodSync as chmodSync2, closeSync, existsSync as existsSync4, lstatSync as lstatSync2, mkdirSync as mkdirSync5, openSync } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import path28 from "node:path";
+import path29 from "node:path";
 import { DatabaseSync as DatabaseSync3 } from "node:sqlite";
 
 // src/switchboard/admin-store.ts
@@ -83621,6 +94118,25 @@ var APP_DIRECT_LINKS_SCHEMA = `
     created_at  INTEGER NOT NULL
   );
 `;
+var APP_SESSION_LAUNCH_COLUMNS = [
+  ["chat_id", "ALTER TABLE app_sessions ADD COLUMN chat_id INTEGER"],
+  ["chat_type", "ALTER TABLE app_sessions ADD COLUMN chat_type TEXT"],
+  ["chat_instance", "ALTER TABLE app_sessions ADD COLUMN chat_instance TEXT"]
+];
+var APP_CHAT_LINKS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS app_chat_links (
+    token       TEXT    PRIMARY KEY,
+    app         TEXT    NOT NULL,
+    chat_id     INTEGER NOT NULL,
+    thread_id   INTEGER,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS app_chat_links_by_chat ON app_chat_links (app, chat_id, thread_id);
+`;
+var APP_SESSION_LINK_COLUMNS = [
+  ["thread_id", "ALTER TABLE app_sessions ADD COLUMN thread_id INTEGER"],
+  ["chat_via", "ALTER TABLE app_sessions ADD COLUMN chat_via TEXT"]
+];
 function fromRow2(row) {
   return {
     id: row.id,
@@ -83725,7 +94241,30 @@ var AppStore = class {
     this.#db.prepare("DELETE FROM apps WHERE id = ?").run(id);
     this.#db.prepare("DELETE FROM app_storage WHERE app = ?").run(id);
     this.#db.prepare("DELETE FROM app_channels WHERE app = ?").run(id);
+    this.#db.prepare("DELETE FROM app_chat_links WHERE app = ?").run(id);
     this.revoke(id);
+  }
+  /** The token of an app's links in a chat (and topic), if one was issued. */
+  chatLinkToken(app, chatId3, threadId) {
+    const row = this.#db.prepare(
+      "SELECT token FROM app_chat_links WHERE app = ? AND chat_id = ? AND thread_id IS ? ORDER BY created_at, rowid LIMIT 1"
+    ).get(app, chatId3, threadId ?? null);
+    return row?.token;
+  }
+  /** Records a new link token. */
+  addChatLink(token, link, at) {
+    this.#db.prepare(
+      "INSERT INTO app_chat_links (token, app, chat_id, thread_id, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).run(token, link.app, link.chatId, link.threadId ?? null, at);
+  }
+  /** What a link token names, if it is one of ours. */
+  chatLink(token) {
+    const row = this.#db.prepare("SELECT app, chat_id, thread_id FROM app_chat_links WHERE token = ?").get(token);
+    return row === void 0 ? void 0 : {
+      app: row.app,
+      chatId: row.chat_id,
+      ...row.thread_id !== null && { threadId: row.thread_id }
+    };
   }
   /** A named event channel's access, if the session has given it. */
   channelAccess(app, channel) {
@@ -83839,7 +94378,7 @@ var AppStore = class {
   }
   addSession(hash, session) {
     this.#db.prepare(
-      "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at, via) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at, via, chat_id, chat_type, chat_instance, thread_id, chat_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(
       hash,
       session.app,
@@ -83847,20 +94386,39 @@ var AppStore = class {
       session.param ?? null,
       session.createdAt,
       session.lastAt,
-      session.telegram === true ? "telegram" : null
+      session.telegram === true ? "telegram" : null,
+      session.launch?.chatId ?? null,
+      session.launch?.chatType ?? null,
+      session.launch?.chatInstance ?? null,
+      session.launch?.threadId ?? null,
+      session.launch?.chatVia ?? null
     );
   }
   session(hash) {
     const row = this.#db.prepare(
-      "SELECT app, user_id, param, created_at, last_at, via FROM app_sessions WHERE token_hash = ?"
+      "SELECT app, user_id, param, created_at, last_at, via, chat_id, chat_type, chat_instance, thread_id, chat_via FROM app_sessions WHERE token_hash = ?"
     ).get(hash);
-    return row === void 0 ? void 0 : {
+    if (row === void 0) {
+      return void 0;
+    }
+    const launch = {
+      ...row.chat_id !== null && { chatId: row.chat_id },
+      ...row.chat_type !== null && { chatType: row.chat_type },
+      ...row.chat_instance !== null && { chatInstance: row.chat_instance },
+      ...row.thread_id !== null && { threadId: row.thread_id },
+      // Sessions from before schema 81 only had Telegram's own chat.
+      ...row.chat_id !== null && {
+        chatVia: row.chat_via === "link" ? "link" : "telegram"
+      }
+    };
+    return {
       app: row.app,
       userId: row.user_id,
       ...row.param !== null && { param: row.param },
       createdAt: row.created_at,
       lastAt: row.last_at,
-      ...row.via === "telegram" && { telegram: true }
+      ...row.via === "telegram" && { telegram: true },
+      ...Object.keys(launch).length > 0 && { launch }
     };
   }
   slideSession(hash, at) {
@@ -83980,488 +94538,6 @@ function toRecord(row) {
   };
 }
 __name(toRecord, "toRecord");
-
-// src/switchboard/business-store.ts
-var BUSINESS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS business_connections (
-    id          TEXT    PRIMARY KEY,
-    user_id     INTEGER NOT NULL,
-    user_name   TEXT,
-    username    TEXT,
-    user_chat_id INTEGER,
-    enabled     INTEGER NOT NULL,
-    rights      TEXT    NOT NULL,     -- JSON: the rights that are on
-    date        INTEGER NOT NULL,     -- when Telegram says it was made (ms)
-    updated_at  INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS business_messages (
-    connection_id TEXT    NOT NULL,
-    chat_id       INTEGER NOT NULL,
-    message_id    INTEGER NOT NULL,
-    chat_name     TEXT,
-    chat_username TEXT,
-    outgoing      INTEGER NOT NULL,   -- the owner's side (by hand or by the bot)
-    by_bot        INTEGER NOT NULL DEFAULT 0,
-    from_id       INTEGER,
-    from_name     TEXT,
-    from_username TEXT,
-    from_bot      INTEGER NOT NULL DEFAULT 0,
-    kind          TEXT    NOT NULL,
-    text          TEXT,
-    date          INTEGER NOT NULL,   -- send time (ms)
-    edited_at     INTEGER,
-    deleted_at    INTEGER,
-    received_at   INTEGER NOT NULL,
-    PRIMARY KEY (connection_id, chat_id, message_id)
-  );
-  CREATE INDEX IF NOT EXISTS business_messages_by_received ON business_messages (received_at);
-`;
-var BUSINESS_EDITS_STEP = `
-  CREATE TABLE IF NOT EXISTS business_message_edits (
-    connection_id TEXT    NOT NULL,
-    chat_id       INTEGER NOT NULL,
-    message_id    INTEGER NOT NULL,
-    kind          TEXT    NOT NULL,
-    text          TEXT,
-    valid_from    INTEGER NOT NULL,   -- when this version was written (send or edit time, ms)
-    replaced_at   INTEGER NOT NULL    -- when the next version replaced it (ms)
-  );
-  CREATE INDEX IF NOT EXISTS business_edits_by_message
-    ON business_message_edits (connection_id, chat_id, message_id);
-`;
-var BUSINESS_EDITS_COLUMNS = [
-  [
-    "business_messages",
-    "routed",
-    "ALTER TABLE business_messages ADD COLUMN routed INTEGER NOT NULL DEFAULT 0"
-  ],
-  [
-    "business_connections",
-    "refused_at",
-    "ALTER TABLE business_connections ADD COLUMN refused_at INTEGER"
-  ]
-];
-var BUSINESS_NOTE_COLUMNS = [
-  ["file_id", "ALTER TABLE business_messages ADD COLUMN file_id TEXT"],
-  ["file_unique_id", "ALTER TABLE business_messages ADD COLUMN file_unique_id TEXT"],
-  ["file_size", "ALTER TABLE business_messages ADD COLUMN file_size INTEGER"],
-  ["mime", "ALTER TABLE business_messages ADD COLUMN mime TEXT"],
-  ["duration", "ALTER TABLE business_messages ADD COLUMN duration INTEGER"],
-  ["transcript", "ALTER TABLE business_messages ADD COLUMN transcript TEXT"],
-  ["transcript_status", "ALTER TABLE business_messages ADD COLUMN transcript_status TEXT"],
-  ["transcribed_at", "ALTER TABLE business_messages ADD COLUMN transcribed_at INTEGER"]
-];
-function transcriptOf(status, text9) {
-  return status === "ok" ? { ok: true, text: text9 ?? "" } : status === "failed" ? { ok: false, error: text9 ?? "unknown error" } : void 0;
-}
-__name(transcriptOf, "transcriptOf");
-var BusinessStore = class {
-  static {
-    __name(this, "BusinessStore");
-  }
-  #db;
-  constructor(db) {
-    this.#db = db;
-  }
-  /** Stores a connection as Telegram last reported it; returns the one it replaced. */
-  putConnection(connection) {
-    const before = this.connection(connection.id);
-    this.#db.prepare(
-      `INSERT INTO business_connections (id, user_id, user_name, username, user_chat_id, enabled, rights, date, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, user_name = excluded.user_name,
-           username = excluded.username, user_chat_id = excluded.user_chat_id, enabled = excluded.enabled,
-           rights = excluded.rights, date = excluded.date, updated_at = excluded.updated_at`
-    ).run(
-      connection.id,
-      connection.userId,
-      connection.userName ?? null,
-      connection.username ?? null,
-      connection.userChatId ?? null,
-      connection.enabled ? 1 : 0,
-      JSON.stringify(connection.rights),
-      connection.date,
-      connection.updatedAt
-    );
-    return before;
-  }
-  connection(id) {
-    const row = this.#db.prepare("SELECT * FROM business_connections WHERE id = ?").get(id);
-    return row === void 0 ? void 0 : connectionOf(row);
-  }
-  connections() {
-    return this.#db.prepare("SELECT * FROM business_connections ORDER BY updated_at DESC").all().map(connectionOf);
-  }
-  /**
-   * Records a message, or an edit of one recorded before (its text and kind
-   * change, `edited_at` is set; who sent it stays). Returns the row as it was
-   * before, if there was one.
-   */
-  record(row, receivedAt, editedAt) {
-    const before = this.#db.prepare(
-      `SELECT by_bot, routed, kind, text, date, edited_at FROM business_messages
-         WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
-    ).get(row.connectionId, row.chatId, row.messageId);
-    if (before !== void 0) {
-      if (before.text !== (row.text ?? null) || before.kind !== row.kind) {
-        this.#db.prepare(
-          `INSERT INTO business_message_edits (connection_id, chat_id, message_id, kind, text, valid_from, replaced_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          row.connectionId,
-          row.chatId,
-          row.messageId,
-          before.kind,
-          before.text,
-          before.edited_at ?? before.date,
-          editedAt ?? receivedAt
-        );
-      }
-      this.#db.prepare(
-        `UPDATE business_messages SET text = ?, kind = ?, edited_at = COALESCE(?, edited_at),
-             by_bot = MAX(by_bot, ?), chat_name = COALESCE(?, chat_name), chat_username = COALESCE(?, chat_username)
-           WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
-      ).run(
-        row.text ?? null,
-        row.kind,
-        editedAt ?? null,
-        row.byBot ? 1 : 0,
-        row.chatName ?? null,
-        row.chatUsername ?? null,
-        row.connectionId,
-        row.chatId,
-        row.messageId
-      );
-      if (row.note !== void 0) {
-        this.#db.prepare(
-          `UPDATE business_messages SET
-               transcript = CASE WHEN file_unique_id IS ? THEN transcript ELSE NULL END,
-               transcript_status = CASE WHEN file_unique_id IS ? THEN transcript_status ELSE NULL END,
-               transcribed_at = CASE WHEN file_unique_id IS ? THEN transcribed_at ELSE NULL END,
-               file_id = ?, file_unique_id = ?, file_size = ?, mime = ?, duration = ?
-             WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
-        ).run(
-          row.note.fileUniqueId,
-          row.note.fileUniqueId,
-          row.note.fileUniqueId,
-          ...noteValues(row.note),
-          row.connectionId,
-          row.chatId,
-          row.messageId
-        );
-      }
-      return {
-        byBot: before.by_bot === 1,
-        routed: before.routed === 1,
-        ...before.text !== null && { text: before.text }
-      };
-    }
-    this.#db.prepare(
-      `INSERT INTO business_messages (connection_id, chat_id, message_id, chat_name, chat_username, outgoing,
-           by_bot, from_id, from_name, from_username, from_bot, kind, text, date, edited_at, received_at,
-           file_id, file_unique_id, file_size, mime, duration)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      row.connectionId,
-      row.chatId,
-      row.messageId,
-      row.chatName ?? null,
-      row.chatUsername ?? null,
-      row.outgoing ? 1 : 0,
-      row.byBot ? 1 : 0,
-      row.from?.id ?? null,
-      row.from?.name ?? null,
-      row.from?.username ?? null,
-      row.from?.bot === true ? 1 : 0,
-      row.kind,
-      row.text ?? null,
-      row.date,
-      editedAt ?? null,
-      receivedAt,
-      ...row.note === void 0 ? [null, null, null, null, null] : noteValues(row.note)
-    );
-    return void 0;
-  }
-  /**
-   * A recorded voice or video note of the owner's chats (not one the bot sent
-   * as the owner) with its file, to transcribe it; undefined when the record
-   * has none such, or keeps no file for it (recorded before schema 75).
-   */
-  note(chatId3, messageId) {
-    const row = this.#db.prepare(
-      `SELECT m.chat_id, m.message_id, m.outgoing, m.from_bot, m.kind, m.file_id, m.file_unique_id,
-                m.file_size, m.mime, m.duration, m.transcript, m.transcript_status,
-                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
-                  WHERE u.chat_id = m.chat_id)) AS chat_username,
-                c.user_id AS owner_id
-         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
-         WHERE m.chat_id = ? AND m.message_id = ? AND m.by_bot = 0 AND m.file_id IS NOT NULL
-           AND m.kind IN ('voice', 'video_note')
-         ORDER BY m.received_at DESC LIMIT 1`
-    ).get(chatId3, messageId);
-    if (row === void 0) {
-      return void 0;
-    }
-    const transcript = transcriptOf(row.transcript_status, row.transcript);
-    return {
-      chatId: row.chat_id,
-      messageId: row.message_id,
-      ...row.chat_username !== null && { chatUsername: row.chat_username },
-      outgoing: row.outgoing === 1,
-      fromBot: row.from_bot === 1,
-      ...row.owner_id !== null && { ownerId: row.owner_id },
-      media: {
-        kind: row.kind,
-        fileId: row.file_id,
-        fileUniqueId: row.file_unique_id ?? "",
-        ...row.mime !== null && { mime: row.mime },
-        ...row.file_size !== null && { size: row.file_size },
-        ...row.duration !== null && { duration: row.duration },
-        ...transcript !== void 0 && { transcript }
-      }
-    };
-  }
-  /**
-   * Stores a recorded note's transcript (or the error of a failed attempt);
-   * returns whether there was such a note to store it on.
-   */
-  saveTranscript(chatId3, messageId, result, at = Date.now()) {
-    const changed = this.#db.prepare(
-      `UPDATE business_messages SET transcript = ?, transcript_status = ?, transcribed_at = ?
-         WHERE chat_id = ? AND message_id = ? AND file_id IS NOT NULL`
-    ).run(
-      result.ok ? result.text : result.error,
-      result.ok ? "ok" : "failed",
-      at,
-      chatId3,
-      messageId
-    );
-    return Number(changed.changes) > 0;
-  }
-  /** Marks messages deleted (Telegram's deleted_business_messages); the text stays until retention. */
-  deleted(connectionId, chatId3, messageIds, at) {
-    let changed = 0;
-    const statement = this.#db.prepare(
-      "UPDATE business_messages SET deleted_at = ? WHERE connection_id = ? AND chat_id = ? AND message_id = ? AND deleted_at IS NULL"
-    );
-    for (const id of messageIds) {
-      changed += Number(statement.run(at, connectionId, chatId3, id).changes);
-    }
-    return changed;
-  }
-  /** One recorded message, if kept. */
-  find(connectionId, chatId3, messageId) {
-    const row = this.#db.prepare(
-      `SELECT chat_id, message_id, outgoing, by_bot, from_id, from_name, from_username, from_bot,
-                kind, text, date, edited_at, deleted_at
-         FROM business_messages WHERE connection_id = ? AND chat_id = ? AND message_id = ?`
-    ).get(connectionId, chatId3, messageId);
-    return row === void 0 ? void 0 : recordOf2(row);
-  }
-  /** Marks a message routed to the secretary role: its edits follow it. */
-  markRouted(connectionId, chatId3, messageId) {
-    this.#db.prepare(
-      "UPDATE business_messages SET routed = 1 WHERE connection_id = ? AND chat_id = ? AND message_id = ?"
-    ).run(connectionId, chatId3, messageId);
-  }
-  /** A message's earlier versions, oldest first. */
-  versions(connectionId, chatId3, messageId) {
-    const rows = this.#db.prepare(
-      `SELECT kind, text, valid_from, replaced_at FROM business_message_edits
-         WHERE connection_id = ? AND chat_id = ? AND message_id = ? ORDER BY replaced_at, rowid`
-    ).all(connectionId, chatId3, messageId);
-    return rows.map((row) => ({
-      kind: row.kind,
-      ...row.text !== null && { text: row.text },
-      validFrom: row.valid_from,
-      replacedAt: row.replaced_at
-    }));
-  }
-  /** When this user was last refused (any of their connections), if ever. */
-  refusedAt(userId) {
-    const row = this.#db.prepare("SELECT MAX(refused_at) AS at FROM business_connections WHERE user_id = ?").get(userId);
-    return row?.at ?? void 0;
-  }
-  /** Notes that this user was refused now. */
-  noteRefused(userId, at) {
-    this.#db.prepare("UPDATE business_connections SET refused_at = ? WHERE user_id = ?").run(at, userId);
-  }
-  /** Whether a bot ever wrote in the chat (it is a chat with a bot). */
-  isBotChat(connectionId, chatId3) {
-    return this.#db.prepare(
-      "SELECT 1 FROM business_messages WHERE connection_id = ? AND chat_id = ? AND from_bot = 1 AND outgoing = 0 LIMIT 1"
-    ).get(connectionId, chatId3) !== void 0;
-  }
-  /** The connection's chats, most recent first. */
-  chats(connectionId) {
-    const rows = this.#db.prepare(
-      `SELECT chat_id, MAX(chat_name) AS name, MAX(chat_username) AS username,
-                MAX(CASE WHEN outgoing = 0 THEN from_bot ELSE 0 END) AS bot,
-                MAX(CASE WHEN outgoing = 0 AND from_bot = 0 THEN 1 ELSE 0 END) AS person,
-                COUNT(*) AS messages, MAX(date) AS last
-         FROM business_messages WHERE connection_id = ? GROUP BY chat_id ORDER BY last DESC`
-    ).all(connectionId);
-    return rows.map((row) => ({
-      chatId: row.chat_id,
-      ...row.name !== null && { name: row.name },
-      ...row.username !== null && { username: row.username },
-      bot: row.bot === 1,
-      person: row.bot !== 1 && row.person === 1,
-      messages: row.messages,
-      last: row.last
-    }));
-  }
-  /** A chat's last `limit` messages, oldest first. */
-  messages(connectionId, chatId3, limit) {
-    const rows = this.#db.prepare(
-      `SELECT * FROM (SELECT chat_id, message_id, outgoing, by_bot, from_id, from_name, from_username, from_bot,
-                  kind, text, date, edited_at, deleted_at
-           FROM business_messages WHERE connection_id = ? AND chat_id = ?
-           ORDER BY date DESC, message_id DESC LIMIT ?) ORDER BY date, message_id`
-    ).all(connectionId, chatId3, limit);
-    return rows.map((row) => {
-      const record4 = recordOf2(row);
-      if (row.edited_at === null) {
-        return record4;
-      }
-      const versions = this.versions(connectionId, chatId3, row.message_id);
-      return versions.length === 0 ? record4 : { ...record4, versions };
-    });
-  }
-  /**
-   * The record read back for an extension (`sdk.history.secretaryMessages`):
-   * chat by chat (across the owner's connections), each in time order, after
-   * a cursor. Never what the bot sent as the owner (it was never observed).
-   * Each message with its latest text; a sender the record doesn't name is the
-   * owner on their side, the other person on theirs.
-   */
-  stored(query) {
-    const where = ["m.by_bot = 0"];
-    const params = [];
-    if (query.since !== void 0) {
-      where.push("m.date >= ?");
-      params.push(query.since);
-    }
-    if (query.until !== void 0) {
-      where.push("m.date <= ?");
-      params.push(query.until);
-    }
-    if (query.after !== void 0) {
-      where.push("(m.chat_id, m.date, m.rowid) > (?, ?, ?)");
-      params.push(query.after.chatId, query.after.at, query.after.seq);
-    }
-    const rows = this.#db.prepare(
-      `SELECT m.rowid AS seq, m.chat_id, m.message_id, m.chat_name, m.outgoing, m.from_id,
-                coalesce(m.chat_username, (SELECT MAX(u.chat_username) FROM business_messages u
-                  WHERE u.chat_id = m.chat_id)) AS chat_username,
-                m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
-                m.duration, m.file_id IS NOT NULL AS has_file, m.transcript, m.transcript_status,
-                c.user_id AS owner_id,
-                EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
-                          AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
-         FROM business_messages m LEFT JOIN business_connections c ON c.id = m.connection_id
-         WHERE ${where.join(" AND ")}
-         ORDER BY m.chat_id, m.date, m.rowid LIMIT ?`
-    ).all(...params, Math.max(1, Math.min(query.limit, 1e3)));
-    return rows.map((row) => {
-      const outgoing = row.outgoing === 1;
-      const transcript = transcriptOf(row.transcript_status, row.transcript);
-      return {
-        seq: row.seq,
-        chatId: row.chat_id,
-        ...row.chat_name !== null && { chatName: row.chat_name },
-        ...row.chat_username !== null && { chatUsername: row.chat_username },
-        ...row.chat_bot === 1 && { chatBot: true },
-        messageId: row.message_id,
-        at: row.date,
-        outgoing,
-        from: {
-          id: row.from_id ?? (outgoing ? row.owner_id ?? 0 : row.chat_id),
-          ...row.from_name !== null && { name: row.from_name },
-          ...row.from_bot === 1 && { bot: true }
-        },
-        kind: row.kind,
-        ...row.text !== null && { text: row.text },
-        ...row.edited_at !== null && { edited: true },
-        ...row.deleted_at !== null && { deleted: true },
-        ...(row.kind === "voice" || row.kind === "video_note") && {
-          note: {
-            kind: row.kind,
-            ...row.duration !== null && { duration: row.duration },
-            file: row.has_file === 1,
-            ...transcript !== void 0 && { transcript }
-          }
-        }
-      };
-    });
-  }
-  /** Deletes messages received before `before`; returns how many. */
-  pruneBefore(before) {
-    const pruned = Number(
-      this.#db.prepare("DELETE FROM business_messages WHERE received_at < ?").run(before).changes
-    );
-    this.#db.exec(
-      `DELETE FROM business_message_edits WHERE NOT EXISTS (SELECT 1 FROM business_messages m
-         WHERE m.connection_id = business_message_edits.connection_id
-           AND m.chat_id = business_message_edits.chat_id AND m.message_id = business_message_edits.message_id)`
-    );
-    return pruned;
-  }
-};
-function connectionOf(row) {
-  let rights = [];
-  try {
-    const parsed = JSON.parse(row.rights);
-    if (Array.isArray(parsed)) {
-      rights = parsed.filter((right) => typeof right === "string");
-    }
-  } catch {
-  }
-  return {
-    id: row.id,
-    userId: row.user_id,
-    ...row.user_name !== null && { userName: row.user_name },
-    ...row.username !== null && { username: row.username },
-    ...row.user_chat_id !== null && { userChatId: row.user_chat_id },
-    enabled: row.enabled === 1,
-    rights,
-    date: row.date,
-    updatedAt: row.updated_at
-  };
-}
-__name(connectionOf, "connectionOf");
-function noteValues(note2) {
-  return [
-    note2.fileId,
-    note2.fileUniqueId,
-    note2.size ?? null,
-    note2.mime ?? null,
-    note2.duration ?? null
-  ];
-}
-__name(noteValues, "noteValues");
-function recordOf2(row) {
-  return {
-    chatId: row.chat_id,
-    messageId: row.message_id,
-    direction: row.outgoing === 1 ? "outgoing" : "incoming",
-    ...row.by_bot === 1 && { byBot: true },
-    ...row.from_id !== null && {
-      from: {
-        id: row.from_id,
-        ...row.from_name !== null && { name: row.from_name },
-        ...row.from_username !== null && { username: row.from_username },
-        ...row.from_bot === 1 && { bot: true }
-      }
-    },
-    ...row.text !== null && { text: row.text },
-    kind: row.kind,
-    date: row.date,
-    ...row.edited_at !== null && { editedAt: row.edited_at },
-    ...row.deleted_at !== null && { deletedAt: row.deleted_at }
-  };
-}
-__name(recordOf2, "recordOf");
 
 // src/switchboard/fan-out-store.ts
 var FAN_OUT_SCHEMA = `
@@ -85117,7 +95193,7 @@ function sessionConversation(from, to, roles2) {
 }
 __name(sessionConversation, "sessionConversation");
 var DEFAULT_SESSION_HISTORY = 20;
-function parse4(json2) {
+function parse5(json2) {
   if (json2 === null) {
     return void 0;
   }
@@ -85127,18 +95203,18 @@ function parse4(json2) {
     return void 0;
   }
 }
-__name(parse4, "parse");
+__name(parse5, "parse");
 function toMessage(row) {
-  const files = parse4(row.files);
-  const concerns = parse4(row.concerns);
-  const attribution = parse4(row.attribution);
-  const trigger = parse4(row.trigger);
+  const files = parse5(row.files);
+  const concerns = parse5(row.concerns);
+  const attribution = parse5(row.attribution);
+  const trigger = parse5(row.trigger);
   return {
     id: row.id,
     at: row.sent_at,
     from: { identity: row.from_identity, name: row.from_name },
-    to: parse4(row.recipients) ?? [],
-    target: parse4(row.target) ?? { kind: "session", name: "?" },
+    to: parse5(row.recipients) ?? [],
+    target: parse5(row.target) ?? { kind: "session", name: "?" },
     ...row.multicast !== null && { multicast: row.multicast },
     ...row.reply_to !== null && { replyTo: row.reply_to },
     conversation: row.conversation,
@@ -85393,21 +95469,21 @@ var SESSION_IDENTITIES_SCHEMA = `
 `;
 function upgradeIdentityNames(db) {
   const columns = db.prepare("PRAGMA table_info(session_identities)").all();
-  if (!columns.some((column) => column.name === "named_at")) {
+  if (!columns.some((column2) => column2.name === "named_at")) {
     db.exec("ALTER TABLE session_identities ADD COLUMN named_at INTEGER");
   }
 }
 __name(upgradeIdentityNames, "upgradeIdentityNames");
 function upgradeFrontDeskChoice(db) {
   const columns = db.prepare("PRAGMA table_info(session_identities)").all();
-  if (!columns.some((column) => column.name === "front_desk_at")) {
+  if (!columns.some((column2) => column2.name === "front_desk_at")) {
     db.exec("ALTER TABLE session_identities ADD COLUMN front_desk_at INTEGER");
   }
 }
 __name(upgradeFrontDeskChoice, "upgradeFrontDeskChoice");
 function upgradeRoles(db) {
   const columns = db.prepare("PRAGMA table_info(session_identities)").all();
-  if (!columns.some((column) => column.name === "roles")) {
+  if (!columns.some((column2) => column2.name === "roles")) {
     db.exec("ALTER TABLE session_identities ADD COLUMN roles TEXT");
     db.exec("ALTER TABLE session_identities ADD COLUMN roles_by_command INTEGER");
   }
@@ -85466,7 +95542,7 @@ function nameOfLabel(label) {
 __name(nameOfLabel, "nameOfLabel");
 function upgradeToIdentities(db, makeId) {
   const columns = db.prepare("PRAGMA table_info(sessions)").all();
-  if (!columns.some((column) => column.name === "identity")) {
+  if (!columns.some((column2) => column2.name === "identity")) {
     db.exec("ALTER TABLE sessions ADD COLUMN identity TEXT");
   }
   const rows = db.prepare("SELECT session_id, label, attached_at FROM sessions WHERE identity IS NULL").all();
@@ -86856,7 +96932,7 @@ var WIDGETS_SCHEMA = `
 `;
 function upgradeWidgets(db) {
   const columns = db.prepare("PRAGMA table_info(widgets)").all();
-  if (columns.some((column) => column.name === "widget_type")) {
+  if (columns.some((column2) => column2.name === "widget_type")) {
     return;
   }
   db.exec(`
@@ -86999,15 +97075,15 @@ function replyId(message) {
 }
 __name(replyId, "replyId");
 function dataDir(env = process.env) {
-  const base = env.XDG_DATA_HOME || path28.join(homedir4(), ".local", "share");
-  return path28.join(base, "teleclaude");
+  const base = env.XDG_DATA_HOME || path29.join(homedir4(), ".local", "share");
+  return path29.join(base, "teleclaude");
 }
 __name(dataDir, "dataDir");
 function storePath(bot, dir = dataDir()) {
-  return path28.join(dir, `${bot}.sqlite`);
+  return path29.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 75;
+var SCHEMA_VERSION = 81;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -87241,7 +97317,7 @@ var MOVED_SCHEMA = `
 var UNREAD = "action = 'collect' AND read_at IS NULL";
 function upgradeTags(db) {
   const columns = db.prepare("PRAGMA table_info(messages)").all();
-  if (columns.some((column) => column.name === "tags")) {
+  if (columns.some((column2) => column2.name === "tags")) {
     return;
   }
   db.exec("ALTER TABLE messages ADD COLUMN tags TEXT");
@@ -87451,7 +97527,7 @@ var MessageStore = class _MessageStore {
   }
   /** Opens (creating if needed) a store file in a directory only this user can enter. */
   static open(file) {
-    const dir = path28.dirname(file);
+    const dir = path29.dirname(file);
     mkdirSync5(dir, { recursive: true, mode: 448 });
     const info2 = lstatSync2(dir);
     if (!info2.isDirectory()) {
@@ -87479,7 +97555,7 @@ var MessageStore = class _MessageStore {
     }
     if (version < 52) {
       const columns = db.prepare("PRAGMA table_info(session_identities)").all();
-      if (!columns.some((column) => column.name === "facts")) {
+      if (!columns.some((column2) => column2.name === "facts")) {
         db.exec(`
           ALTER TABLE session_identities ADD COLUMN facts TEXT;
           ALTER TABLE session_identities ADD COLUMN facts_at INTEGER;
@@ -87513,7 +97589,7 @@ var MessageStore = class _MessageStore {
     }
     if (version < 60) {
       const columns = db.prepare("PRAGMA table_info(made_by)").all();
-      if (!columns.some((column) => column.name === "replies_to")) {
+      if (!columns.some((column2) => column2.name === "replies_to")) {
         db.exec("ALTER TABLE made_by ADD COLUMN replies_to TEXT");
       }
       db.exec(SPAWN_WORK_SCHEMA);
@@ -87530,7 +97606,7 @@ var MessageStore = class _MessageStore {
     if (version < 64) {
       db.exec(SESSION_MESSAGES_SCHEMA);
       const columns = db.prepare("PRAGMA table_info(messages)").all();
-      if (!columns.some((column) => column.name === "sent_by_identity")) {
+      if (!columns.some((column2) => column2.name === "sent_by_identity")) {
         db.exec(`
           ALTER TABLE messages ADD COLUMN sent_by_identity TEXT;
           ALTER TABLE messages ADD COLUMN sent_by_name TEXT;
@@ -87542,7 +97618,7 @@ var MessageStore = class _MessageStore {
     }
     if (version < 66) {
       const linkColumns = db.prepare("PRAGMA table_info(one_shot_links)").all();
-      if (!linkColumns.some((column) => column.name === "sent_chat_id")) {
+      if (!linkColumns.some((column2) => column2.name === "sent_chat_id")) {
         db.exec(`BEGIN; ${ONE_SHOT_LINKS_SENT_STEP} COMMIT;`);
       }
     }
@@ -87551,17 +97627,17 @@ var MessageStore = class _MessageStore {
     }
     if (version < 68) {
       db.exec(BUSINESS_EDITS_STEP);
-      for (const [table, column, statement] of BUSINESS_EDITS_COLUMNS) {
+      for (const [table, column2, statement] of BUSINESS_EDITS_COLUMNS) {
         const columns = db.prepare(`PRAGMA table_info(${table})`).all();
-        if (!columns.some((known2) => known2.name === column)) {
+        if (!columns.some((known2) => known2.name === column2)) {
           db.exec(statement);
         }
       }
     }
     if (version < 69) {
       const columns = db.prepare("PRAGMA table_info(job_runs)").all();
-      for (const [column, statement] of JOB_RUN_OUTCOME_COLUMNS) {
-        if (!columns.some((known2) => known2.name === column)) {
+      for (const [column2, statement] of JOB_RUN_OUTCOME_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column2)) {
           db.exec(statement);
         }
       }
@@ -87585,16 +97661,56 @@ var MessageStore = class _MessageStore {
     }
     if (version < 74) {
       const columns = db.prepare("PRAGMA table_info(messages)").all();
-      for (const [column, statement] of MESSAGE_EXCLUDE_COLUMNS) {
-        if (!columns.some((known2) => known2.name === column)) {
+      for (const [column2, statement] of MESSAGE_EXCLUDE_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column2)) {
           db.exec(statement);
         }
       }
     }
     if (version < 75) {
       const columns = db.prepare("PRAGMA table_info(business_messages)").all();
-      for (const [column, statement] of BUSINESS_NOTE_COLUMNS) {
-        if (!columns.some((known2) => known2.name === column)) {
+      for (const [column2, statement] of BUSINESS_NOTE_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column2)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 76) {
+      const columns = db.prepare("PRAGMA table_info(usage_daily)").all();
+      for (const [column2, statement] of USAGE_MODALITY_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column2)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 77) {
+      const columns = db.prepare("PRAGMA table_info(app_sessions)").all();
+      for (const [column2, statement] of APP_SESSION_LAUNCH_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column2)) {
+          db.exec(statement);
+        }
+      }
+    }
+    if (version < 78) {
+      const columns = db.prepare("PRAGMA table_info(business_messages)").all();
+      for (const [column2, statement] of BUSINESS_SOURCE_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column2)) {
+          db.exec(statement);
+        }
+      }
+      db.exec(BUSINESS_SOURCE_INDEX);
+    }
+    if (version < 79) {
+      db.exec(ENVOY_BACKFILLED_SCHEMA);
+    }
+    if (version < 80) {
+      db.exec(BUSINESS_READ_INDEXES);
+    }
+    if (version < 81) {
+      db.exec(APP_CHAT_LINKS_SCHEMA);
+      const columns = db.prepare("PRAGMA table_info(app_sessions)").all();
+      for (const [column2, statement] of APP_SESSION_LINK_COLUMNS) {
+        if (!columns.some((known2) => known2.name === column2)) {
           db.exec(statement);
         }
       }
@@ -87693,9 +97809,9 @@ var MessageStore = class _MessageStore {
     this.#db.prepare("INSERT OR IGNORE INTO topics (chat_id, thread_id, updated_at) VALUES (?, ?, ?)").run(chatId3, threadId, at);
     const sets = ["updated_at = ?"];
     const values2 = [at];
-    const set = /* @__PURE__ */ __name((column, value) => {
+    const set = /* @__PURE__ */ __name((column2, value) => {
       if (value !== void 0) {
-        sets.push(`${column} = ?`);
+        sets.push(`${column2} = ?`);
         values2.push(value);
       }
     }, "set");
@@ -88295,9 +98411,9 @@ var MessageStore = class _MessageStore {
       `SELECT message_id, counts FROM reaction_counts WHERE chat_id = ? AND message_id IN (${marks})`
     ).all(chatId3, ...messageIds);
     for (const row of counts) {
-      for (const { reaction, count: count3 } of JSON.parse(row.counts)) {
+      for (const { reaction, count: count4 } of JSON.parse(row.counts)) {
         const entry = tally(row.message_id).get(reaction) ?? { count: 0, by: [] };
-        entry.count = Math.max(entry.count, count3);
+        entry.count = Math.max(entry.count, count4);
         tally(row.message_id).set(reaction, entry);
       }
     }
@@ -88622,9 +98738,9 @@ var MessageStore = class _MessageStore {
     const params = [...scopeParams];
     const where = [scope2];
     const range = query.range;
-    const delivered = /* @__PURE__ */ __name((count3) => this.#db.prepare(
+    const delivered = /* @__PURE__ */ __name((count4) => this.#db.prepare(
       `SELECT id FROM messages WHERE ${scope2} AND action = 'forward' ORDER BY id DESC LIMIT ?`
-    ).all(...scopeParams, count3), "delivered");
+    ).all(...scopeParams, count4), "delivered");
     switch (range.kind) {
       case "since-instruction": {
         const latest = delivered(2);
@@ -89039,11 +99155,11 @@ var MessageStore = class _MessageStore {
   }
   /** Grants a user access in a scope, keeping any other scope they have. */
   grant(user, scope2, at = Date.now()) {
-    const column = SCOPE_COLUMN[scope2];
+    const column2 = SCOPE_COLUMN[scope2];
     this.#db.prepare(
-      `INSERT INTO access (user_id, name, username, ${column}, updated_at) VALUES (?, ?, ?, 1, ?)
+      `INSERT INTO access (user_id, name, username, ${column2}, updated_at) VALUES (?, ?, ?, 1, ?)
          ON CONFLICT (user_id) DO UPDATE SET
-           ${column} = 1,
+           ${column2} = 1,
            name = coalesce(excluded.name, name),
            username = coalesce(excluded.username, username),
            updated_at = excluded.updated_at`
@@ -89052,8 +99168,8 @@ var MessageStore = class _MessageStore {
   /** Revokes a user's access in one scope, or in all when none is given. Returns whether anything changed. */
   revoke(userId, scope2, at = Date.now()) {
     const columns = scope2 === void 0 ? ["dm", "grp"] : [SCOPE_COLUMN[scope2]];
-    const set = columns.map((column) => `${column} = 0`).join(", ");
-    const held = columns.map((column) => `${column} = 1`).join(" OR ");
+    const set = columns.map((column2) => `${column2} = 0`).join(", ");
+    const held = columns.map((column2) => `${column2} = 1`).join(" OR ");
     const result = this.#db.prepare(`UPDATE access SET ${set}, updated_at = ? WHERE user_id = ? AND (${held})`).run(at, userId);
     return Number(result.changes) > 0;
   }
@@ -89373,13 +99489,13 @@ function upgradeToBaseline(db, version, file) {
   db.exec(POLL_SCHEMA);
   db.exec(MEDIA_SCHEMA);
   const columns = db.prepare("PRAGMA table_info(messages)").all();
-  if (!columns.some((column) => column.name === "read_at")) {
+  if (!columns.some((column2) => column2.name === "read_at")) {
     db.exec(`
       ALTER TABLE messages ADD COLUMN read_at INTEGER;
       UPDATE messages SET read_at = received_at WHERE action = 'collect';
     `);
   }
-  if (!columns.some((column) => column.name === "sent_by")) {
+  if (!columns.some((column2) => column2.name === "sent_by")) {
     db.exec(`
       ALTER TABLE messages ADD COLUMN sent_by TEXT;
       ALTER TABLE messages ADD COLUMN bot_reaction TEXT;
@@ -89389,7 +99505,7 @@ function upgradeToBaseline(db, version, file) {
   db.exec(REACTIONS_SCHEMA);
   db.exec(CUSTOM_EMOJI_SCHEMA);
   const mediaColumns = db.prepare("PRAGMA table_info(media)").all();
-  if (!mediaColumns.some((column) => column.name === "transcript_status")) {
+  if (!mediaColumns.some((column2) => column2.name === "transcript_status")) {
     db.exec(`
       ALTER TABLE media ADD COLUMN transcript TEXT;
       ALTER TABLE media ADD COLUMN transcript_status TEXT;
@@ -89397,10 +99513,10 @@ function upgradeToBaseline(db, version, file) {
     `);
   }
   const messageColumns = db.prepare("PRAGMA table_info(messages)").all();
-  if (!messageColumns.some((column) => column.name === "reply_to_option")) {
+  if (!messageColumns.some((column2) => column2.name === "reply_to_option")) {
     db.exec("ALTER TABLE messages ADD COLUMN reply_to_option TEXT");
   }
-  if (!messageColumns.some((column) => column.name === "ephemeral_id")) {
+  if (!messageColumns.some((column2) => column2.name === "ephemeral_id")) {
     db.exec(`
       ALTER TABLE messages ADD COLUMN ephemeral_id INTEGER;
       ALTER TABLE messages ADD COLUMN receiver_id INTEGER;
@@ -89417,20 +99533,20 @@ function upgradeToBaseline(db, version, file) {
   db.exec(BUTTONS_SCHEMA);
   db.exec(ADMIN_SCHEMA);
   const sentColumns = db.prepare("PRAGMA table_info(messages)").all();
-  if (!sentColumns.some((column) => column.name === "edited_at")) {
+  if (!sentColumns.some((column2) => column2.name === "edited_at")) {
     db.exec(`
       ALTER TABLE messages ADD COLUMN edited_at INTEGER;
       ALTER TABLE messages ADD COLUMN deleted_at INTEGER;
     `);
   }
   const buttonColumns = db.prepare("PRAGMA table_info(buttons)").all();
-  if (!buttonColumns.some((column) => column.name === "private_reply")) {
+  if (!buttonColumns.some((column2) => column2.name === "private_reply")) {
     db.exec("ALTER TABLE buttons ADD COLUMN private_reply TEXT");
   }
   db.exec(EDITS_SCHEMA);
   db.exec(WIDGETS_SCHEMA);
   const keepColumns = db.prepare("PRAGMA table_info(messages)").all();
-  if (!keepColumns.some((column) => column.name === "keep_until")) {
+  if (!keepColumns.some((column2) => column2.name === "keep_until")) {
     db.exec(`
       ALTER TABLE messages ADD COLUMN keep_until INTEGER;
       ALTER TABLE messages ADD COLUMN keep_reason TEXT;
@@ -89457,12 +99573,12 @@ function upgradeToBaseline(db, version, file) {
   }
   db.exec(BOOST_SCHEMA);
   const memberEventColumns = db.prepare("PRAGMA table_info(member_events)").all();
-  if (!memberEventColumns.some((column) => column.name === "source")) {
+  if (!memberEventColumns.some((column2) => column2.name === "source")) {
     db.exec("ALTER TABLE member_events ADD COLUMN source TEXT");
   }
   db.exec(GUARD_SCHEMA);
   const whoColumns = db.prepare("PRAGMA table_info(buttons)").all();
-  if (!whoColumns.some((column) => column.name === "who")) {
+  if (!whoColumns.some((column2) => column2.name === "who")) {
     db.exec(`
       ALTER TABLE buttons ADD COLUMN who TEXT;
       ALTER TABLE button_presses ADD COLUMN refused TEXT;
@@ -89475,7 +99591,7 @@ function upgradeToBaseline(db, version, file) {
   db.exec(STICKER_SETS_SCHEMA);
   db.exec(APP_CHANNELS_SCHEMA);
   const appSessionColumns = db.prepare("PRAGMA table_info(app_sessions)").all();
-  if (!appSessionColumns.some((column) => column.name === "via")) {
+  if (!appSessionColumns.some((column2) => column2.name === "via")) {
     db.exec("ALTER TABLE app_sessions ADD COLUMN via TEXT");
   }
   db.exec(APP_DIRECT_LINKS_SCHEMA);
@@ -90019,18 +100135,18 @@ var TopicQueue = class {
 import { execFile as execFile6 } from "node:child_process";
 import { mkdtemp as mkdtemp4, rm as rm14 } from "node:fs/promises";
 import { tmpdir as tmpdir5 } from "node:os";
-import path30 from "node:path";
+import path31 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile as execFile5 } from "node:child_process";
 import { existsSync as existsSync5 } from "node:fs";
-import { mkdir as mkdir9, readdir as readdir6, readFile as readFile14, realpath as realpath3, rm as rm13, stat as stat16, writeFile as writeFile7 } from "node:fs/promises";
-import path29 from "node:path";
+import { mkdir as mkdir9, readdir as readdir6, readFile as readFile14, realpath as realpath3, rm as rm13, stat as stat17, writeFile as writeFile7 } from "node:fs/promises";
+import path30 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/switchboard/lock.ts
-import { open as open9, readFile as readFile13, stat as stat15, unlink } from "node:fs/promises";
-import { connect as connect3 } from "node:net";
+import { open as open9, readFile as readFile13, stat as stat16, unlink } from "node:fs/promises";
+import { connect as connect4 } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
 var MAX_ATTEMPTS = 20;
@@ -90040,8 +100156,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path32, pid) {
-    this.#path = path32;
+  constructor(path33, pid) {
+    this.#path = path33;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -90058,7 +100174,7 @@ async function acquireLock(lockPath, options = {}) {
   const isServing = options.isServing ?? (async () => false);
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
   const holderIsLive = /* @__PURE__ */ __name(async () => {
-    const info2 = await stat15(lockPath).catch(() => void 0);
+    const info2 = await stat16(lockPath).catch(() => void 0);
     if (info2 === void 0) {
       return false;
     }
@@ -90095,7 +100211,7 @@ function processExists(pid) {
 __name(processExists, "processExists");
 function socketIsServing(socketPath, timeoutMs = 500) {
   return new Promise((resolve2) => {
-    const socket = connect3(socketPath);
+    const socket = connect4(socketPath);
     const done = /* @__PURE__ */ __name((serving) => {
       clearTimeout(timer);
       socket.destroy();
@@ -90129,7 +100245,7 @@ __name(tryCreate, "tryCreate");
 async function breakStaleLock(lockPath, pid, holderIsLive) {
   const breakPath = `${lockPath}.break`;
   if (!await tryCreate(breakPath, pid)) {
-    const info2 = await stat15(breakPath).catch(() => void 0);
+    const info2 = await stat16(breakPath).catch(() => void 0);
     if (info2 !== void 0 && Date.now() - info2.mtimeMs > BREAK_STALE_MS) {
       await unlink(breakPath).catch(() => {
       });
@@ -90169,11 +100285,11 @@ var runProgram = /* @__PURE__ */ __name((program, args) => new Promise((resolve2
     [...args],
     { maxBuffer: 16 * 1024 * 1024, timeout: 60 * 60 * 1e3 },
     (error2, stdout, stderr) => {
-      const code5 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code6 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code: code5,
+        code: code6,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code5 === 127 ? error2.message : "")
+        stderr: String(stderr) || (error2 !== null && code6 === 127 ? error2.message : "")
       });
     }
   );
@@ -90189,11 +100305,11 @@ async function envState(dir) {
   try {
     entries = await readdir6(dir);
   } catch (error2) {
-    const code5 = error2.code;
-    if (code5 === "ENOENT") {
+    const code6 = error2.code;
+    if (code6 === "ENOENT") {
       return { state: "missing" };
     }
-    if (code5 === "ENOTDIR") {
+    if (code6 === "ENOTDIR") {
       return { state: "foreign" };
     }
     throw error2;
@@ -90205,7 +100321,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile14(path29.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile14(path30.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -90234,7 +100350,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir9(path29.dirname(dir), { recursive: true });
+  await mkdir9(path30.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -90267,28 +100383,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path29.join(dir, "bin");
-    await step("installing faster-whisper", path29.join(bin, "pip"), [
+    const bin = path30.join(dir, "bin");
+    await step("installing faster-whisper", path30.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path29.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path30.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path29.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path30.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path29.join(dir, "models")
+      path30.join(dir, "models")
     ]);
-    const version = await run4(path29.join(bin, "python"), [
+    const version = await run4(path30.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -90315,12 +100431,12 @@ function transcribeCommand(config, script = transcriberScript()) {
     return [...config.command];
   }
   return [
-    path29.join(config.venv, "bin", "python"),
+    path30.join(config.venv, "bin", "python"),
     script,
     "--model",
     config.model,
     "--model-dir",
-    path29.join(config.venv, "models"),
+    path30.join(config.venv, "models"),
     ...config.device !== "auto" ? ["--device", config.device] : [],
     ...config.language !== void 0 ? ["--language", config.language] : [],
     "{input}"
@@ -90328,10 +100444,10 @@ function transcribeCommand(config, script = transcriberScript()) {
 }
 __name(transcribeCommand, "transcribeCommand");
 function transcriberScript(from = import.meta.url) {
-  const here = path29.dirname(fileURLToPath2(from));
+  const here = path30.dirname(fileURLToPath2(from));
   const candidates2 = [
-    path29.resolve(here, "..", "scripts", "transcribe.py"),
-    path29.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path30.resolve(here, "..", "scripts", "transcribe.py"),
+    path30.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
   return candidates2.find((file) => existsSync5(file)) ?? candidates2[0];
 }
@@ -90342,7 +100458,7 @@ async function hasNvidiaGpu(run4 = runProgram) {
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
-  await writeFile7(path29.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile7(path30.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
@@ -90359,11 +100475,11 @@ var runCommand = /* @__PURE__ */ __name((program, args, timeoutMs) => new Promis
     { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 },
     (error2, stdout, stderr) => {
       const timedOut = error2 !== null && error2.killed === true;
-      const code5 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
+      const code6 = error2 === null ? 0 : typeof error2.code === "number" ? error2.code : error2.code ? 127 : 1;
       resolve2({
-        code: code5,
+        code: code6,
         stdout: String(stdout),
-        stderr: String(stderr) || (error2 !== null && code5 === 127 ? error2.message : ""),
+        stderr: String(stderr) || (error2 !== null && code6 === 127 ? error2.message : ""),
         timedOut
       });
     }
@@ -90446,14 +100562,14 @@ var Transcriber = class {
   }
   async #runOne(media) {
     const config = this.#options.config;
-    if (media.size !== void 0 && media.size > MAX_DOWNLOAD_BYTES) {
+    if (media.size !== void 0 && media.size > MAX_DOWNLOAD_BYTES && !media.fileId.startsWith("envoy:")) {
       throw new TranscribeError(
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp4(path30.join(tmpdir5(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp4(path31.join(tmpdir5(), "teleclaude-transcribe-"));
     try {
-      const input = path30.join(dir, `note.${extensionFor(media)}`);
+      const input = path31.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
       const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
         (arg) => arg.replaceAll("{input}", input)
@@ -90487,7 +100603,7 @@ var Transcriber = class {
 };
 
 // src/switchboard/transcription.ts
-import { stat as stat17 } from "node:fs/promises";
+import { stat as stat18 } from "node:fs/promises";
 var Transcription = class {
   static {
     __name(this, "Transcription");
@@ -90564,7 +100680,7 @@ var Transcription = class {
         if (marker.status === "failed") {
           return `failed: ${marker.error ?? "unknown error"}`;
         }
-        const locked = await stat17(`${dir}.lock`).catch(() => void 0);
+        const locked = await stat18(`${dir}.lock`).catch(() => void 0);
         return locked !== void 0 ? "installing" : "failed: an install was interrupted";
       }
     }
@@ -90593,7 +100709,7 @@ var TypingIndicator = class {
    * status this indicator showed there; `timeoutMs` overrides its time limit.
    */
   start(chatId3, threadId, action = "typing", timeoutMs = this.#timeoutMs) {
-    const key = keyOf2(chatId3, threadId);
+    const key = keyOf3(chatId3, threadId);
     this.#clear(key);
     const send = /* @__PURE__ */ __name(() => {
       this.#send(chatId3, threadId, action).catch((error2) => {
@@ -90610,7 +100726,7 @@ var TypingIndicator = class {
   /** Stops the status for a chat: in one thread, or in all its threads. */
   stop(chatId3, threadId) {
     if (threadId !== void 0) {
-      this.#clear(keyOf2(chatId3, threadId));
+      this.#clear(keyOf3(chatId3, threadId));
       return;
     }
     for (const key of [...this.#active.keys()]) {
@@ -90637,10 +100753,10 @@ var TypingIndicator = class {
     }
   }
 };
-function keyOf2(chatId3, threadId) {
+function keyOf3(chatId3, threadId) {
   return threadId === void 0 ? `${chatId3}` : `${chatId3}:${threadId}`;
 }
-__name(keyOf2, "keyOf");
+__name(keyOf3, "keyOf");
 
 // src/switchboard/user-requests.ts
 import { randomInt } from "node:crypto";
@@ -90866,14 +100982,14 @@ var WebhookServer = class {
   }
   async #handle(req, res) {
     const base = this.#deps.config.basePath;
-    const path32 = (req.url ?? "/").split("?")[0] ?? "/";
-    if (path32 === `${base}${HEALTH_PATH}`) {
+    const path33 = (req.url ?? "/").split("?")[0] ?? "/";
+    if (path33 === `${base}${HEALTH_PATH}`) {
       answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
       return;
     }
     const apps2 = this.#deps.apps;
-    const sub = path32.slice(base.length);
-    const route2 = path32.startsWith(base) ? this.#deps.routes?.match(sub) : void 0;
+    const sub = path33.slice(base.length);
+    const route2 = path33.startsWith(base) ? this.#deps.routes?.match(sub) : void 0;
     if (route2 !== void 0) {
       if (route2.body === "stream") {
         await this.#stream(req, res, route2, sub);
@@ -90882,13 +100998,13 @@ var WebhookServer = class {
       }
       return;
     }
-    const held = path32.startsWith(base) && this.#deps.appHolds?.(sub) === true;
-    const endpoint = path32.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : void 0;
+    const held = path33.startsWith(base) && this.#deps.appHolds?.(sub) === true;
+    const endpoint = path33.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : void 0;
     if (endpoint !== void 0) {
       await this.#endpoint(req, res, endpoint, sub);
       return;
     }
-    if (apps2 !== void 0 && path32.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps2(req, res, sub)) {
+    if (apps2 !== void 0 && path33.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps2(req, res, sub)) {
       return;
     }
     answer(res, 404, "not found");
@@ -91063,7 +101179,7 @@ async function readBody(req, cap) {
 __name(readBody, "readBody");
 
 // src/switchboard/widgets.ts
-import { readFile as readFile15, stat as stat18 } from "node:fs/promises";
+import { readFile as readFile15, stat as stat19 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -91654,22 +101770,22 @@ var WidgetService = class {
     }
   }
 };
-async function readLayout(path32) {
+async function readLayout(path33) {
   let info2;
   try {
-    info2 = await stat18(path32);
+    info2 = await stat19(path33);
   } catch (error2) {
-    throw new WidgetError(`cannot read the layout ${path32}: ${error2.message}`);
+    throw new WidgetError(`cannot read the layout ${path33}: ${error2.message}`);
   }
   if (!info2.isFile()) {
-    throw new WidgetError(`${path32} is not a file`);
+    throw new WidgetError(`${path33} is not a file`);
   }
   if (info2.size > WIDGET_LIMITS.html) {
     throw new WidgetError(
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile15(path32);
+  const bytes2 = await readFile15(path33);
   const text9 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text9;
 }
@@ -91741,6 +101857,17 @@ var SANDBOX_COMMANDS = [
 ];
 var DIGEST_JOB_PREFIX = "sandbox-digest:";
 var MAX_MENU_COMMANDS = 100;
+var OWNER_MENU_COMMANDS = [
+  { command: "plans", description: "The bot's plans: usage, log in, capabilities" },
+  { command: "envoy", description: "Your Telegram account the envoy logs in to" },
+  { command: "backfill", description: "Import your private chats' history into the record" }
+];
+function ownerMenuCommands(bot) {
+  return OWNER_MENU_COMMANDS.filter(
+    ({ command }) => command !== "backfill" || bot.envoy?.account !== void 0 && bot.secretary !== void 0
+  );
+}
+__name(ownerMenuCommands, "ownerMenuCommands");
 function runnerMenu(base, runner) {
   const taken = new Set(base.map(({ command }) => command));
   const extra = [];
@@ -91774,7 +101901,11 @@ async function publishMenus(telegram, bot, commands, log2, runner = { offered: f
     ...inGroups && { ephemeral: true }
   })), "toMenu");
   const forEveryone = entries.filter(([, spec]) => !spec.ownerOnly);
-  const ownerBase = [...configured(false, true), ...toMenu(entries, false)];
+  const ownerBase = [
+    ...configured(false, true),
+    ...toMenu(entries, false),
+    ...ownerMenuCommands(bot).filter(({ command }) => !commands.has(command))
+  ];
   const harness = runnerMenu(ownerBase, {
     ...runner,
     sandboxes: bot.sandboxes !== void 0 && !bot.setupMode
@@ -91867,8 +101998,8 @@ var ENABLE_TOPICS_RETRY_MS = 10 * 6e4;
 var STALE_SETTLE_MS = 2e3;
 var LATE_DELIVERY_MS = 6e4;
 var MAX_EDITS_WAITING = 500;
-function staleNotice(count3) {
-  return `I was offline; ${count3} earlier message${count3 === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
+function staleNotice(count4) {
+  return `I was offline; ${count4} earlier message${count4 === 1 ? " is" : "s are"} kept for the session, but not acted on automatically.`;
 }
 __name(staleNotice, "staleNotice");
 var PHOTO_CAPTION_CHARS = 1024;
@@ -91966,6 +102097,8 @@ async function startSwitchboard(deps) {
     identityOf: /* @__PURE__ */ __name((threadId) => dmTopics.sessionOf(threadId), "identityOf"),
     status: /* @__PURE__ */ __name(() => dmTopics.thread(bot.ownerId, "status"), "status"),
     adopt: /* @__PURE__ */ __name((identity2, threadId) => dmTopics.adopt(identity2, threadId), "adopt"),
+    named: /* @__PURE__ */ __name((name) => dmTopics.namedKnown(name), "named"),
+    forgetNamed: /* @__PURE__ */ __name((threadId) => dmTopics.forgetNamed(threadId), "forgetNamed"),
     recreate: /* @__PURE__ */ __name((identity2) => dmTopics.recreate(bot.ownerId, sessionRole(identity2)), "recreate"),
     othersKnown: /* @__PURE__ */ __name((identity2) => dmTopics.hasOtherSession(identity2), "othersKnown")
   };
@@ -92090,10 +102223,117 @@ async function startSwitchboard(deps) {
     (chatId3, threadId, action) => telegram.sendTyping(chatId3, threadId, action),
     { log: log2 }
   );
+  const backfillMessages = /* @__PURE__ */ new Map();
+  let backfillQueue = Promise.resolve();
+  const backfillEnded = /* @__PURE__ */ new Set();
+  const envoyBackfills = new EnvoyBackfills({
+    send: /* @__PURE__ */ __name((account, event) => server.sendEnvoy(account, event), "send"),
+    importHistory: /* @__PURE__ */ __name((account, messages, at) => store.business.importHistory(account, messages, at), "importHistory"),
+    secretary: /* @__PURE__ */ __name(() => liveSecretary, "secretary"),
+    progress: /* @__PURE__ */ __name((html, threadId, run4) => {
+      const next = backfillQueue.then(async () => {
+        const backfillMessage = backfillMessages.get(run4);
+        if (backfillMessage === void 0) {
+          const sent = await telegram.callApi("sendMessage", {
+            chat_id: bot.ownerId,
+            ...threadId !== void 0 && { message_thread_id: threadId },
+            text: html,
+            parse_mode: "HTML"
+          });
+          if (typeof sent.message_id === "number") {
+            backfillMessages.set(run4, sent.message_id);
+          }
+          return;
+        }
+        await telegram.callApi("editMessageText", {
+          chat_id: bot.ownerId,
+          message_id: backfillMessage,
+          text: html,
+          parse_mode: "HTML"
+        });
+      });
+      backfillQueue = next.catch(() => void 0);
+      return next;
+    }, "progress"),
+    progressDone: /* @__PURE__ */ __name((html) => {
+      for (const ended of [...backfillEnded]) {
+        ended(html);
+      }
+    }, "progressDone"),
+    progressClosed: /* @__PURE__ */ __name((run4) => {
+      backfillQueue = backfillQueue.then(() => {
+        backfillMessages.delete(run4);
+      });
+    }, "progressClosed"),
+    log: log2,
+    tracer: telemetry.tracer,
+    now,
+    // The config's `envoy.lazy-backfill` wins over the owner's setting (`/backfill`); off until set.
+    lazySetting: /* @__PURE__ */ __name(() => {
+      const configured = reloader.current.envoy?.lazyBackfill;
+      return configured ?? storedLazyBackfill();
+    }, "lazySetting"),
+    backfilled: {
+      since: /* @__PURE__ */ __name((account, chatId3) => store.business.backfilledSince(account, chatId3), "since"),
+      record: /* @__PURE__ */ __name((account, chatId3, since, at) => store.business.recordBackfilled(account, chatId3, since, at), "record")
+    },
+    notify: /* @__PURE__ */ __name(async (html) => {
+      await telegram.callApi("sendMessage", {
+        chat_id: bot.ownerId,
+        text: html,
+        parse_mode: "HTML",
+        disable_notification: noticeSilent("envoy", bot.quietNotices)
+      });
+    }, "notify"),
+    includeUserIds: bot.telemetry.includeUserIds,
+    // What a run imported goes on to the extensions (knowledge reads it for concerns).
+    imported: /* @__PURE__ */ __name((chats, since, until) => observe?.({
+      type: "secretary-imported",
+      chats,
+      ...since !== void 0 && { since },
+      until,
+      at: now()
+    }), "imported"),
+    // The notes an owner's run imports, transcribed beside the reading when the owner asks
+    // (docs/envoy.md#transcribing-the-notes): through the secretary role's path, so a stored
+    // transcript is reused and a note the knowledge extension transcribes meanwhile runs once.
+    ...bot.transcribe !== void 0 && {
+      transcription: {
+        wants: /* @__PURE__ */ __name((chatId3, messageId) => {
+          const note2 = store.business.note(chatId3, messageId);
+          return note2 !== void 0 && note2.media.transcript === void 0 && (note2.ownerId === void 0 || note2.ownerId === bot.ownerId) && transcriber.accepts(note2.media);
+        }, "wants"),
+        transcribe: /* @__PURE__ */ __name(async (chatId3, messageId) => {
+          await secretaryNoteTranscript(chatId3, messageId, false);
+        }, "transcribe")
+      }
+    }
+  });
+  const storedLazyBackfill = /* @__PURE__ */ __name(() => {
+    const stored = store.settings.lazyBackfill();
+    if (stored === void 0) {
+      return { on: false };
+    }
+    try {
+      return parseLazyBackfill(stored, "the stored lazy backfill");
+    } catch (error2) {
+      log2(`the stored lazy backfill is unreadable (${error2.message}): off`);
+      return { on: false };
+    }
+  }, "storedLazyBackfill");
   const transcriber = new Transcriber({
     config: bot.transcribe,
     state: /* @__PURE__ */ __name(() => transcription.state(), "state"),
-    download: /* @__PURE__ */ __name((fileId, destination) => telegram.downloadFile(fileId, destination), "download"),
+    // A backfilled note's file is the envoy's to download, not the Bot API's.
+    download: /* @__PURE__ */ __name((fileId, destination) => {
+      const envoyNote = parseEnvoyNoteFileId(fileId);
+      return envoyNote === void 0 ? telegram.downloadFile(fileId, destination) : envoyBackfills.download(
+        envoyNote.account,
+        envoyNote.chatId,
+        envoyNote.messageId,
+        destination
+      );
+    }, "download"),
     ...deps.transcribeRun !== void 0 && { run: deps.transcribeRun },
     ...deps.transcribeCommand !== void 0 && { command: deps.transcribeCommand },
     log: log2
@@ -92162,7 +102402,9 @@ async function startSwitchboard(deps) {
       throw error2;
     }
   }, "runTranscriber");
-  const transcribeSecretaryNote = /* @__PURE__ */ __name(async (chatId3, messageId) => {
+  const transcribeSecretaryNote = /* @__PURE__ */ __name(async (chatId3, messageId) => (await secretaryNoteTranscript(chatId3, messageId, false)).text, "transcribeSecretaryNote");
+  const secretaryNoteRuns = /* @__PURE__ */ new Map();
+  const secretaryNoteTranscript = /* @__PURE__ */ __name(async (chatId3, messageId, retry) => {
     const note2 = store.business.note(chatId3, messageId);
     if (note2 === void 0 || note2.ownerId !== void 0 && note2.ownerId !== bot.ownerId) {
       throw new TranscribeError(
@@ -92182,18 +102424,29 @@ async function startSwitchboard(deps) {
     }
     const transcript = note2.media.transcript;
     if (transcript?.ok === true) {
-      return transcript.text;
+      return { note: note2, text: transcript.text, stored: true };
     }
-    if (transcript?.ok === false) {
+    const key = `${chatId3}:${messageId}`;
+    const running = secretaryNoteRuns.get(key);
+    if (running !== void 0) {
+      return { note: note2, text: await running, stored: false };
+    }
+    if (transcript?.ok === false && !retry) {
       throw new TranscribeError(`transcribing it failed before (${transcript.error})`);
     }
-    return runTranscriber(
+    const run4 = runTranscriber(
       chatId3,
       messageId,
       note2.media,
       (outcome) => store.business.saveTranscript(chatId3, messageId, outcome)
     );
-  }, "transcribeSecretaryNote");
+    secretaryNoteRuns.set(key, run4);
+    try {
+      return { note: note2, text: await run4, stored: false };
+    } finally {
+      secretaryNoteRuns.delete(key);
+    }
+  }, "secretaryNoteTranscript");
   const autoTranscribe = /* @__PURE__ */ __name(async (chatId3, messageId, threadId, media) => {
     const auto = bot.transcribe?.autoMaxMs;
     if (auto === void 0 || !transcriber.accepts(media, auto)) {
@@ -92215,6 +102468,7 @@ async function startSwitchboard(deps) {
     return via === void 0 ? session : `${via}, ${session}`;
   }, "sessionBy");
   const userRequests = new UserRequests();
+  const backfillPickers = /* @__PURE__ */ new Set();
   const sendWithKeyboard = /* @__PURE__ */ __name(async (chatId3, text9, threadId, by, keyboard) => {
     const thread = await dmThreads.resolve(chatId3, threadId);
     const messageIds = await telegram.send(chatId3, text9, {
@@ -92224,6 +102478,28 @@ async function startSwitchboard(deps) {
     recordSent({ chatId: chatId3, threadId: thread, messageIds, text: text9, by });
     return messageIds;
   }, "sendWithKeyboard");
+  const clearPicker = /* @__PURE__ */ __name(async (chatId3, threadId, messageIds) => {
+    const ids = [...messageIds];
+    try {
+      ids.push(...await sendWithKeyboard(chatId3, "\u{1F465}", threadId, "switchboard", REMOVE_KEYBOARD));
+    } catch (error2) {
+      log2(`removing the /backfill picker's keyboard failed: ${error2.message}`);
+    }
+    for (const id of ids) {
+      try {
+        await telegram.callApi("deleteMessage", { chat_id: chatId3, message_id: id });
+      } catch (error2) {
+        log2(`deleting the /backfill picker's message ${id} failed: ${error2.message}`);
+      }
+    }
+  }, "clearPicker");
+  const closeBackfillPickers = /* @__PURE__ */ __name(async () => {
+    for (const picker of [...backfillPickers]) {
+      backfillPickers.delete(picker);
+      userRequests.cancel([picker.requestId]);
+      await clearPicker(bot.ownerId, picker.threadId, picker.prompt);
+    }
+  }, "closeBackfillPickers");
   const allowPick = /* @__PURE__ */ __name(async (message, pick2) => {
     const ids = userRequests.open(
       message.chat.id,
@@ -92302,6 +102578,15 @@ async function startSwitchboard(deps) {
       );
       return true;
     }
+    if (purpose.kind === "backfill") {
+      backfillPickers.delete(purpose);
+      purpose.take(shared.users);
+      await clearPicker(chatId3, threadId ?? purpose.threadId, [
+        ...purpose.prompt,
+        message.message_id
+      ]);
+      return true;
+    }
     if (purpose.kind === "allow") {
       await answer2(
         grantPicked(shared.users, purpose.grant, {
@@ -92332,11 +102617,11 @@ async function startSwitchboard(deps) {
     );
     return true;
   }, "onUsersShared");
-  const appButtonsIn = /* @__PURE__ */ __name((chatId3) => {
+  const appButtonsIn = /* @__PURE__ */ __name((chatId3, threadId) => {
     const service = apps2;
-    return service === void 0 ? void 0 : (appId) => service.appButton(appId, chatId3);
+    return service === void 0 ? void 0 : (appId) => service.appButton(appId, chatId3, threadId);
   }, "appButtonsIn");
-  const withButtons2 = /* @__PURE__ */ __name(async (chatId3, options, ephemeral, send) => {
+  const withButtons2 = /* @__PURE__ */ __name(async (chatId3, options, ephemeral, send, threadId) => {
     if (options?.buttons === void 0) {
       return send(void 0);
     }
@@ -92346,7 +102631,7 @@ async function startSwitchboard(deps) {
       options.once === true,
       Date.now(),
       options.who,
-      appButtonsIn(chatId3)
+      appButtonsIn(chatId3, threadId)
     );
     let messageIds;
     try {
@@ -92375,7 +102660,8 @@ async function startSwitchboard(deps) {
         silent: extras?.silent,
         replyTo: extras?.replyTo,
         ...extras?.replyStrict === true && { replyStrict: true }
-      })
+      }),
+      threadId
     );
     recordSent({ chatId: chatId3, threadId, messageIds, text: text9, by });
     return messageIds;
@@ -92432,7 +102718,8 @@ async function startSwitchboard(deps) {
             ephemeral: plan.ephemeral,
             replyMarkup: keyboard,
             silent: extras?.silent
-          })
+          }),
+          threadId
         );
         recordSent({
           chatId: chatId3,
@@ -92519,7 +102806,8 @@ async function startSwitchboard(deps) {
         (reason) => {
           formatFallback = reason;
         }
-      )
+      ),
+      threadId
     ), "sendWith");
     let outcome;
     let fallback;
@@ -92627,13 +102915,13 @@ async function startSwitchboard(deps) {
     }).messages;
     const first = originals.find((message) => message.text !== void 0)?.text;
     const label = request.copy ? "copied" : "forwarded";
-    const count3 = request.messageIds.length;
-    const head6 = `[${label} ${count3} message${count3 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
+    const count4 = request.messageIds.length;
+    const head8 = `[${label} ${count4} message${count4 === 1 ? "" : "s"} from chat ${request.fromChatId}: ${request.messageIds.map((value) => `#${value}`).join(", ")}]`;
     recordSent({
       chatId: request.chatId,
       threadId: request.threadId,
       messageIds,
-      text: first === void 0 ? head6 : `${head6} ${first}`,
+      text: first === void 0 ? head8 : `${head8} ${first}`,
       by: sessionBy()
     });
     await answered(request.chatId);
@@ -92662,7 +102950,7 @@ async function startSwitchboard(deps) {
         false,
         Date.now(),
         request.who,
-        appButtonsIn(chatId3)
+        appButtonsIn(chatId3, own.threadId)
       );
     }
     const markup = created !== void 0 ? { reply_markup: created.keyboard } : request.removeButtons === true ? { reply_markup: { inline_keyboard: [] } } : {};
@@ -92794,7 +103082,7 @@ async function startSwitchboard(deps) {
     }
     let key;
     try {
-      const info2 = await stat19(photo);
+      const info2 = await stat20(photo);
       if (!info2.isFile()) {
         throw new Error("not a file");
       }
@@ -92825,7 +103113,7 @@ async function startSwitchboard(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe4 = `[photo ${path31.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe4 = `[photo ${path32.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId3, photo, key, { caption, threadId, ephemeral });
@@ -93168,6 +103456,66 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     void plansForms.open({ chatId: message.chat.id, threadId, input: {} }).catch((error2) => log2(`/plans failed: ${error2.message}`));
     return true;
   }, "plansCommand");
+  const envoyCommand = /* @__PURE__ */ __name(async (message) => {
+    if (message.chat.type !== "private" || message.chat.id !== bot.ownerId || message.from?.id !== bot.ownerId) {
+      return false;
+    }
+    const command = /^\/envoy(?:@([A-Za-z0-9_]+))?\s*$/.exec(message.text ?? "");
+    if (command === null || command[1] !== void 0 && command[1].toLowerCase() !== (identity.username ?? "").toLowerCase()) {
+      return false;
+    }
+    const threadId = threadOf(message);
+    void envoyForms.open({
+      chatId: message.chat.id,
+      threadId,
+      input: threadId === void 0 ? {} : { threadId }
+    }).catch((error2) => log2(`/envoy failed: ${error2.message}`));
+    return true;
+  }, "envoyCommand");
+  const backfillCommand = /* @__PURE__ */ __name(async (message) => {
+    if (message.chat.type !== "private" || message.chat.id !== bot.ownerId || message.from?.id !== bot.ownerId) {
+      return false;
+    }
+    const command = /^\/backfill(?:@([A-Za-z0-9_]+))?(?:\s+(.*))?\s*$/s.exec(message.text ?? "");
+    if (command === null || command[1] !== void 0 && command[1].toLowerCase() !== (identity.username ?? "").toLowerCase()) {
+      return false;
+    }
+    const threadId = threadOf(message);
+    const words = command[2]?.trim() ?? "";
+    if (words === "") {
+      void backfillForms.open({
+        chatId: message.chat.id,
+        threadId,
+        input: threadId === void 0 ? {} : { threadId }
+      }).catch((error3) => log2(`/backfill failed: ${error3.message}`));
+      return true;
+    }
+    const answer2 = /* @__PURE__ */ __name((text9) => telegram.send(message.chat.id, text9, { threadId }).catch((error3) => log2(`/backfill: ${error3.message}`)), "answer");
+    const parsed = parseBackfillArgs(words, (username) => store.business.chatByUsername(username));
+    if ("error" in parsed) {
+      await answer2(parsed.error);
+      return true;
+    }
+    const account = await readBotEnvoy();
+    if (account === void 0) {
+      await answer2("This bot uses no Telegram account through the envoy: set it up with /envoy.");
+      return true;
+    }
+    if (parsed.chats.length === 0) {
+      await answer2(
+        "Choose the people first: /backfill alone opens the form with Telegram's people picker, or name them: /backfill [span] <id or @username> ..."
+      );
+      return true;
+    }
+    const error2 = envoyBackfills.start(account, parsed.chats, {
+      since: parsed.sinceMs === void 0 ? void 0 : now() - parsed.sinceMs,
+      threadId
+    });
+    if (error2 !== void 0) {
+      await answer2(`The backfill didn't start: ${error2}`);
+    }
+    return true;
+  }, "backfillCommand");
   const sandboxBriefCommand = /* @__PURE__ */ __name(async (message) => {
     const threadId = threadOf(message);
     if (message.chat.type !== "private" || message.chat.id !== bot.ownerId || message.from?.id !== bot.ownerId || threadId === void 0) {
@@ -93979,7 +104327,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     chatSettings: {
       list: /* @__PURE__ */ __name(() => store.settings.secretaryChats(), "list"),
       set: /* @__PURE__ */ __name((setting) => store.settings.setSecretaryChat(setting, now()), "set"),
-      clear: /* @__PURE__ */ __name((key) => store.settings.clearSecretaryChat(key), "clear")
+      clear: /* @__PURE__ */ __name((key) => store.settings.clearSecretaryChat(key), "clear"),
+      // And the default of the chats not listed (`*`), over `secretary.default`.
+      getDefault: /* @__PURE__ */ __name(() => store.settings.secretaryDefault(), "getDefault"),
+      setDefault: /* @__PURE__ */ __name((switches2) => store.settings.setSecretaryDefault(switches2, now()), "setDefault"),
+      clearDefault: /* @__PURE__ */ __name(() => store.settings.clearSecretaryDefault(), "clearDefault")
     },
     store: store.business,
     callApi: /* @__PURE__ */ __name((method, params) => telegram.callApi(method, params), "callApi"),
@@ -93992,6 +104344,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     observe: /* @__PURE__ */ __name((event) => observe?.(event), "observe"),
     log: /* @__PURE__ */ __name((event, text9, attributes) => events.info(event, text9, attributes), "log"),
     deliverEdits: /* @__PURE__ */ __name(() => bot.deliverEdits, "deliverEdits"),
+    // A person's message: with the lazy backfill on, a chat no backfill read yet is read back.
+    personMessage: /* @__PURE__ */ __name((chatId3) => {
+      const account = reloader.current.envoy?.account;
+      if (account !== void 0) {
+        envoyBackfills.lazy(account, chatId3);
+      }
+    }, "personMessage"),
     now
   });
   const strangerGate = new StrangerGate(now);
@@ -94277,6 +104636,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (fresh && await plansCommand(received)) {
       return;
     }
+    if (fresh && await envoyCommand(received)) {
+      return;
+    }
+    if (fresh && await backfillCommand(received)) {
+      return;
+    }
     const message = await moveTagged(withMovedReply(received));
     if (message.forward_origin !== void 0 && message.chat.type === "private" && message.from?.id === bot.ownerId) {
       recentForward = { message, at: Date.now() };
@@ -94493,12 +104858,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     membership.observe(update.chatId);
     const at = update.date * 1e3;
     if (update.kind === "count") {
-      const counts = update.counts.map((count3) => ({
-        reaction: reactionText(count3.type),
-        count: count3.total
+      const counts = update.counts.map((count4) => ({
+        reaction: reactionText(count4.type),
+        count: count4.total
       }));
       store.recordReactionCounts(update.chatId, update.messageId, counts, at);
-      void lookUpCustomEmoji(counts.map((count3) => count3.reaction));
+      void lookUpCustomEmoji(counts.map((count4) => count4.reaction));
       return;
     }
     const old = update.old.map(reactionText);
@@ -94601,6 +104966,38 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           });
         } catch (error2) {
           log2(`sending a message to a presser failed: ${error2.message}`);
+        }
+      },
+      // The pressed message itself, and no other: the press says which it is.
+      async (change) => {
+        if (message.ephemeral_message_id !== void 0) {
+          throw new Error("a message only one person sees can't be edited here");
+        }
+        try {
+          if (change.text === void 0) {
+            await telegram.callApi("editMessageReplyMarkup", {
+              chat_id: message.chat.id,
+              message_id: message.message_id,
+              reply_markup: change.keyboard
+            });
+            return;
+          }
+          const formatted = formatText(change.text, change.format);
+          await telegram.callApi("editMessageText", {
+            chat_id: message.chat.id,
+            message_id: message.message_id,
+            text: formatted.text,
+            ...formatted.entities !== void 0 && formatted.entities.length > 0 && { entities: formatted.entities },
+            reply_markup: change.keyboard
+          });
+          const own = store.ownMessage(message.chat.id, { messageId: message.message_id });
+          if (own !== void 0) {
+            store.recordEdit(own, formatted.text, "switchboard");
+          }
+        } catch (error2) {
+          if (!/message is not modified/i.test(error2.message)) {
+            throw error2;
+          }
         }
       }
     );
@@ -95244,6 +105641,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         apply: /* @__PURE__ */ __name(async () => ({ applied: ["custody"], restart: [] }), "apply")
       },
       {
+        // The account an envoy link may name: read from the files at each link (readBotEnvoy).
+        keys: ["envoy"],
+        apply: /* @__PURE__ */ __name(async () => ({ applied: ["envoy"], restart: [] }), "apply")
+      },
+      {
         // Read per check: live.
         keys: ["grants"],
         apply: /* @__PURE__ */ __name(async (next) => {
@@ -95301,7 +105703,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         keys: ["sandboxes"],
         apply: /* @__PURE__ */ __name(async (next, current) => {
           const sockets = /* @__PURE__ */ __name((config) => [...config.sandboxes?.profiles.values() ?? []].map(
-            (profile) => `${profile.name} ${sandboxSocketPath(bot.fileKey, profile, path31.dirname(deps.socketPath))}`
+            (profile) => `${profile.name} ${sandboxSocketPath(bot.fileKey, profile, path32.dirname(deps.socketPath))}`
           ).sort().join("\n"), "sockets");
           if (current.sandboxes === void 0 || next.sandboxes === void 0 || sockets(current) !== sockets(next)) {
             return {
@@ -95338,6 +105740,14 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return reloader.current.custody?.plans;
     }
   }, "readBotPlans");
+  const readBotEnvoy = /* @__PURE__ */ __name(async () => {
+    try {
+      return (await loadOwnBot()).envoy?.account;
+    } catch (error2) {
+      log2(`reading the bot's envoy account: ${error2.message}; the running config's`);
+      return reloader.current.envoy?.account;
+    }
+  }, "readBotEnvoy");
   const editBotPlans = /* @__PURE__ */ __name(async (section, target, plans) => {
     if (target.managedBy !== void 0 || section === void 0) {
       throw new Error(`${target.name} has no section of its own in the config to write`);
@@ -95377,11 +105787,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     // The bundled extensions, and those the owner's config loads from folders of their own.
     load: withExtensionPaths(
       bot.extensionPaths,
-      deps.loadExtension ?? bundledLoader(path31.dirname(fileURLToPath3(import.meta.url)))
+      deps.loadExtension ?? bundledLoader(path32.dirname(fileURLToPath3(import.meta.url)))
     ),
     bundled: withPathManifests(
       bot.extensionPaths,
-      deps.bundledExtensions ?? bundledManifests(path31.dirname(fileURLToPath3(import.meta.url)))
+      deps.bundledExtensions ?? bundledManifests(path32.dirname(fileURLToPath3(import.meta.url)))
     ),
     apps: /* @__PURE__ */ __name(() => apps2 === void 0 ? void 0 : {
       push: /* @__PURE__ */ __name((appId, event) => {
@@ -95511,7 +105921,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       });
     }, "imageResult"),
     // Model calls, given to the linked runners (docs/design/model-tools.md#where-model-calls-run).
-    callModel: /* @__PURE__ */ __name((request, signal) => server.callModel(request, signal), "callModel"),
+    // Each in a span of its own (docs/observability.md#traces), with its tokens.
+    callModel: /* @__PURE__ */ __name((request, signal) => telemetry.modelCall(request, () => server.callModel(request, signal)), "callModel"),
     modelServers: /* @__PURE__ */ __name((capability) => server.modelServers(capability), "modelServers"),
     // A request that carries a person's files is bound by the bot's upload limit.
     uploadMaxBytes: /* @__PURE__ */ __name(() => drops?.maxUploadBytes ?? DEFAULT_UPLOAD_MAX_BYTES, "uploadMaxBytes"),
@@ -95527,6 +105938,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         },
         call.outcome === "done" ? call.images : 0
       );
+      const tokens = modelCallTokens(call.spent);
+      if (tokens !== void 0) {
+        const usage = {
+          route: "images.generate",
+          model: call.model,
+          caller: call.caller,
+          trigger: call.trigger,
+          tokens
+        };
+        store.usage.addModelCall({
+          ...usage,
+          ...call.source !== void 0 && { source: call.source }
+        });
+        telemetry.meteredModelCall({ ...usage, provider: call.provider });
+      }
     }, "meterImages"),
     dataDir: deps.extensionDataDir ?? dataDir(),
     router,
@@ -95567,9 +105993,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       // A claimed document (a key the owner hands over): read through a private
       // temporary folder, never into the store's media folder.
       download: /* @__PURE__ */ __name(async (fileId) => {
-        const dir = await mkdtemp5(path31.join(tmpdir6(), "teleclaude-claim-"));
+        const dir = await mkdtemp5(path32.join(tmpdir6(), "teleclaude-claim-"));
         try {
-          const file = path31.join(dir, "document");
+          const file = path32.join(dir, "document");
           await telegram.downloadFile(fileId, file);
           return await readFile16(file);
         } finally {
@@ -95761,10 +106187,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     apps2 = new AppsService({
       config: bot.apps,
       basePath: bot.webhooks.basePath,
-      dir: deps.appsDir ?? path31.join(dataDir(), "apps", bot.fileKey),
+      // Apps' server code runs as code commands do (docs/apps.md#server-code).
+      code: { appRequest: /* @__PURE__ */ __name((spec, call, context) => codeCommands.appRequest(spec, call, context), "appRequest") },
+      tracer: telemetry.tracer,
+      dir: deps.appsDir ?? path32.join(dataDir(), "apps", bot.fileKey),
       files: new AppFiles(
         store.appFiles,
-        deps.appsFilesDir ?? path31.join(dataDir(), "apps-files", bot.fileKey)
+        deps.appsFilesDir ?? path32.join(dataDir(), "apps-files", bot.fileKey)
       ),
       store: store.apps,
       ownerId: bot.ownerId,
@@ -95836,12 +106265,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }
   const appsHttp = apps2 === void 0 ? void 0 : new AppsHttp(apps2);
   const httpRoutes = new HttpRoutes();
+  const envoyLogins = /* @__PURE__ */ new Map();
   const drops = apps2 === void 0 || bot.apps === void 0 ? void 0 : new Drops({
     store: store.oneShotLinks,
     publicUrl: bot.apps.publicUrl,
     ...bot.apps.links !== void 0 && { config: bot.apps.links },
-    uploadsDir: deps.uploadsDir ?? path31.join(dataDir(), "uploads", bot.fileKey),
-    secretsDir: deps.secretsDir ?? path31.join(dataDir(), "secrets", bot.fileKey),
+    uploadsDir: deps.uploadsDir ?? path32.join(dataDir(), "uploads", bot.fileKey),
+    secretsDir: deps.secretsDir ?? path32.join(dataDir(), "secrets", bot.fileKey),
     ownerId: bot.ownerId,
     // As an app whose access lists only this person would decide.
     mayUse: /* @__PURE__ */ __name(async (userId) => await apps2.openerAccess(
@@ -95860,7 +106290,28 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "sender"),
     notify: /* @__PURE__ */ __name((identity2, event) => server.deliverToIdentity(event, identity2), "notify"),
     events: events.child("links"),
-    now
+    now,
+    // The envoy's login pages: Mini App pages, the owner's only; the answer goes on the
+    // account's envoy link and nowhere else.
+    checkInitData: (() => {
+      const key = webAppKey(bot.token);
+      return (raw, at) => checkInitData(raw, key, at);
+    })(),
+    envoyAnswer: /* @__PURE__ */ __name((login, answer2) => {
+      const watch = envoyLogins.get(login);
+      if (watch === void 0) {
+        return false;
+      }
+      const sent = server.sendEnvoy(watch.account, {
+        type: "envoy-login-answer",
+        login,
+        answer: answer2
+      });
+      if (sent) {
+        watch.answered();
+      }
+      return sent;
+    }, "envoyAnswer")
   });
   if (drops !== void 0) {
     httpRoutes.register("core", drops.route());
@@ -95931,7 +106382,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         }
       });
     }, "command"),
-    chosen: /* @__PURE__ */ __name((handler, chosen) => {
+    chosen: /* @__PURE__ */ __name((handler, chosen2) => {
       const spec = commands().get(handler.command)?.code;
       if (spec === void 0) {
         return;
@@ -95942,26 +106393,26 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         {
           kind: "inline-chosen",
           args: "",
-          user: inlineUser(chosen.from),
+          user: inlineUser(chosen2.from),
           inline: {
-            query: chosen.argument,
-            result: chosen.result,
-            ...chosen.inlineMessageId !== void 0 && {
-              inlineMessageId: chosen.inlineMessageId
+            query: chosen2.argument,
+            result: chosen2.result,
+            ...chosen2.inlineMessageId !== void 0 && {
+              inlineMessageId: chosen2.inlineMessageId
             }
           }
         },
         {
           chatId: 0,
           threadId: void 0,
-          userId: chosen.from.id,
+          userId: chosen2.from.id,
           replyToEphemeral: void 0
         }
       ).then((outcome) => {
         if (!outcome.ok) {
           events.info("inline.chosen_refused", "a posted result's run was refused", {
             command: handler.command,
-            user_id: chosen.from.id,
+            user_id: chosen2.from.id,
             reason: outcome.refused
           });
         }
@@ -96021,7 +106472,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     )
   ), "formKeyboard");
   const formSend = /* @__PURE__ */ __name(async (chatId3, threadId, message, forceReply) => {
-    const styled = formatFor(message.html, "html");
+    const styled = "formatted" in message ? message : formatFor(message.html, "html");
     const thread = await dmThreads.resolve(chatId3, threadId);
     const messageIds = await withEntities(
       styled.formatted.entities,
@@ -96069,7 +106520,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }, "edit"),
     removeButtons: /* @__PURE__ */ __name((chatId3, messageId) => telegram.removeButtons(chatId3, messageId), "removeButtons"),
     sendsTo: /* @__PURE__ */ __name((chatId3, threadId) => dmThreads.resolve(chatId3, threadId), "sendsTo"),
-    prompt: /* @__PURE__ */ __name((chatId3, threadId, text9, placeholder) => formSend(chatId3, threadId, { html: escapeHtml2(text9) }, { placeholder }), "prompt"),
+    // The prompt comes formatted (form-engine.ts promptText): its question is markdown.
+    prompt: /* @__PURE__ */ __name((chatId3, threadId, text9, placeholder) => formSend(chatId3, threadId, { formatted: text9 }, { placeholder }), "prompt"),
     delete: /* @__PURE__ */ __name(async (chatId3, messageId) => {
       await telegram.callApi("deleteMessage", { chat_id: chatId3, message_id: messageId });
     }, "delete"),
@@ -96189,6 +106641,287 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     formPort
   );
   forms.add(plansForms);
+  let envoyQrMessage;
+  let envoyQrQueue = Promise.resolve();
+  const envoyQrInTurn = /* @__PURE__ */ __name((work) => {
+    const next = envoyQrQueue.then(work);
+    envoyQrQueue = next.catch(() => void 0);
+    return next;
+  }, "envoyQrInTurn");
+  const envoyQrCaption = "Scan this in Telegram on another device logged in to your account: Settings \u2192 Devices \u2192 Link Desktop Device.";
+  const envoyQr = {
+    show: /* @__PURE__ */ __name((url, threadId) => envoyQrInTurn(async () => {
+      const dir = await mkdtemp5(path32.join(tmpdir6(), "teleclaude-qr-"));
+      try {
+        const file = path32.join(dir, "login.png");
+        await import_qrcode.default.toFile(file, url, { type: "png", width: 512, margin: 2 });
+        if (envoyQrMessage === void 0) {
+          const sent = await telegram.callApiWithFiles("sendPhoto", {
+            chat_id: bot.ownerId,
+            ...threadId !== void 0 && { message_thread_id: threadId },
+            photo: { localFile: file },
+            caption: envoyQrCaption,
+            protect_content: true
+          });
+          if (typeof sent.message_id === "number") {
+            envoyQrMessage = sent.message_id;
+          }
+        } else {
+          await telegram.callApiWithFiles("editMessageMedia", {
+            chat_id: bot.ownerId,
+            message_id: envoyQrMessage,
+            media: { type: "photo", media: { localFile: file }, caption: envoyQrCaption }
+          });
+        }
+      } finally {
+        await rm15(dir, { recursive: true, force: true });
+      }
+    }), "show"),
+    clear: /* @__PURE__ */ __name(() => envoyQrInTurn(async () => {
+      const messageId = envoyQrMessage;
+      envoyQrMessage = void 0;
+      if (messageId !== void 0) {
+        await telegram.callApi("deleteMessage", { chat_id: bot.ownerId, message_id: messageId }).catch(
+          (error2) => log2(`deleting the envoy's QR code failed: ${error2.message}`)
+        );
+      }
+    }), "clear")
+  };
+  const envoyClient = deps.envoy ?? {
+    send: tracedEnvoySend(
+      () => telemetry.tracer,
+      envoyAsker(fileURLToPath3(new URL("./envoy.mjs", import.meta.url)))
+    ),
+    running: envoyRunning,
+    file: envoyPaths(homedir5()).file
+  };
+  let envoyRequestId = 1;
+  const startEnvoy = /* @__PURE__ */ __name(async () => {
+    try {
+      await ensureEnvoy({
+        send: envoyClient.send,
+        running: envoyClient.running,
+        version: build.version,
+        err: /* @__PURE__ */ __name((line) => log2(`the envoy: ${line}`), "err"),
+        sleep: /* @__PURE__ */ __name((ms) => new Promise((resolve2) => setTimeout(resolve2, ms)), "sleep")
+      });
+      return void 0;
+    } catch (error2) {
+      return `the envoy can't be started: ${error2.message}`;
+    }
+  }, "startEnvoy");
+  const envoySetup = {
+    accounts: /* @__PURE__ */ __name(async () => {
+      if (await envoyClient.running().catch(() => false)) {
+        try {
+          const reply = await envoyClient.send({ id: envoyRequestId++, type: "status" }, false);
+          if (reply.ok && reply.type === "status") {
+            return reply.accounts.map((account) => ({
+              name: account.name,
+              apiId: account.apiId,
+              bots: account.bots,
+              state: account.state,
+              ...account.username !== void 0 && { username: account.username }
+            }));
+          }
+        } catch (error2) {
+          log2(`asking the envoy for its accounts: ${error2.message}; reading the file`);
+        }
+      }
+      let text9;
+      try {
+        text9 = await readFile16(envoyClient.file, "utf8");
+      } catch (error2) {
+        if (error2.code !== "ENOENT") {
+          log2(`reading ${envoyClient.file}: ${error2.message}`);
+        }
+        return [];
+      }
+      try {
+        return [...parseEnvoyFile(text9, envoyClient.file).accounts.values()].map((account) => ({
+          name: account.name,
+          apiId: account.apiId,
+          bots: account.bots
+        }));
+      } catch (error2) {
+        log2(`reading ${envoyClient.file}: ${error2.message}`);
+        return [];
+      }
+    }, "accounts"),
+    recordBot: /* @__PURE__ */ __name(async (account) => {
+      if (settingsEditor === void 0) {
+        return "this bot has no section of its own in the config to write (a managed bot): name the account in its config by hand (envoy: { account })";
+      }
+      try {
+        await telemetry.tracer.withSpan(
+          "envoy setup bot",
+          { attributes: { "teleclaude.envoy.setup.step": "bot" } },
+          () => settingsEditor.edit([
+            { path: ["envoy", "account"], value: account, preferSettings: true }
+          ])
+        );
+        return void 0;
+      } catch (error2) {
+        return error2.message;
+      }
+    }, "recordBot"),
+    removeAccount: /* @__PURE__ */ __name(async (account) => {
+      const failed2 = await startEnvoy();
+      if (failed2 !== void 0) {
+        return failed2;
+      }
+      try {
+        const reply = await envoyClient.send(
+          { id: envoyRequestId++, type: "account-remove", account, bot: bot.name },
+          false
+        );
+        if (!reply.ok) {
+          return reply.error;
+        }
+        if (await readBotEnvoy() === account && settingsEditor !== void 0) {
+          await settingsEditor.edit([{ path: ["envoy"] }]);
+        }
+        log2(`envoy account ${account}: removed by the owner from /envoy`);
+        return void 0;
+      } catch (error2) {
+        return error2.message;
+      }
+    }, "removeAccount"),
+    addAccount: /* @__PURE__ */ __name(async (account, apiId) => {
+      const failed2 = await startEnvoy();
+      if (failed2 !== void 0) {
+        return { error: failed2 };
+      }
+      try {
+        const reply = await envoyClient.send(
+          {
+            id: envoyRequestId++,
+            type: "account-add",
+            account,
+            bot: bot.name,
+            ...apiId !== void 0 && { apiId }
+          },
+          false
+        );
+        if (!reply.ok) {
+          return { error: reply.error };
+        }
+        return reply.type === "account-added" ? { created: reply.created, link: reply.link } : { error: "the envoy answered with something else than the account" };
+      } catch (error2) {
+        return { error: error2.message };
+      }
+    }, "addAccount")
+  };
+  const envoyForms = new FormEngine(
+    envoyForm({
+      account: readBotEnvoy,
+      // The server is made later on: read when the dialogue asks.
+      link: /* @__PURE__ */ __name((account) => server.envoyLink(account), "link"),
+      send: /* @__PURE__ */ __name((account, event) => server.sendEnvoy(account, event), "send"),
+      ...drops !== void 0 && {
+        pages: {
+          mint: /* @__PURE__ */ __name((spec) => drops.mintEnvoy(spec), "mint"),
+          end: /* @__PURE__ */ __name((hash) => drops.endEnvoy(hash), "end")
+        }
+      },
+      qr: envoyQr,
+      watch: /* @__PURE__ */ __name((login, account, watch) => {
+        envoyLogins.set(login, { ...watch, account });
+        return () => {
+          envoyLogins.delete(login);
+        };
+      }, "watch"),
+      ownerId: bot.ownerId,
+      tracer: telemetry.tracer,
+      now,
+      setup: envoySetup,
+      backfill: {
+        running: /* @__PURE__ */ __name(() => envoyBackfills.running(), "running"),
+        open: /* @__PURE__ */ __name((threadId) => {
+          void backfillForms.open({
+            chatId: bot.ownerId,
+            threadId,
+            input: threadId === void 0 ? {} : { threadId }
+          }).catch((error2) => log2(`/backfill failed: ${error2.message}`));
+        }, "open")
+      }
+    }),
+    formPort
+  );
+  forms.add(envoyForms);
+  const backfillForms = new FormEngine(
+    backfillForm({
+      account: readBotEnvoy,
+      secretary: /* @__PURE__ */ __name(() => liveSecretary !== void 0, "secretary"),
+      // Telegram's own user picker: ids, names and usernames at no cost to the account.
+      pickPeople: /* @__PURE__ */ __name(async (threadId, take) => {
+        const picker = {
+          kind: "backfill",
+          requestId: 0,
+          threadId,
+          take,
+          prompt: []
+        };
+        const [requestId] = userRequests.open(bot.ownerId, [picker]);
+        if (requestId === void 0) {
+          throw new Error("no request id");
+        }
+        picker.requestId = requestId;
+        backfillPickers.add(picker);
+        try {
+          picker.prompt = await sendWithKeyboard(
+            bot.ownerId,
+            `Pick the people whose private chats to backfill: up to ${PICK_AT_ONCE} at a time. For more, press ${CHOOSE_PEOPLE} in the /backfill form again.`,
+            threadId,
+            "switchboard",
+            requestUsersKeyboard([
+              requestUsersButton(requestId, {
+                button: CHOOSE_PEOPLE,
+                bots: false,
+                quantity: PICK_AT_ONCE
+              })
+            ])
+          );
+        } catch (error2) {
+          backfillPickers.delete(picker);
+          userRequests.cancel([requestId]);
+          throw error2;
+        }
+      }, "pickPeople"),
+      closePickers: closeBackfillPickers,
+      backfilled: /* @__PURE__ */ __name((account) => {
+        const read = /* @__PURE__ */ new Map();
+        for (const chat of store.business.backfilledChats(account)) {
+          read.set(chat, store.business.backfilledSince(account, chat) ?? null);
+        }
+        return read;
+      }, "backfilled"),
+      running: /* @__PURE__ */ __name(() => envoyBackfills.running(), "running"),
+      ownRun: /* @__PURE__ */ __name(() => envoyBackfills.ownRun, "ownRun"),
+      start: /* @__PURE__ */ __name((account, chats, since, threadId, transcribe) => envoyBackfills.start(account, chats, { since, threadId, transcribe }), "start"),
+      stop: /* @__PURE__ */ __name(() => envoyBackfills.stop(), "stop"),
+      transcriber: /* @__PURE__ */ __name(() => envoyBackfills.canTranscribe ? void 0 : "This bot has no transcriber: set transcribe: in its config (docs/transcription.md).", "transcriber"),
+      transcribing: /* @__PURE__ */ __name(() => envoyBackfills.transcribing, "transcribing"),
+      stopTranscribing: /* @__PURE__ */ __name(() => envoyBackfills.stopTranscribing(), "stopTranscribing"),
+      whenEnded: /* @__PURE__ */ __name((ended) => {
+        backfillEnded.add(ended);
+        return () => backfillEnded.delete(ended);
+      }, "whenEnded"),
+      lazy: {
+        configured: /* @__PURE__ */ __name(() => reloader.current.envoy?.lazyBackfill, "configured"),
+        stored: storedLazyBackfill,
+        set: /* @__PURE__ */ __name((value) => {
+          store.settings.setLazyBackfill(formatLazyBackfill(value), now());
+          log2(`the lazy backfill set to ${formatLazyBackfill(value)} by the owner`);
+        }, "set"),
+        waiting: /* @__PURE__ */ __name(() => envoyBackfills.waiting(), "waiting")
+      },
+      followUps: /* @__PURE__ */ __name(() => extensions.importFollowUps(), "followUps"),
+      now
+    }),
+    formPort
+  );
+  forms.add(backfillForms);
   const withMention = /* @__PURE__ */ __name((styled, mention) => {
     if (mention === void 0) {
       return styled;
@@ -96217,9 +106950,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     dialogs,
     storage: store.apps,
     ownerId: bot.ownerId,
-    stateRoot: deps.commandsDir ?? path31.join(dataDir(), "commands", bot.fileKey),
+    stateRoot: deps.commandsDir ?? path32.join(dataDir(), "commands", bot.fileKey),
     ...deps.commandSdkPath !== void 0 && { sdkPath: deps.commandSdkPath },
     events: events.child("commands"),
+    tracer: telemetry.tracer,
     now,
     host: {
       restart: /* @__PURE__ */ __name((command, reason, notice) => restartWithNotice({ kind: "command", name: command }, reason, notice), "restart"),
@@ -96257,7 +106991,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             }),
             () => {
             }
-          )
+          ),
+          threadId
         );
         recordSent({
           chatId: target.chatId,
@@ -96302,7 +107037,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             (entities) => sendMedia(telegram, request, void 0, keyboard, entities),
             () => {
             }
-          )
+          ),
+          target.threadId
         );
         recordSent({
           chatId: target.chatId,
@@ -97386,7 +108122,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         mint: /* @__PURE__ */ __name((spec, identity2) => drops.mint(spec, identity2), "mint")
       }
     },
-    handOffsDir: deps.handOffsDir ?? path31.join(dataDir(), "hand-offs", bot.fileKey),
+    handOffsDir: deps.handOffsDir ?? path32.join(dataDir(), "hand-offs", bot.fileKey),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
     botSettings: /* @__PURE__ */ __name(() => ({
       ...bot.delegate !== void 0 && { delegate: bot.delegate },
@@ -97557,6 +108293,62 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     // Credential custody: the bot's plan list for its runners, and the plans' usage readings.
     botPlans: readBotPlans,
     planFact: /* @__PURE__ */ __name((fact) => store.planFacts.record(fact), "planFact"),
+    // The envoy: the account the bot uses, if any (docs/design/user-login.md#a-bot-opts-in).
+    envoyAccount: readBotEnvoy,
+    // The owner's logins from /envoy: their steps, and their link's end.
+    envoyLogin: /* @__PURE__ */ __name((account, login, step) => {
+      const watch = envoyLogins.get(login);
+      if (watch?.account === account) {
+        watch.step(step);
+      }
+    }, "envoyLogin"),
+    // The envoy renamed the bot's account (or merged it): the config, the record and the logins
+    // under way follow (docs/envoy.md#the-accounts-name).
+    envoyRenamed: /* @__PURE__ */ __name(async (from, to, merged) => {
+      if (settingsEditor === void 0) {
+        throw new Error(
+          `this bot has no section of its own in the config to write: rename envoy.account from ${from} to ${to} by hand`
+        );
+      }
+      await telemetry.tracer.withSpan(
+        "envoy account renamed",
+        {
+          attributes: {
+            "teleclaude.envoy.account": from,
+            "teleclaude.envoy.account.to": to,
+            "teleclaude.envoy.merged": merged
+          }
+        },
+        async () => {
+          await settingsEditor.edit([{ path: ["envoy", "account"], value: to }]);
+          store.business.renameEnvoyAccount(from, to);
+        }
+      );
+      for (const watch of envoyLogins.values()) {
+        if (watch.account === from) {
+          watch.account = to;
+        }
+      }
+    }, "envoyRenamed"),
+    envoyRemoved: /* @__PURE__ */ __name(async () => {
+      if (settingsEditor === void 0) {
+        throw new Error(
+          `this bot has no section of its own in the config to write: remove its envoy: by hand`
+        );
+      }
+      await settingsEditor.edit([{ path: ["envoy"] }]);
+    }, "envoyRemoved"),
+    envoyLinkClosed: /* @__PURE__ */ __name((account, why) => {
+      for (const watch of [...envoyLogins.values()]) {
+        if (watch.account === account) {
+          watch.step({ kind: "failed", error: why ?? "the envoy's link to this bot closed" });
+        }
+      }
+      envoyBackfills.linkClosed(account, why);
+    }, "envoyLinkClosed"),
+    // The owner's backfill: its pages imported into the secretary record, its notes' downloads.
+    envoyHistory: /* @__PURE__ */ __name((account, run4, step) => envoyBackfills.step(account, run4, step), "envoyHistory"),
+    envoyMedia: /* @__PURE__ */ __name((account, request, ok, error2) => envoyBackfills.downloaded(account, request, ok, error2), "envoyMedia"),
     runtimeSettings: {
       report: /* @__PURE__ */ __name(() => runtimeSettings.report(), "report"),
       save: /* @__PURE__ */ __name((expect) => runtimeSettings.save(expect), "save")
@@ -97632,9 +108424,54 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       role: /* @__PURE__ */ __name(() => liveSecretary?.role, "role"),
       connections: /* @__PURE__ */ __name(() => secretary.connections(), "connections"),
       chats: /* @__PURE__ */ __name(() => secretary.chats(), "chats"),
-      history: /* @__PURE__ */ __name((chatId3, limit) => secretary.history(chatId3, limit), "history"),
+      history: /* @__PURE__ */ __name((chatId3, page2) => telemetry.tracer.withSpan(
+        "secretary history",
+        {
+          attributes: {
+            chat_id: chatId3,
+            "secretary.page.limit": page2.limit,
+            "secretary.page.cursor": page2.before !== void 0 ? "before" : page2.after !== void 0 ? "after" : "none",
+            "secretary.page.window": page2.since !== void 0 || page2.until !== void 0
+          }
+        },
+        async (span) => {
+          const result = secretary.history(chatId3, page2);
+          span.setAttributes({
+            "secretary.messages": result.messages.length,
+            "secretary.messages.backfilled": result.messages.filter(
+              (message) => message.backfilled === true
+            ).length,
+            "secretary.more": result.more === true
+          });
+          return result;
+        }
+      ), "history"),
+      defaults: /* @__PURE__ */ __name(() => {
+        const { route: route2, reply } = secretary.defaultSwitches();
+        return { route: route2, reply };
+      }, "defaults"),
       reply: /* @__PURE__ */ __name((chatId3, text9) => secretary.reply(chatId3, text9), "reply"),
-      set: /* @__PURE__ */ __name((chat, change) => secretary.setChat(chat, change), "set")
+      set: /* @__PURE__ */ __name((chat, change) => secretary.setChat(chat, change), "set"),
+      // The role's own request: a note of the record, live or backfilled; nothing shows in the chat.
+      transcribe: /* @__PURE__ */ __name(async (chatId3, messageId, retry) => {
+        const { note: note2, text: text9, stored } = await secretaryNoteTranscript(chatId3, messageId, retry);
+        events.info("secretary.transcribed", "the secretary role had a recorded note transcribed", {
+          chat_id: chatId3,
+          message_id: messageId,
+          stored,
+          backfilled: parseEnvoyNoteFileId(note2.media.fileId) !== void 0
+        });
+        return {
+          action: "transcribe",
+          chatId: chatId3,
+          messageId,
+          kind: note2.media.kind === "video_note" ? "video_note" : "voice",
+          ...note2.media.duration !== void 0 && { duration: note2.media.duration },
+          outgoing: note2.outgoing,
+          text: text9,
+          stored
+        };
+      }, "transcribe")
     },
     topics: /* @__PURE__ */ __name((chatId3) => ({
       chatId: chatId3,
@@ -97712,11 +108549,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             formatFallback = reason;
           }
         ), "send");
-        const count3 = request.files.length;
-        const text9 = `[${count3 === 1 ? "file" : `${count3} files`}]${request.caption ? ` ${request.caption}` : ""}`;
+        const count4 = request.files.length;
+        const text9 = `[${count4 === 1 ? "file" : `${count4} files`}]${request.caption ? ` ${request.caption}` : ""}`;
         let fallback;
         if (request.toUserId !== void 0) {
-          if (count3 > 1) {
+          if (count4 > 1) {
             throw new Error(
               "Telegram cannot send an album ephemerally: send the files one at a time, or publicly"
             );
@@ -97729,7 +108566,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
                 request.chatId,
                 request,
                 true,
-                (keyboard) => send(plan.ephemeral, keyboard)
+                (keyboard) => send(plan.ephemeral, keyboard),
+                request.threadId
               );
               recordSent({
                 chatId: request.chatId,
@@ -97756,7 +108594,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           request.chatId,
           request,
           false,
-          (keyboard) => send(void 0, keyboard)
+          (keyboard) => send(void 0, keyboard),
+          request.threadId
         );
         recordSent({
           chatId: request.chatId,
@@ -97775,8 +108614,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         };
       }, "send")
     },
-    onKept: /* @__PURE__ */ __name((role, count3) => {
-      void keptBoard.update(role, count3);
+    onKept: /* @__PURE__ */ __name((role, count4) => {
+      void keptBoard.update(role, count4);
     }, "onKept"),
     onSessionsChange: /* @__PURE__ */ __name((sessionIds) => {
       permissions.sessionsChanged(sessionIds);
@@ -97862,7 +108701,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         liveSecretary = written;
       }, "adoptConfig"),
       overrides: /* @__PURE__ */ __name(() => store.settings.secretaryChats(), "overrides"),
-      clear: /* @__PURE__ */ __name(() => store.settings.clearSecretaryChat(), "clear")
+      defaultOverride: /* @__PURE__ */ __name(() => store.settings.secretaryDefault(), "defaultOverride"),
+      clear: /* @__PURE__ */ __name(() => {
+        store.settings.clearSecretaryChat();
+        store.settings.clearSecretaryDefault();
+      }, "clear")
     },
     groupTitle: /* @__PURE__ */ __name((chatId3) => store.knownGroups().find((group) => group.id === chatId3)?.title, "groupTitle"),
     now,
@@ -97885,7 +108728,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   await server.listen(deps.socketPath);
   if (bot.sandboxes !== void 0) {
     for (const profile of bot.sandboxes.profiles.values()) {
-      const socket = sandboxSocketPath(bot.fileKey, profile, path31.dirname(deps.socketPath));
+      const socket = sandboxSocketPath(bot.fileKey, profile, path32.dirname(deps.socketPath));
       try {
         await server.listenSandbox(profile.name, socket);
         events.info("sandbox.listening", "a sandbox profile's links may connect", {
@@ -98158,16 +109001,17 @@ async function main() {
   for (const [name, reason] of config.invalidBots ?? []) {
     logger.warn("config.invalid-bot", `bot "${name}" is set aside: ${reason}`);
   }
-  const tracesFile = telemetry.traces ? otlpFile(tracesFilePath(dir, bot.fileKey)) : void 0;
   const redactor = logger;
   const metrics = new SwitchboardTelemetry({
     includeUserIds: telemetry.includeUserIds,
-    tracer: new Tracer({
-      enabled: tracesFile !== void 0,
+    tracer: fileTracer({
+      telemetry: { ...telemetry, dir },
+      file: /* @__PURE__ */ __name((folder) => tracesFilePath(folder, bot.fileKey), "file"),
+      resource,
+      scope: scope2,
       redact: /* @__PURE__ */ __name((text9) => redactor.redact(text9), "redact"),
-      ...tracesFile !== void 0 && {
-        sink: /* @__PURE__ */ __name((span) => tracesFile.append(encodeSpanLine(span, resource, scope2)), "sink")
-      }
+      warn: /* @__PURE__ */ __name((line) => process.stderr.write(`${(/* @__PURE__ */ new Date()).toISOString()} ${prefix} warn: ${line}
+`), "warn")
     })
   });
   metrics.observe({
@@ -98270,7 +109114,7 @@ async function main() {
 }
 __name(main, "main");
 main().then(
-  (code5) => process.exit(code5),
+  (code6) => process.exit(code6),
   (error2) => {
     logger.error("switchboard.fatal", `fatal: ${describeError(error2)}`);
     process.exit(1);

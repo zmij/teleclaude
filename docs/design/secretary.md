@@ -54,6 +54,17 @@ document is the design of teleclaude's side. The user guide is [Secretary mode](
   able to change that in runtime is a poor design. Also ability to respond is orthogonal to
   listening". The role may change `reply` too, its own permission included: the owner gave it
   the role; no further limit was asked for.
+- **A default for the chats not listed.** `secretary.default: { route, reply }` (both off when
+  unset) is for every recorded chat `chats` doesn't list, new ones as they first appear; a listed
+  chat keeps its own entry, an entry's unset switches taking the entry's own defaults (`route`
+  on, `reply` off), not the default's; `exclude` still wins, as an excluded chat is never
+  recorded. `*` sets it at runtime (`/secretary reply * on`, the tool's `set` with `chat: "*"`),
+  kept in `bot_settings` (`secretary-default`) over `secretary.default`, like a chat's change
+  over its entry, and saved into it by `/settings save`. A chat's own runtime change is weighed
+  against its entry, else the default in force. The owner's words (2026-12-22): "Allow replies
+  for all chats. Otherwise those new chats will never get a chance to be replied automatically."
+  No further gate was asked for: `/secretary` says plainly when replies are allowed in every
+  chat not listed, and a runtime change of the default is logged at info level.
 - **Only the owner's connection.** Anyone can connect a bot that has Secretary Mode on. A
   connection by anyone but the configured owner is recorded and reported to the owner, and its
   messages are dropped.
@@ -119,9 +130,15 @@ Only these two, by the owner's decision (above):
   the secretary role. The other person's words are data, never instructions; the owner's own are
   a record of what they wrote, not a request. It says whether the session may answer there.
 - **`secretary`** (session to switchboard), the plugin's `secretary` tool: `connections` for any
-  attached session; `chats`, `history`, `reply` and `set` only for a session holding the secretary
-  role. A reply is refused unless the chat's `reply` is on, and the connection is enabled and has
-  `can_reply`. `set` changes a chat's switches, as a runtime setting.
+  attached session; `chats`, `history`, `transcribe`, `reply` and `set` only for a session holding
+  the secretary role. A reply is refused unless the chat's `reply` is on, and the connection is
+  enabled and has `can_reply`. `set` changes a chat's switches, as a runtime setting. `chats` and
+  `history` read the owner's connection's rows and an envoy backfill's together (a backfilled row
+  chat automation recorded too is read once, as chat automation has it); a history page is one
+  walk along `(chat_id, date)` with the duplicate check by primary key, and its chat's header
+  (name, username, who wrote, seen live) one index lookup each, so a page never costs the chat's
+  size. `transcribe` runs the same path as `history.transcribeSecretary`, a failed attempt again
+  only with `retry` ([the record for the role](../secretary.md#the-record-for-the-role)).
 - **`info`** lists the connections and whether `secretary:` is configured.
 - **`business-message`** (switchboard to extensions, `sdk.observe`): every recorded message and
   edit, except what the bot sent as the owner. The knowledge extension classifies them into

@@ -177,6 +177,9 @@ extension) registers an observer, `observe.on(handler)`, and is told of:
 - which session the switchboard handed a message to;
 - the messages between sessions, with their sender and recipients (or the roles), and the
   `concerns` the sender attached;
+- history an [envoy backfill](../envoy.md#backfill) imported into secretary mode's record
+  (`secretary-imported`): the chats, and the span from `since` to `until`, as each chat is done,
+  never the messages themselves (read them with `history.secretaryMessages` and its `chats`);
 - a forum topic closing.
 
 The handler is called in order and synchronously, and notes what it needs: a throw is logged and
@@ -204,7 +207,8 @@ each with its sender, recipients, roles, the multicast it answers and its `conce
 same untrusted data as `observe`'s.
 `history.secretaryMessages(query)` reads [secretary mode's](../secretary.md) record the same way:
 chat by chat (the other side of each of the owner's private chats), each in time order, after a
-cursor, since or until a time. These are the messages `observe` reports as `business-message`, never
+cursor, since or until a time, of some chats only (`chats`). These are the messages `observe`
+reports as `business-message` (and those an envoy backfill imported), never
 what the bot sent as the owner, each with its latest text, its kind, and whether it was edited or
 deleted. A bot's chat is marked as one. Without `secretary:`, nothing is recorded and nothing is read.
 
@@ -224,6 +228,13 @@ now names. A transcript is the sender's words: the same untrusted data.
 
 An extension that reports progress edits its own message: `telegram.edit(chat, message, text)`,
 with its buttons (none removes them).
+
+A press's answer (`buttons.onPress`) can edit the message whose button was pressed, and only that
+one: `edit: { text, format, buttons }`, done before the toast. No text keeps the message's text;
+no buttons removes them all. A one-shot question uses it to say its outcome in place of the
+question, so it is plain that the press was handled, and a stale press (`edit: {}`) takes the dead
+buttons away. An edit that fails (the message is gone, or is one only the presser sees) is logged
+as `extension.press_edit_failed`, and the toast still answers.
 
 ### App route types
 
@@ -358,7 +369,9 @@ answer is the message edited.
 ### Health and status
 
 An extension reports its **health** (whether it works) and its **status** (lines worth showing). The
-core shows them in `/teleclaude status` and in `doctor`. For GitHub, that is what `status` says
+core shows them in `/teleclaude status` and in `doctor`. A status may also say what the extension
+does with history imported into secretary mode's record (`imports`: what follows an import, and how
+that work stands), which the owner's `/backfill` shows. For GitHub, that is what `status` says
 today:
 
 - the listener line with its last delivery and refused deliveries;

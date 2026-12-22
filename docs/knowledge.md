@@ -136,6 +136,15 @@ them, `all` never includes them, and one project at most may name it. Such a pro
   - Another bot's status lines: a bot's message edited in place (a tool-progress line such as
     "⚙️ ▶️ …" becoming "✓ 1 tool · 6 s") is taken out of the batch and never read. A bot's
     message that is never edited is read as usual.
+- **History imported through the envoy:** what an [envoy backfill](envoy.md#backfill) imports
+  into the record (yours, or a [lazy](envoy.md#lazy-backfill) one) is read next, without asking:
+  the import hands the chats on as each is done, and the knowledge backfill's job reads them, for
+  this project, only those chats and that span, at its pace, as `/concerns backfill` would. With
+  `transcribe-live`, their voice notes are transcribed first. One job runs at a time: what is
+  imported while one runs waits as one more job, which takes all of it when that ends. It's quiet:
+  `/backfill` (and the extension's status) shows how it stands, and you hear of it only when it
+  ends otherwise than done. `/backfill`'s confirmation says that it follows, and that it spends
+  model usage.
 - **Backfill:** `/concerns backfill <project>` reads what secretary mode recorded before the
   project collected it ([Backfill](#backfill)). Each chat is its own conversation
   (`secretary:<their id>`), with the same labels as above. Each message is read once, with its
@@ -151,9 +160,18 @@ projects:
     collect: [secretary]
     kinds:
       commitment: { description: "Something promised, with its date", lifetime: until-closed }
-      date: { description: "A meeting, deadline or event, with its date", lifetime: judged }
-      question: { description: "A question asked and not answered yet", lifetime: judged }
+      date:
+        {
+          description: "A meeting, deadline or event, with its date",
+          lifetime: judged,
+          max-age: 90d,
+        }
+      question:
+        { description: "A question asked and not answered yet", lifetime: judged, max-age: 90d }
 ```
+
+`max-age` ([Lifetimes](#lifetimes)) matters most here: after a backfill of years of history, a
+`judged` date or question that no later message resolved would otherwise stay live for good.
 
 Their concerns are found like any other, with `concern_find` and its `project`. Every session
 attached to the bot (sandboxes excepted) can find them. People's Telegram ids show only to
@@ -214,6 +232,21 @@ Each kind has a lifetime:
   `idle-after` (7 days by default);
 - `judged` (the default): the extractor ends it when it sees it resolved or abandoned.
 
+A kind can also have a `max-age`: its concerns end once they haven't been seen for that long,
+counted from when they were last seen (a later message about the same thing renews it), whatever
+else their lifetime says. It goes with `judged`, `until-superseded` and `until-closed`, and is
+refused with an age, which ends its concerns by time already. It has no default: a kind without it
+lives as its lifetime says.
+
+```yaml
+kinds:
+  date: { description: "A meeting, deadline or event", lifetime: judged, max-age: 90d }
+```
+
+Ages and `max-age` are checked about once a minute while the extension is in use, and as of the
+messages' own times during a [backfill](#backfill). An ended concern keeps why: `older than 30d`,
+`not seen for 90d` (the `max-age` as you wrote it), `the conversation went idle`, or what the extractor or a session said.
+
 Ended and superseded concerns leave the live view, and are forgotten 90 days after they ended.
 Ending a concern when an outside state changes (an issue closed) comes with external sources, in a
 later step.
@@ -224,7 +257,10 @@ Each project defines its own kinds in the config; none is built in. The extracto
 a kind the vocabulary lacks: you get a message in your private chat with **Adopt** and
 **Discard**. Only your press counts. Adopting writes the kind into the bot's config (as a settings
 edit, keeping your comments, with a backup), and the config is reloaded; where the config can't be
-written (a managed bot), the extension keeps the kind itself. A discarded kind is not proposed
+written (a managed bot), the extension keeps the kind itself. Once you press, the buttons go and
+the message says the outcome in place of its question: adopted (with the file written, its backup,
+and that the change is not committed), kept by the extension, discarded, or why it could not be
+adopted (the vocabulary is full, the project is gone). A discarded kind is not proposed
 again. Nothing is proposed once the vocabulary and the proposals waiting reach `max-kinds` (16 by
 default): retire a kind before adding one.
 
@@ -237,10 +273,14 @@ The extension gives the sessions attached to the bot two tools (they show as
 - **`concern_find`**: a query (`text`, `kind`, `references`, or several `concerns`; and a `party`
   such as `{kind: session, id: <identity>}` for "what is it involved in") in, matches out, best
   first, each with its **evidence**: the shared references (exact, or one under the other's
-  directory), the words both texts share, whether the kind is the same, and the shared parties.
+  directory), the words both texts share, whether the kind is the same, and the shared parties,
+  and when it was last seen.
   A shared symbol or issue counts most, a repository least, and a shared party less than any
   reference; a different kind ranks lower but is never left out. With no query, it lists the
-  concerns of the caller's current conversation. Discovery never contacts anyone: reaching
+  concerns of the caller's current conversation. `since` (an age such as `30d`, or an ISO date
+  such as `2026-11-01`) keeps only the concerns last seen since then, and `sort: recent` puts the
+  latest seen first; that is the default for a listing (no query, or a `party` alone), while a
+  query's matches come best first unless asked. Discovery never contacts anyone: reaching
   another session is `session_send`, as before.
 - **`concern_publish`**: adds a concern (in the caller's current conversation), corrects one
   (`action: correct` with its `id`: the old one is superseded) or ends one (`action: end`, `id`,
@@ -253,9 +293,51 @@ rights (yours, and trusted users'). Sandbox sessions have no access to the bot's
 
 ## `/concerns` in Telegram
 
-`/concerns` in Telegram, yours only, lists a project's live concerns by kind, with their parties:
-the project of the chat you send it in, or the one you name (`/concerns family`). Add a name or id
-to show only the concerns that party is in (`/concerns default Ann`).
+`/concerns`, yours only, browses the knowledge in a dialogue; with more words it prints a text
+list instead.
+
+### Browsing the concerns
+
+`/concerns` alone opens a dialogue: one message, edited in place as you press its buttons.
+
+1. **The project.** It asks which project first, each with its number of live concerns; it
+   doesn't when the bot has one project, or when you name it (`/concerns family`).
+2. **The list.** The project's live concerns, the latest seen first, eight to a page: each with the
+   day it was last seen, its kind and the start of its text. Its buttons:
+   - a number opens that concern;
+   - **‹** and **›** turn the page;
+   - **7d**, **30d**, **90d** and **all** show only what was seen in that time (✓ marks the one on);
+   - **🏷 Kind** picks a kind, each with how many live concerns it has under the other filters,
+     or all kinds;
+   - **👥 Parties** lists the people and sessions the concerns are with, each with their number
+     of live concerns, the most recently seen first; picking one lists that party's concerns, and
+     **All parties** clears it;
+   - **📁** switches the project (when there are several), **↻ Refresh** draws the list again and
+     **✖️ Close** ends the dialogue.
+
+   The filters combine, and the message shows those on.
+3. **A concern.** Its full text and kind, the kind's lifetime and max-age, when it was first and
+   last seen, where it lives, its parties and references, and the latest messages it came from (a
+   link where Telegram has one, a supergroup's message; else the message's id as knowledge keeps
+   it). **⬅️ Back** goes back to the list as you left it: the page and the filters.
+
+The dialogue only shows: it ends nothing and changes nothing. One is open at a time: a newer
+`/concerns` replaces it, and so does a restart of the switchboard, which leaves the old message
+without its buttons. Concern texts and party names were written from people's messages: they are
+shown as text, and no message's own text is shown.
+
+### The text list
+
+With anything after the project, `/concerns` prints the list as text instead, as it did before the
+dialogue, for scripts and sessions that read it: the project's live concerns, the latest seen
+first, each with its kind, the day it was last seen and its parties; the project of the chat you
+send it in, or the one you name. After the project, and before any name:
+
+- an age or an ISO date shows only what was seen since then (`/concerns family 30d`,
+  `/concerns 2026-11-01`), and `all` shows them all (`/concerns family all`);
+- `by-kind` groups them by kind (the latest seen first within each kind).
+
+Then a name or id shows only the concerns that party is in (`/concerns default 30d Ann`).
 
 ## Backfill
 
@@ -280,7 +362,9 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   its sender works in now, as on the live path (the project of the conversation it was last on,
   else `default`), and what it said it is about (`concerns`) is registered as given. Last, for
   the project that collects `secretary`, your private chats that
-  [secretary mode](#secretary-chats) recorded (within its retention), chat by chat.
+  [secretary mode](#secretary-chats) recorded (within its retention), chat by chat, with the
+  history an [envoy backfill](envoy.md#backfill) imported into that record. Run that backfill first
+  for the chats' earlier history.
 - **Voice notes:** a voice note in the chats (and a video note, where `transcribe.video-notes`
   allows them) is read as its stored transcript, marked as the transcript of its sender's voice
   note, as sessions see it (`[voice message 0:12, transcribed] …`), after any caption. One with no
@@ -307,7 +391,8 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   a message between sessions its recipients and the roles it went to as well. Everything is noted at the messages' own times: a concern is
   first and last seen when its messages were sent, and the lifetimes run as they would have then
   (a `30d` risk from two months ago is ended, an `until-closed` concern of a conversation idle
-  for longer than `idle-after` too).
+  for longer than `idle-after` too, and so is a concern of a kind with `max-age: 90d` that its
+  conversation didn't mention again for 90 days).
 - **At a modest pace:** a call at most every 20 seconds, as the extension's side work (metered
   like the live extractor's, under `/usage`'s `knowledge`); no session is asked to do anything.
   A call that fails (no session attached to run the small model, no answer) is tried again a
@@ -346,7 +431,7 @@ telegram:
               subject: { description: "An area someone is working in", lifetime: judged }
               intent: { description: "A change someone means to make", lifetime: until-closed }
               decision: { description: "A design choice made", lifetime: until-superseded }
-              question: { description: "Something unresolved", lifetime: judged }
+              question: { description: "Something unresolved", lifetime: judged, max-age: 90d }
               risk: { description: "A possible problem", lifetime: 30d }
           family:
             chats: [-1001234567890] # the chats this project holds

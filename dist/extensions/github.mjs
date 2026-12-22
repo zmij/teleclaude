@@ -49,11 +49,11 @@ var require_identity = __commonJS({
     var NODE_TYPE = /* @__PURE__ */ Symbol.for("yaml.node.type");
     var isAlias = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === ALIAS, "isAlias");
     var isDocument = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === DOC, "isDocument");
-    var isMap5 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
+    var isMap7 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === MAP, "isMap");
     var isPair = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === PAIR, "isPair");
-    var isScalar2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
-    var isSeq2 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
-    function isCollection(node) {
+    var isScalar3 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SCALAR, "isScalar");
+    var isSeq4 = /* @__PURE__ */ __name((node) => !!node && typeof node === "object" && node[NODE_TYPE] === SEQ, "isSeq");
+    function isCollection2(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
           case MAP:
@@ -62,8 +62,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    __name(isCollection, "isCollection");
-    function isNode(node) {
+    __name(isCollection2, "isCollection");
+    function isNode2(node) {
       if (node && typeof node === "object")
         switch (node[NODE_TYPE]) {
           case ALIAS:
@@ -74,8 +74,8 @@ var require_identity = __commonJS({
         }
       return false;
     }
-    __name(isNode, "isNode");
-    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar2(node) || isCollection(node)) && !!node.anchor, "hasAnchor");
+    __name(isNode2, "isNode");
+    var hasAnchor = /* @__PURE__ */ __name((node) => (isScalar3(node) || isCollection2(node)) && !!node.anchor, "hasAnchor");
     exports.ALIAS = ALIAS;
     exports.DOC = DOC;
     exports.MAP = MAP;
@@ -85,13 +85,13 @@ var require_identity = __commonJS({
     exports.SEQ = SEQ;
     exports.hasAnchor = hasAnchor;
     exports.isAlias = isAlias;
-    exports.isCollection = isCollection;
+    exports.isCollection = isCollection2;
     exports.isDocument = isDocument;
-    exports.isMap = isMap5;
-    exports.isNode = isNode;
+    exports.isMap = isMap7;
+    exports.isNode = isNode2;
     exports.isPair = isPair;
-    exports.isScalar = isScalar2;
-    exports.isSeq = isSeq2;
+    exports.isScalar = isScalar3;
+    exports.isSeq = isSeq4;
   }
 });
 
@@ -2096,7 +2096,7 @@ var require_YAMLMap = __commonJS({
       return void 0;
     }
     __name(findPair, "findPair");
-    var YAMLMap = class extends Collection.Collection {
+    var YAMLMap2 = class extends Collection.Collection {
       static {
         __name(this, "YAMLMap");
       }
@@ -2216,7 +2216,7 @@ var require_YAMLMap = __commonJS({
         });
       }
     };
-    exports.YAMLMap = YAMLMap;
+    exports.YAMLMap = YAMLMap2;
     exports.findPair = findPair;
   }
 });
@@ -2226,18 +2226,18 @@ var require_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/map.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLMap = require_YAMLMap();
+    var YAMLMap2 = require_YAMLMap();
     var map2 = {
       collection: "map",
       default: true,
-      nodeClass: YAMLMap.YAMLMap,
+      nodeClass: YAMLMap2.YAMLMap,
       tag: "tag:yaml.org,2002:map",
       resolve(map3, onError) {
         if (!identity.isMap(map3))
           onError("Expected a mapping for this tag");
         return map3;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap.YAMLMap.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLMap2.YAMLMap.from(schema, obj, ctx), "createNode")
     };
     exports.map = map2;
   }
@@ -2253,7 +2253,7 @@ var require_YAMLSeq = __commonJS({
     var identity = require_identity();
     var Scalar = require_Scalar();
     var toJS = require_toJS();
-    var YAMLSeq = class extends Collection.Collection {
+    var YAMLSeq2 = class extends Collection.Collection {
       static {
         __name(this, "YAMLSeq");
       }
@@ -2359,7 +2359,7 @@ var require_YAMLSeq = __commonJS({
       return typeof idx === "number" && Number.isInteger(idx) && idx >= 0 ? idx : null;
     }
     __name(asItemIndex, "asItemIndex");
-    exports.YAMLSeq = YAMLSeq;
+    exports.YAMLSeq = YAMLSeq2;
   }
 });
 
@@ -2368,18 +2368,18 @@ var require_seq = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/schema/common/seq.js"(exports) {
     "use strict";
     var identity = require_identity();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     var seq = {
       collection: "seq",
       default: true,
-      nodeClass: YAMLSeq.YAMLSeq,
+      nodeClass: YAMLSeq2.YAMLSeq,
       tag: "tag:yaml.org,2002:seq",
       resolve(seq2, onError) {
         if (!identity.isSeq(seq2))
           onError("Expected a sequence for this tag");
         return seq2;
       },
-      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq.YAMLSeq.from(schema, obj, ctx), "createNode")
+      createNode: /* @__PURE__ */ __name((schema, obj, ctx) => YAMLSeq2.YAMLSeq.from(schema, obj, ctx), "createNode")
     };
     exports.seq = seq;
   }
@@ -2735,7 +2735,7 @@ var require_pairs = __commonJS({
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     function resolvePairs(seq, onError) {
       if (identity.isSeq(seq)) {
         for (let i = 0; i < seq.items.length; ++i) {
@@ -2765,7 +2765,7 @@ ${cn.comment}` : item.comment;
     __name(resolvePairs, "resolvePairs");
     function createPairs(schema, iterable, ctx) {
       const { replacer } = ctx;
-      const pairs3 = new YAMLSeq.YAMLSeq(schema);
+      const pairs3 = new YAMLSeq2.YAMLSeq(schema);
       pairs3.tag = "tag:yaml.org,2002:pairs";
       let i = 0;
       if (iterable && Symbol.iterator in Object(iterable))
@@ -2814,20 +2814,20 @@ var require_omap = __commonJS({
     "use strict";
     var identity = require_identity();
     var toJS = require_toJS();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var pairs2 = require_pairs();
-    var YAMLOMap = class _YAMLOMap extends YAMLSeq.YAMLSeq {
+    var YAMLOMap = class _YAMLOMap extends YAMLSeq2.YAMLSeq {
       static {
         __name(this, "YAMLOMap");
       }
       constructor() {
         super();
-        this.add = YAMLMap.YAMLMap.prototype.add.bind(this);
-        this.delete = YAMLMap.YAMLMap.prototype.delete.bind(this);
-        this.get = YAMLMap.YAMLMap.prototype.get.bind(this);
-        this.has = YAMLMap.YAMLMap.prototype.has.bind(this);
-        this.set = YAMLMap.YAMLMap.prototype.set.bind(this);
+        this.add = YAMLMap2.YAMLMap.prototype.add.bind(this);
+        this.delete = YAMLMap2.YAMLMap.prototype.delete.bind(this);
+        this.get = YAMLMap2.YAMLMap.prototype.get.bind(this);
+        this.has = YAMLMap2.YAMLMap.prototype.has.bind(this);
+        this.set = YAMLMap2.YAMLMap.prototype.set.bind(this);
         this.tag = _YAMLOMap.tag;
       }
       /**
@@ -3058,8 +3058,8 @@ var require_set = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSet = class _YAMLSet extends YAMLMap.YAMLMap {
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSet = class _YAMLSet extends YAMLMap2.YAMLMap {
       static {
         __name(this, "YAMLSet");
       }
@@ -3075,7 +3075,7 @@ var require_set = __commonJS({
           pair = new Pair.Pair(key.key, null);
         else
           pair = new Pair.Pair(key, null);
-        const prev = YAMLMap.findPair(this.items, pair.key);
+        const prev = YAMLMap2.findPair(this.items, pair.key);
         if (!prev)
           this.items.push(pair);
       }
@@ -3084,13 +3084,13 @@ var require_set = __commonJS({
        * Otherwise, returns the value of that Pair's key.
        */
       get(key, keepPair) {
-        const pair = YAMLMap.findPair(this.items, key);
+        const pair = YAMLMap2.findPair(this.items, key);
         return !keepPair && identity.isPair(pair) ? identity.isScalar(pair.key) ? pair.key.value : pair.key : pair;
       }
       set(key, value2) {
         if (typeof value2 !== "boolean")
           throw new Error(`Expected boolean value for set(key, value) in a YAML set, not ${typeof value2}`);
-        const prev = YAMLMap.findPair(this.items, key);
+        const prev = YAMLMap2.findPair(this.items, key);
         if (prev && !value2) {
           this.items.splice(this.items.indexOf(prev), 1);
         } else if (!prev && value2) {
@@ -3504,7 +3504,7 @@ var require_Document = __commonJS({
     var applyReviver = require_applyReviver();
     var createNode = require_createNode();
     var directives = require_directives();
-    var Document = class _Document {
+    var Document2 = class _Document {
       static {
         __name(this, "Document");
       }
@@ -3798,7 +3798,7 @@ var require_Document = __commonJS({
       throw new Error("Expected a YAML collection as document contents");
     }
     __name(assertCollection, "assertCollection");
-    exports.Document = Document;
+    exports.Document = Document2;
   }
 });
 
@@ -4095,14 +4095,14 @@ var require_resolve_block_map = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-map.js"(exports) {
     "use strict";
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
+    var YAMLMap2 = require_YAMLMap();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     var utilMapIncludes = require_util_map_includes();
     var startColMsg = "All mapping items must start at the same column";
     function resolveBlockMap({ composeNode, composeEmptyNode }, ctx, bm, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLMap.YAMLMap;
+      const NodeClass = tag?.nodeClass ?? YAMLMap2.YAMLMap;
       const map2 = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4203,11 +4203,11 @@ var require_resolve_block_map = __commonJS({
 var require_resolve_block_seq = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/resolve-block-seq.js"(exports) {
     "use strict";
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveProps = require_resolve_props();
     var utilFlowIndentCheck = require_util_flow_indent_check();
     function resolveBlockSeq({ composeNode, composeEmptyNode }, ctx, bs, onError, tag) {
-      const NodeClass = tag?.nodeClass ?? YAMLSeq.YAMLSeq;
+      const NodeClass = tag?.nodeClass ?? YAMLSeq2.YAMLSeq;
       const seq = new NodeClass(ctx.schema);
       if (ctx.atRoot)
         ctx.atRoot = false;
@@ -4301,8 +4301,8 @@ var require_resolve_flow_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Pair = require_Pair();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
     var utilContainsNewline = require_util_contains_newline();
@@ -4310,9 +4310,9 @@ var require_resolve_flow_collection = __commonJS({
     var blockMsg = "Block collections are not allowed within flow collections";
     var isBlock = /* @__PURE__ */ __name((token) => token && (token.type === "block-map" || token.type === "block-seq"), "isBlock");
     function resolveFlowCollection({ composeNode, composeEmptyNode }, ctx, fc, onError, tag) {
-      const isMap5 = fc.start.source === "{";
-      const fcName = isMap5 ? "flow map" : "flow sequence";
-      const NodeClass = tag?.nodeClass ?? (isMap5 ? YAMLMap.YAMLMap : YAMLSeq.YAMLSeq);
+      const isMap7 = fc.start.source === "{";
+      const fcName = isMap7 ? "flow map" : "flow sequence";
+      const NodeClass = tag?.nodeClass ?? (isMap7 ? YAMLMap2.YAMLMap : YAMLSeq2.YAMLSeq);
       const coll = new NodeClass(ctx.schema);
       coll.flow = true;
       const atRoot = ctx.atRoot;
@@ -4348,7 +4348,7 @@ var require_resolve_flow_collection = __commonJS({
             offset = props.end;
             continue;
           }
-          if (!isMap5 && ctx.options.strict && utilContainsNewline.containsNewline(key))
+          if (!isMap7 && ctx.options.strict && utilContainsNewline.containsNewline(key))
             onError(
               key,
               // checked by containsNewline()
@@ -4388,7 +4388,7 @@ var require_resolve_flow_collection = __commonJS({
             }
           }
         }
-        if (!isMap5 && !sep && !props.found) {
+        if (!isMap7 && !sep && !props.found) {
           const valueNode = value2 ? composeNode(ctx, value2, props, onError) : composeEmptyNode(ctx, props.end, sep, null, props, onError);
           coll.items.push(valueNode);
           offset = valueNode.range[2];
@@ -4411,7 +4411,7 @@ var require_resolve_flow_collection = __commonJS({
             startOnNewline: false
           });
           if (valueProps.found) {
-            if (!isMap5 && !props.found && ctx.options.strict) {
+            if (!isMap7 && !props.found && ctx.options.strict) {
               if (sep)
                 for (const st of sep) {
                   if (st === valueProps.found)
@@ -4443,13 +4443,13 @@ var require_resolve_flow_collection = __commonJS({
           const pair = new Pair.Pair(keyNode, valueNode);
           if (ctx.options.keepSourceTokens)
             pair.srcToken = collItem;
-          if (isMap5) {
+          if (isMap7) {
             const map2 = coll;
             if (utilMapIncludes.mapIncludes(ctx, map2.items, keyNode))
               onError(keyStart, "DUPLICATE_KEY", "Map keys must be unique");
             map2.items.push(pair);
           } else {
-            const map2 = new YAMLMap.YAMLMap(ctx.schema);
+            const map2 = new YAMLMap2.YAMLMap(ctx.schema);
             map2.flow = true;
             map2.items.push(pair);
             const endRange = (valueNode ?? keyNode).range;
@@ -4459,7 +4459,7 @@ var require_resolve_flow_collection = __commonJS({
           offset = valueNode ? valueNode.range[2] : valueProps.end;
         }
       }
-      const expectedEnd = isMap5 ? "}" : "]";
+      const expectedEnd = isMap7 ? "}" : "]";
       const [ce, ...ee] = fc.end;
       let cePos = offset;
       if (ce?.source === expectedEnd)
@@ -4496,8 +4496,8 @@ var require_compose_collection = __commonJS({
     "use strict";
     var identity = require_identity();
     var Scalar = require_Scalar();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var resolveBlockMap = require_resolve_block_map();
     var resolveBlockSeq = require_resolve_block_seq();
     var resolveFlowCollection = require_resolve_flow_collection();
@@ -4525,7 +4525,7 @@ var require_compose_collection = __commonJS({
         }
       }
       const expType = token.type === "block-map" ? "map" : token.type === "block-seq" ? "seq" : token.start.source === "{" ? "map" : "seq";
-      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq.YAMLSeq.tagName && expType === "seq") {
+      if (!tagToken || !tagName || tagName === "!" || tagName === YAMLMap2.YAMLMap.tagName && expType === "map" || tagName === YAMLSeq2.YAMLSeq.tagName && expType === "seq") {
         return resolveCollection(CN, ctx, token, onError, tagName);
       }
       let tag = ctx.schema.tags.find((t) => t.tag === tagName && t.collection === expType);
@@ -5199,13 +5199,13 @@ var require_compose_node = __commonJS({
 var require_compose_doc = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/compose-doc.js"(exports) {
     "use strict";
-    var Document = require_Document();
+    var Document2 = require_Document();
     var composeNode = require_compose_node();
     var resolveEnd = require_resolve_end();
     var resolveProps = require_resolve_props();
     function composeDoc(options, directives, { offset, start, value: value2, end }, onError) {
       const opts = Object.assign({ _directives: directives }, options);
-      const doc = new Document.Document(void 0, opts);
+      const doc = new Document2.Document(void 0, opts);
       const ctx = {
         atKey: false,
         atRoot: true,
@@ -5245,7 +5245,7 @@ var require_composer = __commonJS({
     "use strict";
     var node_process = __require("process");
     var directives = require_directives();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var errors = require_errors();
     var identity = require_identity();
     var composeDoc = require_compose_doc();
@@ -5439,7 +5439,7 @@ ${end.comment}` : end.comment;
           this.doc = null;
         } else if (forceDoc) {
           const opts = Object.assign({ _directives: this.directives }, this.options);
-          const doc = new Document.Document(void 0, opts);
+          const doc = new Document2.Document(void 0, opts);
           if (this.atDirectives)
             this.onError(endOffset, "MISSING_CHAR", "Missing directives-end indicator line");
           doc.range = [0, endOffset, endOffset];
@@ -5781,8 +5781,8 @@ var require_cst = __commonJS({
     var DOCUMENT = "";
     var FLOW_END = "";
     var SCALAR = "";
-    var isCollection = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
-    var isScalar2 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
+    var isCollection2 = /* @__PURE__ */ __name((token) => !!token && "items" in token, "isCollection");
+    var isScalar3 = /* @__PURE__ */ __name((token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar"), "isScalar");
     function prettyToken(token) {
       switch (token) {
         case BOM:
@@ -5867,8 +5867,8 @@ var require_cst = __commonJS({
     exports.DOCUMENT = DOCUMENT;
     exports.FLOW_END = FLOW_END;
     exports.SCALAR = SCALAR;
-    exports.isCollection = isCollection;
-    exports.isScalar = isScalar2;
+    exports.isCollection = isCollection2;
+    exports.isScalar = isScalar3;
     exports.prettyToken = prettyToken;
     exports.tokenType = tokenType;
   }
@@ -7390,7 +7390,7 @@ var require_public_api = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/public-api.js"(exports) {
     "use strict";
     var composer = require_composer();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var errors = require_errors();
     var log = require_log();
     var identity = require_identity();
@@ -7417,7 +7417,7 @@ var require_public_api = __commonJS({
       return Object.assign([], { empty: true }, composer$1.streamInfo());
     }
     __name(parseAllDocuments, "parseAllDocuments");
-    function parseDocument3(source, options = {}) {
+    function parseDocument5(source, options = {}) {
       const { lineCounter: lineCounter2, prettyErrors } = parseOptions(options);
       const parser$1 = new parser.Parser(lineCounter2?.addNewLine);
       const composer$1 = new composer.Composer(options);
@@ -7436,15 +7436,15 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
-    __name(parseDocument3, "parseDocument");
-    function parse3(src, reviver, options) {
+    __name(parseDocument5, "parseDocument");
+    function parse4(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
       } else if (options === void 0 && reviver && typeof reviver === "object") {
         options = reviver;
       }
-      const doc = parseDocument3(src, options);
+      const doc = parseDocument5(src, options);
       if (!doc)
         return null;
       doc.warnings.forEach((warning) => log.warn(doc.options.logLevel, warning));
@@ -7456,7 +7456,7 @@ var require_public_api = __commonJS({
       }
       return doc.toJS(Object.assign({ reviver: _reviver }, options));
     }
-    __name(parse3, "parse");
+    __name(parse4, "parse");
     function stringify(value2, replacer, options) {
       let _replacer = null;
       if (typeof replacer === "function" || Array.isArray(replacer)) {
@@ -7477,12 +7477,12 @@ var require_public_api = __commonJS({
       }
       if (identity.isDocument(value2) && !_replacer)
         return value2.toString(options);
-      return new Document.Document(value2, _replacer, options).toString(options);
+      return new Document2.Document(value2, _replacer, options).toString(options);
     }
     __name(stringify, "stringify");
-    exports.parse = parse3;
+    exports.parse = parse4;
     exports.parseAllDocuments = parseAllDocuments;
-    exports.parseDocument = parseDocument3;
+    exports.parseDocument = parseDocument5;
     exports.stringify = stringify;
   }
 });
@@ -7492,15 +7492,15 @@ var require_dist = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/index.js"(exports) {
     "use strict";
     var composer = require_composer();
-    var Document = require_Document();
+    var Document2 = require_Document();
     var Schema = require_Schema();
     var errors = require_errors();
     var Alias = require_Alias();
     var identity = require_identity();
     var Pair = require_Pair();
     var Scalar = require_Scalar();
-    var YAMLMap = require_YAMLMap();
-    var YAMLSeq = require_YAMLSeq();
+    var YAMLMap2 = require_YAMLMap();
+    var YAMLSeq2 = require_YAMLSeq();
     var cst = require_cst();
     var lexer = require_lexer();
     var lineCounter = require_line_counter();
@@ -7508,7 +7508,7 @@ var require_dist = __commonJS({
     var publicApi = require_public_api();
     var visit = require_visit();
     exports.Composer = composer.Composer;
-    exports.Document = Document.Document;
+    exports.Document = Document2.Document;
     exports.Schema = Schema.Schema;
     exports.YAMLError = errors.YAMLError;
     exports.YAMLParseError = errors.YAMLParseError;
@@ -7524,8 +7524,8 @@ var require_dist = __commonJS({
     exports.isSeq = identity.isSeq;
     exports.Pair = Pair.Pair;
     exports.Scalar = Scalar.Scalar;
-    exports.YAMLMap = YAMLMap.YAMLMap;
-    exports.YAMLSeq = YAMLSeq.YAMLSeq;
+    exports.YAMLMap = YAMLMap2.YAMLMap;
+    exports.YAMLSeq = YAMLSeq2.YAMLSeq;
     exports.CST = cst;
     exports.Lexer = lexer.Lexer;
     exports.LineCounter = lineCounter.LineCounter;
@@ -7544,6 +7544,354 @@ import { DatabaseSync } from "node:sqlite";
 
 // src/shared/extension-channel.ts
 var MAX_CHANNEL_PAYLOAD = 64 * 1024;
+
+// src/shared/format.ts
+var TEXT_FORMATS = ["plain", "markdown", "html"];
+var FormatError = class extends Error {
+  static {
+    __name(this, "FormatError");
+  }
+  name = "FormatError";
+};
+function formatText(source, format) {
+  switch (format ?? "plain") {
+    case "markdown":
+      return parseMarkdown(source);
+    case "html":
+      return parseHtml(source);
+    default:
+      return { text: source, entities: [] };
+  }
+}
+__name(formatText, "formatText");
+var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
+var MARKERS = [
+  { open: "**", type: "bold" },
+  { open: "~~", type: "strikethrough" },
+  { open: "||", type: "spoiler" },
+  { open: "__", type: "italic" },
+  { open: "*", type: "italic" },
+  { open: "_", type: "italic" }
+];
+var Builder = class {
+  static {
+    __name(this, "Builder");
+  }
+  text = "";
+  entities = [];
+  add(type, start, extra = {}) {
+    const length = this.text.length - start;
+    if (length > 0) {
+      this.entities.push({ type, offset: start, length, ...extra });
+    }
+  }
+  result() {
+    const entities = [...this.entities].sort((a, b) => a.offset - b.offset || b.length - a.length);
+    return { text: this.text, entities };
+  }
+};
+function parseMarkdown(source) {
+  const out = new Builder();
+  const lines = source.split("\n");
+  let i = 0;
+  let pending = [];
+  const flushText = /* @__PURE__ */ __name(() => {
+    if (pending.length > 0) {
+      inline(pending.join("\n"), out);
+      pending = [];
+    }
+  }, "flushText");
+  const newlineBefore = /* @__PURE__ */ __name(() => {
+    if (out.text !== "" || pending.length > 0) {
+      out.text += "\n";
+    }
+  }, "newlineBefore");
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = /^```([\w+#.-]*)\s*$/.exec(line);
+    if (fence !== null) {
+      const close = lines.findIndex((l, j) => j > i && /^```\s*$/.test(l));
+      if (close !== -1) {
+        flushText();
+        newlineBefore();
+        const start = out.text.length;
+        out.text += lines.slice(i + 1, close).join("\n");
+        out.add("pre", start, fence[1] ? { language: fence[1] } : {});
+        i = close + 1;
+        continue;
+      }
+    }
+    if (/^> ?/.test(line)) {
+      const quoted = [];
+      while (i < lines.length && /^> ?/.test(lines[i])) {
+        quoted.push(bullet(lines[i].replace(/^> ?/, "")));
+        i++;
+      }
+      flushText();
+      newlineBefore();
+      const start = out.text.length;
+      inline(quoted.join("\n"), out);
+      out.add("blockquote", start);
+      continue;
+    }
+    if (pending.length === 0 && out.text !== "") {
+      out.text += "\n";
+    }
+    pending.push(bullet(line));
+    i++;
+  }
+  flushText();
+  return out.result();
+}
+__name(parseMarkdown, "parseMarkdown");
+function bullet(line) {
+  return line.replace(/^(\s*)[-*+] (?=\S)/, "$1\u2022 ");
+}
+__name(bullet, "bullet");
+function inline(source, out) {
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "\\" && i + 1 < source.length) {
+      out.text += source[i + 1];
+      i += 2;
+      continue;
+    }
+    if (char === "`") {
+      const close = source.indexOf("`", i + 1);
+      if (close > i + 1) {
+        const start = out.text.length;
+        out.text += source.slice(i + 1, close);
+        out.add("code", start);
+        i = close + 1;
+        continue;
+      }
+    }
+    if (char === "[") {
+      const link = linkAt(source, i);
+      if (link !== void 0) {
+        const start = out.text.length;
+        inline(link.label, out);
+        out.add("text_link", start, { url: link.url });
+        i = link.end;
+        continue;
+      }
+    }
+    const marker = MARKERS.find((m) => source.startsWith(m.open, i));
+    if (marker !== void 0) {
+      const close = closingMarker(source, i + marker.open.length, marker.open);
+      if (close !== -1) {
+        const start = out.text.length;
+        inline(source.slice(i + marker.open.length, close), out);
+        out.add(marker.type, start);
+        i = close + marker.open.length;
+        continue;
+      }
+    }
+    out.text += char;
+    i++;
+  }
+}
+__name(inline, "inline");
+function closingMarker(source, from, marker) {
+  if (marker === "_" && from >= 2 && /\w/.test(source[from - 2])) {
+    return -1;
+  }
+  if (/\s/.test(source[from] ?? " ")) {
+    return -1;
+  }
+  let at = from;
+  while (true) {
+    let found = source.indexOf(marker, at);
+    if (found === -1) {
+      return -1;
+    }
+    if (marker.length === 2) {
+      while (source[found + marker.length] === marker[0]) {
+        found++;
+      }
+    }
+    if (/\s/.test(source[found - 1] ?? " ")) {
+      at = found + 1;
+      continue;
+    }
+    const escaped = source[found - 1] === "\\";
+    const partOfDouble = marker.length === 1 && (source[found + 1] === marker || found > from && source[found - 1] === marker);
+    if (found > from && !escaped && !partOfDouble) {
+      if (marker === "_" && /\w/.test(source[found + 1] ?? "")) {
+        at = found + 1;
+        continue;
+      }
+      return found;
+    }
+    at = found + 1;
+  }
+}
+__name(closingMarker, "closingMarker");
+function linkAt(source, start) {
+  const middle = source.indexOf("](", start + 1);
+  if (middle === -1 || source.slice(start + 1, middle).includes("\n")) {
+    return void 0;
+  }
+  const close = source.indexOf(")", middle + 2);
+  if (close === -1) {
+    return void 0;
+  }
+  const url = source.slice(middle + 2, close).trim();
+  const label = source.slice(start + 1, middle);
+  if (label === "" || !SAFE_URL.test(url)) {
+    return void 0;
+  }
+  return { label, url, end: close + 1 };
+}
+__name(linkAt, "linkAt");
+var SIMPLE_TAGS = {
+  b: "bold",
+  strong: "bold",
+  i: "italic",
+  em: "italic",
+  u: "underline",
+  ins: "underline",
+  s: "strikethrough",
+  strike: "strikethrough",
+  del: "strikethrough",
+  "tg-spoiler": "spoiler",
+  code: "code",
+  pre: "pre",
+  blockquote: "blockquote"
+};
+var NAMED_REFS = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+function parseHtml(source) {
+  const out = new Builder();
+  const stack = [];
+  const dropped = /* @__PURE__ */ new Set();
+  let i = 0;
+  while (i < source.length) {
+    const char = source[i];
+    if (char === "&") {
+      const end2 = source.indexOf(";", i);
+      const ref = end2 === -1 ? void 0 : decodeRef(source.slice(i + 1, end2));
+      if (ref === void 0) {
+        throw new FormatError(`a stray "&" at character ${i + 1}: write &amp;`);
+      }
+      out.text += ref;
+      i = end2 + 1;
+      continue;
+    }
+    if (char !== "<") {
+      out.text += char;
+      i++;
+      continue;
+    }
+    const end = source.indexOf(">", i);
+    if (end === -1) {
+      throw new FormatError(`a stray "<" at character ${i + 1}: write &lt;`);
+    }
+    const tag = source.slice(i + 1, end).trim();
+    i = end + 1;
+    if (tag.startsWith("/")) {
+      const name2 = tag.slice(1).trim().toLowerCase();
+      const open3 = stack.pop();
+      if (open3 === void 0 || open3.name !== name2) {
+        throw new FormatError(`</${name2}> does not close the open tag`);
+      }
+      if (open3.type === "") {
+        continue;
+      }
+      if (!(open3.name === "code" && stack.at(-1)?.name === "pre" && open3.extra.language)) {
+        out.add(open3.type, open3.start, open3.extra);
+      } else {
+        stack.at(-1).extra.language = open3.extra.language;
+      }
+      continue;
+    }
+    const match = /^([a-z][a-z0-9-]*)\s*(.*?)\s*(\/?)$/is.exec(tag);
+    if (match === null) {
+      throw new FormatError(`<${tag}> is not a tag`);
+    }
+    const name = match[1].toLowerCase();
+    if (name === "br") {
+      out.text += "\n";
+      continue;
+    }
+    const attributes = parseAttributes(match[2]);
+    const opened = openTag(name, attributes, out.text.length);
+    if (opened.type === "") {
+      dropped.add(opened.note ?? `<${name}>`);
+      if (match[3] === "/" || VOID_TAGS.has(name)) {
+        continue;
+      }
+    }
+    stack.push(opened);
+  }
+  const unclosed = stack.filter((open3) => open3.type !== "");
+  if (unclosed.length > 0) {
+    throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
+  }
+  const result = out.result();
+  return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
+}
+__name(parseHtml, "parseHtml");
+var VOID_TAGS = /* @__PURE__ */ new Set(["hr", "img", "input", "meta", "link", "wbr"]);
+function openTag(name, attributes, start) {
+  if (name === "a") {
+    const url = attributes.href ?? "";
+    if (!SAFE_URL.test(url)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<a> without an https://, http://, tg:// or mailto: link"
+      };
+    }
+    return { name, type: "text_link", start, extra: { url } };
+  }
+  if (name === "span") {
+    if (attributes.class !== "tg-spoiler") {
+      return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
+    }
+    return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "blockquote" && "expandable" in attributes) {
+    return { name, type: "expandable_blockquote", start, extra: {} };
+  }
+  if (name === "code" && attributes.class?.startsWith("language-")) {
+    return { name, type: "code", start, extra: { language: attributes.class.slice(9) } };
+  }
+  const type = SIMPLE_TAGS[name];
+  if (type === void 0) {
+    return { name, type: "", start, extra: {}, note: `<${name}>` };
+  }
+  return { name, type, start, extra: {} };
+}
+__name(openTag, "openTag");
+function parseAttributes(source) {
+  const attributes = {};
+  const pattern = /([a-z-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/gi;
+  for (const match of source.matchAll(pattern)) {
+    const value2 = match[2] ?? match[3] ?? match[4] ?? "";
+    attributes[match[1].toLowerCase()] = decodeAll(value2);
+  }
+  return attributes;
+}
+__name(parseAttributes, "parseAttributes");
+function decodeRef(ref) {
+  if (ref.startsWith("#x") || ref.startsWith("#X")) {
+    const code2 = Number.parseInt(ref.slice(2), 16);
+    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
+  }
+  if (ref.startsWith("#")) {
+    const code2 = Number.parseInt(ref.slice(1), 10);
+    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
+  }
+  return NAMED_REFS[ref];
+}
+__name(decodeRef, "decodeRef");
+function decodeAll(value2) {
+  return value2.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
+}
+__name(decodeAll, "decodeAll");
 
 // src/switchboard/form-engine.ts
 function pairs(items) {
@@ -8498,10 +8846,36 @@ import path2 from "node:path";
 
 // src/shared/config.ts
 import { readFileSync, statSync } from "node:fs";
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml4 = __toESM(require_dist(), 1);
 import { homedir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
+
+// src/shared/code-commands.ts
+var DIALOG_MODES = ["restart", "concurrent"];
+var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
+var DEFAULT_CODE_TIMEOUT_MS = 6e4;
+var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
+var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
+var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
+var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
+var MAX_WIRE_LINE = 1024 * 1024;
+var CODE_STORAGE_MAX_VALUE = 256 * 1024;
+var PUSH_ANSWER_TTL_MS = 10 * 6e4;
+var MAX_PUSH_DATA = 32 * 1024;
+var MAX_DIALOG_STATE = 16 * 1024;
+function parseTimeout(value2) {
+  if (typeof value2 !== "string") {
+    return void 0;
+  }
+  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value2);
+  if (match === null) {
+    return void 0;
+  }
+  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
+  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
+}
+__name(parseTimeout, "parseTimeout");
 
 // src/shared/identity.ts
 var MAX_IDENTITY_NAME = 64;
@@ -8542,7 +8916,7 @@ var DEFAULT_ROLES = {
 var sink;
 var scopedSink;
 var scope;
-function collectUnknownKeys(parse3) {
+function collectUnknownKeys(parse4) {
   const outer = sink;
   const outerScoped = scopedSink;
   const warnings = [];
@@ -8550,7 +8924,7 @@ function collectUnknownKeys(parse3) {
   sink = warnings;
   scopedSink = scoped;
   try {
-    return { value: parse3(), warnings, scoped };
+    return { value: parse4(), warnings, scoped };
   } finally {
     sink = outer;
     scopedSink = outerScoped;
@@ -9032,38 +9406,13 @@ var CORE_HANDLER_TYPES = [
   "static-json",
   "storage",
   "extension",
+  "code",
   ...MODEL_ROUTE_TYPES
 ];
 
 // src/shared/boosts.ts
 var BOOST_THANKS_ROUTES = ["deterministic"];
 var BOOST_PLACEHOLDERS = ["name", "first_name", "username", "group", "count"];
-
-// src/shared/code-commands.ts
-var DIALOG_MODES = ["restart", "concurrent"];
-var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
-var DEFAULT_CODE_TIMEOUT_MS = 6e4;
-var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
-var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
-var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
-var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
-var MAX_WIRE_LINE = 1024 * 1024;
-var CODE_STORAGE_MAX_VALUE = 256 * 1024;
-var PUSH_ANSWER_TTL_MS = 10 * 6e4;
-var MAX_PUSH_DATA = 32 * 1024;
-var MAX_DIALOG_STATE = 16 * 1024;
-function parseTimeout(value2) {
-  if (typeof value2 !== "string") {
-    return void 0;
-  }
-  const match = /^\s*(\d{1,5})\s*(s|m)\s*$/.exec(value2);
-  if (match === null) {
-    return void 0;
-  }
-  const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
-  return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
-}
-__name(parseTimeout, "parseTimeout");
 
 // src/shared/custody.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -9176,8 +9525,299 @@ __name(parseEntry, "parseEntry");
 // src/shared/ndjson.ts
 var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
 
+// src/shared/telemetry/otlp.ts
+var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
+var BY_SEVERITY = new Map(
+  Object.entries(SEVERITY).map(([level, n]) => [n, level])
+);
+
 // src/shared/custody.ts
 var PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+// src/shared/envoy.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+
+// src/shared/yaml-preserve.ts
+var import_yaml2 = __toESM(require_dist(), 1);
+var OPTIONS = { lineWidth: 0, flowCollectionPadding: false };
+function wholeText(doc) {
+  return doc.toString(OPTIONS);
+}
+__name(wholeText, "wholeText");
+var Unsupported = class extends Error {
+  static {
+    __name(this, "Unsupported");
+  }
+};
+function preservingText(original, edited) {
+  const before = (0, import_yaml2.parseDocument)(original, { keepSourceTokens: false });
+  if (before.errors.length > 0 || before.contents === null || edited.contents === null) {
+    return wholeText(edited);
+  }
+  try {
+    const splices = [];
+    diff(original, before.contents, edited.contents, splices);
+    const text4 = apply(original, splices);
+    const check2 = (0, import_yaml2.parseDocument)(text4);
+    if (check2.errors.length === 0 && JSON.stringify(check2.toJSON()) === JSON.stringify(edited.toJSON())) {
+      return text4;
+    }
+  } catch (error) {
+    if (!(error instanceof Unsupported)) {
+      throw error;
+    }
+  }
+  return wholeText(edited);
+}
+__name(preservingText, "preservingText");
+function apply(original, splices) {
+  let text4 = original;
+  for (const splice of [...splices].sort((a, b) => b.start - a.start || b.end - a.end)) {
+    text4 = `${text4.slice(0, splice.start)}${splice.text}${text4.slice(splice.end)}`;
+  }
+  return text4;
+}
+__name(apply, "apply");
+function keyOf(pair) {
+  const key = pair.key;
+  return String((0, import_yaml2.isScalar)(key) ? key.value : key);
+}
+__name(keyOf, "keyOf");
+function rangeOf(node) {
+  const range = node.range;
+  if (range === void 0 || range === null) {
+    throw new Unsupported("a node without its place in the text");
+  }
+  return range;
+}
+__name(rangeOf, "rangeOf");
+function lineStart(text4, at) {
+  return text4.lastIndexOf("\n", at - 1) + 1;
+}
+__name(lineStart, "lineStart");
+function nextLine(text4, at) {
+  if (at > 0 && text4[at - 1] === "\n") {
+    return at;
+  }
+  const end = text4.indexOf("\n", at);
+  return end === -1 ? text4.length : end + 1;
+}
+__name(nextLine, "nextLine");
+function column(text4, at) {
+  return at - lineStart(text4, at);
+}
+__name(column, "column");
+function render(_doc, value2, style) {
+  const out = new import_yaml2.Document(null);
+  const node = (0, import_yaml2.isNode)(value2) ? value2 : out.createNode(value2);
+  if (style === "flow" && (0, import_yaml2.isCollection)(node)) {
+    node.flow = true;
+  }
+  out.contents = node;
+  return out.toString(OPTIONS).replace(/\n$/, "");
+}
+__name(render, "render");
+function indented(text4, indent) {
+  const pad = " ".repeat(indent);
+  return text4.split("\n").map((line) => line === "" ? line : `${pad}${line}`).join("\n");
+}
+__name(indented, "indented");
+function sameScalar(a, b) {
+  return a.value === b.value;
+}
+__name(sameScalar, "sameScalar");
+function asNode(value2) {
+  return (0, import_yaml2.isNode)(value2) ? value2 : new import_yaml2.Document().createNode(value2);
+}
+__name(asNode, "asNode");
+function diff(text4, before, edited, splices) {
+  if (!(0, import_yaml2.isNode)(before)) {
+    throw new Unsupported("not a node");
+  }
+  const after = asNode(edited);
+  if ((0, import_yaml2.isScalar)(before) && (0, import_yaml2.isScalar)(after)) {
+    if (!sameScalar(before, after)) {
+      const [start, end] = rangeOf(before);
+      if (before.type === "BLOCK_FOLDED" || before.type === "BLOCK_LITERAL") {
+        throw new Unsupported("a block scalar changed");
+      }
+      const value2 = render(new import_yaml2.Document(), after.value, "flow");
+      const gap = start === end && text4[start - 1] === ":" ? " " : "";
+      splices.push({ start, end, text: `${gap}${value2}` });
+    }
+    return;
+  }
+  if ((0, import_yaml2.isMap)(before) && (0, import_yaml2.isMap)(after)) {
+    diffMap(text4, before, after, splices);
+    return;
+  }
+  if ((0, import_yaml2.isSeq)(before) && (0, import_yaml2.isSeq)(after)) {
+    diffSeq(text4, before, after, splices);
+    return;
+  }
+  replace(text4, before, after, splices);
+}
+__name(diff, "diff");
+function replace(text4, before, after, splices) {
+  const [start, end] = rangeOf(before);
+  const flow = !(0, import_yaml2.isCollection)(before) || before.flow === true;
+  if ((0, import_yaml2.isCollection)(after) && !flow) {
+    const body = indented(render(new import_yaml2.Document(), after, "block"), column(text4, start)).trimStart();
+    splices.push({ start, end, text: `${body}
+` });
+    return;
+  }
+  if ((0, import_yaml2.isCollection)(after) && (0, import_yaml2.isScalar)(before) && after.flow !== true && after.items.length > 0) {
+    const key = lineStart(text4, start);
+    const indent = (text4.slice(key).match(/^ */)?.[0].length ?? 0) + 2;
+    const body = indented(render(new import_yaml2.Document(), after, "block"), indent);
+    splices.push({ start, end, text: `
+${body}` });
+    if (text4[start - 1] === " ") {
+      splices[splices.length - 1] = { start: start - 1, end, text: `
+${body}` };
+    }
+    return;
+  }
+  splices.push({ start, end, text: render(new import_yaml2.Document(), after, "flow") });
+}
+__name(replace, "replace");
+function diffMap(text4, before, after, splices) {
+  const old = new Map(before.items.map((pair) => [keyOf(pair), pair]));
+  const now = new Map(after.items.map((pair) => [keyOf(pair), pair]));
+  if (after.items.length === 0 && before.items.length > 0) {
+    replace(text4, before, after, splices);
+    return;
+  }
+  for (const [key, pair] of old) {
+    const kept = now.get(key);
+    if (kept === void 0) {
+      splices.push(removePair(text4, before, pair));
+      continue;
+    }
+    if ((0, import_yaml2.isNode)(pair.value)) {
+      diff(text4, pair.value, kept.value, splices);
+    } else if (kept.value !== null && kept.value !== void 0) {
+      throw new Unsupported("a value where there was none");
+    }
+  }
+  const added = after.items.filter((pair) => !old.has(keyOf(pair)));
+  if (added.length === 0) {
+    return;
+  }
+  if (before.items.length === 0) {
+    replace(text4, before, after, splices);
+    return;
+  }
+  const doc = new import_yaml2.Document();
+  if (before.flow === true) {
+    const [, end] = rangeOf(before);
+    const close = text4.lastIndexOf("}", end - 1);
+    if (close === -1) {
+      throw new Unsupported("a flow map without its brace");
+    }
+    const inner = added.map((pair) => {
+      const map3 = doc.createNode({});
+      map3.items.push(pair);
+      map3.flow = true;
+      return render(doc, map3, "flow").replace(/^\{\s*/, "").replace(/\s*\}$/, "");
+    });
+    const padded = /\s$/.test(text4.slice(0, close)) && text4[close - 1] !== "{";
+    const head2 = text4.slice(0, close).trimEnd();
+    const start = head2.length;
+    splices.push({
+      start,
+      end: close,
+      text: `${head2.endsWith("{") ? "" : ","} ${inner.join(", ")}${padded ? " " : ""}`
+    });
+    return;
+  }
+  const first = before.items[0];
+  const last = before.items[before.items.length - 1];
+  if (first === void 0 || last === void 0 || !(0, import_yaml2.isNode)(first.key)) {
+    throw new Unsupported("a map without keys in place");
+  }
+  const indent = column(text4, rangeOf(first.key)[0]);
+  const lastEnd = (0, import_yaml2.isNode)(last.value) ? rangeOf(last.value)[1] : rangeOf(last.key)[1];
+  const at = nextLine(text4, lastEnd);
+  const map2 = doc.createNode({});
+  for (const pair of added) {
+    map2.items.push(pair);
+  }
+  const body = indented(render(doc, map2, "block"), indent);
+  splices.push({
+    start: at,
+    end: at,
+    text: `${at === text4.length && !text4.endsWith("\n") ? "\n" : ""}${body}
+`
+  });
+}
+__name(diffMap, "diffMap");
+function removePair(text4, map2, pair) {
+  if (!(0, import_yaml2.isNode)(pair.key)) {
+    throw new Unsupported("a key that is no node");
+  }
+  const start = rangeOf(pair.key)[0];
+  const end = (0, import_yaml2.isNode)(pair.value) ? rangeOf(pair.value)[1] : rangeOf(pair.key)[1];
+  if (map2.flow === true) {
+    const after = /^\s*,\s*/.exec(text4.slice(end));
+    if (after !== null) {
+      return { start, end: end + after[0].length, text: "" };
+    }
+    const before = /,\s*$/.exec(text4.slice(0, start));
+    return { start: before === null ? start : start - before[0].length, end, text: "" };
+  }
+  return { start: lineStart(text4, start), end: nextLine(text4, end), text: "" };
+}
+__name(removePair, "removePair");
+function diffSeq(text4, before, after, splices) {
+  const common = Math.min(before.items.length, after.items.length);
+  if (after.items.length < before.items.length || before.items.length === 0) {
+    replace(text4, before, after, splices);
+    return;
+  }
+  for (let i = 0; i < common; i++) {
+    diff(text4, before.items[i], after.items[i], splices);
+  }
+  const added = after.items.slice(common);
+  if (added.length === 0) {
+    return;
+  }
+  const doc = new import_yaml2.Document();
+  if (before.flow === true) {
+    const [, end2] = rangeOf(before);
+    const close = text4.lastIndexOf("]", end2 - 1);
+    if (close === -1) {
+      throw new Unsupported("a flow list without its bracket");
+    }
+    const head2 = text4.slice(0, close).trimEnd();
+    const padded = close > head2.length;
+    splices.push({
+      start: head2.length,
+      end: close,
+      text: `, ${added.map((item) => render(doc, item, "flow")).join(", ")}${padded ? " " : ""}`
+    });
+    return;
+  }
+  const [start, end] = rangeOf(before);
+  const indent = column(text4, start);
+  const at = nextLine(text4, end);
+  const list3 = doc.createNode([]);
+  for (const item of added) {
+    list3.items.push(item);
+  }
+  const body = indented(render(doc, list3, "block"), indent);
+  splices.push({
+    start: at,
+    end: at,
+    text: `${at === text4.length && !text4.endsWith("\n") ? "\n" : ""}${body}
+`
+  });
+}
+__name(diffSeq, "diffSeq");
+
+// src/shared/envoy.ts
+var ACCOUNT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 // src/shared/exclude.ts
 var MESSAGE_KINDS = [
@@ -9201,10 +9841,10 @@ var MESSAGE_KINDS = [
 ];
 var EXCLUDE_SENDERS = ["bots"];
 var KEYS2 = ["chats", "senders", "kinds"];
-function isMap(value2) {
+function isMap3(value2) {
   return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
 }
-__name(isMap, "isMap");
+__name(isMap3, "isMap");
 function list(value2, where, what) {
   if (value2 === void 0 || value2 === null) {
     return [];
@@ -9219,7 +9859,7 @@ function parseExclude(value2, where) {
   if (value2 === void 0 || value2 === null) {
     return void 0;
   }
-  if (!isMap(value2)) {
+  if (!isMap3(value2)) {
     throw new Error(`${where} must be a map with chats, senders and kinds`);
   }
   for (const key of Object.keys(value2)) {
@@ -9273,354 +9913,6 @@ var GUARD_DECISIONS = ["approve", "decline", "queue"];
 var GUARD_ROUTES = ["deterministic", "triage"];
 var GUARD_SOURCE_KEYS = ["owner-invited", "link", "direct"];
 var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
-
-// src/shared/format.ts
-var TEXT_FORMATS = ["plain", "markdown", "html"];
-var FormatError = class extends Error {
-  static {
-    __name(this, "FormatError");
-  }
-  name = "FormatError";
-};
-function formatText(source, format) {
-  switch (format ?? "plain") {
-    case "markdown":
-      return parseMarkdown(source);
-    case "html":
-      return parseHtml(source);
-    default:
-      return { text: source, entities: [] };
-  }
-}
-__name(formatText, "formatText");
-var SAFE_URL = /^(https?:\/\/|tg:\/\/|mailto:)[^\s]+$/i;
-var MARKERS = [
-  { open: "**", type: "bold" },
-  { open: "~~", type: "strikethrough" },
-  { open: "||", type: "spoiler" },
-  { open: "__", type: "italic" },
-  { open: "*", type: "italic" },
-  { open: "_", type: "italic" }
-];
-var Builder = class {
-  static {
-    __name(this, "Builder");
-  }
-  text = "";
-  entities = [];
-  add(type, start, extra = {}) {
-    const length = this.text.length - start;
-    if (length > 0) {
-      this.entities.push({ type, offset: start, length, ...extra });
-    }
-  }
-  result() {
-    const entities = [...this.entities].sort((a, b) => a.offset - b.offset || b.length - a.length);
-    return { text: this.text, entities };
-  }
-};
-function parseMarkdown(source) {
-  const out = new Builder();
-  const lines = source.split("\n");
-  let i = 0;
-  let pending = [];
-  const flushText = /* @__PURE__ */ __name(() => {
-    if (pending.length > 0) {
-      inline(pending.join("\n"), out);
-      pending = [];
-    }
-  }, "flushText");
-  const newlineBefore = /* @__PURE__ */ __name(() => {
-    if (out.text !== "" || pending.length > 0) {
-      out.text += "\n";
-    }
-  }, "newlineBefore");
-  while (i < lines.length) {
-    const line = lines[i];
-    const fence = /^```([\w+#.-]*)\s*$/.exec(line);
-    if (fence !== null) {
-      const close = lines.findIndex((l, j) => j > i && /^```\s*$/.test(l));
-      if (close !== -1) {
-        flushText();
-        newlineBefore();
-        const start = out.text.length;
-        out.text += lines.slice(i + 1, close).join("\n");
-        out.add("pre", start, fence[1] ? { language: fence[1] } : {});
-        i = close + 1;
-        continue;
-      }
-    }
-    if (/^> ?/.test(line)) {
-      const quoted = [];
-      while (i < lines.length && /^> ?/.test(lines[i])) {
-        quoted.push(bullet(lines[i].replace(/^> ?/, "")));
-        i++;
-      }
-      flushText();
-      newlineBefore();
-      const start = out.text.length;
-      inline(quoted.join("\n"), out);
-      out.add("blockquote", start);
-      continue;
-    }
-    if (pending.length === 0 && out.text !== "") {
-      out.text += "\n";
-    }
-    pending.push(bullet(line));
-    i++;
-  }
-  flushText();
-  return out.result();
-}
-__name(parseMarkdown, "parseMarkdown");
-function bullet(line) {
-  return line.replace(/^(\s*)[-*+] (?=\S)/, "$1\u2022 ");
-}
-__name(bullet, "bullet");
-function inline(source, out) {
-  let i = 0;
-  while (i < source.length) {
-    const char = source[i];
-    if (char === "\\" && i + 1 < source.length) {
-      out.text += source[i + 1];
-      i += 2;
-      continue;
-    }
-    if (char === "`") {
-      const close = source.indexOf("`", i + 1);
-      if (close > i + 1) {
-        const start = out.text.length;
-        out.text += source.slice(i + 1, close);
-        out.add("code", start);
-        i = close + 1;
-        continue;
-      }
-    }
-    if (char === "[") {
-      const link = linkAt(source, i);
-      if (link !== void 0) {
-        const start = out.text.length;
-        inline(link.label, out);
-        out.add("text_link", start, { url: link.url });
-        i = link.end;
-        continue;
-      }
-    }
-    const marker = MARKERS.find((m) => source.startsWith(m.open, i));
-    if (marker !== void 0) {
-      const close = closingMarker(source, i + marker.open.length, marker.open);
-      if (close !== -1) {
-        const start = out.text.length;
-        inline(source.slice(i + marker.open.length, close), out);
-        out.add(marker.type, start);
-        i = close + marker.open.length;
-        continue;
-      }
-    }
-    out.text += char;
-    i++;
-  }
-}
-__name(inline, "inline");
-function closingMarker(source, from, marker) {
-  if (marker === "_" && from >= 2 && /\w/.test(source[from - 2])) {
-    return -1;
-  }
-  if (/\s/.test(source[from] ?? " ")) {
-    return -1;
-  }
-  let at = from;
-  while (true) {
-    let found = source.indexOf(marker, at);
-    if (found === -1) {
-      return -1;
-    }
-    if (marker.length === 2) {
-      while (source[found + marker.length] === marker[0]) {
-        found++;
-      }
-    }
-    if (/\s/.test(source[found - 1] ?? " ")) {
-      at = found + 1;
-      continue;
-    }
-    const escaped = source[found - 1] === "\\";
-    const partOfDouble = marker.length === 1 && (source[found + 1] === marker || found > from && source[found - 1] === marker);
-    if (found > from && !escaped && !partOfDouble) {
-      if (marker === "_" && /\w/.test(source[found + 1] ?? "")) {
-        at = found + 1;
-        continue;
-      }
-      return found;
-    }
-    at = found + 1;
-  }
-}
-__name(closingMarker, "closingMarker");
-function linkAt(source, start) {
-  const middle = source.indexOf("](", start + 1);
-  if (middle === -1 || source.slice(start + 1, middle).includes("\n")) {
-    return void 0;
-  }
-  const close = source.indexOf(")", middle + 2);
-  if (close === -1) {
-    return void 0;
-  }
-  const url = source.slice(middle + 2, close).trim();
-  const label = source.slice(start + 1, middle);
-  if (label === "" || !SAFE_URL.test(url)) {
-    return void 0;
-  }
-  return { label, url, end: close + 1 };
-}
-__name(linkAt, "linkAt");
-var SIMPLE_TAGS = {
-  b: "bold",
-  strong: "bold",
-  i: "italic",
-  em: "italic",
-  u: "underline",
-  ins: "underline",
-  s: "strikethrough",
-  strike: "strikethrough",
-  del: "strikethrough",
-  "tg-spoiler": "spoiler",
-  code: "code",
-  pre: "pre",
-  blockquote: "blockquote"
-};
-var NAMED_REFS = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-function parseHtml(source) {
-  const out = new Builder();
-  const stack = [];
-  const dropped = /* @__PURE__ */ new Set();
-  let i = 0;
-  while (i < source.length) {
-    const char = source[i];
-    if (char === "&") {
-      const end2 = source.indexOf(";", i);
-      const ref = end2 === -1 ? void 0 : decodeRef(source.slice(i + 1, end2));
-      if (ref === void 0) {
-        throw new FormatError(`a stray "&" at character ${i + 1}: write &amp;`);
-      }
-      out.text += ref;
-      i = end2 + 1;
-      continue;
-    }
-    if (char !== "<") {
-      out.text += char;
-      i++;
-      continue;
-    }
-    const end = source.indexOf(">", i);
-    if (end === -1) {
-      throw new FormatError(`a stray "<" at character ${i + 1}: write &lt;`);
-    }
-    const tag = source.slice(i + 1, end).trim();
-    i = end + 1;
-    if (tag.startsWith("/")) {
-      const name2 = tag.slice(1).trim().toLowerCase();
-      const open3 = stack.pop();
-      if (open3 === void 0 || open3.name !== name2) {
-        throw new FormatError(`</${name2}> does not close the open tag`);
-      }
-      if (open3.type === "") {
-        continue;
-      }
-      if (!(open3.name === "code" && stack.at(-1)?.name === "pre" && open3.extra.language)) {
-        out.add(open3.type, open3.start, open3.extra);
-      } else {
-        stack.at(-1).extra.language = open3.extra.language;
-      }
-      continue;
-    }
-    const match = /^([a-z][a-z0-9-]*)\s*(.*?)\s*(\/?)$/is.exec(tag);
-    if (match === null) {
-      throw new FormatError(`<${tag}> is not a tag`);
-    }
-    const name = match[1].toLowerCase();
-    if (name === "br") {
-      out.text += "\n";
-      continue;
-    }
-    const attributes = parseAttributes(match[2]);
-    const opened = openTag(name, attributes, out.text.length);
-    if (opened.type === "") {
-      dropped.add(opened.note ?? `<${name}>`);
-      if (match[3] === "/" || VOID_TAGS.has(name)) {
-        continue;
-      }
-    }
-    stack.push(opened);
-  }
-  const unclosed = stack.filter((open3) => open3.type !== "");
-  if (unclosed.length > 0) {
-    throw new FormatError(`<${unclosed.at(-1).name}> is never closed`);
-  }
-  const result = out.result();
-  return dropped.size === 0 ? result : { ...result, dropped: [...dropped] };
-}
-__name(parseHtml, "parseHtml");
-var VOID_TAGS = /* @__PURE__ */ new Set(["hr", "img", "input", "meta", "link", "wbr"]);
-function openTag(name, attributes, start) {
-  if (name === "a") {
-    const url = attributes.href ?? "";
-    if (!SAFE_URL.test(url)) {
-      return {
-        name,
-        type: "",
-        start,
-        extra: {},
-        note: "<a> without an https://, http://, tg:// or mailto: link"
-      };
-    }
-    return { name, type: "text_link", start, extra: { url } };
-  }
-  if (name === "span") {
-    if (attributes.class !== "tg-spoiler") {
-      return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
-    }
-    return { name, type: "spoiler", start, extra: {} };
-  }
-  if (name === "blockquote" && "expandable" in attributes) {
-    return { name, type: "expandable_blockquote", start, extra: {} };
-  }
-  if (name === "code" && attributes.class?.startsWith("language-")) {
-    return { name, type: "code", start, extra: { language: attributes.class.slice(9) } };
-  }
-  const type = SIMPLE_TAGS[name];
-  if (type === void 0) {
-    return { name, type: "", start, extra: {}, note: `<${name}>` };
-  }
-  return { name, type, start, extra: {} };
-}
-__name(openTag, "openTag");
-function parseAttributes(source) {
-  const attributes = {};
-  const pattern = /([a-z-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/gi;
-  for (const match of source.matchAll(pattern)) {
-    const value2 = match[2] ?? match[3] ?? match[4] ?? "";
-    attributes[match[1].toLowerCase()] = decodeAll(value2);
-  }
-  return attributes;
-}
-__name(parseAttributes, "parseAttributes");
-function decodeRef(ref) {
-  if (ref.startsWith("#x") || ref.startsWith("#X")) {
-    const code2 = Number.parseInt(ref.slice(2), 16);
-    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
-  }
-  if (ref.startsWith("#")) {
-    const code2 = Number.parseInt(ref.slice(1), 10);
-    return Number.isFinite(code2) && code2 > 0 && code2 <= 1114111 ? String.fromCodePoint(code2) : void 0;
-  }
-  return NAMED_REFS[ref];
-}
-__name(decodeRef, "decodeRef");
-function decodeAll(value2) {
-  return value2.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
-}
-__name(decodeAll, "decodeAll");
 
 // src/shared/inline.ts
 var INLINE_APPS_OFFERS = ["open", "share", "both"];
@@ -10013,12 +10305,12 @@ var PROFILE_KEYS = [
 ];
 var CREATOR_KEYS = ["name", "sandbox", "instructions", "instructions-file", "repos", "roles"];
 var SANDBOX_GITHUB_APP_MOVED = "github-app is no longer set on sandbox profiles or creators: bind the App to a role (roles.<role>.github-app) and give the role here with roles: [<role>]";
-function isMap2(value2) {
+function isMap4(value2) {
   return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
 }
-__name(isMap2, "isMap");
+__name(isMap4, "isMap");
 function map(value2, where, help) {
-  if (!isMap2(value2)) {
+  if (!isMap4(value2)) {
     help.fail(`${where} must be a mapping`);
   }
   return value2;
@@ -10593,15 +10885,15 @@ function parseHandlerConfig(record, where, fallback, readInstructions) {
   };
 }
 __name(parseHandlerConfig, "parseHandlerConfig");
-function isMap3(value2) {
+function isMap5(value2) {
   return value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
 }
-__name(isMap3, "isMap");
+__name(isMap5, "isMap");
 var noInstructionFiles = /* @__PURE__ */ __name((_value, where) => {
   throw new WidgetError(`${where}: instruction files need a config file to resolve them against`);
 }, "noInstructionFiles");
 function parseWidgetsConfig(value2, where, readInstructions = noInstructionFiles) {
-  if (!isMap3(value2)) {
+  if (!isMap5(value2)) {
     throw new WidgetError(`${where} must be a map (default, types)`);
   }
   const old = Object.keys(value2).find((key) => ["handler", "model", "instructions"].includes(key));
@@ -10613,14 +10905,14 @@ function parseWidgetsConfig(value2, where, readInstructions = noInstructionFiles
   checkUnknownKeys(value2, ["default", "types"], where, (message) => new WidgetError(message));
   let base = DEFAULT_WIDGETS_CONFIG.default;
   if (value2.default !== void 0) {
-    if (!isMap3(value2.default)) {
+    if (!isMap5(value2.default)) {
       throw new WidgetError(`${where}.default must be a map (route, triage, delegate, ...)`);
     }
     base = parseHandlerConfig(value2.default, `${where}.default`, "agent", readInstructions);
   }
   const types = {};
   if (value2.types !== void 0) {
-    if (!isMap3(value2.types)) {
+    if (!isMap5(value2.types)) {
       throw new WidgetError(`${where}.types must be a map of widget types`);
     }
     for (const [type, entry] of Object.entries(value2.types)) {
@@ -10630,7 +10922,7 @@ function parseWidgetsConfig(value2, where, readInstructions = noInstructionFiles
           `${at}: a widget type is 1-64 letters, digits, '-', '_' or '.', starting with a letter or digit`
         );
       }
-      if (!isMap3(entry)) {
+      if (!isMap5(entry)) {
         throw new WidgetError(`${at} must be a map (route, triage, delegate, ...)`);
       }
       if (entry.route === void 0 && entry.handler === void 0 && entry.session === void 0) {
@@ -10707,6 +10999,41 @@ var Secret = class {
     return "Secret([redacted])";
   }
 };
+function parseLazyBackfill(value2, where) {
+  if (value2 === false || value2 === "off") {
+    return { on: false };
+  }
+  if (value2 === "full") {
+    return { on: true };
+  }
+  if (typeof value2 === "string" && /^\s*\d+\s*[hdwmy]\s*$/i.test(value2)) {
+    return { on: true, spanMs: parseDuration(value2, where) };
+  }
+  throw new ConfigError(`${where} must be off, full, or a span such as 3m or 1y`);
+}
+__name(parseLazyBackfill, "parseLazyBackfill");
+function parseBotEnvoy(value2, where) {
+  if (value2 === void 0 || value2 === null) {
+    return void 0;
+  }
+  if (typeof value2 !== "object" || Array.isArray(value2)) {
+    throw new ConfigError(`${where} must be a mapping (account: <name>)`);
+  }
+  const entry = value2;
+  rejectUnknownKeys(entry, ["account", "lazy-backfill"], where);
+  const account = entry.account;
+  if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
+    throw new ConfigError(
+      `${where}.account must name an account of envoy.yaml (letters, digits, _ and -, at most 64)`
+    );
+  }
+  const lazy = entry["lazy-backfill"];
+  return {
+    account,
+    ...lazy !== void 0 && lazy !== null && { lazyBackfill: parseLazyBackfill(lazy, `${where}.lazy-backfill`) }
+  };
+}
+__name(parseBotEnvoy, "parseBotEnvoy");
 var STRANGER_ROUTES = ["refuse", "ignore"];
 var DEFAULT_STRANGERS = {
   route: "refuse",
@@ -11001,7 +11328,7 @@ var DEFAULT_TRIAGE_HISTORY = { withinMs: 5 * 6e4, max: 10 };
 function mergeManaged(root, managed, managedBy) {
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(managed.text);
+    raw = (0, import_yaml4.parse)(managed.text);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(
@@ -11051,7 +11378,7 @@ function parseConfigBody(text4, source, managed, options) {
   const readSettings = options.readFile ?? readSettingsFile;
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text4);
+    raw = (0, import_yaml4.parse)(text4);
   } catch (error) {
     throw new ConfigError(`${source}: invalid YAML: ${error.message}`);
   }
@@ -11180,6 +11507,7 @@ function parseConfigBody(text4, source, managed, options) {
             "sandboxes",
             "grants",
             "custody",
+            "envoy",
             "roles",
             "instructions",
             "instructions-file",
@@ -11372,6 +11700,7 @@ function parseConfigBody(text4, source, managed, options) {
           sandboxProblem: /* @__PURE__ */ __name((profile) => sandboxes?.profiles.has(profile) === true ? void 0 : `${profile} is not a sandbox profile of the bot (${where}.sandboxes${sandboxes === void 0 || sandboxes.profiles.size === 0 ? " defines none" : `: ${[...sandboxes.profiles.keys()].join(", ")}`})`, "sandboxProblem")
         });
         const custody = parseBotCustody(bot.custody, `${where}.custody`);
+        const envoy = parseBotEnvoy(bot.envoy, `${where}.envoy`);
         const parsedBot = {
           name: canonical,
           environment,
@@ -11432,6 +11761,7 @@ function parseConfigBody(text4, source, managed, options) {
           ...sandboxes !== void 0 && { sandboxes },
           ...grants !== void 0 && { grants },
           ...custody !== void 0 && { custody },
+          ...envoy !== void 0 && { envoy },
           ...managedBy.has(canonical) && { managedBy: managedBy.get(canonical) }
         };
         checkTriageHandoff(parsedBot, where);
@@ -11471,6 +11801,7 @@ function parseConfigBody(text4, source, managed, options) {
     bots,
     ...typeof defaultBot === "string" && { defaultBot },
     projects,
+    ...root.telemetry !== void 0 && { telemetry: defaultTelemetry },
     ...invalidBots.size > 0 && { invalidBots }
   };
 }
@@ -12353,9 +12684,9 @@ function routeKeysOf(map2) {
   return spec;
 }
 __name(routeKeysOf, "routeKeysOf");
-function asConfigError(parse3) {
+function asConfigError(parse4) {
   try {
-    return parse3();
+    return parse4();
   } catch (error) {
     if (error instanceof RouteError) {
       throw new ConfigError(error.message);
@@ -12441,7 +12772,11 @@ function parseAlerts(value2, where) {
 __name(parseAlerts, "parseAlerts");
 function parseSecretary(value2, where) {
   const map2 = expectMap2(value2, where);
-  rejectUnknownKeys(map2, ["role", "chats", "retention", "deletions", "refusal", "exclude"], where);
+  rejectUnknownKeys(
+    map2,
+    ["role", "chats", "default", "retention", "deletions", "refusal", "exclude"],
+    where
+  );
   const deletions = map2.deletions ?? "record";
   if (deletions !== "record" && deletions !== "notify") {
     throw new ConfigError(`${where}.deletions must be record or notify`);
@@ -12486,6 +12821,18 @@ function parseSecretary(value2, where) {
     }
     throw new ConfigError(`${at}: a chat is a user id (a positive number) or an @username`);
   });
+  let fallback;
+  if (map2.default !== void 0) {
+    const item = expectMap2(map2.default, `${where}.default`);
+    rejectUnknownKeys(item, ["route", "reply"], `${where}.default`);
+    const switches = { route: item.route ?? false, reply: item.reply ?? false };
+    for (const [key, value3] of Object.entries(switches)) {
+      if (typeof value3 !== "boolean") {
+        throw new ConfigError(`${where}.default.${key} must be true or false`);
+      }
+    }
+    fallback = { route: switches.route, reply: switches.reply };
+  }
   const retentionMs = map2.retention === void 0 ? void 0 : parseDuration(map2.retention, `${where}.retention`);
   let exclude;
   try {
@@ -12496,6 +12843,7 @@ function parseSecretary(value2, where) {
   return {
     role,
     chats,
+    ...fallback !== void 0 && { default: fallback },
     deletions,
     refusal,
     ...retentionMs !== void 0 && { retentionMs },
@@ -13828,6 +14176,7 @@ function refuseRenamedKeys(map2, keys, where) {
 }
 __name(refuseRenamedKeys, "refuseRenamedKeys");
 var RUNNER_PROGRESS = ["none", "line", "each"];
+var RELEASE_MODES = ["manual", "ask", "auto"];
 var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
   tool: 10 * 6e4,
@@ -14140,10 +14489,12 @@ function parseRunner(value2, where) {
   if (typeof drafts !== "boolean") {
     throw new ConfigError(`${where}.drafts must be true or false`);
   }
-  const updates = map2.updates ?? true;
-  if (typeof updates !== "boolean") {
-    throw new ConfigError(`${where}.updates must be true or false`);
+  const given = map2.updates ?? true;
+  if (typeof given !== "boolean" && !(typeof given === "string" && RELEASE_MODES.includes(given))) {
+    throw new ConfigError(`${where}.updates must be true, false, ${RELEASE_MODES.join(", ")}`);
   }
+  const updates = given !== false;
+  const releases = typeof given === "string" ? given : "manual";
   const stall = parseRunnerStall(map2.stall, `${where}.stall`);
   const brief = map2.brief ?? false;
   if (typeof brief !== "boolean") {
@@ -14153,6 +14504,7 @@ function parseRunner(value2, where) {
     progress,
     drafts,
     updates,
+    releases,
     stall,
     ...brief && { brief: true }
   };
@@ -14185,7 +14537,7 @@ function withSettings(entry, where, source, read) {
   }
   let raw;
   try {
-    raw = (0, import_yaml2.parse)(text4);
+    raw = (0, import_yaml4.parse)(text4);
   } catch (error) {
     const line = error.linePos?.[0]?.line;
     throw new ConfigError(`${file}: invalid YAML${line === void 0 ? "" : ` at line ${line}`}`);
@@ -14723,12 +15075,12 @@ function resultPage(botName, title, lines, link, tone = "plain") {
 __name(resultPage, "resultPage");
 
 // extensions/github/config-edit.ts
-var import_yaml4 = __toESM(require_dist(), 1);
+var import_yaml6 = __toESM(require_dist(), 1);
 import { readFileSync as readFileSync2 } from "node:fs";
 import { readFile as readFile3 } from "node:fs/promises";
 
 // src/shared/config-edit.ts
-var import_yaml3 = __toESM(require_dist(), 1);
+var import_yaml5 = __toESM(require_dist(), 1);
 import { randomBytes } from "node:crypto";
 import { chmod, open, readFile as readFile2, rename, rm, stat as stat2 } from "node:fs/promises";
 import path3 from "node:path";
@@ -14775,15 +15127,15 @@ __name(writeExclusive, "writeExclusive");
 async function readConfigDocument(file) {
   const original = await readFile2(file, "utf8");
   const info = await stat2(file);
-  const doc = (0, import_yaml3.parseDocument)(original, { keepSourceTokens: false });
+  const doc = (0, import_yaml5.parseDocument)(original, { keepSourceTokens: false });
   if (doc.errors.length > 0) {
     throw new ConfigEditError(`${file} has YAML errors; fix them first`);
   }
   return { original, mode: info.mode, doc };
 }
 __name(readConfigDocument, "readConfigDocument");
-function documentText(doc) {
-  return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+function documentText(doc, original) {
+  return preservingText(original, doc);
 }
 __name(documentText, "documentText");
 async function writeConfigEdit(input) {
@@ -14812,14 +15164,14 @@ __name(writeConfigEdit, "writeConfigEdit");
 // extensions/github/config-edit.ts
 var NEW_ROLE_DISPATCH = "first-available";
 async function configuredAppNames(file, section) {
-  const doc = (0, import_yaml4.parseDocument)(await readFile3(file, "utf8"));
+  const doc = (0, import_yaml6.parseDocument)(await readFile3(file, "utf8"));
   const access2 = accessPath(doc.getIn(section, true), section);
   const apps = doc.getIn([...access2, "apps"], true);
-  return (0, import_yaml4.isSeq)(apps) ? apps.items.flatMap((item) => nameOf(item)) : [];
+  return (0, import_yaml6.isSeq)(apps) ? apps.items.flatMap((item) => nameOf(item)) : [];
 }
 __name(configuredAppNames, "configuredAppNames");
 function nameOf(item) {
-  if (!(0, import_yaml4.isMap)(item)) {
+  if (!(0, import_yaml6.isMap)(item)) {
     return [];
   }
   const name = item.get("name");
@@ -14827,28 +15179,28 @@ function nameOf(item) {
 }
 __name(nameOf, "nameOf");
 function accessPath(bot, section) {
-  if (!(0, import_yaml4.isMap)(bot)) {
+  if (!(0, import_yaml6.isMap)(bot)) {
     throw new ConfigEditError(
       `${section.join(".")} isn't in the config file (a bot from managed-bots.yaml can't take Apps)`
     );
   }
   const legacy = bot.get("github", true);
-  if (legacy !== void 0 && legacy !== null && !((0, import_yaml4.isScalar)(legacy) && legacy.value === null)) {
+  if (legacy !== void 0 && legacy !== null && !((0, import_yaml6.isScalar)(legacy) && legacy.value === null)) {
     return [...section, "github"];
   }
   return [...section, "extensions", "github"];
 }
 __name(accessPath, "accessPath");
 async function readBotSetup(file, section) {
-  const doc = (0, import_yaml4.parseDocument)(await readFile3(file, "utf8"));
+  const doc = (0, import_yaml6.parseDocument)(await readFile3(file, "utf8"));
   const bot = doc.getIn(section, true);
   const access2 = accessPath(bot, section);
   const accessValue = doc.getIn(access2, true)?.toJSON?.();
   const github = isPlain(accessValue) ? accessValue : {};
-  let holder = (0, import_yaml4.isMap)(bot) ? bot.toJSON() : {};
+  let holder = (0, import_yaml6.isMap)(bot) ? bot.toJSON() : {};
   const settings = botSettingsFile(holder, section.join("."), file);
   if (settings !== void 0) {
-    const values = (0, import_yaml4.parseDocument)(await readFile3(settings, "utf8")).toJSON();
+    const values = (0, import_yaml6.parseDocument)(await readFile3(settings, "utf8")).toJSON();
     if (isPlain(values)) {
       holder = { ...holder, ...values };
     }
@@ -14891,11 +15243,11 @@ function check(text4, file, section, settings) {
   if (invalid !== void 0) {
     throw new ConfigEditError(`the bot's section wouldn't load: ${invalid}`);
   }
-  const doc = (0, import_yaml4.parseDocument)(text4);
+  const doc = (0, import_yaml6.parseDocument)(text4);
   const at = accessPath(doc.getIn(section, true), section);
   const node = doc.getIn(at, true);
   try {
-    parseGithubAccess((0, import_yaml4.isMap)(node) ? node.toJSON() : {}, at.join("."), (f) => f);
+    parseGithubAccess((0, import_yaml6.isMap)(node) ? node.toJSON() : {}, at.join("."), (f) => f);
   } catch (error) {
     throw new ConfigEditError(
       `the bot's GitHub section wouldn't load: ${error.message}`
@@ -14905,7 +15257,7 @@ function check(text4, file, section, settings) {
 __name(check, "check");
 function mapAt(doc, at) {
   const node = doc.getIn(at, true);
-  if ((0, import_yaml4.isMap)(node)) {
+  if ((0, import_yaml6.isMap)(node)) {
     return node;
   }
   doc.setIn(at, doc.createNode({}));
@@ -14914,15 +15266,15 @@ function mapAt(doc, at) {
 __name(mapAt, "mapAt");
 function editRepos(doc, at, add, remove) {
   const node = doc.getIn(at, true);
-  if (node !== void 0 && node !== null && !(0, import_yaml4.isSeq)(node) && !isNullScalar(node)) {
+  if (node !== void 0 && node !== null && !(0, import_yaml6.isSeq)(node) && !isNullScalar(node)) {
     throw new ConfigEditError(`${at.join(".")} isn't a list; fix it first`);
   }
   const drop = new Set(remove.map((repo) => repo.toLowerCase()));
   const has = /* @__PURE__ */ __name((item) => {
-    const value2 = (0, import_yaml4.isScalar)(item) ? item.value : item;
+    const value2 = (0, import_yaml6.isScalar)(item) ? item.value : item;
     return typeof value2 === "string" ? value2.toLowerCase() : void 0;
   }, "has");
-  let list3 = (0, import_yaml4.isSeq)(node) ? node : void 0;
+  let list3 = (0, import_yaml6.isSeq)(node) ? node : void 0;
   if (list3 !== void 0) {
     list3.items = list3.items.filter((item) => !drop.has(has(item) ?? ""));
   }
@@ -14944,7 +15296,7 @@ function editRepos(doc, at, add, remove) {
 }
 __name(editRepos, "editRepos");
 function isNullScalar(node) {
-  return (0, import_yaml4.isScalar)(node) && node.value === null;
+  return (0, import_yaml6.isScalar)(node) && node.value === null;
 }
 __name(isNullScalar, "isNullScalar");
 async function addGithubApp(input) {
@@ -14953,14 +15305,14 @@ async function addGithubApp(input) {
   const doc = config.doc;
   const access2 = accessPath(doc.getIn(section, true), section);
   const accessNode = doc.getIn(access2, true);
-  if (accessNode !== void 0 && !(0, import_yaml4.isMap)(accessNode)) {
+  if (accessNode !== void 0 && !(0, import_yaml6.isMap)(accessNode)) {
     doc.setIn(access2, doc.createNode({}));
   }
   const apps = doc.getIn([...access2, "apps"], true);
-  if (apps !== void 0 && apps !== null && !(0, import_yaml4.isSeq)(apps)) {
+  if (apps !== void 0 && apps !== null && !(0, import_yaml6.isSeq)(apps)) {
     throw new ConfigEditError(`${[...access2, "apps"].join(".")} isn't a list; fix it first`);
   }
-  if ((0, import_yaml4.isSeq)(apps)) {
+  if ((0, import_yaml6.isSeq)(apps)) {
     if (apps.items.some((item) => nameOf(item).includes(entry.name))) {
       throw new ConfigEditError(`the bot already has a GitHub App named ${entry.name}`);
     }
@@ -14971,9 +15323,9 @@ async function addGithubApp(input) {
   let webhookSecret = "none";
   if (input.webhookSecretFile !== void 0) {
     const webhooks = doc.getIn([...section, "webhooks"], true);
-    if ((0, import_yaml4.isMap)(webhooks)) {
+    if ((0, import_yaml6.isMap)(webhooks)) {
       const github = webhooks.get("github", true);
-      if (github === void 0 || github === null || (0, import_yaml4.isScalar)(github) && github.value === null) {
+      if (github === void 0 || github === null || (0, import_yaml6.isScalar)(github) && github.value === null) {
         doc.setIn(
           [...section, "webhooks", "github"],
           doc.createNode({ "secret-file": input.webhookSecretFile })
@@ -14997,11 +15349,11 @@ async function addGithubApp(input) {
       edit: edits[0],
       base: [...section]
     };
-    if ((0, import_yaml4.isMap)(bot) && !bot.has("roles")) {
+    if ((0, import_yaml6.isMap)(bot) && !bot.has("roles")) {
       const settings2 = botSettingsFile(bot.toJSON(), section.join("."), file);
       if (settings2 !== void 0) {
         const read = await readConfigDocument(settings2);
-        if ((0, import_yaml4.isMap)(read.doc.contents) && read.doc.contents.has("roles")) {
+        if ((0, import_yaml6.isMap)(read.doc.contents) && read.doc.contents.has("roles")) {
           const edit2 = { file: settings2, ...read, text: "" };
           edits.push(edit2);
           target = { edit: edit2, base: [] };
@@ -15020,7 +15372,7 @@ async function addGithubApp(input) {
     mapAt(holder, at).set("github-app", entry.name);
   }
   for (const edit2 of edits) {
-    edit2.text = documentText(edit2.doc);
+    edit2.text = documentText(edit2.doc, edit2.original);
   }
   const [main, settings] = edits;
   const settingsText = settings === void 0 ? void 0 : { file: settings.file, text: settings.text };
@@ -17362,7 +17714,11 @@ function appForm(deps) {
     const modeProblem = deps.creator.modeProblem(state.mode);
     return [
       { button: "\u{1F4DB} Name", line: nameLine(state), open: { id: "name" } },
-      { button: "\u{1F464} Owner", line: `\u{1F464} <b>Owner</b>: ${owner}`, open: /* @__PURE__ */ __name((ctx) => openOwner(ctx), "open") },
+      {
+        button: state.owner.kind === "org" ? `\u{1F464} Owner: ${state.owner.org}` : "\u{1F464} Owner: you",
+        line: `\u{1F464} <b>Owner</b>: ${owner}${state.owner.kind === "org" ? "" : " <i>(or an organization you administer)</i>"}`,
+        open: /* @__PURE__ */ __name((ctx) => openOwner(ctx), "open")
+      },
       {
         button: "\u{1F3AF} Purpose",
         line: `\u{1F3AF} <b>Purpose</b>: ${state.presets.join(", ")}`,
@@ -17468,6 +17824,8 @@ function appForm(deps) {
           head("Who owns the App"),
           "",
           "Your own account, or an organization you administer. GitHub's page must be signed in as that account (or an admin of it).",
+          "",
+          "An organization that isn't listed: press \u270D\uFE0F Organization and type its login.",
           ...state.login === void 0 ? [
             "",
             "Your GitHub login isn't known (you haven't signed in to GitHub through the bot): type it, so the form can tell you which account GitHub expects."
@@ -17481,13 +17839,11 @@ function appForm(deps) {
                 c.state.owner = { kind: "me" };
                 c.home();
               }, "run")
-            }
+            },
+            { text: "\u270D\uFE0F Organization", run: /* @__PURE__ */ __name((c) => c.ask(typedOrg), "run") }
           ],
           ...pagedRows(orgs, []),
-          [
-            { text: "\u270D\uFE0F My login", run: /* @__PURE__ */ __name((c) => c.ask(typedLogin), "run") },
-            { text: "\u270D\uFE0F Organization", run: /* @__PURE__ */ __name((c) => c.ask(typedOrg), "run") }
-          ]
+          [{ text: "\u270D\uFE0F My login", run: /* @__PURE__ */ __name((c) => c.ask(typedLogin), "run") }]
         ]
       };
     }, "owner"),
@@ -19284,8 +19640,8 @@ function importHandoff(data, storage, users) {
   return counts;
 }
 __name(importHandoff, "importHandoff");
-function value(row, column) {
-  const found = row[column];
+function value(row, column2) {
+  const found = row[column2];
   return typeof found === "string" || typeof found === "number" ? found : null;
 }
 __name(value, "value");
@@ -19843,7 +20199,7 @@ var GithubUserStore = class {
   constructor(db) {
     this.#db = db;
     const columns = db.prepare("PRAGMA table_info(github_users)").all();
-    if (columns.length > 0 && !columns.some((column) => column.name === "github_app")) {
+    if (columns.length > 0 && !columns.some((column2) => column2.name === "github_app")) {
       db.exec("ALTER TABLE github_users ADD COLUMN github_app TEXT");
     }
   }

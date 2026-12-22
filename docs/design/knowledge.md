@@ -113,6 +113,10 @@ Each kind has a lifetime, set in the config or left to the model:
   GitHub's events carry little to extract, but they are good at this (the owner's observation);
 - **judged:** the extractor decides, when it sees the concern resolved or abandoned.
 
+Besides, a kind may have a **max-age**: a concern not seen for that long ends whatever its
+lifetime says, so that a judged one no later message resolved (a backfill of years of history
+holds many) doesn't stay live for good.
+
 An ended concern leaves the registry's live view. Whether ended decisions are kept as history is
 outside this design.
 
@@ -220,8 +224,12 @@ reaching the other session is `session_send`, as now.
   is no better than the session's own knowledge.
 - **Related concerns on delivery** (later, if dogfooding shows it helps): a message delivered to a
   session can name the conversations elsewhere that share its concerns.
-- **`/concerns`** in Telegram, for the owner: the project's live concerns, by kind, with their
-  parties; it may filter by a party.
+- **`/concerns`** in Telegram, for the owner: a dialogue on the switchboard's form engine (as
+  `/sessions` is) that browses a project's live concerns, the latest seen first, paged, with
+  filters by kind, last seen and party that combine, the parties with their counts, and a
+  concern's details; viewing only. With filter words it prints the same list as text (the latest
+  seen first, or by kind). The party listing is one pass over the live concerns by the
+  `(project, state, last_seen)` index, each concern's parties by their key.
 
 ## Where this leads
 

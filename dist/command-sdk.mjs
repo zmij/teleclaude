@@ -73,8 +73,48 @@ function connect(input = process.stdin, output = process.stdout) {
   __name(call, "call");
   function makeClient(invocation) {
     const storage = /* @__PURE__ */ __name((op, args, scope) => call("storage", { op, ...args, ...scope !== void 0 && { scope } }), "storage");
+    const appStorage = /* @__PURE__ */ __name((op, ns, args, options = {}) => call("appStorage", {
+      op,
+      ns,
+      ...args,
+      ...options.user !== void 0 && { user: options.user },
+      ...options.chat !== void 0 && { chat: options.chat },
+      ...options.thread !== void 0 && { thread: options.thread },
+      ...options.chatInstance !== void 0 && { chatInstance: options.chatInstance }
+    }), "appStorage");
     return {
       invocation,
+      answer: /* @__PURE__ */ __name(async (body, status) => {
+        await call("answer", {
+          ...body !== void 0 && { body },
+          ...status !== void 0 && { status }
+        });
+      }, "answer"),
+      app: {
+        storage: {
+          get: /* @__PURE__ */ __name((ns, key, options) => appStorage("get", ns, { key }, options), "get"),
+          set: /* @__PURE__ */ __name((ns, key, value, options) => appStorage("set", ns, { key, value }, options), "set"),
+          delete: /* @__PURE__ */ __name((ns, key, options) => appStorage("delete", ns, { key }, options), "delete"),
+          list: /* @__PURE__ */ __name((ns, options = {}) => {
+            const { prefix, limit, ...whose } = options;
+            return appStorage(
+              "list",
+              ns,
+              { ...prefix !== void 0 && { prefix }, ...limit !== void 0 && { limit } },
+              whose
+            );
+          }, "list"),
+          incr: /* @__PURE__ */ __name((ns, key, by, options) => appStorage("incr", ns, { key, ...by !== void 0 && { by } }, options), "incr"),
+          append: /* @__PURE__ */ __name((ns, key, value, options) => appStorage("append", ns, { key, value }, options), "append")
+        },
+        push: /* @__PURE__ */ __name((channel, type, data, options = {}) => call("appPush", {
+          channel,
+          type,
+          ...data !== void 0 && { data },
+          ...options.user !== void 0 && { user: options.user },
+          ...options.access !== void 0 && { access: options.access }
+        }), "push")
+      },
       send: /* @__PURE__ */ __name((text, options = {}) => call("send", { text, ...options }), "send"),
       reply: /* @__PURE__ */ __name((text, options = {}) => call("send", { text, ...options, reply: true }), "reply"),
       edit: /* @__PURE__ */ __name((message, options) => call("edit", { message, ...options }), "edit"),
@@ -162,16 +202,22 @@ var HANDLER_OF = {
   "dialog-end": "dialogEnd",
   restarted: "restarted",
   job: "job",
-  timer: "timer"
+  timer: "timer",
+  "app-request": "appRequest"
 };
 async function dispatch(client, handler) {
-  if (typeof handler === "function") {
-    await handler(client);
-    return;
-  }
-  const chosen = handler[HANDLER_OF[client.invocation.kind] ?? "command"];
+  const chosen = typeof handler === "function" ? handler : handler[HANDLER_OF[client.invocation.kind] ?? "command"];
   if (chosen !== void 0) {
-    await chosen(client);
+    const returned = await chosen(client);
+    if (client.invocation.kind === "app-request" && returned !== void 0) {
+      try {
+        await client.answer(returned);
+      } catch (error) {
+        if (!/answered already/.test(error.message)) {
+          throw error;
+        }
+      }
+    }
   } else if (client.invocation.kind === "inline") {
     await client.inline.answer([]);
   }
