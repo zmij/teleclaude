@@ -21,6 +21,8 @@ interface Fake {
   configured?: LazyBackfill;
   follows: string[];
   progress: string[];
+  /** The dialogues following the owner's run. */
+  ended: Set<(html: string) => void>;
 }
 
 function setup(overrides: Partial<Fake> = {}) {
@@ -33,6 +35,7 @@ function setup(overrides: Partial<Fake> = {}) {
     lazy: { on: false },
     follows: [],
     progress: [],
+    ended: new Set(),
     ...overrides,
   };
   const messages = new Map<number, FormMessage>();
@@ -88,7 +91,16 @@ function setup(overrides: Partial<Fake> = {}) {
     stop: () => {
       const was = fake.running !== undefined;
       delete fake.running;
+      if (was) {
+        for (const ended of [...fake.ended]) {
+          ended("⏹ Stopped by you.");
+        }
+      }
       return was;
+    },
+    whenEnded: (ended) => {
+      fake.ended.add(ended);
+      return () => fake.ended.delete(ended);
     },
     lazy: {
       configured: () => fake.configured,
@@ -132,8 +144,17 @@ function setup(overrides: Partial<Fake> = {}) {
       await engine.idle();
     }
   };
+  /** The owner's run ends by itself, with this closing line. */
+  const end = async (html: string): Promise<void> => {
+    delete fake.running;
+    for (const ended of [...fake.ended]) {
+      ended(html);
+    }
+    await engine.idle();
+  };
   return {
     fake,
+    end,
     pick,
     open: async (threadId?: number) => {
       await engine.open({
@@ -215,11 +236,6 @@ describe("/backfill", () => {
       running: "📥 Backfill of 1 chat(s) · ⏳ Telegram asked to wait 28 s",
     });
     await dialogue.open();
-    await dialogue.press("👥 People: 0");
-    await dialogue.press("👥 Choose people");
-    await dialogue.pick([{ id: 501 }]);
-    expect(dialogue.text()).not.toContain("%d");
-    await dialogue.press("⬅️ Done");
     expect(dialogue.text()).toContain("Telegram asked to wait 28 s");
     expect(dialogue.text()).not.toContain("%d");
   });
@@ -268,8 +284,37 @@ describe("/backfill", () => {
     ]);
     expect(dialogue.text()).toContain("The backfill started");
     expect(dialogue.text()).toContain("📥 Backfill of 2 chat(s)");
+    // While it runs, Stop alone stays; stopped, the message keeps no buttons.
+    expect(dialogue.buttons()).toEqual(["⏹ Stop the backfill"]);
     await dialogue.press("⏹ Stop the backfill");
     expect(dialogue.text()).toContain("The backfill is stopped");
+    expect(dialogue.buttons()).toEqual([]);
+    expect(dialogue.fake.ended.size).toBe(0);
+  });
+
+  it("drops every button once the run ends by itself, with its closing line", async () => {
+    const dialogue = setup();
+    await dialogue.open();
+    await dialogue.press("👥 People: 0");
+    await dialogue.press("👥 Choose people");
+    await dialogue.pick([{ id: 11, firstName: "Person", lastName: "11" }]);
+    await dialogue.press("⬅️ Done");
+    await dialogue.press("➡️ Review and start");
+    await dialogue.press("📥 Start");
+    expect(dialogue.buttons()).toEqual(["⏹ Stop the backfill"]);
+    await dialogue.end("✅ Done.");
+    expect(dialogue.text()).toContain("✅ Done.");
+    expect(dialogue.buttons()).toEqual([]);
+    expect(dialogue.fake.ended.size).toBe(0);
+  });
+
+  it("opened while the owner's run goes on: shows it with Stop alone, then no buttons", async () => {
+    const dialogue = setup({ running: "📥 Backfill of 3 chat(s)" });
+    await dialogue.open();
+    expect(dialogue.text()).toContain("📥 Backfill of 3 chat(s)");
+    expect(dialogue.buttons()).toEqual(["⏹ Stop the backfill"]);
+    await dialogue.end("✅ Done.");
+    expect(dialogue.buttons()).toEqual([]);
   });
 
   it("shows the knowledge work's progress", async () => {

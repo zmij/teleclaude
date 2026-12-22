@@ -168,6 +168,7 @@ import type {
   BusinessMessageEvent,
   SecretaryHistoryPage,
   SecretaryResult,
+  SecretarySwitches,
 } from "../shared/secretary.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
@@ -996,6 +997,8 @@ export interface SwitchboardServerOptions {
     chats(): BusinessChatSummary[];
     /** A page of one chat's record (both sources), oldest first. */
     history(chatId: number, page: SecretaryHistoryPage): SecretaryResult | Promise<SecretaryResult>;
+    /** The switches of the chats not listed (`secretary.default`, or the owner's runtime one). */
+    defaults?(): SecretarySwitches;
     reply(chatId: number, text: string): Promise<number>;
     /**
      * Transcribes a recorded voice or video note (live or backfilled) with the bot's
@@ -15313,7 +15316,13 @@ export class SwitchboardServer {
             type: "response",
             id,
             ok: true,
-            secretary: { action: "chats", chats: secretary.chats() },
+            secretary: {
+              action: "chats",
+              chats: secretary.chats(),
+              ...(secretary.defaults !== undefined && {
+                default: secretary.defaults(),
+              }),
+            },
           });
           return;
         case "history":

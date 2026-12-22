@@ -50,7 +50,7 @@ export const APPS_SCHEMA = `
 
 /**
  * Mini App storage (schema 34): the values apps keep, per namespace and
- * scope (`""` for the app, the user id for per-person namespaces). Values
+ * scope (`""` for the app, the user id for per-person namespaces, the chat for per-chat ones: chatScopeKey). Values
  * are JSON text; `bytes` counts the key and the value, for the app's cap.
  * Survives new versions and moves; goes when the app is forgotten (a week
  * after discard).
@@ -112,10 +112,50 @@ export const APP_SESSION_LAUNCH_COLUMNS: readonly (readonly [string, string])[] 
   ["chat_instance", "ALTER TABLE app_sessions ADD COLUMN chat_instance TEXT"],
 ];
 
+/**
+ * Schema 81: the chats and topics an app's links were posted in
+ * (docs/apps.md#links-that-know-their-chat). A link the switchboard posts in a chat
+ * carries one of these tokens in its `startapp`; a launch from it opens the app
+ * from the token's chat and topic. One token per app, chat and topic, reused for
+ * every link there. Not a secret (everyone in the chat sees it), but random, so
+ * no one can make one up for a chat. Kept while the app is (a discarded one may
+ * come back); goes when the app is forgotten, with its storage.
+ */
+export const APP_CHAT_LINKS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS app_chat_links (
+    token       TEXT    PRIMARY KEY,
+    app         TEXT    NOT NULL,
+    chat_id     INTEGER NOT NULL,
+    thread_id   INTEGER,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS app_chat_links_by_chat ON app_chat_links (app, chat_id, thread_id);
+`;
+
+/**
+ * Schema 81: a launch's topic (only a link token knows it), and where its chat
+ * came from: `link` (a token) or `telegram` (the launch data's own chat).
+ */
+export const APP_SESSION_LINK_COLUMNS: readonly (readonly [string, string])[] = [
+  ["thread_id", "ALTER TABLE app_sessions ADD COLUMN thread_id INTEGER"],
+  ["chat_via", "ALTER TABLE app_sessions ADD COLUMN chat_via TEXT"],
+];
+
+/** A link token's app, chat and topic. */
+export interface AppChatLink {
+  app: string;
+  chatId: number;
+  threadId?: number;
+}
+
 /** Where a Telegram launch opened an app from, as far as its launch data said. */
 export interface AppLaunchChat {
-  /** The chat's id: only attachment-menu launches report it. */
+  /** The chat's id: attachment-menu launches report it, link tokens name it. */
   chatId?: number;
+  /** The topic: only a link token posted in one names it. */
+  threadId?: number;
+  /** Where `chatId` came from: a link token, or Telegram's launch data. */
+  chatVia?: "link" | "telegram";
   /** `sender`, `private`, `group`, `supergroup` or `channel` (link launches). */
   chatType?: string;
   /** Telegram's id of that chat for this bot's Mini Apps (link launches). */
@@ -312,7 +352,41 @@ export class AppStore {
     this.#db.prepare("DELETE FROM apps WHERE id = ?").run(id);
     this.#db.prepare("DELETE FROM app_storage WHERE app = ?").run(id);
     this.#db.prepare("DELETE FROM app_channels WHERE app = ?").run(id);
+    this.#db.prepare("DELETE FROM app_chat_links WHERE app = ?").run(id);
     this.revoke(id);
+  }
+
+  /** The token of an app's links in a chat (and topic), if one was issued. */
+  chatLinkToken(app: string, chatId: number, threadId: number | undefined): string | undefined {
+    const row = this.#db
+      .prepare(
+        "SELECT token FROM app_chat_links WHERE app = ? AND chat_id = ? AND thread_id IS ? ORDER BY created_at, rowid LIMIT 1",
+      )
+      .get(app, chatId, threadId ?? null) as { token: string } | undefined;
+    return row?.token;
+  }
+
+  /** Records a new link token. */
+  addChatLink(token: string, link: AppChatLink, at: number): void {
+    this.#db
+      .prepare(
+        "INSERT INTO app_chat_links (token, app, chat_id, thread_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(token, link.app, link.chatId, link.threadId ?? null, at);
+  }
+
+  /** What a link token names, if it is one of ours. */
+  chatLink(token: string): AppChatLink | undefined {
+    const row = this.#db
+      .prepare("SELECT app, chat_id, thread_id FROM app_chat_links WHERE token = ?")
+      .get(token) as { app: string; chat_id: number; thread_id: number | null } | undefined;
+    return row === undefined
+      ? undefined
+      : {
+          app: row.app,
+          chatId: row.chat_id,
+          ...(row.thread_id !== null && { threadId: row.thread_id }),
+        };
   }
 
   /** A named event channel's access, if the session has given it. */
@@ -509,7 +583,7 @@ export class AppStore {
   addSession(hash: string, session: AppSession): void {
     this.#db
       .prepare(
-        "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at, via, chat_id, chat_type, chat_instance) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO app_sessions (token_hash, app, user_id, param, created_at, last_at, via, chat_id, chat_type, chat_instance, thread_id, chat_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         hash,
@@ -522,13 +596,15 @@ export class AppStore {
         session.launch?.chatId ?? null,
         session.launch?.chatType ?? null,
         session.launch?.chatInstance ?? null,
+        session.launch?.threadId ?? null,
+        session.launch?.chatVia ?? null,
       );
   }
 
   session(hash: string): AppSession | undefined {
     const row = this.#db
       .prepare(
-        "SELECT app, user_id, param, created_at, last_at, via, chat_id, chat_type, chat_instance FROM app_sessions WHERE token_hash = ?",
+        "SELECT app, user_id, param, created_at, last_at, via, chat_id, chat_type, chat_instance, thread_id, chat_via FROM app_sessions WHERE token_hash = ?",
       )
       .get(hash) as
       | {
@@ -541,6 +617,8 @@ export class AppStore {
           chat_id: number | null;
           chat_type: string | null;
           chat_instance: string | null;
+          thread_id: number | null;
+          chat_via: string | null;
         }
       | undefined;
     if (row === undefined) {
@@ -550,6 +628,11 @@ export class AppStore {
       ...(row.chat_id !== null && { chatId: row.chat_id }),
       ...(row.chat_type !== null && { chatType: row.chat_type }),
       ...(row.chat_instance !== null && { chatInstance: row.chat_instance }),
+      ...(row.thread_id !== null && { threadId: row.thread_id }),
+      // Sessions from before schema 81 only had Telegram's own chat.
+      ...(row.chat_id !== null && {
+        chatVia: row.chat_via === "link" ? ("link" as const) : ("telegram" as const),
+      }),
     };
     return {
       app: row.app,

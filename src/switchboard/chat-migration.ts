@@ -83,6 +83,8 @@ export const CHAT_COLUMNS: readonly { table: string; column: string; keyed?: tru
   { table: "widgets", column: "chat_id" },
   // Where a Telegram launch opened an app from: its server code posts there.
   { table: "app_sessions", column: "chat_id" },
+  // The chat an app's link was posted in: launches from it open the app from there.
+  { table: "app_chat_links", column: "chat_id" },
 ];
 
 /**
@@ -169,6 +171,16 @@ export function rekeyChat(db: DatabaseSync, from: number, to: number): Record<st
       .run(`${to}:`, prefix.length + 1, prefix.length, prefix);
     count("made_by", made.changes);
     db.prepare("DELETE FROM made_by WHERE substr(key, 1, ?) = ?").run(prefix.length, prefix);
+    // Apps' per-chat storage: scope keys `c<chat>` and `c<chat>/<topic>` (chatScopeKey).
+    const scope = `c${from}`;
+    const inChat = "(scope_key = ? OR substr(scope_key, 1, ?) = ?)";
+    const kept = db
+      .prepare(
+        `UPDATE OR IGNORE app_storage SET scope_key = ? || substr(scope_key, ?) WHERE ${inChat}`,
+      )
+      .run(`c${to}`, scope.length + 1, scope, scope.length + 1, `${scope}/`);
+    count("app_storage", kept.changes);
+    db.prepare(`DELETE FROM app_storage WHERE ${inChat}`).run(scope, scope.length + 1, `${scope}/`);
     for (const { table, key, column } of CHAT_JSON_COLUMNS) {
       const rows = db
         .prepare(`SELECT "${key}" AS k, "${column}" AS v FROM "${table}" WHERE "${column}" LIKE ?`)

@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type AppSpec, DAY_MS, maySendTo, parseAppSpec } from "../shared/apps.js";
+import { type AppSpec, DAY_MS, DIRECT_LINK_MAIN, maySendTo, parseAppSpec } from "../shared/apps.js";
 import { Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import { AppsHttp } from "./apps-http.js";
-import { AppsService, type LinkDelivery } from "./apps-service.js";
+import { AppsService, hashToken, type LinkDelivery, type SharedLinkPost } from "./apps-service.js";
 import { CodeCommands, type RunTarget } from "./code-commands.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { MessageStore } from "./store.js";
@@ -63,6 +63,7 @@ interface Harness {
   server: WebhookServer;
   base: string;
   links: LinkDelivery[];
+  posts: SharedLinkPost[];
   sent: { target: RunTarget; text: string }[];
   media: { target: RunTarget; files: { path: string; kind?: string }[] }[];
   spans: SpanRecord[];
@@ -103,6 +104,7 @@ beforeEach(async () => {
     },
   });
   const links: LinkDelivery[] = [];
+  const posts: SharedLinkPost[] = [];
   const service = new AppsService({
     config: {
       publicUrl: PUBLIC_URL,
@@ -110,6 +112,11 @@ beforeEach(async () => {
       maxAppBytes: 1024 * 1024,
       unusedAfterMs: 7 * DAY_MS,
       permanent: [],
+      directLink: DIRECT_LINK_MAIN,
+    },
+    botUsername: () => "game_bot",
+    postShared: async (post) => {
+      posts.push(post);
     },
     basePath: "/tlc",
     dir: path.join(root, "apps"),
@@ -144,6 +151,7 @@ beforeEach(async () => {
     server,
     base: `http://127.0.0.1:${server.port}`,
     links,
+    posts,
     sent,
     media,
     spans,
@@ -294,8 +302,12 @@ describe("the manifest's server code", () => {
 
   it("lets server code post where the app was opened from, and where send lists", () => {
     const spec = { send: [{ chat: GROUP, topic: TOPIC }, { chat: -5 }] };
-    expect(maySendTo(spec, 77, 77, undefined)).toBe(true);
-    expect(maySendTo(spec, 77, 77, 3)).toBe(false);
+    expect(maySendTo(spec, { chat: 77 }, 77, undefined)).toBe(true);
+    expect(maySendTo(spec, { chat: 77 }, 77, 3)).toBe(false);
+    // Opened by a link posted in a topic: that topic, not the rest of the chat.
+    expect(maySendTo(spec, { chat: -77, topic: 3 }, -77, 3)).toBe(true);
+    expect(maySendTo(spec, { chat: -77, topic: 3 }, -77, undefined)).toBe(false);
+    expect(maySendTo(spec, { chat: -77, topic: 3 }, -77, 4)).toBe(false);
     expect(maySendTo(spec, undefined, GROUP, TOPIC)).toBe(true);
     expect(maySendTo(spec, undefined, GROUP, undefined)).toBe(false);
     expect(maySendTo(spec, undefined, GROUP, 58)).toBe(false);
@@ -436,7 +448,7 @@ describe("code routes", () => {
     const cookie = await enter("game");
     const response = await api("game", "api/draw", cookie, {});
     expect(await response.json()).toEqual([
-      expect.stringMatching(/^give chat: Telegram didn't say/),
+      expect.stringMatching(/^give chat: neither its link nor Telegram said/),
       { messages: [101] },
       expect.stringMatching(/^this app may not post to -1001: only to the chat it was opened from/),
       expect.stringMatching(/^this app may not post to -999/),
@@ -469,10 +481,18 @@ describe("code routes", () => {
     const body = (await response.json()) as Record<string, Record<string, unknown>>;
     expect(body.sent).toEqual({ messages: [101] });
     expect(body.chat).toEqual({ id: GROUP, type: "supergroup" });
-    expect(body.app).toMatchObject({ chatType: "supergroup", chatInstance: "-4242" });
+    expect(body.app).toMatchObject({
+      chatType: "supergroup",
+      chatInstance: "-4242",
+      chatVia: "telegram",
+    });
     expect(h.sent.map(({ target }) => [target.chatId, target.threadId])).toEqual([
       [GROUP, undefined],
     ]);
+    await expect.poll(() => h.spans.some((span) => span.kind === "server")).toBe(true);
+    expect(
+      h.spans.find((span) => span.kind === "server")?.attributes["teleclaude.app.chat_via"],
+    ).toBe("telegram");
   });
 
   it("pushes to its own app's live channels", async () => {
@@ -505,6 +525,8 @@ describe("code routes", () => {
         "teleclaude.app": "game",
         "teleclaude.app.route": "draw",
         "teleclaude.app.handler": "code",
+        // An entry link: no chat at all.
+        "teleclaude.app.chat_via": "none",
       },
     });
     expect(run).toMatchObject({
@@ -555,10 +577,383 @@ describe("the store", () => {
       chatId: GROUP,
       chatType: "supergroup",
       chatInstance: "-1",
+      chatVia: "telegram",
     });
     upgraded.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
     check.close();
+  });
+
+  it("upgrades a schema 80 database: no link tokens, its sessions' chats were Telegram's", () => {
+    const file = path.join(h.root, "old.sqlite");
+    const store = MessageStore.open(file);
+    store.apps.addSession("before", {
+      app: "game",
+      userId: OWNER,
+      createdAt: 1,
+      lastAt: 1,
+      telegram: true,
+      launch: { chatId: GROUP, chatType: "supergroup" },
+    });
+    store.close();
+    const db = new DatabaseSync(file);
+    db.exec(`
+      DROP TABLE app_chat_links;
+      ALTER TABLE app_sessions DROP COLUMN thread_id;
+      ALTER TABLE app_sessions DROP COLUMN chat_via;
+      PRAGMA user_version = 80;
+    `);
+    db.close();
+    const upgraded = MessageStore.open(file);
+    expect(upgraded.apps.session("before")?.launch).toEqual({
+      chatId: GROUP,
+      chatType: "supergroup",
+      chatVia: "telegram",
+    });
+    upgraded.apps.addChatLink(
+      `tc${"a".repeat(32)}`,
+      { app: "game", chatId: GROUP, threadId: 5 },
+      2,
+    );
+    expect(upgraded.apps.chatLink(`tc${"a".repeat(32)}`)).toEqual({
+      app: "game",
+      chatId: GROUP,
+      threadId: 5,
+    });
+    expect(upgraded.apps.chatLinkToken("game", GROUP, 5)).toBe(`tc${"a".repeat(32)}`);
+    expect(upgraded.apps.chatLinkToken("game", GROUP, undefined)).toBeUndefined();
+    upgraded.apps.addSession("after", {
+      app: "game",
+      userId: FRIEND,
+      createdAt: 2,
+      lastAt: 2,
+      telegram: true,
+      launch: { chatId: GROUP, threadId: 5, chatVia: "link", chatInstance: "-1" },
+    });
+    expect(upgraded.apps.session("after")?.launch).toEqual({
+      chatId: GROUP,
+      threadId: 5,
+      chatVia: "link",
+      chatInstance: "-1",
+    });
+    upgraded.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
+    check.close();
+  });
+});
+
+/** The start parameter of a link. */
+const startOf = (url: string) => new URL(url).searchParams.get("startapp") as string;
+
+/** Signs in through the service as a direct-link launch: the cookie and the session. */
+async function launchLink(startParam: string, extra: Record<string, string> = {}, via?: string) {
+  const fields: Record<string, string> = {
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    user: JSON.stringify({ id: FRIEND, first_name: "Ann" }),
+    start_param: startParam,
+    chat_type: "supergroup",
+    chat_instance: "-4242",
+    ...extra,
+  };
+  const check = Object.keys(fields)
+    .sort()
+    .map((key) => `${key}=${fields[key]}`)
+    .join("\n");
+  const hash = createHmac("sha256", KEY).update(check).digest("hex");
+  // The bot's launcher (the start parameter names the app), as `/_tc/launch` runs it.
+  const outcome = await h.service.launchByLink(
+    new URLSearchParams({ ...fields, hash }).toString(),
+    undefined,
+    via,
+  );
+  if (!("token" in outcome)) {
+    throw new Error("status" in outcome ? outcome.message : "no app chosen");
+  }
+  return {
+    cookie: `tc_${outcome.app.id}=${outcome.token}`,
+    session: h.store.apps.session(hashToken(outcome.token)),
+  };
+}
+
+describe("links that know their chat", () => {
+  it("posts a link whose token names the group and topic, the same one each time", async () => {
+    await publish("game", gameManifest(), { "server/main.mjs": handler("") });
+    await h.service.run(
+      { kind: "link", app: "game", shared: true, chatId: GROUP, threadId: TOPIC, param: "p1" },
+      "session test",
+    );
+    await h.service.run(
+      { kind: "link", app: "game", shared: true, chatId: GROUP, threadId: TOPIC },
+      "session test",
+    );
+    await h.service.run({ kind: "link", app: "game", shared: true, chatId: GROUP }, "session test");
+    const [first, again, general] = h.posts.map((post) => startOf(post.url));
+    expect(first).toMatch(/^game__tc[0-9a-f]{32}__p1$/);
+    const token = (first as string).split("__")[1] as string;
+    expect(again).toBe(`game__${token}`);
+    // Outside the topic: a token of its own, never derived from the chat.
+    expect(general).toMatch(/^game__tc[0-9a-f]{32}$/);
+    expect(general).not.toContain(token);
+    expect(general).not.toContain(String(GROUP));
+    expect(h.store.apps.chatLink(token)).toEqual({ app: "game", chatId: GROUP, threadId: TOPIC });
+    // An app button in that topic carries the same token.
+    const button = h.service.appButton("game", GROUP, TOPIC);
+    expect(button).toEqual({ url: `https://t.me/game_bot?startapp=game__${token}` });
+  });
+
+  it("opens the app from the link's chat and topic, and strips the token from its param", async () => {
+    await publish("game", gameManifest(), {
+      "server/main.mjs": handler(`
+        const results = [];
+        results.push(await call("send", { text: "default" }));
+        results.push(await call("send", { text: "same chat", chat: ${GROUP} }));
+        results.push(await call("send", { text: "general", chat: ${GROUP}, thread: 1 }));
+        await call("answer", { body: { results: results.map((r) => r.ok ? r.result : r.error),
+          chat: inv.chat, thread: inv.thread, app: inv.app } });
+      `),
+    });
+    await h.service.run(
+      { kind: "link", app: "game", shared: true, chatId: GROUP, threadId: TOPIC, param: "p1" },
+      "session test",
+    );
+    const start = startOf(h.posts[0]?.url as string);
+    // Tapped in another chat (a forwarded link): it is still the group's.
+    const { cookie, session } = await launchLink(start, { chat_type: "private" });
+    expect(session?.param).toBe("p1");
+    expect(session?.launch).toEqual({
+      chatId: GROUP,
+      threadId: TOPIC,
+      chatVia: "link",
+      chatType: "private",
+      chatInstance: "-4242",
+    });
+    const response = await api("game", "api/draw", cookie, {});
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.results).toEqual([
+      { messages: [101] },
+      { messages: [102] },
+      expect.stringMatching(/^this app may not post to -1001 \(topic 1\)/),
+    ]);
+    expect(body.chat).toEqual({ id: GROUP, type: "group" });
+    expect(body.thread).toBe(TOPIC);
+    expect(body.app).toMatchObject({ chatVia: "link", chatInstance: "-4242" });
+    expect(h.sent.map(({ target, text }) => [target.chatId, target.threadId, text])).toEqual([
+      [GROUP, TOPIC, "default"],
+      [GROUP, TOPIC, "same chat"],
+    ]);
+    // The route's span says where the chat came from, never which chat.
+    await expect.poll(() => h.spans.some((span) => span.kind === "server")).toBe(true);
+    const route = h.spans.find((span) => span.kind === "server");
+    expect(route?.attributes["teleclaude.app.chat_via"]).toBe("link");
+    expect(JSON.stringify(h.spans)).not.toContain(String(GROUP));
+  });
+
+  it("passes a parameter that is no token of this app's through untouched", async () => {
+    await publish("game", gameManifest(), { "server/main.mjs": handler("") });
+    await publish("other", gameManifest(), { "server/main.mjs": handler("") });
+    const theirs = h.service.chatLinkToken("other", GROUP, TOPIC);
+    const unknown = `tc${"0".repeat(32)}`;
+    for (const param of [`${theirs}__x`, unknown, "line-42"]) {
+      const { session } = await launchLink(`game__${param}`);
+      expect(session?.param).toBe(param);
+      expect(session?.launch).toEqual({ chatType: "supergroup", chatInstance: "-4242" });
+    }
+  });
+
+  it("carries the token through an app's own /newapp link, whose start parameter is the app's", async () => {
+    await publish("game", gameManifest(), { "server/main.mjs": handler("") });
+    await h.service.run(
+      { kind: "direct_link_set", app: "game", name: "game_board" },
+      "session test",
+    );
+    await h.service.run(
+      { kind: "link", app: "game", shared: true, chatId: GROUP, param: "round-2" },
+      "session test",
+    );
+    const url = h.posts.at(-1)?.url as string;
+    expect(url).toMatch(
+      /^https:\/\/t\.me\/game_bot\/game_board\?startapp=tc[0-9a-f]{32}__round-2$/,
+    );
+    const { session } = await launchLink(startOf(url), {}, "game");
+    expect(session?.param).toBe("round-2");
+    expect(session?.launch).toMatchObject({ chatId: GROUP, chatVia: "link" });
+    expect(session?.launch?.threadId).toBeUndefined();
+  });
+
+  it("forgets an app's tokens with the app, not when it is discarded", async () => {
+    await publish("game", gameManifest(), { "server/main.mjs": handler("") });
+    const token = h.service.chatLinkToken("game", GROUP);
+    expect(h.service.chatLinkToken("game", GROUP)).toBe(token);
+    await h.service.run({ kind: "discard", app: "game" }, "session test");
+    expect(h.store.apps.chatLink(token)).toEqual({ app: "game", chatId: GROUP });
+    h.store.apps.remove("game");
+    expect(h.store.apps.chatLink(token)).toBeUndefined();
+  });
+});
+
+describe("chat storage", () => {
+  /** A game whose board is kept per chat, written by the players' pages. */
+  const boardManifest = () =>
+    gameManifest({
+      storage: {
+        deck: { scope: "app" },
+        board: { scope: "chat", write: "access", notify: true },
+      },
+    });
+
+  /** Opens the game from a link the bot posted in the group (and topic): the cookie. */
+  async function fromLink(threadId?: number): Promise<string> {
+    h.posts.length = 0;
+    await h.service.run(
+      {
+        kind: "link",
+        app: "game",
+        shared: true,
+        chatId: GROUP,
+        ...(threadId !== undefined && { threadId }),
+      },
+      "session test",
+    );
+    return (await launchLink(startOf(h.posts[0]?.url as string))).cookie;
+  }
+
+  const read = async (cookie: string, path = "storage/board/turn") => {
+    const response = await api("game", path, cookie, undefined, "GET");
+    return { status: response.status, body: (await response.json()) as unknown };
+  };
+
+  it("keeps a set of keys per chat and topic the pages were opened from", async () => {
+    await publish("game", boardManifest(), { "server/main.mjs": handler("") });
+    const topic = await fromLink(TOPIC);
+    const general = await fromLink();
+    expect((await api("game", "storage/board/turn", topic, "ann", "PUT")).status).toBe(200);
+    expect((await api("game", "storage/board/turn", general, "bob", "PUT")).status).toBe(200);
+    // Another launch from the same topic's link shares its keys.
+    expect(await read(await fromLink(TOPIC))).toEqual({ status: 200, body: { value: "ann" } });
+    expect(await read(general)).toEqual({ status: 200, body: { value: "bob" } });
+    // Telegram's attachment menu names the chat (never a topic): the chat's own keys.
+    const menu = await launch("game", FRIEND, {
+      chat: JSON.stringify({ id: GROUP, type: "supergroup" }),
+    });
+    expect(await read(menu)).toEqual({ status: 200, body: { value: "bob" } });
+    // A direct link the bot didn't post: only Telegram's chat instance, keys of its own.
+    const { cookie: instance } = await launchLink("game");
+    expect(await read(instance)).toMatchObject({ status: 404 });
+    await api("game", "storage/board/turn", instance, "cid", "PUT");
+    expect(await read(instance)).toEqual({ status: 200, body: { value: "cid" } });
+    expect(await read(general)).toEqual({ status: 200, body: { value: "bob" } });
+    // A page lists only its own chat's keys.
+    expect(await read(topic, "storage/board")).toEqual({
+      status: 200,
+      body: { items: [{ key: "turn", value: "ann" }] },
+    });
+    // The session sees every chat's, and says whose.
+    const all = await h.service.run(
+      { kind: "storage", app: "game", ns: "board", op: "list" },
+      "session test",
+    );
+    expect(all.storage?.items).toEqual(
+      expect.arrayContaining([
+        { key: "turn", value: "ann", chat: GROUP, thread: TOPIC },
+        { key: "turn", value: "bob", chat: GROUP },
+        { key: "turn", value: "cid", chatInstance: "-4242" },
+      ]),
+    );
+    const one = await h.service.run(
+      {
+        kind: "storage",
+        app: "game",
+        ns: "board",
+        op: "get",
+        key: "turn",
+        chat: GROUP,
+        thread: TOPIC,
+      },
+      "session test",
+    );
+    expect(one.storage).toEqual({ value: "ann", found: true });
+    expect(one.summary).toBe(`game board (chat ${GROUP} topic ${TOPIC}): turn`);
+    await expect(
+      h.service.run(
+        { kind: "storage", app: "game", ns: "board", op: "get", key: "turn" },
+        "session test",
+      ),
+    ).rejects.toThrow(/board is per chat: give chat/);
+    await expect(
+      h.service.run(
+        { kind: "storage", app: "game", ns: "deck", op: "get", key: "x", chat: GROUP },
+        "session test",
+      ),
+    ).rejects.toThrow(/deck is shared by the app: leave out chat/);
+  });
+
+  it("refuses the chat scope to a page opened from no chat", async () => {
+    await publish("game", boardManifest(), { "server/main.mjs": handler("") });
+    const entry = await enter("game", FRIEND);
+    expect(await read(entry)).toEqual({
+      status: 403,
+      body: {
+        error: {
+          code: "forbidden",
+          message: expect.stringMatching(
+            /board is kept per chat, and this app wasn't opened from a chat/,
+          ),
+        },
+      },
+    });
+    // The other scopes work as ever.
+    expect((await read(entry, "storage/deck/x")).status).toBe(404);
+  });
+
+  it("gives server code its run's chat by default, and any chat it names", async () => {
+    await publish("game", boardManifest(), {
+      "server/main.mjs": handler(`
+        const results = [];
+        results.push(await call("appStorage", { ns: "board", op: "set", key: "turn", value: "code" }));
+        results.push(await call("appStorage", { ns: "board", op: "get", key: "turn", chat: ${GROUP} }));
+        results.push(await call("appStorage", { ns: "board", op: "set", key: "turn", value: "else", chat: -77 }));
+        await call("answer", { body: results.map((r) => r.ok ? r.result : r.error) });
+      `),
+    });
+    const topic = await fromLink(TOPIC);
+    const response = await api("game", "api/draw", topic, {});
+    expect(await response.json()).toEqual([{}, { found: false }, {}]);
+    expect(await read(topic)).toEqual({ status: 200, body: { value: "code" } });
+    // With no chat to default to, it must name one.
+    const entry = await enter("game", FRIEND);
+    const refused = await api("game", "api/draw", entry, {});
+    expect((await refused.json()) as unknown[]).toEqual([
+      expect.stringMatching(/board is per chat: give chat/),
+      { found: false },
+      {},
+    ]);
+  });
+
+  it("tells only the pages opened from the written chat", async () => {
+    await publish("game", boardManifest(), { "server/main.mjs": handler("") });
+    const frames = new Map<string, string[]>();
+    for (const chatKey of [`c${GROUP}/${TOPIC}`, `c${GROUP}`, undefined]) {
+      const name = chatKey ?? "none";
+      frames.set(name, []);
+      h.service.channels.subscribe({
+        app: "game",
+        person: { userId: FRIEND, access: "user", ...(chatKey !== undefined && { chatKey }) },
+        key: `u${name}`,
+        write: (text) => {
+          frames.get(name)?.push(text);
+          return true;
+        },
+        end: () => {},
+      });
+    }
+    await api("game", "storage/board/turn", await fromLink(TOPIC), "ann", "PUT");
+    const got = (name: string) =>
+      (frames.get(name) ?? []).filter((text) => text.includes('"channel":"chat"'));
+    expect(got(`c${GROUP}/${TOPIC}`)).toHaveLength(1);
+    expect(got(`c${GROUP}/${TOPIC}`)[0]).toContain('"key":"turn"');
+    expect(got(`c${GROUP}`)).toEqual([]);
+    expect(got("none")).toEqual([]);
   });
 });

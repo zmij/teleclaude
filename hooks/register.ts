@@ -865,6 +865,8 @@ interface BusinessChatSummary {
   person?: boolean;
   route: boolean;
   reply: boolean;
+  /** Not listed nor changed on its own: its switches are the default's. */
+  byDefault?: boolean;
   messages: number;
   last: number;
   backfilled?: boolean;
@@ -874,7 +876,11 @@ interface BusinessChatSummary {
 /** Secretary mode's answers (src/shared/secretary.ts SecretaryResult). */
 type SecretaryResult =
   | { action: "connections"; connections: BusinessConnectionInfo[]; configured: boolean }
-  | { action: "chats"; chats: BusinessChatSummary[] }
+  | {
+      action: "chats";
+      chats: BusinessChatSummary[];
+      default?: { route: boolean; reply: boolean };
+    }
   | {
       action: "history";
       chat: Omit<BusinessChatSummary, "messages" | "last" | "backfilled"> | undefined;

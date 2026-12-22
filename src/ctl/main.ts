@@ -1139,9 +1139,9 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
     }
     case "secretary": {
       // Secretary mode: --action=connections|chats|history|reply|set|transcribe; a reply's text
-      // on stdin. set: --chat=<id> or --username=@name, --route=on|off and/or --reply=on|off.
-      // history: --before-id/--after-id (message ids), --since/--until (a span back or ISO).
-      // transcribe: --chat=<id> --message=<id> [--retry].
+      // on stdin. set: --chat=<id> or --username=@name (or * for the default), --route=on|off
+      // and/or --reply=on|off. history: --before-id/--after-id (message ids), --since/--until
+      // (a span back or ISO). transcribe: --chat=<id> --message=<id> [--retry].
       const action = values.action ?? "connections";
       if (
         action !== "connections" &&

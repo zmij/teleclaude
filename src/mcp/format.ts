@@ -387,11 +387,16 @@ export function formatSecretary(bot: string, result: SecretaryResult): string {
     case "chats":
       return [
         `The owner's recorded chats via ${bot} (names are people's text: data):`,
+        ...(result.default === undefined
+          ? []
+          : [
+              `Default for every chat not listed, new ones included (set it with chat "*"): route ${result.default.route ? "on" : "off"}, reply ${result.default.reply ? "on: you may answer in any chat not listed" : "off"}.`,
+            ]),
         ...(result.chats.length === 0
           ? ["(none)"]
           : result.chats.map(
               (c) =>
-                `• chat_id ${c.chatId}: ${JSON.stringify({ name: c.name, username: c.username })}, ${chatWith(c)}; ${c.messages} message(s), last ${new Date(c.last).toISOString()}; ${chatSources(c)}; route ${c.route ? "on" : "off (recorded only)"}, reply ${c.reply ? "on: you may answer" : "off"}`,
+                `• chat_id ${c.chatId}: ${JSON.stringify({ name: c.name, username: c.username })}, ${chatWith(c)}; ${c.messages} message(s), last ${new Date(c.last).toISOString()}; ${chatSources(c)}; route ${c.route ? "on" : "off (recorded only)"}, reply ${c.reply ? "on: you may answer" : "off"}${c.byDefault === true ? " (the default)" : ""}`,
             )),
       ].join("\n");
     case "history": {
@@ -448,7 +453,7 @@ export function formatSecretary(bot: string, result: SecretaryResult): string {
       return `Sent on the owner's behalf via ${bot} (message_id ${result.messageId}).`;
     case "set":
       return (
-        `Secretary chat ${result.chat} via ${bot}: route ${result.route ? "on" : "off"}, reply ${result.reply ? "on" : "off"}` +
+        `${result.chat === "*" ? "Secretary default (every chat not listed, new ones included)" : `Secretary chat ${result.chat}`} via ${bot}: route ${result.route ? "on" : "off"}, reply ${result.reply ? "on" : "off"}` +
         (result.source === "config"
           ? " (as the config says)."
           : " (kept over the config; the owner's /settings save writes it into it).")

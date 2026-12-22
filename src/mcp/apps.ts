@@ -78,7 +78,9 @@ const LINK_DEFINITION: Definition = {
     "reaches you. Send one after the first publish; later versions need only a reload. " +
     "With shared and a group's chat_id, posts one direct link instead (needs the bot's " +
     "apps.direct-link): anyone in the group may tap it, it opens inside Telegram, and each " +
-    "person is checked against the app's access.",
+    "person is checked against the app's access. The shared link carries a token naming " +
+    "the group and topic, so the app's server code knows it was opened there and may post " +
+    "there (a forwarded copy still names that group and topic).",
   inputSchema: {
     type: "object",
     properties: {
@@ -126,7 +128,8 @@ const APPS_DEFINITION: Definition = {
     "last use, when unused ones go), reload (take the config's permanent apps' folders " +
     "again; app names one), storage (read or write an app's storage namespace, as " +
     "declared in its app.json: op get, set, delete, list, incr or append; user for " +
-    "per-person namespaces), menu (a private chat's menu button opens app inside " +
+    "per-person namespaces, chat_id and thread_id or chat_instance for per-chat ones), " +
+    "menu (a private chat's menu button opens app inside " +
     "Telegram; user is whose chat, default the owner's; without app the bot's default " +
     "comes back; with default: true the bot's own menu button for every private chat " +
     "without one, opening app, or with list: true the list of apps, or without either " +
@@ -191,6 +194,24 @@ const APPS_DEFINITION: Definition = {
         description:
           "For per-person namespaces: whose keys (needed but for list, which without it " +
           "lists everyone's). For menu: whose private chat (default the owner's).",
+      },
+      chat_id: {
+        type: "integer",
+        description:
+          "For per-chat namespaces: which chat's keys (needed but for list, which without it " +
+          "lists every chat's).",
+      },
+      thread_id: {
+        type: "integer",
+        description:
+          "For per-chat namespaces, with chat_id: the topic's keys (an app opened from a link " +
+          "posted in that topic keeps them apart from the rest of the chat).",
+      },
+      chat_instance: {
+        type: "string",
+        description:
+          "For per-chat namespaces, instead of chat_id: a chat known only by Telegram's " +
+          "chat_instance (an app opened from a direct link the bot didn't post).",
       },
       prefix: { type: "string", description: "For storage list: keys starting with it." },
       limit: { type: "integer", description: "For storage list: at most this many (200)." },
@@ -279,6 +300,9 @@ function apps(context: ToolContext, input: Record<string, unknown>): Promise<Too
         value: input.value,
         by: input.by,
         user: input.user,
+        chat: input.chat_id,
+        thread: input.thread_id,
+        chatInstance: input.chat_instance,
         prefix: input.prefix,
         limit: input.limit,
       }),

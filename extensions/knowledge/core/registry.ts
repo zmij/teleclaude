@@ -65,6 +65,9 @@ export interface Match {
   evidence: Evidence;
 }
 
+/** How {@link Registry.find} orders its matches: the best first, or the latest seen. */
+export type FindSort = "relevance" | "recent";
+
 /** A party to filter by: its kind and id. */
 export type PartyFilter = Pick<Party, "kind" | "id">;
 
@@ -75,6 +78,11 @@ const CANDIDATES = 200;
 /** At most this many words of a query go to the full-text index. */
 const MAX_QUERY_WORDS = 32;
 
+/**
+ * The schema's version. Additions that an older version reads as it did (an
+ * index, `concerns_seen` say) are made by IF NOT EXISTS and keep it: a bump
+ * makes the older versions refuse the file.
+ */
 const SCHEMA_VERSION = 1;
 
 const SCHEMA = `
@@ -94,6 +102,7 @@ CREATE TABLE IF NOT EXISTS concerns (
   ended_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS concerns_live ON concerns (project, state, conversation);
+CREATE INDEX IF NOT EXISTS concerns_seen ON concerns (project, state, last_seen);
 CREATE TABLE IF NOT EXISTS concern_refs (
   concern_id INTEGER NOT NULL REFERENCES concerns (id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
@@ -155,6 +164,49 @@ export function ftsQuery(texts: readonly string[]): string | undefined {
 function ancestors(uri: string): string[] {
   const parts = uri.split("/");
   return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join("/"));
+}
+
+/** What a read of live concerns filters on. */
+export interface LiveFilter {
+  conversation?: string;
+  kind?: string;
+  party?: PartyFilter;
+  since?: number;
+}
+
+/** A party of live concerns, with how many and when last seen. */
+export interface PartyCount {
+  party: Party;
+  count: number;
+  lastSeen: number;
+}
+
+/** The WHERE of a read of live concerns (`c`), with its parameters. */
+function liveWhere(
+  project: string,
+  filter: LiveFilter,
+): { where: string; params: SQLInputValue[] } {
+  const where = ["c.project = ?", "c.state = 'live'"];
+  const params: SQLInputValue[] = [project];
+  if (filter.since !== undefined) {
+    where.push("c.last_seen >= ?");
+    params.push(filter.since);
+  }
+  if (filter.conversation !== undefined) {
+    where.push("c.conversation = ?");
+    params.push(filter.conversation);
+  }
+  if (filter.kind !== undefined) {
+    where.push("c.kind = ?");
+    params.push(filter.kind);
+  }
+  if (filter.party !== undefined) {
+    where.push(
+      "EXISTS (SELECT 1 FROM concern_parties q WHERE q.concern_id = c.id AND q.kind = ? AND q.id = ?)",
+    );
+    params.push(filter.party.kind, filter.party.id);
+  }
+  return { where: where.join(" AND "), params };
 }
 
 export class Registry {
@@ -358,70 +410,127 @@ export class Registry {
 
   /**
    * A project's live concerns, the latest seen first: of one conversation,
-   * one kind, or with one party, when asked.
+   * one kind, with one party, or seen since a time, when asked.
    */
   live(
     project: string,
-    filter: { conversation?: string; kind?: string; party?: PartyFilter; limit?: number } = {},
+    filter: LiveFilter & { limit?: number; offset?: number } = {},
   ): ConcernRecord[] {
-    const where = ["c.project = ?", "c.state = 'live'"];
-    const params: SQLInputValue[] = [project];
-    if (filter.conversation !== undefined) {
-      where.push("c.conversation = ?");
-      params.push(filter.conversation);
-    }
-    if (filter.kind !== undefined) {
-      where.push("c.kind = ?");
-      params.push(filter.kind);
-    }
-    if (filter.party !== undefined) {
-      where.push(
-        "EXISTS (SELECT 1 FROM concern_parties p WHERE p.concern_id = c.id AND p.kind = ? AND p.id = ?)",
-      );
-      params.push(filter.party.kind, filter.party.id);
-    }
-    params.push(filter.limit ?? 1000);
+    const { where, params } = liveWhere(project, filter);
+    params.push(filter.limit ?? 1000, filter.offset ?? 0);
     const rows = this.#db
       .prepare(
-        `SELECT c.* FROM concerns c WHERE ${where.join(" AND ")} ORDER BY c.last_seen DESC, c.id DESC LIMIT ?`,
+        `SELECT c.* FROM concerns c WHERE ${where} ORDER BY c.last_seen DESC, c.id DESC LIMIT ? OFFSET ?`,
       )
       .all(...params) as unknown as ConcernRow[];
     return rows.map((row) => this.#record(row));
   }
 
+  /** How many live concerns {@link live} would list without a limit. */
+  countLive(project: string, filter: LiveFilter = {}): number {
+    const { where, params } = liveWhere(project, filter);
+    return (
+      this.#db.prepare(`SELECT COUNT(*) AS n FROM concerns c WHERE ${where}`).get(...params) as {
+        n: number;
+      }
+    ).n;
+  }
+
+  /**
+   * The parties of a project's live concerns (of one kind, seen since a time,
+   * when asked), each with how many it is in and the latest last seen of
+   * them, the most recent first: one pass over the live concerns by the
+   * (project, state, last_seen) index, each party by its key. The name is the
+   * one on its latest concern.
+   */
+  liveParties(
+    project: string,
+    filter: Omit<LiveFilter, "party" | "conversation"> & { limit?: number; offset?: number } = {},
+  ): PartyCount[] {
+    const { where, params } = liveWhere(project, filter);
+    params.push(filter.limit ?? 1000, filter.offset ?? 0);
+    const rows = this.#db
+      .prepare(
+        `SELECT p.kind AS kind, p.id AS id, p.name AS name, MAX(c.last_seen) AS last_seen, COUNT(*) AS n
+         FROM concerns c JOIN concern_parties p ON p.concern_id = c.id
+         WHERE ${where}
+         GROUP BY p.kind, p.id
+         ORDER BY last_seen DESC, p.kind, p.id LIMIT ? OFFSET ?`,
+      )
+      .all(...params) as {
+      kind: string;
+      id: string;
+      name: string | null;
+      last_seen: number;
+      n: number;
+    }[];
+    return rows.map((row) => ({
+      party: { kind: row.kind, id: row.id, ...(row.name !== null && { name: row.name }) },
+      count: row.n,
+      lastSeen: row.last_seen,
+    }));
+  }
+
+  /** The kinds of a project's live concerns (with a party, seen since a time), with their counts, the most first. */
+  liveKinds(
+    project: string,
+    filter: Omit<LiveFilter, "kind" | "conversation"> = {},
+  ): { kind: string; count: number }[] {
+    const { where, params } = liveWhere(project, filter);
+    return (
+      this.#db
+        .prepare(
+          `SELECT c.kind AS kind, COUNT(*) AS n FROM concerns c WHERE ${where}
+           GROUP BY c.kind ORDER BY n DESC, c.kind`,
+        )
+        .all(...params) as { kind: string; n: number }[]
+    ).map((row) => ({ kind: row.kind, count: row.n }));
+  }
+
   /**
    * Discovery: the project's live concerns that match the query, best first,
-   * each with its evidence. With `party`, only concerns that party is in.
-   * `exclude` leaves out concerns by id (the asker's own, say).
+   * each with its evidence. With `party`, only concerns that party is in;
+   * with `since`, only those seen since then. `exclude` leaves out concerns by
+   * id (the asker's own, say). `sort: "recent"` puts the latest seen first
+   * instead of the best.
    */
   find(
     project: string,
     query: Query,
-    options: { party?: PartyFilter; limit?: number; exclude?: ReadonlySet<number> } = {},
+    options: {
+      party?: PartyFilter;
+      since?: number;
+      sort?: FindSort;
+      limit?: number;
+      exclude?: ReadonlySet<number>;
+    } = {},
   ): Match[] {
     const candidates = new Map<number, number | undefined>();
+    // Filtered in each index's query, so old concerns don't use up its candidates.
+    const since = options.since ?? Number.MIN_SAFE_INTEGER;
     const fts = ftsQuery(query.concerns.map((concern) => concern.text));
     if (fts !== undefined) {
       const rows = this.#db
         .prepare(
           `SELECT c.id AS id, bm25(concern_text) AS rank FROM concern_text
            JOIN concerns c ON c.id = concern_text.rowid
-           WHERE concern_text MATCH ? AND c.project = ? AND c.state = 'live'
+           WHERE concern_text MATCH ? AND c.project = ? AND c.state = 'live' AND c.last_seen >= ?
            ORDER BY rank LIMIT ?`,
         )
-        .all(fts, project, CANDIDATES) as { id: number; rank: number }[];
+        .all(fts, project, since, CANDIDATES) as { id: number; rank: number }[];
       for (const row of rows) {
         candidates.set(row.id, row.rank);
       }
     }
     const byRef = this.#db.prepare(
       `SELECT r.concern_id AS id FROM concern_refs r JOIN concerns c ON c.id = r.concern_id
-       WHERE r.kind = ? AND r.uri = ? AND c.project = ? AND c.state = 'live' LIMIT ?`,
+       WHERE r.kind = ? AND r.uri = ? AND c.project = ? AND c.state = 'live' AND c.last_seen >= ?
+       LIMIT ?`,
     );
     const under = this.#db.prepare(
       `SELECT r.concern_id AS id FROM concern_refs r JOIN concerns c ON c.id = r.concern_id
        WHERE r.kind IN ('file', 'directory', 'document') AND substr(r.uri, 1, ?) = ?
-         AND c.project = ? AND c.state = 'live' LIMIT ?`,
+         AND c.project = ? AND c.state = 'live' AND c.last_seen >= ? LIMIT ?`,
     );
     const note = (rows: unknown[]) => {
       for (const row of rows as { id: number }[]) {
@@ -432,10 +541,10 @@ export class Registry {
     };
     for (const concern of query.concerns) {
       for (const reference of concern.references ?? []) {
-        note(byRef.all(reference.kind, reference.uri, project, CANDIDATES));
+        note(byRef.all(reference.kind, reference.uri, project, since, CANDIDATES));
         if (reference.kind === "directory") {
           const prefix = `${reference.uri}/`;
-          note(under.all(prefix.length, prefix, project, CANDIDATES));
+          note(under.all(prefix.length, prefix, project, since, CANDIDATES));
         }
         if (
           reference.kind === "file" ||
@@ -443,21 +552,21 @@ export class Registry {
           reference.kind === "document"
         ) {
           for (const above of ancestors(reference.uri)) {
-            note(byRef.all("directory", above, project, CANDIDATES));
+            note(byRef.all("directory", above, project, since, CANDIDATES));
           }
         }
       }
     }
     const byParty = this.#db.prepare(
       `SELECT p.concern_id AS id FROM concern_parties p JOIN concerns c ON c.id = p.concern_id
-       WHERE p.kind = ? AND p.id = ? AND c.project = ? AND c.state = 'live'
+       WHERE p.kind = ? AND p.id = ? AND c.project = ? AND c.state = 'live' AND c.last_seen >= ?
        ORDER BY c.last_seen DESC LIMIT ?`,
     );
     for (const party of query.parties ?? []) {
-      note(byParty.all(party.kind, party.id, project, CANDIDATES));
+      note(byParty.all(party.kind, party.id, project, since, CANDIDATES));
     }
     if (options.party !== undefined) {
-      note(byParty.all(options.party.kind, options.party.id, project, CANDIDATES));
+      note(byParty.all(options.party.kind, options.party.id, project, since, CANDIDATES));
     }
     const filterKey = options.party === undefined ? undefined : partyKey(options.party);
     const matches: Match[] = [];
@@ -488,7 +597,9 @@ export class Registry {
         matches.push({ record, score: scored.score, evidence: scored.evidence });
       }
     }
-    matches.sort((a, b) => b.score - a.score || b.record.lastSeen - a.record.lastSeen);
+    const recent = (a: Match, b: Match) =>
+      b.record.lastSeen - a.record.lastSeen || b.record.id - a.record.id;
+    matches.sort(options.sort === "recent" ? recent : (a, b) => b.score - a.score || recent(a, b));
     return matches.slice(0, options.limit ?? 20);
   }
 
@@ -539,6 +650,20 @@ export class Registry {
          WHERE project = ? AND kind = ? AND state = 'live' AND first_seen < ?`,
       )
       .run(reason, at, project, kind, before);
+    return Number(result.changes);
+  }
+
+  /**
+   * Ends the live concerns of a kind last seen before a time (their kind's
+   * `max-age` is past).
+   */
+  endUnseen(project: string, kind: string, before: number, reason: string, at: number): number {
+    const result = this.#db
+      .prepare(
+        `UPDATE concerns SET state = 'ended', ended_reason = ?, ended_at = ?
+         WHERE project = ? AND state = 'live' AND last_seen < ? AND kind = ?`,
+      )
+      .run(reason, at, project, before, kind);
     return Number(result.changes);
   }
 

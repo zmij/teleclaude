@@ -1,7 +1,15 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { Secret } from "../shared/config.js";
-import { checkInitData, splitStartParam, startParamOf, webAppKey } from "./init-data.js";
+import {
+  checkInitData,
+  newChatToken,
+  splitChatToken,
+  splitStartParam,
+  startParamOf,
+  webAppKey,
+  withChatToken,
+} from "./init-data.js";
 
 const KEY = webAppKey(new Secret("123456:TEST-not-a-real-token"));
 const NOW = Date.parse("2026-12-11T12:00:00Z");
@@ -120,5 +128,39 @@ describe("splitStartParam", () => {
       app: "my--app",
       param: "a_b-c",
     });
+  });
+});
+
+describe("link tokens", () => {
+  it("are random, and of the characters startapp allows", () => {
+    const a = newChatToken();
+    const b = newChatToken();
+    expect(a).toMatch(/^tc[0-9a-f]{32}$/);
+    expect(a).not.toBe(b);
+  });
+
+  it("go in front of the app's own parameter, and come off it", () => {
+    const token = newChatToken();
+    expect(withChatToken(token)).toBe(token);
+    expect(withChatToken(token, "")).toBe(token);
+    expect(withChatToken(token, "line-42")).toBe(`${token}__line-42`);
+    expect(splitChatToken(token)).toEqual({ token });
+    expect(splitChatToken(`${token}__a__b`)).toEqual({ token, param: "a__b" });
+    // The whole round trip of a main-app link's start parameter.
+    const start = startParamOf("demo", withChatToken(token, "x"));
+    expect(start).toBe(`demo__${token}__x`);
+    expect(splitChatToken(splitStartParam(start).param as string)).toEqual({ token, param: "x" });
+  });
+
+  it("leave an app's own parameter alone", () => {
+    for (const param of [
+      "line-42",
+      "tc123",
+      `tc${"0".repeat(31)}`,
+      `tc${"A".repeat(32)}`,
+      "x__y",
+    ]) {
+      expect(splitChatToken(param)).toBeUndefined();
+    }
   });
 });

@@ -54,6 +54,17 @@ document is the design of teleclaude's side. The user guide is [Secretary mode](
   able to change that in runtime is a poor design. Also ability to respond is orthogonal to
   listening". The role may change `reply` too, its own permission included: the owner gave it
   the role; no further limit was asked for.
+- **A default for the chats not listed.** `secretary.default: { route, reply }` (both off when
+  unset) is for every recorded chat `chats` doesn't list, new ones as they first appear; a listed
+  chat keeps its own entry, an entry's unset switches taking the entry's own defaults (`route`
+  on, `reply` off), not the default's; `exclude` still wins, as an excluded chat is never
+  recorded. `*` sets it at runtime (`/secretary reply * on`, the tool's `set` with `chat: "*"`),
+  kept in `bot_settings` (`secretary-default`) over `secretary.default`, like a chat's change
+  over its entry, and saved into it by `/settings save`. A chat's own runtime change is weighed
+  against its entry, else the default in force. The owner's words (2026-12-22): "Allow replies
+  for all chats. Otherwise those new chats will never get a chance to be replied automatically."
+  No further gate was asked for: `/secretary` says plainly when replies are allowed in every
+  chat not listed, and a runtime change of the default is logged at info level.
 - **Only the owner's connection.** Anyone can connect a bot that has Secretary Mode on. A
   connection by anyone but the configured owner is recorded and reported to the owner, and its
   messages are dropped.

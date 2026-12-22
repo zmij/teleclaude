@@ -259,10 +259,15 @@ export type StorageScope = "command" | "user";
 /**
  * Whose keys an app's storage operation is on: for a namespace of scope
  * `user`, the person's id (any person: the app sets its own bounds); for scope
- * `app`, none. A `list` without `user` in a `user` namespace lists everyone's.
+ * `chat`, the chat's id and topic (`chat`, `thread`) or Telegram's
+ * `chatInstance`, default the chat the app was opened from; for scope `app`,
+ * none. A `list` without `user` (or `chat`) lists every person's (or chat's).
  */
 export interface AppStorageOptions {
   user?: number;
+  chat?: number;
+  thread?: number;
+  chatInstance?: string;
 }
 
 /** Options for `dialog.start`. */
@@ -540,6 +545,9 @@ export function connect(
         ns,
         ...args,
         ...(options.user !== undefined && { user: options.user }),
+        ...(options.chat !== undefined && { chat: options.chat }),
+        ...(options.thread !== undefined && { thread: options.thread }),
+        ...(options.chatInstance !== undefined && { chatInstance: options.chatInstance }),
       });
     return {
       invocation,
@@ -555,8 +563,13 @@ export function connect(
           set: (ns, key, value, options) => appStorage("set", ns, { key, value }, options),
           delete: (ns, key, options) => appStorage("delete", ns, { key }, options),
           list: (ns, options = {}) => {
-            const { user, ...rest } = options;
-            return appStorage("list", ns, rest, user === undefined ? {} : { user });
+            const { prefix, limit, ...whose } = options;
+            return appStorage(
+              "list",
+              ns,
+              { ...(prefix !== undefined && { prefix }), ...(limit !== undefined && { limit }) },
+              whose,
+            );
           },
           incr: (ns, key, by, options) =>
             appStorage("incr", ns, { key, ...(by !== undefined && { by }) }, options),

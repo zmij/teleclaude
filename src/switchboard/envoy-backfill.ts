@@ -50,7 +50,8 @@ export interface EnvoyBackfillDeps {
   /** Shows the run's progress in the owner's chat: the first call sends, the next edit it. */
   progress(html: string, threadId: number | undefined): Promise<void>;
   /** Forgets the progress message (the next run sends a new one). */
-  progressDone(): void;
+  /** The owner's run ended: its closing line (HTML), as the progress message shows it. */
+  progressDone(html: string): void;
   log(line: string): void;
   tracer?: Tracer;
   now(): number;
@@ -424,7 +425,7 @@ export class EnvoyBackfills {
       }
     } else {
       this.#show(run, text);
-      this.#deps.progressDone();
+      this.#deps.progressDone(text);
     }
     this.#deps.log(
       `envoy ${run.lazy ? "lazy " : ""}backfill of account ${run.account}: ${outcome} (${run.imported} new, ${run.present} present, ${run.excluded} excluded, ${run.failed} chat(s) failed)`,

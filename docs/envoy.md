@@ -202,7 +202,8 @@ bot, or turn on the [lazy backfill](#lazy-backfill); no session can.
   - **⚡ Lazy backfill:** its setting ([below](#lazy-backfill)).
   - **➡️ Review and start:** what it will do (the chats, the span, how it reads, and what
     [follows the import](#what-follows-an-import)), then **📥 Start**. While it runs, the
-    dialogue shows how far it got, and **⏹ Stop the backfill** stops it.
+    dialogue keeps **⏹ Stop the backfill** alone (and a `/backfill` sent meanwhile shows the run
+    the same way); once it ends, however it ends, the message keeps its last line without buttons.
 - **`/backfill [span] [chat ...]`:** at once, without the dialogue: a span back, as the config's
   durations (`3m`, `1y`), and chats by user id or by an `@username` the record knows; without
   chats, it says to choose the people. For example `/backfill 1y @a_friend`.

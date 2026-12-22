@@ -9,14 +9,18 @@ import {
   type BusinessMessageRecord,
   DEFAULT_SECRETARY_REFUSAL,
   parseSecretaryChatKey,
+  SECRETARY_DEFAULT_KEY,
+  SECRETARY_UNLISTED,
   type SecretaryChat,
   type SecretaryChatSetting,
   type SecretaryConfig,
   type SecretaryHistoryPage,
   type SecretaryResult,
+  type SecretarySwitches,
   secretaryChatKey,
   secretaryChatOf,
   secretaryPageForward,
+  secretarySwitchesOf,
   withSecretaryChats,
 } from "../shared/secretary.js";
 import type {
@@ -47,7 +51,8 @@ import { EditRelay } from "./edits.js";
  *   as data, `business-message`, as they come) and `reply` (the role may send
  *   there as the owner), independent. From `secretary.chats`, and changed at
  *   runtime by the owner (`/secretary`) or the role (the tool's `set`), kept in
- *   the store over the config. Every other chat is only recorded.
+ *   the store over the config. Every other chat takes `secretary.default`
+ *   (the owner's runtime default over it), else is only recorded.
  * - **Loop guards:** the owner's chat with this bot itself is dropped (those
  *   messages reach the bot the normal way); what the bot sent on the owner's
  *   behalf is recorded but never routed, nor its edits. Nothing else: a chat
@@ -74,12 +79,16 @@ export interface SecretaryDeps {
   config: () => SecretaryConfig | undefined;
   /**
    * The chats' settings changed at runtime (the store's `bot_settings`), over
-   * the config's `secretary.chats`. Absent: the config alone.
+   * the config's `secretary.chats`, and the default for the chats not listed,
+   * over `secretary.default`. Absent: the config alone.
    */
   chatSettings?: {
     list(): SecretaryChatSetting[];
     set(setting: SecretaryChatSetting): void;
     clear(key: string): void;
+    getDefault(): SecretarySwitches | undefined;
+    setDefault(switches: SecretarySwitches): void;
+    clearDefault(): void;
   };
   store: BusinessStore;
   /** Calls the Bot API (getBusinessConnection, sendMessage). */
@@ -180,14 +189,33 @@ export class Secretary {
 
   /** The `secretary:` in force: the config, with the runtime chat settings over it. */
   #config(): SecretaryConfig | undefined {
-    return withSecretaryChats(this.#deps.config(), this.#deps.chatSettings?.list() ?? []);
+    return withSecretaryChats(
+      this.#deps.config(),
+      this.#deps.chatSettings?.list() ?? [],
+      this.#deps.chatSettings?.getDefault(),
+    );
+  }
+
+  /**
+   * The default in force for the chats not listed: the owner's runtime one,
+   * else `secretary.default`, else off; and where it comes from.
+   */
+  defaultSwitches(): SecretarySwitches & { source: "runtime" | "config" | "none" } {
+    const runtime = this.#deps.chatSettings?.getDefault();
+    if (runtime !== undefined) {
+      return { ...runtime, source: "runtime" };
+    }
+    const configured = this.#deps.config()?.default;
+    return configured === undefined
+      ? { ...SECRETARY_UNLISTED, source: "none" }
+      : { ...configured, source: "config" };
   }
 
   /**
    * Changes a chat's switches at runtime (`/secretary`, the tool's `set`):
    * kept in the store over the config, or dropped when it matches the config
    * again. `chat`: a user id or `@username` (a recorded chat's username is
-   * resolved to its id).
+   * resolved to its id), or `*` for the default of the chats not listed.
    */
   setChat(
     chat: string,
@@ -204,16 +232,19 @@ export class Secretary {
     if (change.route === undefined && change.reply === undefined) {
       throw new SecretaryError("say route or reply (on or off)");
     }
+    if (chat.trim() === SECRETARY_DEFAULT_KEY) {
+      return this.#setDefault(config, settings, change);
+    }
     const named = parseSecretaryChatKey(chat);
     if (named === undefined) {
       throw new SecretaryError("a chat is a user id or an @username");
     }
     const target = this.#resolve(named);
     const key = secretaryChatKey(target);
-    const now = secretaryChatOf(this.#config(), target);
+    const now = secretarySwitchesOf(this.#config(), target);
     const next = {
-      route: change.route ?? now?.route ?? false,
-      reply: change.reply ?? now?.reply ?? false,
+      route: change.route ?? now.route,
+      reply: change.reply ?? now.reply,
     };
     // The runtime settings for this chat, under its id and its username alike, go;
     // one is kept when it differs from the config.
@@ -223,9 +254,9 @@ export class Secretary {
         settings.clear(stale.key);
       }
     }
-    const configured = secretaryChatOf(config, target);
-    const matches =
-      (configured?.route ?? false) === next.route && (configured?.reply ?? false) === next.reply;
+    // Without its own runtime setting the chat has its config entry, else the default in force.
+    const base = secretaryChatOf(config, target) ?? this.defaultSwitches();
+    const matches = base.route === next.route && base.reply === next.reply;
     if (!matches) {
       settings.set({ key, ...next });
     }
@@ -239,9 +270,44 @@ export class Secretary {
   }
 
   /**
+   * Changes the default of the chats not listed (`*`): kept in the store over
+   * `secretary.default`, or dropped when it matches the config again. Logged
+   * at info level: `reply` on lets the role answer as the owner in every chat
+   * not listed, new ones included.
+   */
+  #setDefault(
+    config: SecretaryConfig,
+    settings: NonNullable<SecretaryDeps["chatSettings"]>,
+    change: { route?: boolean; reply?: boolean },
+  ): Extract<SecretaryResult, { action: "set" }> {
+    const now = this.defaultSwitches();
+    const next = { route: change.route ?? now.route, reply: change.reply ?? now.reply };
+    const configured = config.default ?? SECRETARY_UNLISTED;
+    const matches = configured.route === next.route && configured.reply === next.reply;
+    if (matches) {
+      settings.clearDefault();
+    } else {
+      settings.setDefault(next);
+    }
+    this.#deps.log(
+      "secretary.default_set",
+      `the secretary default for chats not listed changed: route ${next.route ? "on" : "off"}, reply ${next.reply ? "on" : "off"}`,
+      { route: next.route, reply: next.reply, runtime: !matches },
+    );
+    return {
+      action: "set",
+      chat: SECRETARY_DEFAULT_KEY,
+      ...next,
+      source: matches ? "config" : "runtime",
+    };
+  }
+
+  /**
    * Every chat with settings or recorded messages: its key, name, switches,
-   * and where they come from, for `/secretary`. A chat only an envoy backfill
-   * knows (nothing of it seen live) is marked `backfillOnly`.
+   * and where they come from, for `/secretary`. `byDefault`: not listed nor
+   * changed on its own, so it runs on the default. A chat only an envoy
+   * backfill knows (nothing of it seen live) is marked `backfillOnly`, and
+   * takes the default like any other recorded chat.
    */
   chatSettingsList(): {
     key: string;
@@ -249,6 +315,7 @@ export class Secretary {
     route: boolean;
     reply: boolean;
     runtime: boolean;
+    byDefault: boolean;
     bot?: boolean;
     backfillOnly?: boolean;
   }[] {
@@ -267,13 +334,14 @@ export class Secretary {
       if (seen.some((other) => this.#sameChat(other, target))) {
         return;
       }
-      const entry = secretaryChatOf(config, target);
+      const entry = secretarySwitchesOf(config, target);
       seen.push({ ...target, route: false, reply: false });
       rows.push({
         key: secretaryChatKey(target),
         ...(name !== undefined && { name }),
-        route: entry?.route === true,
-        reply: entry?.reply === true,
+        route: entry.route,
+        reply: entry.reply,
+        byDefault: entry.byDefault,
         runtime: runtime.some((setting) => {
           const other = parseSecretaryChatKey(setting.key);
           return other !== undefined && this.#sameChat(other, target);
@@ -429,13 +497,13 @@ export class Secretary {
       );
     }
     const chat = this.#deps.store.chatFacts(connection.id, chatId);
-    const entry = secretaryChatOf(config, {
+    const entry = secretarySwitchesOf(config, {
       id: chatId,
       ...(chat?.username !== undefined && { username: chat.username }),
     });
-    if (entry?.reply !== true) {
+    if (!entry.reply) {
       throw new SecretaryError(
-        "replies are off in this chat (its reply switch: secretary.chats, /secretary reply, or this tool's set)",
+        "replies are off in this chat (its reply switch: secretary.chats or secretary.default, /secretary reply, or this tool's set)",
       );
     }
     const sent = (await this.#deps.callApi("sendMessage", {
@@ -493,12 +561,12 @@ export class Secretary {
       .map((id) => this.#deps.store.find(connection.id, chatId, id))
       .filter((record) => record !== undefined);
     const known = this.#deps.store.chatFacts(connection.id, chatId);
-    const entry = secretaryChatOf(config, {
+    const entry = secretarySwitchesOf(config, {
       id: chatId,
       ...(known?.username !== undefined && { username: known.username }),
     });
     const first = records[0];
-    if (entry?.route !== true || first === undefined) {
+    if (!entry.route || first === undefined) {
       // Not a routed chat, or nothing of them was recorded: kept only.
       return;
     }
@@ -787,8 +855,8 @@ export class Secretary {
       );
       return;
     }
-    const entry = secretaryChatOf(config, message.chat);
-    if (entry?.route !== true) {
+    const entry = secretarySwitchesOf(config, message.chat);
+    if (!entry.route) {
       return;
     }
     const botChat = fromBot || this.#deps.store.isBotChat(connection.id, message.chat.id);
@@ -843,8 +911,8 @@ export class Secretary {
     previous: string | undefined,
     outgoing: boolean,
   ): Promise<void> {
-    const entry = secretaryChatOf(config, message.chat);
-    if (entry?.route !== true) {
+    const entry = secretarySwitchesOf(config, message.chat);
+    if (!entry.route) {
       return;
     }
     const botChat = this.#deps.store.isBotChat(connection.id, message.chat.id);
@@ -906,8 +974,12 @@ export class Secretary {
     };
   }
 
+  /**
+   * A chat with its switches: its own entry, else the default's (`byDefault`), a chat only a
+   * backfill knows as any other recorded chat.
+   */
   #header(chat: BusinessChatFacts): BusinessChatHeader {
-    const entry = secretaryChatOf(this.#config(), {
+    const entry = secretarySwitchesOf(this.#config(), {
       id: chat.chatId,
       ...(chat.username !== undefined && { username: chat.username }),
     });
@@ -917,8 +989,9 @@ export class Secretary {
       ...(chat.username !== undefined && { username: chat.username }),
       ...(chat.bot && { bot: true }),
       ...(chat.person && { person: true }),
-      route: entry?.route === true,
-      reply: entry?.reply === true,
+      route: entry.route,
+      reply: entry.reply,
+      ...(entry.byDefault && { byDefault: true }),
       ...(!chat.live && { backfillOnly: true }),
     };
   }
@@ -927,13 +1000,35 @@ export class Secretary {
 const SECRETARY_USAGE =
   "/secretary route <chat> on|off: whether a chat's messages come to the secretary as they arrive\n" +
   "/secretary reply <chat> on|off: whether the secretary may answer there as you\n" +
-  "A chat is a user id or an @username. The two are independent; every chat is recorded either way. " +
+  "A chat is a user id or an @username, or * for the default: every chat not listed, new ones included. " +
+  "The two are independent; every chat is recorded either way. " +
   "Your changes win over the config; /settings save writes them into it.";
+
+/** The default's line in `/secretary`: plain about what reply on allows. */
+function defaultLine(secretary: Secretary): string {
+  const current = secretary.defaultSwitches();
+  const source =
+    current.source === "runtime"
+      ? " (changed here)"
+      : current.source === "config"
+        ? " (secretary.default)"
+        : "";
+  const meaning = [
+    current.route
+      ? "every chat not listed comes to the secretary"
+      : "chats not listed don't come to the secretary",
+    current.reply
+      ? "replies allowed in every chat not listed, new ones included"
+      : "no replies in chats not listed",
+  ].join("; ");
+  return `Default (*, every chat not listed): route ${current.route ? "on" : "off"}, reply ${current.reply ? "on" : "off"}${source}: ${meaning}.`;
+}
 
 /**
  * `/secretary` in the owner's private chat (deterministic, no model): alone,
- * every chat with settings or recorded messages and its two switches;
- * `route|reply <chat> on|off` changes one, kept in the store over the config.
+ * the default and every chat with settings or recorded messages and its two
+ * switches; `route|reply <chat> on|off` changes one (`*`: the default), kept
+ * in the store over the config.
  */
 export function secretaryCommand(secretary: Secretary, args: string, configured: boolean): string {
   if (!configured) {
@@ -945,11 +1040,10 @@ export function secretaryCommand(secretary: Secretary, args: string, configured:
     .filter((word) => word !== "");
   if (words.length === 0) {
     const all = secretary.chatSettingsList();
-    // A chat only a backfill knows is listed when it has settings, else counted: a backfill
-    // imports every private chat, too many for one message.
-    const rows = all.filter(
-      (row) => row.backfillOnly !== true || row.route || row.reply || row.runtime,
-    );
+    // A chat only a backfill knows is listed when it has settings of its own, else counted (it
+    // runs on the default, as the line above says): a backfill imports every private chat, too
+    // many for one message.
+    const rows = all.filter((row) => row.backfillOnly !== true || !row.byDefault || row.runtime);
     const backfillOnly = all.length - rows.length;
     const lines =
       rows.length === 0
@@ -957,14 +1051,17 @@ export function secretaryCommand(secretary: Secretary, args: string, configured:
         : rows.map(
             (row) =>
               `${row.key}${row.name === undefined || row.name === row.key ? "" : ` (${row.name})`}${row.bot === true ? ", a bot" : ""}${row.backfillOnly === true ? ", backfill only" : ""}: ` +
-              `route ${row.route ? "on" : "off"}, reply ${row.reply ? "on" : "off"}${row.runtime ? " (changed here)" : ""}`,
+              `route ${row.route ? "on" : "off"}, reply ${row.reply ? "on" : "off"}` +
+              (row.runtime ? " (changed here)" : row.byDefault ? " (default)" : ""),
           );
     if (backfillOnly > 0) {
       lines.push(
-        `…and ${backfillOnly} more chat${backfillOnly === 1 ? "" : "s"} only a backfill imported (never seen live); the secretary can list and read them.`,
+        `…and ${backfillOnly} more chat${backfillOnly === 1 ? "" : "s"} only a backfill imported (never seen live), on the default; the secretary can list and read them.`,
       );
     }
-    return ["Secretary chats:", ...lines, "", SECRETARY_USAGE].join("\n");
+    return [defaultLine(secretary), "", "Secretary chats:", ...lines, "", SECRETARY_USAGE].join(
+      "\n",
+    );
   }
   const [which, chat, value] = words;
   if (
@@ -977,8 +1074,9 @@ export function secretaryCommand(secretary: Secretary, args: string, configured:
   }
   try {
     const set = secretary.setChat(chat, { [which]: value === "on" });
+    const name = set.chat === "*" ? "Default (*, every chat not listed)" : set.chat;
     return (
-      `${set.chat}: route ${set.route ? "on" : "off"}, reply ${set.reply ? "on" : "off"}` +
+      `${name}: route ${set.route ? "on" : "off"}, reply ${set.reply ? "on" : "off"}` +
       (set.source === "config" ? " (as the config says)." : " (kept here over the config).")
     );
   } catch (error) {

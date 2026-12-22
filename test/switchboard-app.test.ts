@@ -13386,10 +13386,11 @@ lines.on("line", async (line) => {
       const reply = await request({ type: "apps", sessionId: "s1", action: share });
       expect(reply.apps?.summary).toMatch(/Posted a direct link to board/);
       expect(telegram.sent.at(-1)?.chatId).toBe(GROUP);
-      const t_me = "https://t.me/test_bot/apps?startapp=board";
-      expect([...telegram.keyboards.values()].at(-1)?.inline_keyboard).toEqual([
-        [{ text: "Open board", url: t_me }],
-      ]);
+      // The link carries the token of the group it is posted in (docs/apps.md#links-that-know-their-chat).
+      const keyboard = [...telegram.keyboards.values()].at(-1)?.inline_keyboard;
+      const t_me = keyboard?.[0]?.[0]?.url as string;
+      expect(t_me).toMatch(/^https:\/\/t\.me\/test_bot\/apps\?startapp=board__tc[0-9a-f]{32}$/);
+      expect(keyboard).toEqual([[{ text: "Open board", url: t_me }]]);
       // An app button in the group is the same shared link, not a press.
       const sent = await request({
         type: "send",

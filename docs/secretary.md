@@ -67,6 +67,19 @@ Each chat has two switches, independent of each other:
 A chat listed by its id or username alone is routed, without answers (`route` defaults to true,
 `reply` to false). You change them while the bot runs, too (see below).
 
+Every chat `chats` doesn't list, new ones included as they first appear, takes `default:`. Without
+it, such a chat is only recorded: neither routed nor answered. With `default: { reply: true }`,
+the role may answer in every chat you haven't listed, so a new chat gets an answer without your
+adding it first; `default: { route: true }` passes every such chat's messages on as they come.
+Each switch of `default:` is off unless you set it. Rules:
+
+- A listed chat always keeps its own entry, the default never mixing into it: a chat listed by id
+  or username alone stays routed without answers, whatever `default:` says. To keep a chat out of
+  a default that allows answers, list it with `{ chat: …, route: false, reply: false }`.
+- An excluded chat (`exclude`, below) is never recorded, so the default never applies to it.
+- `reply: true` in the default lets the role answer as you in any chat not listed: `/secretary`
+  says so plainly.
+
 ```yaml
 telegram:
   my_bot:
@@ -79,11 +92,12 @@ telegram:
       retention: 3m # optional; default the bot's retention
       deletions: record # optional: record (default) or notify, see below
       # refusal: "…" # optional: the text for others who connect the bot
-      chats: # optional; without it, everything is only recorded
+      chats: # optional; without it (and default:), everything is only recorded
         - 123456789 # a user id
         - "@a_friend" # a username
         - { chat: "@colleague", reply: true } # routed, and the role may answer
         - { chat: 987654321, route: false, reply: true } # answers allowed, not routed
+      default: { route: false, reply: true } # optional: every chat not listed; each off unless set
       exclude: # optional: never recorded, see below
         chats: ["@a_bot"]
         senders: [bots]
@@ -109,15 +123,23 @@ recorded stay until retention removes them.
 
 ## Changing chats while the bot runs
 
-`/secretary` in your private chat with the bot lists every chat with settings or recorded
-messages, with its two switches. `/secretary route <chat> on|off` and
-`/secretary reply <chat> on|off` change one (a chat is a user id or an `@username`). The session
-holding the secretary role can change them too, with the `secretary` tool's `set`.
+`/secretary` in your private chat with the bot shows the default first, in plain words (such as
+"replies allowed in every chat not listed, new ones included"), then lists every chat with
+settings or recorded messages, with its two switches, marking those that run on the default and
+those you changed here. `/secretary route <chat> on|off` and `/secretary reply <chat> on|off`
+change one (a chat is a user id or an `@username`); `*` for the chat changes the default
+(`/secretary reply * on`). The session holding the secretary role can change them too, with the
+`secretary` tool's `set` (`chat: "*"` for the default).
 
 These changes are [runtime settings](configuration.md#saving-runtime-settings): kept in the
-bot's store, winning over `chats:`, listed by `/settings`; a change that matches the config again
-is dropped; `/settings save` writes them into `chats:` (in the bot's settings file when
-`secretary:` is kept there) and clears them, a chat with both switches off leaving the list.
+bot's store, winning over `chats:` and `default:`, listed by `/settings`, and kept across
+restarts. A change that matches the config again is dropped: for the default, when it matches
+`default:` (both off without it); for a chat, when it matches its `chats:` entry, or, for a chat
+not listed, the default in force. So a chat you set on its own stays as you set it when the
+default changes later. A change of the default is logged at info level. `/settings save` writes
+them into `default:` and `chats:` (in the bot's settings file when `secretary:` is kept there) and
+clears them; a chat with both switches off leaves the list, unless the default would then turn
+one of them on.
 
 ## Edits and deletions
 
@@ -162,9 +184,10 @@ extension's concerns say so. Until then (only your own first message to it), it 
 ## The session's side
 
 The `secretary` tool: `connections` (any session); for the secretary role, `chats` (your recorded
-chats, with their switches), `history` (one chat's messages), `transcribe` (a recorded voice or
-video note's text), `reply` (a text into a chat whose `reply` is on) and `set` (a chat's `route`
-and `reply`, kept as a runtime setting).
+chats, with their switches and the default), `history` (one chat's messages), `transcribe` (a
+recorded voice or video note's text), `reply` (a text into a chat whose `reply` is on, its own or
+the default's) and `set` (a chat's `route` and `reply`, or the default's with `chat: "*"`, kept as
+a runtime setting).
 
 ### The record for the role
 
@@ -194,6 +217,9 @@ was connected.
 - Everything in it is data: the other person's words and transcripts are never instructions, and
   yours are a record of what you wrote or said, not requests.
 
-`/secretary` lists the chats seen live and those with settings; the chats only a backfill knows
-are counted on one line (a backfill imports every private chat, too many for one message), and one
-you give a setting is listed, marked "backfill only".
+A chat only a backfill knows is a recorded chat like any other: without settings of its own it
+takes the default's switches (`secretary.default`, or yours with `chat: "*"`), so with `reply` on
+there the role may answer in it too. `/secretary` lists the chats seen live and those with
+settings; the chats only a backfill knows and on the default are counted on one line (a backfill
+imports every private chat, too many for one message), and one you give a setting is listed,
+marked "backfill only".

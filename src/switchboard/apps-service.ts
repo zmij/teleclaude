@@ -12,6 +12,8 @@ import {
   type AppsConfig,
   type AppsOutcome,
   BEARER_TTL_MS,
+  chatOfScopeKey,
+  chatScopeKey,
   checkMount,
   DAY_MS,
   DEFAULT_STORAGE_BYTES,
@@ -64,7 +66,14 @@ import {
   writeProvidedFiles,
 } from "./apps-snapshot.js";
 import type { AppRunContext, AppRunOutcome, CodeCommands } from "./code-commands.js";
-import { type InitDataCheck, splitStartParam, startParamOf } from "./init-data.js";
+import {
+  type InitDataCheck,
+  newChatToken,
+  splitChatToken,
+  splitStartParam,
+  startParamOf,
+  withChatToken,
+} from "./init-data.js";
 import type { AppButtonTarget } from "./store.js";
 
 /**
@@ -362,21 +371,36 @@ export class AppsService {
    * (`direct-link: main-app`), or `t.me/<bot>/<name>?startapp=...` through a
    * `/newapp` Mini App; undefined without `direct-link` or before the bot
    * knows its username.
+   *
+   * With `postedIn`, the link is the one the switchboard posts in that chat
+   * (and topic): the app's part of `startapp` starts with that chat's link
+   * token (`<token>[__<param>]`), so a launch from it knows where it was
+   * opened (docs/apps.md#links-that-know-their-chat).
    */
-  directLink(app: { id: string }, param?: string): string | undefined {
+  directLink(
+    app: { id: string },
+    param?: string,
+    postedIn?: { chatId: number; threadId?: number },
+  ): string | undefined {
     const bot = this.#deps.botUsername?.();
     if (bot === undefined || bot === "") {
       return undefined;
     }
+    const own = this.#deps.store.directLinkOf(app.id);
+    const name = this.#deps.config.directLink;
+    if (own === undefined && name === undefined) {
+      return undefined;
+    }
+    if (postedIn !== undefined) {
+      param = withChatToken(this.chatLinkToken(app.id, postedIn.chatId, postedIn.threadId), param);
+    }
     // An app's own /newapp link (its Web App URL names the app, so the
     // start parameter carries only the app's param).
-    const own = this.#deps.store.directLinkOf(app.id);
     if (own !== undefined) {
       return param === undefined || param === ""
         ? `https://t.me/${bot}/${own}`
         : `https://t.me/${bot}/${own}?startapp=${param}`;
     }
-    const name = this.#deps.config.directLink;
     if (name === undefined) {
       return undefined;
     }
@@ -384,6 +408,25 @@ export class AppsService {
     return name === DIRECT_LINK_MAIN
       ? `https://t.me/${bot}?startapp=${start}`
       : `https://t.me/${bot}/${name}?startapp=${start}`;
+  }
+
+  /**
+   * The link token of an app's links in a chat (and topic): the one issued
+   * before, else a new one (random, so no one can make one up for a chat).
+   */
+  chatLinkToken(app: string, chatId: number, threadId?: number): string {
+    const store = this.#deps.store;
+    const known = store.chatLinkToken(app, chatId, threadId);
+    if (known !== undefined) {
+      return known;
+    }
+    const token = newChatToken();
+    store.addChatLink(
+      token,
+      { app, chatId, ...(threadId !== undefined && { threadId }) },
+      this.#now(),
+    );
+    return token;
   }
 
   /** Bot commands of scratch apps: name → description and app. */
@@ -498,18 +541,37 @@ export class AppsService {
       },
     };
     const openedFrom = request.launch?.chatId;
+    const openedIn = request.launch?.threadId;
     const context: AppRunContext = {
       // Its own app's only: the app's id is put over anything the code names.
+      // A chat namespace's keys are the run's chat's unless the code names another.
       storage: async (args) => {
-        const action = parseAppsAction({ ...args, kind: "storage", app: app.id });
+        const runChat =
+          typeof args.ns === "string" &&
+          app.spec.storage[args.ns]?.scope === "chat" &&
+          args.chat === undefined &&
+          args.chatInstance === undefined &&
+          args.op !== "list"
+            ? runChatArgs(request.launch)
+            : {};
+        const action = parseAppsAction({ ...args, ...runChat, kind: "storage", app: app.id });
         return (await this.run(action as AppsAction, by)).storage;
       },
       push: async (args) => {
         const action = parseAppsAction({ ...args, kind: "push", app: app.id });
         return (await this.run(action as AppsAction, by)).event;
       },
-      maySend: (chat, thread) => maySendTo(app.spec, openedFrom, chat, thread),
+      maySend: (chat, thread) =>
+        maySendTo(
+          app.spec,
+          openedFrom === undefined
+            ? undefined
+            : { chat: openedFrom, ...(openedIn !== undefined && { topic: openedIn }) },
+          chat,
+          thread,
+        ),
       ...(openedFrom !== undefined && { openedFrom }),
+      ...(openedFrom !== undefined && openedIn !== undefined && { openedIn }),
     };
     const names = this.nameOf(request.userId);
     const launch = request.launch;
@@ -534,6 +596,7 @@ export class AppsService {
           request: request.request,
           ...(launch?.chatType !== undefined && { chatType: launch.chatType }),
           ...(launch?.chatInstance !== undefined && { chatInstance: launch.chatInstance }),
+          ...(launch?.chatVia !== undefined && { chatVia: launch.chatVia }),
         },
         user: {
           id: request.userId,
@@ -542,8 +605,15 @@ export class AppsService {
           access: request.access,
         },
         ...(openedFrom !== undefined && {
-          chat: { id: openedFrom, type: launch?.chatType ?? "group" },
+          chat: {
+            id: openedFrom,
+            // A link token's chat may not be where the link was tapped (a forwarded
+            // link): its type follows from its id, not from the launch data.
+            type:
+              launch?.chatVia === "link" ? chatTypeOfId(openedFrom) : (launch?.chatType ?? "group"),
+          },
         }),
+        ...(openedFrom !== undefined && openedIn !== undefined && { thread: openedIn }),
       },
       context,
     );
@@ -578,10 +648,12 @@ export class AppsService {
         op: request.op,
       });
       if (spec.notify) {
-        // Open pages that may read the namespace (in user scope: that person's) hear of it.
+        // Open pages that may read the namespace (in user scope: that person's; in
+        // chat scope: those opened from that chat) hear of it.
         const perUser = spec.scope === "user" && scopeKey !== undefined && scopeKey !== "";
+        const perChat = spec.scope === "chat" && scopeKey !== undefined;
         this.channels.push(app.id, {
-          channel: perUser ? "user" : "app",
+          channel: perUser ? "user" : perChat ? "chat" : "app",
           type: "storage",
           data: {
             ns,
@@ -596,6 +668,7 @@ export class AppsService {
           audience: {
             right: spec.read,
             ...(perUser && { userId: Number(scopeKey) }),
+            ...(perChat && { chatKey: scopeKey }),
           },
         });
       }
@@ -675,14 +748,34 @@ export class AppsService {
           (declared.length > 0 ? ` (it has ${declared.join(", ")})` : ""),
       );
     }
+    const namesChat = action.chat !== undefined || action.chatInstance !== undefined;
     let scopeKey: string | undefined = "";
     if (spec.scope === "user") {
       scopeKey = action.user === undefined ? undefined : String(action.user);
       if (scopeKey === undefined && action.op !== "list") {
         throw new AppsError(`${action.ns} is per person: give user, whose key it is`);
       }
-    } else if (action.user !== undefined) {
-      throw new AppsError(`${action.ns} is shared by the app: leave out user`);
+      if (namesChat) {
+        throw new AppsError(`${action.ns} is per person: leave out chat`);
+      }
+    } else if (spec.scope === "chat") {
+      scopeKey = chatScopeKey({
+        ...(action.chat !== undefined && { chatId: action.chat }),
+        ...(action.thread !== undefined && { threadId: action.thread }),
+        ...(action.chatInstance !== undefined && { chatInstance: action.chatInstance }),
+      });
+      if (scopeKey === undefined && action.op !== "list") {
+        throw new AppsError(
+          `${action.ns} is per chat: give chat (and thread, for a topic), or chatInstance, whose key it is`,
+        );
+      }
+      if (action.user !== undefined) {
+        throw new AppsError(`${action.ns} is per chat: leave out user`);
+      }
+    } else if (action.user !== undefined || namesChat) {
+      throw new AppsError(
+        `${action.ns} is shared by the app: leave out ${action.user !== undefined ? "user" : "chat"}`,
+      );
     }
     const answer = this.storage(app, action.ns, scopeKey, {
       op: action.op,
@@ -698,7 +791,13 @@ export class AppsService {
       }
       throw new AppsError(answer.message);
     }
-    const where = `${app.id} ${action.ns}${scopeKey !== undefined && scopeKey !== "" ? ` (user ${scopeKey})` : ""}`;
+    const whose =
+      scopeKey === undefined || scopeKey === ""
+        ? ""
+        : spec.scope === "chat"
+          ? ` (chat ${describeStorageChat(scopeKey)})`
+          : ` (user ${scopeKey})`;
+    const where = `${app.id} ${action.ns}${whose}`;
     const summaries: Record<string, string> = {
       get: `${where}: ${action.key}`,
       set: `Set ${action.key} in ${where}`,
@@ -1424,18 +1523,25 @@ export class AppsService {
       throw new AppsError("a shared link goes in a group: give the group's chat_id");
     }
     const post = this.#deps.postShared;
-    const url = this.directLink(app, action.param);
+    // Checked before the link is made: a refused one issues no token.
+    if (app.spec.access === "owner" && this.directLink(app) !== undefined) {
+      throw new AppsError(
+        `only the owner may open ${app.id}; change its access before sharing it in a group`,
+      );
+    }
+    const url =
+      post === undefined
+        ? undefined
+        : this.directLink(app, action.param, {
+            chatId,
+            ...(action.threadId !== undefined && { threadId: action.threadId }),
+          });
     if (post === undefined || url === undefined) {
       throw new AppsError(
         this.#deps.config.directLink === undefined &&
           this.#deps.store.directLinkOf(app.id) === undefined
           ? `shared links need a Mini App: set apps.direct-link to main-app (the main Mini App), or record a /newapp link for ${app.id} (apps direct_link_setup; docs/apps.md)`
           : "the bot doesn't know its username yet; try again in a moment",
-      );
-    }
-    if (app.spec.access === "owner") {
-      throw new AppsError(
-        `only the owner may open ${app.id}; change its access before sharing it in a group`,
       );
     }
     // Shared links count against the group, like a person's links.
@@ -1646,19 +1752,20 @@ export class AppsService {
     this.noteUser({ id: userId, ...nameFields(checked.data) });
     const kind = chatType ?? chat?.type;
     const launch: AppLaunchChat = {
-      ...(chat !== undefined && { chatId: chat.id }),
+      ...(chat !== undefined && { chatId: chat.id, chatVia: "telegram" as const }),
       ...(kind !== undefined && { chatType: kind }),
       ...(chatInstance !== undefined && { chatInstance }),
     };
     let param: string | undefined;
     if (startParam !== undefined && startParamIs === "param") {
-      param = /^[A-Za-z0-9_-]{1,64}$/.test(startParam) ? startParam : undefined;
+      param = this.#takeChatToken(app, startParam, launch);
+      param = param !== undefined && /^[A-Za-z0-9_-]{1,64}$/.test(param) ? param : undefined;
     } else if (startParam !== undefined && startParamIs === "app") {
       const split = splitStartParam(startParam);
       if (split.app !== app.id) {
         return { status: 403, code: "forbidden", message: "this launch is for another app" };
       }
-      param = split.param;
+      param = split.param === undefined ? undefined : this.#takeChatToken(app, split.param, launch);
     }
     if ((await this.openerAccess(app.spec.access, userId)) === undefined) {
       this.#deps.events.info("apps.launch_refused", "a Mini App launch was refused", {
@@ -1683,8 +1790,34 @@ export class AppsService {
     this.#deps.events.info("apps.launched", "a Mini App launch signed someone in", {
       app: app.id,
       user_id: userId,
+      chat_via: launch.chatVia ?? "none",
     });
     return { token, userId };
+  }
+
+  /**
+   * The app's part of a launch's signed `start_param`, without the link token
+   * it starts with when that is one of this app's: the launch is then opened
+   * from the token's chat and topic (over what Telegram's launch data said).
+   * Anything else is the app's own, returned untouched.
+   */
+  #takeChatToken(app: AppRecord, param: string, launch: AppLaunchChat): string | undefined {
+    const split = splitChatToken(param);
+    if (split === undefined) {
+      return param;
+    }
+    const link = this.#deps.store.chatLink(split.token);
+    if (link === undefined || link.app !== app.id) {
+      return param;
+    }
+    launch.chatId = link.chatId;
+    launch.chatVia = "link";
+    if (link.threadId === undefined) {
+      delete launch.threadId;
+    } else {
+      launch.threadId = link.threadId;
+    }
+    return split.param;
   }
 
   /**
@@ -1790,9 +1923,11 @@ export class AppsService {
    * How an app button (`{text, app}` in `buttons`) goes out in a chat: the
    * Mini App itself in a private chat; elsewhere the app's direct link when
    * one is set up, else a button whose press sends the presser their own
-   * entry link (as the app's command does). Throws AppsError for an unknown app.
+   * entry link (as the app's command does). A direct link carries the chat's
+   * (and topic's) link token, so the app knows where it was opened from.
+   * Throws AppsError for an unknown app.
    */
-  appButton(appId: string, chatId: number): AppButtonTarget {
+  appButton(appId: string, chatId: number, threadId?: number): AppButtonTarget {
     const app = this.#apps.get(appId);
     if (app === undefined || app.discardedAt !== undefined) {
       throw new AppsError(`there is no app ${appId}`);
@@ -1800,7 +1935,10 @@ export class AppsService {
     if (chatId > 0 && this.launches) {
       return { web_app: { url: this.url(app) } };
     }
-    const direct = this.directLink(app);
+    const direct = this.directLink(app, undefined, {
+      chatId,
+      ...(threadId !== undefined && { threadId }),
+    });
     return direct === undefined ? "press" : { url: direct };
   }
 
@@ -2076,6 +2214,34 @@ export class AppsService {
       this.#apps.set(app.id, { ...rest, lastUsedAt: now });
     }
   }
+}
+
+/** A run's chat as a storage action's arguments: the chat (and topic), else its chat instance. */
+function runChatArgs(launch: AppLaunchChat | undefined): Record<string, unknown> {
+  if (launch?.chatId !== undefined) {
+    return {
+      chat: launch.chatId,
+      ...(launch.threadId !== undefined && { thread: launch.threadId }),
+    };
+  }
+  return launch?.chatInstance === undefined ? {} : { chatInstance: launch.chatInstance };
+}
+
+/** A chat namespace's scope key, for a summary: `-100123`, `-100123 topic 57` or `instance -42`. */
+function describeStorageChat(scopeKey: string): string {
+  const chat = chatOfScopeKey(scopeKey);
+  if (chat === undefined) {
+    return scopeKey;
+  }
+  if ("chatInstance" in chat) {
+    return `instance ${chat.chatInstance}`;
+  }
+  return chat.thread === undefined ? String(chat.chat) : `${chat.chat} topic ${chat.thread}`;
+}
+
+/** A chat's type as its id tells it: people's chats are positive, `-100…` ids supergroups. */
+function chatTypeOfId(id: number): string {
+  return id > 0 ? "private" : id <= -1_000_000_000_000 ? "supergroup" : "group";
 }
 
 /** How many people's names `noteUser` keeps (least recently seen go first). */

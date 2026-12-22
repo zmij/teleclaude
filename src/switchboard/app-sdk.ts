@@ -530,7 +530,8 @@ export interface TeleclaudeApp extends AppContext {
   api: { call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T> };
   /**
    * The app's storage namespaces (app.json "storage"), within their read and
-   * write rights; per person in "user" scope. get resolves undefined for a
+   * write rights; per person in "user" scope, per chat opened from in "chat" scope (403 when
+   * opened from no chat). get resolves undefined for a
    * key that isn't set.
    */
   storage: {
@@ -543,7 +544,8 @@ export interface TeleclaudeApp extends AppContext {
   };
   /**
    * Live events (_tc/events): "app" (everyone who may open the app), "user"
-   * (this person only: async answers, per-person storage notify), "_version"
+   * (this person only: async answers, per-person storage notify), "chat" (pages opened
+   * from the same chat: per-chat storage notify), "_version"
    * and the named channels sessions push to. One stream serves every
    * subscription; it reconnects by itself and resumes where it left off, or
    * reports "reset" when events were missed (read the state again then).

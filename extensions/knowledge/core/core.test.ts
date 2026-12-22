@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { score } from "./match.js";
 import { ConcernError, checkParty } from "./model.js";
@@ -296,6 +296,151 @@ describe("Registry", () => {
     expect(registry.counts("default")).toEqual({ live: 0, superseded: 0, ended: 3 });
     expect(registry.prune(9200)).toBe(2);
     expect(registry.counts()).toEqual({ live: 0, superseded: 0, ended: 1 });
+  });
+
+  it("ends what was not seen since a time, and lists what was seen since one", () => {
+    const registry = open();
+    const stale = add(registry, "Stale date", { concern: { kind: "date", text: "Stale date" } });
+    const seen = add(registry, "Seen date", { concern: { kind: "date", text: "Seen date" } });
+    registry.touch(seen.id, { at: 8000 });
+    const other = add(registry, "Other kind", { at: 1000 });
+    expect(registry.live("default", { since: 5000 }).map((r) => r.id)).toEqual([seen.id]);
+    const find = (options: { since?: number; sort?: "recent" }) =>
+      registry
+        .find("default", { concerns: [{ kind: "date", text: "stale date" }] }, options)
+        .map((m) => m.record.id);
+    // The best first (more words shared), or the latest seen first; since filters on last seen.
+    expect(find({})).toEqual([stale.id, seen.id]);
+    expect(find({ sort: "recent" })).toEqual([seen.id, stale.id]);
+    expect(find({ since: 5000 })).toEqual([seen.id]);
+    expect(find({ since: 9000 })).toEqual([]);
+    expect(registry.endUnseen("default", "date", 5000, "not seen for 1d", 9000)).toBe(1);
+    expect(registry.get(stale.id)).toMatchObject({
+      state: "ended",
+      endedReason: "not seen for 1d",
+      endedAt: 9000,
+    });
+    expect(registry.get(seen.id)?.state).toBe("live");
+    expect(registry.get(other.id)?.state).toBe("live");
+  });
+
+  it("reads the latest seen by index, and adds the index to an older file", () => {
+    const db = new DatabaseSync(":memory:");
+    // A file as the first version wrote it: no concerns_seen.
+    new Registry(db);
+    db.exec("DROP INDEX concerns_seen");
+    new Registry(db);
+    const plan = (sql: string) =>
+      (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("p", 0, 10) as { detail: string }[])
+        .map((row) => row.detail)
+        .join("; ");
+    const live = plan(
+      "SELECT c.* FROM concerns c WHERE c.project = ? AND c.state = 'live' AND c.last_seen >= ? ORDER BY c.last_seen DESC, c.id DESC LIMIT ?",
+    );
+    expect(live).toMatch(/USING INDEX concerns_seen/);
+    expect(live).not.toMatch(/TEMP B-TREE/);
+    const unseen = (
+      db
+        .prepare(
+          "EXPLAIN QUERY PLAN UPDATE concerns SET state = 'ended' WHERE project = ? AND state = 'live' AND last_seen < ? AND kind = ?",
+        )
+        .all("p", 0, "k") as { detail: string }[]
+    )
+      .map((row) => row.detail)
+      .join("; ");
+    expect(unseen).toMatch(/USING INDEX concerns_seen/);
+  });
+
+  it("pages and counts live concerns, and lists their parties and kinds with counts", () => {
+    const registry = new Registry(new DatabaseSync(":memory:"));
+    const alice = { kind: "person", id: "1", name: "Alice" };
+    const bob = { kind: "person", id: "2", name: "Bob" };
+    const add = (text: string, kind: string, at: number, parties: (typeof alice)[]) =>
+      registry.add({
+        project: "p",
+        conversation: "c",
+        origin: "extracted",
+        concern: { kind, text },
+        parties,
+        at,
+      });
+    add("one", "risk", 1000, [alice]);
+    add("two", "risk", 2000, [alice, bob]);
+    add("three", "date", 3000, [bob]);
+    const ended = add("four", "date", 4000, [alice]);
+    registry.end(ended.id, "done", 5000);
+    expect(registry.countLive("p")).toBe(3);
+    expect(registry.countLive("p", { kind: "risk", party: { kind: "person", id: "2" } })).toBe(1);
+    expect(registry.live("p", { limit: 2, offset: 1 }).map((r) => r.concern.text)).toEqual([
+      "two",
+      "one",
+    ]);
+    // Bob was seen last (three, at 3000); Alice's ended concern doesn't count.
+    expect(registry.liveParties("p")).toEqual([
+      { party: bob, count: 2, lastSeen: 3000 },
+      { party: alice, count: 2, lastSeen: 2000 },
+    ]);
+    expect(registry.liveParties("p", { kind: "risk", since: 1500 })).toEqual([
+      { party: { kind: "person", id: "1", name: "Alice" }, count: 1, lastSeen: 2000 },
+      { party: { kind: "person", id: "2", name: "Bob" }, count: 1, lastSeen: 2000 },
+    ]);
+    expect(registry.liveParties("p", { limit: 1, offset: 1 }).map((e) => e.party.id)).toEqual([
+      "1",
+    ]);
+    expect(registry.liveKinds("p")).toEqual([
+      { kind: "risk", count: 2 },
+      { kind: "date", count: 1 },
+    ]);
+    expect(registry.liveKinds("p", { party: { kind: "person", id: "2" }, since: 2500 })).toEqual([
+      { kind: "date", count: 1 },
+    ]);
+  });
+
+  it("reads the dialogue's pages, parties and kinds in one pass by index", () => {
+    const db = new DatabaseSync(":memory:");
+    // The registry's own statements, as it runs them, with their parameters.
+    let last: { sql: string; params: SQLInputValue[] } | undefined;
+    const spy = {
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => {
+        const statement = db.prepare(sql);
+        const read =
+          (method: "all" | "get") =>
+          (...params: SQLInputValue[]) => {
+            last = { sql, params };
+            return statement[method](...params);
+          };
+        return { all: read("all"), get: read("get"), run: statement.run.bind(statement) };
+      },
+    } as unknown as DatabaseSync;
+    const registry = new Registry(spy);
+    const plan = (run: () => unknown): string => {
+      run();
+      const { sql, params } = last as { sql: string; params: SQLInputValue[] };
+      return (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[])
+        .map((row) => row.detail)
+        .join("; ");
+    };
+    const party = { kind: "person", id: "1" };
+    const parties = plan(() => registry.liveParties("p", { kind: "k", since: 0, limit: 9 }));
+    // The live concerns by the recency index, each one's parties by their key: no scan.
+    expect(parties).toMatch(/SEARCH c USING (COVERING )?INDEX concerns_seen/);
+    expect(parties).toMatch(
+      /SEARCH p USING (COVERING )?INDEX sqlite_autoindex_concern_parties_1 \(concern_id=\?\)/,
+    );
+    expect(parties).not.toMatch(/\bSCAN\b/);
+    const kinds = plan(() => registry.liveKinds("p", { party, since: 0 }));
+    expect(kinds).toMatch(/SEARCH c USING (COVERING )?INDEX concerns_seen/);
+    expect(kinds).toMatch(
+      /SEARCH q .*sqlite_autoindex_concern_parties_1 \(concern_id=\? AND kind=\? AND id=\?\)/,
+    );
+    expect(kinds).not.toMatch(/\bSCAN\b/);
+    const count = plan(() => registry.countLive("p", { kind: "k", since: 0 }));
+    expect(count).toMatch(/SEARCH c USING (COVERING )?INDEX concerns_seen/);
+    expect(count).not.toMatch(/\bSCAN\b/);
+    const page = plan(() => registry.live("p", { party, since: 0, limit: 8, offset: 8 }));
+    expect(page).toMatch(/SEARCH c USING INDEX concerns_seen/);
+    expect(page).not.toMatch(/TEMP B-TREE|\bSCAN\b/);
   });
 
   it("refuses a database written by a newer version", () => {

@@ -7,7 +7,7 @@ import type { StoredSecretaryCursor } from "../extension-sdk/index.js";
 import type { BusinessMessageEvent, SecretaryConfig } from "../shared/secretary.js";
 import { businessUpdateOf, parseBusinessConnection } from "./business-updates.js";
 import { readSecretaryHistory } from "./extensions.js";
-import { Secretary, SecretaryError, secretaryCommand } from "./secretary.js";
+import { Secretary, type SecretaryDeps, SecretaryError, secretaryCommand } from "./secretary.js";
 import { MessageStore } from "./store.js";
 
 const BOT = 900;
@@ -127,11 +127,14 @@ describe("Secretary", () => {
   let calls: { method: string; params: Record<string, unknown> }[];
   let sentId: number;
   let secretary: Secretary;
+  let deps: SecretaryDeps;
+  let logs: { event: string; text: string; attributes: Record<string, unknown> }[];
   let deliverEdits: { debounceMs: number; model: string } | undefined;
   let timers: (() => void)[];
   let clock: number;
 
   beforeEach(async () => {
+    logs = [];
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-secretary-"));
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
     config = undefined;
@@ -144,7 +147,7 @@ describe("Secretary", () => {
     deliverEdits = undefined;
     timers = [];
     clock = 1_700_000_500_000;
-    secretary = new Secretary({
+    deps = {
       botId: BOT,
       ownerId: OWNER,
       config: () => config,
@@ -152,6 +155,9 @@ describe("Secretary", () => {
         list: () => store.settings.secretaryChats(),
         set: (setting) => store.settings.setSecretaryChat(setting),
         clear: (key) => store.settings.clearSecretaryChat(key),
+        getDefault: () => store.settings.secretaryDefault(),
+        setDefault: (switches) => store.settings.setSecretaryDefault(switches),
+        clearDefault: () => store.settings.clearSecretaryDefault(),
       },
       store: store.business,
       callApi: async (method, params) => {
@@ -181,7 +187,7 @@ describe("Secretary", () => {
           ...(event.edited === true && { edited: true }),
           ...(event.chatBot === true && { chatBot: true }),
         }),
-      log: () => {},
+      log: (event, text, attributes) => logs.push({ event, text, attributes }),
       personMessage: (chatId) => persons.push(chatId),
       deliverEdits: () => deliverEdits,
       setTimer: (_ms, run) => {
@@ -189,7 +195,8 @@ describe("Secretary", () => {
         return { cancel: () => timers.splice(timers.indexOf(run), 1) };
       },
       now: () => clock,
-    });
+    };
+    secretary = new Secretary(deps);
   });
 
   afterEach(async () => {
@@ -445,7 +452,7 @@ describe("Secretary", () => {
     db.close();
     store = MessageStore.open(file);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
     check.close();
     store.business.record(
       {
@@ -711,6 +718,166 @@ describe("Secretary", () => {
     expect(list).toMatch(/and 1 more chat only a backfill imported/);
     // A cursor the record doesn't hold is refused.
     expect(() => secretary.history(201, { limit: 10, before: 99 })).toThrow(SecretaryError);
+  });
+
+  it("gives a chat only a backfill imported the default's switches, as any recorded chat", async () => {
+    config = { ...BASE, chats: [], default: { route: true, reply: true } };
+    await connect();
+    store.business.importHistory(
+      "personal",
+      [
+        {
+          chatId: 201,
+          messageId: 1,
+          at: 1_600_000_000_000,
+          outgoing: false,
+          chatName: "Old",
+          from: { id: 201 },
+          kind: "text",
+          text: "from Old",
+        },
+      ],
+      5,
+    );
+    // Listed for the role with the default's switches, marked as such.
+    expect(secretary.chats()).toEqual([
+      expect.objectContaining({
+        chatId: 201,
+        route: true,
+        reply: true,
+        byDefault: true,
+        backfillOnly: true,
+      }),
+    ]);
+    expect(secretary.history(201, { limit: 10 }).chat).toMatchObject({
+      reply: true,
+      byDefault: true,
+      backfillOnly: true,
+    });
+    // /secretary counts it, on the default; set on its own, it is listed.
+    expect(secretaryCommand(secretary, "", true)).toMatch(
+      /and 1 more chat only a backfill imported \(never seen live\), on the default/,
+    );
+    secretaryCommand(secretary, "reply 201 off", true);
+    expect(secretaryCommand(secretary, "", true)).toMatch(
+      /201 \(Old\), backfill only: route on, reply off \(changed here\)/,
+    );
+    await expect(secretary.reply(201, "x")).rejects.toThrow(/replies are off/);
+    // Back on the default (reply on): the role may answer there, as in any chat not listed;
+    // its answer is then chat automation's record, so the chat is no longer backfill-only.
+    secretaryCommand(secretary, "reply 201 on", true);
+    await secretary.reply(201, "answered by default");
+    expect(calls.at(-1)).toMatchObject({ method: "sendMessage", params: { chat_id: 201 } });
+    expect(secretary.chats()[0]?.backfillOnly).toBeUndefined();
+  });
+
+  it("applies secretary.default to chats not listed, new ones included; a listed chat keeps its own", async () => {
+    const STRANGER = 88;
+    const stranger = { id: STRANGER, type: "private", first_name: "New", username: "newcomer" };
+    const fromStranger = { id: STRANGER, is_bot: false, first_name: "New" };
+    // Without a default: a new chat is only recorded, and can't be answered.
+    config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: false }] };
+    await connect();
+    await secretary.onUpdate(message({ chat: stranger, from: fromStranger, text: "first" }));
+    expect(delivered).toEqual([]);
+    await expect(secretary.reply(STRANGER, "x")).rejects.toThrow(/replies are off/);
+
+    // With one: the new chat is routed and may be answered; the listed chat keeps reply off.
+    config = { ...config, default: { route: true, reply: true } };
+    await secretary.onUpdate(message({ chat: stranger, from: fromStranger, text: "second" }));
+    await secretary.onUpdate(message({ text: "listed" }));
+    expect(delivered.map((e) => [e.chat.id, e.message.text, e.canReply])).toEqual([
+      [STRANGER, "second", true],
+      [FRIEND, "listed", false],
+    ]);
+    await secretary.reply(STRANGER, "answered by default");
+    await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/replies are off/);
+    // A chat listed by username alone keeps its entry's own defaults (route on, reply off).
+    config = { ...config, chats: [{ username: "newcomer", route: true, reply: false }] };
+    await expect(secretary.reply(STRANGER, "x")).rejects.toThrow(/replies are off/);
+    expect(secretary.chats().find((c) => c.chatId === STRANGER)).toMatchObject({
+      route: true,
+      reply: false,
+    });
+    expect(secretary.chats().find((c) => c.chatId === FRIEND)).toMatchObject({
+      route: true,
+      reply: true,
+      byDefault: true,
+    });
+
+    // exclude wins: an excluded chat is never recorded, so the default never applies.
+    config = { ...config, exclude: { chatIds: [99], usernames: [], senders: [], kinds: [] } };
+    await secretary.onUpdate(
+      message({
+        chat: { id: 99, type: "private", first_name: "Hidden" },
+        from: { id: 99, is_bot: false, first_name: "Hidden" },
+        text: "hidden",
+      }),
+    );
+    expect(delivered.map((e) => e.chat.id)).not.toContain(99);
+    expect(store.business.messages("conn-1", 99, 10)).toEqual([]);
+  });
+
+  it("sets the default at runtime with *, over the config, kept across a restart", async () => {
+    config = { ...BASE, chats: [{ id: HELPER_BOT, route: true, reply: false }] };
+    await connect();
+    expect(secretaryCommand(secretary, "", true)).toMatch(
+      /^Default \(\*, every chat not listed\): route off, reply off: chats not listed don't come to the secretary; no replies in chats not listed\./,
+    );
+    expect(secretaryCommand(secretary, "reply * on", true)).toBe(
+      "Default (*, every chat not listed): route off, reply on (kept here over the config).",
+    );
+    expect(store.settings.secretaryDefault()).toEqual({ route: false, reply: true });
+    expect(store.settings.secretaryChats()).toEqual([]);
+    expect(logs).toContainEqual({
+      event: "secretary.default_set",
+      text: "the secretary default for chats not listed changed: route off, reply on",
+      attributes: { route: false, reply: true, runtime: true },
+    });
+    await secretary.onUpdate(message({ text: "not routed" }));
+    expect(delivered).toEqual([]);
+    await secretary.reply(FRIEND, "allowed by the default");
+    const status = secretaryCommand(secretary, "", true);
+    expect(status).toMatch(
+      /^Default \(\*, every chat not listed\): route off, reply on \(changed here\): chats not listed don't come to the secretary; replies allowed in every chat not listed, new ones included\./,
+    );
+    expect(status).toMatch(new RegExp(`${FRIEND} \\(Friend\\): route off, reply on \\(default\\)`));
+    expect(status).toMatch(new RegExp(`${HELPER_BOT}: route on, reply off\n`));
+
+    // A chat set on its own, against the default, is kept as a runtime setting.
+    expect(secretary.setChat(String(FRIEND), { reply: false })).toMatchObject({
+      reply: false,
+      source: "runtime",
+    });
+    // Back to the default's value: the chat's own setting goes.
+    expect(secretary.setChat(String(FRIEND), { reply: true })).toMatchObject({
+      source: "config",
+    });
+    expect(store.settings.secretaryChats()).toEqual([]);
+
+    // A restart: the runtime default is read back from the store.
+    store.close();
+    store = MessageStore.open(path.join(dir, "bot.sqlite"));
+    secretary = new Secretary({ ...deps, store: store.business });
+    expect(secretary.defaultSwitches()).toEqual({ route: false, reply: true, source: "runtime" });
+    await secretary.reply(FRIEND, "still allowed");
+
+    // The runtime default wins over secretary.default; set back to the config, it goes.
+    config = { ...config, default: { route: true, reply: false } };
+    expect(secretary.defaultSwitches().source).toBe("runtime");
+    expect(secretary.setChat("*", { route: true, reply: false })).toEqual({
+      action: "set",
+      chat: "*",
+      route: true,
+      reply: false,
+      source: "config",
+    });
+    expect(store.settings.secretaryDefault()).toBeUndefined();
+    expect(secretaryCommand(secretary, "", true)).toMatch(
+      /^Default \(\*, every chat not listed\): route on, reply off \(secretary\.default\)/,
+    );
+    await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/replies are off/);
+    expect(() => secretary.setChat("*", {})).toThrow(/route or reply/);
   });
 
   it("routes a chat with a bot like any other: no peer loop guard", async () => {
@@ -990,7 +1157,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 80 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

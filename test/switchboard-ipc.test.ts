@@ -3766,6 +3766,7 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     const replies: [number, string][] = [];
     const pages: [number, SecretaryHistoryPage][] = [];
     const transcribed: [number, number, boolean][] = [];
+    const sets: [string, { route?: boolean; reply?: boolean }][] = [];
     await start(undefined, {
       roles: {
         default: "generic",
@@ -3786,7 +3787,11 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
           replies.push([chatId, text]);
           return 7;
         },
-        set: () => ({ action: "set", chat: "1", route: false, reply: false, source: "config" }),
+        defaults: () => ({ route: false, reply: true }),
+        set: (chat, change) => {
+          sets.push([chat, change]);
+          return { action: "set", chat, route: false, reply: true, source: "runtime" };
+        },
         transcribe: async (chatId, messageId, retry) => {
           transcribed.push([chatId, messageId, retry]);
           return {
@@ -3868,6 +3873,28 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     await expect(
       ctl({ type: "secretary", sessionId: "b", action: "transcribe", chatId: 77 }),
     ).rejects.toThrow(/transcribe needs messageId/);
+    // set with `*`: the default of every chat not listed, passed on as such.
+    const set = await ctl({
+      type: "secretary",
+      sessionId: "b",
+      action: "set",
+      chat: "*",
+      reply: true,
+    });
+    expect(set.secretary).toEqual({
+      action: "set",
+      chat: "*",
+      route: false,
+      reply: true,
+      source: "runtime",
+    });
+    expect(sets).toEqual([["*", { reply: true }]]);
+    const chats = await ctl({ type: "secretary", sessionId: "b", action: "chats" });
+    expect(chats.secretary).toEqual({
+      action: "chats",
+      chats: [],
+      default: { route: false, reply: true },
+    });
   });
 
   it("gives the owner's DM to the secretary role when one is attached, else the front desk", async () => {

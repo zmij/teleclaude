@@ -1150,6 +1150,34 @@ ${text}`).bots.get("a");
     );
   });
 
+  it("reads secretary.default: the switches of every chat not listed, each off unless set", () => {
+    const roles = "    roles:\n      secretary: { dispatch: all }\n";
+    expect(bot(`${roles}    secretary: {}`)?.secretary?.default).toBeUndefined();
+    expect(
+      bot(`${roles}    secretary:\n      default: { reply: true }\n      chats: ["@pal"]`)
+        ?.secretary,
+    ).toMatchObject({
+      default: { route: false, reply: true },
+      // A chat listed alone keeps an entry's own defaults, not the default block's.
+      chats: [{ username: "pal", route: true, reply: false }],
+    });
+    expect(
+      bot(`${roles}    secretary:\n      default: { route: true, reply: false }`)?.secretary
+        ?.default,
+    ).toEqual({ route: true, reply: false });
+    expect(() => bot(`${roles}    secretary:\n      default: { reply: yes }`)).toThrow(
+      /secretary.default.reply must be true or false/,
+    );
+    // An unknown key is ignored, as anywhere in the config (with a note).
+    expect(
+      bot(`${roles}    secretary:\n      default: { answer: true }`)?.secretary?.default,
+    ).toEqual({
+      route: false,
+      reply: false,
+    });
+    expect(() => bot(`${roles}    secretary:\n      default: true`)).toThrow(/secretary.default/);
+  });
+
   it("keeps one status message per bot by default; status-message turns it off or tunes it", () => {
     const tenMinutes = 10 * 60 * 1000;
     expect(bot("")?.statusMessage).toEqual({

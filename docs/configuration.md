@@ -106,11 +106,12 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
 Some of a bot's settings can be changed while it runs, by a tool or a Telegram command; the
 change is kept in the bot's store and wins over the config, so a restart keeps it. They are:
 
-| Setting                     | Changed by                                              | Kept in the store's |
-| --------------------------- | ------------------------------------------------------- | ------------------- |
-| `watch: all:` (group watch) | the `all_watch` tool                                    | `all_watches`       |
-| `budget-alert`              | `/budget_alert on\|off`                                 | `bot_settings`      |
-| `secretary: chats:`         | `/secretary route\|reply`, the `secretary` tool's `set` | `bot_settings`      |
+| Setting                     | Changed by                                                                 | Kept in the store's |
+| --------------------------- | -------------------------------------------------------------------------- | ------------------- |
+| `watch: all:` (group watch) | the `all_watch` tool                                                       | `all_watches`       |
+| `budget-alert`              | `/budget_alert on\|off`                                                    | `bot_settings`      |
+| `secretary: chats:`         | `/secretary route\|reply <chat>`, the `secretary` tool's `set`             | `bot_settings`      |
+| `secretary: default:`       | `/secretary route\|reply *`, the `secretary` tool's `set` with `chat: "*"` | `bot_settings`      |
 
 A change that matches the config is dropped at once, so the config decides again. What a session
 sets for itself and sends again when it attaches (watched hashtags and topics, delegation, widget
@@ -845,7 +846,7 @@ telegram:
             max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
             exclude-categories: ["one-time codes and passwords"] # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
             kinds: # the vocabulary: none built in; adopted proposals are written here
-              decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d
+              decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d; max-age (optional, not with an age): also ended once not seen this long, such as 90d; default none
           family:
             chats: [-1001234567890] # required for any project but default: the chats it holds (a chat in one project only)
 ```
@@ -922,6 +923,7 @@ telegram:
         - 123456789 # routed, no answers
         - { chat: "@a_friend", reply: true } # route: messages go to the role as they come (the rest are only recorded); default true
         - { chat: 987654321, route: false, reply: true } # reply: the role may answer there as the owner; default false
+      default: { route: false, reply: false } # optional: the switches of every recorded chat chats doesn't list, new ones included (also changed at runtime: /secretary route|reply * on|off); each default false. A listed chat keeps its own entry; excluded chats are never recorded
       exclude: # optional: never recorded, routed or observed; same keys as the knowledge extension's exclude (chats, senders, kinds); applies from when it is set
         chats: ["@a_bot"]
         senders: [bots]

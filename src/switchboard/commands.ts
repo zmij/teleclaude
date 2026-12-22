@@ -406,7 +406,7 @@ export function helpText(owner: boolean): string {
       "/restart_switchboard: restart my switchboard; I say so once it is back",
       "/timers: every timer sessions set, with a button to cancel each",
       "/jobs: every scheduled job, its next run and how the last one went",
-      "/secretary [route|reply <chat> on|off]: secretary mode's chats: which come to the secretary, where it may answer as you",
+      "/secretary [route|reply <chat>|* on|off]: secretary mode's chats and their default (*): which come to the secretary, where it may answer as you",
       "/grants: who may use model tools (image generation) without asking you, and who is denied; revoke any of them",
       "/plans: the plans the runner sessions run on (custody), with their usage; log in to a new one; a plan's model tools, detach or delete it",
     );

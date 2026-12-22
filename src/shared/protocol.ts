@@ -2193,7 +2193,7 @@ type RequestKind =
       sessionId: string;
       action: SecretaryAction;
       chatId?: number;
-      /** `set`: the chat as an `@username` (else `chatId`). */
+      /** `set`: the chat as an `@username` (else `chatId`), or `*` for the default of the chats not listed. */
       chat?: string;
       limit?: number;
       /** `history`: before or after a message of the chat (its id). */
@@ -5243,8 +5243,12 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       const chatId = optionalInteger(record, "chatId");
       const chat = record.chat;
-      if (chat !== undefined && (typeof chat !== "string" || !/^@[A-Za-z0-9_]{3,64}$/.test(chat))) {
-        throw new ProtocolError("chat must be an @username");
+      if (
+        chat !== undefined &&
+        (typeof chat !== "string" ||
+          !(/^@[A-Za-z0-9_]{3,64}$/.test(chat) || (action === "set" && chat === "*")))
+      ) {
+        throw new ProtocolError("chat must be an @username (or * for set's default)");
       }
       const switches: { route?: boolean; reply?: boolean } = {};
       for (const key of ["route", "reply"] as const) {
