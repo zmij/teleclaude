@@ -1052,6 +1052,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // in the owner's chat, sent, then edited as it goes.
   let backfillMessage: number | undefined;
   let backfillQueue: Promise<unknown> = Promise.resolve();
+  // The /backfill dialogues following the owner's run: told its closing line when it ends.
+  const backfillEnded = new Set<(html: string) => void>();
   const envoyBackfills = new EnvoyBackfills({
     send: (account, event) => server.sendEnvoy(account, event),
     importHistory: (account, messages, at) => store.business.importHistory(account, messages, at),
@@ -1080,10 +1082,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       backfillQueue = next.catch(() => undefined);
       return next;
     },
-    progressDone: () => {
+    progressDone: (html) => {
       backfillQueue = backfillQueue.then(() => {
         backfillMessage = undefined;
       });
+      for (const ended of [...backfillEnded]) {
+        ended(html);
+      }
     },
     log,
     tracer: telemetry.tracer,
@@ -6938,6 +6943,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       start: (account, chats, since, threadId) =>
         envoyBackfills.start(account, chats, { since, threadId }),
       stop: () => envoyBackfills.stop(),
+      whenEnded: (ended) => {
+        backfillEnded.add(ended);
+        return () => backfillEnded.delete(ended);
+      },
       lazy: {
         configured: () => reloader.current.envoy?.lazyBackfill,
         stored: storedLazyBackfill,
