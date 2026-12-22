@@ -188,9 +188,9 @@ describe("config", () => {
     expect(kinds?.get("date")).toEqual({
       description: "A meeting",
       lifetime: { type: "judged" },
-      maxAgeMs: 90 * DAY,
+      maxAge: { ms: 90 * DAY, text: "90d" },
     });
-    expect(kinds?.get("note")?.maxAgeMs).toBeUndefined();
+    expect(kinds?.get("note")?.maxAge).toBeUndefined();
     expect(formatKind(kinds?.get("plan") as KindConfig)).toEqual({
       description: "A plan",
       lifetime: "until-closed",
@@ -462,8 +462,8 @@ describe("collection and extraction", () => {
     await h.knowledge.find({ text: "roof" }, caller("s"));
     expect(h.registry.get(stale.id)).toMatchObject({
       state: "ended",
-      // In the config's largest exact unit, as the age lifetimes' reasons: 90d is 3m.
-      endedReason: "not seen for 3m",
+      // As the config wrote it, not in its largest unit (3m).
+      endedReason: "not seen for 90d",
       endedAt: 200 * DAY,
     });
     expect(h.registry.get(seenAgain.id)?.state).toBe("live");

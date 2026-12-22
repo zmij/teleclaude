@@ -44,7 +44,13 @@ export interface KindConfig {
    * `max-age`: a concern not seen for this long is ended too, whatever its
    * lifetime says (not with an age lifetime, where it means nothing).
    */
-  maxAgeMs?: number;
+  maxAge?: MaxAge;
+}
+
+/** A kind's `max-age`: its length, and how the config wrote it (`90d`), for what shows it. */
+export interface MaxAge {
+  ms: number;
+  text: string;
 }
 
 /**
@@ -158,11 +164,11 @@ export function parseKind(name: string, value: unknown, where: string): KindConf
     );
   }
   const lifetime = parseLifetime(value.lifetime, `${where}.${name}.lifetime`);
-  const maxAgeMs = parseMaxAge(value["max-age"], lifetime, `${where}.${name}.max-age`);
+  const maxAge = parseMaxAge(value["max-age"], lifetime, `${where}.${name}.max-age`);
   return {
     description: description.trim(),
     lifetime,
-    ...(maxAgeMs !== undefined && { maxAgeMs }),
+    ...(maxAge !== undefined && { maxAge }),
   };
 }
 
@@ -170,7 +176,7 @@ export function parseKind(name: string, value: unknown, where: string): KindConf
  * A kind's `max-age`, if it has one: a duration such as 90d. Refused with an
  * age lifetime, which ends its concerns by time already.
  */
-export function parseMaxAge(value: unknown, lifetime: Lifetime, where: string): number | undefined {
+export function parseMaxAge(value: unknown, lifetime: Lifetime, where: string): MaxAge | undefined {
   if (value === undefined) {
     return undefined;
   }
@@ -179,7 +185,9 @@ export function parseMaxAge(value: unknown, lifetime: Lifetime, where: string): 
       `${where} goes with a judged, until-superseded or until-closed lifetime, not an age (${formatLifetime(lifetime)})`,
     );
   }
-  return parseDuration(value, where);
+  const ms = parseDuration(value, where);
+  // As written (parseDuration took it, so it is a string), without spaces: 90d stays 90d.
+  return { ms, text: (value as string).replace(/\s+/g, "").toLowerCase() };
 }
 
 /** A kind as the config writes it. */
@@ -187,7 +195,7 @@ export function formatKind(kind: KindConfig): Record<string, string> {
   return {
     description: kind.description,
     lifetime: formatLifetime(kind.lifetime),
-    ...(kind.maxAgeMs !== undefined && { "max-age": formatDuration(kind.maxAgeMs) }),
+    ...(kind.maxAge !== undefined && { "max-age": kind.maxAge.text }),
   };
 }
 

@@ -485,7 +485,7 @@ describe("/concerns backfill", () => {
     expect(h.registry.live("default", {})).toHaveLength(0);
     expect(h.registry.get(1)).toMatchObject({
       state: "ended",
-      endedReason: "not seen for 1m",
+      endedReason: "not seen for 30d",
       // Ended at the later batch's time, not at the backfill's.
       endedAt: later[1]?.at,
     });

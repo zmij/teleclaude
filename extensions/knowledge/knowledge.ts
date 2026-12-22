@@ -20,7 +20,6 @@ import type {
   TelegramCommandRun,
   ToolResult,
 } from "../../src/extension-sdk/index.js";
-import { formatDuration } from "../../src/shared/config.js";
 import { type ExcludeSubject, excludedBy } from "../../src/shared/exclude.js";
 import {
   Backfill,
@@ -343,11 +342,11 @@ export class Knowledge {
       if (!kinds.has(kind) && typeof stored?.description === "string") {
         try {
           const lifetime = parseLifetime(stored.lifetime, "lifetime");
-          const maxAgeMs = parseMaxAge(stored["max-age"], lifetime, "max-age");
+          const maxAge = parseMaxAge(stored["max-age"], lifetime, "max-age");
           kinds.set(kind, {
             description: stored.description,
             lifetime,
-            ...(maxAgeMs !== undefined && { maxAgeMs }),
+            ...(maxAge !== undefined && { maxAge }),
           });
         } catch {
           // a stored lifetime no longer understood: the kind waits for the config
@@ -1224,12 +1223,12 @@ export class Knowledge {
     const registry = this.#deps.registry;
     const closing: string[] = [];
     for (const [kind, config] of this.vocabulary(project)) {
-      if (config.maxAgeMs !== undefined && config.lifetime.type !== "age") {
+      if (config.maxAge !== undefined && config.lifetime.type !== "age") {
         registry.endUnseen(
           project,
           kind,
-          unseenAt - config.maxAgeMs,
-          `not seen for ${formatDuration(config.maxAgeMs)}`,
+          unseenAt - config.maxAge.ms,
+          `not seen for ${config.maxAge.text}`,
           now,
         );
       }

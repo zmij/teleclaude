@@ -245,8 +245,7 @@ kinds:
 
 Ages and `max-age` are checked about once a minute while the extension is in use, and as of the
 messages' own times during a [backfill](#backfill). An ended concern keeps why: `older than 30d`,
-`not seen for 3m` (a `max-age` is shown in the config's largest exact unit: `90d` is `3m`), `the
-conversation went idle`, or what the extractor or a session said.
+`not seen for 90d` (the `max-age` as you wrote it), `the conversation went idle`, or what the extractor or a session said.
 
 Ended and superseded concerns leave the live view, and are forgotten 90 days after they ended.
 Ending a concern when an outside state changes (an issue closed) comes with external sources, in a
