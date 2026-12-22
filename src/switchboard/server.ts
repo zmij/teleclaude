@@ -831,7 +831,13 @@ export interface SwitchboardServerOptions {
    */
   envoyHistory?: (account: string, run: string, step: HistoryStep) => Promise<void>;
   /** How a download of a fetched note (an `envoy-media` event) ended. */
-  envoyMedia?: (account: string, request: string, ok: boolean, error?: string) => void;
+  envoyMedia?: (
+    account: string,
+    request: string,
+    ok: boolean,
+    error?: string,
+    file?: { mime?: string; fileName?: string },
+  ) => void;
   runtimeSettings?: {
     report(): Promise<SettingsReport>;
     save(expect: string): Promise<SettingsReport>;
@@ -945,6 +951,8 @@ export interface SwitchboardServerOptions {
   /** Downloads and sends media; requests are checked for attachment and chat first. */
   media?: {
     download(request: DownloadRequest & { chatId: number }): Promise<DownloadResult>;
+    /** Whether the bot's own store holds media for the message (its own chats). */
+    stored?(chatId: number, messageId: number): boolean;
     send(
       request: SendMediaRequest & { chatId: number; replyTo?: number } & AttributionOption,
     ): Promise<SendOutcome>;
@@ -1011,6 +1019,12 @@ export interface SwitchboardServerOptions {
      * transcriber, storing the transcript in the record; the stored one when there is one.
      */
     transcribe?(chatId: number, messageId: number, retry: boolean): Promise<SecretaryResult>;
+    /**
+     * Downloads the file of a message of the owner's recorded chats (live by the Bot API,
+     * backfilled through the envoy) into the request's directory, as the general download does;
+     * throws to refuse (not recorded, excluded, no file).
+     */
+    download?(request: DownloadRequest & { chatId: number }): Promise<DownloadResult>;
     /** Changes a chat's switches at runtime (kept in the store over the config). */
     set(chat: string, change: { route?: boolean; reply?: boolean }): SecretaryResult;
   };
@@ -9508,7 +9522,10 @@ export class SwitchboardServer {
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
-        this.#options.envoyMedia?.(request.account, request.request, request.ok, request.error);
+        this.#options.envoyMedia?.(request.account, request.request, request.ok, request.error, {
+          ...(request.mime !== undefined && { mime: request.mime }),
+          ...(request.fileName !== undefined && { fileName: request.fileName }),
+        });
         return;
       }
       case "account-renamed": {
@@ -10935,7 +10952,14 @@ export class SwitchboardServer {
           fanOut !== undefined &&
           (request.chatId === undefined || request.chatId === fanOut.chatId);
         const chatId = toOrigin ? fanOut.chatId : (request.chatId ?? this.#options.ownerChatId);
-        if (!this.#options.canSendTo(chatId)) {
+        // The secretary role's download also reaches the owner's recorded chats (secretary mode).
+        const fromRecord =
+          request.type === "download" ? this.#secretaryDownload(sessionId, request, chatId) : false;
+        if (typeof fromRecord === "string") {
+          this.#respond(connection, id, "not-attached", fromRecord);
+          return;
+        }
+        if (!fromRecord && !this.#options.canSendTo(chatId)) {
           this.#respond(
             connection,
             id,
@@ -10950,21 +10974,24 @@ export class SwitchboardServer {
           return;
         }
         if (request.type === "download") {
+          const fromSecretary = fromRecord ? this.#options.secretary?.download : undefined;
+          const download = (target: DownloadRequest & { chatId: number }) =>
+            fromSecretary !== undefined ? fromSecretary(target) : media.download(target);
           try {
             if (request.contents === true) {
               // Kept with the switchboard; the session fetches the bytes (#225, step 12).
-              const kept = await media.download({
+              const kept = await download({
                 ...request,
                 chatId,
                 dir: await this.#transfers.dir(),
               });
               const transfer = await this.#transfers.downloaded(connection, kept.path);
-              const download = { ...kept, path: path.basename(kept.path), transfer };
-              this.#write(connection, { type: "response", id, ok: true, download });
+              const fetched = { ...kept, path: path.basename(kept.path), transfer };
+              this.#write(connection, { type: "response", id, ok: true, download: fetched });
               return;
             }
-            const download = await media.download({ ...request, chatId });
-            this.#write(connection, { type: "response", id, ok: true, download });
+            const written = await download({ ...request, chatId });
+            this.#write(connection, { type: "response", id, ok: true, download: written });
           } catch (error) {
             this.#respond(connection, id, "download-failed", error as Error);
           }
@@ -15384,6 +15411,41 @@ export class SwitchboardServer {
     } catch (error) {
       this.#log(`sending a notice to chat ${chatId} failed: ${(error as Error).message}`);
     }
+  }
+
+  /**
+   * Whether a download is the secretary role's, from the owner's recorded chats (secretary mode,
+   * docs/secretary.md#files): for a session holding the role, a message of a chat the bot's own
+   * rules don't reach, or of one they do that the bot's own store holds no media for (a person
+   * who also wrote to the bot: the same chat id), or any when the request says `secretary`. A
+   * text: the refusal of a `secretary` request from a session without the role.
+   */
+  #secretaryDownload(
+    sessionId: string,
+    request: DownloadRequest,
+    chatId: number,
+  ): boolean | string {
+    const secretary = this.#options.secretary;
+    const role = secretary?.role();
+    const holds =
+      secretary?.download !== undefined &&
+      role !== undefined &&
+      this.#heldBy(sessionId).includes(role);
+    if (request.secretary === true) {
+      if (holds) {
+        return true;
+      }
+      return role === undefined || secretary?.download === undefined
+        ? "secretary mode is not configured for this bot (secretary:), so nothing is recorded"
+        : `the owner's chats are for the ${role} role only; this session does not hold it`;
+    }
+    if (!holds || request.chatId === undefined) {
+      return false;
+    }
+    return (
+      !this.#options.canSendTo(chatId) ||
+      this.#options.media?.stored?.(chatId, request.messageId) === false
+    );
   }
 
   /**

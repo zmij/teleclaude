@@ -73,6 +73,7 @@ import { botPaths } from "../shared/paths.js";
 import type {
   ButtonsOption,
   DeliveryOption,
+  DownloadRequest,
   FormattingOption,
   HealthReport,
   OutgoingFile,
@@ -202,7 +203,7 @@ import {
   type ManagedBotsDeps,
 } from "./managed-bots.js";
 import { type MediaInfo, mediaOf, toDescription } from "./media.js";
-import { downloadMedia, sendMedia } from "./media-service.js";
+import { downloadMedia, downloadRecordedMedia, sendMedia } from "./media-service.js";
 import { MembershipLearner } from "./membership.js";
 import { noticeSilent } from "./notices.js";
 import type { LinkPlace } from "./one-shot-links.js";
@@ -1336,6 +1337,58 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       secretaryNoteRuns.delete(key);
     }
   };
+
+  /**
+   * The secretary role's download (the general download tool, widened by the role;
+   * docs/secretary.md#files): the file of a message of the owner's recorded chats, live by the
+   * Bot API or backfilled through the envoy, into the request's directory. Never a message the
+   * bot sent as the owner, one of another account's connection, or one `secretary.exclude` now
+   * excludes. Nothing shows in the chat.
+   */
+  const downloadSecretaryMedia = (request: DownloadRequest & { chatId: number }) =>
+    telemetry.tracer.withSpan(
+      "secretary download",
+      { attributes: { chat_id: request.chatId, message_id: request.messageId } },
+      async (span) => {
+        const { chatId, messageId } = request;
+        const media = store.business.mediaMessage(chatId, messageId);
+        if (media === undefined || (media.ownerId !== undefined && media.ownerId !== bot.ownerId)) {
+          throw new Error(
+            `message ${messageId} in chat ${chatId} is not in secretary mode's record`,
+          );
+        }
+        const config = liveSecretary;
+        if (
+          config === undefined ||
+          excludedBy(config.exclude, {
+            chatId,
+            chatUsername: media.chatUsername,
+            fromBot: media.fromBot,
+            kind: media.kind,
+          }) !== undefined
+        ) {
+          throw new Error(
+            `message ${messageId} in secretary chat ${chatId} is excluded from secretary mode's record`,
+          );
+        }
+        const backfilled = media.account !== undefined;
+        span.setAttributes({ "media.kind": media.kind, "secretary.backfilled": backfilled });
+        const result = await downloadRecordedMedia(media, request, {
+          telegram,
+          envoy: (account, chat, message, file) =>
+            envoyBackfills.downloadFile(account, chat, message, file),
+        });
+        span.setAttribute("media.size", result.size);
+        events.info("secretary.downloaded", "the secretary role downloaded a recorded file", {
+          chat_id: chatId,
+          message_id: messageId,
+          kind: result.kind,
+          size: result.size,
+          backfilled,
+        });
+        return result;
+      },
+    );
 
   /**
    * A delivered voice note within the `auto` limit is transcribed before it
@@ -9023,8 +9076,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     // The owner's backfill: its pages imported into the secretary record, its notes' downloads.
     envoyHistory: (account, run, step) => envoyBackfills.step(account, run, step),
-    envoyMedia: (account, request, ok, error) =>
-      envoyBackfills.downloaded(account, request, ok, error),
+    envoyMedia: (account, request, ok, error, file) =>
+      envoyBackfills.downloaded(account, request, ok, error, file),
     runtimeSettings: {
       report: () => runtimeSettings.report(),
       save: (expect) => runtimeSettings.save(expect),
@@ -9151,6 +9204,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           stored,
         };
       },
+      download: (request) => downloadSecretaryMedia(request),
     },
     topics: (chatId) => ({
       chatId,
@@ -9206,6 +9260,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       transcribeNote(request.chatId, request.messageId, request.retry === true),
     media: {
       download: (request) => downloadMedia(store, telegram, request),
+      stored: (chatId, messageId) => store.mediaFor(chatId, messageId) !== undefined,
       send: async (original) => {
         // A formatted caption goes out as plain text plus entities, after the
         // attribution line when the post gets one (docs/design/fan-out.md).

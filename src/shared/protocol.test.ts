@@ -490,6 +490,37 @@ describe("parseRequest", () => {
   });
 });
 
+describe("downloads of secretary files", () => {
+  it("takes the secretary flag on a download", () => {
+    expect(
+      parseRequest({
+        id: 1,
+        type: "download",
+        sessionId: "s",
+        chatId: 77,
+        messageId: 6,
+        dir: "/tmp/x",
+        secretary: true,
+      }),
+    ).toMatchObject({ messageId: 6, dir: "/tmp/x", secretary: true });
+  });
+
+  it("reads an envoy's file type and name, and refuses a malformed type", () => {
+    const media = {
+      id: 1,
+      type: "account-media",
+      sessionId: "envoy:personal",
+      account: "personal",
+      request: "abcdef0123456789",
+      ok: true,
+    };
+    expect(
+      parseRequest({ ...media, mime: "Application/PDF", fileName: "invoice.pdf" }),
+    ).toMatchObject({ mime: "application/pdf", fileName: "invoice.pdf" });
+    expect(() => parseRequest({ ...media, mime: "../etc" })).toThrow(/MIME type/);
+  });
+});
+
 describe("settings requests", () => {
   it("take a JSON object of bounded size", () => {
     const settings = { delegation: { mode: "triage" } };

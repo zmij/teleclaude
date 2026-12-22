@@ -221,7 +221,11 @@ export class EnvoyBackfills {
   #lastLazyFailure: string | undefined;
   readonly #downloads = new Map<
     string,
-    { account: string; resolve: () => void; reject: (error: Error) => void }
+    {
+      account: string;
+      resolve: (file: { mime?: string; fileName?: string }) => void;
+      reject: (error: Error) => void;
+    }
   >();
 
   constructor(deps: EnvoyBackfillDeps) {
@@ -860,8 +864,23 @@ export class EnvoyBackfills {
     messageId: number,
     file: string,
   ): Promise<number> {
+    return (await this.downloadFile(account, chatId, messageId, file)).size;
+  }
+
+  /**
+   * Downloads the file of a backfilled message (a note, a photo, a document and so on) into
+   * `file` (absolute; the envoy creates it) through the account's envoy; resolves to its size, and
+   * its MIME type and file name as the envoy reports them (an older envoy reports neither, and
+   * downloads notes only).
+   */
+  async downloadFile(
+    account: string,
+    chatId: number,
+    messageId: number,
+    file: string,
+  ): Promise<{ size: number; mime?: string; fileName?: string }> {
     const request = this.#id();
-    const done = new Promise<void>((resolve, reject) => {
+    const done = new Promise<{ mime?: string; fileName?: string }>((resolve, reject) => {
       this.#downloads.set(request, { account, resolve, reject });
     });
     const sent = this.#deps.send(account, {
@@ -876,19 +895,25 @@ export class EnvoyBackfills {
       this.#downloads.delete(request);
       throw new Error(`the envoy (account ${account}) isn't linked to this bot now`);
     }
-    await done;
-    return (await stat(file)).size;
+    const reported = await done;
+    return { size: (await stat(file)).size, ...reported };
   }
 
-  /** How a download ended (`account-media`). */
-  downloaded(account: string, request: string, ok: boolean, error?: string): void {
+  /** How a download ended (`account-media`), with the file's MIME type and name when told. */
+  downloaded(
+    account: string,
+    request: string,
+    ok: boolean,
+    error?: string,
+    file: { mime?: string; fileName?: string } = {},
+  ): void {
     const download = this.#downloads.get(request);
     if (download?.account !== account) {
       return;
     }
     this.#downloads.delete(request);
     if (ok) {
-      download.resolve();
+      download.resolve(file);
     } else {
       download.reject(new Error(error ?? "the envoy couldn't download it"));
     }

@@ -5,6 +5,7 @@
  */
 
 import { messageKind } from "../shared/exclude.js";
+import { type MediaKind, mediaOf, type TgMedia } from "./media.js";
 
 export interface BusinessConnectionUpdate {
   id: string;
@@ -35,6 +36,23 @@ export interface BusinessMessageUpdate {
   forwarded?: boolean;
   /** A voice or video note's file, kept to transcribe it later (docs/transcription.md). */
   note?: BusinessNoteFile;
+  /**
+   * Any other file (a photo's largest size, a document, a video, ...), kept for the secretary
+   * role's download (docs/secretary.md#files).
+   */
+  file?: BusinessMediaFile;
+}
+
+/** A business message's file, as Telegram describes it. */
+export interface BusinessMediaFile {
+  kind: MediaKind;
+  fileId: string;
+  fileUniqueId: string;
+  /** Bytes. */
+  size?: number;
+  mime?: string;
+  /** Seconds. */
+  duration?: number;
 }
 
 /** A business voice or video note's file, as Telegram describes it. */
@@ -103,6 +121,39 @@ function noteFileOf(r: Record<string, unknown>, kind: string): BusinessNoteFile 
   };
 }
 
+/**
+ * A message's file other than a voice or video note (the largest size of a photo); undefined when
+ * it has none, or it can't be read.
+ */
+function mediaFileOf(r: Record<string, unknown>): BusinessMediaFile | undefined {
+  // mediaOf reads Telegram's shape; what it found is checked here before it is kept.
+  const photo = r.photo;
+  if (photo !== undefined && !(Array.isArray(photo) && photo.every((size) => record(size)))) {
+    return undefined;
+  }
+  const media = mediaOf(r as TgMedia);
+  if (
+    media === undefined ||
+    media.kind === "voice" ||
+    media.kind === "video_note" ||
+    typeof media.fileId !== "string" ||
+    media.fileId === "" ||
+    typeof media.fileUniqueId !== "string" ||
+    media.fileUniqueId === ""
+  ) {
+    return undefined;
+  }
+  const mime = typeof media.mime === "string" && media.mime !== "" ? media.mime : undefined;
+  return {
+    kind: media.kind,
+    fileId: media.fileId,
+    fileUniqueId: media.fileUniqueId,
+    ...(isId(media.size) && media.size >= 0 && { size: media.size }),
+    ...(mime !== undefined && { mime: mime.slice(0, 200) }),
+    ...(isId(media.duration) && media.duration >= 0 && { duration: media.duration }),
+  };
+}
+
 /** A business_connection object; undefined when it can't be read. */
 export function parseBusinessConnection(raw: unknown): BusinessConnectionUpdate | undefined {
   const r = record(raw);
@@ -163,6 +214,7 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
   const text = str(r.text) ?? str(r.caption);
   const kind = messageKind(r);
   const note = noteFileOf(r, kind);
+  const file = note === undefined ? mediaFileOf(r) : undefined;
   return {
     connectionId,
     chat: {
@@ -188,6 +240,7 @@ export function parseBusinessMessage(raw: unknown): BusinessMessageUpdate | unde
     kind,
     ...(r.forward_origin !== undefined && { forwarded: true }),
     ...(note !== undefined && { note }),
+    ...(file !== undefined && { file }),
   };
 }
 
