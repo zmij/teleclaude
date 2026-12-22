@@ -1652,7 +1652,9 @@ export type ModerationAction =
    * - `delete`: deletes those of the messages that are theirs;
    * - `ban`: bans them from the group (`banChatSenderChat` for a chat's id: a channel posting),
    *   then deletes their messages, where the bot and the presser may delete;
-   * - `mute`: takes every permission from a person in a supergroup, until undone;
+   * - `mute`: takes every permission from a person in a supergroup, for `durationMs` (1 minute
+   *   to 366 days, Telegram's `until_date` counted from the switchboard's clock) or, without it,
+   *   until undone;
    * - `revoke`: in the bot's private chat with a person, takes their access away, as `/revoke`.
    *
    * With `secretary`, the chat is one of the owner's own private chats (secretary mode, named
@@ -1668,11 +1670,22 @@ export type ModerationAction =
       senderId: number;
       messageIds: number[];
       secretary?: boolean;
+      /** A mute's length (`mute` only); none: until undone. */
+      durationMs?: number;
     }
   /** Undoes a ban or a mute this extension's press did (`actionId` from its outcome). */
   | { kind: "undo"; actionId: number };
 
 export type ModerationKind = "delete" | "ban" | "mute" | "revoke";
+
+/**
+ * The shortest mute for a time (`durationMs`). Telegram's own bound is 30 seconds from when it
+ * reads the call, and it treats a shorter one as forever: a minute keeps the call's transit from
+ * crossing it.
+ */
+export const MUTE_MIN_MS = 60_000;
+/** The longest mute for a time: Telegram treats one of over 366 days as forever. */
+export const MUTE_MAX_MS = 366 * 24 * 60 * 60 * 1000;
 
 /** The owner's login through the envoy, as the bot uses it (`sdk.envoy.status`). */
 export interface EnvoyStanding {
@@ -1759,6 +1772,8 @@ export interface ModerationOutcome {
   skipped?: number;
   /** A part that couldn't be done beside one that was (a ban whose delete wasn't allowed). */
   note?: string;
+  /** When a mute for a time runs out (ms since epoch); none for one until undone. */
+  until?: number;
 }
 
 /**

@@ -1306,8 +1306,10 @@ owner allowed that one lookup ([decision 23](#decisions)).
      only those. Never the owner, the bot, or a group in itself.
    - **The calls:** `deleteMessages`; `banChatMember`, or `banChatSenderChat` for a channel, then
      the delete where the bot and the presser may delete (else the ban stands and the outcome says
-     why the messages stayed); `restrictChatMember` with every permission off, with no end date
-     (until undone: nothing measured a duration); `/revoke`'s effect through the access request's
+     why the messages stayed); `restrictChatMember` with every permission off, until undone, or
+     for the action's `durationMs` (the project's `actions.mute-for`, the owner's choice; the
+     switchboard sets `until_date` from its own clock, rounded up to the second, keeps it with the
+     record's action and returns the end as the outcome's `until`, which the flag shows); `/revoke`'s effect through the access request's
      revoke (both scopes, or a peer bot); undo by `unbanChatMember` (`only_if_banned`),
      `unbanChatSenderChat`, or `restrictChatMember` with every permission on. Deleted messages are
      marked deleted in the store and kept until retention.
@@ -1332,7 +1334,11 @@ owner allowed that one lookup ([decision 23](#decisions)).
      action, outcome, owner or admin with the presser's id, the missing right) and the span
      `knowledge spam action` around the switchboard's call.
    - **Config:** `actions` with `delete`, `ban`, `mute` and `revoke`, each `ask` or `off` (Mute
-     `off` by default, decision 20); `automatic` takes only `[]` (decision 19);
+     `off` by default, decision 20), and `mute-for`, `forever` by default or a duration from 1
+     minute to 366 days (Telegram takes a mute of under 30 seconds or over 366 days from when it
+     reads the call as forever: a value outside the range is refused, not clamped, and the minute
+     keeps the call's transit from crossing Telegram's lower bound); `automatic` takes only `[]`
+     (decision 19);
      `block-and-report` was refused until step 8.
 7. **Secretary chats:** their signals and flags, delete through chat automation. As built:
    - **Signals:** `#first-contact` and `#owner-never-wrote` came with step 3 (the record's

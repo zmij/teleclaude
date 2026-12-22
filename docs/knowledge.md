@@ -436,7 +436,8 @@ projects:
       actions: # the flag's action buttons, each ask (a button) or off; nothing is ever done without a press
         delete: ask # 🗑 delete the flagged messages (in secretary chats, through chat automation)
         ban: ask # ⛔ ban the sender from the group, deleting the flagged messages with it
-        mute: off # 🔇 mute the sender in a supergroup until undone; off unless you turn it on
+        mute: off # 🔇 mute the sender in a supergroup; off unless you turn it on
+        mute-for: forever # how long a mute lasts: forever (until undone), or 1m to 366d, such as 30m, 12h, 1d, 1w
         revoke: ask # 🔒 in the bot's private chat, take the sender's access away, as /revoke does
         block-and-report: ask # ⛔ in secretary chats, report the sender as spam and block them through your own login (the envoy)
 ```
@@ -490,8 +491,14 @@ projects:
   and logged in, its second press choosing Report and block or Block only. A line says which right
   the bot lacks for an action it can't offer, or that Block and report needs your login (`/envoy`). Each takes two presses: the first turns the flag into the question (what
   will happen, what can't be undone), the second does it, and the flag then says what was done and
-  what couldn't be. An action labels the messages spam, as 🚫 Spam would. Ban and Mute leave an
-  ↩️ Undo button; a deletion can't be undone (Telegram deletes only messages under 48 hours old,
+  what couldn't be. An action labels the messages spam, as 🚫 Spam would. A mute lasts
+  `actions.mute-for`: `forever` (the default) mutes until undone; a duration mutes until it runs
+  out, and the flag says for how long and until when ("🔇 Muted for 1 day: … until 2026-12-23
+  14:05 UTC or undone sooner"). In `mute-for`, `s`, `m` and `h` are seconds, minutes and hours,
+  `d`, `w` and `y` days, weeks and years (365 days); it must be from 1 minute to 366 days, since
+  Telegram takes a mute outside that as forever, and a value outside is refused when the config
+  is read. Ban and Mute leave an ↩️ Undo button, which lifts a mute for a time sooner too (and
+  does no harm once it ran out); a deletion can't be undone (Telegram deletes only messages under 48 hours old,
   and the bot's record keeps them, marked deleted). In a secretary chat, a deletion Telegram
   refuses (over 48 hours, say) is shown on the flag as Telegram gave it, with how many of the
   messages were older than that. Ban deletes the flagged messages too, where the

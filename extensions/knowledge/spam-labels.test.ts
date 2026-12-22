@@ -962,6 +962,59 @@ describe("a flag's actions (docs/design/spam-filter.md#part-2-acting-on-spam-in-
     expect((await h.press(undo))?.toast).toBe("There is nothing to undo.");
   });
 
+  it("mutes until undone by default, or for the configured mute-for", async () => {
+    const h = setup(WITH_MUTE);
+    const buttons = await flagged(h);
+    const ask = await h.press(buttons["🔇 Mute"] as string);
+    expect(ask?.edit?.text).toContain(
+      "🔇 Mute Eve (@eve) in Family? They can't write there until it is undone (Undo).",
+    );
+    h.outcomes.push({ status: "done", summary: "muted user 7 until undone", actionId: 78 });
+    const done = await h.press(`${(buttons["🔇 Mute"] as string).slice(0, -3)}y:m`);
+    expect(h.acts.at(-1)?.action).toEqual({
+      kind: "mute",
+      chatId: GROUP,
+      senderId: SPAMMER,
+      messageIds: [1],
+    });
+    expect(done?.edit?.text).toContain("🔇 Muted: Eve (@eve) in Family, until undone.");
+
+    const day = setup({
+      projects: {
+        default: {},
+        family: {
+          chats: [GROUP],
+          collect: ["all"],
+          spam: { "min-labels": 2, actions: { mute: "ask", "mute-for": "1d" } },
+        },
+      },
+    });
+    const dayButtons = await flagged(day);
+    const dayAsk = await day.press(dayButtons["🔇 Mute"] as string);
+    expect(dayAsk?.edit?.text).toContain(
+      "🔇 Mute Eve (@eve) in Family for 1 day? They can't write there until it runs out, or is undone sooner (Undo).",
+    );
+    const until = Date.UTC(2026, 11, 23, 14, 5);
+    day.outcomes.push({ status: "done", summary: "muted", actionId: 79, until });
+    const dayDone = await day.press(`${(dayButtons["🔇 Mute"] as string).slice(0, -3)}y:m`);
+    expect(day.acts.at(-1)?.action).toEqual({
+      kind: "mute",
+      chatId: GROUP,
+      senderId: SPAMMER,
+      messageIds: [1],
+      durationMs: 24 * 60 * 60 * 1000,
+    });
+    expect(dayDone?.edit?.text).toContain(
+      "🔇 Muted for 1 day: Eve (@eve) in Family, until 2026-12-23 14:05 UTC or undone sooner.",
+    );
+    // Undo stays, and lifts it sooner.
+    const undo = buttonsOf(dayDone?.edit?.buttons as Buttons)["↩️ Undo mute"] as string;
+    expect(undo).toBeDefined();
+    const undone = await day.press(undo);
+    expect(day.acts.at(-1)?.action).toEqual({ kind: "undo", actionId: 79 });
+    expect(undone?.edit?.text).toContain("↩️ Mute undone: Eve (@eve) may write in Family again.");
+  });
+
   it("drops a button whose right the bot lost since, and says why; a failure is said too", async () => {
     const h = setup();
     const buttons = await flagged(h);
