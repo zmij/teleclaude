@@ -25,6 +25,12 @@ import type {
   UserContact,
 } from "../shared/protocol.js";
 import { type CustomEmojiInfo, describeReaction } from "../shared/reactions.js";
+import {
+  columnsOfMark,
+  markOfColumns,
+  type ScreenColumns,
+  type ScreenMark,
+} from "../shared/screen.js";
 import { hashtagsInText, tagsColumn } from "../shared/tags.js";
 import { ADMIN_SCHEMA, AdminStore } from "./admin-store.js";
 import { ALL_WATCH_SCHEMA, AllWatchStore } from "./all-watch.js";
@@ -51,6 +57,8 @@ import {
   BUSINESS_SOURCE_INDEX,
   BusinessStore,
   ENVOY_BACKFILLED_SCHEMA,
+  MESSAGES_BY_SENDER_INDEX,
+  screenColumns,
 } from "./business-store.js";
 import { rekeyChat, storedChatTitle } from "./chat-migration.js";
 import { DIALOGS_SCHEMA, DialogStore } from "./dialogs.js";
@@ -150,7 +158,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 81;
+const SCHEMA_VERSION = 82;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -599,6 +607,8 @@ export interface StoredRow {
   kind?: string;
   /** A voice or video note's length and stored transcript. */
   note?: StoredNote;
+  /** Its screening mark (schema 82 on), when it was screened. */
+  screen?: ScreenMark;
 }
 
 /** Which messages keep changes: a history query, optionally narrowed to one ephemeral message. */
@@ -651,7 +661,7 @@ function toMediaInfo(row: MediaRow): MediaInfo {
   };
 }
 
-interface HistoryRow extends MediaRow {
+interface HistoryRow extends MediaRow, ScreenColumns {
   message_id: number;
   sent_at: number;
   thread_id: number | null;
@@ -717,7 +727,14 @@ function toHistoryMessage(row: HistoryRow): HistoryMessage {
         ...(row.pinned_by_username !== null && { byUsername: row.pinned_by_username }),
       },
     }),
+    ...screenOf(row),
   };
+}
+
+/** A row's mark as a message field (`screen`), when it has one. */
+function screenOf(row: Partial<ScreenColumns>): { screen?: ScreenMark } {
+  const screen = markOfColumns(row);
+  return screen === undefined ? {} : { screen };
 }
 
 /** A pinned message the store knows of. */
@@ -933,8 +950,9 @@ export class MessageStore {
       INSERT INTO messages (received_at, sent_at, chat_id, chat_type, chat_title, message_id,
                             sender_id, sender_username, sender_name, text, action, reason,
                             thread_id, forward_from, reply_to, reply_to_option,
-                            ephemeral_id, receiver_id, tags, sender_bot, chat_username)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ephemeral_id, receiver_id, tags, sender_bot, chat_username,
+                            screen, screen_score, screen_model, screen_label)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.#insertMedia = db.prepare(
       `INSERT OR REPLACE INTO media (message_row, kind, file_id, file_unique_id, mime, size,
@@ -1200,6 +1218,19 @@ export class MessageStore {
         }
       }
     }
+    if (version < 82) {
+      // 81 → 82: screening marks (docs/design/spam-filter.md#where-it-is-kept) on the bot's
+      // messages and the secretary record's; earlier messages were never screened (no mark).
+      for (const table of ["messages", "business_messages"] as const) {
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        for (const [column, statement] of screenColumns(table)) {
+          if (!columns.some((known) => known.name === column)) {
+            db.exec(statement);
+          }
+        }
+      }
+      db.exec(MESSAGES_BY_SENDER_INDEX);
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
   }
@@ -1213,6 +1244,8 @@ export class MessageStore {
     route: Route,
     receivedAt = Date.now(),
     tags: readonly string[] = [],
+    /** Its screening mark (docs/design/spam-filter.md), when the screener gave one. */
+    screen?: ScreenMark,
   ): number {
     const { chat, from } = message;
     const result = this.#insert.run(
@@ -1240,6 +1273,7 @@ export class MessageStore {
       // Schema 74: what the excludes look at (src/shared/exclude.ts).
       from === undefined ? null : from.is_bot === true ? 1 : 0,
       chat.username ?? null,
+      ...columnsOfMark(screen),
     );
     const row = Number(result.lastInsertRowid);
     this.#noteTopic(message, receivedAt);
@@ -1248,6 +1282,91 @@ export class MessageStore {
       this.#saveMedia(row, media);
     }
     return row;
+  }
+
+  /** The latest received row of a message (not the bot's own, not a dialog's answer). */
+  #receivedRow(chatId: number, messageId: number): number | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT id FROM messages
+         WHERE chat_id = ? AND message_id = ? AND action NOT IN ('sent', 'dialog')
+           AND ephemeral_id IS NULL
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as { id: number } | undefined;
+    return row?.id;
+  }
+
+  /** A received message's screening mark, if it has one. */
+  screenMark(chatId: number, messageId: number): ScreenMark | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT screen, screen_score, screen_model, screen_label FROM messages
+         WHERE chat_id = ? AND message_id = ? AND action NOT IN ('sent', 'dialog')
+           AND ephemeral_id IS NULL
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as ScreenColumns | undefined;
+    return row === undefined ? undefined : markOfColumns(row);
+  }
+
+  /**
+   * Sets (or, with none, clears) a received message's screening mark: a later label, or an
+   * edit's new screening. False when the store has no such message.
+   */
+  setScreenMark(chatId: number, messageId: number, mark: ScreenMark | undefined): boolean {
+    const row = this.#receivedRow(chatId, messageId);
+    if (row === undefined) {
+      return false;
+    }
+    this.#db
+      .prepare(
+        "UPDATE messages SET screen = ?, screen_score = ?, screen_model = ?, screen_label = ? WHERE id = ?",
+      )
+      .run(...columnsOfMark(mark), row);
+    return true;
+  }
+
+  /** Keeps a held message's hand-over (JSON) on its row, until a label releases it. */
+  holdScreened(row: number, handOver: string): void {
+    this.#db.prepare("UPDATE messages SET screen_held = ? WHERE id = ?").run(handOver, row);
+  }
+
+  /** Takes a held message's hand-over off its row (it goes out now); undefined when none is held. */
+  takeScreenHeld(chatId: number, messageId: number): string | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT id, screen_held FROM messages
+         WHERE chat_id = ? AND message_id = ? AND screen_held IS NOT NULL
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as { id: number; screen_held: string } | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    this.#db.prepare("UPDATE messages SET screen_held = NULL WHERE id = ?").run(row.id);
+    return row.screen_held;
+  }
+
+  /**
+   * A sender's standing in a group, for screening: how many messages the store holds from them
+   * in the chat (by the messages_by_sender index), and when it last recorded them joining.
+   */
+  screenStanding(chatId: number, senderId: number): { countInChat: number; joinedAt?: number } {
+    const count = this.#db
+      .prepare("SELECT count(*) AS n FROM messages WHERE chat_id = ? AND sender_id = ?")
+      .get(chatId, senderId) as { n: number };
+    const joined = this.#db
+      .prepare(
+        `SELECT max(at) AS at FROM member_events WHERE chat_id = ? AND user_id = ? AND kind = 'change'
+           AND status IN ('member', 'restricted', 'administrator')
+           AND (old_status IS NULL OR old_status IN ('left', 'kicked'))`,
+      )
+      .get(chatId, senderId) as { at: number | null } | undefined;
+    return {
+      countInChat: count.n,
+      ...(joined?.at !== null && joined?.at !== undefined && { joinedAt: joined.at }),
+    };
   }
 
   #saveMedia(row: number, media: MediaInfo): void {
@@ -2367,7 +2486,8 @@ export class MessageStore {
         `SELECT message_id, sent_at, thread_id, sender_id, sender_username, sender_name, text,
                 action, reason, forward_from, reply_to, reply_to_option, read_at, sent_by,
                 bot_reaction, chat_id, ephemeral_id, receiver_id, edited_at, deleted_at,
-                keep_until, pinned_at, pinned_by, pinned_by_username,
+                keep_until, pinned_at, pinned_by, pinned_by_username, screen, screen_score,
+                screen_model, screen_label,
                 ${MEDIA_COLUMNS}
          FROM messages LEFT JOIN media ON media.message_row = messages.id
          WHERE ${where} ORDER BY id DESC LIMIT ?`,
@@ -2480,7 +2600,7 @@ export class MessageStore {
                 m.sender_name, m.text, m.action, m.forward_from, m.reply_to, m.sent_by,
                 m.sent_by_identity, m.sent_by_name, m.sender_bot,
                 coalesce(md.kind, 'text') AS kind, md.duration, md.transcript,
-                md.transcript_status,
+                md.transcript_status, m.screen, m.screen_score, m.screen_model, m.screen_label,
                 coalesce(m.chat_username,
                   (SELECT u.chat_username FROM messages u
                      WHERE u.chat_id = m.chat_id AND u.chat_username IS NOT NULL LIMIT 1),
@@ -2512,6 +2632,10 @@ export class MessageStore {
       transcript: string | null;
       transcript_status: string | null;
       chat_username: string | null;
+      screen: string | null;
+      screen_score: number | null;
+      screen_model: string | null;
+      screen_label: string | null;
     }[];
     return rows.map((row) => ({
       seq: row.id,
@@ -2535,6 +2659,7 @@ export class MessageStore {
       }),
       ...(row.sender_bot === 1 && { senderBot: true }),
       ...(row.chat_username !== null && { chatUsername: row.chat_username }),
+      ...screenOf(row),
       kind: row.kind,
       ...((row.kind === "voice" || row.kind === "video_note") && {
         note: {

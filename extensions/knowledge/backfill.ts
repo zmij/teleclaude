@@ -18,6 +18,7 @@ import type {
   StoredSessionMessageView,
   TelegramCommandRun,
 } from "../../src/extension-sdk/index.js";
+import { markSaysSpam } from "../../src/extension-sdk/index.js";
 import { parseDuration } from "../../src/shared/config.js";
 import type { ExcludeSubject } from "../../src/shared/exclude.js";
 import { DEFAULT_PROJECT, type KnowledgeConfig, type ProjectConfig } from "./config.js";
@@ -587,7 +588,8 @@ export class Backfill {
     if (this.#deps.host.projectOfChat(message.chatId)?.name !== project.name) {
       return false;
     }
-    if (inSpans(live, message.at)) {
+    // The store marks it spam: never extracted (docs/design/spam-filter.md#backfill).
+    if (inSpans(live, message.at) || markSaysSpam(message.screen)) {
       return false;
     }
     const conversation = this.#deps.host.conversationOf(message.chatId, message.threadId);
@@ -627,7 +629,13 @@ export class Backfill {
     live: readonly Span[],
     done: Record<string, Span[]>,
   ): boolean {
-    if (!collectsSecretary(project) || inSpans(live, message.at) || isStatusLine(message)) {
+    if (
+      !collectsSecretary(project) ||
+      inSpans(live, message.at) ||
+      isStatusLine(message) ||
+      // The store marks it spam: never extracted (docs/design/spam-filter.md#backfill).
+      markSaysSpam(message.screen)
+    ) {
       return false;
     }
     const conversation = this.#deps.host.secretaryConversation(message.chatId);

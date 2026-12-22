@@ -298,6 +298,46 @@ describe("Secretary", () => {
     ]);
   });
 
+  it("screens what a person wrote, marks the record, and holds a routed hand-over asked to", async () => {
+    const inputs: Parameters<NonNullable<SecretaryDeps["screen"]>>[0][] = [];
+    let hold = false;
+    secretary = new Secretary({
+      ...deps,
+      hasAccess: () => false,
+      screen: (input) => {
+        inputs.push(input);
+        return { verdict: "spam", score: 0.95, ...(hold && { hold: true }) };
+      },
+    });
+    config = { ...BASE, chats: [{ username: "friend", route: true, reply: true }] };
+    await connect();
+    const first = message({ text: "buy now", message_id: 501 });
+    await secretary.onUpdate(first);
+    expect(inputs[0]).toMatchObject({
+      kind: "message",
+      access: false,
+      stranger: false,
+      handOver: "secretary-routes",
+    });
+    expect(store.business.screenMark(FRIEND, 501)).toEqual({ verdict: "spam", score: 0.95 });
+    expect(delivered.map((e) => e.message.screen)).toEqual([{ verdict: "spam", score: 0.95 }]);
+
+    hold = true;
+    await secretary.onUpdate(message({ text: "buy now, really", message_id: 502 }));
+    expect(delivered).toHaveLength(1);
+    expect(store.business.screenMark(FRIEND, 502)).toEqual({ verdict: "spam", score: 0.95 });
+    const held = JSON.parse(store.business.takeScreenHeld(FRIEND, 502) ?? "null");
+    expect(held).toMatchObject({ kind: "secretary", path: "secretary-routes" });
+    expect(store.business.takeScreenHeld(FRIEND, 502)).toBeUndefined();
+    expect(logs.map((l) => l.event)).toContain("secretary.held");
+
+    // The owner's own messages are never screened.
+    await secretary.onUpdate(
+      message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
+    );
+    expect(inputs).toHaveLength(2);
+  });
+
   it("reads the record back for extensions, chat by chat, without the bot's own sends", async () => {
     config = { ...BASE, chats: [] };
     await connect();
@@ -452,7 +492,7 @@ describe("Secretary", () => {
     db.close();
     store = MessageStore.open(file);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 82 });
     check.close();
     store.business.record(
       {
@@ -1157,7 +1197,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 81 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 82 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

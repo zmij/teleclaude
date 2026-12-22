@@ -27,6 +27,10 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *           date: { description: "A meeting or deadline", lifetime: judged, max-age: 90d }
  *       family:
  *         chats: [-1001234567890]
+ *         spam: # screen what it collects (docs/design/spam-filter.md); true takes the defaults
+ *           thresholds: { spam: 0.9, clean: 0.2 }
+ *           min-labels: 50
+ *           hold: owner-confirmed
  * ```
  */
 
@@ -75,6 +79,94 @@ export interface ProjectConfig {
    * the checker refuses a tagged one. The model's judgement, unlike `exclude`.
    */
   excludeCategories: readonly string[];
+  /**
+   * Screening for spam (docs/design/spam-filter.md#config): the messages the project collects
+   * are screened as they arrive. Absent: not screened.
+   */
+  spam?: SpamConfig;
+}
+
+/** A project's `spam:` (docs/design/spam-filter.md#config), as far as it is built. */
+export interface SpamConfig {
+  /** A score at or above `spam` is spam, at or below `clean` clean, between them unsure. */
+  thresholds: { spam: number; clean: number };
+  /** Weighted labels of each class the classifier holds before its verdicts count. */
+  minLabels: number;
+  /**
+   * When spam is held from the sessions: `owner-confirmed`, once the owner has labelled spam
+   * (decision 6), the one choice so far.
+   */
+  hold: "owner-confirmed";
+}
+
+/** The design's starting values (decisions 5, 6 and 9). */
+export const DEFAULT_SPAM: Readonly<SpamConfig> = {
+  thresholds: { spam: 0.9, clean: 0.2 },
+  minLabels: 50,
+  hold: "owner-confirmed",
+};
+
+/** `spam:` keys the design names that later steps build: refused until then. */
+const SPAM_LATER_KEYS = [
+  "ask-below",
+  "model-weight",
+  "admin-weight",
+  "drift-sample",
+  "trust-labelled-senders",
+  "flags",
+  "signals",
+  "actions",
+];
+const SPAM_KEYS = ["thresholds", "min-labels", "hold"];
+
+/** A project's `spam:`: true (the defaults), false or absent (off), or a map. */
+export function parseSpam(value: unknown, where: string): SpamConfig | undefined {
+  if (value === undefined || value === null || value === false) {
+    return undefined;
+  }
+  if (value === true) {
+    return { ...DEFAULT_SPAM, thresholds: { ...DEFAULT_SPAM.thresholds } };
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where} must be true, false or a map`);
+  }
+  for (const key of Object.keys(value)) {
+    if (SPAM_LATER_KEYS.includes(key)) {
+      throw new Error(`${where}.${key} is not built yet (docs/design/spam-filter.md#steps)`);
+    }
+  }
+  checkKeys(value, SPAM_KEYS, where);
+  const thresholdsValue = value.thresholds ?? {};
+  if (!isMap(thresholdsValue)) {
+    throw new Error(`${where}.thresholds must be a map with spam and clean`);
+  }
+  checkKeys(thresholdsValue, ["spam", "clean"], `${where}.thresholds`);
+  const spam = thresholdsValue.spam ?? DEFAULT_SPAM.thresholds.spam;
+  const clean = thresholdsValue.clean ?? DEFAULT_SPAM.thresholds.clean;
+  for (const [key, number] of [
+    ["spam", spam],
+    ["clean", clean],
+  ] as const) {
+    if (typeof number !== "number" || !Number.isFinite(number) || number < 0 || number > 1) {
+      throw new Error(`${where}.thresholds.${key} must be a number from 0 to 1`);
+    }
+  }
+  if ((clean as number) >= (spam as number)) {
+    throw new Error(`${where}.thresholds.clean must be below thresholds.spam`);
+  }
+  const minLabels = value["min-labels"] ?? DEFAULT_SPAM.minLabels;
+  if (typeof minLabels !== "number" || !Number.isFinite(minLabels) || minLabels <= 0) {
+    throw new Error(`${where}.min-labels must be a number above 0`);
+  }
+  const hold = value.hold ?? DEFAULT_SPAM.hold;
+  if (hold !== "owner-confirmed") {
+    throw new Error(`${where}.hold must be owner-confirmed`);
+  }
+  return {
+    thresholds: { spam: spam as number, clean: clean as number },
+    minLabels,
+    hold,
+  };
 }
 
 export interface KnowledgeConfig {
@@ -106,7 +198,7 @@ export const DEFAULT_DEBOUNCE_MS = 60_000;
 export const DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const SECTION_KEYS = ["model", "debounce", "idle-after", "transcribe-live", "exclude", "projects"];
-const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories"];
+const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories", "spam"];
 const KIND_KEYS = ["description", "lifetime", "max-age"];
 const PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const MAX_DESCRIPTION = MAX_TEXT;
@@ -276,7 +368,13 @@ function parseProject(name: string, value: unknown, where: string): ProjectConfi
     excludeCategories: (categories as string[]).map((category) =>
       category.replace(/\s+/g, " ").trim(),
     ),
+    ...spamOf(map.spam, `${where}.${name}.spam`),
   };
+}
+
+function spamOf(value: unknown, where: string): { spam?: SpamConfig } {
+  const spam = parseSpam(value, where);
+  return spam === undefined ? {} : { spam };
 }
 
 /** Parses the section; a throw names what is wrong and leaves the extension off. */

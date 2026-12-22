@@ -247,9 +247,81 @@ describe("config", () => {
     ).toThrow(/max-age must be a duration/);
     expect(parse({ "transcribe-live": "yes" })).toThrow(/transcribe-live must be true or false/);
   });
+
+  it("takes a project's spam:, off unless written, and refuses what isn't built yet", () => {
+    const spamOf = (spam: unknown) =>
+      parseKnowledgeSection({ projects: { default: { spam } } }, { where: "x" }).projects.get(
+        "default",
+      )?.spam;
+    expect(parseKnowledgeSection(true, { where: "x" }).projects.get("default")?.spam).toBe(
+      undefined,
+    );
+    expect(spamOf(false)).toBeUndefined();
+    expect(spamOf(true)).toEqual({
+      thresholds: { spam: 0.9, clean: 0.2 },
+      minLabels: 50,
+      hold: "owner-confirmed",
+    });
+    expect(spamOf({ thresholds: { spam: 0.8 }, "min-labels": 20 })).toEqual({
+      thresholds: { spam: 0.8, clean: 0.2 },
+      minLabels: 20,
+      hold: "owner-confirmed",
+    });
+    expect(() => spamOf({ thresholds: { spam: 0.3, clean: 0.5 } })).toThrow(/clean must be below/);
+    expect(() => spamOf({ thresholds: { spam: 2 } })).toThrow(/from 0 to 1/);
+    expect(() => spamOf({ "min-labels": 0 })).toThrow(/above 0/);
+    expect(() => spamOf({ hold: "never" })).toThrow(/owner-confirmed/);
+    expect(() => spamOf({ "ask-below": 0.5 })).toThrow(/not built yet/);
+    expect(() => spamOf({ colour: "red" })).toThrow(/not a key/);
+    expect(() => spamOf("yes")).toThrow(/true, false or a map/);
+  });
 });
 
 describe("collection and extraction", () => {
+  it("keeps messages marked spam out of extraction, and says a channel's post is the channel's", async () => {
+    const skipped: unknown[][] = [];
+    const h = harness(SECTION, false, undefined, {
+      spamSkipped: (...args) => skipped.push(args),
+    });
+    const base = {
+      type: "message" as const,
+      chatId: CHAT,
+      chatType: "supergroup" as const,
+      threadId: 5,
+      at: h.clock.now,
+      from: { id: 7, name: "Ann" },
+      via: "addressed" as const,
+    };
+    h.knowledge.observe({
+      ...base,
+      messageId: 1,
+      text: "cheap pills",
+      screen: { verdict: "spam", score: 0.97 },
+    });
+    // The owner's label wins over the verdict: a message labelled ham is extracted.
+    h.knowledge.observe({
+      ...base,
+      messageId: 2,
+      text: "the release is on Friday",
+      screen: { verdict: "spam", score: 0.95, label: "ham" },
+    });
+    h.knowledge.observe({
+      ...base,
+      messageId: 3,
+      text: "news from the channel",
+      from: { id: 136817688, name: "Channel", bot: true },
+      senderChat: { id: -100555, type: "channel", title: "News" },
+    });
+    expect(skipped).toEqual([["group", CHAT, 1]]);
+    await h.fire();
+    const sent = (h.asks[0]?.data ?? { messages: [] }) as {
+      messages: { text: string; from?: string }[];
+    };
+    const { messages: batch } = sent;
+    expect(batch.map((m) => m.text)).toEqual(["the release is on Friday", "news from the channel"]);
+    expect(batch[1]?.from).toMatch(/News \(posting as the channel\)/);
+  });
+
   it("batches a conversation, asks the small model as side work, and registers what it found", async () => {
     const h = harness();
     h.knowledge.observe({

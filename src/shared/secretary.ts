@@ -6,6 +6,7 @@
  */
 
 import type { ExcludeFilter } from "./exclude.js";
+import type { ScreenMark } from "./screen.js";
 
 /**
  * One chat's settings (`secretary.chats`, or the owner's runtime change):
@@ -197,6 +198,11 @@ export interface BusinessMessageRecord {
   versions?: { kind: string; text?: string; validFrom: number; replacedAt: number }[];
   /** An envoy backfill imported it (docs/envoy.md#backfill); absent: chat automation, live. */
   backfilled?: boolean;
+  /**
+   * Its screening mark (docs/design/spam-filter.md): the spam filter's verdict and score, and
+   * labels; a statistical guess, not a fact. Absent: not screened (not the same as clean).
+   */
+  screen?: ScreenMark;
   /**
    * A voice or video note (history): its length, whether the record keeps its file (so it can be
    * transcribed), and its stored transcript or the error of a failed attempt.

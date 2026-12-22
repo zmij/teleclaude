@@ -1,5 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
+  columnsOfMark,
+  markOfColumns,
+  type ScreenColumns,
+  type ScreenMark,
+} from "../shared/screen.js";
+import {
   type BusinessMessageRecord,
   type SecretaryHistoryPage,
   secretaryPageForward,
@@ -110,6 +116,26 @@ export const BUSINESS_SOURCE_COLUMNS = [
 ] as const;
 export const BUSINESS_SOURCE_INDEX = `
   CREATE INDEX IF NOT EXISTS business_messages_by_message ON business_messages (chat_id, message_id);
+`;
+
+/**
+ * Schema 82: a message's screening mark (docs/design/spam-filter.md#where-it-is-kept), the same
+ * columns on `messages` and `business_messages`: the verdict (`screen`; NULL: not screened), its
+ * score, the small model's label and a person's, and a held message's hand-over (`screen_held`,
+ * JSON: what goes to the model once a label says it isn't spam; NULL: nothing held).
+ */
+export function screenColumns(table: "messages" | "business_messages"): [string, string][] {
+  return [
+    ["screen", `ALTER TABLE ${table} ADD COLUMN screen TEXT`],
+    ["screen_score", `ALTER TABLE ${table} ADD COLUMN screen_score REAL`],
+    ["screen_model", `ALTER TABLE ${table} ADD COLUMN screen_model TEXT`],
+    ["screen_label", `ALTER TABLE ${table} ADD COLUMN screen_label TEXT`],
+    ["screen_held", `ALTER TABLE ${table} ADD COLUMN screen_held TEXT`],
+  ];
+}
+/** Schema 82: a sender's messages in a chat, counted as each screened message comes. */
+export const MESSAGES_BY_SENDER_INDEX = `
+  CREATE INDEX IF NOT EXISTS messages_by_sender ON messages (chat_id, sender_id);
 `;
 
 /**
@@ -225,7 +251,7 @@ export interface BusinessMessageRow {
   note?: BusinessNoteFile | undefined;
 }
 
-interface MessageRowShape {
+interface MessageRowShape extends Partial<ScreenColumns> {
   chat_id: number;
   message_id: number;
   outgoing: number;
@@ -311,7 +337,8 @@ export function secretaryHistoryQuery(
     sql: `SELECT m.rowid AS seq, m.connection_id, m.chat_id, m.message_id, m.outgoing, m.by_bot,
                 m.from_id, m.from_name, m.from_username, m.from_bot, m.kind, m.text, m.date,
                 m.edited_at, m.deleted_at, m.source, m.duration, m.file_id IS NOT NULL AS has_file,
-                m.transcript, m.transcript_status
+                m.transcript, m.transcript_status, m.screen, m.screen_score, m.screen_model,
+                m.screen_label
          FROM business_messages m
          WHERE ${where.join(" AND ")}
          ORDER BY m.date${order}, m.rowid${order} LIMIT ?`,
@@ -373,6 +400,8 @@ export interface StoredBusinessRow {
   text?: string;
   edited?: boolean;
   deleted?: boolean;
+  /** Its screening mark (schema 82 on), when it was screened. */
+  screen?: ScreenMark;
   /** A voice or video note: its length, whether its file is kept, its stored transcript. */
   note?: {
     kind: "voice" | "video_note";
@@ -433,6 +462,7 @@ export function storedBusinessQuery(query: StoredBusinessQuery): {
                   WHERE u.chat_id = m.chat_id)) AS chat_username,
                 m.from_name, m.from_bot, m.kind, m.text, m.date, m.edited_at, m.deleted_at,
                 m.duration, m.file_id IS NOT NULL AS has_file, m.transcript, m.transcript_status,
+                m.screen, m.screen_score, m.screen_model, m.screen_label,
                 c.user_id AS owner_id,
                 EXISTS (SELECT 1 FROM business_messages b WHERE b.chat_id = m.chat_id
                           AND b.outgoing = 0 AND b.from_bot = 1) AS chat_bot
@@ -843,11 +873,86 @@ export class BusinessStore {
     const row = this.#db
       .prepare(
         `SELECT chat_id, message_id, outgoing, by_bot, from_id, from_name, from_username, from_bot,
-                kind, text, date, edited_at, deleted_at
+                kind, text, date, edited_at, deleted_at, screen, screen_score, screen_model, screen_label
          FROM business_messages WHERE connection_id = ? AND chat_id = ? AND message_id = ?`,
       )
       .get(connectionId, chatId, messageId) as MessageRowShape | undefined;
     return row === undefined ? undefined : recordOf(row);
+  }
+
+  /**
+   * Sets (or, with none, clears) a recorded message's screening mark (chat automation's record:
+   * a backfill's messages are never screened). False when the record has no such message.
+   */
+  setScreenMark(chatId: number, messageId: number, mark: ScreenMark | undefined): boolean {
+    const result = this.#db
+      .prepare(
+        `UPDATE business_messages SET screen = ?, screen_score = ?, screen_model = ?, screen_label = ?
+         WHERE chat_id = ? AND message_id = ? AND source = 'business'`,
+      )
+      .run(...columnsOfMark(mark), chatId, messageId);
+    return Number(result.changes) > 0;
+  }
+
+  /** A recorded message's screening mark, if it has one. */
+  screenMark(chatId: number, messageId: number): ScreenMark | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT screen, screen_score, screen_model, screen_label FROM business_messages
+         WHERE chat_id = ? AND message_id = ? AND source = 'business' LIMIT 1`,
+      )
+      .get(chatId, messageId) as ScreenColumns | undefined;
+    return row === undefined ? undefined : markOfColumns(row);
+  }
+
+  /** Keeps a held message's hand-over (JSON) on its record, until a label releases it. */
+  holdScreened(chatId: number, messageId: number, handOver: string): void {
+    this.#db
+      .prepare(
+        `UPDATE business_messages SET screen_held = ?
+         WHERE chat_id = ? AND message_id = ? AND source = 'business'`,
+      )
+      .run(handOver, chatId, messageId);
+  }
+
+  /** Takes a held message's hand-over off its record; undefined when none is held. */
+  takeScreenHeld(chatId: number, messageId: number): string | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT screen_held FROM business_messages
+         WHERE chat_id = ? AND message_id = ? AND source = 'business' AND screen_held IS NOT NULL
+         LIMIT 1`,
+      )
+      .get(chatId, messageId) as { screen_held: string } | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    this.#db
+      .prepare(
+        `UPDATE business_messages SET screen_held = NULL
+         WHERE chat_id = ? AND message_id = ? AND source = 'business'`,
+      )
+      .run(chatId, messageId);
+    return row.screen_held;
+  }
+
+  /**
+   * What the record knows of a chat, for screening one of its messages: nothing earlier of the
+   * chat (in either direction, live or backfilled), and the owner never wrote there by hand.
+   */
+  screenFacts(
+    chatId: number,
+    messageId: number,
+  ): { firstContact: boolean; ownerNeverWrote: boolean } {
+    const earlier = this.#db
+      .prepare("SELECT 1 FROM business_messages WHERE chat_id = ? AND message_id <> ? LIMIT 1")
+      .get(chatId, messageId);
+    const wrote = this.#db
+      .prepare(
+        "SELECT 1 FROM business_messages WHERE chat_id = ? AND outgoing = 1 AND by_bot = 0 LIMIT 1",
+      )
+      .get(chatId);
+    return { firstContact: earlier === undefined, ownerNeverWrote: wrote === undefined };
   }
 
   /** Marks a message routed to the secretary role: its edits follow it. */
@@ -1093,6 +1198,10 @@ export class BusinessStore {
       transcript_status: string | null;
       owner_id: number | null;
       chat_bot: number;
+      screen: string | null;
+      screen_score: number | null;
+      screen_model: string | null;
+      screen_label: string | null;
     }[];
     return rows.map((row) => {
       const outgoing = row.outgoing === 1;
@@ -1115,6 +1224,7 @@ export class BusinessStore {
         ...(row.text !== null && { text: row.text }),
         ...(row.edited_at !== null && { edited: true }),
         ...(row.deleted_at !== null && { deleted: true }),
+        ...(markOfColumns(row) !== undefined && { screen: markOfColumns(row) as ScreenMark }),
         ...((row.kind === "voice" || row.kind === "video_note") && {
           note: {
             kind: row.kind,
@@ -1209,5 +1319,6 @@ function recordOf(row: MessageRowShape): BusinessMessageRecord {
     date: row.date,
     ...(row.edited_at !== null && { editedAt: row.edited_at }),
     ...(row.deleted_at !== null && { deletedAt: row.deleted_at }),
+    ...(markOfColumns(row) !== undefined && { screen: markOfColumns(row) as ScreenMark }),
   };
 }

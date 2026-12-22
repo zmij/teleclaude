@@ -21,6 +21,7 @@ import type {
   TelegramCommandRun,
   ToolResult,
 } from "../../src/extension-sdk/index.js";
+import { markSaysSpam } from "../../src/extension-sdk/index.js";
 import { type ExcludeSubject, excludedBy } from "../../src/shared/exclude.js";
 import {
   Backfill,
@@ -75,6 +76,17 @@ import {
 export interface KnowledgeDeps {
   registry: Registry;
   config: () => KnowledgeConfig;
+  /**
+   * A message marked spam was kept out of extraction (docs/design/spam-filter.md#what-follows-a-verdict):
+   * counted and logged by the screener.
+   */
+  spamSkipped?: (
+    context: "group" | "private" | "secretary",
+    chatId: number,
+    messageId: number,
+  ) => void;
+  /** The spam filter's status line, when a project screens. */
+  spamStatus?: () => string | undefined;
   ask: (request: HelperAsk) => Promise<HelperAnswer>;
   storage: ExtensionStorage;
   ownerId: number;
@@ -405,12 +417,35 @@ export class Knowledge {
         if (!wanted) {
           return;
         }
-        const party: Party = {
-          kind: event.from.bot === true ? "bot" : "person",
-          id: String(event.from.id),
-          ...(event.from.name !== undefined && { name: event.from.name }),
-        };
-        const label = `${event.from.name ?? (event.from.bot === true ? "a bot" : "a person")}${event.forwarded === true ? " (forwarding someone else's words)" : ""}`;
+        if (markSaysSpam(event.screen)) {
+          // Marked spam on arrival: never batched (docs/design/spam-filter.md#what-follows-a-verdict).
+          this.#deps.spamSkipped?.(
+            event.chatType === "private" ? "private" : "group",
+            event.chatId,
+            event.messageId,
+          );
+          return;
+        }
+        // A post on behalf of a chat (a channel, an anonymous administrator) is that chat's: its
+        // `from` is Telegram's service bot, the same for every channel.
+        const sender = event.senderChat;
+        const party: Party =
+          sender === undefined
+            ? {
+                kind: event.from.bot === true ? "bot" : "person",
+                id: String(event.from.id),
+                ...(event.from.name !== undefined && { name: event.from.name }),
+              }
+            : {
+                kind: "bot",
+                id: String(sender.id),
+                ...(sender.title !== undefined && { name: sender.title }),
+              };
+        const who =
+          sender === undefined
+            ? (event.from.name ?? (event.from.bot === true ? "a bot" : "a person"))
+            : `${sender.title ?? "a chat"} (posting as ${sender.type === "channel" ? "the channel" : "the chat"})`;
+        const label = `${who}${event.forwarded === true ? " (forwarding someone else's words)" : ""}`;
         const conversation = chatConversation(event.chatId, event.threadId);
         const pending: Pending = {
           id: `${event.chatId}:${event.messageId}`,
@@ -585,6 +620,12 @@ export class Knowledge {
     }
     const conversation = secretaryConversation(event.chatId);
     const id = secretaryMessageId(event.chatId, event.messageId);
+    if (markSaysSpam(event.screen)) {
+      // Marked spam: never extracted; an edit into spam takes the waiting version out too.
+      this.#withdraw(project.name, conversation, id);
+      this.#deps.spamSkipped?.("secretary", event.chatId, event.messageId);
+      return;
+    }
     const bot = !event.outgoing && event.from.bot === true;
     if (event.edited === true) {
       if (bot) {
@@ -1925,6 +1966,10 @@ export class Knowledge {
     const notes = this.#notesStatus();
     if (notes !== undefined) {
       lines.push(notes);
+    }
+    const spam = this.#deps.spamStatus?.();
+    if (spam !== undefined) {
+      lines.push(spam);
     }
     const backfill = this.backfill.statusLine();
     if (backfill !== undefined) {

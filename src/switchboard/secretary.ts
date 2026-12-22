@@ -1,4 +1,4 @@
-import type { ObservedEvent } from "../extension-sdk/index.js";
+import type { ObservedEvent, ScreenAnswer, ScreenInput } from "../extension-sdk/index.js";
 import type { DeliverEditsConfig } from "../shared/config.js";
 import { excludedBy } from "../shared/exclude.js";
 import {
@@ -36,6 +36,7 @@ import {
   parseBusinessConnection,
 } from "./business-updates.js";
 import { EditRelay } from "./edits.js";
+import { type HeldHandOver, markOf } from "./screening.js";
 
 /**
  * Secretary mode (docs/design/secretary.md): the bot connected to its owner's
@@ -105,6 +106,14 @@ export interface SecretaryDeps {
    * says so (docs/knowledge.md#secretary-chats).
    */
   observe?: (event: Extract<ObservedEvent, { type: "business-message" }>) => void;
+  /**
+   * The screener (docs/design/spam-filter.md#the-screening-hook), asked of the other side's
+   * messages after the record kept them and before they are observed and routed; the caller
+   * adds what the record knows of the chat. Undefined: not screened.
+   */
+  screen?: (input: Omit<ScreenInput, "secretary">) => ScreenAnswer | undefined;
+  /** Whether a person has access to the bot (the screener is told; default: nobody). */
+  hasAccess?: (userId: number) => boolean;
   /**
    * A person (not the owner, not a bot) wrote in a private chat, recorded: the envoy's lazy
    * backfill takes its chat (docs/envoy.md#lazy-backfill). Ids only.
@@ -809,11 +818,12 @@ export class Secretary {
       // A person wrote: the lazy backfill of their chat, if the owner turned it on.
       this.#deps.personMessage?.(message.chat.id);
     }
+    let screened: ScreenAnswer | undefined;
     if (!sentByThisBot && before?.byBot !== true) {
       // What the bot sent as the owner is its own words, not the owner's: not observed.
       // A chat with a bot is known by this message or by any earlier one from its bot.
       const chatBot = fromBot || this.#deps.store.isBotChat(connection.id, message.chat.id);
-      this.#deps.observe?.({
+      const event: Extract<ObservedEvent, { type: "business-message" }> = {
         type: "business-message",
         chatId: message.chat.id,
         ...(message.chat.name !== undefined && { chatName: message.chat.name }),
@@ -836,11 +846,39 @@ export class Secretary {
           },
         }),
         ...(edited && { edited: true }),
-      });
+      };
+      if (!outgoing && this.#deps.screen !== undefined) {
+        // Screening (docs/design/spam-filter.md#the-screening-hook): the other side's
+        // messages, after the record kept them and before they are observed and routed. An
+        // edit is screened again: the mark follows the latest version.
+        const routed = edited
+          ? before?.routed === true
+          : secretarySwitchesOf(config, message.chat).route;
+        screened = this.#deps.screen({
+          kind: "message",
+          message: event,
+          ...(edited && { edited: true }),
+          access: this.#deps.hasAccess?.(message.chat.id) ?? false,
+          stranger: false,
+          ...(routed && { handOver: "secretary-routes" as const }),
+        });
+        const mark = markOf(screened);
+        if (mark !== undefined || edited) {
+          this.#deps.store.setScreenMark(message.chat.id, message.messageId, mark);
+        }
+        this.#deps.observe?.(mark === undefined ? event : { ...event, screen: mark });
+      } else {
+        this.#deps.observe?.(event);
+      }
     }
+    const mark = markOf(screened);
     if (edited) {
       // Recorded above, the earlier version kept. Passed on only as the bot's
       // own edits are (`deliver-edits`), and only for a message the role got.
+      if (screened?.hold === true) {
+        this.#deps.log("secretary.edit_held", "an edit marked spam is not passed on", ids);
+        return;
+      }
       if (before?.routed === true && before.byBot !== true && !sentByThisBot) {
         await this.#edit(connection, message, config, before.text, outgoing);
       }
@@ -875,8 +913,23 @@ export class Secretary {
       ...(message.text !== undefined && { text: message.text }),
       kind: message.kind,
       date: message.date,
+      ...(mark !== undefined && { screen: mark }),
     };
-    this.#deps.deliver(this.#event(connection, message, config, entry.reply, botChat, record));
+    const event = this.#event(connection, message, config, entry.reply, botChat, record);
+    if (screened?.hold === true) {
+      // Held (docs/design/spam-filter.md#what-follows-a-verdict): kept, marked, and handed to
+      // the role only once a label says it isn't spam.
+      const held: HeldHandOver = {
+        kind: "secretary",
+        path: "secretary-routes",
+        connectionId: connection.id,
+        event,
+      };
+      this.#deps.store.holdScreened(message.chat.id, message.messageId, JSON.stringify(held));
+      this.#deps.log("secretary.held", "a business message marked spam is held from the role", ids);
+      return;
+    }
+    this.#deps.deliver(event);
     this.#deps.store.markRouted(connection.id, message.chat.id, message.messageId);
     this.#deps.log("secretary.routed", "a business message goes to the secretary role", ids);
   }

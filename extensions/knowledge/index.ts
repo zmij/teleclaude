@@ -9,6 +9,9 @@ import { REFERENCE_KINDS } from "./core/model.js";
 import { Registry } from "./core/registry.js";
 import type { ConcernsInput } from "./dialogue.js";
 import { Knowledge } from "./knowledge.js";
+import { defineScreenMetrics, Screener } from "./screening.js";
+import { SpamClassifier } from "./spam/classifier.js";
+import { SqliteSpamStorage } from "./spam/sqlite.js";
 
 /**
  * The knowledge extension (docs/knowledge.md, docs/design/knowledge.md): live
@@ -97,9 +100,30 @@ export function knowledgeExtension(
       db = options.database?.() ?? new DatabaseSync(sdk.dataPath("knowledge.sqlite"));
       const registry = new Registry(db);
       const now = options.now ?? Date.now;
+      // The spam filter's one classifier (docs/design/spam-filter.md), in the same database:
+      // made on first use, so a bot whose projects don't screen never makes its key.
+      let classifier: SpamClassifier | undefined;
+      const spamDb = db;
+      const screener = new Screener({
+        ownerId: sdk.bot.ownerId,
+        projectOfChat: (chatId) => knowledge?.projectOfChat(chatId),
+        secretaryProject: () =>
+          [...config.projects.values()].find((project) => project.collect.has("secretary")),
+        excluded: (subject) => knowledge?.excluded(subject) ?? false,
+        classifier: () => {
+          classifier ??= new SpamClassifier(new SqliteSpamStorage(spamDb));
+          return classifier;
+        },
+        metrics: defineScreenMetrics(sdk.metrics),
+        span: (name, attributes, fn) => sdk.trace.span(name, attributes, fn),
+        log: sdk.log,
+        now,
+      });
       knowledge = new Knowledge({
         registry,
         config: () => config,
+        spamSkipped: (context, chatId, messageId) => screener.skipped(context, chatId, messageId),
+        spamStatus: () => screener.statusLine(config.projects.values()),
         ask: (request) => sdk.helpers.ask(request),
         storage: sdk.storage,
         ownerId: sdk.bot.ownerId,
@@ -148,6 +172,9 @@ export function knowledgeExtension(
       // /concerns alone (or with a project) browses the registry in a dialogue (dialogue.ts).
       dialogue = sdk.forms.register(running.concernsDialogue());
       sdk.observe.on((event) => running.observe(event));
+      // Screening: a project with `spam:` screens what it collects, as it arrives.
+      sdk.screen.covers((place) => screener.covers(place));
+      sdk.screen.on((input) => screener.screen(input));
       sdk.onConfigChanged((next) => {
         config = next;
         return undefined;

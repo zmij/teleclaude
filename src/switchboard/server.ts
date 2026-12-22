@@ -162,6 +162,7 @@ import {
   sandboxRoles,
   sandboxSessionName,
 } from "../shared/sandboxes.js";
+import type { ScreenMark } from "../shared/screen.js";
 import type {
   BusinessChatSummary,
   BusinessConnectionInfo,
@@ -562,6 +563,11 @@ export interface IncomingMessage {
   fanOut?: FanOutDelivery;
   /** Set when another session's triage handed it on to a role: that role and session. */
   handedOffBy?: HandedOffBy;
+  /**
+   * Its screening mark (docs/design/spam-filter.md): a statistical guess, not a fact; absent:
+   * not screened.
+   */
+  screen?: ScreenMark;
 }
 
 /** Requests a bot in setup mode still answers: bookkeeping and read-only views. */

@@ -18,6 +18,7 @@ import type {
   ObservedNote,
   PermissionCheck,
   PermissionVerdict,
+  ScreenAnswer,
 } from "../extension-sdk/index.js";
 import { askCustodian, claudeCredentials, OAUTH_TOKEN_ENV } from "../runner/custody.js";
 import { type AppsAction, followsTarget } from "../shared/apps.js";
@@ -94,9 +95,10 @@ import {
 import { customEmojiIdOf, reactionText } from "../shared/reactions.js";
 import { restartSwitchboard } from "../shared/restart.js";
 import { DEFAULT_ROLES, FRONT_DESK_ROLE, type RoleDefinition, rolesText } from "../shared/roles.js";
-import { routeNames } from "../shared/routes.js";
+import { type RouteNames, routeNames } from "../shared/routes.js";
 import { type SandboxesConfig, sandboxSocketPath } from "../shared/sandboxes.js";
 import { parseSchedule, type Schedule } from "../shared/schedule.js";
+import { markSaysSpam, type ScreenMark, type ScreenPath } from "../shared/screen.js";
 import { factLines } from "../shared/session-facts.js";
 import { formatSettingsReport } from "../shared/settings.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
@@ -228,6 +230,7 @@ import {
   type TgUser,
 } from "./routing.js";
 import { RuntimeSettings } from "./runtime-settings.js";
+import { type HeldHandOver, markOf, parseHeldHandOver } from "./screening.js";
 import { Secretary, secretaryCommand } from "./secretary.js";
 import {
   type AttributionOption,
@@ -3820,6 +3823,167 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     };
   };
 
+  /**
+   * A message as `observe` reports it and the screener is told it (ObservedEvent `message`),
+   * with what the update carries for the spam filter's signals: entities, the real sender chat,
+   * an automatic forward, an inline bot, where a forward came from.
+   */
+  const observedMessage = (
+    message: TgMessage,
+    via: "addressed" | "watch" | "other",
+    threadId: number | undefined,
+  ): Extract<ObservedEvent, { type: "message" }> => {
+    const text = messageText(message) ?? "";
+    const noteFile = message.voice ?? message.video_note;
+    const note: ObservedNote | undefined =
+      noteFile === undefined
+        ? undefined
+        : {
+            kind: message.voice !== undefined ? "voice" : "video_note",
+            ...(noteFile.duration !== undefined && { duration: noteFile.duration }),
+          };
+    const from = message.from;
+    const fromName = from === undefined ? undefined : senderName(from);
+    const repliedTo = replyTarget(message);
+    const entities = message.entities ?? message.caption_entities;
+    const senderChat = message.sender_chat;
+    const origin = message.forward_origin?.type;
+    return {
+      type: "message",
+      chatId: message.chat.id,
+      chatType: message.chat.type,
+      ...(message.chat.username !== undefined && { chatUsername: message.chat.username }),
+      kind: messageKind(message as unknown as Record<string, unknown>),
+      ...(threadId !== undefined && { threadId }),
+      messageId: message.message_id,
+      ...(repliedTo !== undefined && !isEphemeral(repliedTo) && { replyTo: repliedTo.message_id }),
+      at: message.date * 1000,
+      from: {
+        id: from?.id ?? 0,
+        ...(fromName !== undefined && { name: fromName }),
+        ...(from?.is_bot === true && { bot: true }),
+        ...(from?.username !== undefined && { username: from.username }),
+        ...(from?.is_premium === true && { premium: true }),
+      },
+      ...(senderChat !== undefined && {
+        senderChat: {
+          id: senderChat.id,
+          type: senderChat.type,
+          ...(senderChat.title !== undefined && { title: senderChat.title }),
+          ...(senderChat.username !== undefined && { username: senderChat.username }),
+        },
+      }),
+      ...(message.is_automatic_forward === true && { automaticForward: true }),
+      text,
+      ...(entities !== undefined &&
+        entities.length > 0 && {
+          entities: entities.map((entity) => ({
+            type: entity.type,
+            offset: entity.offset,
+            length: entity.length,
+            ...(entity.url !== undefined && { url: entity.url }),
+          })),
+        }),
+      ...(note !== undefined && { note }),
+      via,
+      ...(message.forward_origin !== undefined && { forwarded: true }),
+      ...((origin === "user" ||
+        origin === "hidden_user" ||
+        origin === "chat" ||
+        origin === "channel") && { forwardOrigin: origin }),
+      ...(message.via_bot !== undefined && { viaBot: true }),
+    };
+  };
+
+  /**
+   * Asks the screener about a message of the bot's chats, when one screens its chat; with the
+   * sender's standing in a group from the store. Undefined: not screened.
+   */
+  const screenMessage = (
+    message: TgMessage,
+    observed: Extract<ObservedEvent, { type: "message" }>,
+    context: { stranger: boolean; access: boolean; handOver?: ScreenPath; edited?: boolean },
+  ): ScreenAnswer | undefined => {
+    if (
+      !extensions.screening ||
+      !extensions.screenCovers({
+        path: "bot",
+        chatId: message.chat.id,
+        chatType: message.chat.type,
+      })
+    ) {
+      return undefined;
+    }
+    // A post on behalf of a chat has a service bot as its `from`: its count would be everyone's.
+    const standing =
+      message.chat.type !== "private" &&
+      message.from !== undefined &&
+      message.sender_chat === undefined
+        ? store.screenStanding(message.chat.id, message.from.id)
+        : undefined;
+    return extensions.screen({
+      kind: "message",
+      message: observed,
+      ...(context.edited === true && { edited: true }),
+      access: context.access,
+      stranger: context.stranger,
+      ...(context.handOver !== undefined && { handOver: context.handOver }),
+      ...(standing !== undefined && {
+        standing: {
+          // The store holds the earlier ones; this one is not kept yet (or is the edited one).
+          countInChat: standing.countInChat + (context.edited === true ? 0 : 1),
+          ...(standing.joinedAt !== undefined && { joinedAt: standing.joinedAt }),
+        },
+      }),
+    });
+  };
+
+  /**
+   * A later mark for a stored message (`sdk.screen.mark`): stored, and a held message handed
+   * over now when the mark no longer says spam.
+   */
+  const screenMark = (
+    target: { chatId: number; messageId: number; secretary?: boolean },
+    mark: ScreenMark,
+  ): { found: boolean; released?: boolean } => {
+    const found =
+      target.secretary === true
+        ? store.business.setScreenMark(target.chatId, target.messageId, mark)
+        : store.setScreenMark(target.chatId, target.messageId, mark);
+    if (!found || markSaysSpam(mark)) {
+      return { found };
+    }
+    const raw =
+      target.secretary === true
+        ? store.business.takeScreenHeld(target.chatId, target.messageId)
+        : store.takeScreenHeld(target.chatId, target.messageId);
+    const held = raw === undefined ? undefined : parseHeldHandOver(raw);
+    if (held === undefined) {
+      return { found };
+    }
+    events.info("screen.released", "a held message goes to the model: a label says it isn't spam", {
+      chat_id: target.chatId,
+      message_id: target.messageId,
+      path: held.path,
+    });
+    if (held.kind === "secretary") {
+      const event = { ...held.event, message: { ...held.event.message, screen: mark } };
+      server.deliverSecretary(event);
+      store.business.markRouted(held.connectionId, target.chatId, target.messageId);
+    } else {
+      void server
+        .deliverMessage({ ...held.delivery, screen: mark }, held.names ?? {})
+        .catch((error: unknown) => {
+          events.warn("screen.release_failed", "handing a released message over failed", {
+            chat_id: target.chatId,
+            message_id: target.messageId,
+            error: (error as Error).message,
+          });
+        });
+    }
+    return { found, released: true };
+  };
+
   /** The hashtags the bot watches: the config's, with the attached session's changes. */
   const tagWatches = (): readonly TagWatch[] => server.tagWatches;
 
@@ -3938,6 +4102,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     deliver: (event) => server.deliverSecretary(event),
     observe: (event) => observe?.(event),
+    screen: (input) =>
+      extensions.screening &&
+      extensions.screenCovers({ path: "secretary", chatId: input.message.chatId })
+        ? extensions.screen({
+            ...input,
+            secretary: store.business.screenFacts(input.message.chatId, input.message.messageId),
+          })
+        : undefined,
+    hasAccess: (userId) => isAllowed(userId),
     log: (event, text, attributes) => events.info(event, text, attributes),
     deliverEdits: () => bot.deliverEdits,
     // A person's message: with the lazy backfill on, a chat no backfill read yet is read back.
@@ -4450,7 +4623,68 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         : forTag
           ? { action: "tagged" }
           : decision;
-    const row = store.record(message, recorded, undefined, tags);
+    const via: "addressed" | "watch" | "other" = forTag
+      ? "watch"
+      : decision.action === "forward" || decision.action === "collect"
+        ? "addressed"
+        : "other";
+    const observed =
+      message.chat.type === "channel" || isEphemeral(message)
+        ? undefined
+        : observedMessage(message, via, threadId);
+    // Screening (docs/design/spam-filter.md#the-screening-hook): after routing decided, before
+    // the store keeps it and anything acts on it. Its mark goes on the row and everywhere after.
+    const deterministicDm =
+      message.chat.type === "private" &&
+      message.from !== undefined &&
+      message.from.id !== bot.ownerId &&
+      decision.action === "forward" &&
+      decision.command === undefined &&
+      dmRoute(bot.dms, message.from.id)?.route === "deterministic";
+    const handOver: ScreenPath | undefined = stale
+      ? undefined
+      : forTag
+        ? forTopic
+          ? "topic-watches"
+          : "tags"
+        : decision.action === "forward" && !deterministicDm
+          ? "addressed"
+          : undefined;
+    const screened =
+      observed === undefined
+        ? undefined
+        : screenMessage(message, observed, {
+            stranger,
+            access:
+              message.from !== undefined &&
+              (message.from.is_bot === true
+                ? store.isPeer(message.from.id)
+                : message.from.id === bot.ownerId ||
+                  access.dmUsers.has(message.from.id) ||
+                  access.groupUsers.has(message.from.id)),
+            ...(handOver !== undefined && { handOver }),
+          });
+    const mark = markOf(screened);
+    const row = store.record(message, recorded, undefined, tags, mark);
+    /** Keeps a held message's hand-over on its row instead of handing it over now. */
+    const holdBack = (path: ScreenPath, delivery: IncomingMessage, names?: RouteNames): boolean => {
+      if (screened?.hold !== true) {
+        return false;
+      }
+      const held: HeldHandOver = {
+        kind: "message",
+        path,
+        delivery,
+        ...(names !== undefined && { names }),
+      };
+      store.holdScreened(row, JSON.stringify(held));
+      events.info("screen.held", "a message marked spam is held from the model", {
+        chat_id: message.chat.id,
+        message_id: message.message_id,
+        path,
+      });
+      return true;
+    };
     // Apps' whoami shows people's first names (display only).
     if (message.from !== undefined && !message.from.is_bot) {
       apps?.noteUser({
@@ -4481,50 +4715,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     keepTagged(row, message, tagged);
     if (
       observe !== undefined &&
+      observed !== undefined &&
       !stranger &&
-      message.chat.type !== "channel" &&
-      !isEphemeral(message)
-    ) {
-      const text = messageText(message) ?? "";
       // A voice or video note is observed with no caption too: its words are its transcript's.
-      const noteFile = message.voice ?? message.video_note;
-      const note: ObservedNote | undefined =
-        noteFile === undefined
-          ? undefined
-          : {
-              kind: message.voice !== undefined ? "voice" : "video_note",
-              ...(noteFile.duration !== undefined && { duration: noteFile.duration }),
-            };
-      if (text.trim() !== "" || note !== undefined) {
-        const from = message.from;
-        const fromName = from === undefined ? undefined : senderName(from);
-        const repliedTo = replyTarget(message);
-        observe({
-          type: "message",
-          chatId: message.chat.id,
-          chatType: message.chat.type,
-          ...(message.chat.username !== undefined && { chatUsername: message.chat.username }),
-          kind: messageKind(message as unknown as Record<string, unknown>),
-          ...(threadId !== undefined && { threadId }),
-          messageId: message.message_id,
-          ...(repliedTo !== undefined &&
-            !isEphemeral(repliedTo) && { replyTo: repliedTo.message_id }),
-          at: message.date * 1000,
-          from: {
-            id: from?.id ?? 0,
-            ...(fromName !== undefined && { name: fromName }),
-            ...(from?.is_bot === true && { bot: true }),
-          },
-          text,
-          ...(note !== undefined && { note }),
-          via: forTag
-            ? "watch"
-            : decision.action === "forward" || decision.action === "collect"
-              ? "addressed"
-              : "other",
-          ...(message.forward_origin !== undefined && { forwarded: true }),
-        });
-      }
+      (observed.text.trim() !== "" || observed.note !== undefined)
+    ) {
+      observe(mark === undefined ? observed : { ...observed, screen: mark });
     }
     if (message.pinned_message !== undefined) {
       onPinned(message);
@@ -4576,6 +4772,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       const delivery = await incoming(message, messageText(message) ?? "", {
         tag: deliveryTag(false, forwardedFrom),
       });
+      if (mark !== undefined) {
+        delivery.screen = mark;
+      }
+      if (holdBack(forTopic ? "topic-watches" : "tags", delivery)) {
+        return;
+      }
       // (A message held for an away session is not queued again.)
       if (!(await server.deliverMessage(delivery)) && forTopic && !server.isAttached) {
         // Only the attached session can run a topic watch's route: kept for the next one.
@@ -4625,14 +4827,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         key: dm.key,
       };
     }
+    if (mark !== undefined) {
+      delivery.screen = mark;
+    }
     const ephemeral = delivery.ephemeral?.id;
     // The command's own `session:` or `role:` (#225, docs/design/roles.md).
-    const delivered = await server.deliverMessage(
-      delivery,
-      routeNames(
-        decision.command === undefined ? undefined : commands().get(decision.command.name),
-      ),
+    const names = routeNames(
+      decision.command === undefined ? undefined : commands().get(decision.command.name),
     );
+    if (holdBack("addressed", delivery, names)) {
+      return;
+    }
+    const delivered = await server.deliverMessage(delivery, names);
     if (delivered && ephemeral === undefined) {
       typing.start(chat.id, delivery.chat.threadId);
       await setReaction(chat.id, message.message_id, DELIVERED_REACTION, true);
@@ -5747,6 +5953,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }),
     },
     hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
+    telemetry: { registry: telemetry.registry, tracer: telemetry.tracer },
+    screenMark: (target, mark) => screenMark(target, mark),
     storeFile: store.file,
     sections: bot.extensions ?? [],
     // The bundled extensions, and those the owner's config loads from folders of their own.
@@ -7614,6 +7822,45 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       `user:${from.id}`,
       editedAt,
     );
+    // A screened message is screened again (a clean message edited into a link is a known
+    // trick): the mark follows the latest version, and a held one's edit is not passed on.
+    if (
+      previous !== undefined &&
+      extensions.screening &&
+      store.screenMark(message.chat.id, message.message_id) !== undefined
+    ) {
+      const access = store.access(bot.ownerId);
+      const screened = screenMessage(
+        message,
+        observedMessage(message, "other", threadOf(message)),
+        {
+          edited: true,
+          // Its edit goes where the message went, if it went to a session.
+          ...(server.handedTo(message.chat.id, message.message_id) !== undefined && {
+            handOver: "addressed" as const,
+          }),
+          stranger:
+            from.is_bot !== true &&
+            from.id !== bot.ownerId &&
+            !access.dmUsers.has(from.id) &&
+            !access.groupUsers.has(from.id),
+          access:
+            from.is_bot === true
+              ? store.isPeer(from.id)
+              : from.id === bot.ownerId ||
+                access.dmUsers.has(from.id) ||
+                access.groupUsers.has(from.id),
+        },
+      );
+      store.setScreenMark(message.chat.id, message.message_id, markOf(screened));
+      if (screened?.hold === true) {
+        events.info("screen.edit_held", "an edit marked spam is not passed on", {
+          chat_id: message.chat.id,
+          message_id: message.message_id,
+        });
+        return;
+      }
+    }
     const key = `${message.chat.id}:${message.message_id}`;
     editedMessages.delete(key);
     editedMessages.set(key, message);

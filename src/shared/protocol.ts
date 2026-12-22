@@ -106,6 +106,7 @@ import {
 } from "./polls.js";
 import { CUSTOM_EMOJI_ID, isReactionEmoji, REACTION_EMOJI } from "./reactions.js";
 import { GENERIC_ROLE, ROLE_NAME, type SessionGuidance } from "./roles.js";
+import type { ScreenMark } from "./screen.js";
 import type {
   BusinessConnectionInfo,
   BusinessMessageEvent,
@@ -2632,6 +2633,11 @@ export interface HistoryMessage {
   keptUntil?: number | "forever";
   /** Pinned in the chat (as far as the bot knows): when and by whom. */
   pinned?: { at: number; by?: number; byUsername?: string };
+  /**
+   * Its screening mark (docs/design/spam-filter.md): the spam filter's verdict and score, and
+   * labels; a statistical guess, not a fact. Absent: not screened (not the same as clean).
+   */
+  screen?: ScreenMark;
 }
 
 /**

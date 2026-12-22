@@ -23,7 +23,9 @@ import {
   type EventSourceDefinition,
   EXTENSION_NAME,
   type ExtensionButton,
+  type ExtensionCounter,
   type ExtensionDefinition,
+  type ExtensionHistogram,
   type ExtensionRestartNotice,
   type ExtensionSdk,
   type ExtensionStatus,
@@ -32,12 +34,18 @@ import {
   type FormHandle,
   type HelperAnswer,
   type HelperAsk,
+  type MetricDefinition,
   type ObservedEvent,
   type PermissionCheck,
   type PermissionVerdict,
   type ReloadOutcome,
   type Restarted,
   type RoleView,
+  type ScreenAnswer,
+  type ScreenInput,
+  type ScreenMarkOutcome,
+  type ScreenPlace,
+  type ScreenTarget,
   type SendOptions,
   type SessionCommandDefinition,
   type SettingEdit,
@@ -68,7 +76,10 @@ import {
 import type { Capability } from "../shared/grants.js";
 import { cleanFailure, type ImageResultEvent, madeImages } from "../shared/model-results.js";
 import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
+import { parseScreenMark, type ScreenMark } from "../shared/screen.js";
 import type { Logger } from "../shared/telemetry/logger.js";
+import type { Counter, Histogram, MetricsRegistry } from "../shared/telemetry/metrics.js";
+import type { Tracer } from "../shared/telemetry/traces.js";
 import type { SourceItemEvent } from "../shared/watch.js";
 import type { StoredBusinessQuery, StoredBusinessRow } from "./business-store.js";
 import { type CapCheck, checkCaps } from "./caps.js";
@@ -284,6 +295,13 @@ export interface ExtensionHostDeps {
     /** Where the bot's section is written, when it is in the private config file. */
     config?: { file: string; section: readonly [string, string] };
   };
+  /** The switchboard's metrics and tracer, for the extensions' own (none: they are not kept). */
+  telemetry?: { registry: MetricsRegistry; tracer: Tracer };
+  /**
+   * A later screening mark for a stored message (`sdk.screen.mark`): stored, and a held message
+   * handed over when the mark no longer says spam. None: nothing is found.
+   */
+  screenMark?: (target: ScreenTarget, mark: ScreenMark) => ScreenMarkOutcome;
   /** Whether a person has access to the bot now (default: only the owner). */
   hasAccess?: (userId: number) => boolean;
   /**
@@ -452,6 +470,9 @@ interface Loaded {
   listeners: Map<string, ((data: unknown, from: RunnerPeer) => void)[]>;
   /** What it is told of what the bot sees (`sdk.observe`). */
   observers: ((event: ObservedEvent) => void)[];
+  /** The screener, when this extension is the bot's (`sdk.screen`). */
+  screener?: (input: ScreenInput) => ScreenAnswer | undefined;
+  screenCovers?: (place: ScreenPlace) => boolean;
   /** Its section as written, and as its parser returned it (both the latest after a reload). */
   section?: ExtensionSection;
   config?: unknown;
@@ -480,6 +501,8 @@ export class ExtensionHost {
   readonly #pages = new Map<string, { extension: string; definition: AppPageDefinition }>();
   /** Documents extensions wait for from the owner (takeOwnerDocument). */
   readonly #claims = new Set<PendingClaim>();
+  /** Extensions' metrics by name: an extension that defines one again gets the same. */
+  readonly #metrics = new Map<string, Counter | Histogram>();
 
   constructor(deps: ExtensionHostDeps) {
     this.#deps = deps;
@@ -541,6 +564,8 @@ export class ExtensionHost {
       loaded.appMethods.clear();
       loaded.listeners.clear();
       loaded.observers.length = 0;
+      delete loaded.screener;
+      delete loaded.screenCovers;
       delete loaded.onPress;
       delete loaded.status;
       delete loaded.onRestarted;
@@ -1021,6 +1046,71 @@ export class ExtensionHost {
           loaded.observers.push(handler);
         },
       },
+      screen: {
+        covers: (handler) => {
+          host.#claimScreener(loaded);
+          loaded.screenCovers = handler;
+        },
+        on: (handler) => {
+          host.#claimScreener(loaded);
+          loaded.screener = handler;
+        },
+        mark: (target, mark) => {
+          if (host.#screener() !== loaded) {
+            throw new Error(`${name} is not the bot's screener`);
+          }
+          const parsed = parseScreenMark(mark);
+          if (
+            parsed === undefined ||
+            !Number.isSafeInteger(target.chatId) ||
+            !Number.isSafeInteger(target.messageId)
+          ) {
+            throw new Error("a screening mark needs a chat, a message and a valid mark");
+          }
+          return deps.screenMark?.(target, parsed) ?? { found: false };
+        },
+      },
+      metrics: {
+        counter: (definition) => {
+          const counter = host.#metric(name, definition, "counter");
+          return {
+            add: (value = 1, attributes = {}) =>
+              (counter as Counter | undefined)?.add(
+                value,
+                boundedAttributes(definition, attributes),
+              ),
+          } satisfies ExtensionCounter;
+        },
+        histogram: (definition) => {
+          const histogram = host.#metric(name, definition, "histogram");
+          return {
+            record: (value, attributes = {}) =>
+              (histogram as Histogram | undefined)?.record(
+                value,
+                boundedAttributes(definition, attributes),
+              ),
+          } satisfies ExtensionHistogram;
+        },
+      },
+      trace: {
+        span: (spanName, attributes, fn) => {
+          const tracer = deps.telemetry?.tracer;
+          if (tracer === undefined) {
+            return fn();
+          }
+          const span = tracer.start(`${name} ${spanName}`, {
+            attributes: { ...attributes, "teleclaude.extension": name },
+          });
+          try {
+            return tracer.run(span, fn);
+          } catch (error) {
+            span.fail((error as Error).message);
+            throw error;
+          } finally {
+            span.end();
+          }
+        },
+      },
       history: {
         messages: (query) => readHistory(deps, query),
         sessionMessages: (query) => readSessionHistory(deps, query),
@@ -1065,6 +1155,137 @@ export class ExtensionHost {
         },
       },
     };
+  }
+
+  /** One screener per bot: a second extension registering one is refused (it fails to start). */
+  #claimScreener(loaded: Loaded): void {
+    for (const other of this.#loaded.values()) {
+      if (
+        other !== loaded &&
+        other.error === undefined &&
+        (other.screener !== undefined || other.screenCovers !== undefined)
+      ) {
+        throw new Error(
+          `${loaded.name} registers a screener, but ${other.name} screens this bot's messages already (one screener per bot)`,
+        );
+      }
+    }
+  }
+
+  /** The extension that screens, when one does and is on. */
+  #screener(): Loaded | undefined {
+    for (const loaded of this.#loaded.values()) {
+      if (loaded.error === undefined && loaded.screener !== undefined) {
+        return loaded;
+      }
+    }
+    return undefined;
+  }
+
+  /** An extension's metric: named under `teleclaude.<extension>.`, defined once. */
+  #metric(
+    extension: string,
+    definition: MetricDefinition & { buckets?: readonly number[] },
+    kind: "counter" | "histogram",
+  ): Counter | Histogram | undefined {
+    const prefix = `teleclaude.${extension}.`;
+    if (!definition.name.startsWith(prefix) || !/^[a-z0-9_.]+$/.test(definition.name)) {
+      throw new Error(`${extension}: a metric's name is ${prefix}<a-z, 0-9, _ and .>`);
+    }
+    const registry = this.#deps.telemetry?.registry;
+    if (registry === undefined) {
+      return undefined;
+    }
+    const known = this.#metrics.get(definition.name);
+    if (known !== undefined) {
+      if (known.kind !== kind) {
+        throw new Error(`${extension}: ${definition.name} is a ${known.kind} already`);
+      }
+      return known;
+    }
+    const spec = {
+      name: definition.name,
+      description: definition.description,
+      ...(definition.unit !== undefined && { unit: definition.unit }),
+    };
+    const made =
+      kind === "counter"
+        ? registry.counter(spec)
+        : registry.histogram(spec, definition.buckets ?? []);
+    this.#metrics.set(definition.name, made);
+    return made;
+  }
+
+  /** Whether an extension screens messages (`sdk.screen`), else nothing is built for it. */
+  get screening(): boolean {
+    return this.#screener() !== undefined;
+  }
+
+  /**
+   * Whether the screener covers a place (a chat, or a secretary chat); a throw is logged and
+   * counts as not covered.
+   */
+  screenCovers(place: ScreenPlace): boolean {
+    const loaded = this.#screener();
+    if (loaded === undefined) {
+      return false;
+    }
+    if (loaded.screenCovers === undefined) {
+      return true;
+    }
+    try {
+      return loaded.screenCovers(place) === true;
+    } catch (error) {
+      this.#deps.events.warn(
+        "extension.screen_failed",
+        "an extension failed to say what it screens",
+        {
+          extension: loaded.name,
+          error: (error as Error).message,
+        },
+      );
+      return false;
+    }
+  }
+
+  /**
+   * The screener's answer for a message, checked: undefined when it gave none, gave one that
+   * isn't a mark, or threw (logged). The message is then unscreened, and never held.
+   */
+  screen(input: ScreenInput): ScreenAnswer | undefined {
+    const loaded = this.#screener();
+    if (loaded?.screener === undefined) {
+      return undefined;
+    }
+    let answer: ScreenAnswer | undefined;
+    try {
+      answer = loaded.screener(input);
+    } catch (error) {
+      this.#deps.events.warn("extension.screen_failed", "an extension failed to screen a message", {
+        extension: loaded.name,
+        chat_id: input.message.chatId,
+        message_id: input.message.messageId,
+        error: (error as Error).message,
+      });
+      return undefined;
+    }
+    if (answer === undefined) {
+      return undefined;
+    }
+    const mark = parseScreenMark(answer);
+    if (mark === undefined) {
+      this.#deps.events.warn(
+        "extension.screen_failed",
+        "an extension's screening answer is not a mark",
+        {
+          extension: loaded.name,
+          chat_id: input.message.chatId,
+          message_id: input.message.messageId,
+        },
+      );
+      return undefined;
+    }
+    return answer.hold === true ? { ...mark, hold: true } : mark;
   }
 
   /** Whether any extension observes what the bot sees (else nothing is built for it). */
@@ -1870,6 +2091,25 @@ function prefixed(extension: string, rows: ExtensionButton[][]): ExtensionButton
  * `sdk.history.messages`: the store's rows as extensions see them, without
  * strangers' messages (as `observe` never reports them).
  */
+/**
+ * An extension metric's attributes, bounded by its definition: an undeclared attribute is
+ * dropped, a value the definition doesn't list counts as `other`.
+ */
+export function boundedAttributes(
+  definition: MetricDefinition,
+  attributes: Record<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(attributes)) {
+    const allowed = definition.attributes?.[key];
+    if (allowed === undefined) {
+      continue;
+    }
+    out[key] = allowed.includes(value) ? value : "other";
+  }
+  return out;
+}
+
 export function readHistory(
   deps: Pick<ExtensionHostDeps, "history" | "hasAccess" | "bot">,
   query: StoredMessagesQuery,
@@ -1939,6 +2179,7 @@ export function readHistory(
           ...(row.note.transcript?.ok === false && { failed: true }),
         },
       }),
+      ...(row.screen !== undefined && { screen: row.screen }),
     });
   }
   return messages;
@@ -2014,6 +2255,7 @@ export function readSecretaryHistory(
           ...(!row.note.file && { noFile: true }),
         },
       }),
+      ...(row.screen !== undefined && { screen: row.screen }),
     }));
 }
 
