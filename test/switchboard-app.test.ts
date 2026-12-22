@@ -21,6 +21,7 @@ import {
   type StrangersConfig,
   type TranscribeConfig,
 } from "../src/shared/config.js";
+import type { EnvoyReply, EnvoyRequest } from "../src/shared/envoy.js";
 import type { GuardConfig, GuardRules } from "../src/shared/guard.js";
 import { parseInlineConfig } from "../src/shared/inline.js";
 import type { ModelCallEvent } from "../src/shared/model-calls.js";
@@ -33,6 +34,7 @@ import { Logger } from "../src/shared/telemetry/logger.js";
 import { type SpanRecord, Tracer } from "../src/shared/telemetry/traces.js";
 import type { TopicWatch } from "../src/shared/topic-watch.js";
 import { formatUsage } from "../src/shared/usage.js";
+import { readBuild } from "../src/shared/version.js";
 import type { WelcomeConfig, WelcomeRules } from "../src/shared/welcome.js";
 import {
   MAX_MENU_COMMANDS,
@@ -1753,6 +1755,7 @@ describe("switchboard with Telegram, store and sessions", () => {
           "secretary",
           "grants",
           "plans",
+          "envoy",
         ],
       },
     ]);
@@ -2086,9 +2089,9 @@ describe("switchboard with Telegram, store and sessions", () => {
     await vi.waitFor(() => expect(ownerMenu()).toContain("reload_plugins"));
     // The owner's chat only, after teleclaude's own; the project's /plugin stays its own.
     expect(ownerMenu().slice(-11)).toEqual([
-      "secretary",
       "grants",
       "plans",
+      "envoy",
       "reload_plugins",
       "reload_skills",
       "model",
@@ -10589,6 +10592,250 @@ lines.on("line", async (line) => {
       expect(reply.contacts?.users).toContainEqual(
         expect.objectContaining({ id: PEER, peer: true, access: { dm: false, group: false } }),
       );
+    });
+  });
+
+  describe("/envoy's setup", () => {
+    const HASH = "0123456789abcdef0123456789abcdef";
+    let configFile: string;
+    let envoyRequests: EnvoyRequest[];
+    let linkEvents: unknown[];
+
+    beforeEach(async () => {
+      await switchboard.stop();
+      configFile = path.join(dir, "config.yaml");
+      await writeFile(
+        configFile,
+        `# the owner's config\ntelegram:\n  test_bot:\n    api-key: "111111:${"A".repeat(35)}"\n    owner-id: ${OWNER} # me\n`,
+        { mode: 0o600 },
+      );
+      envoyRequests = [];
+      linkEvents = [];
+      const version = readBuild().version;
+      // A fake envoy: it answers on its "socket", and links to the switchboard as the real one.
+      const send = async (request: EnvoyRequest): Promise<EnvoyReply> => {
+        envoyRequests.push(request);
+        switch (request.type) {
+          case "version":
+            return { id: request.id, ok: true, type: "version", version };
+          case "account-add": {
+            const link = await SwitchboardConnection.connect(socketPath);
+            connections.push(link);
+            link.onEvent((event) => linkEvents.push(event));
+            await link.request({
+              type: "envoy",
+              sessionId: `envoy:${request.account}`,
+              account: request.account,
+              version,
+            });
+            await link.request({
+              type: "account-state",
+              sessionId: `envoy:${request.account}`,
+              account: request.account,
+              state: "logged-out",
+            });
+            return {
+              id: request.id,
+              ok: true,
+              type: "account-added",
+              account: request.account,
+              created: true,
+              link: { bot: request.bot, state: "linked" },
+            };
+          }
+          default:
+            return { id: request.id, ok: false, error: "not faked" };
+        }
+      };
+      switchboard = await startSwitchboard({
+        bot,
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        configFile,
+        envoy: { send, running: async () => true, file: path.join(dir, "envoy.yaml") },
+      });
+    });
+
+    type Keyboard = { inline_keyboard?: { text: string; callback_data?: string }[][] };
+    const lastForm = (): { message_id: number; reply_markup?: Keyboard } => {
+      const edits = telegram.apiCalls
+        .filter((call) => call.method === "editMessageText")
+        .map((call) => call.params as { message_id: number; reply_markup?: Keyboard });
+      const ids = [...telegram.keyboards.keys(), ...edits.map((edit) => edit.message_id)];
+      const id = Math.max(...ids);
+      const edit = edits.filter((entry) => entry.message_id === id).at(-1);
+      return edit ?? { message_id: id, reply_markup: telegram.keyboards.get(id) as Keyboard };
+    };
+    const formButtons = () => (lastForm().reply_markup?.inline_keyboard ?? []).flat();
+    let presses = 0;
+    const press = async (text: string, from = OWNER): Promise<void> => {
+      const data = formButtons().find((button) => button.text === text)?.callback_data;
+      expect(data, `no button ${text}`).toBeDefined();
+      await telegram.press({
+        id: `cb-${presses++}`,
+        from: { id: from, first_name: "someone" },
+        message: { message_id: Number(lastForm().message_id), chat: { id: OWNER } },
+        data: data ?? "",
+      });
+    };
+
+    it("walks the owner from nothing to the login, writing the bot's side and asking the envoy for the rest", async () => {
+      await telegram.receive({
+        ...dm(OWNER, "/envoy"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("🔢 Enter the api_id"),
+      );
+      // Only the owner presses it.
+      await press("🔢 Enter the api_id", STRANGER);
+      expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(0);
+      await press("🔢 Enter the api_id");
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(1),
+      );
+      // The api_hash pasted by mistake: out of the chat at once, never stored.
+      const pasted = dm(OWNER, HASH);
+      await telegram.receive(pasted);
+      await vi.waitFor(() =>
+        expect(telegram.apiCalls).toContainEqual(
+          expect.objectContaining({
+            method: "deleteMessage",
+            params: { chat_id: OWNER, message_id: pasted.message_id },
+          }),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(telegram.sent.filter((sent) => sent.forceReply !== undefined)).toHaveLength(2),
+      );
+      await telegram.receive(dm(OWNER, "1234567"));
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain(
+          "📷 Set up, log in by QR code",
+        ),
+      );
+      await press("📷 Set up, log in by QR code");
+      await vi.waitFor(() =>
+        expect(linkEvents).toContainEqual(
+          expect.objectContaining({ type: "envoy-login", account: "personal", method: "qr" }),
+        ),
+      );
+      expect(envoyRequests.find((request) => request.type === "account-add")).toMatchObject({
+        type: "account-add",
+        account: "personal",
+        bot: "test_bot",
+        apiId: 1234567,
+      });
+      // The bot's side, in its section; the file's comments kept.
+      const written = await readFile(configFile, "utf8");
+      expect(written).toContain("# the owner's config");
+      expect(written).toContain(`owner-id: ${OWNER} # me`);
+      expect(written).toMatch(/envoy:\s+account: personal/);
+      const history = await request({
+        type: "history",
+        sessionId: "a",
+        range: { kind: "last", count: 50 },
+      }).catch(() => undefined);
+      expect(JSON.stringify(history ?? "")).not.toContain(HASH);
+      expect(JSON.stringify(storedActions())).not.toContain(HASH);
+    });
+
+    it("/backfill lists the account's chats from the envoy, and starts what the owner confirmed", async () => {
+      await switchboard.stop();
+      await writeFile(
+        configFile,
+        `telegram:\n  test_bot:\n    api-key: "111111:${"A".repeat(35)}"\n    owner-id: ${OWNER}\n    envoy:\n      account: personal\n`,
+        { mode: 0o600 },
+      );
+      switchboard = await startSwitchboard({
+        bot: {
+          ...bot,
+          envoy: { account: "personal" },
+          secretary: { role: "secretary", chats: [], deletions: "record", refusal: "No." },
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        configFile,
+      });
+      // The account's envoy, linked: it answers the chat list.
+      const version = readBuild().version;
+      const link = await SwitchboardConnection.connect(socketPath);
+      connections.push(link);
+      const events: { type: string; request?: string; chats?: number[]; since?: number }[] = [];
+      link.onEvent((event) => {
+        const told = event as unknown as { type: string; request?: string };
+        events.push(told);
+        if (told.type === "envoy-dialogs") {
+          void link.request({
+            type: "account-dialogs",
+            sessionId: "envoy:personal",
+            account: "personal",
+            request: told.request ?? "",
+            dialogs: [
+              { chatId: 501, name: "Anna", username: "anna", lastAt: 1_700_000_000_000 },
+              { chatId: 502, name: "Boris" },
+            ],
+            done: true,
+          });
+        }
+      });
+      await link.request({
+        type: "envoy",
+        sessionId: "envoy:personal",
+        account: "personal",
+        version,
+      });
+      await link.request({
+        type: "account-state",
+        sessionId: "envoy:personal",
+        account: "personal",
+        state: "logged-in",
+      });
+      // A stranger's /backfill opens nothing.
+      await telegram.receive({
+        ...dm(STRANGER, "/backfill"),
+        entities: [{ type: "bot_command", offset: 0, length: 9 }],
+      });
+      await telegram.receive({
+        ...dm(OWNER, "/backfill"),
+        entities: [{ type: "bot_command", offset: 0, length: 9 }],
+      });
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("💬 Chats: 0"),
+      );
+      expect(events.filter((event) => event.type === "envoy-dialogs")).toHaveLength(1);
+      await press("💬 Chats: 0");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("▫️ Anna"),
+      );
+      await press("▫️ Boris");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✅ Boris"),
+      );
+      await press("⬅️ Done");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("➡️ Review and start"),
+      );
+      await press("➡️ Review and start");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("📥 Start"),
+      );
+      await press("📥 Start");
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: "envoy-history", chats: [502] }),
+        ),
+      );
+      const history = events.find((event) => event.type === "envoy-history");
+      expect(typeof history?.since).toBe("number");
     });
   });
 

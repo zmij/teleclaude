@@ -89,8 +89,8 @@ export const CHAT_COLUMNS: readonly { table: string; column: string; keyed?: tru
  * Chat columns left as they are: `usage_daily` (and `image_usage_daily`) is the record of where tokens
  * went on past days (merging its rows into the new chat's would add up
  * counts under a key that did not exist then). Secretary mode's business
- * chats are private chats of the owner's account, never groups: no group
- * migration moves them.
+ * chats (and the chats an envoy backfill read) are private chats of the owner's account, never
+ * groups: no group migration moves them.
  */
 export const UNMOVED_CHAT_COLUMNS: readonly { table: string; column: string }[] = [
   { table: "usage_daily", column: "chat_id" },
@@ -98,6 +98,7 @@ export const UNMOVED_CHAT_COLUMNS: readonly { table: string; column: string }[] 
   { table: "business_connections", column: "user_chat_id" },
   { table: "business_messages", column: "chat_id" },
   { table: "business_message_edits", column: "chat_id" },
+  { table: "envoy_backfilled", column: "chat_id" },
 ];
 
 /** JSON columns whose values may name a chat (a timer's action, a session's topic watches). */

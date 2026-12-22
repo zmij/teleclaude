@@ -6,8 +6,8 @@ account over MTProto, the protocol Telegram's own apps use, and so can see what 
 history.
 
 Its use so far is the [backfill](#backfill): your private chats' history imported into
-[secretary mode](secretary.md)'s record, on your word, where the
-[knowledge backfill](knowledge.md) reads it. You log it in on the host or
+[secretary mode](secretary.md)'s record, on your word or [lazily](#lazy-backfill), where the
+[knowledge extension](knowledge.md#secretary-chats) reads it. You log it in on the host or
 [from the bot](#logging-in-from-the-bot). The design, and the uses after this one, are in
 [design/user-login.md](design/user-login.md).
 
@@ -21,8 +21,44 @@ breaks them can be limited or banned.
 
 ## Setting it up
 
-1. **Register an app** at [my.telegram.org](https://my.telegram.org) (API development tools): it
-   gives an `api_id` and an `api_hash`. They are yours: don't share them.
+First, once and after each upgrade of teleclaude, **install the library** the envoy runs on
+(mtcute, with a native SQLite module) for your Node, on the bot's machine:
+`teleclaude envoy install`. It goes to `~/.local/share/teleclaude/envoy-library`, with npm.
+
+### From the bot
+
+Send **`/envoy`** in your private chat with the bot (it is in your command menu). While the bot
+uses no account, it walks you through the setup, in one message that changes as you go:
+
+1. **Your app's keys.** It says how to register an app at [my.telegram.org](https://my.telegram.org):
+   log in there with the account's phone number (the code comes in the Telegram app, from
+   Telegram's own account: type it only on that site), open _API development tools_, fill in the
+   form (any app title, better without the word "Telegram"; a short name of 5 to 32 letters or
+   digits; the URL empty; the platform Desktop or Other) and _Create application_. The page shows
+   the **api_id** (a number) and the **api_hash** (32 characters of 0 to 9 and a to f, secret). An
+   account has one app: if you made one before, the page shows it. A bare "ERROR" on that form is a
+   known glitch: turn a VPN or an ad blocker off, try another browser, or a plain, short title.
+2. **The api_id and the account.** Send the api_id when it asks (digits only). Your answer is taken
+   by the dialogue, deleted from the chat at once (in case the api_hash is pasted instead) and
+   never passed to a session or a model. The account is named `personal` unless you choose
+   another name; an account `envoy.yaml` has already (another bot's) is offered as a button, and
+   joining it asks no api_id.
+3. **Set up and log in**, by a QR code or by phone: the bot names the account in its config
+   (`envoy: { account }`, in its section of `config.yaml` or its settings file, as `/plans` writes
+   its plans), then asks the envoy, which it starts when none runs, to add the account to
+   `envoy.yaml` with this bot (the envoy writes its own file and folder; comments and other
+   accounts stay), waits for the account's link to the bot, and starts the
+   [login](#logging-in-from-the-bot): the api_hash first, on a page of its own, never in a chat.
+
+Your actions in this dialogue are both sides' opt-in. The api_hash needs the bot's Mini App pages
+(`apps: { public-url: ... }`); without them, the setup still writes both sides, and you log in on
+the host. A bot whose config names an account the envoy never linked offers **🧭 Set it up here**,
+which runs the same steps for that account (and so starts the envoy).
+
+### By hand
+
+1. **Register an app** at [my.telegram.org](https://my.telegram.org) (API development tools), as
+   above: it gives an `api_id` and an `api_hash`. They are yours: don't share them.
 2. **Name the account** in `~/.config/teleclaude/envoy.yaml`, with the bots it serves:
 
    ```yaml
@@ -41,23 +77,21 @@ breaks them can be limited or banned.
          account: personal
    ```
 
-4. **Install the library** the envoy runs on (mtcute, with a native SQLite module) for your Node,
-   once and after each upgrade of teleclaude: `teleclaude envoy install`. It goes to
-   `~/.local/share/teleclaude/envoy-library`, with npm.
-5. **Log in**, in a terminal on the host: `teleclaude envoy login personal`. It asks for the
+4. **Log in**, in a terminal on the host: `teleclaude envoy login personal`. It asks for the
    api_hash the first time, then shows a QR code: scan it in Telegram on a device logged in to the
    account (Settings, Devices, Link Desktop Device), and type the 2FA password if the account has
    one. With `--phone` it asks for the phone number instead, then the code Telegram sends to your
    other devices. Never send that code in any chat: Telegram invalidates a code sent in a chat.
-   Nothing you type is echoed or stored but the api_hash.
+   Nothing you type is echoed or stored but the api_hash. Or log in [from the bot](#logging-in-from-the-bot).
 
 Your other devices show the new session; that is the envoy.
 
 ## Logging in from the bot
 
-Once the envoy runs and links to the bot (steps 1 to 4 above, and the envoy started, by
-`teleclaude envoy status` or a runner of the bot), you can log in from Telegram instead of a
-terminal: **`/envoy`** in your private chat with the bot, for the bot's owner only. It shows the
+Once the envoy runs and links to the bot (set up [from the bot](#from-the-bot), or by hand and
+the envoy started, by `teleclaude envoy status` or a runner of the bot), you can log in from
+Telegram instead of a terminal: **`/envoy`** in your private chat with the bot, for the bot's
+owner only. It shows the
 account's state and its link, and offers:
 
 - **📷 Log in with a QR code:** the bot sends the QR code as a photo, protected from forwarding, and
@@ -88,13 +122,26 @@ in on the envoy until you log it out on the host (`teleclaude envoy logout <acco
 Secretary mode records your private chats from the moment you connect the bot to your account.
 A **backfill** brings in what came before: the envoy reads the chats' history through your account
 and the bot imports it into the same record. Only you start one, from your private chat with the
-bot; no session can.
+bot, or turn on the [lazy backfill](#lazy-backfill); no session can.
 
-- **`/envoy`, 📥 Backfill:** the whole history of every chat secretary mode has recorded, after
-  you confirm. While it runs, the button stops it.
-- **`/envoy backfill [span] [chat ...]`:** a span back, as the config's durations (`3m`, `1y`),
-  and chats by user id or by an `@username` the record knows; without chats, the record's chats.
-  For example `/envoy backfill 1y @a_friend`.
+- **`/backfill`:** a dialogue in your private chat (also from `/envoy`'s 📥 Backfill… button; in
+  your menu once the bot has an envoy account and `secretary:`):
+  - **💬 Chats:** your account's private chats with people, newest first, with their names,
+    usernames and last messages' dates, a page at a time, each a toggle. 📒 marks the chats
+    secretary mode has recorded, and **📒 All chats in the record** chooses them all; 📥 says how
+    far a backfill read a chat already. **🔎 Search** narrows the list to the names with a part you
+    type. The names are shown only there, in your private chat: never in a log, a span or a session.
+  - **🗓 How far back:** 1 month, 3 months, 6 months, 1 year (the default), the full history, or
+    another span typed as the config's durations (`2w`, `45d`, `2m`).
+  - **⚡ Lazy backfill:** its setting ([below](#lazy-backfill)).
+  - **➡️ Review and start:** what it will do (the chats, the span, how it reads, and what
+    [follows the import](#what-follows-an-import)), then **📥 Start**. While it runs, the
+    dialogue shows how far it got, and **⏹ Stop the backfill** stops it.
+- **`/backfill [span] [chat ...]`:** at once, without the dialogue: a span back, as the config's
+  durations (`3m`, `1y`), and chats by user id or by an `@username` the record knows; without
+  chats, the record's chats. For example `/backfill 1y @a_friend`.
+
+Without `secretary:`, `/backfill` says so; without an envoy account, it points to `/envoy`.
 
 It needs `secretary:` in the bot's config ([secretary mode](secretary.md)): that is the record it
 imports into, kept for secretary mode's `retention`, counted from the import. In the record:
@@ -114,6 +161,10 @@ imports into, kept for secretary mode's `retention`, counted from the import. In
 
 How it reads:
 
+- **In pages:** the envoy reads a chat's history a page of up to 100 messages at a time (one
+  `messages.getHistory`), and hands each page to the bot, which imports it into the record and
+  acknowledges it before the envoy asks for the next. A backfill stopped between pages has lost
+  nothing: what was acknowledged is in the record, and the rest comes from the cache next time.
 - **Nothing is marked read**, and nothing is sent.
 - **Its cache:** the envoy keeps what it fetched in the account's database, so another bot's
   backfill, or the next one, reads it from there and asks Telegram only for what is newer, and for
@@ -122,14 +173,45 @@ How it reads:
 - **Flood waits:** Telegram asks a client that reads fast to wait. The envoy waits as long as it
   says, then goes on; the progress message shows the wait.
 - **One at a time** per account. A message in your chat shows how far it got: the chats done, the
-  messages new in the record and those it had already.
+  messages new in the record and those it had already. A backfill you start while a
+  [lazy](#lazy-backfill) one runs starts after it, ahead of the chats waiting for the next lazy one.
+- **Remembered:** each chat a backfill read is recorded with how far back it read it (a longer
+  backfill later extends that), so a lazy backfill never reads a chat again.
 - **The audit log** records each page read: the chat, how many messages and their ids' range,
   never a text.
+
+### Lazy backfill
+
+With the **lazy backfill** on, the first message a person writes in one of your private chats
+that no backfill read yet (as secretary mode records it) has that chat backfilled too, as far
+back as you chose: once per chat.
+
+- **Off** until you turn it on, in `/backfill`'s ⚡ Lazy backfill: off, or on with a span (1 year
+  when you just turn it on; 1, 3 or 6 months, or the full history). The bot's config can set it
+  instead, and then wins: `envoy: { lazy-backfill: 1y }` (`off`, `full`, or a span;
+  [configuration](configuration.md#envoy)).
+- **Who counts:** a person's new message, not yours, not an edit, not a bot's.
+- **Batched:** the chats that come up while a backfill runs wait, and the next run takes every one
+  waiting at once: one run in flight, one waiting, with no timer.
+- **Quiet:** no progress message; `/backfill` shows a lazy run and the chats waiting. You hear of
+  it only when one fails (the same failure again in a row isn't repeated). A chat it took is not
+  tried again until the bot restarts, even when its run failed: back it up by hand then.
+
+### What follows an import
+
+When the [knowledge extension](knowledge.md#secretary-chats) collects your secretary chats (a
+project with `collect: [secretary]`), what a backfill imported (yours or a lazy one) is read for
+concerns next, through the knowledge backfill's own job, at its pace: each chat as it is done, and
+a chat read only in part when the backfill ends. With its `transcribe-live`, the voice notes are
+transcribed first, their files fetched through the envoy. This spends model usage, metered as the
+extension's side work; `/backfill`'s confirmation says so, and the dialogue shows how that work
+stands. Without such a project, nothing follows.
 
 ## Running
 
 The envoy is a process per OS user, like the [custodian](configuration.md#credential-custody):
-the login starts it, and so does a runner whose bots use an account. It links to each bot's
+the login on the host starts it, and so do `/envoy`'s setup and a runner whose bots use an account
+(each restarts one of another version). It links to each bot's
 switchboard on your own socket, and the bot tells you in Telegram when the account's login changes
 (logged in or out, revoked from another device, deactivated, frozen, or the envoy can't reach it).
 

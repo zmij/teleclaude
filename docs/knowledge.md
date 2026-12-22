@@ -136,6 +136,15 @@ them, `all` never includes them, and one project at most may name it. Such a pro
   - Another bot's status lines: a bot's message edited in place (a tool-progress line such as
     "⚙️ ▶️ …" becoming "✓ 1 tool · 6 s") is taken out of the batch and never read. A bot's
     message that is never edited is read as usual.
+- **History imported through the envoy:** what an [envoy backfill](envoy.md#backfill) imports
+  into the record (yours, or a [lazy](envoy.md#lazy-backfill) one) is read next, without asking:
+  the import hands the chats on as each is done, and the knowledge backfill's job reads them, for
+  this project, only those chats and that span, at its pace, as `/concerns backfill` would. With
+  `transcribe-live`, their voice notes are transcribed first. One job runs at a time: what is
+  imported while one runs waits as one more job, which takes all of it when that ends. It's quiet:
+  `/backfill` (and the extension's status) shows how it stands, and you hear of it only when it
+  ends otherwise than done. `/backfill`'s confirmation says that it follows, and that it spends
+  model usage.
 - **Backfill:** `/concerns backfill <project>` reads what secretary mode recorded before the
   project collected it ([Backfill](#backfill)). Each chat is its own conversation
   (`secretary:<their id>`), with the same labels as above. Each message is read once, with its

@@ -49,7 +49,7 @@ describe("the plan facts", () => {
     expect(store.planFacts.get("alice@a", "max")?.windows[0]?.percentUsed).toBe(5);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 78 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 79 });
     check.close();
   });
 });

@@ -807,6 +807,21 @@ export type ObservedEvent =
       edited?: boolean;
     }
   | {
+      /**
+       * History of the owner's private chats that secretary mode's record took
+       * from the owner's own account (an envoy backfill, docs/envoy.md#backfill):
+       * one page or one finished chat of it. The messages are in the record
+       * (`sdk.history.secretaryMessages` with `chats`), sent from `since` (none:
+       * the chat's whole history) to `until`. Told after they were stored, never
+       * with their text.
+       */
+      type: "secretary-imported";
+      chats: number[];
+      since?: number;
+      until: number;
+      at: number;
+    }
+  | {
       /** A forum topic was closed. */
       type: "topic-closed";
       chatId: number;
@@ -945,6 +960,8 @@ export interface StoredSecretaryMessagesQuery {
   /** Sent at or before. */
   until?: number;
   after?: StoredSecretaryCursor;
+  /** Only these chats (the other side's user ids); none: every chat. */
+  chats?: number[];
   /** At most this many (up to 1000). */
   limit: number;
 }
@@ -1385,6 +1402,13 @@ export interface ExtensionStatus {
   /** Why not, when not ok. */
   problem?: string;
   lines?: string[];
+  /**
+   * What the extension does with history imported into secretary mode's
+   * record (`secretary-imported`), for the owner's `/backfill`: `follows`
+   * says what will follow an import (and whether it spends model usage),
+   * `progress` how that work stands now. None: nothing follows.
+   */
+  imports?: { follows?: string; progress?: string };
 }
 
 /** One model call, as the cap hook is asked about it. */

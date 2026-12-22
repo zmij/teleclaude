@@ -88,6 +88,11 @@ export interface SecretaryDeps {
    * says so (docs/knowledge.md#secretary-chats).
    */
   observe?: (event: Extract<ObservedEvent, { type: "business-message" }>) => void;
+  /**
+   * A person (not the owner, not a bot) wrote in a private chat, recorded: the envoy's lazy
+   * backfill takes its chat (docs/envoy.md#lazy-backfill). Ids only.
+   */
+  personMessage?: (chatId: number) => void;
   /** The bot's `deliver-edits` now: edits of routed messages follow it. */
   deliverEdits?: () => DeliverEditsConfig | undefined;
   /** A timer for the edits' debounce. */
@@ -694,6 +699,15 @@ export class Secretary {
       this.#now(),
       edited ? (message.editDate ?? this.#now()) : undefined,
     );
+    if (
+      !edited &&
+      !outgoing &&
+      !fromBot &&
+      !this.#deps.store.isBotChat(connection.id, message.chat.id)
+    ) {
+      // A person wrote: the lazy backfill of their chat, if the owner turned it on.
+      this.#deps.personMessage?.(message.chat.id);
+    }
     if (!sentByThisBot && before?.byBot !== true) {
       // What the bot sent as the owner is its own words, not the owner's: not observed.
       // A chat with a bot is known by this message or by any earlier one from its bot.

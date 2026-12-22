@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { EnvoyLinkEvent, LoginStep } from "../shared/envoy.js";
+import type { EnvoyLinkEvent, LinkInfo, LoginStep } from "../shared/envoy.js";
 import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
 import {
+  type EnvoyAccountView,
   type EnvoyInput,
   type EnvoyLinkView,
   type EnvoyLoginWatch,
@@ -14,21 +15,12 @@ import { FormEngine, type FormMessage, type FormPort } from "./form-engine.js";
 const OWNER = 7;
 const NOW = 1_800_000_000_000;
 
-/** A fake backfill: it records what it was asked, and runs until stopped. */
-function backfillOf(fake: { chats: number[] | undefined; started: string[] }) {
-  let running: string | undefined;
+/** A fake backfill: it records where /backfill was opened, and shows a run under way. */
+function backfillOf(fake: { running?: string; opened: string[] }) {
   return {
-    chats: () => fake.chats,
-    running: () => running,
-    start: (account: string, chats: number[], threadId: number | undefined) => {
-      fake.started.push(`${account} ${chats.join(",")} in ${threadId ?? "-"}`);
-      running = `📥 Backfill of ${chats.length} chat(s)`;
-      return undefined;
-    },
-    stop: () => {
-      const was = running !== undefined;
-      running = undefined;
-      return was;
+    running: () => fake.running,
+    open: (threadId: number | undefined) => {
+      fake.opened.push(`in ${threadId ?? "-"}`);
     },
   };
 }
@@ -38,9 +30,11 @@ function setup(
     link?: EnvoyLinkView;
     pages?: boolean;
     account?: string | undefined;
-    backfill?: { chats: number[] | undefined; started: string[] };
+    backfill?: { running?: string; opened: string[] };
+    setup?: SetupFake;
   } = {},
 ) {
+  const prompts: string[] = [];
   let link: EnvoyLinkView | undefined = options.link ?? {
     linked: true,
     state: { state: "logged-out" },
@@ -63,7 +57,10 @@ function setup(
     edit: async (_chat, id, message) => {
       messages.set(id, message);
     },
-    prompt: async () => next++,
+    prompt: async (_chat, _thread, text) => {
+      prompts.push(text);
+      return next++;
+    },
     delete: async (_chat, id) => {
       messages.delete(id);
     },
@@ -74,7 +71,12 @@ function setup(
   };
   const engine = new FormEngine<EnvoyState, EnvoyInput>(
     envoyForm({
-      account: async () => ("account" in options ? options.account : "personal"),
+      account: async () =>
+        options.setup !== undefined
+          ? options.setup.named
+          : "account" in options
+            ? options.account
+            : "personal",
       link: () => link,
       send: (_account, event) => {
         if (link?.linked !== true) {
@@ -112,6 +114,7 @@ function setup(
       ...(options.backfill !== undefined && {
         backfill: backfillOf(options.backfill),
       }),
+      ...(options.setup !== undefined && { setup: setupOf(options.setup) }),
     }),
     port,
   );
@@ -155,6 +158,8 @@ function setup(
     buttons,
     sent,
     calls,
+    prompts,
+    engine,
     watches,
     spans,
     step,
@@ -164,6 +169,196 @@ function setup(
     },
   };
 }
+
+/** The setup's switchboard side, faked: what it was asked, and how it answers. */
+interface SetupFake {
+  accounts: EnvoyAccountView[];
+  /** The account the bot's config names (recordBot writes it). */
+  named?: string;
+  recorded: string[];
+  added: { account: string; apiId?: number }[];
+  recordError?: string;
+  link?: LinkInfo;
+  addError?: string;
+}
+
+function setupOf(fake: SetupFake) {
+  return {
+    accounts: async () => fake.accounts,
+    recordBot: async (account: string) => {
+      if (fake.recordError !== undefined) {
+        return fake.recordError;
+      }
+      fake.recorded.push(account);
+      fake.named = account;
+      return undefined;
+    },
+    addAccount: async (account: string, apiId: number | undefined) => {
+      fake.added.push({ account, ...(apiId !== undefined && { apiId }) });
+      if (fake.addError !== undefined) {
+        return { error: fake.addError };
+      }
+      return {
+        created: !fake.accounts.some((each) => each.name === account),
+        link: fake.link ?? { bot: "my_bot", state: "linked" as const },
+      };
+    },
+  };
+}
+
+const HASH = "0123456789abcdef0123456789abcdef";
+
+describe("/envoy's setup walkthrough", () => {
+  it("walks through from nothing: the instructions, the api_id, the account, then the login", async () => {
+    const fake: SetupFake = { accounts: [], recorded: [], added: [] };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    expect(dialogue.text()).toContain("step 1 of 3");
+    expect(dialogue.text()).toContain("API development tools");
+    expect(dialogue.text()).toContain("https://core.telegram.org/api/terms");
+    expect(dialogue.text()).toContain("never in a chat");
+    expect(dialogue.button("🌐 my.telegram.org").url).toBe("https://my.telegram.org");
+    await dialogue.press("🔢 Enter the api_id");
+    expect(dialogue.prompts.at(-1)).toContain("api_id");
+    // Deleted from the chat at once (the api_hash may be pasted by mistake).
+    expect(dialogue.engine.awaitingSecret()).toBe(true);
+    await dialogue.engine.answer("12ab");
+    expect(dialogue.prompts.at(-1)).toContain("isn't an api_id");
+    await dialogue.engine.answer(HASH);
+    expect(dialogue.prompts.at(-1)).toContain("looks like the <b>api_hash</b>");
+    expect(dialogue.prompts.join("\n")).not.toContain(HASH);
+    await dialogue.engine.answer(" 1234567 ");
+    expect(dialogue.text()).toContain("step 2 of 3");
+    expect(dialogue.text()).toContain("<code>personal</code>");
+    expect(dialogue.text()).toContain("<code>1234567</code>");
+    await dialogue.press("📷 Set up, log in by QR code");
+    expect(fake.recorded).toEqual(["personal"]);
+    expect(fake.added).toEqual([{ account: "personal", apiId: 1234567 }]);
+    expect(dialogue.sent).toEqual([
+      { type: "envoy-login", account: "personal", login: "L1", method: "qr" },
+    ]);
+    // The login's first question: the api_hash, on a page.
+    await dialogue.step({ kind: "ask", ask: "api-hash" });
+    expect(dialogue.calls).toContain("mint api-hash");
+    expect(dialogue.button("🔐 Enter the api_hash").webApp).toBe("https://bot.example/_tc/drop/t1");
+    const names = dialogue.spans.map((span) => span.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "envoy setup guide",
+        "envoy setup api-id",
+        "envoy setup",
+        "envoy login ask",
+      ]),
+    );
+    expect(dialogue.spans.find((span) => span.name === "envoy setup")?.attributes).toMatchObject({
+      "teleclaude.envoy.account": "personal",
+      "teleclaude.outcome": "login",
+    });
+    expect(JSON.stringify(dialogue.spans)).not.toContain(HASH);
+  });
+
+  it("takes an account name, refusing one envoy.yaml can't have", async () => {
+    const fake: SetupFake = {
+      accounts: [{ name: "work", apiId: 99, bots: ["office_bot"] }],
+      recorded: [],
+      added: [],
+    };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    await dialogue.press("🔢 Enter the api_id");
+    await dialogue.engine.answer("1234567");
+    await dialogue.press("✏️ Account name");
+    expect(dialogue.engine.awaitingSecret()).toBe(false);
+    await dialogue.engine.answer("my account");
+    expect(dialogue.prompts.at(-1)).toContain("isn't an account name");
+    await dialogue.engine.answer("work");
+    expect(dialogue.prompts.at(-1)).toContain("another api_id");
+    await dialogue.engine.answer("home");
+    expect(dialogue.text()).toContain("<code>home</code>");
+    await dialogue.press("📱 Set up, log in by phone");
+    expect(fake.added).toEqual([{ account: "home", apiId: 1234567 }]);
+    expect(dialogue.sent[0]).toMatchObject({ type: "envoy-login", method: "phone" });
+  });
+
+  it("joins an account envoy.yaml has: no api_id asked", async () => {
+    const fake: SetupFake = {
+      accounts: [{ name: "personal", apiId: 5, bots: ["other_bot"] }],
+      recorded: [],
+      added: [],
+    };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    await dialogue.press("🔗 Use account personal");
+    expect(dialogue.text()).toContain("in envoy.yaml already");
+    expect(dialogue.buttons()).toContain("🔒 🔢 api_id");
+    await dialogue.press("📷 Set up, log in by QR code");
+    expect(fake.added).toEqual([{ account: "personal" }]);
+    expect(fake.recorded).toEqual(["personal"]);
+  });
+
+  it("says why when the bot's config or the envoy refuses, or the link isn't made", async () => {
+    const refused: SetupFake = { accounts: [], recorded: [], added: [], recordError: "no section" };
+    let dialogue = setup({ setup: refused });
+    await dialogue.open();
+    await dialogue.press("🔢 Enter the api_id");
+    await dialogue.engine.answer("42");
+    await dialogue.press("📷 Set up, log in by QR code");
+    expect(dialogue.text()).toContain("couldn't name the account: no section");
+    expect(refused.added).toEqual([]);
+    expect(dialogue.sent).toEqual([]);
+    expect(dialogue.text()).toContain("step 2 of 3");
+
+    const unlinked: SetupFake = {
+      accounts: [],
+      recorded: [],
+      added: [],
+      link: { bot: "my_bot", state: "refused", reason: "envoy-refused: nope" },
+    };
+    dialogue = setup({ setup: unlinked });
+    await dialogue.open();
+    await dialogue.press("🔢 Enter the api_id");
+    await dialogue.engine.answer("42");
+    await dialogue.press("📷 Set up, log in by QR code");
+    expect(dialogue.text()).toContain("its link to this bot is refused: envoy-refused: nope");
+    expect(dialogue.sent).toEqual([]);
+    expect(dialogue.spans.find((span) => span.name === "envoy setup")?.attributes).toMatchObject({
+      "teleclaude.outcome": "link-refused",
+      "error.type": "link-refused",
+    });
+  });
+
+  it("is the owner's alone", async () => {
+    const fake: SetupFake = { accounts: [], recorded: [], added: [] };
+    const dialogue = setup({ setup: fake });
+    await dialogue.open();
+    expect(dialogue.engine.press(dialogue.button("🔢 Enter the api_id").data, OWNER + 1)).toEqual({
+      handled: true,
+      toast: "Only the bot's owner can do this.",
+    });
+    await dialogue.engine.idle();
+    expect(dialogue.prompts).toEqual([]);
+  });
+
+  it("offers the setup for an account the config names that never linked", async () => {
+    const fake: SetupFake = {
+      accounts: [{ name: "personal", apiId: 5, bots: ["my_bot"] }],
+      named: "personal",
+      recorded: [],
+      added: [],
+    };
+    const dialogue = setup({ setup: fake });
+    dialogue.setLink(undefined);
+    await dialogue.open();
+    await dialogue.press("🧭 Set it up here");
+    expect(dialogue.text()).toContain("step 2 of 3");
+    dialogue.setLink({ linked: true, state: { state: "logged-in" }, userId: OWNER });
+    await dialogue.press("📷 Set up, log in by QR code");
+    expect(fake.added).toEqual([{ account: "personal" }]);
+    // Logged in already (another bot's login): nothing to log in.
+    expect(dialogue.text()).toContain("logged in to already");
+    expect(dialogue.sent).toEqual([]);
+  });
+});
 
 describe("the account's state", () => {
   it("says each state, and when its link is down", () => {
@@ -179,35 +374,19 @@ describe("the account's state", () => {
 });
 
 describe("/envoy's backfill", () => {
-  it("offers a backfill of the record's chats on the owner's word, and a stop while it runs", async () => {
-    const started: string[] = [];
+  it("opens /backfill from a logged-in account, and shows a run under way", async () => {
+    const backfill: { running?: string; opened: string[] } = { opened: [] };
     const dialogue = setup({
       link: { linked: true, state: { state: "logged-in" }, userId: OWNER },
-      backfill: { chats: [11, 12], started },
+      backfill,
     });
     await dialogue.open(5);
-    await dialogue.press("📥 Backfill");
-    expect(dialogue.text()).toContain("<b>2</b> private chat(s)");
-    expect(started).toEqual([]);
-    await dialogue.press("📥 Yes, backfill");
-    expect(started).toEqual(["personal 11,12 in 5"]);
-    expect(dialogue.text()).toContain("The backfill started");
+    await dialogue.press("📥 Backfill…");
+    expect(backfill.opened).toEqual(["in 5"]);
+    expect(dialogue.text()).toContain("/backfill opened below");
+    backfill.running = "📥 Backfill of 2 chat(s)";
+    await dialogue.press("↻ Refresh");
     expect(dialogue.text()).toContain("📥 Backfill of 2 chat(s)");
-    await dialogue.press("⏹ Stop the backfill");
-    expect(dialogue.text()).toContain("The backfill is stopped");
-    expect(dialogue.buttons()).toContain("📥 Backfill");
-  });
-
-  it("says a bot without a secretary record has nothing to backfill into", async () => {
-    const started: string[] = [];
-    const dialogue = setup({
-      link: { linked: true, state: { state: "logged-in" }, userId: OWNER },
-      backfill: { chats: undefined, started },
-    });
-    await dialogue.open();
-    await dialogue.press("📥 Backfill");
-    expect(dialogue.text()).toContain("set <code>secretary:</code>");
-    expect(dialogue.buttons()).not.toContain("📥 Yes, backfill");
   });
 });
 

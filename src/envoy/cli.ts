@@ -86,21 +86,30 @@ function connectSocket(file: string): Promise<Socket> {
 /** Sends a request to the envoy; `start`: starting one when none runs. */
 export type EnvoySend = (request: EnvoyRequest, start: boolean) => Promise<EnvoyReply>;
 
+/**
+ * Asks the envoy over its socket, starting it (`script run`: the envoy's bundle) when none runs
+ * and `start`.
+ */
+export function envoyAsker(script: string): EnvoySend {
+  return async (request, start) => {
+    const paths = envoyRuntimePaths(await ensureRuntimeDir());
+    const socket = start
+      ? await connectOrStart({
+          connect: () => connectSocket(paths.socket),
+          command: [process.execPath, "--no-deprecation", script, "run"],
+          logPath: paths.log,
+          env: switchboardEnv(),
+          what: "the envoy",
+          ...(canUseScope() && { scopeUnit: ENVOY_SCOPE }),
+        })
+      : await connectSocket(paths.socket);
+    return askOver(socket, request);
+  };
+}
+
 /** Asks the envoy over its socket, starting it (this bundle's `run`) when none runs and `start`. */
-export const askEnvoy: EnvoySend = async (request, start) => {
-  const paths = envoyRuntimePaths(await ensureRuntimeDir());
-  const socket = start
-    ? await connectOrStart({
-        connect: () => connectSocket(paths.socket),
-        command: [process.execPath, "--no-deprecation", fileURLToPath(import.meta.url), "run"],
-        logPath: paths.log,
-        env: switchboardEnv(),
-        what: "the envoy",
-        ...(canUseScope() && { scopeUnit: ENVOY_SCOPE }),
-      })
-    : await connectSocket(paths.socket);
-  return askOver(socket, request);
-};
+export const askEnvoy: EnvoySend = (request, start) =>
+  envoyAsker(fileURLToPath(import.meta.url))(request, start);
 
 /** Whether an envoy answers on its socket now (never starting one). */
 export async function envoyRunning(): Promise<boolean> {
@@ -177,7 +186,9 @@ const GONE_TIMEOUT_MS = 5_000;
  * Makes sure an envoy of this plugin version runs: one of another version is stopped (it ends its
  * logins and links) and this one started in its place. Rejects when none can be started.
  */
-export async function ensureEnvoy(deps: CliDeps): Promise<void> {
+export async function ensureEnvoy(
+  deps: Pick<CliDeps, "send" | "running" | "version" | "err" | "sleep">,
+): Promise<void> {
   let theirs: string;
   try {
     const reply = await deps.send({ id: nextId++, type: "version" }, true);

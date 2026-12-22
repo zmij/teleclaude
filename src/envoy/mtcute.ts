@@ -11,7 +11,7 @@
 import { open, rm } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import type { Message, Peer } from "@mtcute/node";
-import type { HistoryMessage, HistoryNote } from "../shared/envoy.js";
+import type { DialogEntry, HistoryMessage, HistoryNote } from "../shared/envoy.js";
 import type { MtcuteModule } from "./library.js";
 import {
   type CallRecord,
@@ -345,6 +345,34 @@ class MtcuteClient implements TelegramClient {
     } catch (error) {
       throw mapped(error);
     }
+  }
+
+  async dialogs(): Promise<DialogEntry[]> {
+    await this.#connect();
+    const entries: DialogEntry[] = [];
+    try {
+      for await (const dialog of this.#tg.iterDialogs()) {
+        const peer = dialog.peer;
+        if (peer.type !== "user" || peer.isBot || peer.isSelf || peer.isDeleted) {
+          continue;
+        }
+        const name = peer.displayName;
+        const username = peer.username;
+        const last = dialog.lastMessage?.date.getTime();
+        entries.push({
+          chatId: peer.id,
+          ...(name !== "" && { name }),
+          ...(username !== null && { username }),
+          ...(last !== undefined && { lastAt: last }),
+        });
+      }
+    } catch (error) {
+      throw mapped(error);
+    }
+    // The chat list's peers are in the library's storage now.
+    this.#dialogsRead = true;
+    // Pinned chats come first in Telegram's list: newest first here.
+    return entries.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
   }
 
   async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {

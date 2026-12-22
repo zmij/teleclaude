@@ -4,6 +4,7 @@ import type { Secret } from "../shared/config.js";
 import {
   type AccountState,
   accountFiles,
+  type DialogEntry,
   type EnvoyReply,
   type EnvoyRequest,
   envoyPaths,
@@ -161,6 +162,13 @@ class FakeClient implements TelegramClient {
   async downloadNote(chatId: number, messageId: number, file: string): Promise<void> {
     this.downloads.push({ chatId, messageId, file });
   }
+  /** The account's private chats with people, as Telegram lists them. */
+  readonly dialogList: DialogEntry[] = [];
+  async dialogs(): Promise<DialogEntry[]> {
+    const call = this.options.calls("messages.getDialogs");
+    call.end("ok");
+    return this.dialogList;
+  }
   async database(): Promise<SqlDatabase> {
     return this.db as unknown as SqlDatabase;
   }
@@ -198,6 +206,16 @@ class FakeLinks implements EnvoyLinks {
   }
   retry(): void {}
   close(): void {}
+  /** How each link settles (`account bot`); default: linked when the last set names the bot. */
+  readonly settles = new Map<string, LinkInfo>();
+  async settled(account: string, bot: string): Promise<LinkInfo | undefined> {
+    const told = this.settles.get(`${account} ${bot}`);
+    if (told !== undefined) {
+      return told;
+    }
+    const last = this.sets.filter((each) => each.account === account).at(-1);
+    return last?.bots.includes(bot) === true ? { bot, state: "linked" } : undefined;
+  }
   /** What the envoy told the switchboards on the links (a login's steps). */
   readonly requests: { account: string; bot: string; body: unknown }[] = [];
   /** A link that is down: requests on it fail. */
@@ -570,6 +588,93 @@ async function nextStep(links: FakeLinks, count: number): Promise<LoginStep> {
   }
   return step;
 }
+
+describe("a setup from the bot", () => {
+  it("writes a new envoy.yaml with the account and the bot, links it, and records it", async () => {
+    const fs = new FakeFiles();
+    const { envoy, links } = make(fs);
+    const reply = await ask(envoy, {
+      type: "account-add",
+      account: "personal",
+      bot: "my_bot",
+      apiId: 1234567,
+    });
+    expect(reply).toMatchObject({
+      ok: true,
+      type: "account-added",
+      account: "personal",
+      created: true,
+      link: { bot: "my_bot", state: "linked" },
+    });
+    expect(fs.entries.get(paths.file)).toMatchObject({
+      text: "accounts:\n  personal:\n    api-id: 1234567\n    bots: [my_bot]\n",
+      facts: { mode: 0o600 },
+    });
+    expect(fs.entries.get(files.dir)?.facts).toMatchObject({ kind: "dir", mode: 0o700 });
+    expect(envoy.status().accounts[0]).toMatchObject({
+      name: "personal",
+      apiId: 1234567,
+      bots: ["my_bot"],
+      state: "logged-out",
+    });
+    expect(links.sets.at(-1)).toEqual({ account: "personal", bots: ["my_bot"] });
+    expect(JSON.parse(fs.entries.get(files.audit)?.text ?? "{}")).toMatchObject({
+      action: "add",
+      by: { kind: "bot", bot: "my_bot" },
+      outcome: "done",
+    });
+  });
+
+  it("keeps the file's comments and other accounts, and adds a bot to an account there", async () => {
+    const text =
+      "# my accounts\naccounts:\n  work: # the office\n    api-id: 42\n    bots: [office_bot]\n";
+    const fs = new FakeFiles().file(paths.file, text);
+    const { envoy } = make(fs);
+    await ask(envoy, { type: "account-add", account: "personal", bot: "my_bot", apiId: 7 });
+    const written = fs.entries.get(paths.file)?.text ?? "";
+    expect(written).toContain("# my accounts");
+    expect(written).toContain("# the office");
+    expect(written).toContain("bots: [office_bot]");
+    expect(written).toContain("personal:\n    api-id: 7\n    bots: [my_bot]");
+    // Another bot joins an account there: no api_id needed.
+    const reply = await ask(envoy, { type: "account-add", account: "work", bot: "home_bot" });
+    expect(reply).toMatchObject({ ok: true, created: false });
+    expect(fs.entries.get(paths.file)?.text).toContain("bots: [office_bot, home_bot]");
+  });
+
+  it("refuses another api_id for an account there, a bot another account serves, and a loose file", async () => {
+    const fs = new FakeFiles().file(paths.file, YAML);
+    const { envoy } = make(fs);
+    expect(
+      await ask(envoy, { type: "account-add", account: "personal", bot: "b2", apiId: 99 }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("another api_id") });
+    expect(
+      await ask(envoy, { type: "account-add", account: "other", bot: "my_bot", apiId: 99 }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("served by account personal") });
+    expect(await ask(envoy, { type: "account-add", account: "new", bot: "b2" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("no api_id"),
+    });
+    expect(fs.entries.get(paths.file)?.text).toBe(YAML);
+    fs.file(paths.file, YAML, 0o666);
+    expect(
+      await ask(envoy, { type: "account-add", account: "x", bot: "b2", apiId: 5 }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("can be changed by other users") });
+  });
+
+  it("tells how the link settled when the switchboard refuses it", async () => {
+    const fs = new FakeFiles();
+    const { envoy, links } = make(fs);
+    links.settles.set("personal my_bot", {
+      bot: "my_bot",
+      state: "refused",
+      reason: "envoy-refused: this bot uses no envoy account",
+    });
+    expect(
+      await ask(envoy, { type: "account-add", account: "personal", bot: "my_bot", apiId: 1 }),
+    ).toMatchObject({ ok: true, link: { state: "refused" } });
+  });
+});
 
 describe("a login from the bot", () => {
   it("tells its steps on the link and takes the answers from the same link only", async () => {
@@ -996,5 +1101,54 @@ describe("a backfill from the bot", () => {
       },
     ]);
     expect(fs.entries.get(files.audit)?.text).toContain('"action":"upload.getFile","chatId":7');
+  });
+});
+
+describe("the chat list for the bot", () => {
+  it("tells the account's private chats a page at a time, with a span of counts only", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, library, links } = make(setUp(), { tracer });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    for (let id = 1; id <= 250; id += 1) {
+      client.dialogList.push({ chatId: id, name: `Person ${id}`, lastAt: 1000 - id });
+    }
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-dialogs",
+      account: "personal",
+      request: "d1",
+    });
+    const pages = () =>
+      links.requests
+        .map((each) => each.body as { type: string; dialogs: DialogEntry[]; done: boolean })
+        .filter((body) => body.type === "account-dialogs");
+    for (let i = 0; i < 100 && !pages().some((page) => page.done); i += 1) {
+      await flush(2);
+    }
+    expect(pages().map((page) => [page.dialogs.length, page.done])).toEqual([
+      [200, false],
+      [50, true],
+    ]);
+    const span = spans.find((each) => each.name === "dialogs");
+    expect(span?.attributes).toMatchObject({ "teleclaude.envoy.dialogs": 250 });
+    expect(JSON.stringify(spans)).not.toContain("Person");
+  });
+
+  it("tells why when the account isn't logged in", async () => {
+    const { envoy, links } = make(new FakeFiles().file(paths.file, YAML));
+    await envoy.sync();
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-dialogs",
+      account: "personal",
+      request: "d1",
+    });
+    await flush(5);
+    expect(links.requests.at(-1)?.body).toMatchObject({
+      type: "account-dialogs",
+      dialogs: [],
+      done: true,
+      error: expect.stringContaining("isn't logged in"),
+    });
   });
 });

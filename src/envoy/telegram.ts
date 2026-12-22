@@ -8,7 +8,7 @@
  * (`SESSION_REVOKED`, `FLOOD_WAIT_30`), never what was sent.
  */
 import type { Secret } from "../shared/config.js";
-import type { HistoryMessage, LoginAsk } from "../shared/envoy.js";
+import type { DialogEntry, HistoryMessage, LoginAsk } from "../shared/envoy.js";
 
 /** The account's own user. */
 export interface TelegramUser {
@@ -112,6 +112,11 @@ export interface TelegramClient {
    * rejects when the message has no such note.
    */
   downloadNote(chatId: number, messageId: number, file: string): Promise<void>;
+  /**
+   * The account's private chats with people (`messages.getDialogs`), newest first: no groups,
+   * channels, bots, deleted accounts or the account's own Saved Messages.
+   */
+  dialogs(): Promise<DialogEntry[]>;
   /** The account's database (the library's own): the envoy's cache keeps its tables there. */
   database(): Promise<SqlDatabase>;
   /** Closes the connection and the database. */

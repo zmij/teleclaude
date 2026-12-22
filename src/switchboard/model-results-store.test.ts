@@ -175,7 +175,7 @@ describe("the image usage roll-up and the apps' result files", () => {
     ]);
     upgraded.close();
     const check = new DatabaseSync(file);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 78 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 79 });
     check.close();
   });
 
@@ -203,7 +203,7 @@ describe("the image usage roll-up and the apps' result files", () => {
     expect(store.appFiles.apps()).toEqual([]);
     store.close();
     const check = new DatabaseSync(file);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 78 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 79 });
     check.close();
   });
 });

@@ -82,6 +82,17 @@ describe("parseConfig", () => {
           ?.envoy,
       ).toEqual({ account: "personal" });
     });
+
+    it("takes a lazy backfill: off, full, or a span", () => {
+      const lazy = (value: string) =>
+        parseConfig(withEnvoy(`      account: personal\n      lazy-backfill: ${value}\n`)).bots.get(
+          "a",
+        )?.envoy?.lazyBackfill;
+      expect(lazy("1y")).toEqual({ on: true, spanMs: 365 * 24 * 60 * 60 * 1000 });
+      expect(lazy("full")).toEqual({ on: true });
+      expect(lazy("off")).toEqual({ on: false });
+      expect(() => lazy("forever")).toThrow("lazy-backfill must be off, full, or a span");
+    });
   });
 
   describe("commands answering inline", () => {

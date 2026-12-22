@@ -539,6 +539,41 @@ export interface BotConfig {
 export interface BotEnvoy {
   /** The account of the owner's `envoy.yaml` the bot uses. */
   account: string;
+  /**
+   * `lazy-backfill:` (docs/envoy.md#lazy-backfill): a chat's history backfilled when a person's
+   * first message in it comes through secretary mode; it wins over the owner's `/backfill`
+   * setting. Absent: the owner's setting (off until they turn it on).
+   */
+  lazyBackfill?: LazyBackfill;
+}
+
+/**
+ * The lazy backfill's setting: off, or on reading back `spanMs` (none: the whole history). As
+ * the config and the stored setting write it: `off`, `full`, or a duration (`1y`).
+ */
+export type LazyBackfill = { on: false } | { on: true; spanMs?: number };
+
+/** `off`, `full` or a duration, read; throws a ConfigError naming `where` otherwise. */
+export function parseLazyBackfill(value: unknown, where: string): LazyBackfill {
+  if (value === false || value === "off") {
+    return { on: false };
+  }
+  if (value === "full") {
+    return { on: true };
+  }
+  if (typeof value === "string" && /^\s*\d+\s*[hdwmy]\s*$/i.test(value)) {
+    return { on: true, spanMs: parseDuration(value, where) };
+  }
+  throw new ConfigError(`${where} must be off, full, or a span such as 3m or 1y`);
+}
+
+/** The lazy backfill's setting as the config and the stored setting write it. */
+export function formatLazyBackfill(setting: LazyBackfill): string {
+  return !setting.on
+    ? "off"
+    : setting.spanMs === undefined
+      ? "full"
+      : formatDuration(setting.spanMs);
 }
 
 /** `envoy: { account }` in a bot's section; undefined when absent. */
@@ -550,14 +585,19 @@ export function parseBotEnvoy(value: unknown, where: string): BotEnvoy | undefin
     throw new ConfigError(`${where} must be a mapping (account: <name>)`);
   }
   const entry = value as Record<string, unknown>;
-  rejectUnknownKeys(entry, ["account"], where);
+  rejectUnknownKeys(entry, ["account", "lazy-backfill"], where);
   const account = entry.account;
   if (typeof account !== "string" || !ACCOUNT_NAME.test(account)) {
     throw new ConfigError(
       `${where}.account must name an account of envoy.yaml (letters, digits, _ and -, at most 64)`,
     );
   }
-  return { account };
+  const lazy = entry["lazy-backfill"];
+  return {
+    account,
+    ...(lazy !== undefined &&
+      lazy !== null && { lazyBackfill: parseLazyBackfill(lazy, `${where}.lazy-backfill`) }),
+  };
 }
 
 /** What happens to a message from someone without access that addresses the bot. */

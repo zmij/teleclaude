@@ -169,7 +169,13 @@ an older callee ignores the context.
 | `envoy login`                   | internal | the switchboard                   | starts a trace for each login from `/envoy`, to its end                                          |
 | `envoy login <step>`            | internal | the switchboard                   | its `envoy login` span: one per step (`qr`, `ask`, `answered`, `done`, `failed`)                 |
 | `envoy logout`                  | internal | the switchboard                   | starts a trace for a logout from `/envoy`                                                        |
-| `envoy backfill`                | internal | the switchboard                   | starts a trace for each backfill from `/envoy`, to its end                                       |
+| `envoy backfill`                | internal | the switchboard                   | starts a trace for each backfill (`/backfill`, or a lazy one), to its end                        |
+| `envoy backfill hand-off`       | producer | the switchboard                   | its `envoy backfill` span: what a chat's import hands on to the extensions (knowledge)           |
+| `envoy dialogs`                 | client   | the switchboard                   | the span current when `/backfill` asked the envoy for the account's chat list                    |
+| `envoy setup <step>`            | internal | the switchboard                   | starts a trace for each step of `/envoy`'s setup (`guide`, `api-id`, `name`, `existing`)         |
+| `envoy setup`                   | internal | the switchboard                   | starts a trace for the setup's end: the bot's side, the envoy's `account-add`, the login's start |
+| `envoy setup bot`               | internal | the switchboard                   | its `envoy setup` span: the bot's `envoy: { account }` written into its config                   |
+| `account-add`                   | client   | the switchboard                   | its `envoy setup` span: the request to the envoy (the envoy's server span is its child)          |
 | `ipc <type>`                    | client   | every other process               | the span current when it asked: one per request to a switchboard                                 |
 | `event <type>`                  | consumer | a runner, a bridge                | the switchboard's span the event was written in (none: a trace)                                  |
 | `generate_content <model>`      | server   | a runner                          | the switchboard's `generate_content` span of the call                                            |
@@ -185,6 +191,7 @@ an older callee ignores the context.
 | `login <method>`                | internal | the envoy                         | its `login-start` span, or the switchboard's `envoy login` span: the login, to its end           |
 | `logout`                        | server   | the envoy                         | the switchboard's `envoy logout` span                                                            |
 | `backfill`                      | server   | the envoy                         | the switchboard's `envoy backfill` span: the run, to its end; its MTProto calls are its children |
+| `dialogs`                       | server   | the envoy                         | the switchboard's `envoy dialogs` span: the chat list read (`messages.getDialogs` its children)  |
 | `download note`                 | server   | the envoy                         | the transcription's span that asked for a backfilled note's file                                 |
 | `mtproto <method>`              | client   | the envoy                         | the span current when it called: one per MTProto call to Telegram                                |
 | `spawn`                         | server   | a runner                          | the switchboard's span that asked for the spawn                                                  |
@@ -337,6 +344,18 @@ child, through the link. The page that takes an answer logs `links.envoy_minted`
 `links.envoy_answered` and `links.envoy_refused` with the link's hash and what it asks, never the
 answer.
 
+`/envoy`'s [setup](envoy.md#from-the-bot) is a span per step, `envoy setup <step>` with
+`teleclaude.envoy.setup.step` (`guide`, with whether `envoy.yaml` has accounts to offer,
+`teleclaude.envoy.setup.accounts`; `api-id` and `name`, with whether the answer was taken,
+`teleclaude.envoy.setup.valid`; `existing`, an account of `envoy.yaml` joined), then the
+`envoy setup` span of its end, with the account, the login's method, whether the account was
+there (`teleclaude.envoy.setup.existing`), whether the envoy made it (`teleclaude.envoy.created`)
+and how it ended (`teleclaude.outcome`: `login`, `logged-in`, `bot-not-recorded`, `envoy-refused`,
+`link-waiting`, `link-refused`). Its children are `envoy setup bot` (the bot's config written) and
+the envoy's `version` and `account-add` client spans, whose server spans on the envoy are theirs
+(`account-add` with `teleclaude.bot`, `teleclaude.envoy.created` and the link's state,
+`teleclaude.envoy.link`). The api_id isn't put on a span, nor is anything the owner typed.
+
 A [backfill](envoy.md#backfill) is the switchboard's `envoy backfill` span, with the account, how
 many chats (`teleclaude.envoy.backfill.chats`), whether it has a span back
 (`teleclaude.envoy.backfill.since`), how it ended (`teleclaude.outcome`: `done`, `failed`,
@@ -348,6 +367,18 @@ wait. The envoy's `backfill` span is its child (the account, the bot, the chats,
 counts and the waits), and each `mtproto messages.getHistory` call is the child of that. A
 backfilled note's file is the envoy's `download note` span. None of them carries a message's
 text.
+
+The history comes in pages of up to 100 messages (one `mtproto messages.getHistory` each), each
+imported and acknowledged before the next is asked for: `.cached` and `.fetched` count the
+messages those pages told. A lazy backfill's run has `teleclaude.envoy.backfill.lazy` `true`, and
+the chats' ids (`teleclaude.envoy.backfill.chat_ids`) only with the bot's `include-user-ids`;
+nothing names a chat otherwise. Each chat's import handed on to the extensions (the knowledge
+extension reads it for concerns) is an `envoy backfill hand-off` span under the run's, with the
+chats' count (and their ids, as above), and the extensions are told inside it, so the work they
+start from it (the transcriptions of its notes, say) is traced under the run. `/backfill`'s chat
+list is the switchboard's `envoy dialogs` span with how many chats it read
+(`teleclaude.envoy.dialogs`), the envoy's `dialogs` span its child with the same count; never a
+name.
 
 `codex app-server`, which a runner asks whether Codex makes pictures on a plan (its model tools'
 check, and each call's access check before the provider's request) and the custodian asks for a

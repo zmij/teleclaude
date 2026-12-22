@@ -116,6 +116,7 @@ describe("Secretary", () => {
   let config: SecretaryConfig | undefined;
   let told: { text: string; kind: string }[];
   let delivered: BusinessMessageEvent[];
+  let persons: number[];
   let observed: {
     text: string;
     outgoing: boolean;
@@ -137,6 +138,7 @@ describe("Secretary", () => {
     told = [];
     delivered = [];
     observed = [];
+    persons = [];
     calls = [];
     sentId = 1000;
     deliverEdits = undefined;
@@ -180,6 +182,7 @@ describe("Secretary", () => {
           ...(event.chatBot === true && { chatBot: true }),
         }),
       log: () => {},
+      personMessage: (chatId) => persons.push(chatId),
       deliverEdits: () => deliverEdits,
       setTimer: (_ms, run) => {
         timers.push(run);
@@ -253,6 +256,17 @@ describe("Secretary", () => {
     );
   });
 
+  it("says when a person wrote (for the lazy backfill): not the owner, not an edit, not a bot", async () => {
+    config = { ...BASE, chats: [] };
+    await connect();
+    await secretary.onUpdate(message({ text: "hi" }));
+    await secretary.onUpdate(message({ text: "hi (edited)" }, true));
+    await secretary.onUpdate(
+      message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
+    );
+    expect(persons).toEqual([FRIEND]);
+  });
+
   it("tells the observing extensions what it records, never the bot's own sends", async () => {
     await connect();
     await secretary.onUpdate(message({ text: "unrecorded" }));
@@ -316,6 +330,13 @@ describe("Secretary", () => {
       { limit: 10, after: rows[0]?.cursor as StoredSecretaryCursor },
     );
     expect(after.map((row) => row.text)).toEqual(["mine", "beep"]);
+    // Only some chats (an envoy backfill's import).
+    expect(
+      readSecretaryHistory(
+        { secretaryHistory: (query) => store.business.stored(query) },
+        { limit: 10, chats: [HELPER_BOT] },
+      ).map((row) => row.text),
+    ).toEqual(["beep"]);
     expect(
       readSecretaryHistory(
         { secretaryHistory: (query) => store.business.stored(query) },
@@ -424,7 +445,7 @@ describe("Secretary", () => {
     db.close();
     store = MessageStore.open(file);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 78 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 79 });
     check.close();
     store.business.record(
       {
@@ -921,7 +942,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 78 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 79 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });
