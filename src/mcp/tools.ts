@@ -1112,10 +1112,12 @@ const ACCESS_DEFINITION: Definition = {
       },
       scope: {
         type: "string",
-        enum: ["dm", "group", "both"],
+        enum: ["dm", "group", "both", "app"],
         description:
-          "For people: dm (private messages), group (group mentions) or both; required to " +
-          "allow, default both to revoke. Bots: group only.",
+          "For people: dm (private messages), group (group mentions), both, or app " +
+          "(app-level: only the Mini Apps that admit it; their messages never reach a " +
+          "session, and they get no AI); required to allow; revoke without it takes " +
+          "everything away (both: DM and group only). Bots: group only.",
       },
       bot: { type: "string", description: "The bot; defaults to the latest one." },
     },
@@ -2034,7 +2036,7 @@ function formatAccess(bot: string, access: AccessOutcome): string {
     const what =
       entry.bot === true
         ? "peer bot (group)"
-        : `${entry.scopes.join(" + ")}${entry.creator === true ? " (a creator: from creators: in the config)" : ""}`;
+        : `${entry.scopes.map((scope) => (scope === "app" ? "app (Mini Apps only, never reaches the session)" : scope)).join(" + ")}${entry.creator === true ? " (a creator: from creators: in the config)" : ""}`;
     return `- ${name}(${handle}id ${entry.id}): ${what}`;
   });
   return [

@@ -332,6 +332,22 @@ export type SenderAccess = "owner" | "dm" | "group" | "both" | "none";
 
 const SENDER_ACCESS: readonly string[] = ["owner", "dm", "group", "both", "none"];
 
+/**
+ * A person's standing with the bot, as the Mini Apps see it (docs/apps.md#standing): its owner,
+ * a creator (`creators:` in the config), DM and/or group access, app-level access alone
+ * (`/allow app`), or none. Only the apps read `app`: everywhere else such a person has no
+ * access ({@link SenderAccess} `none`).
+ */
+export type Standing = "owner" | "creator" | "dm" | "group" | "both" | "app" | "none";
+
+/**
+ * Whether a standing may use the bot's models through an app (model routes, image generation):
+ * not for app-level people and below, however they got into the app (docs/apps.md#no-ai).
+ */
+export function standingMayUseModels(standing: Standing): boolean {
+  return standing !== "app" && standing !== "none";
+}
+
 export function isSenderAccess(value: unknown): value is SenderAccess {
   return typeof value === "string" && SENDER_ACCESS.includes(value);
 }
@@ -3837,7 +3853,7 @@ export const ACCESS_ACTIONS = ["list", "allow", "revoke"] as const;
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 export const ACCESS_TARGETS = ["user", "bot"] as const;
 export type AccessTarget = (typeof ACCESS_TARGETS)[number];
-export const ACCESS_SCOPES = ["dm", "group", "both"] as const;
+export const ACCESS_SCOPES = ["dm", "group", "both", "app"] as const;
 export type AccessScopeOption = (typeof ACCESS_SCOPES)[number];
 
 /** A person with access, or a peer bot, as the access request lists them. */
@@ -3845,8 +3861,8 @@ export interface AccessEntry {
   id: number;
   name?: string;
   username?: string;
-  /** People: dm and/or group; peer bots: group. */
-  scopes: ("dm" | "group")[];
+  /** People: dm, group and/or app (the Mini Apps alone, docs/apps.md); peer bots: group. */
+  scopes: ("dm" | "group" | "app")[];
   bot?: true;
   /** A creator: DM and group access from the bot's `creators:` config, not a grant. */
   creator?: true;
@@ -5891,7 +5907,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (typeof who !== "string" || !ACCESS_REF.test(who)) {
         throw new ProtocolError("who must be a numeric Telegram id or an @username");
       }
-      if (tgt === "bot" && (scp === "dm" || scp === "both")) {
+      if (tgt === "bot" && (scp === "dm" || scp === "both" || scp === "app")) {
         throw new ProtocolError("bots can only be peers in groups (scope group)");
       }
       return {

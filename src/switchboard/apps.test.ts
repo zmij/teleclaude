@@ -207,6 +207,7 @@ async function harness(
     store: store.apps,
     ownerId: OWNER,
     accessOf: (userId) => store.accessOf(userId, OWNER),
+    standingOf: (userId) => store.standingOf(userId, OWNER),
     isMember: async (chatId, userId) => chatId === -100 && userId === STRANGER + 100,
     sendLink: async (link) => {
       links.push(link);
@@ -635,11 +636,49 @@ describe("entry links and sessions", () => {
     );
     await publish(dir, { access: { dm: true } });
     await h.service.run({ kind: "link", app: "demo", userId: FRIEND }, "s");
-    // Someone without any access to the bot is refused even when listed.
-    await publish(dir, { access: { users: [STRANGER] } });
+    // Someone without any access to the bot gets nothing from dm, group or app...
     await expect(
       h.service.run({ kind: "link", app: "demo", userId: STRANGER }, "s"),
     ).rejects.toThrow(/may not open/);
+    await publish(dir, { access: { dm: true, group: true, app: true } });
+    await expect(
+      h.service.run({ kind: "link", app: "demo", userId: STRANGER }, "s"),
+    ).rejects.toThrow(/may not open/);
+    // ...but an app's own list is an explicit grant, at the app level.
+    await publish(dir, { access: { users: [STRANGER] } });
+    await h.service.run({ kind: "link", app: "demo", userId: STRANGER }, "s");
+    expect(
+      await h.service.openerAccess(
+        { users: [STRANGER], dm: false, group: false, chats: [] },
+        STRANGER,
+      ),
+    ).toBe("user");
+  });
+
+  it("admits people by the app's lists, app-level access and any, each as how they got in", async () => {
+    const lists = { users: [], dm: false, group: false, chats: [] };
+    // A member of a listed chat, without any access to the bot.
+    expect(await h.service.openerAccess({ ...lists, chats: [-100] }, STRANGER + 100)).toBe("chat");
+    expect(await h.service.openerAccess({ ...lists, chats: [-100] }, STRANGER)).toBeUndefined();
+    // app: true takes app-level access or more, never none.
+    const app = { ...lists, app: true as const };
+    expect(await h.service.openerAccess(app, STRANGER)).toBeUndefined();
+    h.store.grant({ id: STRANGER }, "app");
+    expect(await h.service.openerAccess(app, STRANGER)).toBe("app");
+    expect(h.service.standingOf(STRANGER)).toBe("app");
+    // App-level access opens nothing that needs DM or group access.
+    expect(
+      await h.service.openerAccess({ ...lists, dm: true, group: true }, STRANGER),
+    ).toBeUndefined();
+    expect(await h.service.openerAccess("public", STRANGER)).toBeUndefined();
+    // People with DM access pass app: true too.
+    expect(await h.service.openerAccess(app, FRIEND)).toBe("app");
+    h.store.revoke(STRANGER, "app");
+    expect(await h.service.openerAccess(app, STRANGER)).toBeUndefined();
+    // any: whoever Telegram signs in, whatever their access.
+    expect(await h.service.openerAccess("any", STRANGER)).toBe("any");
+    expect(await h.service.openerAccess("any", OWNER)).toBe("owner");
+    expect(await h.service.openerAccess("owner", STRANGER)).toBeUndefined();
   });
 
   it("ends a session when the person loses access", async () => {
@@ -651,7 +690,7 @@ describe("entry links and sessions", () => {
       app: "demo",
       mount: "/tlc/apps/demo/",
       version: 1,
-      user: { id: FRIEND, access: "dm" },
+      user: { id: FRIEND, access: "dm", standing: "dm" },
       telegram: false,
       isolation: "path",
     });
@@ -1398,6 +1437,146 @@ function post(target: string, cookie: string, body?: unknown, method = "POST") {
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
 }
+
+describe("app-level people and the bot's AI", () => {
+  const whoami = async (app: string, cookie: string) =>
+    (
+      (await (
+        await fetch(`${h.base}/tlc/apps/${app}/_tc/whoami`, { headers: { cookie } })
+      ).json()) as {
+        user: unknown;
+      }
+    ).user;
+
+  it("refuses model routes to people with app-level access or none, however they got in", async () => {
+    await publish(
+      await folder("ask", {
+        "index.html": "x",
+        "app.json": JSON.stringify({
+          title: "Ask",
+          access: { users: [FRIEND, STRANGER] },
+          routes: {
+            sync: { handler: { type: "triage", instructions: "Answer." } },
+            later: { handler: { type: "agent" }, mode: "async" },
+            help: { handler: { type: "delegate", instructions: "Help." } },
+          },
+        }),
+      }),
+    );
+    h.session.attached = true;
+    // A listed person without any access to the bot opens the app...
+    const stranger = await enter("ask", STRANGER);
+    expect(await whoami("ask", stranger)).toEqual({
+      id: STRANGER,
+      access: "user",
+      standing: "none",
+    });
+    // ...but never reaches a model, whichever route answers.
+    for (const route of ["sync", "later", "help"]) {
+      const refused = await post(`api/${route}`, stranger, { q: 1 });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ error: { code: "ai_not_allowed" } });
+    }
+    // Nor with app-level access.
+    h.store.grant({ id: STRANGER }, "app");
+    expect(await whoami("ask", stranger)).toEqual({
+      id: STRANGER,
+      access: "user",
+      standing: "app",
+    });
+    expect((await post("api/sync", stranger, { q: 1 })).status).toBe(403);
+    expect(h.requests).toEqual([]);
+    // People with DM access keep today's rules.
+    const friend = await enter("ask", FRIEND);
+    expect(await whoami("ask", friend)).toEqual({ id: FRIEND, access: "user", standing: "dm" });
+    const pending = post("api/sync", friend, { q: 2 });
+    const [event] = await requestsArrive(1);
+    expect(event?.user).toEqual({ id: FRIEND, access: "user" });
+    await h.service.run(
+      { kind: "answer", request: event?.request as string, status: 200, body: {} },
+      "session test",
+    );
+    expect((await pending).status).toBe(200);
+  });
+
+  it("opens an `any` app to anyone Telegram signs in, with no AI for them", async () => {
+    await publish(
+      await folder("ask", {
+        "index.html": "x",
+        "app.json": JSON.stringify({
+          title: "Ask",
+          access: "any",
+          routes: { sync: { handler: { type: "triage", instructions: "Answer." } } },
+        }),
+      }),
+    );
+    h.session.attached = true;
+    const stranger = await enter("ask", STRANGER);
+    expect(await whoami("ask", stranger)).toEqual({
+      id: STRANGER,
+      access: "any",
+      standing: "none",
+    });
+    const refused = await post("api/sync", stranger, {});
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: { code: "ai_not_allowed" } });
+    // The owner keeps the model.
+    const owner = await enter("ask", OWNER);
+    expect(await whoami("ask", owner)).toEqual({ id: OWNER, access: "owner", standing: "owner" });
+    const pending = post("api/sync", owner, {});
+    const [event] = await requestsArrive(1);
+    await h.service.run(
+      { kind: "answer", request: event?.request as string, status: 200, body: {} },
+      "session test",
+    );
+    expect((await pending).status).toBe(200);
+  });
+
+  it("refuses image generation to app-level people before the extension sees it", async () => {
+    const asked: (number | undefined)[] = [];
+    const routes: ExtensionRoutes = {
+      types: () => new Map(),
+      handle: async () => ({ status: 404 }),
+      page: (extension, pagePath) =>
+        extension === "images" && pagePath === "generate"
+          ? {
+              path: "generate",
+              session: true,
+              methods: ["POST"],
+              handle: async (request) => {
+                asked.push(request.person?.userId);
+                return { status: 200, json: {} };
+              },
+            }
+          : undefined,
+    };
+    await teardown();
+    h = await harness({}, undefined, routes);
+    await publish(
+      await folder("board", {
+        "index.html": "x",
+        "app.json": JSON.stringify({ images: true, access: { users: [STRANGER], app: true } }),
+      }),
+    );
+    const generate = (cookie: string) =>
+      fetch(`${h.base}/tlc/apps/board/_tc/images/generate`, {
+        method: "POST",
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          "x-teleclaude": "1",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ prompt: "a cat" }),
+      });
+    h.store.grant({ id: STRANGER }, "app");
+    const refused = await generate(await enter("board", STRANGER));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: { code: "ai_not_allowed" } });
+    expect((await generate(await enter("board", FRIEND))).status).toBe(200);
+    expect(asked).toEqual([FRIEND]);
+  });
+});
 
 describe("model routes", () => {
   it("hands a sync request to the session and answers with what it says", async () => {
@@ -2544,6 +2723,7 @@ describe("Telegram Mini App launches", () => {
       firstName: "Ann",
       username: "ann_t",
       access: "dm",
+      standing: "dm",
     });
   });
 
@@ -2551,13 +2731,18 @@ describe("Telegram Mini App launches", () => {
     await publish(await folder("demo", { "index.html": "x" }), { access: { dm: true } });
     const cookie = await enter("demo", FRIEND);
     const before = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
-    expect(((await before.json()) as { user: unknown }).user).toEqual({ id: FRIEND, access: "dm" });
+    expect(((await before.json()) as { user: unknown }).user).toEqual({
+      id: FRIEND,
+      access: "dm",
+      standing: "dm",
+    });
     h.service.noteUser({ id: FRIEND, firstName: "Ann" });
     const after = await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
     expect(((await after.json()) as { user: unknown }).user).toEqual({
       id: FRIEND,
       firstName: "Ann",
       access: "dm",
+      standing: "dm",
     });
   });
 
@@ -3398,7 +3583,7 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 
@@ -3414,7 +3599,7 @@ describe("the store", () => {
     expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 
@@ -3430,7 +3615,7 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 
@@ -3457,7 +3642,7 @@ describe("the store", () => {
     expect(store.apps.session("t")?.telegram).toBe(true);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 
@@ -3474,7 +3659,7 @@ describe("the store", () => {
     expect(store.apps.directLinkOf("demo")).toBe("demo_board");
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 
@@ -3492,7 +3677,7 @@ describe("the store", () => {
     expect(
       check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'github_users'").get(),
     ).toEqual({ n: 0 });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 

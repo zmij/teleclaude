@@ -128,6 +128,7 @@ beforeEach(async () => {
     store: store.apps,
     ownerId: OWNER,
     accessOf: (userId) => store.accessOf(userId, OWNER),
+    standingOf: (userId) => store.standingOf(userId, OWNER),
     sendLink: async (link) => {
       links.push(link);
       return "in their private chat";
@@ -352,7 +353,7 @@ describe("code routes", () => {
         query: { x: "1" },
         body: { pick: 1 },
       },
-      user: { id: FRIEND, access: "user" },
+      user: { id: FRIEND, access: "user", standing: "dm" },
       cwd: false,
       words: ["cat", "dog"],
       state: true,
@@ -364,6 +365,25 @@ describe("code routes", () => {
         404,
       );
     }
+  });
+
+  it("runs for anyone an `any` app admits, telling the code their standing", async () => {
+    const stranger = 4343;
+    await publish("game", gameManifest({ access: "any" }), {
+      "server/main.mjs": handler(`await call("answer", { body: { user: inv.user } });`),
+    });
+    const cookie = await enter("game", stranger);
+    let response = await api("game", "api/draw", cookie, {});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      user: { id: stranger, access: "any", standing: "none" },
+    });
+    // App-level access shows as such; the way in stays `any`.
+    h.store.grant({ id: stranger }, "app");
+    response = await api("game", "api/draw", cookie, {});
+    expect(await response.json()).toEqual({
+      user: { id: stranger, access: "any", standing: "app" },
+    });
   });
 
   it("answers an error status as the page's AppError, and 500 when the run gives no answer", async () => {
@@ -648,7 +668,7 @@ describe("the store", () => {
     });
     upgraded.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 
@@ -706,7 +726,7 @@ describe("the store", () => {
     });
     upgraded.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 });
@@ -805,7 +825,8 @@ describe("links that know their chat", () => {
     ]);
     expect(body.chat).toEqual({ id: GROUP, type: "group" });
     expect(body.thread).toBe(TOPIC);
-    expect(body.app).toMatchObject({ chatVia: "link", chatInstance: "-4242" });
+    // The start parameter, as whoami gives it (the link token taken off), reaches the code.
+    expect(body.app).toMatchObject({ chatVia: "link", chatInstance: "-4242", param: "p1" });
     expect(h.sent.map(({ target, text }) => [target.chatId, target.threadId, text])).toEqual([
       [GROUP, TOPIC, "default"],
       [GROUP, TOPIC, "same chat"],

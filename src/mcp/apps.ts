@@ -49,8 +49,10 @@ const PUBLISH_DEFINITION: Definition = {
       title: { type: "string", description: "1-64 characters." },
       access: {
         description:
-          'Who may open it: "owner" (default), or {users: [ids], dm: bool, group: bool, ' +
-          "chats: [group ids]}. Never wider than the bot's own access lists.",
+          'Who may open it: "owner" (default), "any" (any Telegram user), or {users: [ids], ' +
+          "dm: bool, group: bool, app: bool (app-level access or more), chats: [group ids]}. " +
+          "Listed users and chat members may open it without access to the bot; widen it only " +
+          "on the owner's instructions. App-level people and below get no AI from it.",
       },
       expires: {
         type: "string",

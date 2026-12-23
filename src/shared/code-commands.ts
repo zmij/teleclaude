@@ -202,7 +202,12 @@ export interface Invocation {
   message?: number;
   /** An ephemeral command's ephemeral id (answers go back ephemerally when asked). */
   ephemeral?: number;
-  user: { id: number; name?: string; username?: string; access: string };
+  /**
+   * The person. `access`: their access to the bot (owner, dm, group, both, none); on an
+   * app-request, how they got into the app (docs/apps.md#standing), and `standing` their
+   * standing with the bot (owner, creator, dm, group, both, app or none).
+   */
+  user: { id: number; name?: string; username?: string; access: string; standing?: string };
   /** The message the command replied to, if any. */
   replyTo?: number;
   /** kind button: the button's label (as the handler set it) and text. */
@@ -255,6 +260,12 @@ export interface AppRequestInvocation {
    * a forwarded link still names it), or `telegram`, the launch data's own chat.
    */
   chatVia?: "link" | "telegram";
+  /**
+   * The launch's start parameter (`startapp=<app>__<param>`, or an entry link's), as `whoami`
+   * gives it: signed by Telegram (or carried by the bot's own link), so it can be trusted to be
+   * what the link said; who shared the link is another matter. Absent without one.
+   */
+  param?: string;
 }
 
 /**

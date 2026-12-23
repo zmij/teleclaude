@@ -171,7 +171,7 @@ describe("restart notes", () => {
     const id = store.restartNotes.add({ kind: "owner" }, "x", { chatId: OWNER }, 1_000);
     expect(store.restartNotes.list()).toMatchObject([{ id, reason: "x", chatId: OWNER }]);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
   });
 });

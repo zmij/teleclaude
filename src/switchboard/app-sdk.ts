@@ -470,13 +470,31 @@ export async function connect(options = {}) {
 `;
 
 export const SDK_DTS = `// Types of the teleclaude Mini Apps SDK (teleclaude.js).
-export type Access = "owner" | "dm" | "group" | "both" | "chat" | "user" | "public";
+/** How the person got into the app. */
+export type Access =
+  | "owner"
+  | "dm"
+  | "group"
+  | "both"
+  | "app"
+  | "chat"
+  | "user"
+  | "any"
+  | "public";
+
+/**
+ * The person's standing with the bot, however they got into the app. "app" and "none" get
+ * no AI: model routes and image generation answer 403 ai_not_allowed.
+ */
+export type Standing = "owner" | "creator" | "dm" | "group" | "both" | "app" | "none";
 
 export interface AppUser {
   id?: number;
   firstName?: string;
   username?: string;
   access: Access;
+  /** Identified people only (not public visitors). */
+  standing?: Standing;
 }
 
 export interface AppContext {
@@ -516,6 +534,7 @@ export type ErrorCode =
   | "unavailable"
   | "bad_request"
   | "unprocessable"
+  | "ai_not_allowed"
   | "server";
 
 export declare class AppError extends Error {

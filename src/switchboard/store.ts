@@ -21,6 +21,7 @@ import type {
   ReactionSummary,
   ReplyToOption,
   SenderAccess,
+  Standing,
   TopicInfo,
   UserContact,
 } from "../shared/protocol.js";
@@ -159,7 +160,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 83;
+const SCHEMA_VERSION = 84;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -791,8 +792,11 @@ export interface ReactionChange {
   at: number;
 }
 
-/** What a grant covers: private messages, or mentions in groups. */
-export type AccessScope = "dm" | "group";
+/**
+ * What a grant covers: private messages, mentions in groups, or the bot's Mini Apps alone
+ * (`app`: no routing, nothing collected, no model calls; docs/apps.md#who-may-open-an-app).
+ */
+export type AccessScope = "dm" | "group" | "app";
 
 /** One attempt by someone without access to reach the bot. */
 export interface AccessAttempt {
@@ -830,6 +834,8 @@ export interface AccessGrant {
   username?: string;
   dm: boolean;
   group: boolean;
+  /** App-level access (`/allow app`): the Mini Apps that admit it, and nothing else. */
+  app?: true;
   updatedAt: number;
   /**
    * Listed in the bot's `creators:` (docs/design/sandboxes.md): DM and group
@@ -864,7 +870,11 @@ export interface Grantee {
   username?: string | undefined;
 }
 
-const SCOPE_COLUMN: Record<AccessScope, "dm" | "grp"> = { dm: "dm", group: "grp" };
+const SCOPE_COLUMN: Record<AccessScope, "dm" | "grp" | "app"> = {
+  dm: "dm",
+  group: "grp",
+  app: "app",
+};
 
 export class MessageStore {
   readonly #db: DatabaseSync;
@@ -982,7 +992,7 @@ export class MessageStore {
       "SELECT 1 FROM messages WHERE chat_id = ? AND action IN ('forward', 'stale') LIMIT 1",
     );
     this.#grants = db.prepare(
-      "SELECT user_id, name, username, dm, grp, updated_at FROM access WHERE dm = 1 OR grp = 1 ORDER BY user_id",
+      "SELECT user_id, name, username, dm, grp, app, updated_at FROM access WHERE dm = 1 OR grp = 1 OR app = 1 ORDER BY user_id",
     );
   }
 
@@ -1260,6 +1270,13 @@ export class MessageStore {
         if (!columns.some((known) => known.name === column)) {
           db.exec(statement);
         }
+      }
+    }
+    if (version < 84) {
+      // 83 → 84: app-level access (`/allow app`): the Mini Apps that admit it, nothing else.
+      const columns = db.prepare("PRAGMA table_info(access)").all() as { name: string }[];
+      if (!columns.some((known) => known.name === "app")) {
+        db.exec("ALTER TABLE access ADD COLUMN app INTEGER NOT NULL DEFAULT 0");
       }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
@@ -3472,7 +3489,7 @@ export class MessageStore {
 
   /** Revokes a user's access in one scope, or in all when none is given. Returns whether anything changed. */
   revoke(userId: number, scope?: AccessScope, at = Date.now()): boolean {
-    const columns = scope === undefined ? ["dm", "grp"] : [SCOPE_COLUMN[scope]];
+    const columns = scope === undefined ? ["dm", "grp", "app"] : [SCOPE_COLUMN[scope]];
     const set = columns.map((column) => `${column} = 0`).join(", ");
     const held = columns.map((column) => `${column} = 1`).join(" OR ");
     const result = this.#db
@@ -3512,6 +3529,7 @@ export class MessageStore {
         ...(row?.username !== undefined && { username: row.username }),
         dm: true,
         group: true,
+        ...(row?.app === true && { app: true as const }),
         updatedAt: row?.updatedAt ?? this.#configuredAt,
         creator: true,
       });
@@ -3528,6 +3546,7 @@ export class MessageStore {
         username: string | null;
         dm: number;
         grp: number;
+        app: number;
         updated_at: number;
       };
       return {
@@ -3536,12 +3555,17 @@ export class MessageStore {
         ...(r.username !== null && { username: r.username }),
         dm: r.dm === 1,
         group: r.grp === 1,
+        ...(r.app === 1 && { app: true as const }),
         updatedAt: r.updated_at,
       };
     });
   }
 
-  /** One user's access to the bot, as of now. */
+  /**
+   * One user's access to the bot, as of now: what routing, knowledge, delegation and every
+   * other reader of access goes by. App-level access (`/allow app`) is not in it: such a person
+   * is `none` here, as a stranger; only the Mini Apps ask {@link standingOf}.
+   */
   accessOf(userId: number, ownerId: number): SenderAccess {
     if (userId === ownerId) {
       return "owner";
@@ -3555,6 +3579,28 @@ export class MessageStore {
     const dm = row?.dm === 1;
     const group = row?.grp === 1;
     return dm && group ? "both" : dm ? "dm" : group ? "group" : "none";
+  }
+
+  /**
+   * One user's standing with the bot, for the Mini Apps (docs/apps.md#standing): the owner,
+   * a creator, DM and/or group access, app-level access alone, or none.
+   */
+  standingOf(userId: number, ownerId: number): Standing {
+    if (userId === ownerId) {
+      return "owner";
+    }
+    if (this.#configured.has(userId)) {
+      return "creator";
+    }
+    const row = this.#db.prepare("SELECT dm, grp, app FROM access WHERE user_id = ?").get(userId) as
+      | { dm: number; grp: number; app: number }
+      | undefined;
+    const dm = row?.dm === 1;
+    const group = row?.grp === 1;
+    if (dm || group) {
+      return dm && group ? "both" : dm ? "dm" : "group";
+    }
+    return row?.app === 1 ? "app" : "none";
   }
 
   /** The access rules for routing, the owner always included. */

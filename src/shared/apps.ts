@@ -10,11 +10,18 @@ import { DEFAULT_CODE_RATE, DEFAULT_CODE_TIMEOUT_MS } from "./code-commands.js";
 import type { OneShotLinksConfig } from "./one-shot-links.js";
 import { parseRouteRole, parseRouteSession } from "./routes.js";
 
-/** Who may open an app (apart from the owner, who always may). */
+/**
+ * Who may open an app (apart from the owner, who always may): the owner alone; `any` Telegram
+ * user Telegram signs in (a Mini App launch, or an entry link); `public` (unidentified visitors,
+ * files and GET static-json only); or the people a map names: `users`, members of `chats`,
+ * everyone with DM (`dm`) or group (`group`) access, and with `app` everyone with app-level
+ * access or more (docs/apps.md#who-may-open-an-app).
+ */
 export type AppAccess =
   | "owner"
+  | "any"
   | "public"
-  | { users: number[]; dm: boolean; group: boolean; chats: number[] };
+  | { users: number[]; dm: boolean; group: boolean; app?: true; chats: number[] };
 
 /**
  * How an app is kept apart from the other apps on the origin: `path` (the
@@ -619,18 +626,18 @@ export function parseAccess(value: unknown): AppAccess | { error: string } {
   if (value === undefined || value === "owner") {
     return "owner";
   }
-  if (value === "public") {
-    return "public";
+  if (value === "public" || value === "any") {
+    return value;
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return { error: 'access must be "owner", "public" or {users, dm, group, chats}' };
+    return { error: 'access must be "owner", "any", "public" or {users, dm, group, app, chats}' };
   }
   const map = value as Record<string, unknown>;
   const unknown = Object.keys(map).filter(
-    (key) => !["users", "dm", "group", "chats"].includes(key),
+    (key) => !["users", "dm", "group", "app", "chats"].includes(key),
   );
   if (unknown.length > 0) {
-    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
+    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, app, chats)` };
   }
   const ids = (key: string, positive: boolean): number[] | string => {
     const list = map[key] ?? [];
@@ -653,18 +660,28 @@ export function parseAccess(value: unknown): AppAccess | { error: string } {
   if (typeof chats === "string") {
     return { error: chats };
   }
-  for (const key of ["dm", "group"]) {
+  for (const key of ["dm", "group", "app"]) {
     if (map[key] !== undefined && typeof map[key] !== "boolean") {
       return { error: `access.${key} must be true or false` };
     }
   }
-  return { users, dm: map.dm === true, group: map.group === true, chats };
+  return {
+    users,
+    dm: map.dm === true,
+    group: map.group === true,
+    ...(map.app === true && { app: true as const }),
+    chats,
+  };
 }
 
 /** One line for an access rule. */
 export function describeAccess(access: AppAccess): string {
   if (typeof access === "string") {
-    return access === "owner" ? "owner only" : "public";
+    return access === "owner"
+      ? "owner only"
+      : access === "any"
+        ? "any Telegram user (signed in by Telegram)"
+        : "public";
   }
   const parts = ["owner"];
   if (access.users.length > 0) {
@@ -675,6 +692,9 @@ export function describeAccess(access: AppAccess): string {
   }
   if (access.group) {
     parts.push("everyone with group access");
+  }
+  if (access.app === true) {
+    parts.push("everyone with app-level access or more");
   }
   if (access.chats.length > 0) {
     parts.push(`members of ${access.chats.join(", ")}`);
