@@ -170,8 +170,13 @@ tenants' switchboards and does only the basic work:
 - **Tenant routing:** each update goes to the switchboard of its tenant.
 - **Spam control:** the [guard](guard-spam.md) and the [filter](spam-filter.md) before an update
   reaches any tenant.
-- **Owner routing:** the operator's own messages and commands go to the operator's switchboard.
-- **Self-service:** people who belong to no tenant yet: sign-up, payment, choosing a tenant.
+- **Owner routing:** the operator's own messages and commands go to the **administration
+  tenant**.
+- **Self-service:** people who belong to no tenant yet go to the **self-service tenant**: sign-up,
+  payment, choosing a tenant.
+
+Both are tenants like the others, each with its own switchboard, so the router stays a dispatcher
+and nothing more. They differ only in what their keys allow (below).
 
 What the router needs to know, per kind of update:
 
@@ -208,7 +213,7 @@ Only the router holds the bot token (decided). The shape:
   with the tenant's key so the switchboard knows they are the router's.
 - **Outgoing calls go through the router**, with the tenant's key. The router checks each call is
   within the tenant (its own chats and people; no bot-wide methods such as the profile, the
-  default commands menu, the webhook or the poll), applies the bot's one send limiter, and makes
+  default commands menu, the webhook or the poll, except for the administration tenant), applies the bot's one send limiter, and makes
   the call with the real token. File downloads and uploads go the same way.
 
 To make that cheap (decided), the router speaks **the Bot API's own shape**, with the tenant's key
@@ -231,6 +236,26 @@ thousands of such requests a second, and for a popular bot the limit is likely T
 sending, not the router. The router is kept a small process with a narrow protocol to the
 switchboards, so that it can be rewritten in another language if measurements show it needs to be;
 it is not written in one before then.
+
+### Creating tenants
+
+Both ways (decided):
+
+- **By the operator**, from the administration tenant: a tenant is created from a template, with its
+  admin named.
+- **By self-service**: the self-service tenant's key may ask the router to create a tenant. A
+  stranger who signs up there (paying through Telegram if the offer asks for it) gets a tenant made
+  from the offer's template, and is its admin: under personal tenancy the tenant is them; under
+  group tenancy they invite the others. Self-service is on only where the operator sets it up.
+
+**Templates** (one or several, in the operator's configuration): what a new tenant starts with
+(its kind, the extensions on, default instructions and settings) and **the plans its sessions may
+use**. An offer of the self-service tenant names a template.
+
+So the keys carry three levels: a tenant's own (its chats and people); the administration
+tenant's (also the bot-wide methods, and creating and ending tenants); the self-service tenant's
+(also creating tenants from its offers' templates). Ending a tenant stops its switchboard and keeps
+its data for a while before deleting it; how long is to be decided.
 
 ## Grants
 
@@ -342,11 +367,14 @@ The owner's answers so far (23 December 2026):
     through the router.
 12. **The router speaks the Bot API's shape** with the tenant's key in place of the token, and
     passes Mini App launch data and webhook secrets on signed again with the key.
+13. **Tenants are created both by the operator and by self-service.** The bot's own administration
+    and self-service are special kinds of tenants. New tenants come from templates (one or several),
+    each with the plans its sessions may use.
 
 ## Open questions
 
-1. **Tenant creation:** by the operator only, or self-service with sign-up (and payment) through the
-   router.
+1. **Ending a tenant:** how long its data is kept after it ends, and whether it can be exported
+   first.
 2. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
    owner's default rather than the bot's rule.
 3. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
