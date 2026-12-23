@@ -1,6 +1,7 @@
 # Isolating user code: programs, their owners and their jails
 
-Status: a write-up for discussion (23 December 2026); nothing is built. It builds on
+Status: designed, nothing built; the owner's decisions are recorded (23 December 2026, at the end).
+Step 1 (a minimal environment) is in progress. It builds on
 [trust](trust.md) (principals, tenants, grants, accounting) and replaces the "to work out" list of
 [#552](https://github.com/zmij/teleclaude/issues/552). The owner's decisions so far are at the end.
 
@@ -12,6 +13,10 @@ The switchboard runs code that is not its own in several places:
 - jobs and picks;
 - inline and guest query handlers written as code;
 - Mini Apps' server code (`code` routes).
+
+Not programs in this sense: teleclaude's built-in commands and the extensions' commands. They are
+teleclaude's own code, run inside the switchboard, and stay as they are. The operator's own code
+commands in the bot's settings **are** programs: user code, possibly unsafe, jailed like any other.
 
 They differ in packaging (an app has a manifest, pages and routes; a command is a few lines in the
 bot's settings), not in kind. Each is a **program**: code with an **owner**, a **state folder**
@@ -100,9 +105,14 @@ The options, from the lightest:
   The strongest boundary and the heaviest; natural once tenants have a switchboard each
   ([trust](trust.md#a-switchboard-per-tenant-behind-a-router)).
 
-The proposal: the OS sandbox per run is the boundary, with the permission model on top; a tenant in a
-container gets its programs run in that container. On a host where no sandbox is available, only
-the operator's own programs run; others are refused, not run unsandboxed.
+**The OS sandbox per run is the boundary** (decided), with the permission model on top where it
+helps; a tenant in a container gets its programs run in that container.
+
+**Running outside the jail is an explicit opt-in**, per program, by the operator: `unjailed: true`
+in the program's entry in the bot's settings (for an app, the operator's settings for that app, not
+its own manifest, which its owner writes). On a host where no sandbox is available, a program runs
+only if it has that opt-in; every other program is refused, with the reason in `doctor` and the
+run's error. There is no bot-wide switch that unjails everything.
 
 Inside the jail:
 
@@ -110,8 +120,8 @@ Inside the jail:
   private `/tmp`; nothing else of the host's but what Node.js needs to start.
 - **Environment:** built from nothing: the SDK's variables (`TELECLAUDE_SDK`, `TELECLAUDE_STATE_DIR`,
   the run's trace context) and what the manifest declares for the program; never the switchboard's.
-- **Network:** none unless the manifest declares hosts; then those hosts only (through a proxy the
-  switchboard runs, as the sandboxed harnesses do), counted and logged.
+- **Network:** open. What a program reaches on the network is its owner's concern, as its data is
+  (decided). A proxy that limits programs to declared hosts can be built later, if a need arises.
 - **Processes:** no children unless declared.
 - **Resources:** memory and CPU per run, the run's timeout, the size of the state folder. None of
   their values is set before it is measured.
@@ -130,9 +140,9 @@ rate and the 8 runs at once long before that cost matters. Two shapes:
   calls for different people reach the same memory: the program's owner decides what their own
   program remembers, which is the same rule as for their own database.
 
-Proposal: keep per-call as the default; a program may declare `worker` in its manifest to be kept
-warm, with an idle timeout; the limits on runs at once count workers' calls too. Which one is
-chosen changes nothing about the jail.
+**Which shape is the owner's decision** (decided): per call is the default, and a program's owner
+declares `worker` in its manifest (with an idle timeout) to keep it warm. The limits on runs at
+once count a worker's calls too. Which one is chosen changes nothing about the jail.
 
 ## Limits per owner
 
@@ -151,8 +161,8 @@ values come from measuring the host, not from guesses.
 Each run records its program, its owner and tenant, the person it ran for, its entry point, its
 time and outcome, and its model calls with the plan they ran on
 ([trust: spend and accounting](trust.md#spend-and-accounting)). A program's model use is its owner's.
-Logs: the program's own standard error goes to the switchboard's log tagged with the program,
-readable by the program's owner (today, only the operator reads the log).
+Logs: the program's own standard error goes to the switchboard's log tagged with the program.
+Owners will read their programs' logs through a command; its shape is deferred (decided).
 
 ## Publishing and versions
 
@@ -169,10 +179,11 @@ readable by the program's owner (today, only the operator reads the log).
    Small, and it closes a hole today.
 2. **Capabilities in the manifest**, enforced by the switchboard, with the current behaviour as the
    default for the operator's own programs.
-3. **The OS sandbox per run** on Linux, then macOS; refuse non-operator programs where none is
-   available.
-4. **Limits per owner.**
-5. **Warm workers**, if the measurements and the games ask for them.
+3. **The OS sandbox per run** on Linux, then macOS, with the `unjailed` opt-in; programs without it
+   are refused where no sandbox is available.
+4. **Warm workers** (`worker` in the manifest).
+5. **Limits per owner.**
+6. **Logs for owners**, as a command, once its shape is settled.
 
 ## Decisions
 
@@ -183,16 +194,18 @@ From the owner (23 December 2026):
    ([#602](https://github.com/zmij/teleclaude/pull/602)).
 2. **Commands and apps are one kind of thing**: commands are server-side apps invoked by routing.
 3. **User code isolation gets its own write-up**, based on [trust](trust.md): this document.
+4. **The boundary is an OS sandbox per run.**
+5. **Without a sandbox, programs run only with an explicit opt-in**; running outside the jail is
+   always an explicit opt-in.
+6. **Warm workers are the program owner's decision**, a flag in the manifest, not teleclaude's.
+7. **Network isolation is the program owner's concern**; a proxy can come later if a need arises.
+8. **Built-in and extension commands stay as they are**; the operator's own code commands are user
+   code and get the jail like any program.
+9. **Logs for owners: a command**, its shape deferred.
+10. **The run's environment is built from nothing** (step 1, approved).
 
 ## Open questions
 
-1. **The boundary:** an OS sandbox per run, with Node.js's permission model on top, and containers
-   for tenants that have one: agreed?
-2. **No sandbox available:** refuse non-operator programs, or run them with the permission model
-   only and say so?
-3. **Warm workers:** wanted, and declared per program?
-4. **Network:** none by default, declared hosts through a proxy: agreed? And do the operator's own
-   programs keep open network?
-5. **Code commands in the bot's settings:** they are the operator's; do they get the jail too (one
-   rule for all), or stay as they are?
-6. **Logs for owners:** how a program's owner reads their program's log without reading the bot's.
+1. **Where the `unjailed` opt-in lives** for an app published by someone else: the operator's
+   settings for that app (proposed), so an owner can never unjail their own program.
+2. **The logs command's shape.**
