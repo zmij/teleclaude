@@ -207,7 +207,9 @@ describe("CodeCommands", () => {
       NODE_OPTIONS: "--require /tmp/evil.cjs",
       CAT_PACK: "cats",
     };
-    const seen = `await call("send", { text: JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => !["PWD", "SHLVL", "_"].includes(name)))) });`;
+    // Variables the OS or the shell adds to every process: PWD, SHLVL and _ (shells), and
+    // __CF_USER_TEXT_ENCODING (macOS sets it in every process it starts).
+    const seen = `await call("send", { text: JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => !["PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"].includes(name)))) });`;
 
     beforeEach(() => {
       commands.stop();
