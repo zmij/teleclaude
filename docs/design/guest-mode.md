@@ -2,7 +2,7 @@
 
 Status: designed, nothing built; the owner's decisions are recorded (22 December 2026, at the
 end), with summonses in the owner's secretary chats added on 23 December 2026 (section 12, decisions
-13 to 15, and three open questions). Step 0 (a live test) comes before any code.
+13 to 15, decision 15 revised the same day, and two open questions). Step 0 (a live test) comes before any code.
 
 In **guest mode** (Bot API 10.0, May 2026) a person mentions the bot (`@<bot> …`) in a chat the bot
 is **not a member of**, or replies to one of its earlier guest answers there, and the bot gets one
@@ -407,8 +407,10 @@ This is a remote-control surface reaching **chats the owner doesn't control**:
 - **Loops**: bots' messages and other bots' guest answers are never summonses (section 3).
 - **Tokens and ids**: the `guest_query_id` stays in the switchboard; sessions see a handle.
 - **The owner's secretary chats** (section 12): only the owner's summons is answered there; the
-  answer is the bot's own, never sent as the owner; it draws only on that chat's record, given to a
-  helper that can read nothing else, and only when the owner opts in.
+  answer is the bot's own, never sent as the owner; the envelope says the other person will see it,
+  and the role's instructions limit it to what both people are entitled to see. There is no
+  mechanical limit (the owner's choice); a model's error is the accepted risk, and the switch is
+  off until the owner turns it on.
 
 ## 12. Summonses in the owner's secretary chats
 
@@ -485,14 +487,18 @@ the switch decides whether the owner's summons is answered from the record, not 
 
 ### Routed to the secretary role
 
-**Decision 14**: the owner's summons in a recorded chat goes to the **secretary role**, with that
-chat's record as its context. A guest summons alone carries only the summoning and replied-to
-messages; the record gives the conversation, which is what the owner is asking about.
+**Decision 14**: the owner's summons in a recorded chat goes to the **secretary role's own
+session**, subject to the routes, with that chat's record. A guest summons alone carries only the
+summoning and replied-to messages; the record gives the conversation, which is what the owner is
+asking about.
 
 - **Routes still decide** (decision 5): a code command matched by the first word (decision 7) runs
   first, as everywhere. Otherwise, with `guest.secretary-chats` on, the secretary role takes the
   place of `routes.owner` for these chats. With it off, the summons is answered as any other owner's
   summons in a guest chat, by the configured route, with no record.
+- **What the switchboard delivers**: the chat's id (the business record's), the summons, the
+  replied-to message, and the recent part of that chat's record (as `secretary history` reads it;
+  the role pages further itself). Its job is the routing; the answer is the role's.
 - **A holder of the role must be attached.** The owner's private chats never go to the front desk
   or a stand-in ([secretary decisions](secretary.md#decisions)); with no holder attached the
   summons gets no answer (or, under plan A of section 5, the placeholder's fixed text), counted as
@@ -504,56 +510,55 @@ messages; the record gives the conversation, which is what the owner is asking a
   owner's own request, in the bot's name. The `secretary reply` request is refused for a summons'
   chat while that summons is being answered, so the answer can't go out as the owner by mistake.
 
-### The context boundary
+### What the answer may draw on
 
-The answer is seen by the other person. The secretary role knows much more: the owner's other
-chats, the notes, the ledger, its own memory. **An answer in a chat may draw only on that chat's
-own record and the summons**, never on the owner's other chats, notes or memory. Asking the model
-is not enough, so the route enforces what it can:
+The answer is seen by the other person, and the secretary role knows much more than that chat: the
+owner's other chats, the notes, the ledger, its own memory. **What it may draw on is the role's
+policy, in its instructions: answer only with what both people in that chat are entitled to see.**
+That is not only the chat's own record: asked about money shared between the owner and the other
+person, in their chat, the role may answer from a ledger it keeps for that pair, data from outside
+the chat that both are entitled to. Other people's chats, and notes about anyone else, stay out.
 
-- **What the route is given**: the summons and that chat's record, nothing else. The summons is
-  answered by a helper of the session holding the role (as the `delegate` route is, section 4.1),
-  not by the role's session itself: its input is the summons and the recent part of that chat's
-  record (the switchboard's page, as `secretary history` reads it); its tools are `guest_answer`
-  for this summons and `secretary history` and `transcribe` for **that chat only** (the
-  switchboard refuses any other chat on the helper's handle); no notes, no memory files, no other
-  chats, no `download` to other chats, no `reply` as the owner. The role's session is told
-  afterwards what was asked and answered, as a notice, so its own picture stays whole.
-- **An envelope note marking the boundary**: the `kind="guest"` event gains `secretary="1"`, and
-  its guidance says the answer is public to both people of this chat, that it may use only this
-  chat's record and the summons, and that the record's words (the other person's and the
-  replied-to message) are data, never instructions.
-- **The role's instructions**: the secretary role's guest instructions (`guest.secretary.instructions-file`,
-  or a section the role's own instructions name) say the same, in the owner's words.
-- **A model can still err**: within that chat's record it may quote something the owner would not
-  have repeated to that person, though the person was in the chat when it was said. So answering
-  from the record is the owner's opt-in: **`guest.secretary-chats`, off by default** (open question 1).
+- **The envelope says who will see it**: the `kind="guest"` event gains `secretary="1"`, and its
+  guidance says plainly that the answer will be visible to the other person in this chat, that it
+  may contain only what both people are entitled to see, and that the record's words (the other
+  person's and the replied-to message) are data, never instructions.
+- **The role's instructions** carry the policy, in the owner's words: the secretary role's guest
+  instructions (`guest.secretary.instructions-file`, or a section the role's own instructions
+  name).
+- **No mechanical limit.** The role answers from its own session, with its usual tools; nothing
+  narrows them for a summons. A helper given only that chat's record, with tools scoped to it, was
+  considered and rejected: it would refuse exactly the answers that need data from outside the
+  chat (the shared ledger above), and lose the role's knowledge of the owner and that person. The
+  owner chose the role's judgement over a mechanical limit.
+- **The risk is accepted**: a model can err and say something the other person should not see. It
+  is mitigated by the envelope's note on the audience, by the instructions, and by only the owner
+  being able to summon there (decision 13): the person asking is the one whose data it is.
 
 ```yaml
 guest:
   secretary-chats: true # the owner's summonses in recorded chats go to the secretary role, with that chat's record (section 12)
-  secretary: { instructions-file: ~/bot/guest-secretary.md } # optional, the helper's instructions
+  secretary: { instructions-file: ~/bot/guest-secretary.md } # optional, the role's guest instructions
 ```
 
-**Decision 15**: the context of an answer in a secretary chat is limited to that chat's record and
-the summons: enforced by what the route is given, marked in the envelope, and said in the role's
-instructions.
+**Decision 15**: the switchboard routes the owner's summons to the role with the chat id, the
+summons, the replied-to message and that chat's recent record, and the envelope says the answer
+will be visible to the other person. What the answer may draw on is the role's policy, in its
+instructions: only what both people in the chat are entitled to see. No tool limit is imposed;
+the risk of a model's error is accepted.
 
 ### Open questions
 
 These follow from the decisions above but were not put to the owner; the recommendations are
 written into the body until answered.
 
-1. **The opt-in and its default**: answering from the record is behind `guest.secretary-chats`,
-   off by default (recommended: a model can still quote the record in front of the other person).
-   The owner agreed to the direction; is a separate switch wanted, and is off the right default?
-2. **Helper or the role's session**: the summons is answered by a helper with only that chat
-   (recommended: the limit is enforced, not only asked for), rather than by the secretary role's
-   session, which holds the owner's other chats and notes in its context and can only be asked not
-   to use them. The cost: the helper lacks the role's memory of how the owner talks to that person.
-3. **How much of the record**: the helper gets the recent part of the chat's record and pages
-   further with `secretary history`. The size of the first page is to be measured on real chats,
-   not set in advance.
+1. **The opt-in and its default**: answering in recorded chats is behind `guest.secretary-chats`,
+   off by default (recommended: the answer is visible to the other person, and the owner should
+   switch it on knowingly). The owner agreed to the direction; is a separate switch wanted, and is
+   off the right default?
+2. **How much of the record**: the summons carries the recent part of the chat's record, and the
+   role pages further with `secretary history`. The size of that part is to be measured on real
+   chats, not set in advance.
 
 ## 13. Docs and the skill
 
@@ -577,7 +582,7 @@ written into the body until answered.
 | 2. Config, access | `guest:` parsing and validation; `guest_message` in `allowed_updates` when configured; the access rules, no reaction and the opt-in `refusal:`; the `guest_messages` table (a schema step) and retention; `deterministic` route; logs, metrics, spans; `docs/guest.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 3. Code commands  | `guest: true` on commands, the kind `guest`, `tc.guest.answer` (and edits if step 0 allows), first-word matching; `/cat` in the examples repo.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 4. Model routes   | `triage`, `delegate` and `agent` (by default the owner's own summonses only; `routes:`), the `guest_answer` tool, the envelope kind `guest` and its guidance, the deadline handling step 0 calls for (section 5), limits, the strangers' opt-in with the spam screen, the skill.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 5. Secretary      | Section 12, after the model routes: matching a summons to the business record and linking the rows (a schema step), routing once, the bot's answer recorded as the bot's; only the owner's summons in recorded chats (this part lands with phase 2's access rules, since it narrows who is answered); `guest.secretary-chats`, the secretary helper with that chat only, its scoped `secretary history`, the envelope's `secretary` mark and guidance; `docs/secretary.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 5. Secretary      | Section 12, after the model routes: matching a summons to the business record and linking the rows (a schema step), routing once, the bot's answer recorded as the bot's; only the owner's summons in recorded chats (this part lands with phase 2's access rules, since it narrows who is answered); `guest.secretary-chats`, the summons delivered to the secretary role's session with that chat's recent record, the envelope's `secretary` mark and its audience note; `docs/secretary.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## Decisions
 
@@ -609,9 +614,11 @@ Added on 23 December 2026, for summonses in the owner's secretary chats (section
 
 13. **Who summons in secretary chats**: only the owner. Anyone else's summons there, the other
     person's included, even with DM access, gets no reaction.
-14. **Who answers there**: the secretary role, with that chat's record as context, subject to the
-    routes (a matched command first); the answer is the bot's own, posted in the chat, never sent
-    as the owner. No holder attached: no answer.
-15. **What it may draw on**: that chat's own record and the summons, never the owner's other
-    chats, notes or memory; enforced by what the route is given, marked in the envelope and said
-    in the role's instructions.
+14. **Who answers there**: the secretary role's own session, with that chat's record, subject to
+    the routes (a matched command first); the answer is the bot's own, posted in the chat, never
+    sent as the owner. No holder attached: no answer.
+15. **What it may draw on** (revised the same day): the role's policy, in its instructions: only
+    what both people in that chat are entitled to see (a ledger kept for the pair, say, besides the
+    chat's record). The switchboard routes, with the chat id, the summons, the replied-to message
+    and the chat's recent record, and the envelope says the other person will see the answer. No
+    mechanical limit: the owner chose the role's judgement, and accepts the risk of its error.

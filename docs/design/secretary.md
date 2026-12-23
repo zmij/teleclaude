@@ -152,9 +152,10 @@ Only these two, by the owner's decision (above):
 The owner may summon the bot in guest mode (`@<bot> …`) inside a chat secretary mode records. The
 summoning message then arrives both as a business message and as a guest summons; it is recorded
 once, in `business_messages`, with the summons' row in `guest_messages` linked to it, and is not
-routed twice. Only the owner's summons is answered there; it goes to the secretary role with that
-chat's record (and nothing else) as context, behind an opt-in, and the answer is the bot's own,
-posted visibly in the chat, not a reply sent as the owner. The design is
+routed twice. Only the owner's summons is answered there; it goes to the secretary role's session with
+that chat's recent record, behind an opt-in, and the answer is the bot's own, posted visibly in the
+chat, not a reply sent as the owner. The envelope says the other person will see it; what it may
+draw on is the role's policy: only what both people in the chat are entitled to see. The design is
 [Guest mode, section 12](guest-mode.md#12-summonses-in-the-owners-secretary-chats).
 
 ## Recorded, classified, then acted on
