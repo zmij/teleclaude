@@ -547,7 +547,13 @@ export class AppsService {
     }
     const by = `app ${app.id}/${route}`;
     const run: CodeCommandSpec = {
-      handler: { type: "code", dir: this.versionDir(app), run: spec.handler.run, args: [] },
+      handler: {
+        type: "code",
+        dir: this.versionDir(app),
+        run: spec.handler.run,
+        args: [],
+        ...(spec.handler.env !== undefined && { env: spec.handler.env }),
+      },
       access: "access",
       limits: {
         rate: spec.limits.rate,

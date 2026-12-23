@@ -31,6 +31,44 @@ export interface CodeHandler {
   run: string;
   /** Extra arguments, passed as they are (never through a shell). */
   args: string[];
+  /**
+   * Names of the switchboard's environment variables the program also gets
+   * (`env:`), beyond the minimal environment every run has (runEnvironment in
+   * the switchboard). Only names: values are taken from the switchboard's
+   * environment when it runs, never written in config.
+   */
+  env?: string[];
+}
+
+/** A variable's name as `env:` takes it: a POSIX shell name. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** The most names one program may declare. */
+export const MAX_ENV_NAMES = 32;
+
+/**
+ * What is wrong with an `env:` list of variable names; none when fine.
+ * `NODE_OPTIONS` is refused (it loads code into the program's Node.js), and so
+ * are `TELECLAUDE_*` names: those the switchboard sets for the run itself.
+ */
+export function checkEnvNames(value: unknown): string | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_ENV_NAMES ||
+    !value.every((name) => typeof name === "string" && ENV_NAME.test(name))
+  ) {
+    return `must be a list of 1-${MAX_ENV_NAMES} environment variable names (letters, digits and _, not starting with a digit)`;
+  }
+  const refused = value.filter(
+    (name: string) => name === "NODE_OPTIONS" || name.startsWith("TELECLAUDE_"),
+  );
+  if (refused.length > 0) {
+    return `can't pass ${refused.join(", ")}: NODE_OPTIONS loads code, and TELECLAUDE_* are the run's own`;
+  }
+  if (new Set(value).size !== value.length) {
+    return "names a variable twice";
+  }
+  return undefined;
 }
 
 /**

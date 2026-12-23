@@ -912,7 +912,7 @@ decide who may see what, post to a group.
 }
 ```
 
-- `handler`: `{"type": "code", "run": "<file>"}`, a `.mjs` or `.js` file of the app's folder (the
+- `handler`: `{"type": "code", "run": "<file>"}` (and an optional `env`, below), a `.mjs` or `.js` file of the app's folder (the
   same rules as its other files: no `..`, no symlinks, no dotfiles). It is published with the app
   and runs from the published copy: a change takes a publish, like any other file. Nothing in the
   bot's config declares it.
@@ -924,11 +924,17 @@ decide who may see what, post to a group.
   whole chat, every topic) or `{"chat": <id>, "topic": <thread id>}` (that topic only). An app
   opened only from links the bot posted needs none: [their tokens](#links-that-know-their-chat)
   name the chat and topic.
+- `env` (optional, in the `handler`): names of the switchboard's environment variables the server
+  code also gets, such as `"env": ["WORDS_API_KEY"]`; without it a run gets only a minimal
+  environment and the SDK's variables, as code commands' do
+  ([Its environment](commands.md#its-environment)). Only names: the values come from the
+  switchboard's environment. An app with sandbox isolation can't have it (its publisher may be a
+  sandbox session).
 - `limits`: the route's, with code commands' defaults: `rate` `10/min` per person, `timeout` `60s`
   (at most `120s`) for the whole run; `body` as for any route.
 
 Each request runs the program once, as the bot's [code commands](commands.md) run: a process of
-your OS user, with the switchboard's Node.js, in the app's published folder, with a folder of its
+your OS user, with the switchboard's Node.js and a [minimal environment](commands.md#its-environment), in the app's published folder, with a folder of its
 own for files it keeps (`stateDir`, kept across runs and versions), where its
 [database](#your-apps-data) is. At most 8 runs (code commands'
 and apps') go at once across the bot; a request beyond that gets 503. The route's `access` and

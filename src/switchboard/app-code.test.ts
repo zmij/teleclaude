@@ -88,6 +88,7 @@ beforeEach(async () => {
     stateRoot: path.join(root, "commands"),
     events: quiet,
     tracer,
+    environment: { ...process.env, APP_TEST_SECRET: "not-for-apps", GAME_WORDS_KEY: "words-key" },
     host: {
       send: async (target, text) => {
         sent.push({ target, text });
@@ -277,7 +278,7 @@ describe("the manifest's server code", () => {
       routes: { draw: { handler: { type: "code", run: "main.mjs", command: ["sh"] } } },
     });
     expect((extra as { errors: string[] }).errors).toEqual([
-      "routes.draw.handler: unknown command (type, run)",
+      "routes.draw.handler: unknown command (type, run, env)",
     ]);
   });
 
@@ -360,6 +361,24 @@ describe("code routes", () => {
         404,
       );
     }
+  });
+
+  it("gives its code a minimal environment and the variables its route's env names", async () => {
+    const manifest = gameManifest();
+    manifest.routes.draw.handler = {
+      type: "code",
+      run: "server/main.mjs",
+      env: ["GAME_WORDS_KEY"],
+    } as typeof manifest.routes.draw.handler;
+    await publish("game", manifest, {
+      "server/main.mjs": handler(`
+        await call("answer", { body: { secret: process.env.APP_TEST_SECRET ?? null,
+          key: process.env.GAME_WORDS_KEY ?? null, sdk: "TELECLAUDE_STATE_DIR" in process.env } });
+      `),
+    });
+    const cookie = await enter("game", FRIEND);
+    const response = await api("game", "api/draw", cookie, {});
+    expect(await response.json()).toEqual({ secret: null, key: "words-key", sdk: true });
   });
 
   it("runs for anyone an `any` app admits, telling the code their standing", async () => {
