@@ -1,9 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import { BUDGET_SEVERITIES, type BudgetSeverity } from "../shared/budget.js";
-import type { SecretaryChatSetting, SecretarySwitches } from "../shared/secretary.js";
+import type {
+  SecretaryChatSetting,
+  SecretaryExcludeSetting,
+  SecretarySwitches,
+} from "../shared/secretary.js";
 
 /** The key prefix of a secretary chat's runtime settings (`secretary-chat:<id or @username>`). */
 const SECRETARY_CHAT = "secretary-chat:";
+
+/** The key prefix of a chat's runtime exclusion (`secretary-exclude:<id or @username>`: on or off). */
+const SECRETARY_EXCLUDE = "secretary-exclude:";
 
 /** The key of the secretary's runtime default, for the chats `secretary.chats` doesn't list. */
 const SECRETARY_DEFAULT = "secretary-default";
@@ -148,6 +155,35 @@ export class BotSettingsStore {
       this.#db.prepare("DELETE FROM bot_settings WHERE key LIKE ?").run(`${SECRETARY_CHAT}%`);
     } else {
       this.#delete(`${SECRETARY_CHAT}${key}`);
+    }
+  }
+
+  /**
+   * The owner's runtime exclusions of secretary chats (the "Manage bot" card), over
+   * `secretary.exclude.chats`, oldest first.
+   */
+  secretaryExcludes(): SecretaryExcludeSetting[] {
+    const rows = this.#db
+      .prepare("SELECT key, value FROM bot_settings WHERE key LIKE ? ORDER BY updated_at")
+      .all(`${SECRETARY_EXCLUDE}%`) as { key: string; value: string }[];
+    return rows
+      .filter((row) => row.value === "on" || row.value === "off")
+      .map((row) => ({
+        key: row.key.slice(SECRETARY_EXCLUDE.length),
+        excluded: row.value === "on",
+      }));
+  }
+
+  setSecretaryExclude(setting: SecretaryExcludeSetting, now = Date.now()): void {
+    this.#set(`${SECRETARY_EXCLUDE}${setting.key}`, setting.excluded ? "on" : "off", now);
+  }
+
+  /** Drops a chat's runtime exclusion (one key), or all of them: the config decides again. */
+  clearSecretaryExclude(key?: string): void {
+    if (key === undefined) {
+      this.#db.prepare("DELETE FROM bot_settings WHERE key LIKE ?").run(`${SECRETARY_EXCLUDE}%`);
+    } else {
+      this.#delete(`${SECRETARY_EXCLUDE}${key}`);
     }
   }
 

@@ -106,12 +106,13 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
 Some of a bot's settings can be changed while it runs, by a tool or a Telegram command; the
 change is kept in the bot's store and wins over the config, so a restart keeps it. They are:
 
-| Setting                     | Changed by                                                                 | Kept in the store's |
-| --------------------------- | -------------------------------------------------------------------------- | ------------------- |
-| `watch: all:` (group watch) | the `all_watch` tool                                                       | `all_watches`       |
-| `budget-alert`              | `/budget_alert on\|off`                                                    | `bot_settings`      |
-| `secretary: chats:`         | `/secretary route\|reply <chat>`, the `secretary` tool's `set`             | `bot_settings`      |
-| `secretary: default:`       | `/secretary route\|reply *`, the `secretary` tool's `set` with `chat: "*"` | `bot_settings`      |
+| Setting                      | Changed by                                                                 | Kept in the store's |
+| ---------------------------- | -------------------------------------------------------------------------- | ------------------- |
+| `watch: all:` (group watch)  | the `all_watch` tool                                                       | `all_watches`       |
+| `budget-alert`               | `/budget_alert on\|off`                                                    | `bot_settings`      |
+| `secretary: chats:`          | `/secretary route\|reply <chat>`, the `secretary` tool's `set`             | `bot_settings`      |
+| `secretary: default:`        | `/secretary route\|reply *`, the `secretary` tool's `set` with `chat: "*"` | `bot_settings`      |
+| `secretary: exclude: chats:` | a chat's [Manage bot](secretary.md#manage-bot) card (Excluded)             | `bot_settings`      |
 
 A change that matches the config is dropped at once, so the config decides again. What a session
 sets for itself and sends again when it attaches (watched hashtags and topics, delegation, widget

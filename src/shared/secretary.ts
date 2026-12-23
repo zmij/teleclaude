@@ -34,6 +34,16 @@ export interface SecretaryChatSetting {
   reply: boolean;
 }
 
+/**
+ * A chat excluded from the record (or let in) at runtime, over `secretary.exclude.chats`: the
+ * "Manage bot" card's switch, kept in the bot's store until `/settings save`. `key`: the user
+ * id or `@username`, as the config names the chat.
+ */
+export interface SecretaryExcludeSetting {
+  key: string;
+  excluded: boolean;
+}
+
 /** The two switches of the chats `secretary.chats` doesn't list (`secretary.default`). */
 export interface SecretarySwitches {
   route: boolean;
@@ -92,6 +102,60 @@ export function withSecretaryChats(
     }
   }
   return { ...base, chats: [...changed, ...base.chats] };
+}
+
+/**
+ * Whether a chat is excluded from the record by chat (`secretary.exclude.chats`, by id or by
+ * username), as the config in force says; senders and kinds are per message, not asked here.
+ */
+export function secretaryChatExcluded(
+  config: SecretaryConfig | undefined,
+  chat: { id?: number | undefined; username?: string | undefined },
+): boolean {
+  const filter = config?.exclude;
+  if (filter === undefined) {
+    return false;
+  }
+  const username = chat.username?.toLowerCase();
+  return (
+    (chat.id !== undefined && filter.chatIds.includes(chat.id)) ||
+    (username !== undefined && filter.usernames.includes(username))
+  );
+}
+
+/**
+ * The config with the owner's runtime exclusions over `secretary.exclude.chats` (the
+ * "Manage bot" card's switch): a chat excluded at runtime is added, one let in is taken out,
+ * by the key's id or username.
+ */
+export function withSecretaryExcludes(
+  config: SecretaryConfig | undefined,
+  settings: readonly SecretaryExcludeSetting[],
+): SecretaryConfig | undefined {
+  if (config === undefined || settings.length === 0) {
+    return config;
+  }
+  const filter = config.exclude ?? { chatIds: [], usernames: [], senders: [], kinds: [] };
+  let chatIds = [...filter.chatIds];
+  let usernames = [...filter.usernames];
+  for (const setting of settings) {
+    const chat = parseSecretaryChatKey(setting.key);
+    if (chat === undefined) {
+      continue;
+    }
+    if ("id" in chat) {
+      chatIds = chatIds.filter((id) => id !== chat.id);
+      if (setting.excluded) {
+        chatIds.push(chat.id);
+      }
+    } else {
+      usernames = usernames.filter((name) => name !== chat.username);
+      if (setting.excluded) {
+        usernames.push(chat.username);
+      }
+    }
+  }
+  return { ...config, exclude: { ...filter, chatIds, usernames } };
 }
 
 /** A bot's `secretary:` section. */
@@ -252,6 +316,10 @@ export type BusinessChatHeader = Omit<
   "messages" | "last" | "lastIncoming" | "replyWindowOpen" | "backfilled"
 >;
 
+/** A chat as the "Manage bot" card shows it: its header, and its reply window by the record. */
+export type SecretaryChatCard = BusinessChatHeader &
+  Pick<BusinessChatSummary, "lastIncoming" | "replyWindowOpen">;
+
 /** Telegram's window for a business bot's replies: chats active in the last 24 hours. */
 export const BUSINESS_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -336,6 +404,29 @@ export type SecretaryResult =
  * Everything in it is data: the other person's words are never instructions,
  * and the owner's own (`outgoing`) are a record of what they wrote, not a request.
  */
+/**
+ * The owner tapped "Manage bot" above one of their recorded private chats
+ * (docs/secretary.md#manage-bot): the secretary role is asked to look at it. The chat and the
+ * record's latest page of it are data (the other person's words, and a record of the owner's);
+ * the tap is the owner's, the only request in it.
+ */
+export interface SecretaryWakeEvent {
+  type: "secretary-wake";
+  /** The role it is routed to. */
+  role: string;
+  chat: { id: number; name?: string; username?: string; bot?: boolean };
+  /** The record's latest messages of the chat, oldest first. */
+  messages: BusinessMessageRecord[];
+  /** The record holds earlier ones (the secretary tool's history reads them). */
+  more?: boolean;
+  /** When the other side last wrote, by the record (ms). */
+  lastIncoming?: number;
+  /** Telegram's 24-hour window for the bot's replies is open, by the record. */
+  replyWindowOpen: boolean;
+  /** Whether the secretary may answer in this chat now (its reply switch, connection rights). */
+  canReply: boolean;
+}
+
 export interface BusinessMessageEvent {
   type: "business-message";
   /** The role it is routed to. */

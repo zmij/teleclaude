@@ -106,6 +106,15 @@ export interface BackfillSpan {
   ms?: number;
 }
 
+/**
+ * What the dialogue opens with: its thread, and people chosen already (the "Manage bot" card's
+ * chat, docs/secretary.md#manage-bot).
+ */
+export interface BackfillInput {
+  threadId?: number;
+  picked?: BackfillPerson[];
+}
+
 export interface BackfillState {
   account: string;
   threadId?: number;
@@ -208,9 +217,7 @@ export function addPicked(state: BackfillState, users: readonly SharedUserRef[])
   return [...ids].filter((id) => !before.has(id)).length;
 }
 
-export function backfillForm(
-  deps: BackfillFormDeps,
-): FormDefinition<BackfillState, { threadId?: number }> {
+export function backfillForm(deps: BackfillFormDeps): FormDefinition<BackfillState, BackfillInput> {
   const pressed =
     (run: (ctx: FormContext<BackfillState>) => void | Promise<void>) =>
     (ctx: FormContext<BackfillState>): void | Promise<void> => {
@@ -592,7 +599,7 @@ export function backfillForm(
         state: {
           account,
           ...(input.threadId !== undefined && { threadId: input.threadId }),
-          picked: [],
+          picked: input.picked === undefined ? [] : [...input.picked],
           backfilled: [...deps.backfilled(account)],
           span: { ms: parseDuration("1y") },
           // Off until the owner ticks it (their choice to make, per run).

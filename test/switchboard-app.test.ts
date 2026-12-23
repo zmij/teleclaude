@@ -11369,6 +11369,262 @@ lines.on("line", async (line) => {
     });
   });
 
+  describe("Telegram Business's Manage bot (docs/secretary.md#manage-bot)", () => {
+    const ANNA = 4242;
+    const NEWCOMER = 4343;
+    let configFile: string;
+
+    beforeEach(async () => {
+      await switchboard.stop();
+      configFile = path.join(dir, "config.yaml");
+      await writeFile(
+        configFile,
+        `telegram:\n  test_bot:\n    api-key: "111111:${"A".repeat(35)}"\n    owner-id: ${OWNER}\n`,
+        { mode: 0o600 },
+      );
+      switchboard = await startSwitchboard({
+        bot: {
+          ...bot,
+          secretary: { role: "secretary", chats: [], deletions: "record", refusal: "No." },
+          roles: {
+            default: "generic",
+            defined: new Map([
+              ["front-desk", { dispatch: "one-active" as const }],
+              ["secretary", { dispatch: "first-available" as const }],
+            ]),
+          },
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        configFile,
+      });
+      await telegram.businessUpdate({
+        kind: "connection",
+        connection: {
+          id: "conn",
+          user: { id: OWNER, name: "Owner" },
+          date: 1_700_000_000_000,
+          enabled: true,
+          rights: ["can_reply"],
+        },
+      });
+      // Anna wrote an hour ago: recorded, not routed (route is off by default).
+      await telegram.businessUpdate({
+        kind: "message",
+        edited: false,
+        message: {
+          connectionId: "conn",
+          chat: { id: ANNA, type: "private", name: "Anna K", username: "anna_k" },
+          messageId: 11,
+          date: Date.now() - 3_600_000,
+          from: { id: ANNA, bot: false, name: "Anna K", username: "anna_k" },
+          kind: "text",
+          text: "Are we still on for Friday?",
+        },
+      });
+    });
+
+    type Keyboard = { inline_keyboard?: { text: string; callback_data?: string }[][] };
+    const lastForm = (): { message_id: number; reply_markup?: Keyboard } => {
+      const edits = telegram.apiCalls
+        .filter((call) => call.method === "editMessageText")
+        .map((call) => call.params as { message_id: number; reply_markup?: Keyboard });
+      const ids = [...telegram.keyboards.keys(), ...edits.map((edit) => edit.message_id)];
+      const id = Math.max(...ids);
+      const edit = edits.filter((entry) => entry.message_id === id).at(-1);
+      return edit ?? { message_id: id, reply_markup: telegram.keyboards.get(id) as Keyboard };
+    };
+    const formButtons = () => (lastForm().reply_markup?.inline_keyboard ?? []).flat();
+    /** Everything the owner was shown: messages sent, and forms as last edited. */
+    const shown = () =>
+      [
+        ...telegram.sent.filter((sent) => sent.chatId === OWNER).map((sent) => sent.text),
+        ...telegram.apiCalls
+          .filter((call) => call.method === "editMessageText")
+          .map((call) => String(call.params.text)),
+      ].join("\n");
+    let presses = 0;
+    const press = async (text: string, from = OWNER): Promise<void> => {
+      const data = formButtons().find((button) => button.text === text)?.callback_data;
+      expect(data, `no button ${text}`).toBeDefined();
+      await telegram.press({
+        id: `cb-${presses++}`,
+        from: { id: from, first_name: "someone" },
+        message: { message_id: Number(lastForm().message_id), chat: { id: OWNER } },
+        data: data ?? "",
+      });
+    };
+    const tap = (from: number, payload: string) =>
+      telegram.receive({
+        ...dm(from, `/start ${payload}`),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+    /** A session holding the secretary role, and what it is told. */
+    const secretarySession = async (): Promise<SessionEvent[]> => {
+      const role = await SwitchboardConnection.connect(socketPath);
+      connections.push(role);
+      const events: SessionEvent[] = [];
+      role.onEvent((event) => events.push(event));
+      await role.request({ type: "register", sessionId: "sec", label: "sec" });
+      await role.request({
+        type: "attach",
+        sessionId: "sec",
+        identity: { name: "sec" },
+        roles: ["secretary"],
+      });
+      return events;
+    };
+    const wakes = (events: SessionEvent[]) =>
+      events.filter((event) => event.type === "secretary-wake");
+
+    it("wakes the secretary with a recorded chat and shows its card; the switches are /secretary's", async () => {
+      const events = await secretarySession();
+      await tap(OWNER, `bizChat${ANNA}`);
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("⬜ Route"),
+      );
+      expect(formButtons().map((button) => button.text)).toEqual([
+        "⬜ Route",
+        "⬜ Reply",
+        "⬜ Excluded",
+        "🔒 📥 Backfill this chat",
+        "✔️ Done",
+        "✖️ Cancel",
+      ]);
+      const card = shown();
+      expect(card).toContain("Anna K");
+      expect(card).toContain("@anna_k");
+      expect(card).toMatch(/Reply window: open by the record/);
+      expect(card).toContain("Sent to the secretary to catch up on.");
+      expect(card).toContain("/settings save");
+      await vi.waitFor(() => expect(wakes(events)).toHaveLength(1));
+      expect(wakes(events)[0]).toMatchObject({
+        type: "secretary-wake",
+        role: "secretary",
+        chat: { id: ANNA, name: "Anna K", username: "anna_k" },
+        messages: [{ messageId: 11, direction: "incoming", text: "Are we still on for Friday?" }],
+        replyWindowOpen: true,
+        canReply: false,
+      });
+      // Route on: kept as /secretary keeps it, a runtime setting over the config.
+      await press("⬜ Route");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✅ Route"),
+      );
+      expect(store.settings.secretaryChats()).toEqual([
+        { key: String(ANNA), route: true, reply: false },
+      ]);
+      await press("⬜ Reply");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✅ Reply"),
+      );
+      expect(store.settings.secretaryChats()).toEqual([
+        { key: String(ANNA), route: true, reply: true },
+      ]);
+      // Excluded: over secretary.exclude.chats, and the record takes nothing more of the chat.
+      await press("⬜ Excluded");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✅ Excluded"),
+      );
+      expect(store.settings.secretaryExcludes()).toEqual([{ key: String(ANNA), excluded: true }]);
+      await telegram.businessUpdate({
+        kind: "message",
+        edited: false,
+        message: {
+          connectionId: "conn",
+          chat: { id: ANNA, type: "private", name: "Anna K" },
+          messageId: 12,
+          date: Date.now(),
+          from: { id: ANNA, bot: false },
+          kind: "text",
+          text: "Hello?",
+        },
+      });
+      expect(store.business.find("conn", ANNA, 12)).toBeUndefined();
+      await press("✅ Excluded");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("⬜ Excluded"),
+      );
+      expect(store.settings.secretaryExcludes()).toEqual([]);
+      // Someone else's press changes nothing.
+      await press("✅ Route", STRANGER);
+      expect(store.settings.secretaryChats()).toEqual([
+        { key: String(ANNA), route: true, reply: true },
+      ]);
+      // An excluded chat's tap wakes nobody: nothing of it goes to the role.
+      expect(wakes(events)).toHaveLength(1);
+    });
+
+    it("opens /backfill with the chat chosen when an envoy login is linked", async () => {
+      await writeFile(
+        configFile,
+        `telegram:\n  test_bot:\n    api-key: "111111:${"A".repeat(35)}"\n    owner-id: ${OWNER}\n    envoy:\n      account: personal\n`,
+        { mode: 0o600 },
+      );
+      await tap(OWNER, `bizChat${ANNA}`);
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("📥 Backfill this chat"),
+      );
+      await press("📥 Backfill this chat");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("👥 People: 1"),
+      );
+      expect(shown()).toContain("People: Anna K");
+    });
+
+    it("says no session holds the role, and keeps nothing for one that attaches later", async () => {
+      await tap(OWNER, `bizChat${ANNA}`);
+      await vi.waitFor(() => expect(shown()).toContain("No session holds the secretary role now"));
+      const events = await secretarySession();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(wakes(events)).toEqual([]);
+    });
+
+    it("shows a chat the record doesn't know with its switches by id, waking nobody", async () => {
+      const events = await secretarySession();
+      await tap(OWNER, `bizChat${NEWCOMER}`);
+      await vi.waitFor(() => expect(shown()).toContain("This chat isn't in the record yet"));
+      expect(shown()).toContain(`Chat ${NEWCOMER}`);
+      await press("⬜ Route");
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✅ Route"),
+      );
+      expect(store.settings.secretaryChats()).toEqual([
+        { key: String(NEWCOMER), route: true, reply: false },
+      ]);
+      expect(wakes(events)).toEqual([]);
+    });
+
+    it("answers the bot's own id and a payload without one in words", async () => {
+      const events = await secretarySession();
+      // The tap above the owner's chat with the bot itself carries the bot's id (900 here).
+      await tap(OWNER, "bizChat900");
+      await vi.waitFor(() =>
+        expect(shown()).toContain("This is your chat with me, the bot itself"),
+      );
+      await tap(OWNER, "bizChatnope");
+      await vi.waitFor(() => expect(shown()).toContain("carried no chat id I can read"));
+      expect(telegram.keyboards.size).toBe(0);
+      expect(wakes(events)).toEqual([]);
+    });
+
+    it("is an ordinary /start for anyone else: nothing revealed, nothing woken", async () => {
+      const events = await secretarySession();
+      await tap(FRIEND, `bizChat${ANNA}`);
+      await tap(STRANGER, `bizChat${ANNA}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const theirs = telegram.sent.filter((sent) => sent.chatId !== OWNER).map((s) => s.text);
+      expect(theirs.join("\n")).not.toMatch(/Anna|anna_k|record|secretary/i);
+      expect(telegram.keyboards.size).toBe(0);
+      expect(wakes(events)).toEqual([]);
+      expect(store.settings.secretaryChats()).toEqual([]);
+    });
+  });
+
   describe("managed bots", () => {
     // Fake tokens in the shape BotFather issues.
     const TOKEN_M = "333333:MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
