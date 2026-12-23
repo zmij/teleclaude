@@ -147,6 +147,16 @@ Only these two, by the owner's decision (above):
   concerns only for a project whose `collect` names `secretary`
   ([Knowledge: secretary chats](../knowledge.md#secretary-chats)).
 
+## Guest summonses in recorded chats
+
+The owner may summon the bot in guest mode (`@<bot> …`) inside a chat secretary mode records. The
+summoning message then arrives both as a business message and as a guest summons; it is recorded
+once, in `business_messages`, with the summons' row in `guest_messages` linked to it, and is not
+routed twice. Only the owner's summons is answered there; it goes to the secretary role with that
+chat's record (and nothing else) as context, behind an opt-in, and the answer is the bot's own,
+posted visibly in the chat, not a reply sent as the owner. The design is
+[Guest mode, section 12](guest-mode.md#12-summonses-in-the-owners-secretary-chats).
+
 ## Recorded, classified, then acted on
 
 The owner's decision (2026-12-19): the messages are recorded and classified as concerns first,
