@@ -55,6 +55,40 @@ In your private chat with topics, the message goes to the asking session's own t
 
 Every action, confirmed or not, is recorded with the session that asked for it and the result.
 
+## The bot's own profile
+
+A session can read and change how the bot looks to everyone in Telegram with the `bot_profile`
+tool: its name, its description (shown in an empty chat with the bot), its short description (on
+its profile page, and sent with links to it), and its profile photo.
+
+- `get` shows the texts and whether the bot has a profile photo.
+- `set` changes any of them: `name` (up to 64 characters), `description` (up to 512),
+  `short_description` (up to 120), `photo` (a file) or `remove_photo`. An empty text removes it.
+- `language_code` (two letters, such as `de`) reads or sets the texts people with that language
+  see; without it, the default texts, shown for every language that has none of its own. The photo
+  has no language.
+
+The photo is a JPEG, at most 10 MB (Telegram's limit for photos), or an MPEG4 video for an
+animated photo, at most 50 MB (`main_frame` picks the second whose frame is shown where it can't
+move). Telegram takes no other format for a bot's profile photo: convert it first. The file is
+read when the session asks, so it can go once the session has its answer.
+
+A session changes the profile only when you asked it to: the tool and the skill tell it so. Only
+the attached session may change it, and only one of your own sessions or a [trusted
+user's](multi-user-and-hosts.md#what-other-users-sessions-may-do); others are refused. With
+`confirm`, the change waits for you: the bot sends you a private message saying exactly what would
+change, every text in full, with ✅ Apply and ✖ Cancel. Only your press counts, once; after 10
+minutes it is dropped, like any confirmation above. A session of another OS user (or another host)
+always waits for your Apply, trusted or not. With `confirm: always` in the config, every change
+waits for it too.
+
+Each change is recorded with the session that asked, like the admin actions. The logs, metrics
+(`teleclaude.bot_profile.changes`, by field) and spans (`bot-profile set`) carry only which fields
+changed and the texts' lengths, never the texts.
+
+The bot's command menu is not part of it: teleclaude publishes the menu itself, from the config's
+commands and the sessions' (see [the command reference](command-reference.md#in-telegram-the-bots-own-commands)).
+
 ## Membership
 
 The bot now hears about its own membership: when it is added to a group, promoted, demoted or

@@ -11605,6 +11605,198 @@ lines.on("line", async (line) => {
     });
   });
 
+  describe("the bot's own profile", () => {
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]);
+    const MP4 = Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+    const profile = (sessionId: string, ask: Record<string, unknown>) =>
+      request({ type: "bot-profile", sessionId, ...ask } as never);
+    const results = (events: SessionEvent[]) => events.filter((e) => e.type === "admin-result");
+    /** The owner's Apply/Cancel message: its id and callback data. */
+    const confirmation = () => {
+      const entry = [...telegram.keyboards.entries()].find(([, k]) =>
+        k.inline_keyboard[0]?.[0]?.callback_data?.startsWith("a:"),
+      );
+      const [messageId, keyboard] = entry ?? [0, { inline_keyboard: [[]] }];
+      const row = keyboard.inline_keyboard[0] ?? [];
+      return {
+        messageId,
+        labels: row.map((button) => button.text),
+        yes: row[0]?.callback_data as string,
+        no: row[1]?.callback_data as string,
+      };
+    };
+    const pressAs = (id: string, from: number, messageId: number, data: string): CallbackPress => ({
+      id,
+      from: { id: from, first_name: `user${from}` },
+      message: { message_id: messageId, chat: { id: OWNER } },
+      data,
+    });
+    const photoFile = async (name: string, bytes: Buffer) => {
+      const file = path.join(dir, name);
+      await writeFile(file, bytes);
+      return file;
+    };
+    const changes = () => telegram.apiCalls.filter((call) => /^(set|remove)My/.test(call.method));
+
+    it("reads the profile for any session, in a language when asked", async () => {
+      await attachedSession("a");
+      telegram.apiResults.set("getMyName", { name: "Helper" });
+      telegram.apiResults.set("getMyDescription", { description: "I help." });
+      telegram.apiResults.set("getMyShortDescription", { short_description: "Helps" });
+      telegram.apiResults.set("getUserProfilePhotos", { total_count: 2, photos: [] });
+      const reply = await profile("b", { action: "get" });
+      expect(reply.botProfile).toEqual({
+        status: "done",
+        summary: "the bot's profile",
+        profile: {
+          username: "test_bot",
+          name: "Helper",
+          description: "I help.",
+          shortDescription: "Helps",
+          photos: 2,
+        },
+      });
+      await profile("b", { action: "get", languageCode: "de" });
+      expect(telegram.apiCalls.filter((c) => c.method === "getMyName").at(-1)?.params).toEqual({
+        language_code: "de",
+      });
+      expect(changes()).toEqual([]);
+    });
+
+    it("changes the texts at once for the attached session, and only for it", async () => {
+      await attachedSession("a");
+      await expect(profile("b", { action: "set", name: "Nope" })).rejects.toMatchObject({
+        code: "not-attached",
+      });
+      const reply = await profile("a", {
+        action: "set",
+        languageCode: "de",
+        name: "Helfer",
+        description: "Ich helfe.",
+        shortDescription: "",
+      });
+      expect(reply.botProfile).toEqual({
+        status: "done",
+        summary: "changed the bot's name, description, short description",
+      });
+      expect(changes()).toEqual([
+        { method: "setMyName", params: { name: "Helfer", language_code: "de" } },
+        { method: "setMyDescription", params: { description: "Ich helfe.", language_code: "de" } },
+        {
+          method: "setMyShortDescription",
+          params: { short_description: "", language_code: "de" },
+        },
+      ]);
+      // Recorded with the session that asked.
+      expect(store.admin.action(1)).toMatchObject({ requestedBy: "session a", status: "done" });
+    });
+
+    it("sets a JPEG or an animated MPEG4 as the photo, and removes it", async () => {
+      await attachedSession("a");
+      const jpeg = await photoFile("face.jpg", JPEG);
+      await profile("a", { action: "set", photo: { path: jpeg } });
+      expect(telegram.uploadCalls).toEqual([
+        {
+          method: "setMyProfilePhoto",
+          params: { photo: { type: "static", photo: { localBytes: JPEG } } },
+        },
+      ]);
+      const mp4 = await photoFile("face.mp4", MP4);
+      await profile("a", { action: "set", photo: { path: mp4 }, mainFrame: 1.5 });
+      expect(telegram.uploadCalls.at(-1)?.params).toEqual({
+        photo: { type: "animated", animation: { localBytes: MP4 }, main_frame_timestamp: 1.5 },
+      });
+      await profile("a", { action: "set", removePhoto: true });
+      expect(changes().at(-1)).toEqual({ method: "removeMyProfilePhoto", params: {} });
+    });
+
+    it("refuses a photo Telegram would not take", async () => {
+      await attachedSession("a");
+      const png = await photoFile("face.png", Buffer.from("\x89PNG\r\n\x1a\n0000"));
+      await expect(profile("a", { action: "set", photo: { path: png } })).rejects.toMatchObject({
+        code: "bot-profile-failed",
+        message: /must be a JPEG .* or an MPEG4/,
+      });
+      const jpeg = await photoFile("face.jpg", JPEG);
+      await expect(
+        profile("a", { action: "set", photo: { path: jpeg }, mainFrame: 1 }),
+      ).rejects.toThrow(/mainFrame is for an animated photo/);
+      await expect(
+        profile("a", { action: "set", photo: { path: path.join(dir, "missing.jpg") } }),
+      ).rejects.toThrow(/cannot open the photo/);
+      await expect(profile("a", { action: "set", name: "x".repeat(65) })).rejects.toThrow(
+        /name must be text of 0-64 characters/,
+      );
+      expect(changes()).toEqual([]);
+      expect(telegram.uploadCalls).toEqual([]);
+    });
+
+    it("says what was changed before a step failed", async () => {
+      await attachedSession("a");
+      telegram.apiErrors.set("setMyDescription", "Bad Request: description is too long");
+      await expect(
+        profile("a", { action: "set", name: "Helper", description: "long" }),
+      ).rejects.toThrow(/changed the name, then changing the description failed: .*too long/);
+    });
+
+    it("waits for the owner's Apply when asked to confirm, and only the owner's press counts", async () => {
+      const events = await attachedSession("a");
+      const jpeg = await photoFile("face.jpg", JPEG);
+      const reply = await profile("a", {
+        action: "set",
+        name: "Helper",
+        photo: { path: jpeg },
+        confirm: true,
+      });
+      expect(reply.botProfile).toMatchObject({ status: "pending" });
+      expect(changes()).toEqual([]);
+      expect(telegram.sent.at(-1)?.chatId).toBe(OWNER);
+      expect(telegram.sent.at(-1)?.text).toMatch(
+        /asks to change the bot's profile: set its name to "Helper"; set a new profile photo \(a JPEG, 1 KB\)/,
+      );
+      const { messageId, labels, yes } = confirmation();
+      expect(labels).toEqual(["✅ Apply", "✖ Cancel"]);
+      // The session may delete its file now: the photo is held.
+      await rm(jpeg);
+
+      await telegram.press(pressAs("p1", STRANGER, messageId, yes));
+      expect(telegram.answered.at(-1)).toEqual({
+        id: "p1",
+        text: "Only the bot's owner can confirm this.",
+      });
+      expect(changes()).toEqual([]);
+
+      await telegram.press(pressAs("p2", OWNER, messageId, yes));
+      expect(changes().map((call) => call.method)).toEqual(["setMyName", "setMyProfilePhoto"]);
+      expect(telegram.uploadCalls).toHaveLength(1);
+      await vi.waitFor(() => expect(results(events)).toHaveLength(1));
+      expect(results(events)[0]).toMatchObject({
+        outcome: "done",
+        detail: "changed the bot's name, profile photo",
+      });
+
+      // Used once.
+      await telegram.press(pressAs("p3", OWNER, messageId, yes));
+      expect(telegram.answered.at(-1)).toEqual({
+        id: "p3",
+        text: "This request is no longer open.",
+      });
+      expect(telegram.uploadCalls).toHaveLength(1);
+    });
+
+    it("changes nothing when the owner cancels", async () => {
+      const events = await attachedSession("a");
+      const jpeg = await photoFile("face.jpg", JPEG);
+      await profile("a", { action: "set", photo: { path: jpeg }, confirm: true });
+      const { messageId, no } = confirmation();
+      await telegram.press(pressAs("p1", OWNER, messageId, no));
+      await vi.waitFor(() => expect(results(events)).toHaveLength(1));
+      expect(results(events)[0]).toMatchObject({ outcome: "cancelled" });
+      expect(changes()).toEqual([]);
+      expect(telegram.uploadCalls).toEqual([]);
+    });
+  });
+
   describe("creators have access from the config", () => {
     const CREATOR = 1020;
     const sandboxes: NonNullable<BotConfig["sandboxes"]> = {

@@ -436,6 +436,61 @@ describe("the fifth batch", () => {
     ]);
   });
 
+  it("bot_profile: sends the ask on stdin and writes the profile or the pending change", async () => {
+    const profile = {
+      username: "a_bot",
+      languageCode: "de",
+      name: "Helfer",
+      description: "",
+      shortDescription: "Hilft",
+      photos: 1,
+    };
+    const { tool, calls } = setup(
+      { "bot-profile": { ok: true, botProfile: { status: "done", summary: "x", profile } } },
+      latest,
+    );
+    expect((await tool("bot_profile").call({ action: "get", language_code: "de" })).text).toBe(
+      "a (@a_bot)'s profile for language de (empty: the default text shows):\n" +
+        '- name: "Helfer"\n- short description: "Hilft"\n- description: (none)\n' +
+        "- profile photo: set",
+    );
+    await tool("bot_profile").call({
+      action: "set",
+      name: "Helper",
+      short_description: "",
+      photo: "/tmp/face.jpg",
+      main_frame: 2,
+      remove_photo: false,
+      confirm: true,
+    });
+    expect(calls.map((call) => [call.args, JSON.parse(call.stdin ?? "{}")])).toEqual([
+      [["bot-profile"], { action: "get", languageCode: "de" }],
+      [
+        ["bot-profile"],
+        {
+          action: "set",
+          name: "Helper",
+          shortDescription: "",
+          mainFrame: 2,
+          photo: { path: "/tmp/face.jpg" },
+          confirm: true,
+        },
+      ],
+    ]);
+    const pending = setup(
+      {
+        "bot-profile": {
+          ok: true,
+          botProfile: { status: "pending", summary: "change the bot's profile", actionId: 3 },
+        },
+      },
+      latest,
+    );
+    expect((await pending.tool("bot_profile").call({ action: "set", name: "X" })).text).toMatch(
+      /^a: waiting for the owner to apply it in Telegram: change the bot's profile\. Nothing/,
+    );
+  });
+
   it("sticker_create and sticker_pack: build the action and write the outcome", async () => {
     const stickers = {
       summary: "Made the set",

@@ -1745,6 +1745,7 @@ interface AllWatchView {
 const ALL_WATCH_TOOL_NAME = "mcp__teleclaude__all_watch";
 const CLAIM_TOOL_NAME = "mcp__teleclaude__claim";
 const BOTS_TOOL_NAME = "mcp__teleclaude__bots";
+const BOT_PROFILE_TOOL_NAME = "mcp__teleclaude__bot_profile";
 const APP_PUBLISH_TOOL_NAME = "mcp__teleclaude__app_publish";
 const APP_LINK_TOOL_NAME = "mcp__teleclaude__app_link";
 const APP_DISCARD_TOOL_NAME = "mcp__teleclaude__app_discard";
@@ -1900,6 +1901,7 @@ const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
   ALL_WATCH_TOOL_NAME,
   CLAIM_TOOL_NAME,
   BOTS_TOOL_NAME,
+  BOT_PROFILE_TOOL_NAME,
   APP_PUBLISH_TOOL_NAME,
   APP_LINK_TOOL_NAME,
   APP_DISCARD_TOOL_NAME,
@@ -7686,6 +7688,7 @@ const SERVER_TOOLS = [
   "chat_action",
   "access",
   "bots",
+  "bot_profile",
   "sticker_create",
   "sticker_pack",
   "upload_link",
@@ -7754,6 +7757,7 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
   chat_action: true,
   access: true,
   bots: true,
+  bot_profile: true,
   sticker_create: true,
   sticker_pack: true,
   upload_link: true,
@@ -7865,6 +7869,10 @@ const SERVER_TOOLS_AGENTS: Record<
   chat_action: { own: { widget: true, chat: true, thread: true } },
   access: { deny: "access is managed by the main session", who: "delegate" },
   bots: { deny: "managed bots are for the main session", who: "delegate" },
+  bot_profile: {
+    deny: "the bot's profile is the owner's, changed by the main session",
+    who: "helper",
+  },
   sticker_create: { deny: "stickers are the main session's", who: "delegate-or-app" },
   sticker_pack: { deny: "stickers are the main session's", who: "delegate-or-app" },
   upload_link: "default-bot",

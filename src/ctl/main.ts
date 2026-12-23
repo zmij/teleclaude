@@ -139,6 +139,8 @@
 //       [--target=user|bot] [--who=<id|@username>] [--scope=dm|group|both]
 //       (allow only asks the owner, who confirms in Telegram)
 //   node ctl.mjs managed-bots --session <id> [--bot <manager>]  < {"action":"list|create|rotate|access|profile",...}
+//   node ctl.mjs bot-profile --session <id> [--bot <name>]  < {"action":"get|set","languageCode","name",
+//       "description","shortDescription","photo":{"path"},"mainFrame","removePhoto","confirm"}
 //       (bots this bot manages; create sends the owner a creation link, rotate and
 //       changing access wait for the owner's confirmation)
 //   node ctl.mjs tags --session <id> [--bot <name>] [--set]   (watched hashtags; --set replaces
@@ -846,6 +848,19 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         throw new Error('managed-bots reads a JSON object on stdin, such as {"action":"list"}');
       }
       return { ...(ask as object), type: "bots", sessionId } as RequestBody;
+    }
+    case "bot-profile": {
+      // The ask comes as JSON on stdin (texts may hold anything); the switchboard validates it.
+      let ask: unknown;
+      try {
+        ask = JSON.parse(await readStdin());
+      } catch {
+        throw new Error('bot-profile reads a JSON object on stdin, such as {"action":"get"}');
+      }
+      if (ask === null || typeof ask !== "object" || Array.isArray(ask)) {
+        throw new Error('bot-profile reads a JSON object on stdin, such as {"action":"get"}');
+      }
+      return { ...(ask as object), type: "bot-profile", sessionId } as RequestBody;
     }
     case "access":
       // The switchboard validates the values.
@@ -2148,7 +2163,9 @@ async function main(): Promise<number> {
       // A path the switchboard wouldn't open (its own user can't read it, say): send the bytes.
       if (
         !sameHost ||
-        (body.type !== "send-media" && body.type !== "session-send") ||
+        (body.type !== "send-media" &&
+          body.type !== "session-send" &&
+          body.type !== "bot-profile") ||
         !(error instanceof SwitchboardError) ||
         error.code !== "not-shared"
       ) {
@@ -2282,6 +2299,13 @@ async function asContents(
       ...body,
       action: { ...rest, contents: await uploadAppFolder(connection, body.sessionId, dir) },
     };
+  }
+  if (body.type === "bot-profile" && body.photo?.path !== undefined) {
+    const file = body.photo.path;
+    if (sameHost && (await othersMayRead(file))) {
+      return body;
+    }
+    return { ...body, photo: { upload: await uploadFile(connection, body.sessionId, file) } };
   }
   if (body.type === "session-send" && body.files !== undefined) {
     const files = [];

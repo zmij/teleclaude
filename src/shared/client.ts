@@ -17,6 +17,7 @@ import {
   type AllWatchReport,
   type AttachedSessionInfo,
   type BotDefaults,
+  type BotProfileOutcome,
   type BotsOutcome,
   type ClaimResult,
   type ContactsResult,
@@ -142,6 +143,7 @@ export interface Reply {
   access?: AccessOutcome;
   bots?: BotsOutcome;
   inline?: InlineState;
+  botProfile?: BotProfileOutcome;
   allWatch?: AllWatchReport;
   claim?: ClaimResult;
   runtimeSettings?: SettingsReport;
@@ -363,6 +365,7 @@ export class SwitchboardConnection {
         ...(message.access !== undefined && { access: message.access }),
         ...(message.bots !== undefined && { bots: message.bots }),
         ...(message.inline !== undefined && { inline: message.inline }),
+        ...(message.botProfile !== undefined && { botProfile: message.botProfile }),
         ...(message.allWatch !== undefined && { allWatch: message.allWatch }),
         ...(message.claim !== undefined && { claim: message.claim }),
         ...(message.runtimeSettings !== undefined && {

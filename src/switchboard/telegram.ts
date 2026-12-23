@@ -619,7 +619,8 @@ export interface TelegramPort {
   /**
    * As callApi, for methods that upload files (the sticker methods): any
    * `{ localFile: path }` in the parameters, at any depth, is uploaded as
-   * that file. The method name comes from the switchboard's own code.
+   * that file (`{ localBytes: bytes }` as those bytes). The method name
+   * comes from the switchboard's own code.
    */
   callApiWithFiles(method: string, params: Record<string, unknown>): Promise<unknown>;
   /** Sets a group's photo from a local file. */
@@ -1739,7 +1740,10 @@ export function fileDownloadUrl(
   return `https://api.telegram.org/file/bot${token}/${prefix}${filePath}`;
 }
 
-/** Replaces each `{ localFile: path }` in a Bot API payload with an InputFile, at any depth. */
+/**
+ * Replaces each `{ localFile: path }` (and `{ localBytes: bytes }`, a file held in memory) in a
+ * Bot API payload with an InputFile, at any depth.
+ */
 export function withInputFiles(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(withInputFiles);
@@ -1749,6 +1753,9 @@ export function withInputFiles(value: unknown): unknown {
     const keys = Object.keys(map);
     if (keys.length === 1 && keys[0] === "localFile" && typeof map.localFile === "string") {
       return new InputFile(map.localFile);
+    }
+    if (keys.length === 1 && keys[0] === "localBytes" && map.localBytes instanceof Uint8Array) {
+      return new InputFile(map.localBytes);
     }
     return Object.fromEntries(keys.map((key) => [key, withInputFiles(map[key])]));
   }
