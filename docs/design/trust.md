@@ -128,6 +128,17 @@ A **tenant** is the unit of isolation: it has people, chats, storage, extensions
 and apps. Scenarios 0 to 2 have one tenant; scenario 3 has many. Nothing crosses tenants except
 through the operator.
 
+Tenancy comes in two kinds, and a bot is one or the other (a bot that is at once a secretary and a
+tutor is an odd design, not a case to build for):
+
+- **Personal tenancy:** a tenant is one person: the commercial secretary (one-to-one chats and the
+  person's business connection), whether it acts as a secretary or not. A person has exactly one
+  tenant on such a bot, so their messages are never ambiguous.
+- **Group tenancy:** a tenant is a group of people (a family, a team, a class), reached in groups
+  and in each member's private chat with the bot. A person may belong to several such tenants.
+  **They get a topic per tenant** in their private chat with the bot, and the topic decides which
+  tenant a private message is for.
+
 ### The bot owner sees everything
 
 Whoever holds the bot token can read every update the bot gets: Telegram has nothing end-to-end for
@@ -164,9 +175,8 @@ tenants' switchboards and does only the basic work:
 
 What the router needs to know, per kind of update:
 
-- private messages: the person → their tenant (a family tutor's tenant has several people). A
-  person in two tenants needs a choice: a tenant chosen by a `/start` parameter, a command, or the
-  last one used;
+- private messages: the person → their tenant under personal tenancy; under group tenancy, the
+  topic of the private chat it was written in (a topic per tenant the person belongs to);
 - groups: the chat → its tenant; a group the bot is added to belongs to the tenant of the person who
   added it;
 - business messages: the business connection → its tenant (in the secretary, each connection is a
@@ -302,16 +312,17 @@ The owner's answers so far (23 December 2026):
 9. **Incoming permissions are `direct`, `converse`, `triage` and `delegate`**; capabilities are
    used by sessions and programs, not called by people. In scenario 2 the company is the plan
    owner and runs the sessions; employees are directors, and what they see is no disclosure issue.
+10. **Two kinds of tenancy**: personal (a tenant is one person) and group (a tenant is a group of
+    people); a bot is one or the other. Under group tenancy a person in several tenants gets a
+    topic per tenant in their private chat with the bot.
 
 ## Open questions
 
-1. **A person in several tenants:** how they choose, and what the router does with a message that
-   names none.
-2. **The router and the token:** does each tenant's switchboard hold the bot token (to send and to
+1. **The router and the token:** does each tenant's switchboard hold the bot token (to send and to
    check Mini App launches), or does only the router, sending for everyone?
-3. **Tenant creation:** by the operator only, or self-service with sign-up (and payment) through the
+2. **Tenant creation:** by the operator only, or self-service with sign-up (and payment) through the
    router.
-4. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
+3. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
    owner's default rather than the bot's rule.
-5. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
+4. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
    facts) may be learnt from several tenants' data, and on whose consent.
