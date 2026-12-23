@@ -106,12 +106,13 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
 Some of a bot's settings can be changed while it runs, by a tool or a Telegram command; the
 change is kept in the bot's store and wins over the config, so a restart keeps it. They are:
 
-| Setting                     | Changed by                                                                 | Kept in the store's |
-| --------------------------- | -------------------------------------------------------------------------- | ------------------- |
-| `watch: all:` (group watch) | the `all_watch` tool                                                       | `all_watches`       |
-| `budget-alert`              | `/budget_alert on\|off`                                                    | `bot_settings`      |
-| `secretary: chats:`         | `/secretary route\|reply <chat>`, the `secretary` tool's `set`             | `bot_settings`      |
-| `secretary: default:`       | `/secretary route\|reply *`, the `secretary` tool's `set` with `chat: "*"` | `bot_settings`      |
+| Setting                      | Changed by                                                                 | Kept in the store's |
+| ---------------------------- | -------------------------------------------------------------------------- | ------------------- |
+| `watch: all:` (group watch)  | the `all_watch` tool                                                       | `all_watches`       |
+| `budget-alert`               | `/budget_alert on\|off`                                                    | `bot_settings`      |
+| `secretary: chats:`          | `/secretary route\|reply <chat>`, the `secretary` tool's `set`             | `bot_settings`      |
+| `secretary: default:`        | `/secretary route\|reply *`, the `secretary` tool's `set` with `chat: "*"` | `bot_settings`      |
+| `secretary: exclude: chats:` | a chat's [Manage bot](secretary.md#manage-bot) card (Excluded)             | `bot_settings`      |
 
 A change that matches the config is dropped at once, so the config decides again. What a session
 sets for itself and sends again when it attaches (watched hashtags and topics, delegation, widget
@@ -764,7 +765,7 @@ telegram:
         keep-uploads: 14d # optional: uploaded files are deleted this long after they came; default 14d
         secret-folders: [~/.config/myapp] # optional: folders a secret link (secret_link) may write into besides the bot's secrets folder; absolute or ~/; default none
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
-        board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), public or {users, dm, group, chats}
+        board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), any, public or {users, dm, group, app, chats}
         # optional on a permanent app, to serve a folder (an example clone, say) without editing it
         # (docs/apps.md#using-an-example-folder-as-it-is):
         #   manifest: { routes: { github: { handler: { repo: owner/repo } } } } # a JSON merge patch over its app.json
@@ -836,6 +837,13 @@ telegram:
         debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
         idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
         transcribe-live: false # optional: true transcribes the voice and video notes collected live, one at a time, before they are read (needs transcribe:; does nothing without it); see docs/knowledge.md#voice-notes; default false
+        spam: # optional: the bot-wide spam settings (docs/knowledge.md#strangers-messages)
+          routing: true # optional: screen strangers' messages on every path that hands them to a model outside knowledge (tag and topic watches, dms: helpers, the front desk, routed secretary chats), and offer 🚫 Spam on access requests; needs no project; true for the defaults below; default off
+          # routing: # the long form
+          #   spam: hold # optional: what a stranger's spam gets: hold (handed over once labelled not spam), drop (kept, never handed over) or mark (handed over, marked); default hold
+          #   label-unsure: off # optional: the only value so far; default off
+          #   access-requests: as-usual # optional: the only value so far; default as-usual
+          #   with-access: mark # optional: people with access on watch paths are marked, never held; the only value; default mark
         exclude: # optional: never extracted, in any project, live or by a backfill; applies from when it is set
           chats: [-1001234567890, "@some_group"] # chat ids or @usernames
           senders: [bots] # messages sent by bots
@@ -849,6 +857,10 @@ telegram:
               decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d; max-age (optional, not with an age): also ended once not seen this long, such as 90d; default none
           family:
             chats: [-1001234567890] # required for any project but default: the chats it holds (a chat in one project only)
+            spam: # optional: screen what the project collects for spam (docs/knowledge.md#spam-filter); true for the defaults; default off
+              thresholds: { spam: 0.9, clean: 0.2 } # optional: scores (0 to 1) at or above spam are spam, at or below clean are clean (clean below spam); default 0.9 and 0.2
+              min-labels: 50 # optional: weighted labels of each class before verdicts count, above 0; default 50
+              hold: owner-confirmed # optional: holding starts once you labelled spam; the only value; default owner-confirmed
 ```
 
 ### Images

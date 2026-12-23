@@ -34,7 +34,7 @@ Goals, in order:
 
 Non-goals (for now): games, payments and paid media, location-based results, widgets in inline
 results (Bot API 10.4 adds them, but not in production yet), guest queries (see "Related: guest
-queries"), and a model answering synchronously in the results list.
+queries" and [Guest mode](guest-mode.md)), and a model answering synchronously in the results list.
 
 ## 1. What the Bot API offers
 
@@ -423,7 +423,7 @@ The Bot API also has **guest queries**: with `supports_guest_queries` (in `setMy
 person can summon the bot in a chat it isn't a member of; the bot receives a `guest_message` and
 answers once with `answerGuestQuery` and an inline result. That is closer to "mention the bot
 anywhere and get an answer" than inline mode, and could carry model answers without the deferred
-dance. It is out of scope here; a separate issue if wanted.
+dance. It is out of scope here; its own design is [Guest mode](guest-mode.md).
 
 ## 10. Phasing
 
@@ -433,7 +433,7 @@ dance. It is out of scope here; a separate issue if wanted.
 | 1. Config and access | `inline:` parsing and validation; start-up settings from the config (placeholder, feedback); `inline_query` and `chosen_inline_result` in `allowed_updates`; access rules and the stranger answer; our cache; keyword matching, the optional menu and `discovery: triage`; `static`, `apps` (with `offer`), `stickers` handlers; live test of the results button outside private chats; docs `docs/inline.md`. |
 | 2. Code commands     | Invocation kinds `inline` and `inline-chosen`, `tc.inline.answer` and the edits, the 2.5 s deadline and cancellation, per-user run limits, the result types in section 7; /cat inline (section 3.3, examples repo): first a live test of `uploadStickerFile` file ids in sticker results; run durations in the logs.                                                                                           |
 | 3. Deferred models   | **Deferred**, not planned (section 6).                                                                                                                                                                                                                                                                                                                                                                         |
-| later                | `switch_inline_query*` buttons in our own messages, guest queries, location, paid media.                                                                                                                                                                                                                                                                                                                       |
+| later                | `switch_inline_query*` buttons in our own messages, guest queries ([Guest mode](guest-mode.md)), location, paid media.                                                                                                                                                                                                                                                                                         |
 
 ## Decisions (from the owner's review)
 

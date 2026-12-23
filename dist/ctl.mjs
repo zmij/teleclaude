@@ -25629,18 +25629,18 @@ function parseAccess(value) {
   if (value === void 0 || value === "owner") {
     return "owner";
   }
-  if (value === "public") {
-    return "public";
+  if (value === "public" || value === "any") {
+    return value;
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return { error: 'access must be "owner", "public" or {users, dm, group, chats}' };
+    return { error: 'access must be "owner", "any", "public" or {users, dm, group, app, chats}' };
   }
   const map2 = value;
   const unknown = Object.keys(map2).filter(
-    (key) => !["users", "dm", "group", "chats"].includes(key)
+    (key) => !["users", "dm", "group", "app", "chats"].includes(key)
   );
   if (unknown.length > 0) {
-    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
+    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, app, chats)` };
   }
   const ids = /* @__PURE__ */ __name((key, positive2) => {
     const list3 = map2[key] ?? [];
@@ -25659,12 +25659,18 @@ function parseAccess(value) {
   if (typeof chats === "string") {
     return { error: chats };
   }
-  for (const key of ["dm", "group"]) {
+  for (const key of ["dm", "group", "app"]) {
     if (map2[key] !== void 0 && typeof map2[key] !== "boolean") {
       return { error: `access.${key} must be true or false` };
     }
   }
-  return { users, dm: map2.dm === true, group: map2.group === true, chats };
+  return {
+    users,
+    dm: map2.dm === true,
+    group: map2.group === true,
+    ...map2.app === true && { app: true },
+    chats
+  };
 }
 __name(parseAccess, "parseAccess");
 function parseRate(value) {
@@ -27931,6 +27937,7 @@ __name(nextDue, "nextDue");
 // src/shared/secretary.ts
 var DEFAULT_SECRETARY_ROLE = "secretary";
 var DEFAULT_SECRETARY_REFUSAL = "Hello! This bot is a personal assistant for its owner's own account and can't work for other accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!";
+var BUSINESS_REPLY_WINDOW_MS = 24 * 60 * 60 * 1e3;
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
@@ -32449,7 +32456,15 @@ var ACTIONS = {
   "grant-access": { noChat: true, local: true, alwaysConfirm: true },
   // A new token, or who may use a bot the owner owns: the owner's call, whatever the policy.
   "managed-token": { noChat: true, local: true, alwaysConfirm: true },
-  "managed-access": { noChat: true, local: true, alwaysConfirm: true }
+  "managed-access": { noChat: true, local: true, alwaysConfirm: true },
+  // The bot's own profile: confirmed when asked for, under `always`, or for other OS users.
+  "bot-profile": { noChat: true, local: true },
+  // A spam flag's actions: confirmed by the flag's own second press, never by the policy.
+  "ban-sender-chat": { right: "can_restrict_members", destructive: true },
+  "unban-sender-chat": { right: "can_restrict_members" },
+  "revoke-access": { noChat: true, local: true, destructive: true },
+  "delete-business-messages": { local: true, destructive: true, privateOk: true },
+  "envoy-peer-action": { local: true, destructive: true, privateOk: true }
 };
 var AdminActionError = class extends Error {
   static {
@@ -32671,9 +32686,21 @@ function parseAdminAction(value) {
       return { kind: "member-events", ...defined("limit", checkMax(optInt("limit"), 200)) };
     case "grant-access":
       throw new AdminActionError("grant access with the access request, not an admin action");
+    case "ban-sender-chat":
+    case "unban-sender-chat":
+    case "revoke-access":
+    case "delete-business-messages":
+    case "envoy-peer-action":
+      throw new AdminActionError(
+        "ban a channel sender or revoke access from a spam flag's buttons, not an admin action"
+      );
     case "managed-token":
     case "managed-access":
       throw new AdminActionError("manage bots with the bots request, not an admin action");
+    case "bot-profile":
+      throw new AdminActionError(
+        "change the bot's profile with the bot-profile request, not an admin action"
+      );
   }
 }
 __name(parseAdminAction, "parseAdminAction");
@@ -34962,6 +34989,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.inline !== void 0 && { inline: message.inline },
+        ...message.botProfile !== void 0 && { botProfile: message.botProfile },
         ...message.allWatch !== void 0 && { allWatch: message.allWatch },
         ...message.claim !== void 0 && { claim: message.claim },
         ...message.runtimeSettings !== void 0 && {
@@ -37770,6 +37798,8 @@ var options = {
   message: { type: "string" },
   retry: { type: "boolean" },
   dir: { type: "string" },
+  // download: the message is in the owner's recorded chats (secretary mode).
+  secretary: { type: "boolean" },
   emoji: { type: "string" },
   "custom-emoji": { type: "string" },
   "to-user": { type: "string" },
@@ -38240,6 +38270,18 @@ async function request(verb, sessionId) {
       }
       return { ...ask, type: "bots", sessionId };
     }
+    case "bot-profile": {
+      let ask;
+      try {
+        ask = JSON.parse(await readStdin());
+      } catch {
+        throw new Error('bot-profile reads a JSON object on stdin, such as {"action":"get"}');
+      }
+      if (ask === null || typeof ask !== "object" || Array.isArray(ask)) {
+        throw new Error('bot-profile reads a JSON object on stdin, such as {"action":"get"}');
+      }
+      return { ...ask, type: "bot-profile", sessionId };
+    }
     case "access":
       return {
         type: "access",
@@ -38424,7 +38466,8 @@ async function request(verb, sessionId) {
         sessionId,
         messageId,
         dir: values.dir,
-        ...chatId2 !== void 0 && { chatId: chatId2 }
+        ...chatId2 !== void 0 && { chatId: chatId2 },
+        ...values.secretary === true && { secretary: true }
       };
     }
     case "transcribe": {
@@ -38520,8 +38563,10 @@ async function request(verb, sessionId) {
     }
     case "secretary": {
       const action = values.action ?? "connections";
-      if (action !== "connections" && action !== "chats" && action !== "history" && action !== "reply" && action !== "set" && action !== "transcribe") {
-        throw new Error("--action must be connections, chats, history, reply, set or transcribe");
+      if (action !== "connections" && action !== "chats" && action !== "history" && action !== "reply" && action !== "set" && action !== "transcribe" && action !== "draft") {
+        throw new Error(
+          "--action must be connections, chats, history, reply, set, transcribe or draft"
+        );
       }
       const now = Date.now();
       const before = integer("before-id", values["before-id"]);
@@ -38542,7 +38587,7 @@ async function request(verb, sessionId) {
       const route = onOff("route", values.route);
       const reply = onOff("reply", values.reply);
       const limit = integer("limit", values.limit);
-      const text5 = action === "reply" ? await readStdin() : void 0;
+      const text5 = action === "reply" || action === "draft" ? await readStdin() : void 0;
       return {
         type: "secretary",
         sessionId,
@@ -39428,7 +39473,7 @@ async function main() {
     try {
       reply = await connection.request(body);
     } catch (error) {
-      if (!sameHost || body.type !== "send-media" && body.type !== "session-send" || !(error instanceof SwitchboardError) || error.code !== "not-shared") {
+      if (!sameHost || body.type !== "send-media" && body.type !== "session-send" && body.type !== "bot-profile" || !(error instanceof SwitchboardError) || error.code !== "not-shared") {
         throw error;
       }
       body = await asContents(connection, original, false);
@@ -39536,6 +39581,13 @@ async function asContents(connection, body, sameHost = false) {
       ...body,
       action: { ...rest, contents: await uploadAppFolder(connection, body.sessionId, dir) }
     };
+  }
+  if (body.type === "bot-profile" && body.photo?.path !== void 0) {
+    const file = body.photo.path;
+    if (sameHost && await othersMayRead(file)) {
+      return body;
+    }
+    return { ...body, photo: { upload: await uploadFile(connection, body.sessionId, file) } };
   }
   if (body.type === "session-send" && body.files !== void 0) {
     const files = [];

@@ -13181,6 +13181,19 @@ function parseEnvoyReply(value) {
 function envoyLine(message) {
   return encode(message);
 }
+function orderPeerActions(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PEER_ACTIONS.length) {
+    return void 0;
+  }
+  if (!value.every((each) => PEER_ACTIONS.includes(each))) {
+    return void 0;
+  }
+  const asked = new Set(value);
+  if (asked.size !== value.length || asked.has("block") && asked.has("unblock")) {
+    return void 0;
+  }
+  return PEER_ACTIONS.filter((each) => asked.has(each));
+}
 function isUserId(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
@@ -13222,11 +13235,25 @@ function parseEnvoyLinkEvent(value) {
         messageId: raw.messageId,
         file: raw.file
       } : void 0;
+    case "envoy-peer-action": {
+      const actions = orderPeerActions(raw.actions);
+      const by = raw.by;
+      return isAccount(raw.account) && isLogin(raw.request) && isUserId(raw.chatId) && actions !== void 0 && (raw.revoke === void 0 || typeof raw.revoke === "boolean") && (raw.username === void 0 || typeof raw.username === "string" && USERNAME.test(raw.username)) && typeof by === "object" && by !== null && typeof by.press === "string" && PRESS_ID.test(by.press) && isUserId(by.userId) ? {
+        type: "envoy-peer-action",
+        account: raw.account,
+        request: raw.request,
+        chatId: raw.chatId,
+        actions,
+        ...raw.revoke === true && { revoke: true },
+        ...raw.username !== void 0 && { username: raw.username },
+        by: { press: by.press, userId: by.userId }
+      } : void 0;
+    }
     default:
       return void 0;
   }
 }
-var import_yaml2, ACCOUNT_NAME, BOT_NAME, EnvoyError, ACCOUNT_STATES, LOGIN_METHODS, LOGIN_ASKS, LOGIN_ID, API_HASH, LOGIN_ANSWER, REQUEST_TYPES;
+var import_yaml2, ACCOUNT_NAME, BOT_NAME, EnvoyError, ACCOUNT_STATES, LOGIN_METHODS, LOGIN_ASKS, LOGIN_ID, API_HASH, LOGIN_ANSWER, REQUEST_TYPES, PEER_ACTIONS, USERNAME, PRESS_ID, ENVOY_MEDIA_KINDS;
 var init_envoy = __esm({
   "src/shared/envoy.ts"() {
     "use strict";
@@ -13294,6 +13321,20 @@ var init_envoy = __esm({
     __name(isAccountInfo, "isAccountInfo");
     __name(parseEnvoyReply, "parseEnvoyReply");
     __name(envoyLine, "envoyLine");
+    PEER_ACTIONS = ["report-spam", "block", "delete-history", "unblock"];
+    USERNAME = /^[A-Za-z0-9_]{4,32}$/;
+    PRESS_ID = /^[A-Za-z0-9_-]{1,128}$/;
+    __name(orderPeerActions, "orderPeerActions");
+    ENVOY_MEDIA_KINDS = [
+      "photo",
+      "document",
+      "video",
+      "audio",
+      "voice",
+      "video_note",
+      "animation",
+      "sticker"
+    ];
     __name(isUserId, "isUserId");
     __name(parseEnvoyLinkEvent, "parseEnvoyLinkEvent");
   }
@@ -13778,18 +13819,18 @@ function parseAccess(value) {
   if (value === void 0 || value === "owner") {
     return "owner";
   }
-  if (value === "public") {
-    return "public";
+  if (value === "public" || value === "any") {
+    return value;
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return { error: 'access must be "owner", "public" or {users, dm, group, chats}' };
+    return { error: 'access must be "owner", "any", "public" or {users, dm, group, app, chats}' };
   }
   const map2 = value;
   const unknown = Object.keys(map2).filter(
-    (key) => !["users", "dm", "group", "chats"].includes(key)
+    (key) => !["users", "dm", "group", "app", "chats"].includes(key)
   );
   if (unknown.length > 0) {
-    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
+    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, app, chats)` };
   }
   const ids = /* @__PURE__ */ __name((key, positive) => {
     const list3 = map2[key] ?? [];
@@ -13808,12 +13849,18 @@ function parseAccess(value) {
   if (typeof chats === "string") {
     return { error: chats };
   }
-  for (const key of ["dm", "group"]) {
+  for (const key of ["dm", "group", "app"]) {
     if (map2[key] !== void 0 && typeof map2[key] !== "boolean") {
       return { error: `access.${key} must be true or false` };
     }
   }
-  return { users, dm: map2.dm === true, group: map2.group === true, chats };
+  return {
+    users,
+    dm: map2.dm === true,
+    group: map2.group === true,
+    ...map2.app === true && { app: true },
+    chats
+  };
 }
 function parseRate(value) {
   if (typeof value !== "string") {
@@ -15363,12 +15410,13 @@ var init_schedule = __esm({
 });
 
 // src/shared/secretary.ts
-var DEFAULT_SECRETARY_ROLE, DEFAULT_SECRETARY_REFUSAL;
+var DEFAULT_SECRETARY_ROLE, DEFAULT_SECRETARY_REFUSAL, BUSINESS_REPLY_WINDOW_MS;
 var init_secretary = __esm({
   "src/shared/secretary.ts"() {
     "use strict";
     DEFAULT_SECRETARY_ROLE = "secretary";
     DEFAULT_SECRETARY_REFUSAL = "Hello! This bot is a personal assistant for its owner's own account and can't work for other accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!";
+    BUSINESS_REPLY_WINDOW_MS = 24 * 60 * 60 * 1e3;
   }
 });
 
@@ -20101,6 +20149,7 @@ var init_client = __esm({
             ...message.access !== void 0 && { access: message.access },
             ...message.bots !== void 0 && { bots: message.bots },
             ...message.inline !== void 0 && { inline: message.inline },
+            ...message.botProfile !== void 0 && { botProfile: message.botProfile },
             ...message.allWatch !== void 0 && { allWatch: message.allWatch },
             ...message.claim !== void 0 && { claim: message.claim },
             ...message.runtimeSettings !== void 0 && {
@@ -20483,10 +20532,10 @@ async function connectOrStart(options) {
         continue;
       }
       if (scoped && exited.code !== null) {
-        const failure = classifyScopeFailure(await readFrom(options.logPath, logStart));
-        if (failure === "exists") {
+        const failure2 = classifyScopeFailure(await readFrom(options.logPath, logStart));
+        if (failure2 === "exists") {
           existing = true;
-        } else if (failure === "systemd-run") {
+        } else if (failure2 === "systemd-run") {
           await fallBack(`systemd-run exited with code ${exited.code}`);
           continue;
         }
@@ -20594,10 +20643,147 @@ var init_switchboard_env = __esm({
   }
 });
 
+// src/switchboard/lock.ts
+import { open as open2, readFile as readFile2, stat as stat3, unlink } from "node:fs/promises";
+import { connect as connect3 } from "node:net";
+async function acquireLock(lockPath, options = {}) {
+  const pid = options.pid ?? process.pid;
+  const isAlive = options.isAlive ?? processExists;
+  const isServing = options.isServing ?? (async () => false);
+  const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
+  const holderIsLive = /* @__PURE__ */ __name(async () => {
+    const info = await stat3(lockPath).catch(() => void 0);
+    if (info === void 0) {
+      return false;
+    }
+    const young = Date.now() - info.mtimeMs < graceMs;
+    const holder = await readPid(lockPath);
+    if (holder === void 0) {
+      return young;
+    }
+    if (!isAlive(holder)) {
+      return false;
+    }
+    return young || await isServing();
+  }, "holderIsLive");
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    if (await tryCreate(lockPath, pid)) {
+      return new Lock(lockPath, pid);
+    }
+    if (await holderIsLive()) {
+      return void 0;
+    }
+    await breakStaleLock(lockPath, pid, holderIsLive);
+  }
+  throw new Error(`could not acquire ${lockPath}`);
+}
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+function socketIsServing(socketPath, timeoutMs = 500) {
+  return new Promise((resolve) => {
+    const socket = connect3(socketPath);
+    const done = /* @__PURE__ */ __name((serving) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(serving);
+    }, "done");
+    const timer = setTimeout(() => done(false), timeoutMs);
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+}
+async function tryCreate(lockPath, pid) {
+  let handle;
+  try {
+    handle = await open2(lockPath, "wx", 384);
+  } catch (error) {
+    if (error.code === "EEXIST") {
+      return false;
+    }
+    throw error;
+  }
+  try {
+    await handle.writeFile(`${pid}
+`);
+  } finally {
+    await handle.close();
+  }
+  return true;
+}
+async function breakStaleLock(lockPath, pid, holderIsLive) {
+  const breakPath = `${lockPath}.break`;
+  if (!await tryCreate(breakPath, pid)) {
+    const info = await stat3(breakPath).catch(() => void 0);
+    if (info !== void 0 && Date.now() - info.mtimeMs > BREAK_STALE_MS) {
+      await unlink(breakPath).catch(() => {
+      });
+    }
+    await delay(10 + Math.random() * 40);
+    return;
+  }
+  try {
+    if (!await holderIsLive()) {
+      await unlink(lockPath).catch(() => {
+      });
+    }
+  } finally {
+    await unlink(breakPath).catch(() => {
+    });
+  }
+}
+async function readPid(file) {
+  const text3 = await readFile2(file, "utf8").catch(() => "");
+  const pid = Number.parseInt(text3.trim(), 10);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
+}
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+var DEFAULT_GRACE_MS, BREAK_STALE_MS, MAX_ATTEMPTS, Lock;
+var init_lock = __esm({
+  "src/switchboard/lock.ts"() {
+    "use strict";
+    DEFAULT_GRACE_MS = 1e4;
+    BREAK_STALE_MS = 1e4;
+    MAX_ATTEMPTS = 20;
+    Lock = class {
+      static {
+        __name(this, "Lock");
+      }
+      #path;
+      #pid;
+      constructor(path10, pid) {
+        this.#path = path10;
+        this.#pid = pid;
+      }
+      /** Removes the lock file if it still records this lock's PID. */
+      async release() {
+        if (await readPid(this.#path) === this.#pid) {
+          await unlink(this.#path).catch(() => {
+          });
+        }
+      }
+    };
+    __name(acquireLock, "acquireLock");
+    __name(processExists, "processExists");
+    __name(socketIsServing, "socketIsServing");
+    __name(tryCreate, "tryCreate");
+    __name(breakStaleLock, "breakStaleLock");
+    __name(readPid, "readPid");
+    __name(delay, "delay");
+  }
+});
+
 // src/envoy/library.ts
 import { spawn } from "node:child_process";
 import { existsSync as existsSync4 } from "node:fs";
-import { mkdir as mkdir2, readFile as readFile2, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile3, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir as homedir3 } from "node:os";
 import path7 from "node:path";
@@ -20614,15 +20800,14 @@ async function loadLibrary(dir = libraryDir(), beside = import.meta.url) {
     }
     try {
       const require2 = createRequire(base);
-      require2("better-sqlite3");
+      const Database = require2("better-sqlite3");
+      new Database(":memory:").close();
       return await importPackage(base, "@mtcute/node");
     } catch (error) {
       errors.push(error.message.split("\n")[0] ?? "");
     }
   }
-  throw new Error(
-    `the envoy's library (mtcute) can't be loaded${errors.length === 0 ? "" : ` (${errors.join("; ")})`}: run teleclaude envoy install`
-  );
+  throw new LibraryLoadError(errors.join("; "));
 }
 async function importPackage(base, name) {
   const require2 = createRequire(base);
@@ -20630,7 +20815,7 @@ async function importPackage(base, name) {
   for (let dir = path7.dirname(resolved); ; dir = path7.dirname(dir)) {
     const file = path7.join(dir, "package.json");
     if (existsSync4(file)) {
-      const manifest = JSON.parse(await readFile2(file, "utf8"));
+      const manifest = JSON.parse(await readFile3(file, "utf8"));
       if (manifest.name === name) {
         const entry = manifest.exports?.["."]?.import;
         const module = typeof entry === "string" ? entry : entry?.default;
@@ -20646,47 +20831,195 @@ function npmPath() {
   const beside = path7.join(path7.dirname(process.execPath), "npm");
   return existsSync4(beside) ? beside : "npm";
 }
+async function readMarker(dir) {
+  try {
+    const marker = JSON.parse(await readFile3(path7.join(dir, MARKER), "utf8"));
+    if (typeof marker === "object" && marker !== null && typeof marker.node === "string") {
+      return marker;
+    }
+  } catch {
+  }
+  return void 0;
+}
 async function installLibrary(options = { out: /* @__PURE__ */ __name(() => {
 }, "out") }) {
   const dir = options.dir ?? libraryDir();
+  const node = options.node ?? process.versions.modules;
   await mkdir2(dir, { recursive: true, mode: 448 });
-  const manifest = {
-    name: "teleclaude-envoy-library",
-    private: true,
-    description: "The library of teleclaude's envoy; installed by teleclaude envoy install.",
-    dependencies: LIBRARY_PACKAGES
-  };
-  const file = path7.join(dir, "package.json");
-  const before = existsSync4(file) ? await readFile2(file, "utf8") : void 0;
-  const text3 = `${JSON.stringify(manifest, null, 2)}
-`;
-  if (before !== text3) {
-    await writeFile(file, text3, { mode: 384 });
+  const lockFile = path7.join(dir, ".install.lock");
+  const lockOptions = { isServing: /* @__PURE__ */ __name(async () => true, "isServing"), ...options.lock };
+  let lock = await acquireLock(lockFile, lockOptions);
+  if (lock === void 0) {
+    options.out(`another install into ${dir} is under way: waiting for it`);
+    const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    while (lock === void 0) {
+      await sleep(LOCK_POLL_MS);
+      lock = await acquireLock(lockFile, lockOptions);
+    }
   }
-  options.out(
-    `installing ${Object.entries(LIBRARY_PACKAGES).map(([name, version]) => `${name}@${version}`).join(", ")} into ${dir}`
-  );
-  const npm = options.npm ?? npmPath();
-  const code = await (options.run ?? runProgram)(
-    npm,
-    ["install", "--omit=dev", "--no-audit", "--no-fund"],
+  try {
+    const manifest = {
+      name: "teleclaude-envoy-library",
+      private: true,
+      description: "The library of teleclaude's envoy; installed by teleclaude envoy install.",
+      dependencies: LIBRARY_PACKAGES
+    };
+    const file = path7.join(dir, "package.json");
+    const before = existsSync4(file) ? await readFile3(file, "utf8") : void 0;
+    const text3 = `${JSON.stringify(manifest, null, 2)}
+`;
+    if (before !== text3) {
+      await writeFile(file, text3, { mode: 384 });
+    }
+    const modules = path7.join(dir, "node_modules");
+    if (existsSync4(modules) && (await readMarker(dir))?.node !== node) {
+      options.out(`${modules} may be built for another Node: installing it afresh`);
+      await rm(path7.join(dir, MARKER), { force: true });
+      await rm(modules, { recursive: true, force: true });
+    }
+    options.out(
+      `installing ${Object.entries(LIBRARY_PACKAGES).map(([name, version]) => `${name}@${version}`).join(", ")} into ${dir}`
+    );
+    const npm = options.npm ?? npmPath();
+    const code = await (options.run ?? runProgram)(
+      npm,
+      ["install", "--omit=dev", "--no-audit", "--no-fund"],
+      dir
+    );
+    if (code !== 0) {
+      throw new Error(`npm install in ${dir} failed (exit ${code})`);
+    }
+    await (options.load ?? ((at) => loadLibrary(at, path7.join(at, "package.json"))))(dir);
+    const marker = { node, packages: { ...LIBRARY_PACKAGES } };
+    await writeFile(path7.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+`, {
+      mode: 384
+    });
+    options.out("the envoy's library is installed and loads");
+  } finally {
+    await lock.release();
+  }
+}
+async function installedVersion(dir, name) {
+  try {
+    const manifest = JSON.parse(
+      await readFile3(path7.join(dir, "node_modules", name, "package.json"), "utf8")
+    );
+    return typeof manifest.version === "string" ? manifest.version : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function probeNative(dir, run2) {
+  return run2(
+    process.execPath,
+    [
+      "-e",
+      'const D = require("node:module").createRequire(process.argv[1])("better-sqlite3"); new D(":memory:").close();',
+      path7.join(dir, "package.json")
+    ],
     dir
   );
-  if (code !== 0) {
-    throw new Error(`npm install in ${dir} failed (exit ${code})`);
-  }
-  await (options.load ?? ((at) => loadLibrary(at, path7.join(at, "package.json"))))(dir);
-  options.out("the envoy's library is installed and loads");
 }
-var LIBRARY_PACKAGES, runProgram;
+async function libraryMismatch(dir = libraryDir(), options = {}) {
+  if (!existsSync4(path7.join(dir, "package.json"))) {
+    return void 0;
+  }
+  for (const [name, pinned] of Object.entries(LIBRARY_PACKAGES)) {
+    const version = await installedVersion(dir, name);
+    if (version !== pinned) {
+      return version === void 0 ? `${name} isn't installed in ${dir}` : `${dir} holds ${name} ${version}, not ${pinned}`;
+    }
+  }
+  const node = options.node ?? process.versions.modules;
+  const marker = await readMarker(dir);
+  if (marker !== void 0 && marker.node !== node) {
+    return `${dir} was installed for another Node (ABI ${marker.node}, this one's ${node})`;
+  }
+  if (await probeNative(dir, options.run ?? runProgram) !== 0) {
+    return `better-sqlite3's native part in ${dir} doesn't load under this Node`;
+  }
+  return void 0;
+}
+function diskLibraryLoaderDeps(log, dir = libraryDir()) {
+  return {
+    load: /* @__PURE__ */ __name(() => loadLibrary(dir), "load"),
+    mismatch: /* @__PURE__ */ __name(() => libraryMismatch(dir), "mismatch"),
+    install: /* @__PURE__ */ __name(() => installLibrary({
+      dir,
+      out: log,
+      // Checked in a Node of its own: the envoy loads it once, after the install.
+      load: /* @__PURE__ */ __name(async (at) => {
+        if (await probeNative(at, runProgram) !== 0) {
+          throw new Error("better-sqlite3's native part doesn't load under this Node");
+        }
+      }, "load")
+    }), "install"),
+    log
+  };
+}
+function libraryLoader(deps) {
+  let attempted = false;
+  let installError;
+  const attempt = /* @__PURE__ */ __name(async (reason) => {
+    attempted = true;
+    deps.log(`installing the envoy's library by itself: ${reason}`);
+    try {
+      await deps.install();
+      deps.log("installed the envoy's library");
+    } catch (error) {
+      installError = error.message;
+      deps.log(`installing the envoy's library failed: ${installError}`);
+    }
+  }, "attempt");
+  const failure2 = /* @__PURE__ */ __name((error) => error instanceof LibraryLoadError && installError !== void 0 ? new LibraryLoadError(error.detail, installError) : error, "failure");
+  return async () => {
+    if (!attempted) {
+      const mismatch = await deps.mismatch().catch((error) => {
+        deps.log(`checking the envoy's library failed: ${error.message}`);
+        return void 0;
+      });
+      if (mismatch !== void 0) {
+        await attempt(mismatch);
+      }
+    }
+    try {
+      return await deps.load();
+    } catch (error) {
+      if (attempted) {
+        throw failure2(error);
+      }
+      await attempt(error instanceof LibraryLoadError ? error.detail : error.message);
+    }
+    try {
+      return await deps.load();
+    } catch (error) {
+      throw failure2(error);
+    }
+  };
+}
+var LIBRARY_PACKAGES, LibraryLoadError, runProgram, MARKER, LOCK_POLL_MS;
 var init_library = __esm({
   "src/envoy/library.ts"() {
     "use strict";
+    init_lock();
     LIBRARY_PACKAGES = {
       "@mtcute/node": "0.32.9",
       "better-sqlite3": "12.11.1"
     };
     __name(libraryDir, "libraryDir");
+    LibraryLoadError = class extends Error {
+      static {
+        __name(this, "LibraryLoadError");
+      }
+      detail;
+      constructor(detail, installError) {
+        super(
+          `the envoy's library (mtcute) can't be loaded${detail === "" ? "" : ` (${detail})`}${installError === void 0 ? "" : `, and installing it failed (${installError})`}: run teleclaude envoy install`
+        );
+        this.detail = detail;
+      }
+    };
     __name(loadLibrary, "loadLibrary");
     __name(importPackage, "importPackage");
     runProgram = /* @__PURE__ */ __name((file, args, cwd) => new Promise((resolve, reject) => {
@@ -20695,20 +21028,28 @@ var init_library = __esm({
       child.once("exit", (code) => resolve(code ?? 1));
     }), "runProgram");
     __name(npmPath, "npmPath");
+    MARKER = ".teleclaude-install.json";
+    __name(readMarker, "readMarker");
+    LOCK_POLL_MS = 500;
     __name(installLibrary, "installLibrary");
+    __name(installedVersion, "installedVersion");
+    __name(probeNative, "probeNative");
+    __name(libraryMismatch, "libraryMismatch");
+    __name(diskLibraryLoaderDeps, "diskLibraryLoaderDeps");
+    __name(libraryLoader, "libraryLoader");
   }
 });
 
 // src/shared/config-edit.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
-import { chmod as chmod2, open as open2, readFile as readFile3, rename, rm, stat as stat3 } from "node:fs/promises";
+import { chmod as chmod2, open as open3, readFile as readFile4, rename, rm as rm2, stat as stat4 } from "node:fs/promises";
 import path8 from "node:path";
 async function replaceFile(file, text3, mode) {
   const temp = path8.join(
     path8.dirname(file),
     `.${path8.basename(file)}.${randomBytes3(6).toString("hex")}.tmp`
   );
-  const handle = await open2(temp, "wx", 384);
+  const handle = await open3(temp, "wx", 384);
   try {
     await handle.writeFile(text3, "utf8");
     await handle.sync();
@@ -20719,7 +21060,7 @@ async function replaceFile(file, text3, mode) {
     await chmod2(temp, mode & 511);
     await rename(temp, file);
   } catch (error) {
-    await rm(temp, { force: true });
+    await rm2(temp, { force: true });
     throw error;
   }
 }
@@ -20793,143 +21134,6 @@ var init_switchboard = __esm({
     init_widgets();
     __name(targetPaths, "targetPaths");
     MAX_INSTRUCTIONS_BYTES = 64 * 1024;
-  }
-});
-
-// src/switchboard/lock.ts
-import { open as open3, readFile as readFile4, stat as stat4, unlink } from "node:fs/promises";
-import { connect as connect3 } from "node:net";
-async function acquireLock(lockPath, options = {}) {
-  const pid = options.pid ?? process.pid;
-  const isAlive = options.isAlive ?? processExists;
-  const isServing = options.isServing ?? (async () => false);
-  const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
-  const holderIsLive = /* @__PURE__ */ __name(async () => {
-    const info = await stat4(lockPath).catch(() => void 0);
-    if (info === void 0) {
-      return false;
-    }
-    const young = Date.now() - info.mtimeMs < graceMs;
-    const holder = await readPid(lockPath);
-    if (holder === void 0) {
-      return young;
-    }
-    if (!isAlive(holder)) {
-      return false;
-    }
-    return young || await isServing();
-  }, "holderIsLive");
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    if (await tryCreate(lockPath, pid)) {
-      return new Lock(lockPath, pid);
-    }
-    if (await holderIsLive()) {
-      return void 0;
-    }
-    await breakStaleLock(lockPath, pid, holderIsLive);
-  }
-  throw new Error(`could not acquire ${lockPath}`);
-}
-function processExists(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
-function socketIsServing(socketPath, timeoutMs = 500) {
-  return new Promise((resolve) => {
-    const socket = connect3(socketPath);
-    const done = /* @__PURE__ */ __name((serving) => {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(serving);
-    }, "done");
-    const timer = setTimeout(() => done(false), timeoutMs);
-    socket.once("connect", () => done(true));
-    socket.once("error", () => done(false));
-  });
-}
-async function tryCreate(lockPath, pid) {
-  let handle;
-  try {
-    handle = await open3(lockPath, "wx", 384);
-  } catch (error) {
-    if (error.code === "EEXIST") {
-      return false;
-    }
-    throw error;
-  }
-  try {
-    await handle.writeFile(`${pid}
-`);
-  } finally {
-    await handle.close();
-  }
-  return true;
-}
-async function breakStaleLock(lockPath, pid, holderIsLive) {
-  const breakPath = `${lockPath}.break`;
-  if (!await tryCreate(breakPath, pid)) {
-    const info = await stat4(breakPath).catch(() => void 0);
-    if (info !== void 0 && Date.now() - info.mtimeMs > BREAK_STALE_MS) {
-      await unlink(breakPath).catch(() => {
-      });
-    }
-    await delay(10 + Math.random() * 40);
-    return;
-  }
-  try {
-    if (!await holderIsLive()) {
-      await unlink(lockPath).catch(() => {
-      });
-    }
-  } finally {
-    await unlink(breakPath).catch(() => {
-    });
-  }
-}
-async function readPid(file) {
-  const text3 = await readFile4(file, "utf8").catch(() => "");
-  const pid = Number.parseInt(text3.trim(), 10);
-  return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
-}
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-var DEFAULT_GRACE_MS, BREAK_STALE_MS, MAX_ATTEMPTS, Lock;
-var init_lock = __esm({
-  "src/switchboard/lock.ts"() {
-    "use strict";
-    DEFAULT_GRACE_MS = 1e4;
-    BREAK_STALE_MS = 1e4;
-    MAX_ATTEMPTS = 20;
-    Lock = class {
-      static {
-        __name(this, "Lock");
-      }
-      #path;
-      #pid;
-      constructor(path10, pid) {
-        this.#path = path10;
-        this.#pid = pid;
-      }
-      /** Removes the lock file if it still records this lock's PID. */
-      async release() {
-        if (await readPid(this.#path) === this.#pid) {
-          await unlink(this.#path).catch(() => {
-          });
-        }
-      }
-    };
-    __name(acquireLock, "acquireLock");
-    __name(processExists, "processExists");
-    __name(socketIsServing, "socketIsServing");
-    __name(tryCreate, "tryCreate");
-    __name(breakStaleLock, "breakStaleLock");
-    __name(readPid, "readPid");
-    __name(delay, "delay");
   }
 });
 
@@ -21211,6 +21415,7 @@ var CACHE_SCHEMA_VERSION, MESSAGE_COLUMNS, MESSAGE_FIELDS, HistoryCache;
 var init_cache = __esm({
   "src/envoy/cache.ts"() {
     "use strict";
+    init_envoy();
     CACHE_SCHEMA_VERSION = 2;
     MESSAGE_COLUMNS = [
       ["chat_name", "TEXT"],
@@ -21337,6 +21542,14 @@ var init_cache = __esm({
           WHERE chat_id = ? AND message_id = ? AND note_kind IS NOT NULL`
         ).get(chatId2, messageId);
         return row === void 0 ? void 0 : messageOf(row).note;
+      }
+      /**
+       * A cached message's kind when it is one whose file the envoy downloads
+       * ({@link ENVOY_MEDIA_KINDS}); undefined when the cache has no such message.
+       */
+      media(chatId2, messageId) {
+        const row = this.#db.prepare("SELECT kind FROM envoy_messages WHERE chat_id = ? AND message_id = ?").get(chatId2, messageId);
+        return row !== void 0 && ENVOY_MEDIA_KINDS.includes(row.kind) ? row.kind : void 0;
       }
       /** A chat's fetched span; undefined when nothing of it was fetched yet. */
       span(chatId2) {
@@ -21520,6 +21733,159 @@ var init_logins = __esm({
   }
 });
 
+// src/envoy/peer-action.ts
+async function call(deps, method, chatId2, fn) {
+  let waited = false;
+  for (; ; ) {
+    try {
+      const result = await fn();
+      await deps.audit({ method, chatId: chatId2, outcome: "done" });
+      return result;
+    } catch (error) {
+      const code = telegramCode(error);
+      const seconds = floodSeconds(code);
+      if (seconds !== void 0 && !waited) {
+        waited = true;
+        await deps.audit({ method, chatId: chatId2, outcome: "flood-waited" });
+        deps.floodWait?.(seconds);
+        await deps.sleep(seconds * 1e3);
+        continue;
+      }
+      await deps.audit({
+        method,
+        chatId: chatId2,
+        outcome: error instanceof UnknownPeerError ? UNKNOWN_PEER : code ?? "failed"
+      });
+      throw error;
+    }
+  }
+}
+function failure(error) {
+  if (error instanceof UnknownPeerError) {
+    return { code: UNKNOWN_PEER, error: error.message };
+  }
+  const code = telegramCode(error);
+  return code === void 0 ? { code: "failed", error: error.message } : { code, error: `Telegram answered ${code}` };
+}
+async function ensurePeer(deps, run2) {
+  const unknown = new UnknownPeerError(run2.chatId);
+  if (await deps.client.knowsUser(run2.chatId)) {
+    return void 0;
+  }
+  if (run2.username === void 0) {
+    return { code: UNKNOWN_PEER, error: unknown.message };
+  }
+  const username = run2.username;
+  let found;
+  try {
+    found = await call(
+      deps,
+      "contacts.resolveUsername",
+      run2.chatId,
+      () => deps.client.resolveUsername(username)
+    );
+  } catch (error) {
+    const code = telegramCode(error);
+    return {
+      code: code ?? UNKNOWN_PEER,
+      error: `${unknown.message} (looking up @${username} failed${code === void 0 ? "" : `: ${code}`})`
+    };
+  }
+  if (found !== run2.chatId) {
+    return {
+      code: UNKNOWN_PEER,
+      error: `${unknown.message} (@${username} ${found === void 0 ? "names no user" : "names someone else now"})`
+    };
+  }
+  return void 0;
+}
+async function runPeerAction(deps, run2) {
+  const { chatId: chatId2 } = run2;
+  let missing;
+  try {
+    missing = await ensurePeer(deps, run2);
+  } catch (error) {
+    missing = failure(error);
+  }
+  if (missing !== void 0) {
+    return {
+      results: run2.actions.map((action) => ({ action, outcome: "failed", ...missing }))
+    };
+  }
+  const results = [];
+  let fatal;
+  for (const action of run2.actions) {
+    if (fatal !== void 0) {
+      const code = telegramCode(fatal) ?? "failed";
+      results.push({
+        action,
+        outcome: "failed",
+        code,
+        error: `not tried: the account's login is gone (${code})`
+      });
+      continue;
+    }
+    try {
+      switch (action) {
+        case "report-spam": {
+          const settings = await call(
+            deps,
+            "messages.getPeerSettings",
+            chatId2,
+            () => deps.client.peerSettings(chatId2)
+          );
+          const method = settings.reportSpam ? "messages.reportSpam" : "account.reportPeer";
+          await call(
+            deps,
+            method,
+            chatId2,
+            () => settings.reportSpam ? deps.client.reportSpam(chatId2) : deps.client.reportPeerSpam(chatId2)
+          );
+          results.push({ action, outcome: "done", method });
+          break;
+        }
+        case "block":
+          await call(deps, "contacts.block", chatId2, () => deps.client.block(chatId2));
+          results.push({ action, outcome: "done", method: "contacts.block" });
+          break;
+        case "delete-history":
+          await call(
+            deps,
+            "messages.deleteHistory",
+            chatId2,
+            () => deps.client.deleteHistory(chatId2, run2.revoke === true)
+          );
+          results.push({ action, outcome: "done", method: "messages.deleteHistory" });
+          break;
+        case "unblock":
+          await call(deps, "contacts.unblock", chatId2, () => deps.client.unblock(chatId2));
+          results.push({ action, outcome: "done", method: "contacts.unblock" });
+          break;
+      }
+    } catch (error) {
+      results.push({ action, outcome: "failed", ...failure(error) });
+      const code = telegramCode(error);
+      if (code !== void 0 && FATAL.test(code)) {
+        fatal = error;
+      }
+    }
+  }
+  return { results, ...fatal !== void 0 && { fatal } };
+}
+var UNKNOWN_PEER;
+var init_peer_action = __esm({
+  "src/envoy/peer-action.ts"() {
+    "use strict";
+    init_backfill();
+    init_telegram();
+    UNKNOWN_PEER = "UNKNOWN_PEER";
+    __name(call, "call");
+    __name(failure, "failure");
+    __name(ensurePeer, "ensurePeer");
+    __name(runPeerAction, "runPeerAction");
+  }
+});
+
 // src/envoy/envoy.ts
 import { createServer } from "node:net";
 import path9 from "node:path";
@@ -21628,6 +21994,7 @@ var init_envoy2 = __esm({
     init_backfill();
     init_cache();
     init_logins();
+    init_peer_action();
     init_telegram();
     __name(sleepFor, "sleepFor");
     STATE_OF_CODE = {
@@ -22250,10 +22617,128 @@ var init_envoy2 = __esm({
           }
           case "envoy-media":
             if (event.account === account) {
-              void this.#downloadNote(account, bot, event, parent);
+              void this.#downloadMedia(account, bot, event, parent);
+            }
+            return;
+          case "envoy-peer-action":
+            if (event.account === account) {
+              void this.#peerAction(account, bot, event, parent);
             }
             return;
         }
+      }
+      /**
+       * A spam flag's block and report, on the owner's press (docs/design/spam-filter.md#the-request):
+       * on a logged-in account whose bots include this one, the steps carried out in order and told
+       * back with `account-peer-action`. Each call is audited, by the bot and the owner's press; it
+       * runs in a server span, the child of the switchboard's, and each MTProto call's span is its
+       * child. Never a message's text, only ids.
+       */
+      async #peerAction(name, bot, event, parent) {
+        const by = { kind: "bot", bot, press: event.by.press, userId: event.by.userId };
+        const tell = /* @__PURE__ */ __name((results2, error) => this.#tellBot(name, bot, {
+          type: "account-peer-action",
+          request: event.request,
+          results: results2,
+          ...error !== void 0 && { error }
+        }).catch(
+          (failure2) => this.#deps.log(
+            `account ${name}: a block and report's outcome couldn't be told to ${bot}: ${failure2.message}`
+          )
+        ), "tell");
+        const refuse = /* @__PURE__ */ __name(async (error) => {
+          await this.#audit(name, {
+            action: "peer-action",
+            chatId: event.chatId,
+            by,
+            outcome: "refused"
+          });
+          this.#deps.log(`account ${name}: a block and report from ${bot} refused: ${error}`);
+          await tell([], error);
+        }, "refuse");
+        const account = this.#accounts.get(name);
+        if (this.#stopped || account === void 0 || !account.config.bots.includes(bot)) {
+          await refuse(`there is no account ${name} for ${bot} in ${this.#deps.paths.file}`);
+          return;
+        }
+        const client = account.client;
+        if (account.state.state !== "logged-in" || client === void 0) {
+          await refuse(`account ${name} isn't logged in (${account.state.state})`);
+          return;
+        }
+        if (event.chatId === account.userId) {
+          await refuse("the account's own chat is no one to block or report");
+          return;
+        }
+        const tracer = this.#deps.tracer;
+        const span = tracer?.start("peer action", {
+          kind: "server",
+          parent: parent ?? null,
+          attributes: {
+            "teleclaude.envoy.request": "envoy-peer-action",
+            "teleclaude.envoy.account": name,
+            "teleclaude.envoy.by": "bot",
+            "teleclaude.bot": bot,
+            "teleclaude.envoy.peer_action.actions": event.actions.join(",")
+          }
+        });
+        let waited = 0;
+        const sleep = this.#deps.sleep ?? sleepFor;
+        const work = /* @__PURE__ */ __name(() => runPeerAction(
+          {
+            client,
+            audit: /* @__PURE__ */ __name((call2) => this.#audit(name, {
+              action: call2.method,
+              chatId: call2.chatId,
+              by,
+              outcome: call2.outcome
+            }), "audit"),
+            sleep: /* @__PURE__ */ __name((ms) => sleep(ms, new AbortController().signal), "sleep"),
+            floodWait: /* @__PURE__ */ __name((seconds) => {
+              waited += seconds;
+              span?.setAttribute("teleclaude.telegram.flood_wait_s", waited);
+            }, "floodWait")
+          },
+          {
+            chatId: event.chatId,
+            actions: event.actions,
+            ...event.revoke === true && { revoke: true },
+            ...event.username !== void 0 && { username: event.username }
+          }
+        ), "work");
+        this.#deps.log(
+          `account ${name}: a block and report (${event.actions.join(", ")}) for ${bot}, on the owner's press`
+        );
+        let results;
+        try {
+          const outcome = await (span === void 0 || tracer === void 0 ? work() : tracer.run(span, work));
+          results = outcome.results;
+          if (outcome.fatal !== void 0) {
+            this.#failed(account, outcome.fatal);
+          }
+        } catch (error) {
+          const code = telegramCode(error) ?? "failed";
+          results = event.actions.map((action) => ({
+            action,
+            outcome: "failed",
+            code,
+            error: error.message
+          }));
+        }
+        const failed = results.some((result) => result.outcome !== "done");
+        span?.setAttribute(
+          "teleclaude.outcome",
+          failed ? results.find((result) => result.outcome !== "done")?.code ?? "failed" : "done"
+        );
+        if (failed) {
+          span?.setAttribute("error.type", "peer-action-failed");
+          span?.fail("peer-action-failed");
+        }
+        span?.end();
+        this.#deps.log(
+          `account ${name}: the block and report for ${bot}: ${results.map((result) => `${result.action} ${result.outcome}${result.code === void 0 ? "" : ` (${result.code})`}`).join(", ")}`
+        );
+        await tell(results);
       }
       /** An account's link to a bot closed: the logins and backfills under way through it end. */
       linkClosed(account, bot) {
@@ -22296,8 +22781,8 @@ var init_envoy2 = __esm({
             run: run2,
             step: { kind: "failed", error }
           }).catch(
-            (failure) => this.#deps.log(
-              `account ${name}: a backfill's refusal couldn't be told to ${bot}: ${failure.message}`
+            (failure2) => this.#deps.log(
+              `account ${name}: a backfill's refusal couldn't be told to ${bot}: ${failure2.message}`
             )
           );
         }, "refuse");
@@ -22386,13 +22871,15 @@ var init_envoy2 = __esm({
         this.#backfills.set(run2, { account: name, bot, abort, done });
       }
       /**
-       * Downloads a voice or video note a backfill fetched (the cache has it) for a bot, into the
-       * file the switchboard named; told back with `account-media`. Nothing else is downloaded.
+       * Downloads the file of a message a backfill fetched (the cache has it, of a kind
+       * {@link ENVOY_MEDIA_KINDS} names: a note to transcribe, or a photo, document and so on for the
+       * secretary role) for a bot, into the file the switchboard named; told back with
+       * `account-media`, with the file's MIME type and name. Nothing else is downloaded.
        */
-      async #downloadNote(name, bot, event, parent) {
+      async #downloadMedia(name, bot, event, parent) {
         const account = this.#accounts.get(name);
         const tracer = this.#deps.tracer;
-        const span = tracer?.start("download note", {
+        const span = tracer?.start("download media", {
           kind: "server",
           parent: parent ?? null,
           attributes: {
@@ -22403,6 +22890,7 @@ var init_envoy2 = __esm({
         });
         let outcome = "done";
         let error;
+        let file = {};
         try {
           if (account === void 0 || !account.config.bots.includes(bot)) {
             throw new Error(`there is no account ${name} for ${bot}`);
@@ -22411,16 +22899,18 @@ var init_envoy2 = __esm({
           if (account.state.state !== "logged-in" || client === void 0) {
             throw new Error(`account ${name} isn't logged in (${account.state.state})`);
           }
-          if (account.cache?.note(event.chatId, event.messageId) === void 0) {
+          const kind = account.cache?.media(event.chatId, event.messageId);
+          if (kind === void 0) {
             throw new Error(
-              `message ${event.messageId} in chat ${event.chatId} is no voice or video note a backfill fetched`
+              `message ${event.messageId} in chat ${event.chatId} is no message with a file a backfill fetched`
             );
           }
-          const work = /* @__PURE__ */ __name(() => client.downloadNote(event.chatId, event.messageId, event.file), "work");
-          await (span === void 0 || tracer === void 0 ? work() : tracer.run(span, work));
-        } catch (failure) {
-          outcome = telegramCode(failure) ?? "failed";
-          error = telegramCode(failure) ?? failure.message;
+          span?.setAttribute("teleclaude.media.kind", kind);
+          const work = /* @__PURE__ */ __name(() => client.downloadMedia(event.chatId, event.messageId, event.file), "work");
+          file = await (span === void 0 || tracer === void 0 ? work() : tracer.run(span, work));
+        } catch (failure2) {
+          outcome = telegramCode(failure2) ?? "failed";
+          error = telegramCode(failure2) ?? failure2.message;
           span?.setAttribute("error.type", outcome);
           span?.fail(outcome);
         }
@@ -22437,10 +22927,12 @@ var init_envoy2 = __esm({
           type: "account-media",
           request: event.request,
           ok: error === void 0,
-          ...error !== void 0 && { error }
+          ...error !== void 0 && { error },
+          ...error === void 0 && file.mime !== void 0 && { mime: file.mime },
+          ...error === void 0 && file.fileName !== void 0 && { fileName: file.fileName }
         }).catch(
-          (failure) => this.#deps.log(
-            `account ${name}: a download's end couldn't be told to ${bot}: ${failure.message}`
+          (failure2) => this.#deps.log(
+            `account ${name}: a download's end couldn't be told to ${bot}: ${failure2.message}`
           )
         );
       }
@@ -23091,11 +23583,13 @@ var init_links = __esm({
           return;
         }
         entry.state = state;
-        for (const link of entry.links.values()) {
-          if (link.connection !== void 0) {
-            void this.#tell(account, entry, link);
+        void (async () => {
+          for (const link of entry.links.values()) {
+            if (link.connection !== void 0) {
+              await this.#tell(account, entry, link);
+            }
           }
-        }
+        })();
       }
       /** The account's links, as the status tells them. */
       info(account) {
@@ -23216,15 +23710,24 @@ var init_links = __esm({
         if (connection === void 0) {
           return;
         }
+        const state = entry.state;
+        const announce = entry.announced !== state.state;
+        if (announce) {
+          entry.announced = state.state;
+        }
         try {
           await connection.request({
             type: "account-state",
             sessionId: envoyLinkKey(account),
             account,
-            state: entry.state.state,
-            ...entry.state.until !== void 0 && { until: entry.state.until }
+            state: state.state,
+            ...state.until !== void 0 && { until: state.until },
+            ...!announce && { toldElsewhere: true }
           });
         } catch (error) {
+          if (announce && entry.announced === state.state) {
+            delete entry.announced;
+          }
           this.#deps.log(
             `account ${account}: telling ${link.bot} its state failed: ${error.message}`
           );
@@ -23235,7 +23738,7 @@ var init_links = __esm({
 });
 
 // src/envoy/mtcute.ts
-import { open as open4, rm as rm2 } from "node:fs/promises";
+import { open as open4, rm as rm3 } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 function errorCodeName(message) {
   return message.replace(/_\d+$/, "").replace(/[^A-Z0-9_]/g, "").slice(0, 64) || "UNKNOWN";
@@ -23536,7 +24039,7 @@ var init_mtcute = __esm({
           throw mapped(error);
         }
       }
-      async downloadNote(chatId2, messageId, file) {
+      async downloadMedia(chatId2, messageId, file) {
         await this.#connect();
         const peer = await this.#peer(chatId2);
         let media;
@@ -23546,18 +24049,94 @@ var init_mtcute = __esm({
         } catch (error) {
           throw mapped(error);
         }
-        if (media === null || !(media.type === "voice" || media.type === "video" && media.isRound)) {
-          throw new Error(`message ${messageId} in chat ${chatId2} has no voice or video note`);
+        if (media === null || !(media.type === "photo" || media.type === "document" || media.type === "video" || media.type === "audio" || media.type === "voice" || media.type === "sticker")) {
+          throw new Error(`message ${messageId} in chat ${chatId2} has no file to download`);
         }
+        const described = media;
+        const mime = media.type === "photo" ? "image/jpeg" : typeof described.mimeType === "string" && described.mimeType !== "" ? described.mimeType : void 0;
+        const fileName = typeof described.fileName === "string" && described.fileName !== "" ? described.fileName : void 0;
         const out2 = await open4(file, "wx", 384);
         try {
           await pipeline(this.#tg.downloadAsNodeStream(media), out2.createWriteStream());
         } catch (error) {
-          await rm2(file, { force: true });
+          await rm3(file, { force: true });
           throw mapped(error);
         } finally {
           await out2.close().catch(() => void 0);
         }
+        return {
+          ...mime !== void 0 && { mime },
+          ...fileName !== void 0 && { fileName }
+        };
+      }
+      /** A user's peer from the library's storage only (see {@link #peer}); another kind is refused. */
+      async #userPeer(userId) {
+        const peer = await this.#peer(userId);
+        if (peer._ !== "inputPeerUser") {
+          throw new Error(`chat ${userId} is not a private chat with a user`);
+        }
+        return peer;
+      }
+      /** A raw call, its error mapped to Telegram's code. */
+      async #call(work) {
+        await this.#connect();
+        try {
+          return await work();
+        } catch (error) {
+          throw mapped(error);
+        }
+      }
+      async knowsUser(userId) {
+        await this.#connect();
+        try {
+          const peer = await this.#tg.storage.peers.getById(userId);
+          return peer?._ === "inputPeerUser";
+        } catch (error) {
+          throw mapped(error);
+        }
+      }
+      async resolveUsername(username) {
+        return this.#call(async () => {
+          const resolved = await this.#tg.call({ _: "contacts.resolveUsername", username });
+          await this.#tg.storage.peers.updatePeersFrom(resolved);
+          return resolved.peer._ === "peerUser" ? resolved.peer.userId : void 0;
+        });
+      }
+      async peerSettings(userId) {
+        const peer = await this.#userPeer(userId);
+        return this.#call(async () => {
+          const got = await this.#tg.call({ _: "messages.getPeerSettings", peer });
+          return { reportSpam: got.settings.reportSpam === true };
+        });
+      }
+      async reportSpam(userId) {
+        const peer = await this.#userPeer(userId);
+        await this.#call(() => this.#tg.call({ _: "messages.reportSpam", peer }));
+      }
+      async reportPeerSpam(userId) {
+        const peer = await this.#userPeer(userId);
+        await this.#call(
+          () => this.#tg.call({
+            _: "account.reportPeer",
+            peer,
+            reason: { _: "inputReportReasonSpam" },
+            message: ""
+          })
+        );
+      }
+      async block(userId) {
+        const peer = await this.#userPeer(userId);
+        await this.#call(() => this.#tg.call({ _: "contacts.block", id: peer }));
+      }
+      async unblock(userId) {
+        const peer = await this.#userPeer(userId);
+        await this.#call(() => this.#tg.call({ _: "contacts.unblock", id: peer }));
+      }
+      async deleteHistory(userId, revoke) {
+        const peer = await this.#userPeer(userId);
+        await this.#call(
+          () => this.#tg.deleteHistory(peer, { mode: revoke ? "revoke" : "delete", maxId: 0 })
+        );
       }
       async database() {
         await this.#connect();
@@ -23578,7 +24157,7 @@ __export(run_exports, {
   runEnvoy: () => runEnvoy
 });
 import { watch } from "node:fs";
-import { appendFile as appendFile2, chmod as chmod3, lstat as lstat2, mkdir as mkdir3, readFile as readFile5, rename as rename2, rm as rm3 } from "node:fs/promises";
+import { appendFile as appendFile2, chmod as chmod3, lstat as lstat2, mkdir as mkdir3, readFile as readFile5, rename as rename2, rm as rm4 } from "node:fs/promises";
 import { homedir as homedir4, hostname as hostname2, userInfo as userInfo2 } from "node:os";
 async function envoyTracer(version, log) {
   const telemetry = await configuredTracing(void 0, log);
@@ -23631,11 +24210,12 @@ async function runEnvoy() {
     return 0;
   }
   try {
-    await rm3(paths.socket, { force: true });
+    await rm4(paths.socket, { force: true });
     const version = readBuild().version;
     const tracer = await envoyTracer(version, log);
     traceProcessRequests(() => tracer);
     let library;
+    const loadLibrary2 = libraryLoader(diskLibraryLoaderDeps(log));
     const links = new Links({
       connect: connectBot,
       version,
@@ -23655,7 +24235,7 @@ async function runEnvoy() {
       tracer,
       links,
       library: /* @__PURE__ */ __name(() => {
-        library ??= loadLibrary().then(mtcuteLibrary).catch((error) => {
+        library ??= loadLibrary2().then(mtcuteLibrary).catch((error) => {
           library = void 0;
           throw error;
         });
@@ -23691,7 +24271,7 @@ async function runEnvoy() {
     watcher.close();
     await envoy.stop();
     server.close();
-    await rm3(paths.socket, { force: true });
+    await rm4(paths.socket, { force: true });
     log("stopped");
     return 0;
   } finally {
@@ -23746,7 +24326,7 @@ var init_run = __esm({
       write: /* @__PURE__ */ __name((file, text3) => replaceFile(file, text3, 384), "write"),
       append: /* @__PURE__ */ __name((file, text3) => appendFile2(file, text3, { mode: 384 }), "append"),
       // Never follows a link: a link in its place goes, not what it points at.
-      remove: /* @__PURE__ */ __name((file) => rm3(file, { force: true }), "remove"),
+      remove: /* @__PURE__ */ __name((file) => rm4(file, { force: true }), "remove"),
       mkdir: /* @__PURE__ */ __name(async (dir) => {
         await mkdir3(dir, { recursive: true, mode: 448 });
       }, "mkdir"),
@@ -23757,7 +24337,7 @@ var init_run = __esm({
         }
         await rename2(from, to);
       }, "rename"),
-      removeTree: /* @__PURE__ */ __name((dir) => rm3(dir, { recursive: true, force: true }), "removeTree")
+      removeTree: /* @__PURE__ */ __name((dir) => rm4(dir, { recursive: true, force: true }), "removeTree")
     };
     __name(envoyTracer, "envoyTracer");
     __name(connectBot, "connectBot");
@@ -24176,7 +24756,8 @@ var ENVOY_USAGE = `Usage:
   teleclaude envoy stop
       Stop it; the next login, or a runner whose bots use an account, starts it again.
   teleclaude envoy install
-      Install its library (mtcute, with its native SQLite) for this Node, with npm.
+      Install its library (mtcute, with its native SQLite) for this Node, with npm. The envoy
+      does it by itself when it can't load it (after an upgrade); this is the manual way.
   teleclaude envoy run
       Run it here, in the foreground.
 

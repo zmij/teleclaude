@@ -7543,6 +7543,8 @@ var require_dist = __commonJS({
 var MAX_CHANNEL_PAYLOAD = 64 * 1024;
 
 // src/extension-sdk/index.ts
+var HELPER_SHOWN_DATA = 32 * 1024;
+var MUTE_MAX_MS = 366 * 24 * 60 * 60 * 1e3;
 function defineExtension(definition) {
   return definition;
 }
@@ -7684,6 +7686,9 @@ var DIGEST_MAX_AGE_MS = 7 * 24 * 60 * 6e4;
 
 // src/shared/schedule.ts
 var DAY_MINUTES = 24 * 60;
+
+// src/shared/secretary.ts
+var BUSINESS_REPLY_WINDOW_MS = 24 * 60 * 60 * 1e3;
 
 // src/shared/share.ts
 import { execFile } from "node:child_process";

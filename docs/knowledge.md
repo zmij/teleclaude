@@ -181,6 +181,9 @@ sessions with your rights.
 
 A small model (`model`, `haiku` by default) reads each conversation's new messages once the
 conversation has been quiet for `debounce` (1 minute by default), or at once when 30 are waiting.
+A batch is at most what the model is shown in full (32 KiB of data, with the vocabulary and the
+live concerns): when long messages make 30 too many, it takes the first ones that fit and the rest
+go in the next batch, right after it.
 It is given the vocabulary and the conversation's live concerns, and returns concerns to add, ones
 that supersede live ones, ones that ended (only of kinds whose lifetime is `judged`), and kinds to
 propose. Its answer is checked before anything is stored.
@@ -385,8 +388,9 @@ that is. A project with no kinds yet is told so: the model could only propose ki
   A note in a chat that `secretary.exclude` now names is never fetched either.
 - **How:** one conversation (a chat's topic or thread, the sessions a message is between, or
   one of your secretary chats) at a
-  time, its messages in time order, in batches of 30, through the same extractor, vocabulary and
-  checks as the live path. The parties are the messages' senders: for the bot's own messages, the
+  time, its messages in time order, in batches of 30 (split, one part after another, when long
+  messages make them more than the model is shown in full), through the same extractor,
+  vocabulary and checks as the live path. The parties are the messages' senders: for the bot's own messages, the
   session it sent them for (recorded with them since schema 64; older ones are the bot's), and for
   a message between sessions its recipients and the roles it went to as well. Everything is noted at the messages' own times: a concern is
   first and last seen when its messages were sent, and the lifetimes run as they would have then
@@ -407,6 +411,161 @@ that is. A project with no kinds yet is told so: the model could only propose ki
 `/teleclaude status` shows a running backfill. The pace, the batch size, the retry and the number
 of failures are chosen here, to be confirmed.
 
+## Spam filter
+
+A project with `spam:` screens the messages it collects as they arrive, with a naive Bayes
+classifier the bot keeps (one per bot, in `knowledge.sqlite`); the design is
+[A spam filter in knowledge](design/spam-filter.md). Off unless a project turns it on.
+
+```yaml
+projects:
+  family:
+    chats: [-1001234567890]
+    collect: [all]
+    spam: # or true, for these defaults
+      thresholds: { spam: 0.9, clean: 0.2 } # a score at or above spam is spam, at or below clean is clean, between them unsure
+      min-labels: 50 # weighted labels of each class the classifier needs before its verdicts count
+      hold: owner-confirmed # holding starts once you have labelled spam; the only value so far
+      ask-below: 0.5 # the model's labels below this confidence are asked about, like unsure ones
+      model-weight: 0.5 # what one of the model's labels weighs in training (yours weigh 1)
+      admin-weight: 0.75 # what a group administrator's label weighs; not below model-weight
+      trust-labelled-senders: true # a sender you labelled not spam is not asked about again
+      flags:
+        groups: # where a group's flags go; elsewhere they go to your private chat
+          -1001234567890: { chat: -1009876543210, topic: 12 } # its administrators' chat (and topic)
+      actions: # the flag's action buttons, each ask (a button) or off; nothing is ever done without a press
+        delete: ask # 🗑 delete the flagged messages (in secretary chats, through chat automation)
+        ban: ask # ⛔ ban the sender from the group, deleting the flagged messages with it
+        mute: off # 🔇 mute the sender in a supergroup; off unless you turn it on
+        mute-for: forever # how long a mute lasts: forever (until undone), or 1m to 366d, such as 30m, 12h, 1d, 1w
+        revoke: ask # 🔒 in the bot's private chat, take the sender's access away, as /revoke does
+        block-and-report: ask # ⛔ in secretary chats, report the sender as spam and block them through your own login (the envoy)
+```
+
+- **What is screened:** what the project collects, from anyone but you: people with access, bots,
+  posts on behalf of a channel or by an anonymous administrator. Not strangers' messages (they
+  never reach knowledge; [`spam.routing`](#strangers-messages) screens them on their way to a
+  model), not the linked channel's automatic forwards, not what
+  [excludes](#excludes) keep out. In [secretary chats](#secretary-chats), the other side's
+  messages, when the project collecting `secretary` has `spam:`; besides what any message
+  carries (links, mentions, a forward, an inline bot, the sender's Premium and username), the
+  filter learns whether the record holds anything earlier of the chat and whether you ever
+  wrote there.
+- **The mark:** the verdict (`spam`, `unsure` or `clean`) and its score are stored with the message
+  and shown to sessions, on the message and in history. It is a statistical guess, not a fact. A
+  message with no mark wasn't screened: until the classifier holds enough labels, it gives no
+  verdict and marks nothing.
+- **Spam is kept out of knowledge:** a message marked spam is never extracted, live or by a
+  backfill, unless you labelled it not spam.
+- **Holding:** once you have labelled spam, a message marked spam on its way to a session or a
+  helper from someone without access waits until it is labelled otherwise. People with access are
+  marked, never held.
+- **The model labels:** the extraction pass that reads a batch also labels each screened message
+  in it spam, ham or unsure, with a confidence and, for spam, a reason (ad, scam, phishing,
+  crypto, adult, impersonation, flood, other), in the same call. Its labels train the classifier
+  at `model-weight`; it draws no concern from a message it labels spam. A backfill labels the
+  history it reads the same way, and asks nothing: where the model and the filter disagree, the
+  Spam page lists it.
+- **When you are asked:** a model label that is unsure or below `ask-below`, or one that strongly
+  disagrees with the filter's verdict (clean against a sure spam label, spam against a sure ham
+  one), raises a flag, one per sender and chat, sent silently: 🛡 Spam?, where and from whom, the
+  filter's and the model's views and a short excerpt, with ✅ Not spam and 🚫 Spam. People with
+  access are asked only where the filter and the model agree it is spam, so in practice the flags
+  are about bots, channel posts and the other side of secretary chats. A spam label both agree
+  on is only counted. A press edits the flag to what was done.
+- **Your label wins:** it trains the classifier at full weight and withdraws the model's labels on
+  the same sender in that chat that disagree with it. ✅ Not spam hands over the messages the
+  filter held; 🚫 Spam ends the concerns drawn only from those messages.
+- **Group administrators:** a group's flags go to `flags.groups` (its administrators' chat or
+  topic) when set. An administrator's press labels at `admin-weight`, in that group only; the bot
+  asks Telegram at the press whether they administer it. Your label overrides theirs.
+- **Acting on spam:** below the labels, a flag offers what `actions` turns on and the bot may do
+  there, asked of Telegram when the flag is sent: in a group 🗑 Delete messages (the bot needs to be
+  an administrator who may delete messages), ⛔ Ban (one who may ban users; a channel posting is
+  banned as a channel) and 🔇 Mute (supergroups only); in the bot's private chat 🗑 Delete messages
+  and, for someone with access, 🔒 Revoke access; in a [secretary chat](secretary.md#spam) 🗑
+  Delete messages through chat automation, where your connection lets the bot delete all
+  messages (Telegram's `can_delete_all_messages`; the right to delete only its own sent messages
+  isn't enough, the messages being the other side's), and ⛔ Block and report through your own
+  login (the [envoy](envoy.md)), when `actions.block-and-report` is `ask` and your login is bound
+  and logged in, its second press choosing Report and block or Block only. A line says which right
+  the bot lacks for an action it can't offer, or that Block and report needs your login (`/envoy`). Each takes two presses: the first turns the flag into the question (what
+  will happen, what can't be undone), the second does it, and the flag then says what was done and
+  what couldn't be. An action labels the messages spam, as 🚫 Spam would. A mute lasts
+  `actions.mute-for`: `forever` (the default) mutes until undone; a duration mutes until it runs
+  out, and the flag says for how long and until when ("🔇 Muted for 1 day: … until 2026-12-23
+  14:05 UTC or undone sooner"). In `mute-for`, `s`, `m` and `h` are seconds, minutes and hours,
+  `d`, `w` and `y` days, weeks and years (365 days); it must be from 1 minute to 366 days, since
+  Telegram takes a mute outside that as forever, and a value outside is refused when the config
+  is read. Ban and Mute leave an ↩️ Undo button, which lifts a mute for a time sooner too (and
+  does no harm once it ran out); a deletion can't be undone (Telegram deletes only messages under 48 hours old,
+  and the bot's record keeps them, marked deleted). In a secretary chat, a deletion Telegram
+  refuses (over 48 hours, say) is shown on the flag as Telegram gave it, with how many of the
+  messages were older than that. Ban deletes the flagged messages too, where the
+  bot and the presser may delete.
+- **Who may act:** you; on a group's flag, that group's administrators, each action only with the
+  right it needs there (asked of Telegram at the press: deleting messages for 🗑, banning users
+  for ⛔ and 🔇; in a basic group any administrator). Revoke access, and anything on a secretary
+  chat's flag, is yours only. The switchboard checks the press, the presser's and the bot's (or
+  your connection's) rights again, and that the messages are the sender's (in a secretary chat,
+  the other side's there, as secretary mode's record keeps them), before it acts; a right the bot
+  lost meanwhile takes the button away and the flag says why. Every action is recorded with the
+  [admin tools'](admin.md), with who pressed it.
+- You label strangers' messages from their access request ([below](#strangers-messages)).
+  `spam:`'s keys `drift-sample` and `signals` are refused until they are built;
+  `actions.automatic` takes only `[]`.
+
+`/concerns` shows a 🛡 Spam page: the thresholds, the classifier's labels by source, how often the
+model agrees with the filter and with you, administrators' agreement per group, the flags, and
+the backfill's disagreements. `/concerns spam` prints it, and:
+
+- `/concerns spam label <chat> <sender> spam|ham` labels what the sender wrote in a chat
+  (`secretary:<chat>` for a secretary chat), as your label.
+- `/concerns spam forget <chat>` drops the labels drawn from a chat.
+- `/concerns spam reset` drops every label, after a confirmation.
+
+`/teleclaude status` adds a line: whether each screening project's classifier is trained, the
+labels it holds, and whether holding has started.
+
+### Strangers' messages
+
+`spam.routing`, one flag for the whole bot, screens strangers' messages on every path that hands
+them to a model outside knowledge, with the same classifier. It needs the extension on, not a
+project collecting or screening anything. Off unless you turn it on.
+
+```yaml
+knowledge:
+  spam:
+    routing: true # or the long form, with these defaults:
+    # routing:
+    #   spam: hold # or drop (kept, never handed over), or mark (handed over, marked)
+    #   label-unsure: off # the only value so far
+    #   access-requests: as-usual # the only value so far
+    #   with-access: mark # people with access on watch paths: marked, never held
+```
+
+- **Who is a stranger:** in the bot's chats, someone with no access to it (not you, not a person
+  you gave access, not a peer bot you allowed); the linked channel's posts that Telegram forwards
+  into its discussion group count too. In [secretary chats](#secretary-chats), the other side of a
+  chat you never wrote in and that `secretary.chats` doesn't list, unless you labelled them not
+  spam. Bots and posts on behalf of a channel are left to the projects' `spam:`.
+- **The paths:** a watched hashtag's helper (a tag's `stranger:` route, or a `triage` tag's own
+  helper), a watched topic's `stranger:` route, the triage and delegate helpers of `dms:`, the
+  front desk and other sessions, and secretary chats routed to the secretary role. A stranger's
+  message that reaches no model (one that only raises an access request, say) isn't screened.
+- **What happens:** spam is held, once you have labelled spam at least once, as in a project: kept
+  and marked, handed over when labelled not spam. `drop` keeps it and never hands it over; `mark`
+  hands it over marked. `unsure` goes on marked. Until the classifier holds 50 weighted labels of
+  each class (thresholds 0.9 and 0.2, a project's defaults), nothing is marked.
+- **People with access** on a watch path (`from: all`) are screened and marked, never held or
+  dropped; on other paths they aren't screened by this flag.
+- **🚫 Spam on the access request:** the request a stranger's message raises gains 🚫 Spam beside
+  Deny, while the flag is on (or a project screens the chat the request came from). One press
+  denies them and labels their attempts spam for the classifier: the messages that addressed the
+  bot and those a watched tag or topic took, as the store keeps them (without Telegram's entities,
+  so links count only as words). The request then says so, and ✅ Not spam takes the label back,
+  handing over a message the label held.
+
 ## Configuration
 
 ```yaml
@@ -418,6 +577,8 @@ telegram:
         debounce: 1m # a conversation is read once quiet this long (90s, 2m, 1h)
         idle-after: 7d # an until-closed concern ends when its conversation is idle this long
         transcribe-live: false # true: voice notes are transcribed before they are read (see Voice notes)
+        spam:
+          routing: true # screen strangers' messages before a model reads them (see Strangers' messages); default off
         exclude: # never extracted, in any project (see Excludes)
           chats: ["@some_group"]
           senders: [bots]
@@ -436,6 +597,7 @@ telegram:
           family:
             chats: [-1001234567890] # the chats this project holds
             collect: [all]
+            spam: true # screen what it collects for spam (see Spam filter); a map sets its keys
           personal:
             collect: [secretary] # your own private chats in secretary mode; one project at most
 ```

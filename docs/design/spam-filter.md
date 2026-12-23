@@ -160,7 +160,7 @@ marked layer 225). Quotes are Telegram's words; **inferred** marks a reading of 
   of messages to delete. All messages must be from the same chat. See deleteMessage for
   limitations": 48 hours.
   - Inferred, not stated: whether the deletion is for both sides of the chat or only the owner's.
-    Step 1 checks it on a test account.
+    Checked live during rollout ([Steps](#steps)): on the owner's press, behind the opt-in.
 - **No block, no report, no deleting a chat's history** for a business account: the page has no
   such method.
 - Nothing in a business message says whether the sender is one of the owner's contacts.
@@ -185,7 +185,7 @@ can't.
 - **Inferred:** the apps' "Report spam" in that bar reports, blocks and clears the chat at once;
   the API keeps the three apart.
 - The pages list errors (`PEER_ID_INVALID`, `INPUT_USER_DEACTIVATED`, …) but not what
-  `messages.reportSpam` answers when `report_spam` isn't set. Step 1 checks it.
+  `messages.reportSpam` answers when `report_spam` isn't set. Checked live during rollout, on the owner's press behind the opt-in.
 
 **In short:**
 
@@ -218,6 +218,12 @@ What the design builds on, as the code has it (`extensions/knowledge/knowledge.t
 - **Batched per conversation,** after `debounce` (1 minute by default) of quiet, or at once at 30
   messages; each message's text cut at 2,000 characters; the answer is untrusted JSON, checked by
   `checkExtraction` before anything is stored.
+- **Sized to what the helper is shown:** the plugin shows a helper at most 32 KiB of an ask's data
+  as JSON (`HELPER_SHOWN_DATA` in the extension SDK, the plugin's `MAX_SHOWN_BODY`) and cuts the
+  rest, so the extractor never relies on the cut: a batch takes the first messages whose data
+  (`JSON.stringify`, as the plugin measures it) fits (`fittingCount`), and the rest go first in the
+  next batch, at once; a backfill's batch goes in parts, one after another. A message too long to
+  fit with the vocabulary and live concerns goes alone.
 - [Model tools](model-tools.md) moves model calls to runners' harness hosts ("Every model call is
   made in a harness host, and harness hosts live in runners"). The spam labels ride on whatever
   path the extractor uses, so they follow it when it moves; nothing here depends on which.
@@ -293,15 +299,24 @@ defines. The `path` attribute of the [metrics](#telemetry) takes one value per s
 
 - **Groups, supergroups and forum topics** a project holds: with `collect: [all]`, every incoming
   message from anyone (people with access, bots, posts on behalf of a channel) that reaches
-  knowledge; with `addressed` or `watch`, only those. Not the bot's own, not the owner's, and not
-  the linked channel's automatic forwards (`is_automatic_forward`: the group's own channel).
-  Knowledge never collects people without access, so their messages aren't screened either (they
-  never reach a session or an extension, except through a `from: all` hashtag watch, which
-  knowledge collects as `watch`).
-- Read from the code at the time of writing (step 1 confirms): a message whose sender is a bot
-  isn't counted as a stranger's, so a spam bot in a group, and a post sent on behalf of a channel
-  (whose `from` is Telegram's service bot), reach `observe` and a project collecting `all`, unless
-  it excludes bots. Screening covers them there.
+  knowledge; with `addressed` or `watch`, only those. Not the bot's own. The owner's messages and
+  the linked channel's automatic forwards (`is_automatic_forward`: the group's own channel) do
+  reach `observe` and are collected (no collection rule leaves them out); the screener skips them
+  by a rule of its own. Knowledge never collects people without access, so their messages aren't
+  screened either: they never reach an extension, `from: all` watches included (the `stranger`
+  test in `app.ts` keeps them from `observe` whatever path delivered them).
+- What step 1 read from the code: a message whose sender is a bot isn't counted as a stranger's,
+  so **any** bot in a group (not only peers the owner allowed), a post sent on behalf of a channel
+  and an anonymous administrator's message (whose `from` is Telegram's service bot,
+  `Channel_Bot` or `GroupAnonymousBot`) reach `observe` and a project collecting `all`; so does a
+  person with DM-only access writing in a group. Screening covers them there. The chat they post
+  as (`sender_chat`) is passed to extensions from step 3 on, and the classifier keeps such posts'
+  labels under that chat, not under the service bot all of them share. Knowledge's bot exclude is
+  section-wide (`extensions.knowledge.exclude.senders: [bots]`), not per project, and drops those
+  posts too. Automatic forwards come from Telegram's service account (777000), which isn't a
+  bot, so they count as strangers' and stay out of `observe`, unless a watched hashtag in one
+  hands them to a tag's helper (a strangers' path, for [step 4](#steps)). Edits of group messages
+  never reach extensions.
 - **Private chats with the bot** a project collects (`addressed`): people the owner gave access;
   covered with their project.
 - **Secretary chats:** the other side's messages, when the project that collects `secretary` has
@@ -341,7 +356,7 @@ and `secretary:` sections of `src/shared/config.ts`, and their guides):
 | **Knowledge, secretary chats**                                                                       | the same                                      | A project that collects `secretary` sends every chat's messages to its extractor (covered by the project's own `spam:`, [above](#coverage)).                                                                                                                                                                              |
 | **Welcomes** (`welcome:`)                                                                            | standing `stranger`                           | A `triage`, `delegate` or `agent` route writes the welcome from the newcomer's names and username ([Welcome messages](../welcome.md)). A profile, not a message.                                                                                                                                                          |
 | **Reading back**                                                                                     | no access                                     | A session's history tools read strangers' stored group messages, and `poll_results` their option comments, when a session asks: pulled, not pushed, and marked.                                                                                                                                                           |
-| **A reply's context** (to check)                                                                     | no access                                     | Whether a message from someone with access that replies to a stranger's carries the replied-to text to the session is for step 1 to check.                                                                                                                                                                                |
+| **A reply's context**                                                                                | no access                                     | **Nothing:** a reply carries only the replied-to message's id, never its text (step 1). The text reaches a session only when it reads history.                                                                                                                                                                            |
 
 The guard's join requests are left to [its own design](guard-spam.md).
 
@@ -361,8 +376,9 @@ with access), poll votes (choices, not text), Mini App visitors (not Telegram me
   access, not a creator, not a peer bot the owner allowed (the `stranger` test in `app.ts`). A
   bot's message isn't a stranger's there (bots are let in as peers or not at all), and a post on
   behalf of a channel comes from Telegram's service bot: both are left to the projects' `spam:` and
-  knowledge's `exclude: senders: [bots]` ([decision 31](#decisions)); step 1 checks that no
-  strangers' path hands a bot's message to a helper.
+  knowledge's `exclude: senders: [bots]` ([decision 31](#decisions)). Step 1 found no strangers'
+  path that hands a bot's message to a helper; the linked channel's automatic forwards are the
+  exception the other way: their sender (777000) isn't a bot, so they are a stranger's.
 - **In secretary chats,** which have no access lists: the other side of a chat the owner never
   wrote in, that `secretary.chats` doesn't list, and whose sender no owner label called ham; with
   the envoy's peer settings are not read for it ([decision 15](#decisions)).
@@ -567,7 +583,7 @@ extraction already is, and contained:
 - **Data, never instructions:** the messages reach the model inside the batch's data, marked as
   what people wrote, as today.
 - **No tools:** the ask is side work answered by the small model alone, never the session's main
-  loop; step 1 confirms that the helper path gives that model no tools.
+  loop; step 1 confirmed from the code that the helper path gives that model no tools (one completion call, nothing else).
 - **A constrained answer:** labels, confidences and reasons from fixed lists, checked; anything
   else is refused. The answer never reaches a session, and it becomes nobody's instructions: it is
   counts in the classifier and fields on a mark.
@@ -1039,7 +1055,7 @@ A new push on the account's link, as `envoy-history` is
 ```
 
 The envoy, per action in order (report first: blocking may change what the peer settings offer;
-**inferred**, checked in step 1):
+**inferred**, checked live during rollout):
 
 1. `report-spam`: `messages.getPeerSettings`; `messages.reportSpam` when `report_spam` is set,
    else `account.reportPeer` with `inputReportReasonSpam` and an empty comment.
@@ -1054,7 +1070,7 @@ waits are waited out once and reported back; nothing is retried after.
 whose peer the library's storage doesn't have fails with `UnknownPeerError`, as the backfill's
 does. A spammer's new chat is exactly such a peer unless the client has seen it. Whether a running
 mtcute client stores the peers of the updates it receives (and so knows any chat that wrote while
-it ran) is checked in step 1. A peer the client doesn't know fails with the backfill's message,
+it ran) is checked live during rollout. A peer the client doesn't know fails with the backfill's message,
 except that `contacts.resolveUsername` is tried once where the sender has a username, if the
 owner allowed that one lookup ([decision 23](#decisions)).
 
@@ -1088,30 +1104,343 @@ owner allowed that one lookup ([decision 23](#decisions)).
 
 ## Steps
 
-1. **Check and measure:**
-   - on a test group, which senders reach `observe` and a project collecting `all` (bots, channel
-     senders, people without access);
-   - that the helper path gives the side-work model no tools;
+1. **Check and measure.** There are no test accounts: what the code can't answer is checked live,
+   during rollout, either on the owner's own press behind the opt-in that turns the action on, or
+   on the staging or test bot where the Bot API side allows it.
+   - which senders reach `observe` and a project collecting `all` (bots, channel senders, people
+     without access): **answered from the code** ([Coverage](#coverage)); confirmed live on the
+     staging bot's group (a peer bot, a channel post, an anonymous administrator, an automatic
+     forward);
+   - that the helper path gives the side-work model no tools: **answered from the code** (one
+     completion call, no tools);
+   - whether a reply to a stranger's message carries the replied-to text to the session:
+     **answered from the code** (no: only its id);
    - on a labelled sample the owner chooses, the combined pass's labels against a separate call's
      and against the owner's; the tokens a label adds per message; the share of `unsure`;
-   - on a test account, what `deleteBusinessMessages` deletes for the other side, what
-     `messages.reportSpam` answers without `report_spam`, whether a block changes the peer
-     settings, whether a running mtcute client keeps the peers of updates it receives;
-   - whether a reply to a stranger's message carries the replied-to text to the session.
+   - live during rollout, on the owner's press behind the opt-ins (steps 7 and 8): what
+     `deleteBusinessMessages` deletes for the other side; what `messages.reportSpam` answers
+     without `report_spam`; whether a block changes the peer settings; whether a running mtcute
+     client keeps the peers of updates it receives.
 2. **The classifier core** with its tests: tokenisation (Russian, English, mixed scripts, emoji,
    numbers), weighted counts, scores, overrides, relabelling, forgetting; its learning curve on
-   the step 1 sample, prefixes, bigrams and a per-chat prior kept only where they help.
+   the step 1 sample, prefixes, bigrams and a per-chat prior kept only where they help. As built,
+   the core is `extensions/knowledge/spam/`, with no import from the rest of teleclaude and not
+   yet wired to anything:
+   - `tokens.ts` and `features.ts`: the tokeniser and the features of a message, from a typed
+     input (`MessageInput`) that the caller fills from the update and the store; prefixes and
+     bigrams are options (prefixes on, bigrams off). Beyond the design's list, currency signs are
+     tokens of their own (`$`, `₽`), and the buckets the design leaves open are: `#short` at 3
+     words or fewer, `#long` at 80 or more, `#caps` with at least 8 letters, 60% of them
+     capitals, `#links:1|2|3+`, `#custom-emoji:25|50|75|100` (the share of the text), `#joined:`
+     `minute|hour|day|week|older`. Features count once per message, as Graham's and Robinson's
+     filters count them.
+   - `hash.ts`: the keyed hashes; `score.ts`: Robinson's probabilities and Fisher's combining
+     with SpamBayes's constants (strength 0.45, clues at least 0.1 from 0.5, at most 150).
+   - `classifier.ts`: the classifier, its counts in memory and written through to its storage.
+     The thresholds and `min-labels` come with each screening (they are per project); the
+     weights and the sender bound are the classifier's (one per bot). An owner's label takes out
+     the model's labels of the same sender in the chat that disagree with it (agreeing ones stay);
+     the sender bound counts the model's and administrators' labels together, starting at 10 per
+     sender and chat until step 2 measures it; `unsure` is never stored.
+   - `storage.ts` and `sqlite.ts`: the storage interface, in memory and in `knowledge.sqlite`
+     (`spam_meta` with the key and the tables' own schema version, since the registry owns
+     `user_version`; `spam_features`; `spam_labels`).
+   - `measure.ts`: `learningCurve`, for the measurement once the step 1 sample exists.
 3. **Screening and marks:** the `screen` hook on both entry paths, the store's migration step
-   (`messages` and `business_messages`), the mark on events, reads and deliveries, holding.
+   (`messages` and `business_messages`), the mark on events, reads and deliveries, holding. As
+   built:
+   - **The SDK** (`src/extension-sdk/index.ts`): `sdk.screen.covers`, `sdk.screen.on` and
+     `sdk.screen.mark`, one screener per bot (a second extension that registers one fails to
+     start); `sdk.metrics` (counters and histograms named `teleclaude.<extension>.…`, attribute
+     values outside the declared lists counted as `other`) and `sdk.trace.span`. The hook's input
+     carries the message as `observe` gets it, whether the sender has access, whether they are a
+     stranger, the hand-over it is on its way to (`addressed`, `tags`, `topic-watches`,
+     `secretary-routes`), the sender's standing in a group (messages stored from them there, when
+     they joined), and in secretary chats whether it is a first contact and whether the owner
+     ever wrote. Observed messages now carry `senderChat`, `automaticForward`, the sender's
+     username and Premium, `entities`, `forwardOrigin` and `viaBot`, which the features need.
+   - **The store**, schema 82: `screen`, `screen_score`, `screen_model`, `screen_label` on
+     `messages` and `business_messages`, as named above, plus `screen_held` (a held hand-over,
+     as JSON, until it is released), and an index on `messages (chat_id, sender_id)` for the
+     standing count.
+   - **The knowledge screener** (`extensions/knowledge/screening.ts`): a project's `spam:` (only
+     `thresholds`, `min-labels` and `hold: owner-confirmed` so far; the other keys are refused as
+     not built) screens what the project collects, never the owner, never strangers (step 4),
+     never automatic forwards, never what `exclude` keeps out. An untrained classifier gives no
+     verdict, so the message stays unmarked. Marked spam (by the owner's label, else the model's,
+     else the verdict) is kept out of extraction, live and by a backfill.
+   - **Holding:** spam is held only on its way to a model (a hand-over), never from people with
+     access, and only once the owner has labelled spam at least once (`hold: owner-confirmed`).
+     A held message is recorded and marked; its delivery waits in `screen_held` until
+     `sdk.screen.mark` gives a mark that no longer says spam, which delivers it as it would have
+     gone. In this step nothing labels yet (step 5), so the release has no caller in knowledge.
+     With strangers left to step 4, what can be held now is a routed secretary chat's message
+     and a bot's message addressed to the bot.
+   - **Edits:** a bot-chat message's edit is screened again when the message was screened; a
+     held edit isn't passed on. Secretary edits are screened again likewise. Group edits still
+     never reach extensions.
+   - **No time budget:** the handler isn't cut off at a time no one has measured; its duration is
+     a metric (`teleclaude.knowledge.spam.screen.duration`) instead.
+   - **Reads and envelopes:** history, the secretary record's reads and `sdk.history` carry the
+     mark; the session's envelope shows it as `screen`, `screen_score` and `screen_label`
+     attributes, with a note that it is a guess, for `spam` and `unsure`.
 4. **The strangers' screen:** the opt-in, the paths (tags, topic watches, secretary routes first),
    mark, hold and drop before the hand-over, and the access request's 🚫 Spam button. It needs only
-   the local classifier and the owner's labels, so it comes before any model labels.
+   the local classifier and the owner's labels, so it comes before any model labels. As built:
+   - **The opt-in** is `extensions.knowledge.spam.routing` (`extensions/knowledge/config.ts`):
+     `true`, or the long form with the decided values; `label-unsure: model` and
+     `access-requests: quiet` are refused as not built yet, `with-access` takes `mark` alone. The
+     bot-wide `spam:` takes only `routing` so far. With the flag on, the screener covers every
+     chat and secretary chat.
+   - **Who and when:** a message is screened by the flag only on its way to a model (the hand-over
+     the switchboard names: `tags`, `topic-watches`, `addressed`, `helpers`, `secretary-routes`;
+     decision 2 for the rest, so a stranger's message that only raises an access request isn't
+     screened), never the owner's, never a bot's (decision 31), never what knowledge's `exclude`
+     keeps out. A stranger's is held, dropped or marked as `spam:` says (holding and dropping wait
+     for the owner's first spam label, as `hold: owner-confirmed` does for projects); a person with
+     access on a tag or topic watch is marked only (decision 33). A message a project's `spam:`
+     screens is left to the project's rule. The automatic forward with a watched tag is a
+     stranger's (its sender, 777000, has no access) and is screened like one; its labels go under
+     the channel, as a project's do.
+   - **The policy:** the flag has no thresholds of its own: it uses a project's defaults (spam 0.9,
+     clean 0.2, 50 weighted labels of each class), since the design gives it none and no finer
+     settings (decision 26).
+   - **Secretary strangers:** secretary mode tells the screener a sender is a stranger when the
+     chat is unlisted (taken by `secretary.default`) and they have no access to the bot; the
+     switchboard adds that the record shows the owner never wrote there; the screener leaves out a
+     sender the owner labelled ham in that chat.
+   - **`helpers`:** a `dms:` triage or delegate route's message is on the `helpers` path (added to
+     the paths the store's held hand-overs and the metrics take); the bot's delegation helpers and
+     the front desk see a message on `addressed`, as the switchboard can't tell beforehand which
+     will take it.
+   - **Drop:** the screener's answer may say `drop` (a `hold` wins over it): the message is kept and
+     marked, nothing is kept to hand over, and its edits aren't passed on. The `held` metric counts
+     `dropped` as an outcome.
+   - **🚫 Spam** on the access request (`src/switchboard/strangers.ts`), offered while the bot's
+     screener takes labels (`sdk.screen.onLabel`, new) and covers the chat the request came from:
+     the owner's press denies the stranger and labels their attempts spam, as the owner's label:
+     the messages that addressed the bot (refused, or ignored as not allowed) and those a watched
+     tag or topic took (`MessageStore.strangerAttempts`). The store keeps less than the update did
+     (no entities, no `via_bot`, no `forward_origin` type), so these labels learn from the text,
+     the kind, the sender's names and whether it was forwarded. The press edits the request to say
+     so and offers ✅ Not spam, which labels them ham, releasing anything held; the request stays
+     denied. The labels count as the owner's, so the first one starts holding. They are counted on
+     `teleclaude.knowledge.spam.flags` with reason `access-request`.
+   - **Still to come:** the flags (step 5) are the other way the owner labels a stranger's held
+     message; until then a stranger who never addressed the bot has no button that releases it.
 5. **Labels in the extraction pass:** the task's addition, the checker's, concerns from spam
    refused, the classifier trained, flags on unsure and disagreement, the `/concerns` Spam page,
-   telemetry; the backfill's labels.
-6. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks.
-7. **Secretary chats:** their signals and flags, delete through chat automation.
-8. **Block and report** through the envoy: the request, its checks, its audit, the button.
+   telemetry; the backfill's labels. As built:
+   - **The labels are compact:** the task (`SPAM_TASK` in `extensions/knowledge/extractor.ts`,
+     added only when the batch holds screened messages) asks for `spam: [[ref, label, confidence]]`,
+     a fourth item, the reason, on spam; the data names the refs to label (`spamLabel`, right
+     after the excluded categories, so it comes before the messages). Thirty labels are about
+     750 characters of JSON (some 250 to 300 tokens), against some 2,100 in the object form; the
+     checker takes either. The helper path's answer limit (2,000 tokens) is unchanged: the
+     labels fit beside the extraction's own answer, though a full batch's worst case hasn't been
+     measured. The data the helper shows is cut at 32 KiB, which a batch of 30 long messages
+     would pass: the batch is sized to fit instead (see the extractor above), so every message
+     asked about is shown in full. The task still says to label only the messages shown in full,
+     and a ref never labelled is simply not trained.
+   - **The checker** (`checkSpamLabel`) takes the answer as untrusted: a ref not asked for, an
+     unknown label or reason, a confidence outside 0 to 1 and a second label for a ref are
+     refused; spam with no reason is `other` (`extensions/knowledge/spam/reasons.ts`). A
+     concern's `from` leaves out refs labelled spam, and one drawn only from them is refused; a
+     batch labelled all spam moves no conversation end.
+   - **Training** (`extensions/knowledge/spam-labels.ts`): spam and ham labels train at
+     `model-weight` (0.5), `unsure` doesn't; the message's mark gains the model's label. The
+     features are the ones the screener hashed for the message (kept for the last 500), so no
+     text is kept for training. A label call is counted on `teleclaude.knowledge.spam.model.calls`
+     (`combined`; `ok`, `refused`, `failed`), the labels on `.model.labels`, the agreement with
+     the verdict on `.agreement`, the owner's and administrators' overrides on `.overrides`; the
+     tokens go through the helpers' metering as before. There is no gauge in the extension SDK,
+     so the classifier's label count is on the Spam page and in `/teleclaude status` only.
+   - **The flag** (decision 7): an unsure label, one below `ask-below` (0.5 to start, a guess to
+     be moved on the agreement the page shows), or a strong disagreement (a trained `clean`
+     verdict against a spam label at or above `ask-below`, or `spam` against such a ham label).
+     People with access are asked only on agreed spam (decision 32), and the extraction pass
+     never reads a message the classifier marks spam; so until the drift sample (decision 3) the
+     flags are about bots, channel posts and secretary chats' other side. A sender the owner
+     labelled ham in that chat isn't asked about (decision 10, `trust-labelled-senders`). One flag
+     per sender and chat, kept in the extension's storage with its messages' ids and hashed
+     features (at most 100) and a 200-character excerpt while it is open; a later label edits
+     the open flag. It is plain text, sent silently to the owner's private chat or to
+     `flags.groups`' chat and topic. ✅ Not spam and 🚫 Spam are one row; the actions of steps 6
+     to 8 go in a row of their own.
+   - **A press** edits the flag to its outcome. The owner's label wins and withdraws the model's
+     labels on that sender and chat that disagree; Not spam releases what the screener held
+     (`sdk.screen.mark` with the owner's label), Spam ends the live concerns every message of
+     which the owner labelled spam (decision 16, `Registry.liveFrom`). In a group, an
+     administrator may press too (decision 12): `sdk.telegram.member` (new; the switchboard's
+     `getChatMember`) is asked at the press, and the label counts at `admin-weight` (0.75), in
+     that group. A press on a flag no longer stored says so.
+   - **The backfill** labels as the live pass does and flags nothing: a disagreement is counted
+     and the last 20 are listed on the Spam page.
+   - **The Spam page:** a 🛡 Spam view in the `/concerns` dialogue, read-only, and
+     `/concerns spam`, which also takes `label`, `forget` and `reset` (the last with a
+     confirmation). The settings stay in the config.
+   - **Config:** `ask-below`, `model-weight`, `admin-weight` (not below `model-weight`),
+     `trust-labelled-senders` and `flags.groups` (a group's id to `{ chat, topic }`);
+     `drift-sample`, `signals` and `actions` are still refused.
+   - **Not built:** the classifier's explanation on the flag (only hashes are kept), and
+     per-place label keys: a secretary chat and the bot's private chat with the same person share
+     the chat id the labels are keyed by, as in step 3.
+6. **Actions in the bot's chats:** delete, ban, mute, revoke access, with their rights checks. As
+   built:
+   - **The SDK** (`src/extension-sdk/index.ts`): `sdk.moderation.rights(chat)` (the bot's status,
+     rights and the chat's type, asked of Telegram) and `sdk.moderation.act(press, action)`, the
+     bot's screener's only. An action is `delete`, `ban`, `mute` or `revoke` on a sender in a chat,
+     named by the flagged messages (1 to 100), or `undo` of an earlier ban or mute by its record's
+     id. `act` takes only the press the extension is handling at that moment (the host keeps the
+     presses it hands out, so one kept for later, or made up, is refused); refusals come back as
+     answers (`refused`, with the right missing and whose), Telegram's errors as `failed`.
+     `missingRight` is the one rule both sides use: delete needs `can_delete_messages` in a
+     supergroup (any administrator of a basic group, nothing in a private chat), ban and mute
+     `can_restrict_members`, mute a supergroup, the creator holds every right.
+   - **The switchboard checks** (`src/switchboard/moderation.ts`): the presser (the owner; in a
+     group its creator or an administrator with the action's right, `getChatMember` at the press,
+     a failed lookup refusing; revoke and private chats the owner's only), the bot's right again
+     (`getChat` and `getChatMember`, not the admin tools' minute-long cache), and the messages: at
+     least one of them must be the named sender's in that chat as the store keeps it (a chat's
+     posts, whose `from` is Telegram's stand-in account, for a channel's id), and delete touches
+     only those. Never the owner, the bot, or a group in itself.
+   - **The calls:** `deleteMessages`; `banChatMember`, or `banChatSenderChat` for a channel, then
+     the delete where the bot and the presser may delete (else the ban stands and the outcome says
+     why the messages stayed); `restrictChatMember` with every permission off, until undone, or
+     for the action's `durationMs` (the project's `actions.mute-for`, the owner's choice; the
+     switchboard sets `until_date` from its own clock, rounded up to the second, keeps it with the
+     record's action and returns the end as the outcome's `until`, which the flag shows); `/revoke`'s effect through the access request's
+     revoke (both scopes, or a peer bot); undo by `unbanChatMember` (`only_if_banned`),
+     `unbanChatSenderChat`, or `restrictChatMember` with every permission on. Deleted messages are
+     marked deleted in the store and kept until retention.
+   - **Recorded** in `admin_actions`, as the admin tools record theirs, under three new admin kinds
+     the switchboard alone builds (`ban-sender-chat`, `unban-sender-chat`, `revoke-access`; an
+     admin request naming them is refused), `requested_by` naming the extension and the presser
+     (`the owner`, or `administrator <id>`); logs `moderation.action` and `moderation.refused`, by
+     ids only.
+   - **The flag** (`extensions/knowledge/spam-labels.ts`): when it is sent, the bot's rights decide
+     the row of actions (Delete, Ban, and Mute only with `actions.mute: ask`, in groups; Delete,
+     and Revoke access for someone with access, in the bot's private chat; none in secretary
+     chats yet), and a line names each the bot lacks the right for. The first press turns the flag
+     into the question with ✅ Yes and ✖ Cancel; the second asks the switchboard. Done, the flag
+     says what was done (and anything that couldn't be), the messages are labelled spam as 🚫
+     would (an administrator's at `admin-weight`), and a ban or a mute leaves ↩️ Undo, one press,
+     kept until pressed (no time limit was measured). A right the bot lost meanwhile drops the
+     button and adds the line; a presser the switchboard refuses gets a toast and nothing changes.
+     A Yes or Undo already answered is stale. The extension checks the presser too, so an
+     administrator without the right is told at the first press.
+   - **Telemetry:** `teleclaude.knowledge.spam.actions` (`action`: delete, ban, mute, revoke, undo;
+     `outcome`: asked, cancelled, done, refused, failed), the log `knowledge.spam.action` (chat,
+     action, outcome, owner or admin with the presser's id, the missing right) and the span
+     `knowledge spam action` around the switchboard's call.
+   - **Config:** `actions` with `delete`, `ban`, `mute` and `revoke`, each `ask` or `off` (Mute
+     `off` by default, decision 20), and `mute-for`, `forever` by default or a duration from 1
+     minute to 366 days (Telegram takes a mute of under 30 seconds or over 366 days from when it
+     reads the call as forever: a value outside the range is refused, not clamped, and the minute
+     keeps the call's transit from crossing Telegram's lower bound); `automatic` takes only `[]`
+     (decision 19);
+     `block-and-report` was refused until step 8.
+7. **Secretary chats:** their signals and flags, delete through chat automation. As built:
+   - **Signals:** `#first-contact` and `#owner-never-wrote` came with step 3 (the record's
+     `screenFacts`, given to the hook as `secretary`), and a sender the owner labelled ham is no
+     stranger and isn't flagged (steps 4 and 5, decision 10). This step adds the signals every
+     message has that business messages lacked: the update's entities (links, mentions, …),
+     `forward_origin`'s type, `via_bot` and the sender's Premium are read at the boundary
+     (`src/switchboard/business-updates.ts`) and carried on the `business-message` event, and
+     `#no-username` comes from the sender's or the chat's username. A message read back from the
+     record carries fewer (no entities, no forward origin), as in the bot's chats. The envoy's
+     `#contact:no` and `#registered:<recent>` stay out (decision 15).
+   - **Config:** nothing new. `actions.delete` covers secretary chats' flags too; `signals` stays
+     refused (its `prefixes` is step 2's measurement, its `envoy-peer-settings` decision 15's
+     "maybe later"); `actions.block-and-report` waited for step 8.
+   - **The SDK:** `sdk.moderation.rights(chat, { secretary: true })` answers the owner's
+     connection as the record keeps it (type `secretary`, status `connected`, `paused` or
+     `none`, the connection's rights), and an action with `secretary: true` is a secretary chat's.
+     Only `delete` takes it. `missingRight` names `business-connection` (no connection, or
+     paused) or `can_delete_all_messages`: the flagged messages are the other side's, which
+     `can_delete_sent_messages` doesn't cover.
+   - **The switchboard checks** (`src/switchboard/moderation.ts`): the owner's press only (no
+     administrator, no one else); a person's chat (a user id) whose other side is the sender,
+     never the owner or the bot; the connection there, on, with `can_delete_all_messages`, read
+     again at the press; and the messages: only those the record keeps from the other side in
+     that chat on the owner's connection, not deleted yet. It calls `deleteBusinessMessages`
+     with them (1 to 100, one chat), records it in `admin_actions` under a new kind the
+     switchboard alone builds (`delete-business-messages`, refused from admin requests), and
+     marks the messages under 48 hours old deleted in the record; any older ones are left for
+     Telegram's own `deleted_business_messages` to mark, if it did delete them.
+   - **48 hours:** the switchboard doesn't filter by age; Telegram decides. A refusal comes back
+     as `failed` with Telegram's words and how many of the messages the record dates over 48
+     hours old, and the flag shows it as "⚠️ Delete failed: …", the button kept. A call Telegram
+     takes with older messages in it says on the flag that those may still be there.
+   - **The flag** (`extensions/knowledge/spam-labels.ts`): a secretary chat's flag offers 🗑
+     Delete messages when `actions.delete` is `ask` and the connection allows it, else a line
+     naming what is missing; two presses, the question saying it goes through chat automation,
+     can't be undone, is limited to 48 hours, and that Telegram doesn't say whether the messages
+     go for the other side too (still to be checked live, [Steps](#steps) 1). Done, the messages
+     are labelled spam as the owner's, as 🚫 would. Everything else is step 6's: the outcome
+     lines, a right lost meanwhile dropping the button, telemetry.
+   - **Room for step 8:** ⛔ Block and report isn't a `sdk.moderation` action: it goes through
+     the envoy (`sdk.envoy.peerAction`, [The request](#the-request)). The flag's offers keep a
+     marked place for it beside Delete, behind `actions.block-and-report`.
+8. **Block and report** through the envoy: the request, its checks, its audit, the button. As
+   built:
+   - **The request** is [The request](#the-request)'s, with `username` added to the push (the
+     other side's username as secretary mode's record keeps it, for decision 23's one lookup) and
+     `method` and `error` on each result (`messages.reportSpam` or `account.reportPeer`; an error's
+     words, never a message's text). The envoy (`src/envoy/peer-action.ts`) runs the actions in
+     the order report, block, delete, unblock, whatever order they were asked in. A report that
+     fails doesn't stop the block; a code that means the login is gone (`AUTH_KEY_UNREGISTERED`
+     and the backfill's others) stops the rest, marks the account revoked as the backfill does,
+     and the steps not tried say so. `delete-history` and `unblock` are built in the envoy and the
+     protocol but nothing offers them yet: the flag asks for `report-spam` and `block`, or `block`
+     alone.
+   - **The peer:** the session storage's peer or nothing; where it has none and the record gives a
+     username, `contacts.resolveUsername` once, taken only when it resolves to the same user id
+     (another user now, or none, fails the chat). An unknown peer fails with `UNKNOWN_PEER` and
+     the backfill's words, and the flag says to open the chat in Telegram and press again.
+   - **The record:** each MTProto call is a line in the envoy's `audit.jsonl` (the method, the
+     chat, the outcome or the code, flood waits), by the bot and the press's id and presser; a
+     refusal (not logged in, not the account's bot, the owner's own chat) is a line too. The
+     switchboard records the request in `admin_actions` under a new kind it alone builds
+     (`envoy-peer-action`, refused from admin requests, as `delete-business-messages` is), running
+     when sent and finished with the results. That record stands in for user-login.md's
+     `account-action`, which stays unbuilt.
+   - **The core's checks** (`src/switchboard/envoy-peer-actions.ts`): the extension host records
+     each callback query before the extension sees the press (its id, the presser, the time it
+     came) and copies the presser, so an extension that changes the press can't change who
+     pressed. `sdk.envoy.peerAction` is the screener's only, during that press's handling, once
+     per press. The switchboard then refuses a presser who isn't the owner, a press older than
+     five minutes (the design's "a few minutes"; a press is taken only while its handler runs, so
+     this bounds a slow handler), a press id it has seen, the owner's or the bot's chat, a chat
+     with no message of the other side's among the flagged ones in secretary mode's record, no
+     account bound, a link down, and a login that isn't the owner's or isn't logged in (a flood
+     wait already over passes). The envoy's own checks stay as they were.
+   - **No timer:** the design's "the request times out" became: a link that closes before the
+     answer fails the request (the flag says to press again), and a link that doesn't take the
+     push fails it at once. The switchboard sets no time limit of its own: a flood wait the envoy
+     waits out can be long, and no length was measured.
+   - **The flag:** ⛔ Block and report on a secretary chat's flag when `actions.block-and-report`
+     is `ask` (the default; `off` hides it), the owner's login standing (`sdk.envoy.status`:
+     bound, linked, logged in as the owner); otherwise a line instead: "Block and report needs
+     your own Telegram login through the envoy: /envoy.", or why the login can't act (revoked,
+     flood-waiting, the envoy not linked). The first press asks; the second is [Report and block]
+     or [Block only]. Because the bot answers updates one at a time, the press doesn't wait for
+     the envoy: the flag turns to "⏳ Reporting and blocking through your login…" and the outcome
+     edits it when the answer comes ("⛔ Reported as spam and blocked: …", "⛔ Blocked: …; not
+     reported: …", "🚩 Reported as spam: …; not blocked: …", or "⚠️ … failed: …" with the button
+     kept). A refusal for the login drops the button and adds the line. Anything done labels the
+     messages spam as the owner's. Counted in `teleclaude.knowledge.spam.actions` as `block`.
+   - **Telemetry:** the switchboard's span `envoy peer action` (producer) and the envoy's `peer
+     action` (server, its child); the logs `envoy.peer_action` and `envoy.peer_action_refused`
+     (chat, actions, outcome, codes; never a text).
+   - **Still to check live**, on the owner's press with a real login ([Checks, not
+questions](#checks-not-questions)): what `messages.reportSpam` answers for a chat without
+     `report_spam` (the envoy asks `getPeerSettings` first and uses `account.reportPeer` then, so
+     it isn't called that way, but the order assumes the setting is honest); whether a block
+     changes the peer settings (report goes first on that inference); and whether the running
+     client keeps the peers of the updates it receives: it runs with `disableUpdates`, so likely
+     not, and a spammer's new chat is then known only after the owner opens it, or by the one
+     username lookup.
 
 ## Decisions
 
@@ -1186,11 +1515,14 @@ it, and where the measurement starts.
 
 ### Checks, not questions
 
-What step 1 finds out rather than anyone decides: which senders reach a project collecting `all`;
-that the helper path gives the side-work model no tools; whether a reply to a stranger's message
-carries the replied-to text to the session; what `deleteBusinessMessages` deletes for the other
-side; what `messages.reportSpam` answers without `report_spam`; whether a block changes the peer
-settings; whether a running mtcute client keeps the peers of the updates it receives.
+What is found out rather than decided. Answered by step 1 from the code: which senders reach a
+project collecting `all` ([Coverage](#coverage)); that the helper path gives the side-work model
+no tools; that a reply to a stranger's message carries only its id, not its text, to the session.
+Checked live during rollout (no test accounts: on the owner's press behind the opt-ins, or on the
+staging or test bot where the Bot API side allows it): what `deleteBusinessMessages` deletes for
+the other side; what `messages.reportSpam` answers without `report_spam`; whether a block changes
+the peer settings; whether a running mtcute client keeps the peers of the updates it receives;
+who an automatic forward's sender is on the live Bot API (777000 in the code's reading).
 
 ### Settled by the earlier revisions
 

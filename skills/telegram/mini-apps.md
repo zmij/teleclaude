@@ -265,9 +265,15 @@ these in BotFather. Don't ask for one unless they want the nicer URL.
 ## 6. Access
 
 - The default is **owner only**. Widen it with `access`: `{"users": [ids], "dm": true, "group": true,
-  "chats": [group ids]}`. For one group's members, use `{"chats": [-100…]}`.
-- An app's access is **never wider than the bot's allowlist**: people without access to the bot
-  are refused even when listed. Only permanent apps from the config can be `public`.
+  "app": true, "chats": [group ids]}`, or `"any"` (any Telegram user). For one group's members, use
+  `{"chats": [-100…]}`. `app: true` admits everyone with app-level access (`/allow app`) or more.
+- People an app names (`users`, members of `chats`) and, with `any`, anyone may open it **even
+  without access to the bot**; that gives them nothing else (their messages never reach you). Widen
+  an app that way only on the owner's own instructions. Only permanent apps from the config can be
+  `public`.
+- People with app-level access or none get **no AI**: model routes and `app.images.generate`
+  answer 403 `ai_not_allowed`. Pages see it in `user.standing` (`app` or `none`), server code in
+  `tc.invocation.user.standing`.
 - Access is checked on every request and every launch. A shared group button opens the app only
   for those who may open it; the others are told so.
 - Owner-only apps can't get a shared link. Change the access first.

@@ -132,7 +132,9 @@ Only these two, by the owner's decision (above):
 - **`secretary`** (session to switchboard), the plugin's `secretary` tool: `connections` for any
   attached session; `chats`, `history`, `transcribe`, `reply` and `set` only for a session holding
   the secretary role. A reply is refused unless the chat's `reply` is on, and the connection is
-  enabled and has `can_reply`. `set` changes a chat's switches, as a runtime setting. `chats` and
+  enabled and has `can_reply`. A reply Telegram refuses for its 24-hour window may go through the
+  owner's own login instead, on the owner's press or when the owner asked for it (designed, not
+  built: [Sending as the owner through the envoy](envoy-send.md)). `set` changes a chat's switches, as a runtime setting. `chats` and
   `history` read the owner's connection's rows and an envoy backfill's together (a backfilled row
   chat automation recorded too is read once, as chat automation has it); a history page is one
   walk along `(chat_id, date)` with the duplicate check by primary key, and its chat's header
@@ -144,6 +146,17 @@ Only these two, by the owner's decision (above):
   edit, except what the bot sent as the owner. The knowledge extension classifies them into
   concerns only for a project whose `collect` names `secretary`
   ([Knowledge: secretary chats](../knowledge.md#secretary-chats)).
+
+## Guest summonses in recorded chats
+
+The owner may summon the bot in guest mode (`@<bot> …`) inside a chat secretary mode records. The
+summoning message then arrives both as a business message and as a guest summons; it is recorded
+once, in `business_messages`, with the summons' row in `guest_messages` linked to it, and is not
+routed twice. Only the owner's summons is answered there; it goes to the secretary role's session with
+that chat's recent record, behind an opt-in, and the answer is the bot's own, posted visibly in the
+chat, not a reply sent as the owner. The envelope says the other person will see it; what it may
+draw on is the role's policy: only what both people in the chat are entitled to see. The design is
+[Guest mode, section 12](guest-mode.md#12-summonses-in-the-owners-secretary-chats).
 
 ## Recorded, classified, then acted on
 

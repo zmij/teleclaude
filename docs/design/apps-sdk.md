@@ -297,8 +297,10 @@ browser (a link or `url` button) there is no launch data, so the switchboard nee
 | `{ "users": [...], "dm": bool, "group": bool, "chats": [...] }` | the owner, plus listed ids, everyone with DM or group access, members of these chats (`getChatMember`, cached 5 minutes) |
 | `"public"`                                                      | anyone with the URL, unidentified; must be explicit                                                                      |
 
-People without any access to the bot are refused even if listed by id, so an app never widens the
-bot's allowlist (except `public`, which identifies nobody and so grants nothing beyond reading).
+People without any access to the bot were at first refused even if listed by id. Since app-level
+access (docs/apps.md#who-may-open-an-app), an app's own lists (`users`, `chats`) and `any` admit
+people at the app level only: nothing else of the bot opens to them (no routing, no knowledge),
+and people with app-level access or none get no model calls through an app (`ai_not_allowed`).
 
 ### How a person proves who they are (options)
 
@@ -823,8 +825,9 @@ the owner's machine. Worth a look for permanent apps that must stay up when the 
 - **What reaches the model.** Request bodies, storage values, names and parameters are data written
   by people, marked with the person's id and access; route instructions come from the manifest the
   session wrote. A request can never ask the model to change apps, access or the bot.
-- **Access never widens.** An app's access is checked on top of the bot's allowlist; `public`
-  identifies nobody and allows only reading.
+- **An app widens only itself.** An app's lists and `any` admit people to that app alone, never to
+  the bot's routing or knowledge, and never to its models (app-level people and below get
+  `ai_not_allowed`); `public` identifies nobody and allows only reading.
 
 ## 12. Phasing
 

@@ -5,9 +5,10 @@ your private chats from the moment you connected it. The **envoy** logs in to yo
 account over MTProto, the protocol Telegram's own apps use, and so can see what you see, with its
 history.
 
-Its use so far is the [backfill](#backfill): your private chats' history imported into
+Its uses so far are the [backfill](#backfill): your private chats' history imported into
 [secretary mode](secretary.md)'s record, on your word or [lazily](#lazy-backfill), where the
-[knowledge extension](knowledge.md#secretary-chats) reads it. You log it in on the host or
+[knowledge extension](knowledge.md#secretary-chats) reads it; and
+[blocking and reporting](#blocking-and-reporting) a spammer from a spam flag. You log it in on the host or
 [from the bot](#logging-in-from-the-bot). The design, and the uses after this one, are in
 [design/user-login.md](design/user-login.md).
 
@@ -21,9 +22,14 @@ breaks them can be limited or banned.
 
 ## Setting it up
 
-First, once and after each upgrade of teleclaude, **install the library** the envoy runs on
-(mtcute, with a native SQLite module) for your Node, on the bot's machine:
-`teleclaude envoy install`. It goes to `~/.local/share/teleclaude/envoy-library`, with npm.
+The envoy runs on a library (mtcute, with a native SQLite module) that it **installs by itself**
+for your Node, with npm, into `~/.local/share/teleclaude/envoy-library`: when it starts and can't
+load it, or finds there other versions than its own or a build for another Node (after an upgrade
+of teleclaude or of Node). npm must be on the machine (it comes with Node). It tries once each time
+it starts, and writes how it went in its log; if that install fails, the account is unavailable
+and `teleclaude envoy status` says why (npm's output is in the envoy's log).
+`teleclaude envoy install` installs it by hand, with npm's output on your terminal; the envoy
+picks it up at its next use of the account.
 
 ### From the bot
 
@@ -235,6 +241,12 @@ imports into, kept for secretary mode's `retention`, counted from the import. In
   envoy when one is transcribed (the backfill's own [transcription](#transcribing-the-notes), the
   secretary role's `transcribe`, or the knowledge backfill when asked): nothing is downloaded until
   then. The Bot API's 20 MB limit doesn't apply to them.
+- **Photos, documents and other files** (videos, audio, GIFs, stickers) are recorded by their kind
+  only; the secretary role's [`download`](secretary.md#files) fetches one's file through the envoy
+  when it asks for it, nothing before. The envoy downloads only a message its backfill fetched (its
+  cache has it), notes each download in the account's audit log (`upload.getFile`), and tells the
+  file's type and name back, for the generated file name's extension. An envoy from before this
+  downloads notes only, and refuses the rest.
 
 How it reads:
 
@@ -321,13 +333,42 @@ their files fetched through the envoy. This spends model usage, metered as the
 extension's side work; `/backfill`'s confirmation says so, and the dialogue shows how that work
 stands. Without such a project, nothing follows.
 
+## Blocking and reporting
+
+A spam flag on a [secretary chat](secretary.md#spam) offers ⛔ Block and report when the knowledge
+extension's `actions.block-and-report` is `ask` (its default) and the bot's account is logged in
+as you. Your second press, Report and block or Block only, has the envoy:
+
+1. **Report** the person as spam: it asks Telegram what the chat offers
+   (`messages.getPeerSettings`) and uses `messages.reportSpam` where Telegram offers a spam
+   report for the chat (a new chat from a stranger), else `account.reportPeer` with the spam
+   reason. A report that fails doesn't stop the block.
+2. **Block** them (`contacts.block`).
+
+It never deletes the chat, and does nothing without your press: no tool, session or command can
+ask for it, and the switchboard takes only your own press on the flag, within five minutes, once.
+Only a private chat with a person whose messages the flag is about.
+
+- **The person's peer** comes from the session's storage, as for the backfill: a chat your login
+  has never seen fails, and the flag says to open it in your Telegram app and press again. Where
+  secretary mode's record has the person's username, the envoy looks it up once
+  (`contacts.resolveUsername`) and takes it only if it is still the same person.
+- **Flood waits** are waited out once; a second one fails the step. A login that is gone (revoked,
+  say) stops the rest, and the bot tells you as for any revocation.
+- **Recorded:** each call is a line in `audit.jsonl` (the method, the chat, the outcome or
+  Telegram's error code, the press it came from); the request is recorded with the
+  [admin tools'](admin.md) actions too.
+- **Undoing:** a block can be undone in Telegram (Settings, Privacy and Security, Blocked users); a
+  report can't be withdrawn.
+
 ## Running
 
 The envoy is a process per OS user, like the [custodian](configuration.md#credential-custody):
 the login on the host starts it, and so do `/envoy`'s setup and a runner whose bots use an account
 (each restarts one of another version). It links to each bot's
 switchboard on your own socket, and the bot tells you in Telegram when the account's login changes
-(logged in or out, revoked from another device, deactivated, frozen, or the envoy can't reach it).
+(logged in or out, revoked from another device, deactivated, frozen, or the envoy can't reach it);
+when several bots use the account, one of them tells you, not each.
 
 - `teleclaude envoy status`: whether it runs, each account's state and its links to the bots.
 - `teleclaude envoy stop`: stops it.
@@ -343,7 +384,8 @@ whose files others could read or swap:
 - `api-hash`: your app's api_hash.
 - `session.sqlite`: the login's key, and the envoy's cache of what it fetched. Whoever has this
   file is logged in as you: never copy it elsewhere.
-- `audit.jsonl`: what the envoy did on the account (logins, logouts, revocations seen), with ids,
+- `audit.jsonl`: what the envoy did on the account (logins, logouts, revocations seen, backfill
+  pages, blocks and reports), with ids,
   never texts.
 
 Neither the key, the api_hash, your phone number, a code nor the password reaches a log, a trace,

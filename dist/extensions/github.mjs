@@ -7939,6 +7939,8 @@ var SettingsRefusal = class extends Error {
   }
   name = "SettingsRefusal";
 };
+var HELPER_SHOWN_DATA = 32 * 1024;
+var MUTE_MAX_MS = 366 * 24 * 60 * 60 * 1e3;
 function defineExtension(definition) {
   return definition;
 }
@@ -9351,18 +9353,18 @@ function parseAccess(value2) {
   if (value2 === void 0 || value2 === "owner") {
     return "owner";
   }
-  if (value2 === "public") {
-    return "public";
+  if (value2 === "public" || value2 === "any") {
+    return value2;
   }
   if (value2 === null || typeof value2 !== "object" || Array.isArray(value2)) {
-    return { error: 'access must be "owner", "public" or {users, dm, group, chats}' };
+    return { error: 'access must be "owner", "any", "public" or {users, dm, group, app, chats}' };
   }
   const map2 = value2;
   const unknown = Object.keys(map2).filter(
-    (key) => !["users", "dm", "group", "chats"].includes(key)
+    (key) => !["users", "dm", "group", "app", "chats"].includes(key)
   );
   if (unknown.length > 0) {
-    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
+    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, app, chats)` };
   }
   const ids = /* @__PURE__ */ __name((key, positive) => {
     const list3 = map2[key] ?? [];
@@ -9381,12 +9383,18 @@ function parseAccess(value2) {
   if (typeof chats === "string") {
     return { error: chats };
   }
-  for (const key of ["dm", "group"]) {
+  for (const key of ["dm", "group", "app"]) {
     if (map2[key] !== void 0 && typeof map2[key] !== "boolean") {
       return { error: `access.${key} must be true or false` };
     }
   }
-  return { users, dm: map2.dm === true, group: map2.group === true, chats };
+  return {
+    users,
+    dm: map2.dm === true,
+    group: map2.group === true,
+    ...map2.app === true && { app: true },
+    chats
+  };
 }
 __name(parseAccess, "parseAccess");
 function parseRate(value2) {
@@ -10690,6 +10698,7 @@ var DAY_MINUTES = 24 * 60;
 // src/shared/secretary.ts
 var DEFAULT_SECRETARY_ROLE = "secretary";
 var DEFAULT_SECRETARY_REFUSAL = "Hello! This bot is a personal assistant for its owner's own account and can't work for other accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!";
+var BUSINESS_REPLY_WINDOW_MS = 24 * 60 * 60 * 1e3;
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [

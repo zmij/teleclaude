@@ -105,6 +105,7 @@ counters ([Metering](metering.md#opentelemetry)). Outcomes of Bot API calls are 
 | `teleclaude.transcriptions`            | counter   |         | `outcome`                                 | Transcriptions run (`ok`, `failed`)                                               |
 | `teleclaude.transcription.duration`    | histogram | s       |                                           | Transcription time                                                                |
 | `teleclaude.store.pruned`              | counter   |         |                                           | Messages deleted past the retention period                                        |
+| `teleclaude.bot_profile.changes`       | counter   |         | `field`                                   | Changes to the bot's own profile (`name`, `description`, `photo`, ...)            |
 | `teleclaude.widget.queries`            | counter   |         | `route`                                   | Widget requests: `session`, or why answered empty at once                         |
 | `teleclaude.widget.answers`            | counter   |         | `by`                                      | Widget requests answered (`agent`, `triage`, `delegate`, `auto-empty`)            |
 | `teleclaude.widget.answer.duration`    | histogram | s       | `by`                                      | From a widget request to its answer                                               |
@@ -165,6 +166,7 @@ an older callee ignores the context.
 | `<METHOD> <route>`                | server   | the switchboard                   | starts a trace for each request to an app's route (`<mount>_tc/api/<name>`)                      |
 | `code <kind>`                     | internal | the switchboard                   | what started the run: a route's request (`app-request`), an update, a job, a timer               |
 | `admin <kind>`                    | internal | the switchboard                   | the request; it ends when the owner confirms or cancels                                          |
+| `bot-profile <action>`            | internal | the switchboard                   | the request; a confirmed change ends when the owner applies or cancels; texts only as lengths    |
 | `generate_content [<model>]`      | client   | the switchboard                   | the request or update that asked for the model call, if any                                      |
 | `envoy login`                     | internal | the switchboard                   | starts a trace for each login from `/envoy`, to its end                                          |
 | `envoy login <step>`              | internal | the switchboard                   | its `envoy login` span: one per step (`qr`, `ask`, `answered`, `done`, `failed`)                 |

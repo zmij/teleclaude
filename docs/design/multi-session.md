@@ -871,8 +871,8 @@ connect; `users:` narrows that to named users.
   prove the user, and never start, restart, upgrade or stop the switchboard. The bot's delegation and
   widget defaults come from the switchboard (`bot-settings`), since the owner's config is not readable.
 - **What other users' sessions may not do:** owner-level requests (`shutdown`, `resume-polling`,
-  `admin`, `access`, `bots`, `logs`, `guard-decide`, `welcome-post`, `inline`), unless the user is
-  trusted (`share.trusted`); trusted or not, paths the user couldn't read by mode bits
+  `admin`, `access`, `bots`, `logs`, `guard-decide`, `welcome-post`, `inline`, `bot-profile`),
+  unless the user is trusted (`share.trusted`); trusted or not, paths the user couldn't read by mode bits
   (`send-media` files, `stickers` sources, the files of an `apps` publish folder: after realpath, a
   regular file the user may read as owner, group member or anyone, every folder on the way
   searchable, and readable by the switchboard too), paths from another host, `sticker` create (it

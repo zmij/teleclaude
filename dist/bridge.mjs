@@ -8115,18 +8115,18 @@ function parseAccess(value) {
   if (value === void 0 || value === "owner") {
     return "owner";
   }
-  if (value === "public") {
-    return "public";
+  if (value === "public" || value === "any") {
+    return value;
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return { error: 'access must be "owner", "public" or {users, dm, group, chats}' };
+    return { error: 'access must be "owner", "any", "public" or {users, dm, group, app, chats}' };
   }
   const map2 = value;
   const unknown = Object.keys(map2).filter(
-    (key) => !["users", "dm", "group", "chats"].includes(key)
+    (key) => !["users", "dm", "group", "app", "chats"].includes(key)
   );
   if (unknown.length > 0) {
-    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, chats)` };
+    return { error: `access: unknown ${unknown.join(", ")} (users, dm, group, app, chats)` };
   }
   const ids = /* @__PURE__ */ __name((key, positive) => {
     const list3 = map2[key] ?? [];
@@ -8145,12 +8145,18 @@ function parseAccess(value) {
   if (typeof chats === "string") {
     return { error: chats };
   }
-  for (const key of ["dm", "group"]) {
+  for (const key of ["dm", "group", "app"]) {
     if (map2[key] !== void 0 && typeof map2[key] !== "boolean") {
       return { error: `access.${key} must be true or false` };
     }
   }
-  return { users, dm: map2.dm === true, group: map2.group === true, chats };
+  return {
+    users,
+    dm: map2.dm === true,
+    group: map2.group === true,
+    ...map2.app === true && { app: true },
+    chats
+  };
 }
 __name(parseAccess, "parseAccess");
 function parseRate(value) {
@@ -9815,6 +9821,7 @@ var DAY_MINUTES = 24 * 60;
 // src/shared/secretary.ts
 var DEFAULT_SECRETARY_ROLE = "secretary";
 var DEFAULT_SECRETARY_REFUSAL = "Hello! This bot is a personal assistant for its owner's own account and can't work for other accounts. Please disconnect it in Settings > Chat Automation (Telegram Business). Thank you!";
+var BUSINESS_REPLY_WINDOW_MS = 24 * 60 * 60 * 1e3;
 
 // src/shared/session-filter.ts
 var FILTER_KEYS = [
@@ -14537,6 +14544,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.access !== void 0 && { access: message.access },
         ...message.bots !== void 0 && { bots: message.bots },
         ...message.inline !== void 0 && { inline: message.inline },
+        ...message.botProfile !== void 0 && { botProfile: message.botProfile },
         ...message.allWatch !== void 0 && { allWatch: message.allWatch },
         ...message.claim !== void 0 && { claim: message.claim },
         ...message.runtimeSettings !== void 0 && {
