@@ -203,6 +203,7 @@ export class SwitchboardTelemetry {
   readonly #kept: Counter;
   readonly #pins: Counter;
   readonly #widgetQueries: Counter;
+  readonly #botProfileChanges: Counter;
   readonly #widgetAnswers: Counter;
   readonly #widgetAnswerDuration: Histogram;
   readonly #permissionRequests: Counter;
@@ -343,6 +344,12 @@ export class SwitchboardTelemetry {
       name: "teleclaude.store.pins",
       description: "Pins recorded, by how the bot learned of them",
       unit: "{pin}",
+    });
+
+    this.#botProfileChanges = r.counter({
+      name: "teleclaude.bot_profile.changes",
+      description: "Changes to the bot's own profile, by field",
+      unit: "{change}",
     });
 
     // Widgets.
@@ -659,6 +666,10 @@ export class SwitchboardTelemetry {
     if (count > 0) {
       this.#kept.add(count, { reason });
     }
+  }
+
+  botProfileChanged(field: string): void {
+    this.#botProfileChanges.add(1, { field });
   }
 
   widgetQuery(route: string): void {

@@ -65,6 +65,8 @@ import {
   type AllWatchReport,
   type AttachedSessionInfo,
   type BotDefaults,
+  type BotProfileAsk,
+  type BotProfileOutcome,
   type BotsAsk,
   type BotsOutcome,
   type ButtonsOption,
@@ -711,6 +713,11 @@ export interface SwitchboardServerOptions {
   access?: (ask: AccessAsk) => Promise<AccessOutcome>;
   /** Reads or changes the bot's inline mode. Throws when Telegram refuses. */
   inline?: (action: InlineAction, placeholder?: string) => Promise<InlineState>;
+  /**
+   * Reads or changes the bot's own profile; a photo comes as a path the switchboard may open
+   * (an upload resolved to its copy). Throws to refuse.
+   */
+  botProfile?: (ask: BotProfileAsk) => Promise<BotProfileOutcome>;
   /** Bots this bot manages: list, create, rotate, access, profile. Throws to refuse. */
   bots?: (ask: BotsAsk) => Promise<BotsOutcome>;
   /** Posts a helper's welcome for a pending join (welcome-request). Throws to refuse. */
@@ -1509,6 +1516,7 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "guard-decide",
   "welcome-post",
   "inline",
+  "bot-profile",
   "handoff",
   "all-watch",
   "runtime-settings",
@@ -1528,6 +1536,7 @@ const SANDBOX_DENIED_TOOLS = [
   "app_push",
   "apps",
   "bots",
+  "bot_profile",
   "command_answer",
   "info",
   "inline",
@@ -1656,6 +1665,7 @@ function sandboxPathProblem(request: Request): string | undefined {
   const named =
     (request.type === "send-media" && request.files.some((file) => file.path !== undefined)) ||
     (request.type === "session-send" && (request.files ?? []).some((file) => "path" in file)) ||
+    (request.type === "bot-profile" && request.photo?.path !== undefined) ||
     (request.type === "apps" &&
       request.action.kind === "publish" &&
       !isContentsPublish(request.action));
@@ -7265,6 +7275,11 @@ export class SwitchboardServer {
     if (pathProblem !== undefined) {
       return refuse(pathProblem);
     }
+    if (request.type === "bot-profile" && request.action === "set" && request.confirm !== true) {
+      // The bot's face to everyone: a session of another OS user (or host) changes it only on
+      // the owner's press in Telegram, trusted or not.
+      return { ...request, confirm: true };
+    }
     if (request.type === "forget" && request.identity !== undefined) {
       if (!this.#identityIsUsers(request.identity, principal.user)) {
         return refuse("that identity belongs to another user", "unauthorized");
@@ -8620,6 +8635,8 @@ export class SwitchboardServer {
       if (request.action.kind === "publish" && !isContentsPublish(request.action)) {
         folders.push(request.action.dir);
       }
+    } else if (request.type === "bot-profile" && request.photo?.path !== undefined) {
+      files.push(request.photo.path);
     }
     if (files.length === 0 && folders.length === 0) {
       return undefined;
@@ -11448,6 +11465,40 @@ export class SwitchboardServer {
           this.#write(connection, { type: "response", id, ok: true, inline });
         } catch (error) {
           this.#respond(connection, id, "inline-failed", error as Error);
+        }
+        return;
+      }
+      case "bot-profile": {
+        if (request.action !== "get" && !this.#attachments.canSend(sessionId)) {
+          this.#respond(connection, id, "not-attached", "only the attached session can do this");
+          return;
+        }
+        const run = this.#options.botProfile;
+        if (run === undefined) {
+          this.#respond(
+            connection,
+            id,
+            "bot-profile-failed",
+            "this switchboard cannot change the bot's profile",
+          );
+          return;
+        }
+        try {
+          const { id: _id, type: _type, sessionId: _session, photo, ...ask } = request;
+          // An upload (sessions of other OS users) is read from the switchboard's own copy.
+          const file =
+            photo === undefined
+              ? undefined
+              : photo.upload !== undefined
+                ? this.#transfers.uploaded(connection, photo.upload)
+                : photo.path;
+          const botProfile = await run({
+            ...ask,
+            ...(file !== undefined && { photo: { path: file } }),
+          });
+          this.#write(connection, { type: "response", id, ok: true, botProfile });
+        } catch (error) {
+          this.#respond(connection, id, "bot-profile-failed", error as Error);
         }
         return;
       }

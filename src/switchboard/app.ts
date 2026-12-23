@@ -135,6 +135,7 @@ import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { withAttribution } from "./attribution.js";
 import { backfillForm, CHOOSE_PEOPLE, PICK_AT_ONCE } from "./backfill-form.js";
 import { BoostService } from "./boosts.js";
+import { BotProfileService } from "./bot-profile.js";
 import { type BusinessNote, parseEnvoyNoteFileId } from "./business-store.js";
 import {
   ChatMigrations,
@@ -5700,6 +5701,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ...(deps.widgetTiming !== undefined && deps.widgetTiming),
   });
 
+  // The bot's own profile: its changes go through the admin service (recorded, confirmed when
+  // asked for), which carries them out here.
+  const botProfile = new BotProfileService({
+    telegram,
+    botId: identity.id,
+    username: () => identity.username,
+    request: (action, confirm) => admin.request(undefined, action, sessionBy(), confirm),
+    changed: (field) => telemetry.botProfileChanged(field),
+    log,
+  });
+
   const admin = new AdminService({
     telegram,
     admin: store.admin,
@@ -5725,6 +5737,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     grantAccess: (grant) => applyGrant(store, grant),
     managedBot: (action) => applyManagedAction(managed, action),
+    botProfile: (action) => botProfile.apply(action),
+    dropped: (action) => botProfile.drop(action),
     notify: (event) => server.notifyAttached(event),
     log,
     ...(deps.confirmTimeoutMs !== undefined && { confirmTimeoutMs: deps.confirmTimeoutMs }),
@@ -9033,6 +9047,39 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       settingsTool: (tool) => extensions.settingsTool(tool),
     },
     bots: (ask) => handleBotsRequest(managed, ask),
+    botProfile: async (ask) => {
+      const span = telemetry.tracer.start(`bot-profile ${ask.action}`, {
+        attributes: {
+          "bot_profile.action": ask.action,
+          ...(ask.languageCode !== undefined && { "bot_profile.language": ask.languageCode }),
+          ...(ask.name !== undefined && { "bot_profile.name_length": ask.name.length }),
+          ...(ask.description !== undefined && {
+            "bot_profile.description_length": ask.description.length,
+          }),
+          ...(ask.shortDescription !== undefined && {
+            "bot_profile.short_description_length": ask.shortDescription.length,
+          }),
+          ...(ask.photo !== undefined && { "bot_profile.photo": true }),
+          ...(ask.removePhoto === true && { "bot_profile.remove_photo": true }),
+          ...(ask.confirm === true && { "bot_profile.confirm": true }),
+        },
+      });
+      try {
+        const outcome = await telemetry.tracer.run(span, () => botProfile.handle(ask));
+        if (outcome.status === "pending" && outcome.actionId !== undefined && span.recording) {
+          // Waiting for the owner: the span ends when the confirmation does.
+          span.setAttribute("admin.confirmation", true);
+          adminSpans.set(outcome.actionId, span);
+        } else {
+          span.end();
+        }
+        return outcome;
+      } catch (error) {
+        span.fail((error as Error).message);
+        span.end();
+        throw error;
+      }
+    },
     inline: async (action, placeholder) => {
       if (action !== "status") {
         await deps.telegram.setMySettings({
@@ -9726,6 +9773,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       recording.stopAll();
       polls.stopAll();
       admin.stopAll();
+      botProfile.stopAll();
       permissions.stopAll();
       grantGate.stopAll();
       widgets.stop();

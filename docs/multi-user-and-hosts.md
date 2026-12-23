@@ -43,7 +43,8 @@ Untrusted users (the default) may do the same as your own sessions, except:
 
 - nothing owner-level: no `restart`, `resume`, `logs`, `access`, `bots`, group and topic
   administration (`manage_group`, `manage_members`, `manage_topics`), `welcome_post`, the guard's
-  decisions, or inline mode;
+  decisions, inline mode, or the bot's profile (`bot_profile`, which a trusted user's session may
+  change only on your ✅ Apply);
 - no `sticker_create`: it writes its output as you, into a folder they name (sending files,
   `sticker_pack`, `app_publish` of a folder they can read, and downloading work);
 - nothing for another user's sessions: they can't detach, forget or take over a session of yours
