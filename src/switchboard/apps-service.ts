@@ -712,7 +712,7 @@ export class AppsService {
       const access = action.access ?? this.#deps.store.channelAccess(app.id, action.channel);
       if (access === undefined) {
         throw new AppsError(
-          `channel ${action.channel} is new: give its access (app, owner or a list of user ids)`,
+          `channel ${action.channel} is new: give its access (app, members, owner or a list of user ids)`,
         );
       }
       if (action.access !== undefined) {

@@ -9,6 +9,7 @@ import {
   type RouteAccess,
   type StorageRight,
 } from "../shared/apps.js";
+import { isMemberStanding, type Standing } from "../shared/protocol.js";
 
 /**
  * Live updates for apps (#157): each app's open pages hold an event stream
@@ -45,6 +46,12 @@ export interface StreamPerson {
   userId?: number;
   /** "owner" decides owner-only rules; "public" is a visitor of a public app. */
   access: string;
+  /**
+   * Their standing with the bot (identified people), for `members` rights and channels: asked
+   * when an event is sent, so losing DM or group access stops `members` events at once (one
+   * indexed read of the bot's store, a few microseconds; only for `members` audiences).
+   */
+  standing?: () => Standing;
   /** The chat the app was opened from, as a chat namespace's scope key (chatScopeKey). */
   chatKey?: string;
 }
@@ -88,11 +95,24 @@ export function canSee(audience: EventAudience, person: StreamPerson): boolean {
   if (audience.chatKey !== undefined && person.chatKey !== audience.chatKey) {
     return false;
   }
+  // Whether the person is a member now (the owner always is).
+  const member = () =>
+    owner ||
+    (person.userId !== undefined &&
+      person.standing !== undefined &&
+      isMemberStanding(person.standing()));
   if (audience.access !== undefined && audience.access !== "app") {
     if (person.userId === undefined) {
       return false;
     }
-    if (!owner && (audience.access === "owner" || !audience.access.includes(person.userId))) {
+    if (audience.access === "members") {
+      if (!member()) {
+        return false;
+      }
+    } else if (
+      !owner &&
+      (audience.access === "owner" || !audience.access.includes(person.userId))
+    ) {
       return false;
     }
   }
@@ -101,6 +121,9 @@ export function canSee(audience: EventAudience, person: StreamPerson): boolean {
       return false;
     }
     if (audience.right === "owner" && !owner) {
+      return false;
+    }
+    if (audience.right === "members" && !member()) {
       return false;
     }
   }

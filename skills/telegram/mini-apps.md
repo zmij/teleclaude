@@ -54,6 +54,11 @@ per chat the app is opened from (and per topic, when opened from a link posted i
 per group. It needs the app opened from a link or button the bot posted in that chat (or the
 attachment menu); a page opened any other way gets 403 for it, and a direct link made by hand
 gets keys of its own (Telegram gives only its `chat_instance`). Owner-write by default too.
+`"read"` and `"write"` take `owner`, `members`, `access` or `none`: `members` is the bot's own
+people (DM or group access, creators, the owner), never guests with app-level access alone or
+strangers an `any` app lets in. Give an app open to guests `members` on data guests must not
+reach. A game with one board per link can keep each in `app.storage.room(ns)`: keys prefixed with
+the launch's `param` (plain convenience: it keeps rooms apart, not people out).
 `"notify": true` makes each
 write an event for open pages. `max-value` is the size of one value as JSON (4KiB by default, at
 most 64KiB); an `append` key holds one list (at most 1000 entries) and counts as one value.
@@ -274,6 +279,11 @@ these in BotFather. Don't ask for one unless they want the nicer URL.
 - People with app-level access or none get **no AI**: model routes and `app.images.generate`
   answer 403 `ai_not_allowed`. Pages see it in `user.standing` (`app` or `none`), server code in
   `tc.invocation.user.standing`.
+- A route's `"access"` narrows who may call it: `app` (default), `members` (DM or group access,
+  creators, the owner; never app-level guests or `any` strangers), `owner` or user ids; others get
+  403 `forbidden` before the handler runs. Server code is the app's trusted logic and isn't bound
+  by storage namespaces' `read`/`write`, so give `code` routes that reach private data
+  `"access": "members"` in an app open to guests (or check `tc.invocation.user.standing`).
 - Access is checked on every request and every launch. A shared group button opens the app only
   for those who may open it; the others are told so.
 - Owner-only apps can't get a shared link. Change the access first.

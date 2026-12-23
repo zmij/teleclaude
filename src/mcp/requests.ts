@@ -221,8 +221,8 @@ export function appPushTool(context: RequestContext): McpTool {
       "Send a live event to an app's open pages (they get it through the SDK's " +
       "events.subscribe): channel app (everyone who may open the app), user (one person, " +
       "by user id) or a named channel of your own (a-z, 0-9, -), which needs access the " +
-      "first time it is used (owner, a list of user ids, or app); it is kept until the app " +
-      "is discarded, and giving access again changes it. " +
+      "first time it is used (owner, a list of user ids, members or app); it is kept until " +
+      "the app is discarded, and giving access again changes it. " +
       "type names the event (a-z, 0-9, _ . -); data is any JSON up to 64 KiB. Pages that " +
       "were away get missed events on reconnecting for about 10 minutes. The result gives " +
       "the event id and how many open pages got it.",
@@ -239,9 +239,9 @@ export function appPushTool(context: RequestContext): McpTool {
         user: { type: "integer", description: "channel user: the person's Telegram id." },
         access: {
           description:
-            'A new named channel: who may receive it, "owner", "app" or a list of user ids.',
+            'A new named channel: who may receive it, "owner", "members" (DM or group access, not app-level guests), "app" or a list of user ids.',
           oneOf: [
-            { type: "string", enum: ["owner", "app"] },
+            { type: "string", enum: ["owner", "members", "app"] },
             { type: "array", items: { type: "integer" } },
           ],
         },

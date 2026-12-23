@@ -70,7 +70,7 @@ export const APP_STORAGE_SCHEMA = `
 
 /**
  * Mini Apps' named event channels (schema 36): who may receive each, as the
- * session gave it (JSON: "app", "owner" or a list of user ids). Only what the
+ * session gave it (JSON: "app", "members", "owner" or a list of user ids). Only what the
  * switchboard needs to enforce delivery; events themselves are never stored. Goes
  * when the app is discarded or forgotten.
  */

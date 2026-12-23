@@ -54,8 +54,12 @@ export const CSP_DIRECTIVES = [
 ] as const;
 type CspDirective = (typeof CSP_DIRECTIVES)[number];
 
-/** Who may use a namespace's reads or writes from a page. */
-export type StorageRight = "owner" | "access" | "none";
+/**
+ * Who may use a namespace's reads or writes from a page: the owner; `members`, people with DM or
+ * group access to the bot (standing owner, creator, dm, group or both; not app-level people);
+ * `access`, everyone the app lets in; or nobody.
+ */
+export type StorageRight = "owner" | "members" | "access" | "none";
 
 /**
  * A storage namespace an app declares: `app` (one set of keys shared by
@@ -120,8 +124,12 @@ export type StorageOp = (typeof STORAGE_OPS)[number];
 /** Operations that change storage: never on GET. */
 export const STORAGE_WRITES: readonly StorageOp[] = ["set", "delete", "incr", "append"];
 
-/** Narrows who may call a route: the app's people, the owner, or listed ids (and the owner). */
-export type RouteAccess = "app" | "owner" | number[];
+/**
+ * Narrows who may call a route (or see a named channel): the app's people; `members`, those of
+ * them with DM or group access to the bot (as the storage right); the owner; or listed ids (and
+ * the owner).
+ */
+export type RouteAccess = "app" | "members" | "owner" | number[];
 
 export interface RouteLimits {
   /** Bytes of a request body. */
@@ -1103,8 +1111,8 @@ function parseStorage(value: unknown, errors: string[]): Record<string, StorageN
     }
     const right = (key: "read" | "write", fallback: StorageRight): StorageRight => {
       const entry = map[key] ?? fallback;
-      if (entry !== "owner" && entry !== "access" && entry !== "none") {
-        errors.push(`${at}.${key} must be owner, access or none`);
+      if (entry !== "owner" && entry !== "members" && entry !== "access" && entry !== "none") {
+        errors.push(`${at}.${key} must be owner, members, access or none`);
         return fallback;
       }
       return entry;
@@ -1166,8 +1174,8 @@ export function parseRouteAccess(value: unknown, at: string, errors: string[]): 
   if (value === undefined || value === "app") {
     return "app";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "members") {
+    return value;
   }
   if (
     Array.isArray(value) &&
@@ -1177,7 +1185,7 @@ export function parseRouteAccess(value: unknown, at: string, errors: string[]): 
   ) {
     return value as number[];
   }
-  errors.push(`${at}.access must be app, owner or a list of Telegram user ids`);
+  errors.push(`${at}.access must be app, members, owner or a list of Telegram user ids`);
   return "owner";
 }
 
