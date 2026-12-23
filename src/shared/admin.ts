@@ -167,7 +167,24 @@ export type AdminAction =
       username?: string;
       restricted: boolean;
       users?: number[];
-    };
+    }
+  // Built by the switchboard for the bot-profile request (the bot's own profile), never parsed
+  // from an admin request.
+  | ({ kind: "bot-profile" } & BotProfileChange);
+
+/**
+ * A change to the bot's own profile. Its photo is held by the switchboard until the change is
+ * made (`staged` names it there); the action carries only what describes it, never its bytes.
+ */
+export interface BotProfileChange {
+  /** The texts' language (ISO 639-1); absent: the default texts. */
+  languageCode?: string;
+  name?: string;
+  description?: string;
+  shortDescription?: string;
+  photo?: { staged: string; format: "jpeg" | "mp4"; bytes: number; mainFrame?: number };
+  removePhoto?: true;
+}
 
 export type AdminKind = AdminAction["kind"];
 
@@ -236,6 +253,8 @@ export const ACTIONS: Record<AdminKind, ActionSpec> = {
   // A new token, or who may use a bot the owner owns: the owner's call, whatever the policy.
   "managed-token": { noChat: true, local: true, alwaysConfirm: true },
   "managed-access": { noChat: true, local: true, alwaysConfirm: true },
+  // The bot's own profile: confirmed when asked for, under `always`, or for other OS users.
+  "bot-profile": { noChat: true, local: true },
   // A spam flag's actions: confirmed by the flag's own second press, never by the policy.
   "ban-sender-chat": { right: "can_restrict_members", destructive: true },
   "unban-sender-chat": { right: "can_restrict_members" },
@@ -475,6 +494,8 @@ export function describeAction(action: AdminAction, chat: string): string {
     }
     case "bot-topic-settings":
       return "change the bot's private-chat topic settings";
+    case "bot-profile":
+      return describeProfileChange(action);
     case "grant-access": {
       const handle = action.username !== undefined ? `@${action.username} ` : "";
       const name = action.name !== undefined ? ` "${action.name}"` : "";
@@ -781,7 +802,36 @@ export function parseAdminAction(value: unknown): AdminAction {
     case "managed-access":
       // Only the switchboard builds them (the bots request).
       throw new AdminActionError("manage bots with the bots request, not an admin action");
+    case "bot-profile":
+      // Only the switchboard builds it (the bot-profile request).
+      throw new AdminActionError(
+        "change the bot's profile with the bot-profile request, not an admin action",
+      );
   }
+}
+
+/** What a change to the bot's profile does, every text in full, for the owner's confirmation. */
+export function describeProfileChange(change: BotProfileChange): string {
+  const parts: string[] = [];
+  const text = (label: string, value: string | undefined) => {
+    if (value !== undefined) {
+      parts.push(value === "" ? `remove its ${label}` : `set its ${label} to "${value}"`);
+    }
+  };
+  text("name", change.name);
+  text("short description", change.shortDescription);
+  text("description", change.description);
+  if (change.photo !== undefined) {
+    const kind = change.photo.format === "jpeg" ? "a JPEG" : "an animated MPEG4";
+    const size = Math.max(1, Math.round(change.photo.bytes / 1024));
+    parts.push(`set a new profile photo (${kind}, ${size} KB)`);
+  }
+  if (change.removePhoto === true) {
+    parts.push("remove its profile photo");
+  }
+  const language =
+    change.languageCode !== undefined ? ` for people whose language is ${change.languageCode}` : "";
+  return `change the bot's profile${language}: ${parts.join("; ")}`;
 }
 
 function checkLimit(value: number | undefined): number | undefined {

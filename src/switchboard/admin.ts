@@ -52,6 +52,10 @@ export interface AdminDeps {
   managedBot?: (
     action: Extract<AdminAction, { kind: "managed-token" | "managed-access" }>,
   ) => Promise<string>;
+  /** Changes the bot's own profile (immediately, or once the owner confirmed); returns a summary. */
+  botProfile?: (change: Extract<AdminAction, { kind: "bot-profile" }>) => Promise<string>;
+  /** A confirmation that will never be pressed (cancelled or expired): releases what it holds. */
+  dropped?: (action: AdminAction) => void;
   /** Delivers an event to the attached session. */
   notify: (event: SessionEvent) => void;
   log: (line: string) => void;
@@ -101,11 +105,15 @@ export class AdminService {
     this.#timers.clear();
   }
 
-  /** Handles a session's admin request. Throws {@link AdminRefusal} when refused. */
+  /**
+   * Handles a session's admin request. Throws {@link AdminRefusal} when refused. `confirm`
+   * makes it wait for the owner's confirmation whatever the policy.
+   */
   async request(
     chatId: number | undefined,
     action: AdminAction,
     requestedBy: string,
+    confirm = false,
   ): Promise<AdminOutcome> {
     const spec = ACTIONS[action.kind];
     const chat = spec.noChat === true ? undefined : await this.#checkChat(chatId, action);
@@ -133,7 +141,7 @@ export class AdminService {
       const result = await this.#execute(chat?.id, action);
       return { status: "done", summary: result.summary, result: result.result };
     }
-    if (needsConfirmation(action, this.#deps.policy)) {
+    if (confirm || needsConfirmation(action, this.#deps.policy)) {
       const id = this.#deps.admin.recordAction(
         chat?.id,
         action,
@@ -146,7 +154,11 @@ export class AdminService {
         id,
         summary,
         requestedBy,
-        action.kind === "grant-access" ? ["✅ Allow", "✖ Decline"] : undefined,
+        action.kind === "grant-access"
+          ? ["✅ Allow", "✖ Decline"]
+          : action.kind === "bot-profile"
+            ? ["✅ Apply", "✖ Cancel"]
+            : undefined,
       );
       return { status: "pending", actionId: id, summary };
     }
@@ -306,6 +318,7 @@ export class AdminService {
     ) {
       return;
     }
+    this.#deps.dropped?.(record.action);
     await this.#closeConfirmation(record.confirmChat, record.confirmMessage);
     this.#deps.notify({
       type: "admin-result",
@@ -372,6 +385,7 @@ export class AdminService {
     };
     if (match[2] === "n") {
       this.#deps.admin.finishAction(id, "cancelled", "cancelled by the owner", this.#now());
+      this.#deps.dropped?.(record.action);
       await answer("Cancelled.");
       this.#deps.notify({ ...base, outcome: "cancelled", detail: "the owner cancelled it" });
       return true;
@@ -413,6 +427,13 @@ export class AdminService {
         throw new Error("this switchboard cannot manage bots");
       }
       return { summary: await managed(action) };
+    }
+    if (action.kind === "bot-profile") {
+      const change = this.#deps.botProfile;
+      if (change === undefined) {
+        throw new Error("this switchboard cannot change the bot's profile");
+      }
+      return { summary: await change(action) };
     }
     if (action.kind === "set-photo") {
       const info = await stat(action.path);

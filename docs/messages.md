@@ -481,7 +481,8 @@ record of what it sent.
 - `/inline off`: turn it off.
 
 A session can do the same with the `inline` tool (`action` status, on or off, and `placeholder`);
-only the attached session may change it.
+only the attached session may change it. The bot's name, descriptions and profile photo are the
+`bot_profile` tool's: see [the bot's own profile](admin.md#the-bots-own-profile).
 
 With inline mode on, people can type `@your_bot` in any chat. What it answers comes from the
 bot's `inline:` config; without one, teleclaude doesn't ask Telegram for inline queries and the

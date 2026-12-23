@@ -532,7 +532,7 @@ describe("a secretary chat's delete, through chat automation", () => {
       botId: BOT,
       ownerId: OWNER,
       revoke: async () => "",
-      secretary: secretaryModeration(store.business, OWNER),
+      secretary: secretaryModeration(store.business, OWNER, BOT),
       events: {
         info: (event, _body, attributes) => logs.push(`${event} ${JSON.stringify(attributes)}`),
         warn: (event) => logs.push(event),

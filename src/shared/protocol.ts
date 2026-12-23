@@ -1908,6 +1908,13 @@ type RequestKind =
       placeholder?: string;
     }
   /**
+   * The bot's own profile (docs/admin.md#the-bots-own-profile): get reads the name,
+   * descriptions and whether it has a photo; set changes them, attached session only,
+   * the owner's (OWNER_ONLY_REQUESTS). With `confirm` the owner confirms it in Telegram
+   * first; sessions of other OS users always confirm.
+   */
+  | ({ id: number; type: "bot-profile"; sessionId: string } & BotProfileAsk)
+  /**
    * A helper's welcome for a join the switchboard handed over (welcome-request):
    * posted once, where the bot's settings say. `photo` names one of the
    * pictures the request offered.
@@ -3091,6 +3098,8 @@ export type ErrorCode =
   | "bots-failed"
   /** Telegram refused to read or change the bot's inline mode. */
   | "inline-failed"
+  /** Reading or changing the bot's own profile was refused or failed. */
+  | "bot-profile-failed"
   /** The group watch could not be changed (the store refused it). */
   | "all-watch-failed"
   /** A claim was refused: no such fan-out or multicast, not one-policy, or not sent to the session. */
@@ -3400,6 +3409,51 @@ export interface AllWatchReport {
   off: AllWatchGroup[];
 }
 
+export const BOT_PROFILE_ACTIONS = ["get", "set"] as const;
+export type BotProfileAction = (typeof BOT_PROFILE_ACTIONS)[number];
+
+/** Telegram's limits for the bot's profile texts (setMyName, setMyDescription, setMyShortDescription). */
+export const BOT_PROFILE_LIMITS = { name: 64, description: 512, shortDescription: 120 } as const;
+
+/** The new profile photo: a file the switchboard opens, or one uploaded to it (other OS users). */
+export type BotProfilePhoto = { path: string; upload?: never } | { upload: string; path?: never };
+
+/** A bot-profile request without its envelope, as the switchboard handles it. */
+export interface BotProfileAsk {
+  action: BotProfileAction;
+  /** A two-letter ISO 639-1 code: the texts for people with that language; absent: the default. */
+  languageCode?: string;
+  /** set: the new texts; "" removes the one for the language (the default one shows). */
+  name?: string;
+  description?: string;
+  shortDescription?: string;
+  /** set: a new photo, a JPEG (static) or an MPEG4 video (animated). */
+  photo?: BotProfilePhoto;
+  /** set, an animated photo: the second of the frame shown as the static photo. */
+  mainFrame?: number;
+  /** set: removes the bot's profile photo. */
+  removePhoto?: true;
+  /** set: the owner confirms the change in Telegram before it is made. */
+  confirm?: true;
+}
+
+/** The bot's profile as Telegram reports it, for a language (absent: the default texts). */
+export interface BotProfileState {
+  username?: string;
+  languageCode?: string;
+  name: string;
+  description: string;
+  shortDescription: string;
+  /** How many profile photos the bot has (0: none). */
+  photos: number;
+}
+
+/** Outcome of a bot-profile request. */
+export type BotProfileOutcome =
+  | { status: "done"; summary: string; profile?: BotProfileState }
+  /** Waiting for the owner's confirmation; the result comes as an admin result. */
+  | { status: "pending"; summary: string; actionId?: number };
+
 export const INLINE_ACTIONS = ["status", "on", "off"] as const;
 export type InlineAction = (typeof INLINE_ACTIONS)[number];
 
@@ -3615,6 +3669,7 @@ export type Response =
       access?: AccessOutcome;
       bots?: BotsOutcome;
       inline?: InlineState;
+      botProfile?: BotProfileOutcome;
       allWatch?: AllWatchReport;
       claim?: ClaimResult;
       runtimeSettings?: SettingsReport;
@@ -3926,6 +3981,119 @@ function parseKeepUntil(value: unknown): KeepUntil {
 }
 
 /** Validates the fields of a bots request; each action takes only its own. */
+/** Validates a bot-profile request's fields. Throws {@link ProtocolError}. */
+export function parseBotProfileAsk(record: Record<string, unknown>): BotProfileAsk {
+  const { action } = record;
+  if (typeof action !== "string" || !(BOT_PROFILE_ACTIONS as readonly string[]).includes(action)) {
+    throw new ProtocolError(`action must be one of ${BOT_PROFILE_ACTIONS.join(", ")}`);
+  }
+  const ask: BotProfileAsk = { action: action as BotProfileAction };
+  const language = record.languageCode;
+  if (language !== undefined) {
+    if (typeof language !== "string" || !/^[a-z]{2}$/.test(language)) {
+      throw new ProtocolError("languageCode must be a two-letter ISO 639-1 code, such as en");
+    }
+    ask.languageCode = language;
+  }
+  const changes = [
+    "name",
+    "description",
+    "shortDescription",
+    "photo",
+    "mainFrame",
+    "removePhoto",
+    "confirm",
+  ];
+  if (ask.action === "get") {
+    const given = changes.find((key) => record[key] !== undefined);
+    if (given !== undefined) {
+      throw new ProtocolError(`get takes no ${given}`);
+    }
+    return ask;
+  }
+  for (const key of ["name", "description", "shortDescription"] as const) {
+    const value = record[key];
+    if (value === undefined) {
+      continue;
+    }
+    const max = BOT_PROFILE_LIMITS[key];
+    if (typeof value !== "string" || value.length > max) {
+      throw new ProtocolError(`${key} must be text of 0-${max} characters ("" removes it)`);
+    }
+    ask[key] = value;
+  }
+  const photo = record.photo;
+  if (photo !== undefined) {
+    if (photo === null || typeof photo !== "object" || Array.isArray(photo)) {
+      throw new ProtocolError("photo must be an object with a path or an upload");
+    }
+    const entry = photo as Record<string, unknown>;
+    if ((entry.path === undefined) === (entry.upload === undefined)) {
+      throw new ProtocolError("photo gives either a path or an upload");
+    }
+    if (entry.path !== undefined) {
+      if (
+        typeof entry.path !== "string" ||
+        !entry.path.startsWith("/") ||
+        entry.path.length > SEND_MEDIA_LIMITS.path
+      ) {
+        throw new ProtocolError("photo path must be an absolute path");
+      }
+      ask.photo = { path: entry.path };
+    } else {
+      if (typeof entry.upload !== "string" || !TRANSFER_ID.test(entry.upload)) {
+        throw new ProtocolError("upload must be an upload id");
+      }
+      ask.photo = { upload: entry.upload };
+    }
+  }
+  const mainFrame = record.mainFrame;
+  if (mainFrame !== undefined) {
+    if (typeof mainFrame !== "number" || !Number.isFinite(mainFrame) || mainFrame < 0) {
+      throw new ProtocolError("mainFrame must be a number of seconds of at least 0");
+    }
+    if (ask.photo === undefined) {
+      throw new ProtocolError("mainFrame goes with a photo (an animated one)");
+    }
+    ask.mainFrame = mainFrame;
+  }
+  if (record.removePhoto !== undefined) {
+    if (record.removePhoto !== true) {
+      throw new ProtocolError("removePhoto must be true, or left out");
+    }
+    if (ask.photo !== undefined) {
+      throw new ProtocolError("set a photo or remove it, not both");
+    }
+    ask.removePhoto = true;
+  }
+  if (record.confirm !== undefined) {
+    if (typeof record.confirm !== "boolean") {
+      throw new ProtocolError("confirm must be true or false");
+    }
+    if (record.confirm) {
+      ask.confirm = true;
+    }
+  }
+  if (
+    ask.name === undefined &&
+    ask.description === undefined &&
+    ask.shortDescription === undefined &&
+    ask.photo === undefined &&
+    ask.removePhoto === undefined
+  ) {
+    throw new ProtocolError("set needs name, description, shortDescription, photo or removePhoto");
+  }
+  if (
+    ask.languageCode !== undefined &&
+    ask.name === undefined &&
+    ask.description === undefined &&
+    ask.shortDescription === undefined
+  ) {
+    throw new ProtocolError("languageCode goes with the texts; the photo has no language");
+  }
+  return ask;
+}
+
 export function parseBotsAsk(record: Record<string, unknown>): BotsAsk {
   const { action } = record;
   if (typeof action !== "string" || !(BOTS_ACTIONS as readonly string[]).includes(action)) {
@@ -5785,6 +5953,8 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       }
       return { id, type, sessionId, action: action as SettingsAction, expect };
     }
+    case "bot-profile":
+      return { id, type, sessionId, ...parseBotProfileAsk(record) };
     case "inline": {
       const { action, placeholder } = record;
       if (typeof action !== "string" || !(INLINE_ACTIONS as readonly string[]).includes(action)) {

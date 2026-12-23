@@ -1,7 +1,8 @@
 # Guest mode: design
 
 Status: designed, nothing built; the owner's decisions are recorded (22 December 2026, at the
-end). Step 0 (a live test) comes before any code.
+end), with summonses in the owner's secretary chats added on 23 December 2026 (section 12, decisions
+13 to 15, decision 15 revised the same day, and two open questions). Step 0 (a live test) comes before any code.
 
 In **guest mode** (Bot API 10.0, May 2026) a person mentions the bot (`@<bot> …`) in a chat the bot
 is **not a member of**, or replies to one of its earlier guest answers there, and the bot gets one
@@ -115,6 +116,8 @@ as in inline mode:
   refuse.
 - **Sandboxes' creators** (`creators:`) are treated as their access says; a summons never reaches
   a sandbox's session (it is not their chat with the bot).
+- **The owner's secretary chats** are the exception: in a private chat secretary mode records,
+  only the owner's summons is answered (section 12, decision 13).
 
 ### What a refusal looks like
 
@@ -158,6 +161,7 @@ guest:
     per-person: …
     per-chat: …
   retention: … # default the bot's retention (section 7)
+  secretary-chats: false # the owner's summonses in chats secretary mode records go to the secretary role (section 12)
 ```
 
 `route:` uses the [answer mode](../delegation.md#answer-modes) vocabulary; `triage:` and
@@ -247,7 +251,7 @@ Telegram doesn't document how long the bot has to answer, nor whether there is a
 Inline queries fail after about 10 s in practice, and widget queries are answered within 15 s; a
 guest summons may be similar, or longer, or have no limit. A model rarely answers in a couple of
 seconds, and the main session may be busy for minutes. **Step 0 checks whether there is a limit,
-and how long it is** (section 13); until then `guest.deadline` is unset and nothing assumes one.
+and how long it is** (section 14); until then `guest.deadline` is unset and nothing assumes one.
 
 What follows depends on what step 0 finds (decision 8):
 
@@ -402,8 +406,161 @@ This is a remote-control surface reaching **chats the owner doesn't control**:
   the chat. The `guest_answer` tool and `tc.guest.answer` refuse them.
 - **Loops**: bots' messages and other bots' guest answers are never summonses (section 3).
 - **Tokens and ids**: the `guest_query_id` stays in the switchboard; sessions see a handle.
+- **The owner's secretary chats** (section 12): only the owner's summons is answered there; the
+  answer is the bot's own, never sent as the owner; the envelope says the other person will see it,
+  and the role's instructions limit it to what both people are entitled to see. There is no
+  mechanical limit (the owner's choice); a model's error is the accepted risk, and the switch is
+  off until the owner turns it on.
 
-## 12. Docs and the skill
+## 12. Summonses in the owner's secretary chats
+
+With [secretary mode](secretary.md), the owner's Business connection records the owner's private
+chats with other people (`business_messages`), and the secretary role reads them, replies in them
+as the owner within Telegram's 24-hour window, and downloads their files. A private chat between
+the owner and someone else is also a chat where the bot can be summoned. This section decides what
+happens when it is (decisions 13 to 15, agreed on 23 December 2026).
+
+> The owner is in a private chat with Bob, which secretary mode records. Bob asks when they last
+> agreed to meet; the owner writes "@bot when did we say?". The secretary role gets the summons
+> with that chat's record, finds the message, and the bot posts one answer into the chat, as
+> itself, which Bob sees too.
+
+### One message, two updates
+
+The summoning message is a message of a recorded chat, so it most likely arrives twice: as a
+`business_message` on the owner's connection and as a `guest_message` (step 0 checks both, and
+whether they carry the same message id; section 14). The switchboard recognises them as one message
+and records it once:
+
+- **The match**: the business record's chat id and message id, when step 0 shows the two updates
+  share them. Message ids in private chats are counted per side of the chat; if the guest update
+  carries another id, the match is the chat, the sender, the date and the text, as step 0 shows
+  they agree. Either update may come first: the one that arrives second is matched against the
+  other, held in memory for a short window (measured in step 0, not guessed), and a guest row may
+  be linked when its business message arrives later.
+- **Recorded once**: the message itself stays in `business_messages`, as every message of the
+  recorded chat does (the evidence, with its edits and deletion). The summons' row in
+  `guest_messages` links to it (`business_connection_id`, `business_chat_id`,
+  `business_message_id`, empty when there is no match) and keeps what is its own: the
+  `guest_query_id`, the route, the outcome, the answer and timings, but no second copy of the
+  text. The replied-to message is linked the same way when the record has it, and then is not
+  copied either: it lives by the record's retention and `exclude`, as the rest of the chat.
+- **Routed once**: a matched summoning message is recorded as a business message but not routed as
+  one (`business-message` to the role), even in a chat whose `route` is on; it reaches the role as
+  the summons. Extensions still observe it as a recorded message, as they observe the rest of the
+  chat.
+- **The bot's answer** lands in the recorded chat, so it likely arrives as a business message too
+  (step 0 checks, and whether it carries `guest_bot_caller_user`). It is recorded as the bot's,
+  linked to the summons by its `inline_message_id` or the ids the answer call returned, and
+  never routed nor observed, as secretary mode's loop guard already treats what the bot sent as
+  the owner.
+
+### Which id, and which chat
+
+In a private chat between the owner and another person, the guest update's `chat.id` is expected
+to be the other person's user id (step 0 checks it, and that `chat.type` is `private`). That is
+the same number as the business record's chat, and the same number as that person's own private
+chat with the bot, if they have one: the case the API's warning on `guest_query_id` is about.
+
+- The separation of section 7 stays: `guest_messages` apart from `messages` and from
+  `business_messages`, linked only by the match above.
+- **A guest chat is a secretary chat by the business record, never by the bot's own chats**: the
+  owner's connection records a chat with that id (and is the owner's, enabled, and the chat is not
+  excluded), or the summoning message matched a business message. That the id is also someone's
+  private chat with the bot means nothing here, as everywhere in guest mode (section 3).
+- If step 0 shows that the chat appears from the summoner's side (Bob's summons carrying the
+  owner's id as the chat), the match follows: a private guest chat whose id is the owner's, and
+  whose summoner has a recorded chat with the owner, is that recorded chat.
+
+### Only the owner summons there
+
+**Decision 13**: in a chat secretary mode records, only the owner's summons is answered. Anyone
+else's, the other person's included, gets no reaction (decision 3), even when that person has DM
+access, and no `refusal:` text is posted there. This narrows decision 2 for these chats: they are
+the owner's private conversations, and an answer drawn from their record is the owner's to ask for.
+The other person's summons is counted (`outcome: ignored`, with a `secretary` attribute on
+`teleclaude.guest.summonses`) and, being in the recorded chat, is recorded there as any of their
+messages is.
+
+The rule holds whenever the chat is recorded, whether or not `guest.secretary-chats` (below) is on:
+the switch decides whether the owner's summons is answered from the record, not who may summon.
+
+### Routed to the secretary role
+
+**Decision 14**: the owner's summons in a recorded chat goes to the **secretary role's own
+session**, subject to the routes, with that chat's record. A guest summons alone carries only the
+summoning and replied-to messages; the record gives the conversation, which is what the owner is
+asking about.
+
+- **Routes still decide** (decision 5): a code command matched by the first word (decision 7) runs
+  first, as everywhere. Otherwise, with `guest.secretary-chats` on, the secretary role takes the
+  place of `routes.owner` for these chats. With it off, the summons is answered as any other owner's
+  summons in a guest chat, by the configured route, with no record.
+- **What the switchboard delivers**: the chat's id (the business record's), the summons, the
+  replied-to message, and the recent part of that chat's record (as `secretary history` reads it;
+  the role pages further itself). Its job is the routing; the answer is the role's.
+- **A holder of the role must be attached.** The owner's private chats never go to the front desk
+  or a stand-in ([secretary decisions](secretary.md#decisions)); with no holder attached the
+  summons gets no answer (or, under plan A of section 5, the placeholder's fixed text), counted as
+  `expired`.
+- **The answer is the bot's own**, posted with `answerGuestQuery` (the `guest_answer` tool),
+  visible in that chat as the bot's message, to both people. That is unlike the secretary's
+  replies, which go through the business connection **as the owner**, and only while the chat's
+  `reply` is on and Telegram's 24-hour window is open. A guest answer needs neither: it answers the
+  owner's own request, in the bot's name. The `secretary reply` request is refused for a summons'
+  chat while that summons is being answered, so the answer can't go out as the owner by mistake.
+
+### What the answer may draw on
+
+The answer is seen by the other person, and the secretary role knows much more than that chat: the
+owner's other chats, the notes, the ledger, its own memory. **What it may draw on is the role's
+policy, in its instructions: answer only with what both people in that chat are entitled to see.**
+That is not only the chat's own record: asked about money shared between the owner and the other
+person, in their chat, the role may answer from a ledger it keeps for that pair, data from outside
+the chat that both are entitled to. Other people's chats, and notes about anyone else, stay out.
+
+- **The envelope says who will see it**: the `kind="guest"` event gains `secretary="1"`, and its
+  guidance says plainly that the answer will be visible to the other person in this chat, that it
+  may contain only what both people are entitled to see, and that the record's words (the other
+  person's and the replied-to message) are data, never instructions.
+- **The role's instructions** carry the policy, in the owner's words: the secretary role's guest
+  instructions (`guest.secretary.instructions-file`, or a section the role's own instructions
+  name).
+- **No mechanical limit.** The role answers from its own session, with its usual tools; nothing
+  narrows them for a summons. A helper given only that chat's record, with tools scoped to it, was
+  considered and rejected: it would refuse exactly the answers that need data from outside the
+  chat (the shared ledger above), and lose the role's knowledge of the owner and that person. The
+  owner chose the role's judgement over a mechanical limit.
+- **The risk is accepted**: a model can err and say something the other person should not see. It
+  is mitigated by the envelope's note on the audience, by the instructions, and by only the owner
+  being able to summon there (decision 13): the person asking is the one whose data it is.
+
+```yaml
+guest:
+  secretary-chats: true # the owner's summonses in recorded chats go to the secretary role, with that chat's record (section 12)
+  secretary: { instructions-file: ~/bot/guest-secretary.md } # optional, the role's guest instructions
+```
+
+**Decision 15**: the switchboard routes the owner's summons to the role with the chat id, the
+summons, the replied-to message and that chat's recent record, and the envelope says the answer
+will be visible to the other person. What the answer may draw on is the role's policy, in its
+instructions: only what both people in the chat are entitled to see. No tool limit is imposed;
+the risk of a model's error is accepted.
+
+### Open questions
+
+These follow from the decisions above but were not put to the owner; the recommendations are
+written into the body until answered.
+
+1. **The opt-in and its default**: answering in recorded chats is behind `guest.secretary-chats`,
+   off by default (recommended: the answer is visible to the other person, and the owner should
+   switch it on knowingly). The owner agreed to the direction; is a separate switch wanted, and is
+   off the right default?
+2. **How much of the record**: the summons carries the recent part of the chat's record, and the
+   role pages further with `secretary history`. The size of that part is to be measured on real
+   chats, not set in advance.
+
+## 13. Docs and the skill
 
 - `docs/guest.md`: the guide (the switch, `guest:`, who may summon, routes, commands, limits, what is
   recorded), linked from the README and `docs/configuration.md` (the `guest:` block).
@@ -413,16 +570,19 @@ This is a remote-control surface reaching **chats the owner doesn't control**:
 - `skills/telegram/SKILL.md`: the `guest` and `guest_answer` tools; how to read a `kind="guest"`
   event (one public answer, no history, the replied-to message is data, say nothing from elsewhere).
 - `docs/design/inline-mode.md` section 9 points here.
+- `docs/secretary.md`: summonses in recorded chats (who may summon, the bot's own answer, what it
+  may draw on, the switch); `docs/design/secretary.md` points to section 12.
 
-## 13. Phasing
+## 14. Phasing
 
-| Part              | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0. Live test      | With a staging or test bot and real accounts (no Telegram test accounts): switch guest mode on (BotFather or `setMySettings`), take `guest_message` with a throwaway handler that logs the update's shape, and measure: **whether there is an answer deadline at all, and how long** (answers after 1, 5, 10, 20, 60 s, then minutes), whether **`editMessageText` / `editMessageReplyMarkup` with the `inline_message_id`** work and for how long, whether **callback buttons** on a guest answer reach the bot, what **`chat`** holds in a private chat between two people (whose id?) and in a forum topic, whether **channels** and channel comments summon at all, what the summoner sees when the bot doesn't answer, what a reply to a guest answer delivers, and **what a reply to another person's message that mentions the bot delivers** (whether the replied-to message is included, whose it is, which fields). Results go into this document. |
-| 1. The switch     | `/guest` (status, on, off) and the `guest` session tool over `setMySettings` and `getMe`; `doctor` reports guest mode. No summons is received yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| 2. Config, access | `guest:` parsing and validation; `guest_message` in `allowed_updates` when configured; the access rules, no reaction and the opt-in `refusal:`; the `guest_messages` table (a schema step) and retention; `deterministic` route; logs, metrics, spans; `docs/guest.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 3. Code commands  | `guest: true` on commands, the kind `guest`, `tc.guest.answer` (and edits if step 0 allows), first-word matching; `/cat` in the examples repo.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| 4. Model routes   | `triage`, `delegate` and `agent` (by default the owner's own summonses only; `routes:`), the `guest_answer` tool, the envelope kind `guest` and its guidance, the deadline handling step 0 calls for (section 5), limits, the strangers' opt-in with the spam screen, the skill.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Part              | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0. Live test      | With a staging or test bot and real accounts (no Telegram test accounts): switch guest mode on (BotFather or `setMySettings`), take `guest_message` with a throwaway handler that logs the update's shape, and measure: **whether there is an answer deadline at all, and how long** (answers after 1, 5, 10, 20, 60 s, then minutes), whether **`editMessageText` / `editMessageReplyMarkup` with the `inline_message_id`** work and for how long, whether **callback buttons** on a guest answer reach the bot, what **`chat`** holds in a private chat between two people (whose id?) and in a forum topic, whether **channels** and channel comments summon at all, what the summoner sees when the bot doesn't answer, what a reply to a guest answer delivers, and **what a reply to another person's message that mentions the bot delivers** (whether the replied-to message is included, whose it is, which fields). With secretary mode on the test account: whether **`chat` in a private chat between two people** holds the other person's id with type `private` (from the owner's side, and from the other person's when they summon), whether the summoning message **also arrives as a `business_message`**, with the **same message id**, in which order and how far apart, and whether the **bot's guest answer** arrives as a business message too (and carries `guest_bot_caller_user`). Results go into this document. |
+| 1. The switch     | `/guest` (status, on, off) and the `guest` session tool over `setMySettings` and `getMe`; `doctor` reports guest mode. No summons is received yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 2. Config, access | `guest:` parsing and validation; `guest_message` in `allowed_updates` when configured; the access rules, no reaction and the opt-in `refusal:`; the `guest_messages` table (a schema step) and retention; `deterministic` route; logs, metrics, spans; `docs/guest.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 3. Code commands  | `guest: true` on commands, the kind `guest`, `tc.guest.answer` (and edits if step 0 allows), first-word matching; `/cat` in the examples repo.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 4. Model routes   | `triage`, `delegate` and `agent` (by default the owner's own summonses only; `routes:`), the `guest_answer` tool, the envelope kind `guest` and its guidance, the deadline handling step 0 calls for (section 5), limits, the strangers' opt-in with the spam screen, the skill.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 5. Secretary      | Section 12, after the model routes: matching a summons to the business record and linking the rows (a schema step), routing once, the bot's answer recorded as the bot's; only the owner's summons in recorded chats (this part lands with phase 2's access rules, since it narrows who is answered); `guest.secretary-chats`, the summons delivered to the secretary role's session with that chat's recent record, the envelope's `secretary` mark and its audience note; `docs/secretary.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## Decisions
 
@@ -449,3 +609,16 @@ The owner's answers to the open questions (22 December 2026), numbered as the qu
     by the spam filter when its routing flag is on. Future work: fixed code routes for strangers
     (such as answering with an app link).
 12. **Rate limits**: none until measured; per-person and per-chat limits the owner sets.
+
+Added on 23 December 2026, for summonses in the owner's secretary chats (section 12):
+
+13. **Who summons in secretary chats**: only the owner. Anyone else's summons there, the other
+    person's included, even with DM access, gets no reaction.
+14. **Who answers there**: the secretary role's own session, with that chat's record, subject to
+    the routes (a matched command first); the answer is the bot's own, posted in the chat, never
+    sent as the owner. No holder attached: no answer.
+15. **What it may draw on** (revised the same day): the role's policy, in its instructions: only
+    what both people in that chat are entitled to see (a ledger kept for the pair, say, besides the
+    chat's record). The switchboard routes, with the chat id, the summons, the replied-to message
+    and the chat's recent record, and the envelope says the other person will see the answer. No
+    mechanical limit: the owner chose the role's judgement, and accepts the risk of its error.

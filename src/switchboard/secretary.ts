@@ -29,11 +29,14 @@ import {
   withSecretaryChats,
   withSecretaryExcludes,
 } from "../shared/secretary.js";
-import type {
-  BusinessChatFacts,
-  BusinessChatRow,
-  BusinessStore,
-  StoredConnection,
+import {
+  ANOTHER_BOT,
+  type BusinessChatFacts,
+  type BusinessChatRow,
+  type BusinessStore,
+  isThisBots,
+  ownerConnectionOf,
+  type StoredConnection,
 } from "./business-store.js";
 import {
   type BusinessConnectionUpdate,
@@ -588,9 +591,73 @@ export class Secretary {
     }
   }
 
-  /** The connections the bot knows, most recent first. */
+  /**
+   * The connections the bot knows, most recent first, one per connection id: this bot's, then
+   * those of the bot the config key had before (its token changed), marked so.
+   */
   connections(): BusinessConnectionInfo[] {
-    return this.#deps.store.connections().map((connection) => this.#info(connection));
+    const seen = new Set<string>();
+    const unique = this.#deps.store.connections().filter((connection) => {
+      if (seen.has(connection.id)) {
+        return false;
+      }
+      seen.add(connection.id);
+      return true;
+    });
+    const botId = this.#deps.botId;
+    return [
+      ...unique.filter((c) => isThisBots(c, botId)).map((c) => this.#info(c)),
+      ...unique.filter((c) => !isThisBots(c, botId)).map((c) => this.#info(c)),
+    ];
+  }
+
+  /**
+   * At the start, with the bot id known: which bot the connections recorded without one belong
+   * to. `lastBotId` is the bot the store last ran with: the same one, they are this bot's;
+   * another (the config key got another bot's token), they are that one's. Not known (the store
+   * never noted one): each is asked of Telegram, whose getBusinessConnection reads only this
+   * bot's connections, so a refusal makes it another bot's. Messages are never touched.
+   */
+  async settleBots(lastBotId: number | undefined): Promise<void> {
+    const botId = this.#deps.botId;
+    if (lastBotId !== undefined) {
+      const changed = this.#deps.store.setUnknownConnectionsBot(lastBotId);
+      if (changed > 0) {
+        this.#deps.log("secretary.connections_settled", "business connections given their bot", {
+          count: changed,
+          previous_bot: lastBotId !== botId,
+        });
+      }
+      return;
+    }
+    for (const connection of this.#deps.store.connections()) {
+      if (connection.botId !== undefined) {
+        continue;
+      }
+      try {
+        const raw = await this.#deps.callApi("getBusinessConnection", {
+          business_connection_id: connection.id,
+        });
+        if (parseBusinessConnection(raw) !== undefined) {
+          this.#deps.store.setConnectionBot(connection.id, botId);
+        }
+      } catch (error) {
+        // Telegram's 400 (not found): not this bot's. Anything else (the network) says nothing.
+        const code = (error as { error_code?: unknown }).error_code;
+        if (code === 400) {
+          this.#deps.store.setConnectionBot(connection.id, ANOTHER_BOT);
+          this.#deps.log(
+            "secretary.connection_previous_bot",
+            "a recorded business connection is another bot's (the token changed?); not used",
+            { user_id: connection.userId },
+          );
+        } else {
+          this.#deps.log("secretary.lookup_failed", "reading a business connection failed", {
+            error: (error as Error).message,
+          });
+        }
+      }
+    }
   }
 
   /**
@@ -836,6 +903,8 @@ export class Secretary {
       rights: update.rights,
       date: update.date,
       updatedAt: this.#now(),
+      // Telegram reports and reads only this bot's connections.
+      botId: this.#deps.botId,
     };
     const before = this.#deps.store.putConnection(stored);
     const owner = stored.userId === this.#deps.ownerId;
@@ -904,6 +973,11 @@ export class Secretary {
   /** The owner's connection by id, looked up when not known yet; undefined for anyone else's. */
   async #ownerConnection(id: string): Promise<StoredConnection | undefined> {
     let connection = this.#deps.store.connection(id);
+    if (connection !== undefined && !isThisBots(connection, this.#deps.botId)) {
+      // Telegram sent this bot an update of it: it is this bot's after all.
+      this.#deps.store.setConnectionBot(id, this.#deps.botId);
+      connection = { ...connection, botId: this.#deps.botId };
+    }
     if (connection === undefined && !this.#unreadable.has(id)) {
       try {
         const raw = await this.#deps.callApi("getBusinessConnection", {
@@ -929,9 +1003,9 @@ export class Secretary {
       : undefined;
   }
 
-  /** The owner's most recently reported connection. */
+  /** The owner's connection to this bot (never another bot's: ownerConnectionOf). */
   #current(): StoredConnection | undefined {
-    return this.#deps.store.connections().find((c) => c.userId === this.#deps.ownerId);
+    return ownerConnectionOf(this.#deps.store.connections(), this.#deps.ownerId, this.#deps.botId);
   }
 
   async #message(message: BusinessMessageUpdate, edited: boolean): Promise<void> {
@@ -1217,17 +1291,20 @@ export class Secretary {
   }
 
   #info(connection: StoredConnection): BusinessConnectionInfo {
+    // Another bot's: never used here, whatever Telegram last said of it.
+    const previousBot = !isThisBots(connection, this.#deps.botId);
     return {
       id: connection.id,
       userId: connection.userId,
       ...(connection.userName !== undefined && { userName: connection.userName }),
       ...(connection.username !== undefined && { username: connection.username }),
-      enabled: connection.enabled,
-      canReply: connection.rights.includes("can_reply"),
+      enabled: connection.enabled && !previousBot,
+      canReply: connection.rights.includes("can_reply") && !previousBot,
       rights: connection.rights,
       owner: connection.userId === this.#deps.ownerId,
       date: connection.date,
       updatedAt: connection.updatedAt,
+      ...(previousBot && { previousBot: true }),
     };
   }
 

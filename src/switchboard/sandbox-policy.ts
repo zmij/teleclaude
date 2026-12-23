@@ -177,6 +177,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "guard-decide": refuse(`guard-decide ${OWNER_ONLY}`),
   "welcome-post": refuse(`welcome-post ${OWNER_ONLY}`),
   inline: refuse(`inline ${OWNER_ONLY}`),
+  "bot-profile": refuse(`bot-profile ${OWNER_ONLY}`),
   handoff: refuse(`handoff ${OWNER_ONLY}`),
   "all-watch": refuse(`all-watch ${OWNER_ONLY}`),
   "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY}`),

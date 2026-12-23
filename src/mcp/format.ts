@@ -69,6 +69,9 @@ function connectionLine(c: BusinessConnectionInfo): string {
   const who = [c.userName, c.username === undefined ? undefined : `@${c.username}`]
     .filter(Boolean)
     .join(" ");
+  if (c.previousBot === true) {
+    return `${who === "" ? "someone" : who} (user ${c.userId}): a previous bot's connection (this bot's token was changed), not used`;
+  }
   return `${who === "" ? "someone" : who} (user ${c.userId})${c.owner ? ", the owner" : ", not the owner: ignored"}: ${
     c.enabled ? "enabled" : "ended or paused"
   }; can reply: ${c.canReply ? "yes" : "no"}; rights: ${c.rights.length === 0 ? "none" : c.rights.join(", ")}`;

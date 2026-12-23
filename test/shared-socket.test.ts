@@ -14,7 +14,12 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
 import { fetchDownload, uploadFile } from "../src/shared/contents.js";
-import type { DownloadRequest, SendMediaRequest, SessionEvent } from "../src/shared/protocol.js";
+import type {
+  BotProfileAsk,
+  DownloadRequest,
+  SendMediaRequest,
+  SessionEvent,
+} from "../src/shared/protocol.js";
 import { readProof, writeProof } from "../src/shared/share.js";
 import { proveUser } from "../src/shared/switchboard.js";
 import {
@@ -262,6 +267,12 @@ describe("a shared socket", () => {
         alice.request({ type: "all-watch", sessionId: "a1", action: "add", chatId: -500 }),
       ),
     ).toBe("not-shared");
+    // The bot's profile is its face to everyone: the owner's.
+    expect(
+      await refusal(
+        alice.request({ type: "bot-profile", sessionId: "a1", action: "set", name: "x" }),
+      ),
+    ).toBe("not-shared");
     expect(
       await refusal(
         alice.request({ type: "download", sessionId: "a1", messageId: 7, dir: "/tmp" }),
@@ -273,6 +284,50 @@ describe("a shared socket", () => {
       ),
     ).toBe("not-shared");
     expect(sent).toEqual([]);
+  });
+
+  it("makes a trusted user's change to the bot's profile wait for the owner, its photo uploaded", async () => {
+    const asks: BotProfileAsk[] = [];
+    await server.close();
+    await start(undefined, ["alice"], {
+      botProfile: async (ask) => {
+        asks.push(ask);
+        if (ask.photo?.path !== undefined) {
+          // The switchboard's own copy, readable while it is asked.
+          expect((await readFile(ask.photo.path)).length).toBe(4);
+        }
+        return { status: "pending", summary: "asked the owner", actionId: 1 };
+      },
+    });
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    await alice.request({ type: "attach", sessionId: "a1" });
+    await alice.request({ type: "bot-profile", sessionId: "a1", action: "get" });
+    await alice.request({ type: "bot-profile", sessionId: "a1", action: "set", name: "Helper" });
+    const local = path.join(dir, "face.jpg");
+    await writeFile(local, Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+    const upload = await uploadFile(alice, "a1", local);
+    await alice.request({ type: "bot-profile", sessionId: "a1", action: "set", photo: { upload } });
+    expect(asks[0]).toEqual({ action: "get" });
+    expect(asks[1]).toEqual({ action: "set", name: "Helper", confirm: true });
+    expect(asks[2]).toMatchObject({
+      action: "set",
+      confirm: true,
+      photo: { path: expect.any(String) },
+    });
+    expect(asks[2]?.photo?.path?.startsWith(dir)).toBe(true);
+    // A path the switchboard's user may read but alice may not is refused.
+    expect(
+      await refusal(
+        alice.request({
+          type: "bot-profile",
+          sessionId: "a1",
+          action: "set",
+          photo: { path: privateFile },
+        }),
+      ),
+    ).toBe("not-shared");
+    expect(asks).toHaveLength(3);
   });
 
   it("shares busy folders between one user's runners only, never across users", async () => {
