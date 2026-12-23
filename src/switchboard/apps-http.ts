@@ -30,7 +30,7 @@ import {
   type StorageRight,
   TC_SEGMENT,
 } from "../shared/apps.js";
-import { type Standing, standingMayUseModels } from "../shared/protocol.js";
+import { isMemberStanding, type Standing, standingMayUseModels } from "../shared/protocol.js";
 import { routeNames } from "../shared/routes.js";
 import { type AppAnswer, answerResponse } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
@@ -1049,7 +1049,7 @@ export class AppsHttp {
       return;
     }
     const writing = STORAGE_WRITES.includes(request.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person)) {
+    if (!rightAllows(writing ? spec.write : spec.read, person, () => this.#standing(person))) {
       json(
         res,
         403,
@@ -1147,7 +1147,15 @@ export class AppsHttp {
     if (person.userId === undefined) {
       return true;
     }
-    return standingMayUseModels(person.standing ?? this.#apps.standingOf(person.userId));
+    return standingMayUseModels(this.#standing(person));
+  }
+
+  /** An identified person's standing with the bot (public visitors: none). */
+  #standing(person: Person): Standing {
+    if (person.userId === undefined) {
+      return "none";
+    }
+    return person.standing ?? this.#apps.standingOf(person.userId);
   }
 
   #personOf(person: Person | undefined): { person?: AppPerson } {
@@ -1314,7 +1322,7 @@ export class AppsHttp {
     }
     const key = restPath[0] ?? fields.key;
     const writing = STORAGE_WRITES.includes(handler.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person)) {
+    if (!rightAllows(writing ? spec.write : spec.read, person, () => this.#standing(person))) {
       json(
         res,
         403,
@@ -1475,6 +1483,7 @@ export class AppsHttp {
         person: {
           ...(person.userId !== undefined && { userId: person.userId }),
           access: person.access,
+          ...(person.userId !== undefined && { standing: this.#standing(person) }),
           ...(chatKey !== undefined && { chatKey }),
         },
         key,
@@ -1712,12 +1721,18 @@ function routeAllows(access: RouteAccess, person: Person): boolean {
   return access !== "owner" && person.userId !== undefined && access.includes(person.userId);
 }
 
-/** Whether a namespace's read or write right lets the person in. */
-function rightAllows(right: StorageRight, person: Person): boolean {
+/**
+ * Whether a namespace's read or write right lets the person in: `members` takes people whose
+ * standing goes beyond app-level access (isMemberStanding).
+ */
+function rightAllows(right: StorageRight, person: Person, standing: () => Standing): boolean {
   if (person.userId === undefined || right === "none") {
     return false;
   }
-  return right === "access" || person.access === "owner";
+  if (right === "access" || person.access === "owner") {
+    return true;
+  }
+  return right === "members" && isMemberStanding(standing());
 }
 
 function queryOf(req: IncomingMessage): URLSearchParams {

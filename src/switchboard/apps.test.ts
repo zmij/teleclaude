@@ -16,6 +16,7 @@ import type {
 import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
+import { canSee } from "./app-events.js";
 import { AppFiles } from "./app-files.js";
 import { SDK_JS } from "./app-sdk.js";
 import { AppsHttp } from "./apps-http.js";
@@ -1963,6 +1964,64 @@ describe("storage", () => {
     ]);
   });
 
+  it("keeps app-level people out of members namespaces, and lets them into access ones", async () => {
+    await pollApp({
+      access: { users: [], dm: true, group: false, app: true, chats: [] },
+      storage: {
+        family: { scope: "app", read: "members", write: "members" },
+        board: { scope: "app", write: "access" },
+      },
+      routes: {
+        add: { handler: { type: "storage", ns: "family", op: "append" } },
+        peek: { method: "GET", handler: { type: "storage", ns: "family", op: "list" } },
+      },
+    });
+    h.store.grant({ id: STRANGER }, "app");
+    const owner = await enter("poll");
+    const friend = await enter("poll", FRIEND);
+    const guest = await enter("poll", STRANGER);
+    // Members (the owner, people with DM or group access) read and write.
+    expect((await call("PUT", "storage/family/plan", owner, "picnic")).status).toBe(200);
+    expect((await call("GET", "storage/family/plan", friend)).body).toEqual({ value: "picnic" });
+    expect((await call("PUT", "storage/family/plan", friend, "zoo")).status).toBe(200);
+    expect((await call("POST", "api/add/log", friend, { value: "x" })).status).toBe(200);
+    // An app-level guest can do neither, through the storage API or a route.
+    for (const [method, target, body] of [
+      ["GET", "storage/family/plan", undefined],
+      ["GET", "storage/family", undefined],
+      ["PUT", "storage/family/plan", "mine"],
+      ["POST", "api/add/log", { value: "y" }],
+      ["GET", "api/peek", undefined],
+    ] as const) {
+      expect(await call(method, target, guest, body)).toMatchObject({
+        status: 403,
+        body: { error: { code: "forbidden" } },
+      });
+    }
+    // An `access` namespace still takes them.
+    expect(
+      (await call("POST", "storage/board/log", guest, { op: "append", value: 1 })).status,
+    ).toBe(200);
+    expect((await call("GET", "storage/board/log", guest)).body).toEqual({ value: [1] });
+    // Given DM access, the same person is a member.
+    h.store.grant({ id: STRANGER }, "dm");
+    expect((await call("GET", "storage/family/plan", guest)).body).toEqual({ value: "zoo" });
+  });
+
+  it("sends members namespaces' storage events to members only", () => {
+    const audience = { right: "members" as const };
+    expect(canSee(audience, { userId: OWNER, access: "owner" })).toBe(true);
+    expect(canSee(audience, { userId: FRIEND, access: "user", standing: "dm" })).toBe(true);
+    expect(canSee(audience, { userId: FRIEND, access: "any", standing: "creator" })).toBe(true);
+    expect(canSee(audience, { userId: STRANGER, access: "user", standing: "app" })).toBe(false);
+    expect(canSee(audience, { userId: STRANGER, access: "any", standing: "none" })).toBe(false);
+    expect(canSee(audience, { userId: STRANGER, access: "user" })).toBe(false);
+    expect(canSee(audience, { access: "public" })).toBe(false);
+    expect(canSee({ right: "access" }, { userId: STRANGER, access: "user", standing: "app" })).toBe(
+      true,
+    );
+  });
+
   it("refuses values, keys and totals over the limits", async () => {
     await pollApp({ "storage-bytes": "200B" });
     const owner = await enter("poll");
@@ -2064,6 +2123,82 @@ describe("storage", () => {
         name: "AppError",
         code: "not_found",
       });
+    } finally {
+      globalThis.fetch = realFetch;
+      delete g.location;
+    }
+  });
+
+  it("gives a room's view of a namespace through the client library, keyed by the param", async () => {
+    await pollApp({ storage: { games: { scope: "app", write: "access" } }, routes: {} });
+    const enterWith = async (param?: string): Promise<string> => {
+      await h.service.run(
+        { kind: "link", app: "poll", userId: OWNER, ...(param !== undefined && { param }) },
+        "session test",
+      );
+      const link = h.links.at(-1) as LinkDelivery;
+      const response = await realFetch(h.local(link.url), { redirect: "manual" });
+      return (response.headers.get("set-cookie") as string).split(";")[0] as string;
+    };
+    interface Room {
+      param?: string;
+      prefix: string;
+      key(key: string): string;
+      local(key: string): string | undefined;
+      get(key: string): Promise<unknown>;
+      set(key: string, value: unknown): Promise<void>;
+      delete(key: string): Promise<void>;
+      list(o?: { prefix?: string }): Promise<unknown>;
+      incr(key: string, by?: number): Promise<number>;
+      append(key: string, value: unknown): Promise<number>;
+    }
+    const file = path.join(h.root, "teleclaude.mjs");
+    await writeFile(file, SDK_JS);
+    const sdk = (await import(file)) as {
+      connect: () => Promise<{
+        storage: { room(ns: string): Room; list(ns: string): Promise<unknown> };
+      }>;
+    };
+    const realFetch = globalThis.fetch;
+    const g = globalThis as Record<string, unknown>;
+    g.location = { pathname: "/tlc/apps/poll/" };
+    const as = (cookie: string) => {
+      globalThis.fetch = ((url: string, init: RequestInit = {}) =>
+        realFetch(`${h.base}${url}`, {
+          ...init,
+          headers: { ...(init.headers as Record<string, string>), cookie, origin: ORIGIN },
+        })) as typeof fetch;
+    };
+    try {
+      as(await enterWith("table-1"));
+      const one = (await sdk.connect()).storage.room("games");
+      expect(one).toMatchObject({ param: "table-1", prefix: "table-1~" });
+      expect(one.key("board")).toBe("table-1~board");
+      await one.set("board", [1]);
+      expect(await one.incr("turn")).toBe(1);
+      expect(await one.append("moves", "e4")).toBe(1);
+      expect(await one.get("board")).toEqual([1]);
+      as(await enterWith());
+      const lobby = (await sdk.connect()).storage.room("games");
+      expect(lobby).toMatchObject({ prefix: "~" });
+      expect(lobby.param).toBeUndefined();
+      await lobby.set("board", [0]);
+      expect(await lobby.get("board")).toEqual([0]);
+      expect(await lobby.get("turn")).toBeUndefined();
+      expect(await lobby.list()).toEqual([{ key: "board", value: [0] }]);
+      expect(lobby.local("~board")).toBe("board");
+      expect(lobby.local("table-1~board")).toBeUndefined();
+      as(await enterWith("table-1"));
+      const again = await sdk.connect();
+      expect(await again.storage.room("games").list({ prefix: "m" })).toEqual([
+        { key: "moves", value: ["e4"] },
+      ]);
+      await again.storage.room("games").delete("moves");
+      expect(await again.storage.list("games")).toEqual([
+        { key: "table-1~board", value: [1] },
+        { key: "table-1~turn", value: 1 },
+        { key: "~board", value: [0] },
+      ]);
     } finally {
       globalThis.fetch = realFetch;
       delete g.location;

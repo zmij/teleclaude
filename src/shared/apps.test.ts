@@ -311,10 +311,24 @@ describe("parseAppSpec", () => {
       "storage.Bad: namespace names are 1-40 of a-z, 0-9 and -",
       "storage.odd: unknown colour (scope, read, write, max-keys, max-value, notify)",
       "storage.odd.scope must be app, user or chat",
-      "storage.odd.read must be owner, access or none",
+      "storage.odd.read must be owner, members, access or none",
       "storage.odd.max-keys must be from 1 to 10000",
       "storage.odd.max-value must be from 1 to 65536",
     ]);
+  });
+
+  it("takes the members right for reads and writes", () => {
+    const spec = parseAppSpec(
+      { storage: { family: { read: "members", write: "members" } } },
+      {},
+      options,
+    );
+    expect("errors" in spec).toBe(false);
+    expect((spec as AppSpec).storage.family).toMatchObject({
+      scope: "app",
+      read: "members",
+      write: "members",
+    });
   });
 
   it("takes chat namespaces, shared by a chat's people and the owner's to write", () => {

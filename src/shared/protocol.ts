@@ -345,6 +345,14 @@ export type Standing = "owner" | "creator" | "dm" | "group" | "both" | "app" | "
  * not for app-level people and below, however they got into the app (docs/apps.md#no-ai).
  */
 export function standingMayUseModels(standing: Standing): boolean {
+  return isMemberStanding(standing);
+}
+
+/**
+ * Whether a standing is admitted beyond app-level access: the owner, a creator, or DM or group
+ * access. A storage namespace's `members` right takes these (docs/apps.md#storage).
+ */
+export function isMemberStanding(standing: Standing): boolean {
   return standing !== "app" && standing !== "none";
 }
 

@@ -483,11 +483,19 @@ An app keeps data in **namespaces** it declares, in the bot's store, answered by
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | name        | 1-40 of `a-z`, `0-9`, `-`; at most 20 namespaces.                                                                                                                                            |
 | `scope`     | `app` (default): one set of keys everyone shares; `user`: a set per person, each sees only their own; `chat`: a set per chat the app is opened from ([Per-chat storage](#per-chat-storage)). |
-| `read`      | who may read from a page: `owner`, `access` (everyone who may open the app; the default) or `none`.                                                                                          |
+| `read`      | who may read from a page: `owner`, `members` (see below), `access` (everyone who may open the app; the default) or `none`.                                                                   |
 | `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` and `chat` scope.                                                                                              |
 | `max-keys`  | keys per scope (the app, each person, or each chat); default 1000, at most 10000.                                                                                                            |
 | `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                                                                     |
 | `notify`    | writes send a `storage` [event](#live-events) to open pages whose people may read the namespace.                                                                                             |
+
+`members` is for data the bot's own people share but guests must not reach: it lets in people
+whose [standing](#standing) is `owner`, `creator`, `dm`, `group` or `both`, and keeps out people
+with [app-level access](#app-level-access) alone and anyone else the app takes in (`any`, its
+lists) without DM or group access. `access` takes them all. In an app open to guests, give its
+private namespaces `members` and its shared play `access`; a guest gets 403 `forbidden` on a
+`members` namespace, through the storage API and `storage` routes alike, and gets no `storage`
+events from it.
 
 `storage-bytes` lowers the cap on everything the app stores (keys and values); the config's
 `storage-bytes` is the most it can be. Keys are 1-128 of `A-Z a-z 0-9 . _ ~ -`, not starting with a
@@ -1292,6 +1300,16 @@ const diff = await app.api.call("diff");
 - `storage.get(ns, key)` (undefined when not set), `set(ns, key, value)`, `delete(ns, key)`,
   `list(ns, { prefix, limit })`, `incr(ns, key, by?)` and `append(ns, key, value)`: see
   [Storage](#storage).
+- `storage.room(ns)` is a room's view of a namespace, for games and anything else that runs one
+  instance per link: the same `get`, `set`, `delete`, `list`, `incr` and `append` without the
+  `ns`, on keys prefixed with the launch's param (`<param>~<key>`, the param the link or launch
+  carried, as `param` gives it), or `~<key>` when the app was opened without one. `list` gives
+  the room's keys only, without the prefix; `key(k)` gives the full key, `local(fullKey)` the room
+  key of a `storage` event's key (undefined for another room's), and `param` and `prefix` are
+  there too. A param never holds `~`, so rooms' keys never meet, but this is **convenience, not
+  isolation**: it runs in the page, and anyone who may use the namespace can read and write every
+  room's keys through the storage API. Keep people out of data with the namespace's rights
+  (`members` keeps app-level guests out).
 - `events.subscribe(channels, onEvent, onState?)` (`channels` a list or `"all"`) returns an
   unsubscribe function. All subscriptions share one stream, which reconnects by itself (after 1
   to 30 seconds) and resumes with `Last-Event-ID`. `onState` hears `open`, `reconnecting`,

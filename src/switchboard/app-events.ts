@@ -9,6 +9,7 @@ import {
   type RouteAccess,
   type StorageRight,
 } from "../shared/apps.js";
+import { isMemberStanding, type Standing } from "../shared/protocol.js";
 
 /**
  * Live updates for apps (#157): each app's open pages hold an event stream
@@ -45,6 +46,8 @@ export interface StreamPerson {
   userId?: number;
   /** "owner" decides owner-only rules; "public" is a visitor of a public app. */
   access: string;
+  /** Their standing with the bot (identified people), for `members` rights. */
+  standing?: Standing;
   /** The chat the app was opened from, as a chat namespace's scope key (chatScopeKey). */
   chatKey?: string;
 }
@@ -101,6 +104,13 @@ export function canSee(audience: EventAudience, person: StreamPerson): boolean {
       return false;
     }
     if (audience.right === "owner" && !owner) {
+      return false;
+    }
+    if (
+      audience.right === "members" &&
+      !owner &&
+      (person.standing === undefined || !isMemberStanding(person.standing))
+    ) {
       return false;
     }
   }
