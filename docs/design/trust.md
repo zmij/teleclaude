@@ -211,7 +211,7 @@ Only the router holds the bot token (decided). The shape:
   default commands menu, the webhook or the poll), applies the bot's one send limiter, and makes
   the call with the real token. File downloads and uploads go the same way.
 
-Proposed, to make that cheap: the router speaks **the Bot API's own shape**, with the tenant's key
+To make that cheap (decided), the router speaks **the Bot API's own shape**, with the tenant's key
 in place of the token (`https://<router>/bot<key>/sendMessage`, `/file/bot<key>/…`). A switchboard
 then needs only another API root and its key, not a second Telegram adapter. Mini App launch data,
 signed by Telegram with the real token, is checked by the router and passed on **signed again with
@@ -340,14 +340,14 @@ The owner's answers so far (23 December 2026):
     single-tenant bot) or from the router as webhooks; the router issues tenants API keys, builds
     its dispatch table from them and forwards updates to the tenants' hooks; outgoing calls go
     through the router.
+12. **The router speaks the Bot API's shape** with the tenant's key in place of the token, and
+    passes Mini App launch data and webhook secrets on signed again with the key.
 
 ## Open questions
 
-1. **The router's protocol:** the Bot API's own shape with the tenant's key in place of the token,
-   and Mini App launch data and webhook secrets signed again with the key (proposed).
-2. **Tenant creation:** by the operator only, or self-service with sign-up (and payment) through the
+1. **Tenant creation:** by the operator only, or self-service with sign-up (and payment) through the
    router.
-3. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
+2. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
    owner's default rather than the bot's rule.
-4. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
+3. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
    facts) may be learnt from several tenants' data, and on whose consent.
