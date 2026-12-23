@@ -13,16 +13,21 @@ import {
   SECRETARY_DEFAULT_KEY,
   SECRETARY_UNLISTED,
   type SecretaryChat,
+  type SecretaryChatCard,
   type SecretaryChatSetting,
   type SecretaryConfig,
+  type SecretaryExcludeSetting,
   type SecretaryHistoryPage,
   type SecretaryResult,
   type SecretarySwitches,
+  type SecretaryWakeEvent,
+  secretaryChatExcluded,
   secretaryChatKey,
   secretaryChatOf,
   secretaryPageForward,
   secretarySwitchesOf,
   withSecretaryChats,
+  withSecretaryExcludes,
 } from "../shared/secretary.js";
 import {
   ANOTHER_BOT,
@@ -95,6 +100,13 @@ export interface SecretaryDeps {
     getDefault(): SecretarySwitches | undefined;
     setDefault(switches: SecretarySwitches): void;
     clearDefault(): void;
+    /**
+     * The chats excluded from the record (or let in) at runtime, over `secretary.exclude.chats`
+     * (the "Manage bot" card). Absent: only the config excludes.
+     */
+    excludes?(): SecretaryExcludeSetting[];
+    setExclude?(setting: SecretaryExcludeSetting): void;
+    clearExclude?(key: string): void;
   };
   store: BusinessStore;
   /** Calls the Bot API (getBusinessConnection, sendMessage). */
@@ -203,11 +215,22 @@ export class Secretary {
 
   /** The `secretary:` in force: the config, with the runtime chat settings over it. */
   #config(): SecretaryConfig | undefined {
-    return withSecretaryChats(
-      this.#deps.config(),
-      this.#deps.chatSettings?.list() ?? [],
-      this.#deps.chatSettings?.getDefault(),
+    return withSecretaryExcludes(
+      withSecretaryChats(
+        this.#deps.config(),
+        this.#deps.chatSettings?.list() ?? [],
+        this.#deps.chatSettings?.getDefault(),
+      ),
+      this.#deps.chatSettings?.excludes?.() ?? [],
     );
+  }
+
+  /**
+   * The `secretary:` in force, the owner's runtime changes over the config (its chats, its
+   * default, its exclusions): what the record's own checks outside this class read.
+   */
+  inForce(): SecretaryConfig | undefined {
+    return this.#config();
   }
 
   /**
@@ -384,6 +407,136 @@ export class Secretary {
       );
     }
     return rows;
+  }
+
+  /**
+   * One chat as the "Manage bot" card shows it (docs/secretary.md#manage-bot): what the record
+   * knows of it, its switches, and its reply window by the record. Undefined when the record holds
+   * nothing of it.
+   */
+  chatCard(chatId: number): SecretaryChatCard | undefined {
+    const connectionId = this.#current()?.id ?? NO_CONNECTION;
+    const facts = this.#deps.store.chatFacts(connectionId, chatId);
+    if (facts === undefined) {
+      return undefined;
+    }
+    const lastIncoming = this.#deps.store.lastIncoming(connectionId, chatId);
+    return {
+      ...this.#header(facts),
+      ...(lastIncoming !== undefined && { lastIncoming }),
+      replyWindowOpen:
+        lastIncoming !== undefined && this.#now() - lastIncoming < BUSINESS_REPLY_WINDOW_MS,
+    };
+  }
+
+  /**
+   * A chat's switches in force, recorded or not: route and reply (its entry, else the default:
+   * `byDefault`), whether it is excluded from the record by chat, and whether the owner changed
+   * any of them at runtime (kept until `/settings save`).
+   */
+  switchesOf(chat: { id: number; username?: string | undefined }): SecretarySwitches & {
+    byDefault: boolean;
+    excluded: boolean;
+    runtime: boolean;
+  } {
+    const config = this.#config();
+    const target = { id: chat.id, ...(chat.username !== undefined && { username: chat.username }) };
+    const entry = secretarySwitchesOf(config, target);
+    const mine = (key: string): boolean => {
+      const other = parseSecretaryChatKey(key);
+      return other !== undefined && this.#sameChat(other, target);
+    };
+    const runtime =
+      (this.#deps.chatSettings?.list() ?? []).some((setting) => mine(setting.key)) ||
+      (this.#deps.chatSettings?.excludes?.() ?? []).some((setting) => mine(setting.key));
+    return {
+      route: entry.route,
+      reply: entry.reply,
+      byDefault: entry.byDefault,
+      excluded: secretaryChatExcluded(config, target),
+      runtime,
+    };
+  }
+
+  /**
+   * Excludes a chat from the record, or lets it in again, at runtime (the "Manage bot" card):
+   * kept in the store over `secretary.exclude.chats`, or dropped when it matches the config
+   * again. Letting in a chat the config excludes by username needs that username (the record's).
+   * From when it is set: nothing already recorded is deleted.
+   */
+  setExcluded(chat: { id: number; username?: string | undefined }, excluded: boolean): boolean {
+    const config = this.#deps.config();
+    if (config === undefined) {
+      throw new SecretaryError("secretary mode is not configured for this bot (secretary:)");
+    }
+    const settings = this.#deps.chatSettings;
+    if (settings?.setExclude === undefined || settings.clearExclude === undefined) {
+      throw new SecretaryError("this switchboard can't change secretary exclusions at runtime");
+    }
+    const target = { id: chat.id, ...(chat.username !== undefined && { username: chat.username }) };
+    for (const stale of settings.excludes?.() ?? []) {
+      const other = parseSecretaryChatKey(stale.key);
+      if (other !== undefined && this.#sameChat(other, target)) {
+        settings.clearExclude(stale.key);
+      }
+    }
+    const configured = secretaryChatExcluded(config, target);
+    if (configured !== excluded) {
+      if (excluded) {
+        settings.setExclude({ key: String(chat.id), excluded: true });
+      } else {
+        // Every config entry that names the chat is let in: its id, and its username.
+        const filter = config.exclude;
+        if (filter?.chatIds.includes(chat.id) === true) {
+          settings.setExclude({ key: String(chat.id), excluded: false });
+        }
+        const username = target.username?.toLowerCase();
+        if (username !== undefined && filter?.usernames.includes(username) === true) {
+          settings.setExclude({ key: `@${username}`, excluded: false });
+        }
+      }
+    }
+    this.#deps.log("secretary.exclude_set", "a secretary chat's exclusion changed", {
+      chat_id: chat.id,
+      excluded,
+      runtime: configured !== excluded,
+    });
+    return excluded;
+  }
+
+  /**
+   * The owner's "Manage bot" tap on a recorded chat, for the secretary role: the chat and the
+   * record's latest page of it (as the `secretary` tool's history gives it by default, `limit`
+   * messages), data for the role to catch up on. Undefined when secretary mode isn't configured,
+   * the chat is excluded, or the record holds nothing of it.
+   */
+  wakeEvent(chatId: number, limit: number): SecretaryWakeEvent | undefined {
+    const config = this.#config();
+    const card = this.chatCard(chatId);
+    if (config === undefined || card === undefined) {
+      return undefined;
+    }
+    if (secretaryChatExcluded(config, { id: chatId, username: card.username })) {
+      return undefined;
+    }
+    const connection = this.#current();
+    const read = this.#deps.store.history(connection?.id ?? NO_CONNECTION, chatId, { limit });
+    return {
+      type: "secretary-wake",
+      role: config.role,
+      chat: {
+        id: chatId,
+        ...(card.name !== undefined && { name: card.name }),
+        ...(card.username !== undefined && { username: card.username }),
+        ...(card.bot === true && { bot: true }),
+      },
+      messages: read?.messages ?? [],
+      ...(read?.more === true && { more: true }),
+      ...(card.lastIncoming !== undefined && { lastIncoming: card.lastIncoming }),
+      replyWindowOpen: card.replyWindowOpen,
+      canReply:
+        card.reply && connection?.enabled === true && connection.rights.includes("can_reply"),
+    };
   }
 
   /** A chat named by username, resolved to its id when it was recorded. */

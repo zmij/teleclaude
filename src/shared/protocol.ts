@@ -114,6 +114,7 @@ import type {
   BusinessMessageEvent,
   SecretaryAction,
   SecretaryResult,
+  SecretaryWakeEvent,
 } from "./secretary.js";
 import { SECRETARY_ACTIONS } from "./secretary.js";
 import {
@@ -1075,6 +1076,11 @@ export type SessionEvent =
   | WelcomeRequestEvent
   /** A message of an allowlisted chat of the owner's account, for the secretary role (data). */
   | BusinessMessageEvent
+  /**
+   * The owner tapped "Manage bot" above a recorded chat: the secretary role is asked to look at
+   * it, with the record's latest page of it (data).
+   */
+  | SecretaryWakeEvent
   /**
    * A join request the bot's guard settings give to the triage model, which
    * must decide within seconds. For the helper only, never the main session;

@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { loadConfig } from "../shared/config.js";
 import { ConfigEditError } from "../shared/config-edit.js";
-import type { SecretaryChatSetting, SecretaryConfig } from "../shared/secretary.js";
+import type {
+  SecretaryChatSetting,
+  SecretaryConfig,
+  SecretaryExcludeSetting,
+} from "../shared/secretary.js";
 import { formatSettingsReport } from "../shared/settings.js";
 import { AllWatch, MemoryAllWatches } from "./all-watch.js";
 import { type BudgetAlertSetting, RuntimeSettings } from "./runtime-settings.js";
@@ -382,6 +386,74 @@ describe("RuntimeSettings", () => {
     expect(overrides).toEqual([]);
     expect(secretary?.default).toEqual({ route: false, reply: true });
     // Once saved, the config alone says it: nothing is left to save.
+    expect(settings.overrides()).toEqual([]);
+  });
+
+  it("lists and saves the Manage bot card's exclusions into secretary.exclude.chats", async () => {
+    await writeFile(
+      file,
+      [
+        "telegram:",
+        "  alpha_bot:",
+        `    api-key: "${TOKEN}"`,
+        "    owner-id: 1001",
+        "    roles:",
+        "      secretary: { dispatch: first-available }",
+        "    secretary:",
+        "      exclude:",
+        "        chats: [55, '@hidden']",
+        "        kinds: [sticker]",
+        "",
+      ].join("\n"),
+      { mode: 0o600 },
+    );
+    let secretary = (await loadConfig(file)).bots.get("alpha_bot")?.secretary;
+    let excludes: SecretaryExcludeSetting[] = [
+      { key: "77", excluded: true },
+      { key: "@hidden", excluded: false },
+      // What the config says already: not an override.
+      { key: "55", excluded: true },
+    ];
+    const settings = new RuntimeSettings({
+      bot: BOT,
+      configFile: file,
+      allWatch: new AllWatch([], new MemoryAllWatches()),
+      budgetAlert: budget(false),
+      secretaryChats: {
+        configured: () => secretary,
+        adoptConfig: (written) => {
+          secretary = written;
+        },
+        overrides: () => [],
+        defaultOverride: () => undefined,
+        excludeOverrides: () => excludes,
+        clear: () => {
+          excludes = [];
+        },
+      },
+      now: () => T,
+    });
+    const report = await settings.report();
+    expect(report.overrides).toEqual([
+      {
+        setting: "secretary.exclude.chats.77",
+        by: "Manage bot",
+        config: "not listed",
+        runtime: "excluded",
+      },
+      {
+        setting: "secretary.exclude.chats.@hidden",
+        by: "Manage bot",
+        config: "excluded",
+        runtime: "not excluded",
+      },
+    ]);
+    await settings.save(report.fingerprint);
+    const written = parse(await readFile(file, "utf8")).telegram.alpha_bot.secretary;
+    expect(written.exclude).toEqual({ chats: [55, 77], kinds: ["sticker"] });
+    expect(excludes).toEqual([]);
+    expect(secretary?.exclude?.chatIds).toEqual([55, 77]);
+    expect(secretary?.exclude?.usernames).toEqual([]);
     expect(settings.overrides()).toEqual([]);
   });
 

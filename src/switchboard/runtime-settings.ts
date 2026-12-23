@@ -6,7 +6,8 @@
  * `all_watches`, over `watch: all:`), budget alerts (`/budget_alert`, the
  * store's `bot_settings`, over `budget-alert`) and secretary chats
  * (`/secretary`, the `secretary` tool's `set`, the store's `bot_settings`,
- * over `secretary.chats`, and `*` over `secretary.default`). This lists them next to what
+ * over `secretary.chats`, and `*` over `secretary.default`), and secretary exclusions (the
+ * "Manage bot" card, the store's `bot_settings`, over `secretary.exclude.chats`). This lists them next to what
  * the config says, and saves them: writes them into the owner's config (its
  * comments and layout kept, a backup first, read back and put back when it
  * doesn't load; src/shared/config-edit.ts), then drops them from the store
@@ -40,7 +41,9 @@ import {
   SECRETARY_UNLISTED,
   type SecretaryChatSetting,
   type SecretaryConfig,
+  type SecretaryExcludeSetting,
   type SecretarySwitches,
+  secretaryChatExcluded,
   secretaryChatOf,
   secretarySwitchesOf,
 } from "../shared/secretary.js";
@@ -52,7 +55,8 @@ export type RuntimeOverride =
   | { kind: "all-watch"; chatId: number; watched: boolean }
   | { kind: "budget-alert"; on: boolean }
   | { kind: "secretary-default"; route: boolean; reply: boolean }
-  | { kind: "secretary-chat"; key: string; route: boolean; reply: boolean };
+  | { kind: "secretary-chat"; key: string; route: boolean; reply: boolean }
+  | { kind: "secretary-exclude"; key: string; excluded: boolean };
 
 /** The secretary chats' runtime settings over the config's `secretary.chats`. */
 export interface SecretaryChatsSetting {
@@ -63,7 +67,9 @@ export interface SecretaryChatsSetting {
   overrides(): SecretaryChatSetting[];
   /** The owner's runtime default of the chats not listed (`*`), over `secretary.default`. */
   defaultOverride(): SecretarySwitches | undefined;
-  /** Drops the chats' runtime settings and the runtime default. */
+  /** The chats excluded (or let in) at runtime, over `secretary.exclude.chats`. */
+  excludeOverrides?(): SecretaryExcludeSetting[];
+  /** Drops the chats' runtime settings, exclusions and the runtime default. */
   clear(): void;
 }
 
@@ -97,6 +103,7 @@ const KEYS = {
   "budget-alert": "budget-alert",
   "secretary-default": "secretary",
   "secretary-chat": "secretary",
+  "secretary-exclude": "secretary",
 } as const;
 
 export class RuntimeSettings {
@@ -141,6 +148,15 @@ export class RuntimeSettings {
           chat === undefined ? undefined : (secretaryChatOf(secretaryConfig, chat) ?? savedDefault);
         if (base !== undefined && (base.route !== setting.route || base.reply !== setting.reply)) {
           overrides.push({ kind: "secretary-chat", ...setting });
+        }
+      }
+      for (const setting of secretary.excludeOverrides?.() ?? []) {
+        const chat = parseSecretaryChatKey(setting.key);
+        if (
+          chat !== undefined &&
+          secretaryChatExcluded(secretaryConfig, chat) !== setting.excluded
+        ) {
+          overrides.push({ kind: "secretary-exclude", ...setting });
         }
       }
     }
@@ -239,7 +255,10 @@ export class RuntimeSettings {
     }
     if (
       overrides.some(
-        (override) => override.kind === "secretary-chat" || override.kind === "secretary-default",
+        (override) =>
+          override.kind === "secretary-chat" ||
+          override.kind === "secretary-default" ||
+          override.kind === "secretary-exclude",
       )
     ) {
       this.#deps.secretaryChats?.adoptConfig(bot.secretary);
@@ -267,6 +286,17 @@ export class RuntimeSettings {
   }
 
   #describe(override: RuntimeOverride): SettingsOverride {
+    if (override.kind === "secretary-exclude") {
+      const chat = parseSecretaryChatKey(override.key);
+      const configured =
+        chat !== undefined && secretaryChatExcluded(this.#deps.secretaryChats?.configured(), chat);
+      return {
+        setting: `secretary.exclude.chats.${override.key}`,
+        by: "Manage bot",
+        config: configured ? "excluded" : "not listed",
+        runtime: override.excluded ? "excluded" : "not excluded",
+      };
+    }
     if (override.kind === "secretary-default") {
       const configured = this.#deps.secretaryChats?.configured()?.default;
       return {
@@ -374,6 +404,8 @@ export class RuntimeSettings {
         edit.doc.setIn([...base, "secretary", "default"], node);
       } else if (override.kind === "secretary-chat") {
         setSecretaryChat(edit.doc, [...base, "secretary", "chats"], override, savedDefault);
+      } else if (override.kind === "secretary-exclude") {
+        setSecretaryExclude(edit.doc, [...base, "secretary", "exclude", "chats"], override);
       } else {
         const all = mapAt(edit.doc, [...base, "watch", "all"]);
         const pair = all.items.find(
@@ -463,6 +495,15 @@ function verify(bot: BotConfig, overrides: readonly RuntimeOverride[]): void {
       }
       continue;
     }
+    if (override.kind === "secretary-exclude") {
+      const chat = parseSecretaryChatKey(override.key);
+      if (chat === undefined || secretaryChatExcluded(bot.secretary, chat) !== override.excluded) {
+        throw new ConfigEditError(
+          `the written config doesn't say secretary.exclude.chats ${override.excluded ? "has" : "lacks"} ${override.key}`,
+        );
+      }
+      continue;
+    }
     if (override.kind === "secretary-chat") {
       const chat = parseSecretaryChatKey(override.key);
       const entry = chat === undefined ? undefined : secretarySwitchesOf(bot.secretary, chat);
@@ -545,6 +586,49 @@ function setSecretaryChat(
   } else {
     list.items.push(node);
   }
+}
+
+/**
+ * Writes a chat's exclusion into `secretary.exclude.chats` (a list of ids and `@usernames`): added
+ * when excluded and not there, every entry naming it (by the key's id or username) taken out when
+ * let in.
+ */
+function setSecretaryExclude(
+  doc: Document,
+  keys: readonly string[],
+  setting: { key: string; excluded: boolean },
+): void {
+  const chat = parseSecretaryChatKey(setting.key);
+  if (chat === undefined) {
+    throw new ConfigEditError(
+      `secretary.exclude.chats: ${setting.key} isn't a user id or an @username`,
+    );
+  }
+  ensureParents(doc, keys);
+  let list = doc.getIn(keys, true);
+  if (list === undefined || (isScalar(list) && list.value === null)) {
+    list = new YAMLSeq();
+    doc.setIn(keys, list);
+  }
+  if (!isSeq(list)) {
+    throw new ConfigEditError(`${keys.join(".")} isn't a list; fix it first`);
+  }
+  const matches = (item: unknown): boolean => {
+    if (!isScalar(item)) {
+      return false;
+    }
+    if ("id" in chat) {
+      return item.value === chat.id;
+    }
+    return typeof item.value === "string" && item.value.toLowerCase() === `@${chat.username}`;
+  };
+  if (setting.excluded) {
+    if (!list.items.some(matches)) {
+      list.items.push(doc.createNode("id" in chat ? chat.id : `@${chat.username}`));
+    }
+    return;
+  }
+  list.items = list.items.filter((item) => !matches(item));
 }
 
 /** Sets a scalar, in place when there is one (its comment stays). */

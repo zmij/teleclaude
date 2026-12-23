@@ -22,6 +22,7 @@ import {
   reactionEvent,
   renderEnvelope,
   roleLeadEvent,
+  secretaryWakeEvent,
   secretReceivedEvent,
   sessionFilesNotReceivedEvent,
   sessionMessageEvent,
@@ -345,6 +346,31 @@ const KINDS: [string, ModelEvent][] = [
         canReply: true,
       },
       "mcp__teleclaude__secretary",
+    ),
+  ],
+  [
+    "secretary-wake",
+    secretaryWakeEvent(
+      "tcldbot",
+      {
+        chat: { id: 77, name: EVIL, username: "friend" },
+        messages: [
+          {
+            chatId: 77,
+            messageId: 5,
+            direction: "incoming",
+            from: { id: 77, name: EVIL },
+            text: EVIL,
+            kind: "text",
+            date: NOW,
+          },
+        ],
+        more: true,
+        lastIncoming: NOW,
+        replyWindowOpen: true,
+        canReply: false,
+      },
+      { secretary: "mcp__teleclaude__secretary", send: "mcp__teleclaude__send" },
     ),
   ],
   [

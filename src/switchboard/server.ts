@@ -178,6 +178,7 @@ import type {
   SecretaryHistoryPage,
   SecretaryResult,
   SecretarySwitches,
+  SecretaryWakeEvent,
 } from "../shared/secretary.js";
 import type { PeriodicFacts, SessionFacts, SessionVia } from "../shared/session-facts.js";
 import {
@@ -6300,6 +6301,19 @@ export class SwitchboardServer {
       }
       this.#runnerDrafts.delete(oldest);
     }
+  }
+
+  /**
+   * The owner's "Manage bot" tap on a recorded chat (docs/secretary.md#manage-bot) goes to a
+   * session holding the secretary role, as its routed messages do; with none attached nothing is
+   * kept (the tap is for now, and the card says so). Whether a holder got it.
+   */
+  wakeSecretary(event: SecretaryWakeEvent): boolean {
+    if (this.#roleHolders(event.role).length === 0) {
+      return false;
+    }
+    this.notifyAttached(event);
+    return true;
   }
 
   /**
@@ -16001,6 +16015,7 @@ function routedNamesOf(event: SessionEvent): RouteNames | undefined {
     case "welcome-request":
     case "guard-request":
     case "business-message":
+    case "secretary-wake":
       return routeNames(event);
     default:
       return undefined;

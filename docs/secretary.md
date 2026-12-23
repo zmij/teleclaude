@@ -134,6 +134,9 @@ chats, and when (if ever) to answer.
 - `kinds`, kinds of Telegram message (`text`, `photo`, `voice`, `sticker`, … as in
   [Knowledge: excludes](knowledge.md#excludes)).
 
+A chat's exclusion can also be switched from its [Manage bot](#manage-bot) card: a runtime
+setting over `exclude.chats`, which `/settings save` writes into it.
+
 An excluded message isn't stored, isn't passed to the secretary role, and doesn't reach
 extensions such as knowledge. That holds for its edits too, and for what the role sends into an
 excluded chat. The filter is deterministic and applies from when it is set. Messages already
@@ -158,6 +161,39 @@ default changes later. A change of the default is logged at info level. `/settin
 them into `default:` and `chats:` (in the bot's settings file when `secretary:` is kept there) and
 clears them; a chat with both switches off leaves the list, unless the default would then turn
 one of them on.
+
+## Manage bot
+
+Above each private chat the bot is connected to, Telegram's chat-automation bar has a **Manage
+bot** button. A tap opens your private chat with the bot and sends it `/start bizChat<id>` (the
+Bot API's "Telegram Business": the bot receives `/start` with the parameter
+`bizChat<user_chat_id>`). Seen live: the id is the other person's user id, the id the record
+keeps the chat by; a tap above your chat with the bot itself sends the bot's own id.
+
+teleclaude answers only your own tap, in your private chat with the bot:
+
+- **A chat in the record:** the session holding the secretary role is woken with it (a
+  `secretary-wake` event carrying the chat and the record's latest page of it, as the `secretary`
+  tool's history gives it by default: up to 200 messages), so the role catches up, tells you what
+  needs you and offers drafts in your chat with the bot; it answers in the chat itself only when
+  you ask. With no session holding the role, nothing is sent and nothing is kept: the card says
+  so. Under it comes the chat's **card**: its name and username, when the other person last wrote
+  and whether Telegram's 24-hour reply window is open by the record, and buttons for its
+  switches: **Route**, **Reply** and **Excluded** (by its id in `exclude.chats`), and **Backfill
+  this chat**, which opens [`/backfill`](envoy.md#backfill) with the chat chosen (locked without
+  an envoy login).
+- **A chat the record doesn't know yet:** the card says so (a chat appears once someone writes in
+  it while the bot is connected, or after a backfill) and still offers its switches, by its id;
+  nothing is woken.
+- **Your chat with the bot itself** (the bot's own id): a short answer, no card. Secretary mode
+  never records that chat.
+- A `bizChat` payload without an id gets a short answer too.
+
+The switches change exactly what `/secretary` and the tool's `set` change (Excluded adds the chat
+to `exclude.chats` or takes it out); they are [runtime settings](configuration.md#saving-runtime-settings)
+kept until `/settings save`, as the card says. Only your presses count. Anyone else's
+`/start bizChat…` is an ordinary `/start`: nothing is revealed and nothing woken. Each tap is
+logged (`secretary.manage_bot`) with its kind and the chat id, never a name.
 
 ## Edits and deletions
 

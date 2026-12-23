@@ -198,6 +198,7 @@ import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
 import { JobClock, type TimerFire } from "./jobs.js";
 import { KeptBoard } from "./kept-board.js";
+import { manageBotForm, parseManageBotStart } from "./manage-bot.js";
 import {
   applyManagedAction,
   handleBotsRequest,
@@ -1078,7 +1079,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const envoyBackfills = new EnvoyBackfills({
     send: (account, event) => server.sendEnvoy(account, event),
     importHistory: (account, messages, at) => store.business.importHistory(account, messages, at),
-    secretary: () => liveSecretary,
+    // The exclusions in force, the owner's runtime ones over the config's.
+    secretary: () => secretary.inForce(),
     progress: (html, threadId, run) => {
       const next = backfillQueue.then(async () => {
         const backfillMessage = backfillMessages.get(run);
@@ -1314,7 +1316,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         `message ${messageId} in secretary chat ${chatId} is not a recorded voice or video note with its file`,
       );
     }
-    const config = liveSecretary;
+    const config = secretary.inForce();
     if (
       config === undefined ||
       excludedBy(config.exclude, {
@@ -1371,7 +1373,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             `message ${messageId} in chat ${chatId} is not in secretary mode's record`,
           );
         }
-        const config = liveSecretary;
+        const config = secretary.inForce();
         if (
           config === undefined ||
           excludedBy(config.exclude, {
@@ -2805,6 +2807,88 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
 
   /**
+   * Telegram Business's "Manage bot" tap (docs/secretary.md#manage-bot): `/start bizChat<id>` in
+   * the owner's private chat with the bot, from the owner. A recorded chat wakes the session
+   * holding the secretary role with it (nothing kept when none holds it) and gets its card; a chat
+   * the record doesn't know gets the card with its switches by id; the bot's own id (the tap above
+   * the owner's chat with the bot) and a payload without an id are answered in words. The kind and
+   * the id are logged, never a name. Anyone else's `/start bizChat…` is an ordinary `/start`:
+   * false, as for a message that is no such start.
+   */
+  const manageBotStart = async (message: TgMessage): Promise<boolean> => {
+    if (
+      message.chat.type !== "private" ||
+      message.chat.id !== bot.ownerId ||
+      message.from?.id !== bot.ownerId
+    ) {
+      return false;
+    }
+    const start = parseManageBotStart(message.text, identity.username);
+    if (start.kind === "none") {
+      return false;
+    }
+    const threadId = threadOf(message);
+    const answer = (text: string) =>
+      telegram
+        .send(message.chat.id, text, { threadId })
+        .catch((error: unknown) => log(`Manage bot: ${(error as Error).message}`));
+    if (start.kind === "malformed") {
+      events.info("secretary.manage_bot", "the owner's Manage bot tap", { kind: "malformed" });
+      await answer(
+        "That “Manage bot” tap carried no chat id I can read (Telegram sends /start bizChat<id>), so there is nothing to show.",
+      );
+      return true;
+    }
+    const chatId = start.chatId;
+    if (chatId === identity.id) {
+      events.info("secretary.manage_bot", "the owner's Manage bot tap", {
+        kind: "bot",
+        chat_id: chatId,
+      });
+      await answer(
+        "This is your chat with me, the bot itself: secretary mode never records it (what you write here reaches me the normal way), so there is nothing to manage for it.",
+      );
+      return true;
+    }
+    if (liveSecretary === undefined) {
+      events.info("secretary.manage_bot", "the owner's Manage bot tap", {
+        kind: "unconfigured",
+        chat_id: chatId,
+      });
+      await answer(
+        "Secretary mode isn't configured for this bot (secretary: in its config), so I keep no record of your chats and have nothing to manage (docs/secretary.md).",
+      );
+      return true;
+    }
+    const recorded = secretary.chatCard(chatId) !== undefined;
+    let woke: "sent" | "no-holder" | undefined;
+    if (recorded) {
+      // The record's latest page, as the secretary tool's history gives it by default.
+      const event = secretary.wakeEvent(chatId, MAX_HISTORY_MESSAGES);
+      if (event !== undefined) {
+        woke = server.wakeSecretary(event) ? "sent" : "no-holder";
+      }
+    }
+    events.info("secretary.manage_bot", "the owner's Manage bot tap", {
+      kind: recorded ? "recorded" : "unknown",
+      chat_id: chatId,
+      ...(woke !== undefined && { woke }),
+    });
+    void manageBotForms
+      .open({
+        chatId: message.chat.id,
+        threadId,
+        input: {
+          chatId,
+          ...(threadId !== undefined && { threadId }),
+          ...(woke !== undefined && { woke }),
+        },
+      })
+      .catch((error: unknown) => log(`Manage bot failed: ${(error as Error).message}`));
+    return true;
+  };
+
+  /**
    * The owner's bare `/envoy` in their private chat: the dialogue of the Telegram account the bot
    * uses through the envoy (docs/envoy.md#logging-in-from-the-bot). False when the message is no
    * such command.
@@ -4161,6 +4245,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       getDefault: () => store.settings.secretaryDefault(),
       setDefault: (switches) => store.settings.setSecretaryDefault(switches, now()),
       clearDefault: () => store.settings.clearSecretaryDefault(),
+      // And the chats excluded from the record (or let in) by the "Manage bot" card.
+      excludes: () => store.settings.secretaryExcludes(),
+      setExclude: (setting) => store.settings.setSecretaryExclude(setting, now()),
+      clearExclude: (key) => store.settings.clearSecretaryExclude(key),
     },
     store: store.business,
     callApi: (method, params) => telegram.callApi(method, params),
@@ -4619,6 +4707,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     // The owner's /plans outside a session's topic: the plans dialogue (in one, the runner's).
     if (fresh && (await plansCommand(received))) {
+      return;
+    }
+    // The owner's "Manage bot" tap (`/start bizChat<id>`): the chat's card, and the secretary woken.
+    if (fresh && (await manageBotStart(received))) {
       return;
     }
     // The owner's /envoy: the dialogue of the account the bot uses through the envoy.
@@ -7515,6 +7607,45 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     formPort,
   );
   forms.add(backfillForms);
+  // Telegram Business's "Manage bot": a chat's card (docs/secretary.md#manage-bot).
+  const manageBotForms = new FormEngine(
+    manageBotForm({
+      card: (chatId) => secretary.chatCard(chatId),
+      switches: (chat) => secretary.switchesOf(chat),
+      setSwitch: (chatId, change) => {
+        try {
+          secretary.setChat(String(chatId), change);
+          return undefined;
+        } catch (error) {
+          return (error as Error).message;
+        }
+      },
+      setExcluded: (chat, excluded) => {
+        try {
+          secretary.setExcluded(chat, excluded);
+          return undefined;
+        } catch (error) {
+          return (error as Error).message;
+        }
+      },
+      backfillLocked: async () =>
+        (await readBotEnvoy()) === undefined
+          ? "A backfill reads through your own Telegram account, and this bot uses none yet: set it up with /envoy."
+          : undefined,
+      backfill: (person, threadId) => {
+        void backfillForms
+          .open({
+            chatId: bot.ownerId,
+            threadId,
+            input: { ...(threadId !== undefined && { threadId }), picked: [person] },
+          })
+          .catch((error: unknown) => log(`/backfill failed: ${(error as Error).message}`));
+      },
+      now,
+    }),
+    formPort,
+  );
+  forms.add(manageBotForms);
   /**
    * A prompt that names its person (docs/design/dialogs.md): their name,
    * linked to them (text_mention, which needs no username), before the text,
@@ -9610,9 +9741,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       },
       overrides: () => store.settings.secretaryChats(),
       defaultOverride: () => store.settings.secretaryDefault(),
+      excludeOverrides: () => store.settings.secretaryExcludes(),
       clear: () => {
         store.settings.clearSecretaryChat();
         store.settings.clearSecretaryDefault();
+        store.settings.clearSecretaryExclude();
       },
     },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
