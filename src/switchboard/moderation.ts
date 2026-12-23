@@ -31,7 +31,7 @@ import {
 import { type AdminAction, apiCall, describeAction, MEMBER_PERMISSIONS } from "../shared/admin.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { AdminStore } from "./admin-store.js";
-import type { BusinessStore } from "./business-store.js";
+import { type BusinessStore, ownerConnectionOf } from "./business-store.js";
 import type { TelegramPort } from "./telegram.js";
 
 /** Telegram's accounts that stand in for a chat posting in a group (`from` beside `sender_chat`). */
@@ -68,10 +68,12 @@ export interface SecretaryConnection {
 export function secretaryModeration(
   business: Pick<BusinessStore, "connections" | "find" | "deleted">,
   ownerId: number,
+  botId: number,
 ): ModerationSecretaryDeps {
   return {
     connection: () => {
-      const connection = business.connections().find((c) => c.userId === ownerId);
+      // This bot's: a connection of the bot the config key had before is never used.
+      const connection = ownerConnectionOf(business.connections(), ownerId, botId);
       return connection === undefined
         ? undefined
         : { id: connection.id, enabled: connection.enabled, rights: connection.rights };

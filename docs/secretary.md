@@ -24,6 +24,16 @@ connection:
 
 `secretary.refusal` replaces the text.
 
+### Moving to another bot
+
+A connection belongs to one bot. When a bot's config key is given another bot's token, its store
+(and the old bot's connections in it) stays; connect the new bot in Chat Automation as above. The
+switchboard notes which bot each connection is for, and logs once (`telegram.bot_changed`) when
+the token now belongs to another bot than it last ran with. The old bot's connections are listed
+as a previous bot's, never as enabled, and are never used to reply; what they recorded is kept.
+Connections recorded by a version that didn't note the bot are checked with Telegram at the next
+start: one this bot's token can't read is taken as another bot's.
+
 ## Telegram's terms
 
 Secretary mode reads your chats with other people, and a model may read them for you. Keeping to

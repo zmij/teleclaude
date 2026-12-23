@@ -133,6 +133,19 @@ export function screenColumns(table: "messages" | "business_messages"): [string,
     ["screen_held", `ALTER TABLE ${table} ADD COLUMN screen_held TEXT`],
   ];
 }
+/**
+ * Schema 83: the bot a connection belongs to (a connection id is one bot's: when a bot's config
+ * key gets another bot's token, the old bot's connections stay in the record). NULL: not known
+ * (recorded before it, until the switchboard settles it at its start); {@link ANOTHER_BOT}:
+ * another bot's, which one not known (this bot's token can't read it).
+ */
+export const BUSINESS_BOT_COLUMNS = [
+  ["bot_id", "ALTER TABLE business_connections ADD COLUMN bot_id INTEGER"],
+] as const;
+
+/** A connection's `bot_id` when it is another bot's, which one not known (no bot has id 0). */
+export const ANOTHER_BOT = 0;
+
 /** Schema 82: a sender's messages in a chat, counted as each screened message comes. */
 export const MESSAGES_BY_SENDER_INDEX = `
   CREATE INDEX IF NOT EXISTS messages_by_sender ON messages (chat_id, sender_id);
@@ -252,6 +265,26 @@ export interface StoredConnection {
   rights: string[];
   date: number;
   updatedAt: number;
+  /** The bot it belongs to; undefined: not known (recorded before schema 83). */
+  botId?: number;
+}
+
+/** Whether a connection may be this bot's: its own, or of a bot not known (yet). */
+export function isThisBots(connection: StoredConnection, botId: number): boolean {
+  return connection.botId === undefined || connection.botId === botId;
+}
+
+/**
+ * The owner's connection to this bot: of the owner's connections that may be this bot's, one
+ * known to be its own first, then the most recently reported. Another bot's never.
+ */
+export function ownerConnectionOf(
+  connections: readonly StoredConnection[],
+  ownerId: number,
+  botId: number,
+): StoredConnection | undefined {
+  const owners = connections.filter((c) => c.userId === ownerId && isThisBots(c, botId));
+  return owners.find((c) => c.botId === botId) ?? owners[0];
 }
 
 /** A business message to record. */
@@ -512,11 +545,12 @@ export class BusinessStore {
     const before = this.connection(connection.id);
     this.#db
       .prepare(
-        `INSERT INTO business_connections (id, user_id, user_name, username, user_chat_id, enabled, rights, date, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO business_connections (id, user_id, user_name, username, user_chat_id, enabled, rights, date, updated_at, bot_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, user_name = excluded.user_name,
            username = excluded.username, user_chat_id = excluded.user_chat_id, enabled = excluded.enabled,
-           rights = excluded.rights, date = excluded.date, updated_at = excluded.updated_at`,
+           rights = excluded.rights, date = excluded.date, updated_at = excluded.updated_at,
+           bot_id = COALESCE(excluded.bot_id, bot_id)`,
       )
       .run(
         connection.id,
@@ -528,8 +562,22 @@ export class BusinessStore {
         JSON.stringify(connection.rights),
         connection.date,
         connection.updatedAt,
+        connection.botId ?? null,
       );
     return before;
+  }
+
+  /** Records which bot a connection belongs to ({@link ANOTHER_BOT}: another, not known which). */
+  setConnectionBot(id: string, botId: number): void {
+    this.#db.prepare("UPDATE business_connections SET bot_id = ? WHERE id = ?").run(botId, id);
+  }
+
+  /** Gives every connection whose bot is not known to this bot; returns how many. */
+  setUnknownConnectionsBot(botId: number): number {
+    return Number(
+      this.#db.prepare("UPDATE business_connections SET bot_id = ? WHERE bot_id IS NULL").run(botId)
+        .changes,
+    );
   }
 
   connection(id: string): StoredConnection | undefined {
@@ -1366,6 +1414,7 @@ interface ConnectionRowShape {
   rights: string;
   date: number;
   updated_at: number;
+  bot_id: number | null;
 }
 
 function connectionOf(row: ConnectionRowShape): StoredConnection {
@@ -1388,6 +1437,7 @@ function connectionOf(row: ConnectionRowShape): StoredConnection {
     rights,
     date: row.date,
     updatedAt: row.updated_at,
+    ...(row.bot_id !== null && row.bot_id !== undefined && { botId: row.bot_id }),
   };
 }
 
