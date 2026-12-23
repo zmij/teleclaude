@@ -374,6 +374,22 @@ const KINDS: [string, ModelEvent][] = [
     ),
   ],
   [
+    "secretary-draft-request",
+    secretaryWakeEvent(
+      "tcldbot",
+      {
+        chat: { id: 77, name: EVIL },
+        messages: [
+          { chatId: 77, messageId: 5, direction: "incoming", text: EVIL, kind: "text", date: NOW },
+        ],
+        replyWindowOpen: false,
+        canReply: false,
+        draft: true,
+      },
+      { secretary: "mcp__teleclaude__secretary", send: "mcp__teleclaude__send" },
+    ),
+  ],
+  [
     "business-deleted",
     businessMessageEvent(
       "tcldbot",

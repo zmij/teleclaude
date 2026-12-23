@@ -329,7 +329,14 @@ export type SecretaryChatCard = BusinessChatHeader &
 export const BUSINESS_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** The secretary request's actions. */
-export type SecretaryAction = "connections" | "chats" | "history" | "reply" | "set" | "transcribe";
+export type SecretaryAction =
+  | "connections"
+  | "chats"
+  | "history"
+  | "reply"
+  | "set"
+  | "transcribe"
+  | "draft";
 
 export const SECRETARY_ACTIONS: readonly SecretaryAction[] = [
   "connections",
@@ -338,6 +345,7 @@ export const SECRETARY_ACTIONS: readonly SecretaryAction[] = [
   "reply",
   "set",
   "transcribe",
+  "draft",
 ];
 
 /**
@@ -380,6 +388,11 @@ export type SecretaryResult =
       forward?: boolean;
     }
   | { action: "reply"; messageId: number }
+  /**
+   * A reply draft the owner asked for with Compose reply, shown to them with Send and Edit; with
+   * `sendable` false it came without Send (reply off, or the window closed by the record).
+   */
+  | { action: "draft"; chatId: number; sendable: boolean }
   | {
       action: "set";
       /** The chat as set: its key (id or @username, `*` for the default) and both switches now. */
@@ -430,6 +443,11 @@ export interface SecretaryWakeEvent {
   replyWindowOpen: boolean;
   /** Whether the secretary may answer in this chat now (its reply switch, connection rights). */
   canReply: boolean;
+  /**
+   * The owner pressed Compose reply on the chat's card: they ask for a reply draft, answered
+   * with the `secretary` tool's `draft` (docs/secretary.md#compose-reply).
+   */
+  draft?: true;
 }
 
 export interface BusinessMessageEvent {

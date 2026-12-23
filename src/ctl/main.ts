@@ -1156,7 +1156,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       return { type: "topics", sessionId, ...(chatId !== undefined && { chatId }) };
     }
     case "secretary": {
-      // Secretary mode: --action=connections|chats|history|reply|set|transcribe; a reply's text
+      // Secretary mode: --action=connections|chats|history|reply|set|transcribe|draft; a reply's or a draft's text
       // on stdin. set: --chat=<id> or --username=@name (or * for the default), --route=on|off
       // and/or --reply=on|off. history: --before-id/--after-id (message ids), --since/--until
       // (a span back or ISO). transcribe: --chat=<id> --message=<id> [--retry].
@@ -1167,9 +1167,12 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         action !== "history" &&
         action !== "reply" &&
         action !== "set" &&
-        action !== "transcribe"
+        action !== "transcribe" &&
+        action !== "draft"
       ) {
-        throw new Error("--action must be connections, chats, history, reply, set or transcribe");
+        throw new Error(
+          "--action must be connections, chats, history, reply, set, transcribe or draft",
+        );
       }
       const now = Date.now();
       const before = integer("before-id", values["before-id"]);
@@ -1192,7 +1195,7 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const route = onOff("route", values.route);
       const reply = onOff("reply", values.reply);
       const limit = integer("limit", values.limit);
-      const text = action === "reply" ? await readStdin() : undefined;
+      const text = action === "reply" || action === "draft" ? await readStdin() : undefined;
       return {
         type: "secretary",
         sessionId,

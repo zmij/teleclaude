@@ -472,6 +472,13 @@ export function formatSecretary(bot: string, result: SecretaryResult): string {
     }
     case "reply":
       return `Sent on the owner's behalf via ${bot} (message_id ${result.messageId}).`;
+    case "draft":
+      return (
+        `The draft for chat ${result.chatId} is shown to the owner via ${bot}` +
+        (result.sendable
+          ? ", with Send and Edit: they decide. Nothing was sent into the chat."
+          : ", for copying (it can't be sent from the bot now): nothing was sent into the chat.")
+      );
     case "set":
       return (
         `${result.chat === "*" ? "Secretary default (every chat not listed, new ones included)" : `Secretary chat ${result.chat}`} via ${bot}: route ${result.route ? "on" : "off"}, reply ${result.reply ? "on" : "off"}` +

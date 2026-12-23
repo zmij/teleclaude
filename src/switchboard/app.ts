@@ -237,6 +237,7 @@ import {
 import { RuntimeSettings } from "./runtime-settings.js";
 import { type HeldHandOver, markOf, parseHeldHandOver } from "./screening.js";
 import { Secretary, secretaryCommand } from "./secretary.js";
+import { SecretaryDrafts } from "./secretary-drafts.js";
 import {
   type AttributionOption,
   type DraftRequest,
@@ -4295,6 +4296,24 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     });
   });
 
+  // Reply drafts the owner asks for with Compose reply (docs/secretary.md#compose-reply).
+  const secretaryDrafts = new SecretaryDrafts({
+    telegram,
+    ownerId: bot.ownerId,
+    chat: (chatId) => {
+      const card = secretary.chatCard(chatId);
+      return {
+        id: chatId,
+        ...(card?.name !== undefined && { name: card.name }),
+        ...(card?.username !== undefined && { username: card.username }),
+      };
+    },
+    cannotSend: (chatId) => secretary.cannotReply(chatId),
+    reply: (chatId, text) => secretary.reply(chatId, text),
+    log,
+    now,
+  });
+
   const strangerGate = new StrangerGate(now);
   const accessRequests = new AccessRequests({
     store,
@@ -4707,6 +4726,19 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     // The owner's /plans outside a session's topic: the plans dialogue (in one, the runner's).
     if (fresh && (await plansCommand(received))) {
+      return;
+    }
+    // The owner's corrected reply draft: a reply to the draft or its Edit prompt.
+    if (
+      fresh &&
+      received.chat.type === "private" &&
+      (await secretaryDrafts.onMessage({
+        chatId: received.chat.id,
+        fromId: received.from?.id,
+        replyTo: received.reply_to_message?.message_id,
+        text: received.text,
+      }))
+    ) {
       return;
     }
     // The owner's "Manage bot" tap (`/start bizChat<id>`): the chat's card, and the secretary woken.
@@ -5628,6 +5660,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             !(await onQueuePress(press)) &&
             !(await onFrontDeskPress(press)) &&
             !(await onFormPress(press)) &&
+            !(await secretaryDrafts.onPress(press)) &&
             !(await onSettingsPress(press)) &&
             !(await onTimersPress(press)) &&
             !(await keptBoard.onPress(press)) &&
@@ -7641,6 +7674,20 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           })
           .catch((error: unknown) => log(`/backfill failed: ${(error as Error).message}`));
       },
+      compose: (chatId) => {
+        const event = secretary.wakeEvent(chatId, MAX_HISTORY_MESSAGES);
+        if (event === undefined) {
+          return { refused: "the record holds nothing of this chat, or it is excluded" };
+        }
+        // Open before the role is told: its answer may come at once.
+        secretaryDrafts.ask(chatId);
+        if (!server.wakeSecretary({ ...event, draft: true })) {
+          secretaryDrafts.cancel(chatId);
+          return "no-holder";
+        }
+        events.info("secretary.compose", "the owner asked for a reply draft", { chat_id: chatId });
+        return "sent";
+      },
       now,
     }),
     formPort,
@@ -9465,6 +9512,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       },
       reply: (chatId, text) => secretary.reply(chatId, text),
       set: (chat, change) => secretary.setChat(chat, change),
+      // A reply draft the owner asked for with Compose reply (docs/secretary.md#compose-reply).
+      draft: async (chatId, text) => ({
+        action: "draft",
+        chatId,
+        ...(await secretaryDrafts.take(chatId, text)),
+      }),
       // The role's own request: a note of the record, live or backfilled; nothing shows in the chat.
       transcribe: async (chatId, messageId, retry) => {
         const { note, text, stored } = await secretaryNoteTranscript(chatId, messageId, retry);

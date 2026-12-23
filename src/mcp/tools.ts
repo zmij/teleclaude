@@ -1771,7 +1771,9 @@ const SECRETARY_DEFINITION: Definition = {
     "can be transcribed; transcribe gets a recorded note's text (chat_id, message_id), live or " +
     "backfilled, by the bot's transcriber, kept in the record (a photo's, document's or other " +
     "file of a recorded message comes with the download tool, by the same ids); reply sends text into a chat " +
-    "whose reply switch is on, on the owner's behalf, as the owner; set changes a chat's two " +
+    "whose reply switch is on, on the owner's behalf, as the owner; draft answers the owner's " +
+    "Compose reply (a secretary-draft-request event) with a reply draft for that chat (chat_id, " +
+    "text), shown to the owner to send, correct or copy: only while their request is open, once; set changes a chat's two " +
     "independent switches (chat_id or chat as @username; route: its messages come to you as " +
     'they arrive; reply: you may answer there), or with chat "*" the default of every chat not ' +
     "listed (new ones and backfill-only ones included), kept over the config until /settings " +
@@ -1783,12 +1785,13 @@ const SECRETARY_DEFINITION: Definition = {
       bot: { type: "string", description: "The bot; defaults to the latest one." },
       action: {
         type: "string",
-        enum: ["connections", "chats", "history", "transcribe", "reply", "set"],
+        enum: ["connections", "chats", "history", "transcribe", "reply", "set", "draft"],
         description: "Default connections.",
       },
       chat_id: {
         type: "integer",
-        description: "history, transcribe, reply and set: the chat (the other person's user id).",
+        description:
+          "history, transcribe, reply, draft and set: the chat (the other person's user id).",
       },
       before: {
         type: "integer",
@@ -1833,7 +1836,10 @@ const SECRETARY_DEFINITION: Definition = {
           "history: at most this many (default and most 200): the latest of the window, or its " +
           "earliest when only after or since is given.",
       },
-      text: { type: "string", description: "reply: the text, sent as the owner." },
+      text: {
+        type: "string",
+        description: "reply: the text, sent as the owner; draft: the draft, shown to the owner.",
+      },
     },
   },
 };
@@ -2500,8 +2506,12 @@ function secretaryTool(context: ToolContext): McpTool {
     ...SECRETARY_DEFINITION,
     async call(input) {
       const action = typeof input.action === "string" ? input.action : "connections";
-      if (!["connections", "chats", "history", "reply", "set", "transcribe"].includes(action)) {
-        return refused("action must be connections, chats, history, transcribe, reply or set");
+      if (
+        !["connections", "chats", "history", "reply", "set", "transcribe", "draft"].includes(action)
+      ) {
+        return refused(
+          "action must be connections, chats, history, transcribe, reply, set or draft",
+        );
       }
       const { bot } = await targetOf(context, input.bot);
       if (bot === undefined) {
@@ -2509,7 +2519,10 @@ function secretaryTool(context: ToolContext): McpTool {
       }
       const chatId = isId(input.chat_id) ? input.chat_id : undefined;
       if (
-        (action === "history" || action === "reply" || action === "transcribe") &&
+        (action === "history" ||
+          action === "reply" ||
+          action === "transcribe" ||
+          action === "draft") &&
         chatId === undefined
       ) {
         return refused(`${action} needs chat_id`);
@@ -2539,8 +2552,11 @@ function secretaryTool(context: ToolContext): McpTool {
           }
         }
       }
-      if (action === "reply" && (typeof input.text !== "string" || input.text.trim() === "")) {
-        return refused("reply needs a text");
+      if (
+        (action === "reply" || action === "draft") &&
+        (typeof input.text !== "string" || input.text.trim() === "")
+      ) {
+        return refused(`${action} needs a text`);
       }
       const username =
         typeof input.chat === "string" &&
@@ -2575,7 +2591,7 @@ function secretaryTool(context: ToolContext): McpTool {
       ];
       const reply = await context.ctl(args, {
         bot,
-        ...(action === "reply" && { stdin: input.text as string }),
+        ...((action === "reply" || action === "draft") && { stdin: input.text as string }),
       });
       return reply.ok && reply.secretary !== undefined
         ? { text: formatSecretary(bot, reply.secretary as SecretaryResult) }

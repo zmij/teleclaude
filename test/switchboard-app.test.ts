@@ -11491,6 +11491,7 @@ lines.on("line", async (line) => {
         "⬜ Route",
         "⬜ Reply",
         "⬜ Excluded",
+        "✍️ Compose reply",
         "🔒 📥 Backfill this chat",
         "✔️ Done",
         "✖️ Cancel",
@@ -11557,6 +11558,79 @@ lines.on("line", async (line) => {
       ]);
       // An excluded chat's tap wakes nobody: nothing of it goes to the role.
       expect(wakes(events)).toHaveLength(1);
+    });
+
+    it("Compose reply asks the secretary for a draft, which the owner is shown to send or copy", async () => {
+      const role = await SwitchboardConnection.connect(socketPath);
+      connections.push(role);
+      const events: SessionEvent[] = [];
+      role.onEvent((event) => events.push(event));
+      await role.request({ type: "register", sessionId: "sec", label: "sec" });
+      await role.request({
+        type: "attach",
+        sessionId: "sec",
+        identity: { name: "sec" },
+        roles: ["secretary"],
+      });
+      const draft = (sessionId: string, text: string) =>
+        role.request({ type: "secretary", sessionId, action: "draft", chatId: ANNA, text });
+      // Nothing asked yet: the role can't push a draft on the owner.
+      await expect(draft("sec", "Hi")).rejects.toThrow(/no reply draft for chat/);
+      await tap(OWNER, `bizChat${ANNA}`);
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✍️ Compose reply"),
+      );
+      await press("✍️ Compose reply");
+      await vi.waitFor(() => expect(wakes(events)).toHaveLength(2));
+      expect(wakes(events)[1]).toMatchObject({
+        chat: { id: ANNA },
+        draft: true,
+        messages: [{ messageId: 11 }],
+      });
+      await vi.waitFor(() => expect(shown()).toContain("Asked the secretary for a reply draft"));
+      // Only the role's holder answers it.
+      await attachedSession("other");
+      await expect(draft("other", "Hi")).rejects.toThrow(/for the secretary role only/);
+      expect(await draft("sec", "Yes, Friday works")).toMatchObject({
+        secretary: { action: "draft", chatId: ANNA, sendable: false },
+      });
+      // Reply is off for the chat: shown for copying, without Send.
+      await vi.waitFor(() =>
+        expect(shown()).toContain("A reply draft from the secretary for Anna K:"),
+      );
+      expect(shown()).toContain("It can't be sent from here: the chat's reply switch is off.");
+      expect(formButtons().map((button) => button.text)).toEqual(["✏️ Edit"]);
+      // Once: the request closed with the draft.
+      await expect(draft("sec", "Again")).rejects.toThrow(/no reply draft for chat/);
+      // With reply on (and Anna wrote within 24 hours), Send sends it as the owner.
+      store.settings.setSecretaryChat({ key: String(ANNA), route: false, reply: true });
+      await tap(OWNER, `bizChat${ANNA}`);
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toContain("✍️ Compose reply"),
+      );
+      await press("✍️ Compose reply");
+      await vi.waitFor(() => expect(wakes(events)).toHaveLength(4));
+      expect(await draft("sec", "See you Friday")).toMatchObject({
+        secretary: { sendable: true },
+      });
+      await vi.waitFor(() =>
+        expect(formButtons().map((button) => button.text)).toEqual(["📤 Send", "✏️ Edit"]),
+      );
+      await press("📤 Send");
+      await vi.waitFor(() =>
+        expect(
+          telegram.apiCalls.filter(
+            (call) =>
+              call.method === "sendMessage" &&
+              call.params.business_connection_id === "conn" &&
+              call.params.chat_id === ANNA,
+          ),
+        ).toHaveLength(1),
+      );
+      expect(
+        telegram.apiCalls.find((call) => call.params.business_connection_id === "conn")?.params
+          .text,
+      ).toBe("See you Friday");
     });
 
     it("opens /backfill with the chat chosen when an envoy login is linked", async () => {
