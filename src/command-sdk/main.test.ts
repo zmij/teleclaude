@@ -1,5 +1,10 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DATA_FILE } from "./data.js";
 import { CallFailed, connect, dispatch } from "./main.js";
 
 /** The switchboard's side of the pipes: what the handler wrote, and a way to answer. */
@@ -33,6 +38,45 @@ const invocation = {
   stateDir: "/tmp/state",
 };
 
+describe("a program's own data", () => {
+  let stateDir: string;
+  beforeEach(async () => {
+    stateDir = await mkdtemp(path.join(tmpdir(), "teleclaude-sdk-"));
+  });
+  afterEach(async () => {
+    await rm(stateDir, { recursive: true, force: true });
+  });
+
+  it("opens the program's database in its state folder, in its own process", async () => {
+    const { toHandler, fromHandler, written, answer } = pipes();
+    answer({ ...invocation, stateDir: path.join(stateDir, "app-game") });
+    const client = await connect(toHandler, fromHandler);
+    const db = client.db();
+    expect(client.db()).toBe(db);
+    db.exec("CREATE TABLE moves (n INTEGER)");
+    db.prepare("INSERT INTO moves VALUES (?)").run(7);
+    client.close();
+    // No call went to the switchboard: the file is the program's alone.
+    expect(written).toEqual([]);
+    const again = new DatabaseSync(path.join(stateDir, "app-game", DATA_FILE));
+    expect(again.prepare("SELECT n FROM moves").all()).toEqual([{ n: 7 }]);
+    again.close();
+  });
+
+  it("keeps the older storage helper's answers, in the program's database", async () => {
+    const { toHandler, fromHandler, answer } = pipes();
+    answer({ ...invocation, stateDir });
+    const client = await connect(toHandler, fromHandler);
+    await expect(client.storage.incr("n", 2, "user")).resolves.toEqual({ value: 2 });
+    await expect(client.storage.get("n", "user")).resolves.toEqual({ value: 2, found: true });
+    await expect(client.storage.get("n")).rejects.toThrow(/not_found: no key n/);
+    await expect(client.storage.append("log", "a")).resolves.toEqual({ length: 1 });
+    await expect(client.storage.list()).resolves.toEqual({ items: [{ key: "log", value: ["a"] }] });
+    expect(client.kv("user:5").get("n")).toBe(2);
+    client.close();
+  });
+});
+
 describe("the command SDK", () => {
   it("reads the call first and turns helpers into wire calls", async () => {
     const { toHandler, fromHandler, written, answer } = pipes();
@@ -41,16 +85,16 @@ describe("the command SDK", () => {
     expect(client.invocation).toEqual(invocation);
 
     const replied = client.reply("hi", { buttons: [[{ text: "More" }]] });
-    const counted = client.storage.incr("n", 2, "user");
+    const logged = client.log("done");
     await expect.poll(() => written.length).toBe(2);
     expect(written).toEqual([
       { id: 1, call: "send", args: { text: "hi", buttons: [[{ text: "More" }]], reply: true } },
-      { id: 2, call: "storage", args: { op: "incr", key: "n", by: 2, scope: "user" } },
+      { id: 2, call: "log", args: { text: "done" } },
     ]);
-    answer({ id: 2, ok: true, result: { value: 2 } });
+    answer({ id: 2, ok: true, result: {} });
     answer({ id: 1, ok: true, result: { messages: [10] } });
     await expect(replied).resolves.toEqual({ messages: [10] });
-    await expect(counted).resolves.toEqual({ value: 2 });
+    await logged;
     client.close();
   });
 
@@ -263,25 +307,17 @@ describe("the command SDK", () => {
     const { toHandler, fromHandler, written, answer } = pipes();
     answer(appRequest);
     const client = await connect(toHandler, fromHandler);
-    const set = client.app.storage.set("secret", "word", "cat", { user: 7 });
-    const listed = client.app.storage.list("secret", { prefix: "w" });
     const pushed = client.app.push("app", "round", { n: 1 });
     const answered = client.answer({ error: { code: "busy" } }, 422);
-    await expect.poll(() => written.length).toBe(4);
+    await expect.poll(() => written.length).toBe(2);
     expect(written).toEqual([
-      {
-        id: 1,
-        call: "appStorage",
-        args: { op: "set", ns: "secret", key: "word", value: "cat", user: 7 },
-      },
-      { id: 2, call: "appStorage", args: { op: "list", ns: "secret", prefix: "w" } },
-      { id: 3, call: "appPush", args: { channel: "app", type: "round", data: { n: 1 } } },
-      { id: 4, call: "answer", args: { body: { error: { code: "busy" } }, status: 422 } },
+      { id: 1, call: "appPush", args: { channel: "app", type: "round", data: { n: 1 } } },
+      { id: 2, call: "answer", args: { body: { error: { code: "busy" } }, status: 422 } },
     ]);
-    for (const id of [1, 2, 3, 4]) {
+    for (const id of [1, 2]) {
       answer({ id, ok: true, result: {} });
     }
-    await Promise.all([set, listed, pushed, answered]);
+    await Promise.all([pushed, answered]);
     client.close();
   });
 

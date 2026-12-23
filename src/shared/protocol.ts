@@ -350,7 +350,7 @@ export function standingMayUseModels(standing: Standing): boolean {
 
 /**
  * Whether a standing is admitted beyond app-level access: the owner, a creator, or DM or group
- * access. A storage namespace's `members` right takes these (docs/apps.md#storage).
+ * access. A route's or a named channel's `members` access takes these (docs/apps.md).
  */
 export function isMemberStanding(standing: Standing): boolean {
   return standing !== "app" && standing !== "none";

@@ -13,13 +13,20 @@ import type {
   AppRouteRequest,
   ExtensionDefinition,
 } from "../extension-sdk/index.js";
-import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
+import {
+  type AppRequestEvent,
+  type AppSpec,
+  type AppsConfig,
+  DAY_MS,
+  parseAppsAction,
+} from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
 import type { Standing } from "../shared/protocol.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { canSee } from "./app-events.js";
 import { AppFiles } from "./app-files.js";
 import { SDK_JS } from "./app-sdk.js";
+import type { AppRecord } from "./app-store.js";
 import { AppsHttp } from "./apps-http.js";
 import {
   AppsError,
@@ -1855,160 +1862,7 @@ async function call(
   };
 }
 
-/** A poll app: shared notes the owner writes, per-person votes, and routes over them. */
-async function pollApp(manifest: Record<string, unknown> = {}): Promise<void> {
-  await publish(
-    await folder("poll", {
-      "index.html": "x",
-      "app.json": JSON.stringify({
-        access: { users: [], dm: true, group: false, chats: [] },
-        storage: {
-          notes: { scope: "app", "max-value": 64, "max-keys": 3 },
-          votes: { scope: "user" },
-          board: { scope: "app", write: "access" },
-        },
-        routes: {
-          vote: {
-            handler: { type: "storage", ns: "votes", op: "incr" },
-            limits: { rate: "3/min" },
-          },
-          mine: { method: "GET", handler: { type: "storage", ns: "votes", op: "list" } },
-          pin: { handler: { type: "storage", ns: "notes", op: "set" }, access: "owner" },
-          post: {
-            handler: { type: "storage", ns: "board", op: "append" },
-            limits: { body: "200B" },
-          },
-        },
-        ...manifest,
-      }),
-    }),
-  );
-}
-
-describe("storage", () => {
-  it("gets, sets, lists, deletes, counts and appends through the storage API", async () => {
-    await pollApp();
-    const owner = await enter("poll");
-    expect(await call("GET", "storage/notes/intro", owner)).toMatchObject({
-      status: 404,
-      body: { error: { code: "not_found", message: "no key intro" } },
-    });
-    expect(await call("PUT", "storage/notes/intro", owner, { text: "hi" })).toMatchObject({
-      status: 200,
-      body: {},
-    });
-    expect(await call("GET", "storage/notes/intro", owner)).toMatchObject({
-      status: 200,
-      body: { value: { text: "hi" } },
-    });
-    await call("PUT", "storage/notes/b-2", owner, 2);
-    await call("PUT", "storage/notes/a-1", owner, 1);
-    expect((await call("GET", "storage/notes", owner)).body).toEqual({
-      items: [
-        { key: "a-1", value: 1 },
-        { key: "b-2", value: 2 },
-        { key: "intro", value: { text: "hi" } },
-      ],
-    });
-    expect((await call("GET", "storage/notes?prefix=b&limit=5", owner)).body).toEqual({
-      items: [{ key: "b-2", value: 2 }],
-    });
-    expect((await call("DELETE", "storage/notes/b-2", owner)).status).toBe(200);
-    expect((await call("POST", "storage/votes/x", owner, { op: "incr" })).body).toEqual({
-      value: 1,
-    });
-    expect((await call("POST", "storage/votes/x", owner, { op: "incr", by: -3 })).body).toEqual({
-      value: -2,
-    });
-    expect(
-      (await call("POST", "storage/board/log", owner, { op: "append", value: "a" })).body,
-    ).toEqual({ length: 1 });
-    expect(
-      (await call("POST", "storage/board/log", owner, { op: "append", value: "b" })).body,
-    ).toEqual({ length: 2 });
-    expect((await call("GET", "storage/board/log", owner)).body).toEqual({ value: ["a", "b"] });
-    expect((await call("POST", "storage/board/log", owner, { op: "incr" })).status).toBe(400);
-    expect((await call("POST", "storage/votes/x", owner, { op: "drop" })).status).toBe(400);
-    expect((await call("GET", "storage/nope/x", owner)).status).toBe(404);
-    expect((await call("PUT", "storage/notes/x", owner, new Raw("{not json"))).status).toBe(400);
-    expect((await call("PATCH", "storage/notes/x", owner, 1)).status).toBe(405);
-  });
-
-  it("keeps per-person namespaces apart and applies read and write rights", async () => {
-    await pollApp();
-    const owner = await enter("poll");
-    const friend = await enter("poll", FRIEND);
-    await call("POST", "storage/votes/x", owner, { op: "incr", by: 5 });
-    expect((await call("POST", "storage/votes/x", friend, { op: "incr" })).body).toEqual({
-      value: 1,
-    });
-    expect((await call("GET", "storage/votes/x", owner)).body).toEqual({ value: 5 });
-    // notes: everyone with access reads, only the owner writes.
-    await call("PUT", "storage/notes/intro", owner, "hello");
-    expect((await call("GET", "storage/notes/intro", friend)).body).toEqual({ value: "hello" });
-    expect(await call("PUT", "storage/notes/intro", friend, "mine")).toMatchObject({
-      status: 403,
-      body: { error: { code: "forbidden", message: "you may not write notes" } },
-    });
-    // board: written by anyone with access.
-    expect(
-      (await call("POST", "storage/board/log", friend, { op: "append", value: 1 })).status,
-    ).toBe(200);
-    // The session sees every person's keys.
-    const listed = await h.service.run(
-      { kind: "storage", app: "poll", ns: "votes", op: "list" },
-      "session test",
-    );
-    expect(listed.storage?.items).toEqual([
-      { key: "x", value: 5, user: OWNER },
-      { key: "x", value: 1, user: FRIEND },
-    ]);
-  });
-
-  it("keeps app-level people out of members namespaces, and lets them into access ones", async () => {
-    await pollApp({
-      access: { users: [], dm: true, group: false, app: true, chats: [] },
-      storage: {
-        family: { scope: "app", read: "members", write: "members" },
-        board: { scope: "app", write: "access" },
-      },
-      routes: {
-        add: { handler: { type: "storage", ns: "family", op: "append" } },
-        peek: { method: "GET", handler: { type: "storage", ns: "family", op: "list" } },
-      },
-    });
-    h.store.grant({ id: STRANGER }, "app");
-    const owner = await enter("poll");
-    const friend = await enter("poll", FRIEND);
-    const guest = await enter("poll", STRANGER);
-    // Members (the owner, people with DM or group access) read and write.
-    expect((await call("PUT", "storage/family/plan", owner, "picnic")).status).toBe(200);
-    expect((await call("GET", "storage/family/plan", friend)).body).toEqual({ value: "picnic" });
-    expect((await call("PUT", "storage/family/plan", friend, "zoo")).status).toBe(200);
-    expect((await call("POST", "api/add/log", friend, { value: "x" })).status).toBe(200);
-    // An app-level guest can do neither, through the storage API or a route.
-    for (const [method, target, body] of [
-      ["GET", "storage/family/plan", undefined],
-      ["GET", "storage/family", undefined],
-      ["PUT", "storage/family/plan", "mine"],
-      ["POST", "api/add/log", { value: "y" }],
-      ["GET", "api/peek", undefined],
-    ] as const) {
-      expect(await call(method, target, guest, body)).toMatchObject({
-        status: 403,
-        body: { error: { code: "forbidden" } },
-      });
-    }
-    // An `access` namespace still takes them.
-    expect(
-      (await call("POST", "storage/board/log", guest, { op: "append", value: 1 })).status,
-    ).toBe(200);
-    expect((await call("GET", "storage/board/log", guest)).body).toEqual({ value: [1] });
-    // Given DM access, the same person is a member.
-    h.store.grant({ id: STRANGER }, "dm");
-    expect((await call("GET", "storage/family/plan", guest)).body).toEqual({ value: "zoo" });
-  });
-
+describe("members access", () => {
   it("keeps app-level people off members routes, whatever their handler", async () => {
     await publish(
       await folder("poll", {
@@ -2016,10 +1870,8 @@ describe("storage", () => {
         "data.json": '{"ok":true}',
         "app.json": JSON.stringify({
           access: { users: [], dm: true, group: false, app: true, chats: [] },
-          storage: { board: { scope: "app", write: "access" } },
           routes: {
             data: { method: "GET", handler: { type: "static-json", file: "data.json" } },
-            add: { handler: { type: "storage", ns: "board", op: "append" }, access: "members" },
             peek: {
               method: "GET",
               handler: { type: "static-json", file: "data.json" },
@@ -2037,7 +1889,6 @@ describe("storage", () => {
     const friend = await enter("poll", FRIEND);
     // The guest is refused before any handler runs.
     for (const [method, target, body] of [
-      ["POST", "api/add/log", { value: 1 }],
       ["GET", "api/peek", undefined],
       ["POST", "api/ask", { q: 1 }],
     ] as const) {
@@ -2056,7 +1907,6 @@ describe("storage", () => {
     });
     expect(h.requests).toEqual([]);
     // Members get through.
-    expect((await call("POST", "api/add/log", friend, { value: 1 })).status).toBe(200);
     expect((await call("GET", "api/peek", friend)).body).toEqual({ ok: true });
     const pending = call("POST", "api/ask", friend, { q: 2 });
     const [event] = await requestsArrive(1);
@@ -2068,57 +1918,59 @@ describe("storage", () => {
   });
 
   it("stops members events to an open stream as soon as its person loses DM access", async () => {
-    await pollApp({
-      access: { users: [], dm: true, group: false, app: true, chats: [] },
-      storage: {
-        family: { scope: "app", read: "members", write: "members", notify: true },
-        board: { scope: "app", write: "access", notify: true },
-      },
-      routes: {},
-    });
+    await publish(
+      await folder("poll", {
+        "index.html": "x",
+        "app.json": JSON.stringify({
+          access: { users: [], dm: true, group: false, app: true, chats: [] },
+        }),
+      }),
+    );
     h.store.grant({ id: STRANGER }, "app");
     h.store.grant({ id: STRANGER }, "dm");
-    const owner = await enter("poll");
+    const push = (channel: string, key: string, access?: "members" | "app") =>
+      h.service.run(
+        {
+          kind: "push",
+          app: "poll",
+          channel,
+          type: "changed",
+          data: { key },
+          ...(access !== undefined && { access }),
+        },
+        "session test",
+      );
     const stream = await openStream("poll", await enter("poll", STRANGER));
     await stream.until((s) => s.text.includes(": open"));
-    await call("PUT", "storage/family/a", owner, 1);
-    await call("PUT", "storage/board/a", owner, 1);
+    await push("family", "a", "members");
+    await push("board", "a", "app");
     await stream.until((s) => s.events().length === 2);
     // DM access goes; app-level access keeps the app (and the stream) open.
     h.store.revoke(STRANGER, "dm");
-    await call("PUT", "storage/family/b", owner, 2);
-    await call("PUT", "storage/board/b", owner, 2);
+    await push("family", "b");
+    await push("board", "b");
     await stream.until((s) => s.events().length === 3);
-    expect(stream.events().map((event) => (event.data as { ns: string; key: string }).key)).toEqual(
-      ["a", "a", "b"],
-    );
-    expect(stream.events().map((event) => (event.data as { ns: string }).ns)).toEqual([
-      "family",
-      "board",
-      "board",
+    expect(stream.events().map((event) => (event.data as { key: string }).key)).toEqual([
+      "a",
+      "a",
+      "b",
     ]);
+    expect(stream.events().map((event) => event.channel)).toEqual(["family", "board", "board"]);
     stream.close();
   });
 
-  it("sends members events (storage rights and channels) to members only", () => {
+  it("sends members channels' events to members only", () => {
     const is = (standing: Standing) => () => standing;
-    for (const audience of [{ right: "members" as const }, { access: "members" as const }]) {
-      expect(canSee(audience, { userId: OWNER, access: "owner" })).toBe(true);
-      expect(canSee(audience, { userId: FRIEND, access: "user", standing: is("dm") })).toBe(true);
-      expect(canSee(audience, { userId: FRIEND, access: "any", standing: is("creator") })).toBe(
-        true,
-      );
-      expect(canSee(audience, { userId: STRANGER, access: "user", standing: is("app") })).toBe(
-        false,
-      );
-      expect(canSee(audience, { userId: STRANGER, access: "any", standing: is("none") })).toBe(
-        false,
-      );
-      expect(canSee(audience, { userId: STRANGER, access: "user" })).toBe(false);
-      expect(canSee(audience, { access: "public" })).toBe(false);
-    }
+    const audience = { access: "members" as const };
+    expect(canSee(audience, { userId: OWNER, access: "owner" })).toBe(true);
+    expect(canSee(audience, { userId: FRIEND, access: "user", standing: is("dm") })).toBe(true);
+    expect(canSee(audience, { userId: FRIEND, access: "any", standing: is("creator") })).toBe(true);
+    expect(canSee(audience, { userId: STRANGER, access: "user", standing: is("app") })).toBe(false);
+    expect(canSee(audience, { userId: STRANGER, access: "any", standing: is("none") })).toBe(false);
+    expect(canSee(audience, { userId: STRANGER, access: "user" })).toBe(false);
+    expect(canSee(audience, { access: "public" })).toBe(false);
     expect(
-      canSee({ right: "access" }, { userId: STRANGER, access: "user", standing: is("app") }),
+      canSee({ access: "app" }, { userId: STRANGER, access: "user", standing: is("app") }),
     ).toBe(true);
     // The standing is asked as the event goes out, and only when it matters.
     let asked = 0;
@@ -2126,230 +1978,11 @@ describe("storage", () => {
       asked += 1;
       return "dm" as const;
     };
-    canSee({ right: "access" }, { userId: FRIEND, access: "user", standing: counted });
-    canSee({ right: "members" }, { userId: OWNER, access: "owner", standing: counted });
+    canSee({ access: "app" }, { userId: FRIEND, access: "user", standing: counted });
+    canSee(audience, { userId: OWNER, access: "owner", standing: counted });
     expect(asked).toBe(0);
-    canSee({ right: "members" }, { userId: FRIEND, access: "user", standing: counted });
+    canSee(audience, { userId: FRIEND, access: "user", standing: counted });
     expect(asked).toBe(1);
-  });
-
-  it("refuses values, keys and totals over the limits", async () => {
-    await pollApp({ "storage-bytes": "200B" });
-    const owner = await enter("poll");
-    expect(await call("PUT", "storage/notes/big", owner, "x".repeat(70))).toMatchObject({
-      status: 413,
-      body: { error: { code: "too_large" } },
-    });
-    for (const key of ["a", "b", "c"]) {
-      expect((await call("PUT", `storage/notes/${key}`, owner, key)).status).toBe(200);
-    }
-    expect((await call("PUT", "storage/notes/d", owner, "d")).status).toBe(413);
-    expect((await call("PUT", "storage/notes/a", owner, "again")).status).toBe(200);
-    // 200 bytes for the whole app: the board fills it.
-    expect((await call("PUT", "storage/board/k1", owner, "y".repeat(150))).status).toBe(200);
-    expect(await call("PUT", "storage/board/k2", owner, "y".repeat(50))).toMatchObject({
-      status: 413,
-      body: { error: { message: "the app's storage is full (200 bytes)" } },
-    });
-    expect((await call("PUT", "storage/notes/.x", owner, 1)).status).toBe(400);
-  });
-
-  it("refuses storage writes without the header and Origin, and without a session", async () => {
-    await pollApp();
-    const owner = await enter("poll");
-    const bare = await fetch(`${h.base}/tlc/apps/poll/_tc/storage/notes/x`, {
-      method: "PUT",
-      headers: { cookie: owner },
-      body: "1",
-    });
-    expect(bare.status).toBe(403);
-    expect((await call("GET", "storage/notes/x", "")).status).toBe(401);
-  });
-
-  it("answers storage routes, with their access, body limit and rate", async () => {
-    await pollApp();
-    const owner = await enter("poll");
-    const friend = await enter("poll", FRIEND);
-    expect((await call("POST", "api/vote/red", friend)).body).toEqual({ value: 1 });
-    expect((await call("POST", "api/vote", friend, { key: "red", by: 2 })).body).toEqual({
-      value: 3,
-    });
-    expect((await call("GET", "api/mine", friend)).body).toEqual({
-      items: [{ key: "red", value: 3 }],
-    });
-    expect((await call("GET", "api/mine", owner)).body).toEqual({ items: [] });
-    expect((await call("POST", "api/vote/blue", friend)).status).toBe(200);
-    const limited = await call("POST", "api/vote/red", friend);
-    expect(limited).toMatchObject({ status: 429, body: { error: { code: "rate_limited" } } });
-    expect(Number(limited.retryAfter)).toBeGreaterThan(0);
-    expect((await call("POST", "api/pin/top", friend, { value: "x" })).status).toBe(403);
-    expect((await call("POST", "api/pin/top", owner, { value: "pinned" })).status).toBe(200);
-    expect((await call("GET", "storage/notes/top", friend)).body).toEqual({ value: "pinned" });
-    expect((await call("POST", "api/post/log", owner, { value: "z".repeat(300) })).status).toBe(
-      413,
-    );
-    expect((await call("POST", "api/post/log", owner, [1])).status).toBe(400);
-    expect((await call("POST", "api/vote/a/b", owner)).status).toBe(404);
-  });
-
-  it("works through the client library", async () => {
-    await pollApp();
-    const owner = await enter("poll");
-    const file = path.join(h.root, "teleclaude.mjs");
-    await writeFile(file, SDK_JS);
-    const sdk = (await import(file)) as {
-      connect: () => Promise<{
-        storage: {
-          get(ns: string, key: string): Promise<unknown>;
-          set(ns: string, key: string, value: unknown): Promise<void>;
-          delete(ns: string, key: string): Promise<void>;
-          list(ns: string, o?: { prefix?: string }): Promise<unknown>;
-          incr(ns: string, key: string, by?: number): Promise<number>;
-          append(ns: string, key: string, value: unknown): Promise<number>;
-        };
-      }>;
-    };
-    const realFetch = globalThis.fetch;
-    const g = globalThis as Record<string, unknown>;
-    // A browser on the app's page: relative URLs, its cookie, its Origin.
-    g.location = { pathname: "/tlc/apps/poll/" };
-    globalThis.fetch = ((url: string, init: RequestInit = {}) =>
-      realFetch(`${h.base}${url}`, {
-        ...init,
-        headers: { ...(init.headers as Record<string, string>), cookie: owner, origin: ORIGIN },
-      })) as typeof fetch;
-    try {
-      const app = await sdk.connect();
-      expect(await app.storage.get("notes", "intro")).toBeUndefined();
-      await app.storage.set("notes", "intro", { text: "hi" });
-      expect(await app.storage.get("notes", "intro")).toEqual({ text: "hi" });
-      expect(await app.storage.incr("votes", "x", 2)).toBe(2);
-      expect(await app.storage.append("board", "log", "a")).toBe(1);
-      expect(await app.storage.list("notes", { prefix: "in" })).toEqual([
-        { key: "intro", value: { text: "hi" } },
-      ]);
-      await app.storage.delete("notes", "intro");
-      expect(await app.storage.get("notes", "intro")).toBeUndefined();
-      await expect(app.storage.get("nope", "x")).rejects.toMatchObject({
-        name: "AppError",
-        code: "not_found",
-      });
-    } finally {
-      globalThis.fetch = realFetch;
-      delete g.location;
-    }
-  });
-
-  it("gives a room's view of a namespace through the client library, keyed by the param", async () => {
-    await pollApp({ storage: { games: { scope: "app", write: "access" } }, routes: {} });
-    const enterWith = async (param?: string): Promise<string> => {
-      await h.service.run(
-        { kind: "link", app: "poll", userId: OWNER, ...(param !== undefined && { param }) },
-        "session test",
-      );
-      const link = h.links.at(-1) as LinkDelivery;
-      const response = await realFetch(h.local(link.url), { redirect: "manual" });
-      return (response.headers.get("set-cookie") as string).split(";")[0] as string;
-    };
-    interface Room {
-      param?: string;
-      prefix: string;
-      key(key: string): string;
-      local(key: string): string | undefined;
-      get(key: string): Promise<unknown>;
-      set(key: string, value: unknown): Promise<void>;
-      delete(key: string): Promise<void>;
-      list(o?: { prefix?: string }): Promise<unknown>;
-      incr(key: string, by?: number): Promise<number>;
-      append(key: string, value: unknown): Promise<number>;
-    }
-    const file = path.join(h.root, "teleclaude.mjs");
-    await writeFile(file, SDK_JS);
-    const sdk = (await import(file)) as {
-      connect: () => Promise<{
-        storage: { room(ns: string): Room; list(ns: string): Promise<unknown> };
-      }>;
-    };
-    const realFetch = globalThis.fetch;
-    const g = globalThis as Record<string, unknown>;
-    g.location = { pathname: "/tlc/apps/poll/" };
-    const as = (cookie: string) => {
-      globalThis.fetch = ((url: string, init: RequestInit = {}) =>
-        realFetch(`${h.base}${url}`, {
-          ...init,
-          headers: { ...(init.headers as Record<string, string>), cookie, origin: ORIGIN },
-        })) as typeof fetch;
-    };
-    try {
-      as(await enterWith("table-1"));
-      const one = (await sdk.connect()).storage.room("games");
-      expect(one).toMatchObject({ param: "table-1", prefix: "table-1~" });
-      expect(one.key("board")).toBe("table-1~board");
-      await one.set("board", [1]);
-      expect(await one.incr("turn")).toBe(1);
-      expect(await one.append("moves", "e4")).toBe(1);
-      expect(await one.get("board")).toEqual([1]);
-      as(await enterWith());
-      const lobby = (await sdk.connect()).storage.room("games");
-      expect(lobby).toMatchObject({ prefix: "~" });
-      expect(lobby.param).toBeUndefined();
-      await lobby.set("board", [0]);
-      expect(await lobby.get("board")).toEqual([0]);
-      expect(await lobby.get("turn")).toBeUndefined();
-      expect(await lobby.list()).toEqual([{ key: "board", value: [0] }]);
-      expect(lobby.local("~board")).toBe("board");
-      expect(lobby.local("table-1~board")).toBeUndefined();
-      as(await enterWith("table-1"));
-      const again = await sdk.connect();
-      expect(await again.storage.room("games").list({ prefix: "m" })).toEqual([
-        { key: "moves", value: ["e4"] },
-      ]);
-      await again.storage.room("games").delete("moves");
-      expect(await again.storage.list("games")).toEqual([
-        { key: "table-1~board", value: [1] },
-        { key: "table-1~turn", value: 1 },
-        { key: "~board", value: [0] },
-      ]);
-    } finally {
-      globalThis.fetch = realFetch;
-      delete g.location;
-    }
-  });
-
-  it("lets the session read and write, and keeps storage across versions until the app is forgotten", async () => {
-    await pollApp();
-    const run = (extra: Record<string, unknown>) =>
-      h.service.run(
-        { kind: "storage", app: "poll", ns: "notes", ...extra } as Parameters<
-          typeof h.service.run
-        >[0],
-        "session test",
-      );
-    await run({ op: "set", key: "intro", value: { text: "hi" } });
-    expect((await run({ op: "get", key: "intro" })).storage).toEqual({
-      value: { text: "hi" },
-      found: true,
-    });
-    expect((await run({ op: "get", key: "nope" })).storage).toEqual({ found: false });
-    await expect(
-      h.service.run({ kind: "storage", app: "poll", ns: "votes", op: "get", key: "x" }, "s"),
-    ).rejects.toThrow(/per person: give user/);
-    await expect(run({ op: "set", key: "intro", user: OWNER, value: 1 })).rejects.toThrow(
-      /leave out user/,
-    );
-    await expect(run({ op: "set", key: "big", value: "x".repeat(80) })).rejects.toThrow(
-      /at most 64/,
-    );
-    // A new version and a move keep it.
-    await writeFile(path.join(h.root, "src", "poll", "index.html"), "y");
-    await publish(path.join(h.root, "src", "poll"), { mount: "/polls/main/" });
-    expect((await run({ op: "get", key: "intro" })).storage?.value).toEqual({ text: "hi" });
-    expect((await h.service.run({ kind: "list" }, "s")).apps?.[0]?.storageBytes).toBeGreaterThan(0);
-    // Discarded, then forgotten a week later: storage goes with it.
-    await h.service.run({ kind: "discard", app: "poll" }, "s");
-    h.clock.now += 8 * DAY_MS;
-    await h.service.sweep();
-    expect(h.store.apps.storageBytes("poll")).toBe(0);
   });
 });
 
@@ -2775,49 +2408,6 @@ describe("live events", () => {
     owner.close();
   });
 
-  it("tells pages of storage writes they may read", async () => {
-    await pollApp({
-      storage: {
-        notes: { scope: "app", read: "owner", notify: true },
-        votes: { scope: "user", notify: true },
-        board: { scope: "app", write: "access", notify: true },
-        quiet: { scope: "app" },
-      },
-    });
-    const ownerCookie = await enter("poll");
-    const friendCookie = await enter("poll", FRIEND);
-    const owner = await openStream("poll", ownerCookie);
-    const friend = await openStream("poll", friendCookie);
-    await call("PUT", "storage/notes/intro", ownerCookie, "hi");
-    await call("PUT", "storage/quiet/x", ownerCookie, 1);
-    await call("POST", "storage/votes/x", friendCookie, { op: "incr", by: 2 });
-    await call("POST", "storage/board/log", friendCookie, { op: "append", value: "a" });
-    await owner.until((s) => s.events().length === 2);
-    await friend.until((s) => s.events().length === 2);
-    expect(owner.events().map(({ id: _id, ...event }) => event)).toEqual([
-      {
-        channel: "app",
-        type: "storage",
-        data: { ns: "notes", op: "set", key: "intro", value: "hi" },
-      },
-      {
-        channel: "app",
-        type: "storage",
-        data: { ns: "board", op: "append", key: "log", value: "a", length: 1 },
-      },
-    ]);
-    expect(friend.events().map(({ id: _id, ...event }) => event)).toEqual([
-      { channel: "user", type: "storage", data: { ns: "votes", op: "incr", key: "x", value: 2 } },
-      {
-        channel: "app",
-        type: "storage",
-        data: { ns: "board", op: "append", key: "log", value: "a", length: 1 },
-      },
-    ]);
-    owner.close();
-    friend.close();
-  });
-
   it("sends an async route's answer to the asker's pages", async () => {
     await modelApp({ comment: { handler: { type: "agent" }, mode: "async" } });
     const friendCookie = await enter("ask", FRIEND);
@@ -3079,7 +2669,6 @@ describe("sandboxed apps", () => {
         "app.json": JSON.stringify({
           isolation: "sandbox",
           access: { users: [], dm: true, group: false, chats: [] },
-          storage: { notes: { scope: "app", write: "access" } },
           ...extra,
         }),
       }),
@@ -3157,17 +2746,18 @@ describe("sandboxed apps", () => {
     expect(who.headers.get("access-control-expose-headers")).toContain("x-teleclaude-mount");
     expect((await fromPage("/tlc/apps/sbx/_tc/whoami", undefined)).status).toBe(401);
     expect((await fromPage("/tlc/apps/sbx/_tc/whoami", `${token}x`)).status).toBe(401);
+    // A write the switchboard lets through (to a route the app doesn't have: 404).
     const set = (headers: Record<string, string> = {}, bearer: string | null = token) =>
-      fromPage("/tlc/apps/sbx/_tc/storage/notes/a", bearer ?? undefined, {
+      fromPage("/tlc/apps/sbx/_tc/api/nope", bearer ?? undefined, {
         method: "PUT",
         headers: { "content-type": "application/json", ...headers },
         body: "1",
       });
-    expect((await set()).status).toBe(200);
+    expect((await set()).status).toBe(404);
     expect((await set({ "x-teleclaude": "" })).status).toBe(403);
     expect((await set({}, null)).status).toBe(401);
     // A preflight needs no credentials and lets the token through.
-    const preflight = await fetch(`${h.base}/tlc/apps/sbx/_tc/storage/notes/a`, {
+    const preflight = await fetch(`${h.base}/tlc/apps/sbx/_tc/api/nope`, {
       method: "OPTIONS",
       headers: { origin: "null", "access-control-request-method": "PUT" },
     });
@@ -3197,14 +2787,14 @@ describe("sandboxed apps", () => {
     // A new version: the old token may still move on, but not act.
     await writeFile(path.join(h.root, "src", "sbx", "index.html"), "<h1>v2</h1>");
     await publish(path.join(h.root, "src", "sbx"));
-    const stale = await fromPage("/tlc/apps/sbx/_tc/storage/notes/a", fresh.token);
+    const stale = await fromPage("/tlc/apps/sbx/_tc/api/nope", fresh.token);
     expect(stale.status).toBe(410);
     expect((await fromPage("/tlc/apps/sbx/_tc/whoami", fresh.token)).status).toBe(200);
     const next = (await (
       await fromPage("/tlc/apps/sbx/_tc/token", fresh.token, { method: "POST" })
     ).json()) as { token: string; version: number };
     expect(next.version).toBe(2);
-    expect((await fromPage("/tlc/apps/sbx/_tc/storage/notes/a", next.token)).status).toBe(404);
+    expect((await fromPage("/tlc/apps/sbx/_tc/api/nope", next.token)).status).toBe(404);
     // Fifteen minutes on, it has expired: renewing needs a live token.
     h.clock.now += 16 * 60_000;
     expect((await fromPage("/tlc/apps/sbx/_tc/whoami", next.token)).status).toBe(401);
@@ -3256,10 +2846,7 @@ describe("sandboxed apps", () => {
     const sdk = (await import(file)) as {
       connect: () => Promise<{
         isolation: string;
-        storage: {
-          get(ns: string, key: string): Promise<unknown>;
-          set(ns: string, key: string, value: unknown): Promise<void>;
-        };
+        user: { id?: number };
       }>;
     };
     const realFetch = globalThis.fetch;
@@ -3281,8 +2868,7 @@ describe("sandboxed apps", () => {
       const app = await sdk.connect();
       expect(replaced).toEqual([`${page}#tgWebAppVersion=8`]);
       expect(app.isolation).toBe("sandbox");
-      await app.storage.set("notes", "intro", "hi");
-      expect(await app.storage.get("notes", "intro")).toBe("hi");
+      expect(app.user.id).toBe(FRIEND);
     } finally {
       globalThis.fetch = realFetch;
       delete g.location;
@@ -3829,23 +3415,26 @@ describe("the store", () => {
     expect(store.apps.takeTicket("h")).toBeUndefined();
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
     check.close();
   });
 
-  it("upgrades a schema 33 store with the storage table, keeping its apps", async () => {
-    await pollApp();
+  it("upgrades a schema 33 store, keeping its apps (and no storage table)", async () => {
+    await modelApp({});
     const file = path.join(h.root, "bot.sqlite");
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE app_storage; PRAGMA user_version = 33;");
+    db.exec("DROP TABLE IF EXISTS app_storage; PRAGMA user_version = 33;");
     db.close();
     const store = MessageStore.open(file);
-    expect(store.apps.get("poll")?.spec.storage.votes?.scope).toBe("user");
-    store.apps.storagePut("poll", "votes", "41", "x", "1", 2, T0);
-    expect(store.apps.storageGet("poll", "votes", "41", "x")).toMatchObject({ json: "1" });
+    expect(store.apps.get("ask")?.id).toBe("ask");
     store.close();
+    const peek = new DatabaseSync(file, { readOnly: true });
+    expect(peek.prepare("SELECT name FROM sqlite_master WHERE name = 'app_storage'").all()).toEqual(
+      [],
+    );
+    peek.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
     check.close();
   });
 
@@ -3861,7 +3450,7 @@ describe("the store", () => {
     expect(store.apps.channelAccess("ask", "staff")).toEqual([FRIEND]);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
     check.close();
   });
 
@@ -3888,7 +3477,7 @@ describe("the store", () => {
     expect(store.apps.session("t")?.telegram).toBe(true);
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
     check.close();
   });
 
@@ -3905,7 +3494,7 @@ describe("the store", () => {
     expect(store.apps.directLinkOf("demo")).toBe("demo_board");
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
     check.close();
   });
 
@@ -3923,7 +3512,7 @@ describe("the store", () => {
     expect(
       check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'github_users'").get(),
     ).toEqual({ n: 0 });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
     check.close();
   });
 
@@ -3971,6 +3560,64 @@ describe("the store", () => {
     expect(h.store.apps.channels("demo")).toEqual([]);
     again.stop();
   });
+
+  it("loads an app stored with storage, without it, and logs what it ignores", async () => {
+    await modelApp(
+      { data: { method: "GET", handler: { type: "static-json", file: "d.json" } } },
+      {
+        "d.json": "{}",
+      },
+    );
+    const stored = h.store.apps.get("ask") as AppRecord;
+    const limits = { bodyBytes: 1024, rate: { count: 5, windowMs: 1000 }, timeoutMs: 5000 };
+    h.store.apps.put({
+      ...stored,
+      spec: {
+        ...stored.spec,
+        storage: { votes: { scope: "user", read: "access", write: "access" } },
+        storageBytes: 1024,
+        routes: {
+          ...stored.spec.routes,
+          vote: {
+            method: "POST",
+            access: "app",
+            limits,
+            handler: { type: "storage", ns: "votes", op: "incr" },
+          },
+        },
+      } as unknown as AppSpec,
+    });
+    h.service.stop();
+    const logs: string[] = [];
+    const again = new AppsService({
+      config: {
+        publicUrl: PUBLIC_URL,
+        maxApps: 3,
+        maxAppBytes: 1024 * 1024,
+        unusedAfterMs: 7 * DAY_MS,
+        permanent: [],
+      },
+      basePath: "/tlc",
+      dir: path.join(h.root, "apps"),
+      store: h.store.apps,
+      ownerId: OWNER,
+      accessOf: (userId) => h.store.accessOf(userId, OWNER),
+      sendLink: async () => "",
+      notifyOwner: async () => {},
+      commandTaken: () => undefined,
+      onCommandsChange: () => {},
+      events: new Logger({ level: "info", sinks: [(record) => logs.push(JSON.stringify(record))] }),
+      now: () => h.clock.now,
+    });
+    await again.start();
+    const app = again.get("ask");
+    expect(Object.keys(app?.spec.routes ?? {})).toEqual(["data"]);
+    expect(app?.spec).not.toHaveProperty("storage");
+    expect(logs.find((line) => line.includes("apps.storage_ignored"))).toContain(
+      "storage namespace votes, storage-bytes, storage route vote",
+    );
+    again.stop();
+  });
 });
 
 describe("the apps config", () => {
@@ -3999,13 +3646,22 @@ ${body}`;
       publicUrl: "https://wip.example.test/tlc",
       maxApps: 10,
       maxAppBytes: 5 * 1024 * 1024,
-      storageBytes: 5 * 1024 * 1024,
       unusedAfterMs: 7 * DAY_MS,
       permanent: [
         { id: "board", mount: "/board/", dir: "/srv/board", title: "Board", access: "public" },
       ],
     });
     expect(alpha?.commands.get("board")).toEqual({ description: "Open the board", app: "board" });
+  });
+
+  it("ignores storage-bytes with a warning: apps keep their own data", () => {
+    const config = parseConfig(
+      bot(`${listener}    apps: { public-url: https://wip.example.test/tlc, storage-bytes: 5MiB }`),
+    );
+    expect(config.bots.get("alpha_bot")?.apps).not.toHaveProperty("storageBytes");
+    expect(config.warnings).toEqual([
+      expect.stringMatching(/telegram\.alpha_bot\.apps\.storage-bytes is no longer used/),
+    ]);
   });
 
   it("refuses apps without a listener, bad URLs, mounts and nesting permanent apps", () => {

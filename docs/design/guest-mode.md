@@ -226,7 +226,8 @@ await run({
   `sticker` from the stash, `photo` from the stash, `url` and `switchInline` buttons). A second call
   is refused. It returns whether the answer went out.
 - Calls that name a chat (`send`, `reply`, `media`, `history`, `chatAction`) are refused;
-  `storage`, `log`, `owner.send` and the sticker stash work, as in inline runs.
+  `log`, `owner.send`, the sticker stash and the program's own data (`tc.db()`, `tc.kv()`) work,
+  as in inline runs.
 - If step 0 shows that edits work, `tc.guest.editText` / `tc.guest.editMarkup` edit the one answer
   through its `inline_message_id`, within the command's normal timeout, and nothing else.
 - The command's `limits.rate` counts guest runs as it counts command runs.

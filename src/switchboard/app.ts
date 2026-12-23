@@ -7728,7 +7728,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   };
   const codeCommands = new CodeCommands({
     dialogs,
-    storage: store.apps,
     ownerId: bot.ownerId,
     stateRoot: deps.commandsDir ?? path.join(dataDir(), "commands", bot.fileKey),
     ...(deps.commandSdkPath !== undefined && { sdkPath: deps.commandSdkPath }),
