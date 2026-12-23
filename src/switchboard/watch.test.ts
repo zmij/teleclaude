@@ -325,7 +325,7 @@ describe("the watch tables", () => {
     store.watch.enqueue("github", "a/b", "{}", T0, 1);
     expect(store.watch.queueCounts("github").get("a/b")).toEqual({ queued: 1, dropped: 1 });
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 82 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
     check.close();
   });
 

@@ -175,6 +175,11 @@ export interface BusinessConnectionInfo {
   date: number;
   /** When the switchboard last heard of it (ms since epoch). */
   updatedAt: number;
+  /**
+   * Another bot's: the config key had that bot's token before. Kept with its messages, never
+   * used (`enabled` and `canReply` are false).
+   */
+  previousBot?: boolean;
 }
 
 /** A chat's message as the secretary records it. */

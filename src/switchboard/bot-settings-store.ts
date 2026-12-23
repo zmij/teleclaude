@@ -185,6 +185,19 @@ export class BotSettingsStore {
     this.#delete(SECRETARY_DEFAULT);
   }
 
+  /**
+   * The bot id (getMe) the switchboard last ran with: a config key whose token now belongs to
+   * another bot keeps its store, and this tells the two apart.
+   */
+  lastBotId(): number | undefined {
+    const value = Number(this.#get("bot-id"));
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  }
+
+  setLastBotId(botId: number, now: number): void {
+    this.#set("bot-id", String(botId), now);
+  }
+
   #get(key: string): string | undefined {
     const row = this.#db.prepare("SELECT value FROM bot_settings WHERE key = ?").get(key) as
       | { value: string }

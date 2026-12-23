@@ -647,7 +647,7 @@ describe("Secretary", () => {
     db.close();
     store = MessageStore.open(file);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 82 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
     check.close();
     store.business.record(
       {
@@ -743,6 +743,104 @@ describe("Secretary", () => {
     ]);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]?.canReply).toBe(false);
+  });
+
+  describe("a config key given another bot's token", () => {
+    const OLD_BOT = 800;
+    // The old bot's connections, reported after this bot's: newer, the first a plain pick would take.
+    const oldConnection = (id: string, enabled: boolean, botId?: number) =>
+      store.business.putConnection({
+        id,
+        userId: OWNER,
+        userName: "Owner",
+        enabled,
+        rights: ["can_reply"],
+        date: 1,
+        updatedAt: clock + 1000,
+        ...(botId !== undefined && { botId }),
+      });
+
+    it("never replies through another bot's connection, and lists it as the previous bot's", async () => {
+      config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
+      await connect();
+      oldConnection("old-1", true, OLD_BOT);
+      oldConnection("old-2", false, OLD_BOT);
+      await secretary.onUpdate(message({ text: "hi" }));
+      await secretary.reply(FRIEND, "answer");
+      expect(
+        calls.filter((call) => call.method === "sendMessage").map((c) => c.params),
+      ).toMatchObject([{ business_connection_id: "conn-1" }]);
+      expect(secretary.chats().map((chat) => chat.chatId)).toEqual([FRIEND]);
+      expect(
+        secretary.connections().map((c) => [c.id, c.enabled, c.canReply, c.previousBot]),
+      ).toEqual([
+        ["conn-1", true, true, undefined],
+        ["old-1", false, false, true],
+        ["old-2", false, false, true],
+      ]);
+    });
+
+    it("gives unknown connections to the bot the store last ran with", async () => {
+      config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
+      oldConnection("old-1", true);
+      await secretary.settleBots(OLD_BOT);
+      expect(store.business.connection("old-1")?.botId).toBe(OLD_BOT);
+      await expect(secretary.reply(FRIEND, "x")).rejects.toThrow(/not connected/);
+      // The same bot: they are its own, used as before.
+      oldConnection("old-2", true);
+      await secretary.settleBots(BOT);
+      expect(store.business.connection("old-2")?.botId).toBe(BOT);
+      expect(calls).toEqual([]);
+    });
+
+    it("asks Telegram of unknown connections when no bot was noted: refused, another bot's", async () => {
+      config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
+      oldConnection("old-1", true);
+      oldConnection("mine", true);
+      const callApi = deps.callApi;
+      deps.callApi = async (method, params) => {
+        if (method === "getBusinessConnection" && params.business_connection_id === "old-1") {
+          calls.push({ method, params });
+          throw new GrammyError(
+            "Call to 'getBusinessConnection' failed!",
+            {
+              ok: false,
+              error_code: 400,
+              description: "Bad Request: business connection not found",
+            },
+            "getBusinessConnection",
+            params,
+          );
+        }
+        return callApi(method, params);
+      };
+      secretary = new Secretary(deps);
+      await secretary.settleBots(undefined);
+      expect(calls.map((c) => c.params.business_connection_id).sort()).toEqual(["mine", "old-1"]);
+      expect(store.business.connection("old-1")?.botId).toBe(0);
+      expect(store.business.connection("mine")?.botId).toBe(BOT);
+      expect(secretary.connections().map((c) => [c.id, c.previousBot])).toEqual([
+        ["mine", undefined],
+        ["old-1", true],
+      ]);
+      await secretary.reply(FRIEND, "answer");
+      expect(calls.at(-1)?.params).toMatchObject({ business_connection_id: "mine" });
+      // Settled: a second start asks nothing.
+      calls = [];
+      await secretary.settleBots(undefined);
+      expect(calls).toEqual([]);
+    });
+
+    it("leaves a connection unknown when Telegram can't be reached", async () => {
+      oldConnection("old-1", true);
+      deps.callApi = async () => {
+        throw new Error("network down");
+      };
+      secretary = new Secretary(deps);
+      await secretary.settleBots(undefined);
+      expect(store.business.connection("old-1")?.botId).toBeUndefined();
+      expect(secretary.connections()[0]?.previousBot).toBeUndefined();
+    });
   });
 
   it("never routes what the bot sent on the owner's behalf, nor its edits", async () => {
@@ -1387,6 +1485,45 @@ describe("the business tables", () => {
     }
   });
 
+  it("upgrades a schema 82 store: its connections' bot is not known", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-business-store-"));
+    const file = path.join(dir, "bot.sqlite");
+    try {
+      MessageStore.open(file).close();
+      const db = new DatabaseSync(file);
+      db.exec("ALTER TABLE business_connections DROP COLUMN bot_id; PRAGMA user_version = 82");
+      db.prepare(
+        `INSERT INTO business_connections (id, user_id, enabled, rights, date, updated_at)
+         VALUES ('c', 1, 1, '["can_reply"]', 1, 2)`,
+      ).run();
+      db.close();
+      const store = MessageStore.open(file);
+      expect(store.business.connection("c")).toMatchObject({ id: "c", enabled: true });
+      expect(store.business.connection("c")?.botId).toBeUndefined();
+      store.business.setConnectionBot("c", 7);
+      expect(store.business.connection("c")?.botId).toBe(7);
+      // A report without a bot keeps the one known.
+      store.business.putConnection({
+        id: "c",
+        userId: 1,
+        enabled: false,
+        rights: [],
+        date: 1,
+        updatedAt: 3,
+      });
+      expect(store.business.connection("c")?.botId).toBe(7);
+      expect(store.settings.lastBotId()).toBeUndefined();
+      store.settings.setLastBotId(7, 1);
+      expect(store.settings.lastBotId()).toBe(7);
+      store.close();
+      const check = new DatabaseSync(file, { readOnly: true });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+      check.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("upgrades a schema 66 store", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "teleclaude-business-store-"));
     const file = path.join(dir, "bot.sqlite");
@@ -1409,7 +1546,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 82 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

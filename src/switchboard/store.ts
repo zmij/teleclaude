@@ -48,6 +48,7 @@ import {
 import { BOOST_SCHEMA, BoostStore } from "./boost-store.js";
 import { BOT_SETTINGS_SCHEMA, BotSettingsStore, BudgetAlertStore } from "./bot-settings-store.js";
 import {
+  BUSINESS_BOT_COLUMNS,
   BUSINESS_EDITS_COLUMNS,
   BUSINESS_EDITS_STEP,
   BUSINESS_NOTE_COLUMNS,
@@ -158,7 +159,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 82;
+const SCHEMA_VERSION = 83;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1248,6 +1249,18 @@ export class MessageStore {
         }
       }
       db.exec(MESSAGES_BY_SENDER_INDEX);
+    }
+    if (version < 83) {
+      // 82 → 83: the bot each business connection belongs to (business-store.ts); earlier ones
+      // are not known until the switchboard settles them at its start (Secretary.settleBots).
+      const columns = db.prepare("PRAGMA table_info(business_connections)").all() as {
+        name: string;
+      }[];
+      for (const [column, statement] of BUSINESS_BOT_COLUMNS) {
+        if (!columns.some((known) => known.name === column)) {
+          db.exec(statement);
+        }
+      }
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
