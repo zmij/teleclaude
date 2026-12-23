@@ -80,9 +80,9 @@ A role's `dispatch` says how a message for the role picks among the sessions hol
   choose, and a bot with one session ignores roles:
   - `route: deterministic`: user code, like code-handled commands with the
     [command SDK](../commands.md): a program the owner writes (a `handler:`, as `commands:` have,
-    with `limits.timeout`, default 10 s, and `limits.storage-bytes`) runs with kind `pick`, gets
+    with `limits.timeout`, default 10 s) runs with kind `pick`, gets
     the work and the holders (names and roles) and names the holder with `tc.pick(name)`. It may
-    keep storage, log and write to the owner; nothing else.
+    keep data in its own state folder, log and write to the owner; nothing else.
   - `route: triage`: a side model call in the plugin of an available session (attached, within
     its usage limits; a holder of the role first), as tag triage runs today: mid-turn, without
     waiting for the turn to end. The switchboard sends that plugin a `role-pick` event (the work, the

@@ -133,7 +133,6 @@ describe("CodeCommands", () => {
       limits: {
         rate: { count: 10, windowMs: 60_000 },
         timeoutMs: extra.timeoutMs ?? 20_000,
-        storageBytes: 1024 * 1024,
       },
     };
   }
@@ -169,7 +168,6 @@ describe("CodeCommands", () => {
     now = 1_000_000;
     commands = new CodeCommands({
       host: host(),
-      storage: store.apps,
       ownerId: OWNER,
       stateRoot: path.join(dir, "state"),
       events: new Logger({ level: "error", sinks: [] }),
@@ -263,31 +261,21 @@ describe("CodeCommands", () => {
     expect(outcome.ok && outcome.error).toContain("boom");
   });
 
-  it("keeps storage per command, shared or per person", async () => {
+  it("keeps no data for programs: storage is no call, the state folder is theirs", async () => {
     const command = await spec(`
-      await call("storage", { op: "incr", key: "runs" });
-      await call("storage", { op: "set", key: "mine", value: inv.user.id, scope: "user" });
-      const runs = await call("storage", { op: "get", key: "runs" });
-      const mine = await call("storage", { op: "get", key: "mine", scope: "user" });
-      await call("send", { text: JSON.stringify([runs.result, mine.result]) });
+      const { readFileSync, writeFileSync } = await import("node:fs");
+      const file = inv.stateDir + "/runs";
+      let runs = 0;
+      try { runs = Number(readFileSync(file, "utf8")); } catch {}
+      writeFileSync(file, String(runs + 1));
+      const stored = await call("storage", { op: "incr", key: "runs" });
+      await call("send", { text: [runs + 1, stored.ok, stored.error].join(" ") });
     `);
     await commands.run("store", command, call(FRIEND), target(FRIEND));
     await commands.run("store", command, call(OWNER), target(OWNER));
-    const other = await spec(`
-      const runs = await call("storage", { op: "get", key: "runs" });
-      await call("send", { text: JSON.stringify(runs.result ?? null) });
-    `);
-    await commands.run("other", other, call(), target());
     expect(sent.map((one) => one.text)).toEqual([
-      JSON.stringify([
-        { value: 1, found: true },
-        { value: FRIEND, found: true },
-      ]),
-      JSON.stringify([
-        { value: 2, found: true },
-        { value: OWNER, found: true },
-      ]),
-      expect.stringMatching(/null|"value":null|^\{\}$/),
+      expect.stringMatching(/^1 false .*storage/),
+      expect.stringMatching(/^2 false .*storage/),
     ]);
   });
 
@@ -348,7 +336,6 @@ describe("CodeCommands", () => {
         },
         reloadConfig: async () => ({ unchanged: true, applied: [], restart: [] }),
       },
-      storage: store.apps,
       ownerId: OWNER,
       stateRoot: path.join(dir, "state"),
       events: new Logger({ level: "error", sinks: [] }),
@@ -556,7 +543,6 @@ describe("CodeCommands", () => {
       commands.stop();
       commands = new CodeCommands({
         host: { ...host(), attachedSession: () => session },
-        storage: store.apps,
         ownerId: OWNER,
         stateRoot: path.join(dir, "state"),
         events: new Logger({ level: "error", sinks: [] }),
@@ -640,7 +626,7 @@ describe("CodeCommands", () => {
             { type: "article", id: "joke", title: "No cats", text: "No cats for " + inv.inline.query },
           ],
         });
-        await call("storage", { op: "set", key: "after", value: answered.result.results });
+        await call("log", { text: "answered " + answered.result.results });
         await call("send", { to: "owner", text: inv.kind });
       `);
       const answer = await commands.inline("cat", command, query(FRIEND, "please"));
@@ -784,15 +770,17 @@ describe("CodeCommands", () => {
       },
     };
 
-    it("resolves with the holder the handler names, and keeps its storage under the role", async () => {
+    it("resolves with the holder the handler names, and keeps its folder under the role", async () => {
       const chooser = await spec(`
+        const { existsSync, writeFileSync } = await import("node:fs");
         const reviewer = inv.pick.holders.find((h) => h.roles.includes("reviewer"));
-        const count = await call("storage", { op: "incr", key: "picks" });
-        const holder = count.result.value === 1 ? reviewer.name : "alpha";
+        const first = !existsSync(inv.stateDir + "/picked");
+        writeFileSync(inv.stateDir + "/picked", "1");
+        const holder = first ? reviewer.name : "alpha";
         await call("pick", { holder: inv.kind === "pick" && inv.command === "pick-coder" ? holder : "wrong" });
       `);
       expect(await commands.pick(chooser, pickCall)).toBe("beta");
-      // Its storage lasts between runs: the second one turns to alpha.
+      // Its folder lasts between runs: the second one turns to alpha.
       expect(await commands.pick(chooser, pickCall)).toBe("alpha");
     });
 
@@ -831,17 +819,16 @@ describe("CodeCommands", () => {
       thread: 9,
     };
 
-    it("posts in the job's chat and topic, with its own storage, and knows its minute", async () => {
+    it("posts in the job's chat and topic, with its own folder, and knows its minute", async () => {
       const job = await spec(`
-        await call("storage", { op: "incr", key: "runs" });
-        const runs = await call("storage", { op: "incr", key: "runs" });
-        await call("send", { text: [inv.kind, inv.command, inv.job.name, inv.job.scheduled, runs.result.value].join(" ") });
+        const { basename } = await import("node:path");
+        await call("send", { text: [inv.kind, inv.command, inv.job.name, inv.job.scheduled, basename(inv.stateDir)].join(" ") });
         const sticker = await call("stickers", { kind: "pack", op: "send", name: "cats", position: 0, reply: 55 });
         await call("send", { text: sticker.ok ? "sent" : sticker.error, to: "owner" });
       `);
-      expect(await commands.job("cats", job, due, jobCall)).toMatchObject({ ok: true, calls: 5 });
+      expect(await commands.job("cats", job, due, jobCall)).toMatchObject({ ok: true, calls: 3 });
       expect(sent.map((one) => [one.target.chatId, one.target.threadId, one.text])).toEqual([
-        [CHAT, 9, "job job-cats cats 2026-12-17T17:07:00.000Z 2"],
+        [CHAT, 9, "job job-cats cats 2026-12-17T17:07:00.000Z job-cats"],
         [OWNER, undefined, "sent"],
       ]);
       expect(sent[0]?.target.by).toBe("job cats");
@@ -902,7 +889,6 @@ describe("CodeCommands", () => {
             return { summary: "Timer set." };
           },
         },
-        storage: store.apps,
         ownerId: OWNER,
         stateRoot: path.join(dir, "state"),
         events: new Logger({ level: "error", sinks: [] }),
@@ -978,7 +964,6 @@ describe("CodeCommands", () => {
       commands.stop();
       commands = new CodeCommands({
         host: host(),
-        storage: store.apps,
         ownerId: OWNER,
         stateRoot: path.join(dir, "state"),
         events: new Logger({ level: "error", sinks: [] }),

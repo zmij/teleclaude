@@ -15,7 +15,7 @@ telegram:
         chat: -1001234567890 # optional: where it posts; default your private chat
         thread: 12 # optional: the forum topic in that chat
         handler: { type: code, dir: ~/bots/morning, run: main.mjs }
-        limits: { timeout: 60s, storage-bytes: 5MiB } # optional, as for commands; these are the defaults
+        limits: { timeout: 60s } # optional, as for commands; this is the default
 ```
 
 ```js
@@ -24,8 +24,8 @@ const { run } = await import(process.env.TELECLAUDE_SDK);
 
 await run({
   job: async (tc) => {
-    const day = await tc.storage.incr("days");
-    await tc.send(`Good morning. Day ${day.value}.`);
+    const day = tc.kv("job").incr("days");
+    await tc.send(`Good morning. Day ${day}.`);
   },
 });
 ```
@@ -67,8 +67,8 @@ login (on Linux also at boot, with lingering on).
 
 ## What a job may do
 
-`send`, `edit`, `react`, `media`, `delete`, `history`, `stickers`, `chatAction`, `storage`,
-`log` and `timers`, as a command does ([the SDK](commands.md)), in the job's own chat, and
+`send`, `edit`, `react`, `media`, `delete`, `history`, `stickers`, `chatAction`, `log` and
+`timers`, as a command does ([the SDK](commands.md)), in the job's own chat, and
 `tc.owner.send` to you. `tc.invocation.job` has its `name` and `scheduled`, the minute it was due.
 
 A job can set [timers](timers.md#timers-in-code) of its own (`tc.timers.set`), for work that comes
@@ -84,8 +84,8 @@ dialogues or ephemeral messages. It can't push to a model yet, nor restart the s
 - **The program runs as you**, with your rights, like a command's handler.
 - **When it fails** (an error, or its timeout), the bot tells you once, and not again until a run
   went well. Every failure is in the switchboard's log.
-- **Storage and files** are the job's own (`tc.storage`, `tc.invocation.stateDir`), kept across
-  runs.
+- **Its data and files** are the job's own (`tc.db()`, `tc.kv()`, `tc.invocation.stateDir`;
+  [its own data](commands.md#its-own-data)), kept across runs.
 - **The switchboard's log** (component `jobs`) says at start which jobs it keeps time for
   (`jobs.loaded`, and `job.scheduled` for each, with its schedule, time zone, chat and the next
   minute it is due), and has each run: `job.started` (with `late` when a late wake started it

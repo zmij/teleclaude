@@ -2,7 +2,7 @@
  * The client library apps load from `<public>/_tc/sdk/teleclaude.js` (an ES
  * module, no dependencies) and its types (`teleclaude.d.ts`): `connect`,
  * `api.call` (async model routes answered on the `user` event channel, with
- * `_tc/requests` as the fallback, #156), `storage` (#155), `events` over one
+ * `_tc/requests` as the fallback, #156), `events` over one
  * `_tc/events` stream and `reload: "auto"` on `version` events (#157), with
  * `_tc/version` polled while the stream is down. Sandboxed apps (#160) take a
  * bearer token from the URL fragment, keep it in memory only, send it on
@@ -193,8 +193,6 @@ export async function connect(options = {}) {
     }
     location.reload();
   };
-  const storageUrl = (ns, key) =>
-    mount + "_tc/storage/" + encodeURIComponent(ns) + "/" + encodeURIComponent(key);
   const jsonBody = (method, body) => ({
     method,
     body: JSON.stringify(body),
@@ -323,63 +321,6 @@ export async function connect(options = {}) {
               (error) => finish(reject, error),
             );
           });
-  const storage = {
-    async get(ns, key) {
-      try {
-        const { value } = await request(storageUrl(ns, key));
-        return value;
-      } catch (error) {
-        if (error instanceof AppError && error.status === 404 && error.code === "not_found" && /^no key /.test(error.message)) return undefined;
-        throw error;
-      }
-    },
-    async set(ns, key, value) {
-      await request(storageUrl(ns, key), jsonBody("PUT", value === undefined ? null : value));
-    },
-    async delete(ns, key) {
-      await request(storageUrl(ns, key), { method: "DELETE" });
-    },
-    async list(ns, listOptions = {}) {
-      const query = new URLSearchParams();
-      if (listOptions.prefix) query.set("prefix", listOptions.prefix);
-      if (listOptions.limit) query.set("limit", String(listOptions.limit));
-      const suffix = query.toString() ? "?" + query.toString() : "";
-      const { items } = await request(mount + "_tc/storage/" + encodeURIComponent(ns) + suffix);
-      return items;
-    },
-    async incr(ns, key, by = 1) {
-      const { value } = await request(storageUrl(ns, key), jsonBody("POST", { op: "incr", by }));
-      return value;
-    },
-    async append(ns, key, value) {
-      const { length } = await request(storageUrl(ns, key), jsonBody("POST", { op: "append", value }));
-      return length;
-    },
-    // A room's view of a namespace: its keys prefixed with the launch's param
-    // ("<param>~"), or "~" for a launch without one. A param has no "~", so
-    // rooms' keys never meet. Convenience only: it isolates nothing.
-    room(ns) {
-      const param = context.param || undefined;
-      const prefix = param === undefined ? "~" : param + "~";
-      const full = (key) => prefix + key;
-      return {
-        ns,
-        param,
-        prefix,
-        key: full,
-        local: (key) => (typeof key === "string" && key.startsWith(prefix) ? key.slice(prefix.length) : undefined),
-        get: (key) => storage.get(ns, full(key)),
-        set: (key, value) => storage.set(ns, full(key), value),
-        delete: (key) => storage.delete(ns, full(key)),
-        async list(listOptions = {}) {
-          const items = await storage.list(ns, { ...listOptions, prefix: prefix + (listOptions.prefix || "") });
-          return items.map((item) => ({ ...item, key: item.key.slice(prefix.length) }));
-        },
-        incr: (key, by) => storage.incr(ns, full(key), by),
-        append: (key, value) => storage.append(ns, full(key), value),
-      };
-    },
-  };
   const app = {
     ...context,
     api: {
@@ -420,7 +361,6 @@ export async function connect(options = {}) {
         return request(mount + "_tc/images/generate", jsonBody("POST", body), undefined, signal, (id) => collect(id, undefined, signal));
       },
     },
-    storage,
     events: {
       subscribe(channels, onEvent, onState) {
         return listen(channels, onEvent, onState);
@@ -570,54 +510,12 @@ export declare class AppError extends Error {
   readonly body?: unknown;
 }
 
-/** app.storage.room(ns): the namespace's keys of this launch's room (its param). */
-export interface StorageRoom {
-  readonly ns: string;
-  /** The launch's param; undefined for a launch without one. */
-  readonly param?: string;
-  /** What the room's keys start with in the namespace: "<param>~", or "~". */
-  readonly prefix: string;
-  /** The full key in the namespace for a room key. */
-  key(key: string): string;
-  /** The room key of a full key (a storage event's), or undefined when it is another room's. */
-  local(key: string): string | undefined;
-  get<T = unknown>(key: string): Promise<T | undefined>;
-  set(key: string, value: unknown): Promise<void>;
-  delete(key: string): Promise<void>;
-  /** The room's keys only, without the prefix. */
-  list<T = unknown>(options?: { prefix?: string; limit?: number }): Promise<Array<{ key: string; value: T }>>;
-  incr(key: string, by?: number): Promise<number>;
-  append(key: string, value: unknown): Promise<number>;
-}
-
 export interface TeleclaudeApp extends AppContext {
   api: { call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T> };
   /**
-   * The app's storage namespaces (app.json "storage"), within their read and
-   * write rights; per person in "user" scope, per chat opened from in "chat" scope (403 when
-   * opened from no chat). get resolves undefined for a
-   * key that isn't set.
-   */
-  storage: {
-    get<T = unknown>(ns: string, key: string): Promise<T | undefined>;
-    set(ns: string, key: string, value: unknown): Promise<void>;
-    delete(ns: string, key: string): Promise<void>;
-    list<T = unknown>(ns: string, options?: { prefix?: string; limit?: number }): Promise<Array<{ key: string; value: T }>>;
-    incr(ns: string, key: string, by?: number): Promise<number>;
-    append(ns: string, key: string, value: unknown): Promise<number>;
-    /**
-     * A room's view of a namespace, for games and the like: every key is prefixed with the
-     * launch's param ("<param>~<key>"), or "~<key>" when the app was opened without one.
-     * Client-side convenience only: it does not keep one room from another's keys (use the
-     * namespace's rights, such as "members", to keep people out of data).
-     */
-    room(ns: string): StorageRoom;
-  };
-  /**
    * Live events (_tc/events): "app" (everyone who may open the app), "user"
-   * (this person only: async answers, per-person storage notify), "chat" (pages opened
-   * from the same chat: per-chat storage notify), "_version"
-   * and the named channels sessions push to. One stream serves every
+   * (this person only: async answers, the server code's events for them), "_version"
+   * and the named channels sessions and the app's server code push to. One stream serves every
    * subscription; it reconnects by itself and resumes where it left off, or
    * reports "reset" when events were missed (read the state again then).
    * "closed" for good when the server refuses the stream. Returns unsubscribe.

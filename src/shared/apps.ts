@@ -55,78 +55,8 @@ export const CSP_DIRECTIVES = [
 type CspDirective = (typeof CSP_DIRECTIVES)[number];
 
 /**
- * Who may use a namespace's reads or writes from a page: the owner; `members`, people with DM or
- * group access to the bot (standing owner, creator, dm, group or both; not app-level people);
- * `access`, everyone the app lets in; or nobody.
- */
-export type StorageRight = "owner" | "members" | "access" | "none";
-
-/**
- * A storage namespace an app declares: `app` (one set of keys shared by
- * everyone), `user` (a set per person) or `chat` (a set per chat the app is
- * opened from, and per topic when its link names one: see chatScopeKey).
- */
-export interface StorageNamespace {
-  scope: "app" | "user" | "chat";
-  read: StorageRight;
-  write: StorageRight;
-  /** Keys per scope (the app, each person, or each chat). */
-  maxKeys: number;
-  /** Bytes of one value, as JSON. */
-  maxValue: number;
-  /** Writes emit a `storage` event to open pages that may read it (#157). */
-  notify: boolean;
-}
-
-/**
- * Which chat a `chat` namespace's keys are for: the chat's id, and its topic
- * when the link the app was opened by names one; or, when only that is known,
- * Telegram's `chat_instance` for it (not the chat's id: the two never meet).
- */
-export type StorageChat = { chat: number; thread?: number } | { chatInstance: string };
-
-/** Telegram's `chat_instance`: an integer, possibly negative, as text. */
-export const CHAT_INSTANCE = /^-?\d{1,20}$/;
-
-/**
- * A `chat` namespace's scope key: `c<chat>` or `c<chat>/<topic>` for a chat
- * the app was opened from (a link's token or Telegram's launch data), else
- * `i<chat_instance>` (a direct link Telegram reported only that for);
- * undefined when the run knows no chat at all.
- */
-export function chatScopeKey(where: {
-  chatId?: number;
-  threadId?: number;
-  chatInstance?: string;
-}): string | undefined {
-  if (where.chatId !== undefined) {
-    return where.threadId === undefined ? `c${where.chatId}` : `c${where.chatId}/${where.threadId}`;
-  }
-  return where.chatInstance === undefined ? undefined : `i${where.chatInstance}`;
-}
-
-/** The chat a `chat` namespace's scope key names (as chatScopeKey made it). */
-export function chatOfScopeKey(key: string): StorageChat | undefined {
-  const byId = /^c(-?\d{1,20})(?:\/(\d{1,12}))?$/.exec(key);
-  if (byId !== null) {
-    return {
-      chat: Number(byId[1]),
-      ...(byId[2] !== undefined && { thread: Number(byId[2]) }),
-    };
-  }
-  return key.startsWith("i") && CHAT_INSTANCE.test(key.slice(1))
-    ? { chatInstance: key.slice(1) }
-    : undefined;
-}
-
-export const STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"] as const;
-export type StorageOp = (typeof STORAGE_OPS)[number];
-/** Operations that change storage: never on GET. */
-export const STORAGE_WRITES: readonly StorageOp[] = ["set", "delete", "incr", "append"];
-
-/**
  * Narrows who may call a route (or see a named channel): the app's people; `members`, those of
- * them with DM or group access to the bot (as the storage right); the owner; or listed ids (and
+ * them with DM or group access to the bot; the owner; or listed ids (and
  * the owner).
  */
 export type RouteAccess = "app" | "members" | "owner" | number[];
@@ -192,7 +122,6 @@ export interface AppRoute {
   limits: RouteLimits;
   handler:
     | { type: "static-json"; file: string }
-    | { type: "storage"; ns: string; op: StorageOp }
     /**
      * A route type an extension registered (docs/design/extensions.md#app-route-types):
      * its name, and the params the extension checked.
@@ -228,10 +157,6 @@ export interface AppSpec {
   access: AppAccess;
   isolation: AppIsolation;
   routes: Record<string, AppRoute>;
-  /** Declared storage namespaces. */
-  storage: Record<string, StorageNamespace>;
-  /** The app's own storage cap, when lower than the config's `storage-bytes`. */
-  storageBytes?: number;
   /**
    * The extensions' event sources its live events follow (`follow`,
    * docs/apps.md#following-an-extensions-events), by source name: every
@@ -285,8 +210,6 @@ export interface AppsConfig {
   maxAppBytes: number;
   /** Scratch apps nobody opened (or republished) for this long are discarded. */
   unusedAfterMs: number;
-  /** Storage bytes per app (keys and values); default DEFAULT_STORAGE_BYTES. */
-  storageBytes?: number;
   /**
    * Direct links that open apps from groups: `main-app` (DIRECT_LINK_MAIN)
    * for the bot's main Mini App, linked as `t.me/<bot>?startapp=...`, or the
@@ -325,20 +248,6 @@ export const MAX_APP_FILES = 500;
 export const MAX_APP_DEPTH = 8;
 /** Routes an app may declare. */
 export const MAX_APP_ROUTES = 50;
-
-/** Storage: bytes per app (keys and values as JSON), namespaces, keys and values. */
-export const DEFAULT_STORAGE_BYTES = 5 * 1024 * 1024;
-export const MAX_STORAGE_NAMESPACES = 20;
-export const DEFAULT_MAX_KEYS = 1000;
-export const MAX_MAX_KEYS = 10_000;
-export const DEFAULT_MAX_VALUE = 4 * 1024;
-export const MAX_MAX_VALUE = 64 * 1024;
-/** Items a list answers at most. */
-export const STORAGE_LIST_LIMIT = 200;
-/** Entries an appended list holds at most. */
-export const APPEND_MAX_ENTRIES = 1000;
-/** The largest step of an incr. */
-export const INCR_MAX_STEP = 1000;
 
 /** Route limits: body bytes, requests per person, timeouts. */
 export const DEFAULT_ROUTE_BODY = 64 * 1024;
@@ -387,8 +296,6 @@ export const CHANNEL_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 /** An event's type. */
 export const EVENT_TYPE = /^[a-z][a-z0-9_.-]{0,39}$/;
 
-/** Requests per person per minute to an app's storage API (`_tc/storage`). */
-export const STORAGE_API_RATE = { count: 120, windowMs: 60_000 };
 /** Mini App sign-ins (`_tc/auth`) per address per app. */
 export const AUTH_RATE = { count: 20, windowMs: 60_000 };
 
@@ -413,24 +320,6 @@ const MOUNT_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
 const ROUTE_NAME = /^[a-z0-9-]{1,40}$/;
 const FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const NAMESPACE = /^[a-z0-9-]{1,40}$/;
-const STORAGE_KEY = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,127}$/;
-
-/** Why a storage key is refused, or undefined: 1-128 URL-safe characters, not starting with a dot. */
-export function checkStorageKey(key: unknown): string | undefined {
-  if (typeof key !== "string" || !STORAGE_KEY.test(key)) {
-    return "key must be 1-128 of A-Z, a-z, 0-9, ., _, ~ and -, not starting with a dot";
-  }
-  return undefined;
-}
-
-/** Why a storage namespace's name is refused, or undefined. */
-export function checkNamespace(name: unknown): string | undefined {
-  if (typeof name !== "string" || !NAMESPACE.test(name)) {
-    return "namespace names are 1-40 of a-z, 0-9 and -";
-  }
-  return undefined;
-}
 
 /** Content types by extension; anything else is refused. */
 export const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -710,6 +599,47 @@ export function describeAccess(access: AppAccess): string {
   return parts.join(", ");
 }
 
+/**
+ * Why a manifest's storage is refused: apps keep their own data, in their own
+ * database (docs/apps.md#your-apps-data); the switchboard holds none of it.
+ */
+export const STORAGE_GONE =
+  "the switchboard no longer keeps apps' data: the app's server code keeps it in its own database (tc.db() or tc.kv(); see docs/apps.md#your-apps-data), and its pages reach it through code routes";
+
+/** Manifest fields of the storage apps no longer have (refused on publish, ignored when stored). */
+const LEGACY_STORAGE_KEYS = ["storage", "storage-bytes"];
+
+/**
+ * What a stored spec (from before apps kept their own data) still declares of
+ * the storage the switchboard no longer has: its namespaces, its cap and its
+ * storage routes. normalizeSpec drops them; the switchboard logs them.
+ */
+export function legacyStorageOf(spec: unknown): string[] {
+  if (spec === null || typeof spec !== "object") {
+    return [];
+  }
+  const map = spec as Record<string, unknown>;
+  const found: string[] = [];
+  const namespaces = map.storage;
+  if (namespaces !== null && typeof namespaces === "object") {
+    for (const name of Object.keys(namespaces)) {
+      found.push(`storage namespace ${name}`);
+    }
+  }
+  if (map.storageBytes !== undefined) {
+    found.push("storage-bytes");
+  }
+  const routes = map.routes;
+  if (routes !== null && typeof routes === "object") {
+    for (const [name, route] of Object.entries(routes as Record<string, unknown>)) {
+      if ((route as { handler?: { type?: unknown } } | null)?.handler?.type === "storage") {
+        found.push(`storage route ${name}`);
+      }
+    }
+  }
+  return found;
+}
+
 const MANIFEST_KEYS = [
   "id",
   "title",
@@ -719,8 +649,6 @@ const MANIFEST_KEYS = [
   "csp",
   "access",
   "isolation",
-  "storage",
-  "storage-bytes",
   "routes",
   "follow",
   "images",
@@ -765,7 +693,9 @@ export function parseAppSpec(
   }
   const map = manifest as Record<string, unknown>;
   for (const key of Object.keys(map)) {
-    if (!MANIFEST_KEYS.includes(key)) {
+    if (LEGACY_STORAGE_KEYS.includes(key)) {
+      errors.push(`app.json: ${key}: ${STORAGE_GONE}`);
+    } else if (!MANIFEST_KEYS.includes(key)) {
       errors.push(
         `app.json: unknown field ${key}${key === "live" ? " (live mode is not available)" : ""}`,
       );
@@ -866,15 +796,7 @@ export function parseAppSpec(
         : "isolation must be path or sandbox",
     );
   }
-  const storage = parseStorage(map.storage, errors);
-  let storageBytes: number | undefined;
-  if (map["storage-bytes"] !== undefined) {
-    storageBytes = parseBytes(map["storage-bytes"]);
-    if (storageBytes === undefined) {
-      errors.push("storage-bytes must be a size such as 256KiB");
-    }
-  }
-  const routes = parseRoutes(map.routes, storage, errors, options.routeTypes);
+  const routes = parseRoutes(map.routes, errors, options.routeTypes);
   const hasCode = Object.values(routes).some((route) => route.handler.type === "code");
   if (!hasCode && (send !== undefined || serverFiles !== undefined)) {
     errors.push(
@@ -898,9 +820,6 @@ export function parseAppSpec(
     const needy = Object.entries(routes)
       .filter(([, route]) => route.handler.type !== "static-json" || route.method !== "GET")
       .map(([name]) => name);
-    if (Object.keys(storage).length > 0) {
-      errors.push("a public app can't declare storage: visitors are unidentified");
-    }
     if (needy.length > 0) {
       errors.push(
         `a public app can only have GET static-json routes (visitors are unidentified): ${needy.join(", ")}`,
@@ -920,8 +839,6 @@ export function parseAppSpec(
     access: access as AppAccess,
     isolation: isolation as AppIsolation,
     routes,
-    storage,
-    ...(storageBytes !== undefined && { storageBytes }),
     ...(follow !== undefined && { follow }),
     ...(images && { images: true as const }),
     ...(serverFiles !== undefined && { serverFiles }),
@@ -1072,90 +989,6 @@ export function followsTarget(spec: AppSpec, source: string, target: string): bo
   );
 }
 
-const NAMESPACE_KEYS = ["scope", "read", "write", "max-keys", "max-value", "notify"];
-
-function parseStorage(value: unknown, errors: string[]): Record<string, StorageNamespace> {
-  const out: Record<string, StorageNamespace> = {};
-  if (value === undefined) {
-    return out;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    errors.push("storage must be an object of namespaces");
-    return out;
-  }
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length > MAX_STORAGE_NAMESPACES) {
-    errors.push(`at most ${MAX_STORAGE_NAMESPACES} storage namespaces`);
-  }
-  for (const [name, raw] of entries) {
-    const at = `storage.${name}`;
-    const badName = checkNamespace(name);
-    if (badName !== undefined) {
-      errors.push(`${at}: ${badName}`);
-      continue;
-    }
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      errors.push(`${at} must be an object such as {"scope": "user"}`);
-      continue;
-    }
-    const map = raw as Record<string, unknown>;
-    const before = errors.length;
-    for (const key of Object.keys(map)) {
-      if (!NAMESPACE_KEYS.includes(key)) {
-        errors.push(`${at}: unknown ${key} (${NAMESPACE_KEYS.join(", ")})`);
-      }
-    }
-    const scope = map.scope ?? "app";
-    if (scope !== "app" && scope !== "user" && scope !== "chat") {
-      errors.push(`${at}.scope must be app, user or chat`);
-    }
-    const right = (key: "read" | "write", fallback: StorageRight): StorageRight => {
-      const entry = map[key] ?? fallback;
-      if (entry !== "owner" && entry !== "members" && entry !== "access" && entry !== "none") {
-        errors.push(`${at}.${key} must be owner, members, access or none`);
-        return fallback;
-      }
-      return entry;
-    };
-    const read = right("read", "access");
-    // Per-person data is the person's to write; shared data the owner's, unless widened.
-    const write = right("write", scope === "user" ? "access" : "owner");
-    const count = (key: string, fallback: number, max: number, sizes: boolean): number => {
-      const entry = map[key];
-      if (entry === undefined) {
-        return fallback;
-      }
-      const parsed =
-        sizes || typeof entry === "string"
-          ? parseBytes(entry)
-          : typeof entry === "number" && Number.isSafeInteger(entry) && entry > 0
-            ? entry
-            : undefined;
-      if (parsed === undefined || parsed > max) {
-        errors.push(`${at}.${key} must be from 1 to ${max}`);
-        return fallback;
-      }
-      return parsed;
-    };
-    const maxKeys = count("max-keys", DEFAULT_MAX_KEYS, MAX_MAX_KEYS, false);
-    const maxValue = count("max-value", DEFAULT_MAX_VALUE, MAX_MAX_VALUE, true);
-    if (map.notify !== undefined && typeof map.notify !== "boolean") {
-      errors.push(`${at}.notify must be true or false`);
-    }
-    if (errors.length === before) {
-      out[name] = {
-        scope: scope as StorageNamespace["scope"],
-        read,
-        write,
-        maxKeys,
-        maxValue,
-        notify: map.notify === true,
-      };
-    }
-  }
-  return out;
-}
-
 /** Rates such as `60/min`, `5/s`, `100/h`. */
 export function parseRate(value: unknown): { count: number; windowMs: number } | undefined {
   if (typeof value !== "string") {
@@ -1252,14 +1085,9 @@ function parseLimits(
   return limits;
 }
 
-/**
- * Fills what a spec stored by an earlier version (schema 33) lacks: routes'
- * access and limits, parsed storage namespaces. Leaves a current spec as it is.
- */
 /** The handler types the core answers itself; any other is an extension's route type. */
 const CORE_HANDLER_TYPES: readonly string[] = [
   "static-json",
-  "storage",
   "extension",
   "code",
   ...MODEL_ROUTE_TYPES,
@@ -1279,18 +1107,29 @@ function extensionRouteOf(route: AppRoute): AppRoute {
   return { ...route, handler: { type: "extension", routeType: type, params } };
 }
 
-export function normalizeSpec(spec: AppSpec): AppSpec {
-  // Earlier specs kept the manifest's storage and non-static routes as written:
-  // parse them now, dropping what doesn't pass.
+/**
+ * Fills what a spec stored by an earlier version (schema 33) lacks: routes'
+ * access and limits. Drops the storage that apps no longer have (namespaces,
+ * cap and storage routes: legacyStorageOf names them). Leaves a current spec
+ * as it is.
+ */
+export function normalizeSpec(stored: AppSpec): AppSpec {
+  // Earlier specs kept non-static routes as written: parse them now, dropping what doesn't pass.
   const ignored: string[] = [];
-  const rawStorage = (spec.storage ?? {}) as Record<string, unknown>;
-  const parsedStorage = Object.values(rawStorage).every(
-    (entry) => entry !== null && typeof entry === "object" && "maxKeys" in entry,
-  );
-  const storage = parsedStorage ? (spec.storage ?? {}) : parseStorage(rawStorage, ignored);
+  const {
+    storage: _storage,
+    storageBytes: _bytes,
+    ...spec
+  } = stored as AppSpec & {
+    storage?: unknown;
+    storageBytes?: unknown;
+  };
   const routes: Record<string, AppRoute> = {};
-  for (const [name, stored] of Object.entries(spec.routes ?? {})) {
-    const route = extensionRouteOf(stored);
+  for (const [name, kept] of Object.entries(spec.routes ?? {})) {
+    if ((kept.handler as { type: string }).type === "storage") {
+      continue;
+    }
+    const route = extensionRouteOf(kept);
     // Schema 34 kept model routes as written (`spec`): parse those too.
     const written = (route.handler as { spec?: unknown }).spec;
     if (route.access !== undefined && route.limits !== undefined && written === undefined) {
@@ -1301,12 +1140,12 @@ export function normalizeSpec(spec: AppSpec): AppSpec {
       route.handler.type === "static-json"
         ? { method: route.method, handler: route.handler }
         : (route.handler as { spec?: unknown }).spec;
-    const parsed = parseRoutes({ [name]: raw }, storage, ignored)[name];
+    const parsed = parseRoutes({ [name]: raw }, ignored)[name];
     if (parsed !== undefined) {
       routes[name] = parsed;
     }
   }
-  return { ...spec, routes, storage };
+  return { ...spec, routes };
 }
 
 const CSP_SOURCE = /^https:\/\/(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/;
@@ -1368,7 +1207,6 @@ const ROUTE_KEYS = ["method", "handler", "access", "limits", "mode"];
 
 function parseRoutes(
   value: unknown,
-  storage: Record<string, StorageNamespace>,
   errors: string[],
   routeTypes?: ReadonlyMap<string, ExtensionRouteType>,
 ): Record<string, AppRoute> {
@@ -1446,32 +1284,9 @@ function parseRoutes(
         routes[name] = { method, access, limits, handler: { type: "static-json", file } };
         break;
       }
-      case "storage": {
-        const { ns, op } = handler;
-        const known = Object.keys(handler).filter((key) => !["type", "ns", "op"].includes(key));
-        if (known.length > 0) {
-          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, ns, op)`);
-        }
-        if (typeof ns !== "string" || storage[ns] === undefined) {
-          errors.push(`${at}.handler.ns must name a namespace declared under storage`);
-          continue;
-        }
-        if (typeof op !== "string" || !(STORAGE_OPS as readonly string[]).includes(op)) {
-          errors.push(`${at}.handler.op must be one of ${STORAGE_OPS.join(", ")}`);
-          continue;
-        }
-        if (method === "GET" && STORAGE_WRITES.includes(op as StorageOp)) {
-          errors.push(`${at}: ${op} changes storage, so the route must be POST`);
-          continue;
-        }
-        routes[name] = {
-          method,
-          access,
-          limits,
-          handler: { type: "storage", ns, op: op as StorageOp },
-        };
+      case "storage":
+        errors.push(`${at}.handler: storage routes are gone: ${STORAGE_GONE}`);
         break;
-      }
       case "triage":
       case "delegate":
       case "agent": {
@@ -1532,7 +1347,7 @@ function parseRoutes(
           break;
         }
         errors.push(
-          `${at}.handler.type must be static-json, storage, code, triage, delegate, agent or a type an extension brings`,
+          `${at}.handler.type must be static-json, code, triage, delegate, agent or a type an extension brings`,
         );
     }
   }
@@ -1827,43 +1642,7 @@ export type AppsAction =
   | { kind: "direct_link_setup"; app: string }
   | { kind: "discard"; app: string }
   | { kind: "list" }
-  | { kind: "reload"; app?: string }
-  | {
-      kind: "storage";
-      app: string;
-      ns: string;
-      op: StorageOp;
-      key?: string;
-      /** For user-scoped namespaces: whose keys (list without it: everyone's). */
-      user?: number;
-      /** For chat-scoped namespaces: which chat's keys (list without it: every chat's). */
-      chat?: number;
-      /** With chat: the topic's keys, for an app opened from a link posted in that topic. */
-      thread?: number;
-      /** For chat-scoped namespaces: a chat known only by Telegram's chat_instance. */
-      chatInstance?: string;
-      /** JSON value for set and append. */
-      value?: unknown;
-      by?: number;
-      prefix?: string;
-      limit?: number;
-    };
-
-/** What a storage operation answered. Values are people's data. */
-export interface StorageResult {
-  value?: unknown;
-  found?: boolean;
-  length?: number;
-  /** A list across every person (`user`) or every chat (`chat` and `thread`, or `chatInstance`). */
-  items?: {
-    key: string;
-    value: unknown;
-    user?: number;
-    chat?: number;
-    thread?: number;
-    chatInstance?: string;
-  }[];
-}
+  | { kind: "reload"; app?: string };
 
 /** An app as `apps list` and the other actions report it. */
 export interface AppInfo {
@@ -1877,8 +1656,6 @@ export interface AppInfo {
   access: string;
   files: number;
   bytes: number;
-  /** Bytes its storage holds (keys and values), when it has any. */
-  storageBytes?: number;
   command?: string;
   createdBy?: string;
   updatedAt: number;
@@ -1895,8 +1672,6 @@ export interface AppsOutcome {
   skipped?: string[];
   /** Notes for the session, such as routes not served yet. */
   notes?: string[];
-  /** The answer of a storage action. */
-  storage?: StorageResult;
   /** A pushed event: its id, and how many open pages may see it now. */
   event?: { id: string; streams: number };
   /** The recorded `/newapp` direct links (direct_links). */
@@ -2107,64 +1882,6 @@ export function parseAppsAction(value: unknown): AppsRequestAction {
       const id = text("app", 40);
       return { kind: "reload", ...(id !== undefined && { app: id }) };
     }
-    case "storage": {
-      const ns = text("ns", 40);
-      const nsError = checkNamespace(ns);
-      if (nsError !== undefined) {
-        throw new Error(`ns: ${nsError}`);
-      }
-      const op = map.op;
-      if (typeof op !== "string" || !(STORAGE_OPS as readonly string[]).includes(op)) {
-        throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
-      }
-      const key = text("key", 128);
-      if (op !== "list" && checkStorageKey(key) !== undefined) {
-        throw new Error(checkStorageKey(key));
-      }
-      const user = integer("user");
-      if (user !== undefined && user <= 0) {
-        throw new Error("user must be a Telegram user id");
-      }
-      const chat = integer("chat");
-      if (chat === 0) {
-        throw new Error("chat must be a Telegram chat id");
-      }
-      const thread = integer("thread");
-      if (thread !== undefined && (thread <= 0 || chat === undefined)) {
-        throw new Error("thread must be a topic's id, with its chat");
-      }
-      const chatInstance = text("chatInstance", 21);
-      if (chatInstance !== undefined && !CHAT_INSTANCE.test(chatInstance)) {
-        throw new Error("chatInstance must be Telegram's chat_instance (an integer, as text)");
-      }
-      if (chatInstance !== undefined && chat !== undefined) {
-        throw new Error("give chat or chatInstance, not both");
-      }
-      if ((op === "set" || op === "append") && map.value === undefined) {
-        throw new Error(`${op} needs a value (any JSON)`);
-      }
-      const by = integer("by");
-      const prefix = text("prefix", 128);
-      const limit = integer("limit");
-      if (limit !== undefined && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
-        throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
-      }
-      return {
-        kind: "storage",
-        app: app(),
-        ns: ns as string,
-        op: op as StorageOp,
-        ...(op !== "list" && { key: key as string }),
-        ...(user !== undefined && { user }),
-        ...(chat !== undefined && { chat }),
-        ...(thread !== undefined && { thread }),
-        ...(chatInstance !== undefined && { chatInstance }),
-        ...(map.value !== undefined && { value: map.value }),
-        ...(by !== undefined && { by }),
-        ...(prefix !== undefined && { prefix }),
-        ...(limit !== undefined && { limit }),
-      };
-    }
     case "push": {
       const channel = text("channel", 40);
       if (
@@ -2245,7 +1962,7 @@ export function parseAppsAction(value: unknown): AppsRequestAction {
     }
     default:
       throw new Error(
-        "kind must be publish, link, menu, discard, list, reload, storage, push, answer, direct_links, direct_link_set, direct_link_remove or direct_link_setup",
+        "kind must be publish, link, menu, discard, list, reload, push, answer, direct_links, direct_link_set, direct_link_remove or direct_link_setup",
       );
   }
 }

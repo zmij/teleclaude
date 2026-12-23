@@ -84,7 +84,6 @@ beforeEach(async () => {
   const sent: Harness["sent"] = [];
   const media: Harness["media"] = [];
   const code = new CodeCommands({
-    storage: store.apps,
     ownerId: OWNER,
     stateRoot: path.join(root, "commands"),
     events: quiet,
@@ -236,10 +235,6 @@ function gameManifest(extra: Record<string, unknown> = {}, limits?: Record<strin
   return {
     title: "Game",
     access: { users: [FRIEND] },
-    storage: {
-      deck: { scope: "app" },
-      secret: { scope: "user", read: "access", write: "none" },
-    },
     routes: {
       draw: {
         handler: { type: "code", run: "server/main.mjs" },
@@ -416,45 +411,32 @@ describe("code routes", () => {
     });
   });
 
-  it("keeps the app's own storage only, writing any person's keys", async () => {
-    // Another app with namespaces of the same names: the game's code never reaches them.
-    await publish("other", gameManifest(), { "server/main.mjs": handler("") });
-    await h.service.run(
-      { kind: "storage", app: "other", ns: "deck", op: "set", key: "used", value: ["x"] },
-      "session test",
-    );
-    await publish("game", gameManifest(), {
-      "server/main.mjs": handler(`
-        const results = [];
-        // It names another app: its own is used all the same.
-        results.push(await call("appStorage", { app: "other", ns: "deck", op: "append", key: "used", value: "cat" }));
-        results.push(await call("appStorage", { ns: "secret", op: "set", key: "word", value: "cat", user: ${FRIEND} }));
-        results.push(await call("appStorage", { ns: "secret", op: "get", key: "word" }));
-        results.push(await call("appStorage", { ns: "secret", op: "get", key: "nothing", user: ${OWNER} }));
-        results.push(await call("appStorage", { ns: "nope", op: "get", key: "x" }));
-        await call("answer", { body: results });
-      `),
-    });
+  it("keeps its data in its own folder, which no other app shares; the switchboard keeps none", async () => {
+    const counter = handler(`
+      const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+      const db = new DatabaseSync(inv.stateDir + "/data.sqlite");
+      db.exec("CREATE TABLE IF NOT EXISTS n (v INTEGER)");
+      db.exec("INSERT INTO n VALUES (1)");
+      const { count } = db.prepare("SELECT count(*) AS count FROM n").get();
+      db.close();
+      const gone = await call("appStorage", { ns: "deck", op: "get", key: "x" });
+      await call("answer", { body: { count, dir: inv.stateDir, gone: gone.error } });
+    `);
+    await publish("other", gameManifest(), { "server/main.mjs": counter });
+    await publish("game", gameManifest(), { "server/main.mjs": counter });
     const owner = await enter("game");
-    const response = await api("game", "api/draw", owner, {});
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual([
-      { id: 1, ok: true, result: { length: 1 } },
-      { id: 2, ok: true, result: {} },
-      { id: 3, ok: false, error: "secret is per person: give user, whose key it is" },
-      { id: 4, ok: true, result: { found: false } },
-      { id: 5, ok: false, error: "game has no storage namespace nope (it has deck, secret)" },
-    ]);
-    const other = await h.service.run(
-      { kind: "storage", app: "other", ns: "deck", op: "get", key: "used" },
-      "session test",
-    );
-    expect(other.storage).toEqual({ value: ["x"], found: true });
-    // The friend's page reads the word the owner's request wrote for them; the owner's doesn't.
-    const friend = await enter("game", FRIEND);
-    const mine = await api("game", "storage/secret/word", friend, undefined, "GET");
-    expect(await mine.json()).toEqual({ value: "cat" });
-    expect((await api("game", "storage/secret/word", owner, undefined, "GET")).status).toBe(404);
+    await api("game", "api/draw", owner, {});
+    const second = await api("game", "api/draw", owner, {});
+    expect(await second.json()).toEqual({
+      count: 2,
+      dir: path.join(h.root, "commands", "app-game"),
+      gone: expect.stringMatching(/^appStorage is gone: .*tc\.db\(\)/),
+    });
+    const other = await api("other", "api/draw", await enter("other"), {});
+    expect(await other.json()).toMatchObject({
+      count: 1,
+      dir: path.join(h.root, "commands", "app-other"),
+    });
   });
 
   it("posts only where the app was opened from and where its manifest's send lists", async () => {
@@ -483,7 +465,7 @@ describe("code routes", () => {
       { messages: [201] },
       expect.stringMatching(/link, copy and app buttons only/),
       expect.stringMatching(/^to is not for an app's server code/),
-      expect.stringMatching(/^storage is not for an app's server code/),
+      expect.stringMatching(/^storage is gone/),
     ]);
     expect(h.sent.map(({ target, text }) => [target.chatId, target.threadId, text])).toEqual([
       [GROUP, TOPIC, "topic"],
@@ -668,7 +650,7 @@ describe("the store", () => {
     });
     upgraded.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
     check.close();
   });
 
@@ -726,7 +708,7 @@ describe("the store", () => {
     });
     upgraded.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
     check.close();
   });
 });
@@ -878,170 +860,5 @@ describe("links that know their chat", () => {
     expect(h.store.apps.chatLink(token)).toEqual({ app: "game", chatId: GROUP });
     h.store.apps.remove("game");
     expect(h.store.apps.chatLink(token)).toBeUndefined();
-  });
-});
-
-describe("chat storage", () => {
-  /** A game whose board is kept per chat, written by the players' pages. */
-  const boardManifest = () =>
-    gameManifest({
-      storage: {
-        deck: { scope: "app" },
-        board: { scope: "chat", write: "access", notify: true },
-      },
-    });
-
-  /** Opens the game from a link the bot posted in the group (and topic): the cookie. */
-  async function fromLink(threadId?: number): Promise<string> {
-    h.posts.length = 0;
-    await h.service.run(
-      {
-        kind: "link",
-        app: "game",
-        shared: true,
-        chatId: GROUP,
-        ...(threadId !== undefined && { threadId }),
-      },
-      "session test",
-    );
-    return (await launchLink(startOf(h.posts[0]?.url as string))).cookie;
-  }
-
-  const read = async (cookie: string, path = "storage/board/turn") => {
-    const response = await api("game", path, cookie, undefined, "GET");
-    return { status: response.status, body: (await response.json()) as unknown };
-  };
-
-  it("keeps a set of keys per chat and topic the pages were opened from", async () => {
-    await publish("game", boardManifest(), { "server/main.mjs": handler("") });
-    const topic = await fromLink(TOPIC);
-    const general = await fromLink();
-    expect((await api("game", "storage/board/turn", topic, "ann", "PUT")).status).toBe(200);
-    expect((await api("game", "storage/board/turn", general, "bob", "PUT")).status).toBe(200);
-    // Another launch from the same topic's link shares its keys.
-    expect(await read(await fromLink(TOPIC))).toEqual({ status: 200, body: { value: "ann" } });
-    expect(await read(general)).toEqual({ status: 200, body: { value: "bob" } });
-    // Telegram's attachment menu names the chat (never a topic): the chat's own keys.
-    const menu = await launch("game", FRIEND, {
-      chat: JSON.stringify({ id: GROUP, type: "supergroup" }),
-    });
-    expect(await read(menu)).toEqual({ status: 200, body: { value: "bob" } });
-    // A direct link the bot didn't post: only Telegram's chat instance, keys of its own.
-    const { cookie: instance } = await launchLink("game");
-    expect(await read(instance)).toMatchObject({ status: 404 });
-    await api("game", "storage/board/turn", instance, "cid", "PUT");
-    expect(await read(instance)).toEqual({ status: 200, body: { value: "cid" } });
-    expect(await read(general)).toEqual({ status: 200, body: { value: "bob" } });
-    // A page lists only its own chat's keys.
-    expect(await read(topic, "storage/board")).toEqual({
-      status: 200,
-      body: { items: [{ key: "turn", value: "ann" }] },
-    });
-    // The session sees every chat's, and says whose.
-    const all = await h.service.run(
-      { kind: "storage", app: "game", ns: "board", op: "list" },
-      "session test",
-    );
-    expect(all.storage?.items).toEqual(
-      expect.arrayContaining([
-        { key: "turn", value: "ann", chat: GROUP, thread: TOPIC },
-        { key: "turn", value: "bob", chat: GROUP },
-        { key: "turn", value: "cid", chatInstance: "-4242" },
-      ]),
-    );
-    const one = await h.service.run(
-      {
-        kind: "storage",
-        app: "game",
-        ns: "board",
-        op: "get",
-        key: "turn",
-        chat: GROUP,
-        thread: TOPIC,
-      },
-      "session test",
-    );
-    expect(one.storage).toEqual({ value: "ann", found: true });
-    expect(one.summary).toBe(`game board (chat ${GROUP} topic ${TOPIC}): turn`);
-    await expect(
-      h.service.run(
-        { kind: "storage", app: "game", ns: "board", op: "get", key: "turn" },
-        "session test",
-      ),
-    ).rejects.toThrow(/board is per chat: give chat/);
-    await expect(
-      h.service.run(
-        { kind: "storage", app: "game", ns: "deck", op: "get", key: "x", chat: GROUP },
-        "session test",
-      ),
-    ).rejects.toThrow(/deck is shared by the app: leave out chat/);
-  });
-
-  it("refuses the chat scope to a page opened from no chat", async () => {
-    await publish("game", boardManifest(), { "server/main.mjs": handler("") });
-    const entry = await enter("game", FRIEND);
-    expect(await read(entry)).toEqual({
-      status: 403,
-      body: {
-        error: {
-          code: "forbidden",
-          message: expect.stringMatching(
-            /board is kept per chat, and this app wasn't opened from a chat/,
-          ),
-        },
-      },
-    });
-    // The other scopes work as ever.
-    expect((await read(entry, "storage/deck/x")).status).toBe(404);
-  });
-
-  it("gives server code its run's chat by default, and any chat it names", async () => {
-    await publish("game", boardManifest(), {
-      "server/main.mjs": handler(`
-        const results = [];
-        results.push(await call("appStorage", { ns: "board", op: "set", key: "turn", value: "code" }));
-        results.push(await call("appStorage", { ns: "board", op: "get", key: "turn", chat: ${GROUP} }));
-        results.push(await call("appStorage", { ns: "board", op: "set", key: "turn", value: "else", chat: -77 }));
-        await call("answer", { body: results.map((r) => r.ok ? r.result : r.error) });
-      `),
-    });
-    const topic = await fromLink(TOPIC);
-    const response = await api("game", "api/draw", topic, {});
-    expect(await response.json()).toEqual([{}, { found: false }, {}]);
-    expect(await read(topic)).toEqual({ status: 200, body: { value: "code" } });
-    // With no chat to default to, it must name one.
-    const entry = await enter("game", FRIEND);
-    const refused = await api("game", "api/draw", entry, {});
-    expect((await refused.json()) as unknown[]).toEqual([
-      expect.stringMatching(/board is per chat: give chat/),
-      { found: false },
-      {},
-    ]);
-  });
-
-  it("tells only the pages opened from the written chat", async () => {
-    await publish("game", boardManifest(), { "server/main.mjs": handler("") });
-    const frames = new Map<string, string[]>();
-    for (const chatKey of [`c${GROUP}/${TOPIC}`, `c${GROUP}`, undefined]) {
-      const name = chatKey ?? "none";
-      frames.set(name, []);
-      h.service.channels.subscribe({
-        app: "game",
-        person: { userId: FRIEND, access: "user", ...(chatKey !== undefined && { chatKey }) },
-        key: `u${name}`,
-        write: (text) => {
-          frames.get(name)?.push(text);
-          return true;
-        },
-        end: () => {},
-      });
-    }
-    await api("game", "storage/board/turn", await fromLink(TOPIC), "ann", "PUT");
-    const got = (name: string) =>
-      (frames.get(name) ?? []).filter((text) => text.includes('"channel":"chat"'));
-    expect(got(`c${GROUP}/${TOPIC}`)).toHaveLength(1);
-    expect(got(`c${GROUP}/${TOPIC}`)[0]).toContain('"key":"turn"');
-    expect(got(`c${GROUP}`)).toEqual([]);
-    expect(got("none")).toEqual([]);
   });
 });

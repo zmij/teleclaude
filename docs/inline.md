@@ -144,7 +144,7 @@ Each query runs the handler with `kind: "inline"`; it answers with `tc.inline.an
 - inline runs **don't count** against the command's `rate` (there is one per keystroke); they are
   limited to 60 a minute per person, and share the bot's 8 runs at once;
 - they name **no chat**: `send` (but `owner.send`), `media`, `edit`, `react`, `delete`, `history`,
-  `push`, `chatAction` and sticker sends are refused. Storage, the sticker stash, `log` and
+  `push`, `chatAction` and sticker sends are refused. Its own data, the sticker stash, `log` and
   `owner.send` work;
 - the answer is cached for `cacheTime` seconds (default 0: every query runs the handler).
 

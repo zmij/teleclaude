@@ -709,8 +709,7 @@ how long it is kept, through the SDK; the switchboard enforces it.
   deleted early (`app.images.delete(id)`), and the session sees and deletes an app's results with
   `apps` (`action: files`).
 - **Only `keep` and `max-keep`** govern them (owner's decision): they are files in the app's
-  results folder, not the app's key/value storage, and no other limit of the app's (its
-  `storage-bytes`, its storage's lifetime after a discard) applies to them. While the app is
+  results folder, not the app's own data, and no other limit of the app's applies to them. While the app is
   discarded they are not served, since its mount answers 410; they go when their `keep` runs out.
 
 The generic part (a served, swept folder per app) is the core's,

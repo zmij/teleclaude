@@ -402,7 +402,8 @@ can't see, mostly as keystrokes; delivering them would be noise and a privacy le
   - Result types first: `article` (text with `format`, `url` buttons, app buttons as direct links),
     `sticker` (cached, by file id or by pack and index), `photo` by URL. More later on request.
   - Calls that need a chat (`send`, `reply`, `media`, `history`, `chatAction`) are refused in inline
-    runs; `storage`, `log` and `owner.send` work.
+    runs; `log` and `owner.send` work, and the program's own data (`tc.db()`, `tc.kv()`) is in its
+    state folder.
 
 ## 8. Untrusted data and privacy
 

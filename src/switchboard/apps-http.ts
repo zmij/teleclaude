@@ -13,7 +13,6 @@ import {
   type AppRoute,
   AUTH_RATE,
   appCsp,
-  chatScopeKey,
   checkAppId,
   contentTypeOf,
   EVENTS_CONNECT_RATE,
@@ -24,17 +23,12 @@ import {
   REQUESTS_POLL_RATE,
   type RouteAccess,
   SESSION_MAX_MS,
-  STORAGE_API_RATE,
-  STORAGE_WRITES,
-  type StorageOp,
-  type StorageRight,
   TC_SEGMENT,
 } from "../shared/apps.js";
 import { isMemberStanding, type Standing, standingMayUseModels } from "../shared/protocol.js";
 import { routeNames } from "../shared/routes.js";
 import { type AppAnswer, answerResponse } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
-import type { StorageRequest } from "./app-storage.js";
 import type { AppLaunchChat, AppRecord } from "./app-store.js";
 import { bearerOf } from "./app-tokens.js";
 import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
@@ -52,7 +46,7 @@ import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.j
  *   a SameSite=Strict cookie isn't sent on a redirect a cross-site click
  *   started);
  * - `<mount>...`: the app's files, and `<mount>_tc/{whoami,version,logout,api/<route>,
- *   storage/<ns>, requests/<id>, events}` (events: the live stream, #157);
+ *   requests/<id>, events}` (events: the live stream, #157);
  * - for sandboxed apps (#160), `<mount>_tc/s/<capability>/...`: the app's
  *   files for one session, and `<mount>_tc/token`: a fresh bearer token. Their
  *   pages run in an opaque origin, so the API takes `Authorization: Bearer`
@@ -109,7 +103,7 @@ const MODEL_TOOL_PAGES: Readonly<Record<string, string>> = { images: "image gene
 export class AppsHttp {
   readonly #apps: AppsService;
   readonly #visits = new Map<string, { count: number; start: number }>();
-  /** Requests per person (or address) per route and to the storage API, in the current window. */
+  /** Requests per person (or address) per route, in the current window. */
   readonly #rates = new Map<string, { count: number; start: number }>();
 
   constructor(apps: AppsService) {
@@ -788,10 +782,6 @@ export class AppsHttp {
       );
       return;
     }
-    if (sub === "storage" || sub.startsWith("storage/")) {
-      await this.#storageApi(req, res, app, sub.slice("storage/".length), person, headers);
-      return;
-    }
     const page = this.#pageAt(sub);
     const tool = MODEL_TOOL_PAGES[sub.split("/")[0] ?? ""];
     if (tool !== undefined && sub.includes("/") && !this.#mayUseModels(person)) {
@@ -906,9 +896,6 @@ export class AppsHttp {
           "application/json; charset=utf-8",
         );
         return;
-      case "storage":
-        await this.#storageRoute(req, res, app, route, restPath, person, headers);
-        return;
       case "extension":
         await this.#extensionRoute(req, res, app, name, route, restPath, person, headers);
         return;
@@ -988,87 +975,6 @@ export class AppsHttp {
     sendAnswer(res, headers, { status: outcome.status as AnswerStatus, body: outcome.body });
   }
 
-  /**
-   * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
-   * `?limit=`); PUT a key's value (the body is the JSON value); DELETE a key;
-   * POST `{"op": "incr", "by"}` or `{"op": "append", "value"}` to a key.
-   * Within the namespace's read and write rights; per person in `user` scope.
-   */
-  async #storageApi(
-    req: IncomingMessage,
-    res: ServerResponse,
-    app: AppRecord,
-    rest: string,
-    person: Person,
-    headers: Record<string, string>,
-  ): Promise<void> {
-    const method = req.method === "HEAD" ? "GET" : (req.method ?? "GET");
-    const [ns = "", key, ...more] = rest.split("/");
-    const spec = app.spec.storage[ns];
-    if (spec === undefined || more.length > 0 || key === "") {
-      json(res, 404, headers, error("not_found", `no storage namespace ${ns}`));
-      return;
-    }
-    if (person.userId === undefined) {
-      json(res, 403, headers, error("forbidden", "public visitors have no storage"));
-      return;
-    }
-    let request: StorageRequest | undefined;
-    const query = queryOf(req);
-    if (key === undefined) {
-      if (method === "GET") {
-        request = {
-          op: "list",
-          ...(query.has("prefix") && { prefix: query.get("prefix") }),
-          ...(query.has("limit") && { limit: Number(query.get("limit")) }),
-        };
-      }
-    } else if (method === "GET") {
-      request = { op: "get", key };
-    } else if (method === "DELETE") {
-      request = { op: "delete", key };
-    } else if (method === "PUT" || method === "POST") {
-      const body = await readJson(req, spec.maxValue + 1024);
-      if (!body.ok) {
-        json(res, body.status, headers, error(body.code, body.message));
-        return;
-      }
-      if (method === "PUT") {
-        request = { op: "set", key, value: body.value };
-      } else {
-        const fields = (body.value ?? {}) as Record<string, unknown>;
-        if (fields.op !== "incr" && fields.op !== "append") {
-          json(res, 400, headers, error("bad_request", 'POST takes {"op": "incr" or "append"}'));
-          return;
-        }
-        request = { op: fields.op, key, by: fields.by, value: fields.value };
-      }
-    }
-    if (request === undefined) {
-      json(res, 405, headers, error("bad_request", "GET, PUT, DELETE or POST"));
-      return;
-    }
-    const writing = STORAGE_WRITES.includes(request.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person, () => this.#standing(person))) {
-      json(
-        res,
-        403,
-        headers,
-        error("forbidden", `you may not ${writing ? "write" : "read"} ${ns}`),
-      );
-      return;
-    }
-    const wait = this.#limit(`${app.id}:storage`, req, person, STORAGE_API_RATE);
-    if (wait !== undefined) {
-      json(res, 429, headers, error("rate_limited", "too many requests"), {
-        "retry-after": String(wait),
-      });
-      return;
-    }
-    this.#answerStorage(res, app, ns, spec.scope, person, request, headers);
-  }
-
-  /** A route whose handler is a storage operation: the key from the path, the body or the query. */
   /**
    * A route of a type an extension registered: the request goes to the
    * extension's handler, and its answer back as JSON. An extension that is off
@@ -1280,75 +1186,6 @@ export class AppsHttp {
     res.end(method === "HEAD" ? undefined : data);
   }
 
-  async #storageRoute(
-    req: IncomingMessage,
-    res: ServerResponse,
-    app: AppRecord,
-    route: AppRoute,
-    restPath: string[],
-    person: Person,
-    headers: Record<string, string>,
-  ): Promise<void> {
-    const handler = route.handler as { type: "storage"; ns: string; op: StorageOp };
-    const spec = app.spec.storage[handler.ns];
-    if (spec === undefined || restPath.length > 1) {
-      json(res, 404, headers, error("not_found", "not found"));
-      return;
-    }
-    let fields: Record<string, unknown> = {};
-    if (route.method === "POST") {
-      const body = await readJson(req, route.limits.bodyBytes);
-      if (!body.ok) {
-        json(res, body.status, headers, error(body.code, body.message));
-        return;
-      }
-      if (body.value !== undefined && body.value !== null) {
-        if (typeof body.value !== "object" || Array.isArray(body.value)) {
-          json(res, 400, headers, error("bad_request", "the body must be a JSON object"));
-          return;
-        }
-        fields = body.value as Record<string, unknown>;
-      }
-    } else {
-      const query = queryOf(req);
-      for (const name of ["key", "prefix"]) {
-        if (query.has(name)) {
-          fields[name] = query.get(name);
-        }
-      }
-      if (query.has("limit")) {
-        fields.limit = Number(query.get("limit"));
-      }
-    }
-    const key = restPath[0] ?? fields.key;
-    const writing = STORAGE_WRITES.includes(handler.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person, () => this.#standing(person))) {
-      json(
-        res,
-        403,
-        headers,
-        error("forbidden", `you may not ${writing ? "write" : "read"} ${handler.ns}`),
-      );
-      return;
-    }
-    this.#answerStorage(
-      res,
-      app,
-      handler.ns,
-      spec.scope,
-      person,
-      {
-        op: handler.op,
-        ...(key !== undefined && { key }),
-        ...(fields.value !== undefined && { value: fields.value }),
-        ...(fields.by !== undefined && { by: fields.by }),
-        ...(fields.prefix !== undefined && { prefix: fields.prefix }),
-        ...(fields.limit !== undefined && { limit: fields.limit }),
-      },
-      headers,
-    );
-  }
-
   /**
    * A route a model answers (#156): the request goes to the attached session
    * as an app-request event (the body and query as the person's data, the
@@ -1475,8 +1312,6 @@ export class AppsHttp {
     const key = person.userId !== undefined ? `u${person.userId}` : `a${clientAddress(req)}`;
     let open = true;
     let started = false;
-    // Chat namespaces' notify events reach the pages opened from that chat.
-    const chatKey = person.launch === undefined ? undefined : chatScopeKey(person.launch);
     const userId = person.userId;
     const opened = this.#apps.channels.subscribe(
       {
@@ -1486,7 +1321,6 @@ export class AppsHttp {
           access: person.access,
           // Asked as each event goes out, not as the stream opens (access can change).
           ...(userId !== undefined && { standing: () => this.#apps.standingOf(userId) }),
-          ...(chatKey !== undefined && { chatKey }),
         },
         key,
         ...(channels !== undefined && { channels }),
@@ -1594,42 +1428,6 @@ export class AppsHttp {
     }
   }
 
-  #answerStorage(
-    res: ServerResponse,
-    app: AppRecord,
-    ns: string,
-    scope: "app" | "user" | "chat",
-    person: Person,
-    request: StorageRequest,
-    headers: Record<string, string>,
-  ): void {
-    let scopeKey = scope === "user" ? String(person.userId) : "";
-    if (scope === "chat") {
-      // The chat (and topic) the app was opened from, as its link or Telegram said.
-      const chatKey = person.launch === undefined ? undefined : chatScopeKey(person.launch);
-      if (chatKey === undefined) {
-        json(
-          res,
-          403,
-          headers,
-          error(
-            "forbidden",
-            `${ns} is kept per chat, and this app wasn't opened from a chat: open it from a link or button the bot posted in the chat`,
-          ),
-        );
-        return;
-      }
-      scopeKey = chatKey;
-    }
-    const answer = this.#apps.storage(app, ns, scopeKey, request);
-    if (!answer.ok) {
-      json(res, answer.status, headers, error(answer.code, answer.message));
-      return;
-    }
-    const { found: _found, ...result } = answer.result;
-    json(res, 200, headers, result);
-  }
-
   /** Counts a request against a rate; seconds to wait when over it. */
   #limit(
     scope: string,
@@ -1713,8 +1511,8 @@ function clientAddress(req: IncomingMessage): string {
 }
 
 /**
- * Whether a route's access lets the person in (on top of the app's, already checked): `members`
- * as the storage right, people whose standing goes beyond app-level access.
+ * Whether a route's access lets the person in (on top of the app's, already checked): `members`,
+ * people whose standing goes beyond app-level access.
  */
 function routeAllows(access: RouteAccess, person: Person, standing: () => Standing): boolean {
   if (access === "app") {
@@ -1727,20 +1525,6 @@ function routeAllows(access: RouteAccess, person: Person, standing: () => Standi
     return false;
   }
   return access === "members" ? isMemberStanding(standing()) : access.includes(person.userId);
-}
-
-/**
- * Whether a namespace's read or write right lets the person in: `members` takes people whose
- * standing goes beyond app-level access (isMemberStanding).
- */
-function rightAllows(right: StorageRight, person: Person, standing: () => Standing): boolean {
-  if (person.userId === undefined || right === "none") {
-    return false;
-  }
-  if (right === "access" || person.access === "owner") {
-    return true;
-  }
-  return right === "members" && isMemberStanding(standing());
 }
 
 function queryOf(req: IncomingMessage): URLSearchParams {

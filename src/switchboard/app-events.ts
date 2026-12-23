@@ -7,18 +7,15 @@ import {
   MAX_STREAMS,
   MAX_STREAMS_PER_PERSON,
   type RouteAccess,
-  type StorageRight,
 } from "../shared/apps.js";
 import { isMemberStanding, type Standing } from "../shared/protocol.js";
 
 /**
  * Live updates for apps (#157): each app's open pages hold an event stream
  * (`<mount>_tc/events`, server-sent events), and get the events they may
- * see: `app` (everyone who may open the app), `user` (one person), `chat` (the
- * pages opened from one chat: per-chat storage), `_version`
- * (a new version was published) and channels the session names with
- * `app_push`. Storage writes in a `notify` namespace and async model answers
- * are events too.
+ * see: `app` (everyone who may open the app), `user` (one person), `_version`
+ * (a new version was published) and channels the session (`app_push`) or the
+ * app's server code (`tc.app.push`) names. Async model answers are events too.
  *
  * The last events of each app are kept (by count, age and size) so a page
  * that reconnects with Last-Event-ID misses nothing; when they are gone, the
@@ -35,10 +32,6 @@ export interface EventAudience {
   userId?: number;
   /** A named channel's access (like a route's). */
   access?: RouteAccess;
-  /** A storage namespace's read right (`notify`). */
-  right?: StorageRight;
-  /** Only pages opened from this chat (the `chat` channel: a chat namespace's scope key). */
-  chatKey?: string;
 }
 
 /** The person a stream is for: a Telegram user, or an unidentified visitor of a public app. */
@@ -47,13 +40,11 @@ export interface StreamPerson {
   /** "owner" decides owner-only rules; "public" is a visitor of a public app. */
   access: string;
   /**
-   * Their standing with the bot (identified people), for `members` rights and channels: asked
+   * Their standing with the bot (identified people), for `members` channels: asked
    * when an event is sent, so losing DM or group access stops `members` events at once (one
    * indexed read of the bot's store, a few microseconds; only for `members` audiences).
    */
   standing?: () => Standing;
-  /** The chat the app was opened from, as a chat namespace's scope key (chatScopeKey). */
-  chatKey?: string;
 }
 
 export interface AppEvent {
@@ -92,9 +83,6 @@ export function canSee(audience: EventAudience, person: StreamPerson): boolean {
   if (audience.userId !== undefined && person.userId !== audience.userId) {
     return false;
   }
-  if (audience.chatKey !== undefined && person.chatKey !== audience.chatKey) {
-    return false;
-  }
   // Whether the person is a member now (the owner always is).
   const member = () =>
     owner ||
@@ -113,17 +101,6 @@ export function canSee(audience: EventAudience, person: StreamPerson): boolean {
       !owner &&
       (audience.access === "owner" || !audience.access.includes(person.userId))
     ) {
-      return false;
-    }
-  }
-  if (audience.right !== undefined) {
-    if (person.userId === undefined || audience.right === "none") {
-      return false;
-    }
-    if (audience.right === "owner" && !owner) {
-      return false;
-    }
-    if (audience.right === "members" && !member()) {
       return false;
     }
   }

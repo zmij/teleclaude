@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { type AppSpec, normalizeSpec, type RouteAccess } from "../shared/apps.js";
+import { type AppSpec, legacyStorageOf, normalizeSpec, type RouteAccess } from "../shared/apps.js";
 
 /**
  * Mini Apps (schema 33): the apps the bot serves (scratch and permanent),
@@ -49,11 +49,9 @@ export const APPS_SCHEMA = `
 `;
 
 /**
- * Mini App storage (schema 34): the values apps keep, per namespace and
- * scope (`""` for the app, the user id for per-person namespaces, the chat for per-chat ones: chatScopeKey). Values
- * are JSON text; `bytes` counts the key and the value, for the app's cap.
- * Survives new versions and moves; goes when the app is forgotten (a week
- * after discard).
+ * Mini App storage (schema 34), only for the old upgrade step that made it:
+ * the table is dropped at schema 85. Apps keep their own
+ * data in their own databases now (docs/apps.md#your-apps-data).
  */
 export const APP_STORAGE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS app_storage (
@@ -119,7 +117,7 @@ export const APP_SESSION_LAUNCH_COLUMNS: readonly (readonly [string, string])[] 
  * from the token's chat and topic. One token per app, chat and topic, reused for
  * every link there. Not a secret (everyone in the chat sees it), but random, so
  * no one can make one up for a chat. Kept while the app is (a discarded one may
- * come back); goes when the app is forgotten, with its storage.
+ * come back); goes when the app is forgotten.
  */
 export const APP_CHAT_LINKS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS app_chat_links (
@@ -167,14 +165,6 @@ export interface DirectLinkRecord {
   name: string;
   app: string;
   createdAt: number;
-}
-
-/** A stored value: its JSON text and the bytes it counts. */
-export interface StoredValue {
-  key: string;
-  scopeKey: string;
-  json: string;
-  bytes: number;
 }
 
 /** A file of an app's current version. */
@@ -274,6 +264,25 @@ export class AppStore {
     );
   }
 
+  /**
+   * The apps whose stored spec still declares the storage apps no longer have
+   * (legacyStorageOf), and what of it: it is ignored, and the switchboard logs it.
+   */
+  legacyStorage(): { app: string; ignored: string[] }[] {
+    const rows = this.#db.prepare("SELECT id, spec FROM apps ORDER BY id").all() as unknown as {
+      id: string;
+      spec: string;
+    }[];
+    const found: { app: string; ignored: string[] }[] = [];
+    for (const row of rows) {
+      const ignored = legacyStorageOf(JSON.parse(row.spec) as unknown);
+      if (ignored.length > 0) {
+        found.push({ app: row.id, ignored });
+      }
+    }
+    return found;
+  }
+
   /** Apps that are served (not discarded). */
   live(): AppRecord[] {
     return this.all().filter((app) => app.discardedAt === undefined);
@@ -345,12 +354,11 @@ export class AppStore {
   }
 
   /**
-   * Forgets an app entirely, its storage too (a discarded one, after a
-   * while; a permanent one gone from the config).
+   * Forgets an app entirely (a discarded one, after a while; a permanent one
+   * gone from the config).
    */
   remove(id: string): void {
     this.#db.prepare("DELETE FROM apps WHERE id = ?").run(id);
-    this.#db.prepare("DELETE FROM app_storage WHERE app = ?").run(id);
     this.#db.prepare("DELETE FROM app_channels WHERE app = ?").run(id);
     this.#db.prepare("DELETE FROM app_chat_links WHERE app = ?").run(id);
     this.revoke(id);
@@ -448,95 +456,6 @@ export class AppStore {
     return (
       Number(this.#db.prepare("DELETE FROM app_direct_links WHERE name = ?").run(name).changes) > 0
     );
-  }
-
-  storageGet(app: string, ns: string, scopeKey: string, key: string): StoredValue | undefined {
-    const row = this.#db
-      .prepare(
-        "SELECT value, bytes FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ? AND key = ?",
-      )
-      .get(app, ns, scopeKey, key) as { value: string; bytes: number } | undefined;
-    return row === undefined ? undefined : { key, scopeKey, json: row.value, bytes: row.bytes };
-  }
-
-  storagePut(
-    app: string,
-    ns: string,
-    scopeKey: string,
-    key: string,
-    json: string,
-    bytes: number,
-    at: number,
-  ): void {
-    this.#db
-      .prepare(
-        `INSERT INTO app_storage (app, ns, scope_key, key, value, bytes, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (app, ns, scope_key, key) DO UPDATE SET value = excluded.value,
-           bytes = excluded.bytes, updated_at = excluded.updated_at`,
-      )
-      .run(app, ns, scopeKey, key, json, bytes, at);
-  }
-
-  storageDelete(app: string, ns: string, scopeKey: string, key: string): boolean {
-    const result = this.#db
-      .prepare("DELETE FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ? AND key = ?")
-      .run(app, ns, scopeKey, key);
-    return Number(result.changes) > 0;
-  }
-
-  /** Values of a namespace by key (one scope, or every scope), from a prefix. */
-  storageList(
-    app: string,
-    ns: string,
-    scopeKey: string | undefined,
-    prefix: string,
-    limit: number,
-  ): StoredValue[] {
-    // Keys may hold _, a LIKE wildcard: match the prefix literally.
-    const like = `${prefix.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
-    const rows = (scopeKey === undefined
-      ? this.#db
-          .prepare(
-            `SELECT scope_key, key, value, bytes FROM app_storage
-               WHERE app = ? AND ns = ? AND key LIKE ? ESCAPE '\\'
-               ORDER BY key, scope_key LIMIT ?`,
-          )
-          .all(app, ns, like, limit)
-      : this.#db
-          .prepare(
-            `SELECT scope_key, key, value, bytes FROM app_storage
-               WHERE app = ? AND ns = ? AND scope_key = ? AND key LIKE ? ESCAPE '\\'
-               ORDER BY key LIMIT ?`,
-          )
-          .all(app, ns, scopeKey, like, limit)) as unknown as {
-      scope_key: string;
-      key: string;
-      value: string;
-      bytes: number;
-    }[];
-    return rows.map((row) => ({
-      key: row.key,
-      scopeKey: row.scope_key,
-      json: row.value,
-      bytes: row.bytes,
-    }));
-  }
-
-  /** Keys a namespace holds in one scope. */
-  storageKeys(app: string, ns: string, scopeKey: string): number {
-    const row = this.#db
-      .prepare("SELECT count(*) AS n FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ?")
-      .get(app, ns, scopeKey) as { n: number };
-    return row.n;
-  }
-
-  /** Bytes an app's storage holds. */
-  storageBytes(app: string): number {
-    const row = this.#db
-      .prepare("SELECT coalesce(sum(bytes), 0) AS n FROM app_storage WHERE app = ?")
-      .get(app) as { n: number };
-    return row.n;
   }
 
   /** Ends every session and ticket of an app (discard, move). */
