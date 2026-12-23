@@ -369,11 +369,17 @@ describe("parseAppSpec", () => {
             handler: { type: "storage", ns: "votes", op: "list" },
             access: "owner",
           },
+          mine: {
+            method: "GET",
+            handler: { type: "storage", ns: "votes", op: "get" },
+            access: "members",
+          },
         },
       },
       {},
       options,
     ) as AppSpec;
+    expect(spec.routes.mine?.access).toBe("members");
     expect(spec.routes.vote).toEqual({
       method: "POST",
       access: [7, 8],
@@ -403,7 +409,7 @@ describe("parseAppSpec", () => {
       "routes.b.handler.ns must name a namespace declared under storage",
       "routes.c.handler.op must be one of get, set, delete, list, incr, append",
       "routes.d.mode is for model routes (triage, delegate, agent)",
-      "routes.d.access must be app, owner or a list of Telegram user ids",
+      "routes.d.access must be app, members, owner or a list of Telegram user ids",
       "routes.e.limits.body must be a size of at most 1MiB, such as 8KiB",
       "routes.e.limits.rate must be a rate such as 60/min, 5/s or 100/h",
       "routes.e.limits.timeout must be a time such as 15s, at most 120s",

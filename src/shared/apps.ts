@@ -124,8 +124,12 @@ export type StorageOp = (typeof STORAGE_OPS)[number];
 /** Operations that change storage: never on GET. */
 export const STORAGE_WRITES: readonly StorageOp[] = ["set", "delete", "incr", "append"];
 
-/** Narrows who may call a route: the app's people, the owner, or listed ids (and the owner). */
-export type RouteAccess = "app" | "owner" | number[];
+/**
+ * Narrows who may call a route (or see a named channel): the app's people; `members`, those of
+ * them with DM or group access to the bot (as the storage right); the owner; or listed ids (and
+ * the owner).
+ */
+export type RouteAccess = "app" | "members" | "owner" | number[];
 
 export interface RouteLimits {
   /** Bytes of a request body. */
@@ -1170,8 +1174,8 @@ export function parseRouteAccess(value: unknown, at: string, errors: string[]): 
   if (value === undefined || value === "app") {
     return "app";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "members") {
+    return value;
   }
   if (
     Array.isArray(value) &&
@@ -1181,7 +1185,7 @@ export function parseRouteAccess(value: unknown, at: string, errors: string[]): 
   ) {
     return value as number[];
   }
-  errors.push(`${at}.access must be app, owner or a list of Telegram user ids`);
+  errors.push(`${at}.access must be app, members, owner or a list of Telegram user ids`);
   return "owner";
 }
 

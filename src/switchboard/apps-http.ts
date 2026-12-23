@@ -836,7 +836,7 @@ export class AppsHttp {
         json(res, 403, headers, error("forbidden", "public visitors may only read"));
         return;
       }
-      if (!routeAllows(route.access, person)) {
+      if (!routeAllows(route.access, person, () => this.#standing(person))) {
         json(res, 403, headers, error("forbidden", `${name} is not open to you`));
         return;
       }
@@ -1477,13 +1477,15 @@ export class AppsHttp {
     let started = false;
     // Chat namespaces' notify events reach the pages opened from that chat.
     const chatKey = person.launch === undefined ? undefined : chatScopeKey(person.launch);
+    const userId = person.userId;
     const opened = this.#apps.channels.subscribe(
       {
         app: app.id,
         person: {
           ...(person.userId !== undefined && { userId: person.userId }),
           access: person.access,
-          ...(person.userId !== undefined && { standing: this.#standing(person) }),
+          // Asked as each event goes out, not as the stream opens (access can change).
+          ...(userId !== undefined && { standing: () => this.#apps.standingOf(userId) }),
           ...(chatKey !== undefined && { chatKey }),
         },
         key,
@@ -1710,15 +1712,21 @@ function clientAddress(req: IncomingMessage): string {
     : remote;
 }
 
-/** Whether a route's access lets the person in (on top of the app's, already checked). */
-function routeAllows(access: RouteAccess, person: Person): boolean {
+/**
+ * Whether a route's access lets the person in (on top of the app's, already checked): `members`
+ * as the storage right, people whose standing goes beyond app-level access.
+ */
+function routeAllows(access: RouteAccess, person: Person, standing: () => Standing): boolean {
   if (access === "app") {
     return true;
   }
   if (person.access === "owner") {
     return true;
   }
-  return access !== "owner" && person.userId !== undefined && access.includes(person.userId);
+  if (person.userId === undefined || access === "owner") {
+    return false;
+  }
+  return access === "members" ? isMemberStanding(standing()) : access.includes(person.userId);
 }
 
 /**

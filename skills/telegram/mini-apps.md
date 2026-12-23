@@ -279,6 +279,11 @@ these in BotFather. Don't ask for one unless they want the nicer URL.
 - People with app-level access or none get **no AI**: model routes and `app.images.generate`
   answer 403 `ai_not_allowed`. Pages see it in `user.standing` (`app` or `none`), server code in
   `tc.invocation.user.standing`.
+- A route's `"access"` narrows who may call it: `app` (default), `members` (DM or group access,
+  creators, the owner; never app-level guests or `any` strangers), `owner` or user ids; others get
+  403 `forbidden` before the handler runs. Server code is the app's trusted logic and isn't bound
+  by storage namespaces' `read`/`write`, so give `code` routes that reach private data
+  `"access": "members"` in an app open to guests (or check `tc.invocation.user.standing`).
 - Access is checked on every request and every launch. A shared group button opens the app only
   for those who may open it; the others are told so.
 - Owner-only apps can't get a shared link. Change the access first.

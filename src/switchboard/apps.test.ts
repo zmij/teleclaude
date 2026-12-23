@@ -15,6 +15,7 @@ import type {
 } from "../extension-sdk/index.js";
 import { type AppRequestEvent, type AppsConfig, DAY_MS, parseAppsAction } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
+import type { Standing } from "../shared/protocol.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { canSee } from "./app-events.js";
 import { AppFiles } from "./app-files.js";
@@ -2008,18 +2009,128 @@ describe("storage", () => {
     expect((await call("GET", "storage/family/plan", guest)).body).toEqual({ value: "zoo" });
   });
 
-  it("sends members namespaces' storage events to members only", () => {
-    const audience = { right: "members" as const };
-    expect(canSee(audience, { userId: OWNER, access: "owner" })).toBe(true);
-    expect(canSee(audience, { userId: FRIEND, access: "user", standing: "dm" })).toBe(true);
-    expect(canSee(audience, { userId: FRIEND, access: "any", standing: "creator" })).toBe(true);
-    expect(canSee(audience, { userId: STRANGER, access: "user", standing: "app" })).toBe(false);
-    expect(canSee(audience, { userId: STRANGER, access: "any", standing: "none" })).toBe(false);
-    expect(canSee(audience, { userId: STRANGER, access: "user" })).toBe(false);
-    expect(canSee(audience, { access: "public" })).toBe(false);
-    expect(canSee({ right: "access" }, { userId: STRANGER, access: "user", standing: "app" })).toBe(
-      true,
+  it("keeps app-level people off members routes, whatever their handler", async () => {
+    await publish(
+      await folder("poll", {
+        "index.html": "x",
+        "data.json": '{"ok":true}',
+        "app.json": JSON.stringify({
+          access: { users: [], dm: true, group: false, app: true, chats: [] },
+          storage: { board: { scope: "app", write: "access" } },
+          routes: {
+            data: { method: "GET", handler: { type: "static-json", file: "data.json" } },
+            add: { handler: { type: "storage", ns: "board", op: "append" }, access: "members" },
+            peek: {
+              method: "GET",
+              handler: { type: "static-json", file: "data.json" },
+              access: "members",
+            },
+            ask: { handler: { type: "triage", instructions: "Answer." }, access: "members" },
+            open: { handler: { type: "triage", instructions: "Answer." } },
+          },
+        }),
+      }),
     );
+    h.session.attached = true;
+    h.store.grant({ id: STRANGER }, "app");
+    const guest = await enter("poll", STRANGER);
+    const friend = await enter("poll", FRIEND);
+    // The guest is refused before any handler runs.
+    for (const [method, target, body] of [
+      ["POST", "api/add/log", { value: 1 }],
+      ["GET", "api/peek", undefined],
+      ["POST", "api/ask", { q: 1 }],
+    ] as const) {
+      expect(await call(method, target, guest, body)).toMatchObject({
+        status: 403,
+        body: {
+          error: { code: "forbidden", message: `${target.split("/")[1]} is not open to you` },
+        },
+      });
+    }
+    // Routes open to the app's people still take them (a model route without AI for them).
+    expect((await call("GET", "api/data", guest)).body).toEqual({ ok: true });
+    expect(await call("POST", "api/open", guest, { q: 1 })).toMatchObject({
+      status: 403,
+      body: { error: { code: "ai_not_allowed" } },
+    });
+    expect(h.requests).toEqual([]);
+    // Members get through.
+    expect((await call("POST", "api/add/log", friend, { value: 1 })).status).toBe(200);
+    expect((await call("GET", "api/peek", friend)).body).toEqual({ ok: true });
+    const pending = call("POST", "api/ask", friend, { q: 2 });
+    const [event] = await requestsArrive(1);
+    await h.service.run(
+      { kind: "answer", request: event?.request as string, status: 200, body: { a: 1 } },
+      "session test",
+    );
+    expect((await pending).body).toEqual({ a: 1 });
+  });
+
+  it("stops members events to an open stream as soon as its person loses DM access", async () => {
+    await pollApp({
+      access: { users: [], dm: true, group: false, app: true, chats: [] },
+      storage: {
+        family: { scope: "app", read: "members", write: "members", notify: true },
+        board: { scope: "app", write: "access", notify: true },
+      },
+      routes: {},
+    });
+    h.store.grant({ id: STRANGER }, "app");
+    h.store.grant({ id: STRANGER }, "dm");
+    const owner = await enter("poll");
+    const stream = await openStream("poll", await enter("poll", STRANGER));
+    await stream.until((s) => s.text.includes(": open"));
+    await call("PUT", "storage/family/a", owner, 1);
+    await call("PUT", "storage/board/a", owner, 1);
+    await stream.until((s) => s.events().length === 2);
+    // DM access goes; app-level access keeps the app (and the stream) open.
+    h.store.revoke(STRANGER, "dm");
+    await call("PUT", "storage/family/b", owner, 2);
+    await call("PUT", "storage/board/b", owner, 2);
+    await stream.until((s) => s.events().length === 3);
+    expect(stream.events().map((event) => (event.data as { ns: string; key: string }).key)).toEqual(
+      ["a", "a", "b"],
+    );
+    expect(stream.events().map((event) => (event.data as { ns: string }).ns)).toEqual([
+      "family",
+      "board",
+      "board",
+    ]);
+    stream.close();
+  });
+
+  it("sends members events (storage rights and channels) to members only", () => {
+    const is = (standing: Standing) => () => standing;
+    for (const audience of [{ right: "members" as const }, { access: "members" as const }]) {
+      expect(canSee(audience, { userId: OWNER, access: "owner" })).toBe(true);
+      expect(canSee(audience, { userId: FRIEND, access: "user", standing: is("dm") })).toBe(true);
+      expect(canSee(audience, { userId: FRIEND, access: "any", standing: is("creator") })).toBe(
+        true,
+      );
+      expect(canSee(audience, { userId: STRANGER, access: "user", standing: is("app") })).toBe(
+        false,
+      );
+      expect(canSee(audience, { userId: STRANGER, access: "any", standing: is("none") })).toBe(
+        false,
+      );
+      expect(canSee(audience, { userId: STRANGER, access: "user" })).toBe(false);
+      expect(canSee(audience, { access: "public" })).toBe(false);
+    }
+    expect(
+      canSee({ right: "access" }, { userId: STRANGER, access: "user", standing: is("app") }),
+    ).toBe(true);
+    // The standing is asked as the event goes out, and only when it matters.
+    let asked = 0;
+    const counted = () => {
+      asked += 1;
+      return "dm" as const;
+    };
+    canSee({ right: "access" }, { userId: FRIEND, access: "user", standing: counted });
+    canSee({ right: "members" }, { userId: OWNER, access: "owner", standing: counted });
+    expect(asked).toBe(0);
+    canSee({ right: "members" }, { userId: FRIEND, access: "user", standing: counted });
+    expect(asked).toBe(1);
   });
 
   it("refuses values, keys and totals over the limits", async () => {
