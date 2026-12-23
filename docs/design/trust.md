@@ -30,8 +30,7 @@ The model has to cover these, from the simplest:
    - a family tutor: storage per tenant, with accounts of different levels (one or more adults, one
      or more children).
 
-Scenario 2 is scenario 1 plus [credential custody](credential-custody.md) (plans whose keys the
-sessions never hold); scenario 0 is every scenario with everything granted. Scenarios 1 and 3 shape
+Scenario 2 is one plan owner with many directors (below); scenario 0 is every scenario with everything granted. Scenarios 1 and 3 shape
 the design.
 
 ## Three relations, not one
@@ -46,7 +45,7 @@ decides everything. The scenarios pull apart three different things:
    - **deterministic only:** apps, commands and code; no model sees the words.
 2. **Disclosure:** where a message's contents may flow. Routing a message to a session discloses it
    to whoever runs that session (below), to the model provider under the plan's terms, to everyone
-   who may instruct the session, and to the session's context for as long as the context lives. A
+   who may direct the session, and to the session's context for as long as the context lives. A
    message the session treats as data is still disclosed.
 3. **Spend:** who can make a model run, and on whose plan. A message treated as data costs tokens
    all the same; "deterministic only" is the level that spends nothing.
@@ -61,45 +60,67 @@ decides everything. The scenarios pull apart three different things:
 ## Principals
 
 - **The bot owner (operator):** holds the bot token, runs the bot's front (below) and sets the
-  bot-wide settings. Grants anything.
-- **The plan owner (supplier side):** has an account with a model provider and binds it to
-  sessions. The provider charges them.
-- **The session operator:** whoever controls a session's harness and the machine it runs on. In
-  scenario 1, a member's agent runs on the member's own computer: whatever is routed to it, the
-  member can read, whatever the bot owner meant. In scenario 2, the employee operates the session
-  and the company owns the plan, which is the case credential custody is for: the session uses the
-  plan without holding its key.
-- **People:** Telegram users, each with grants in one or more tenants.
+  bot-wide settings. Grants anything on the bot. They are the principal only for what is theirs:
+  the bot, the router, the bot's settings.
+- **The plan owner:** has an account with a model provider, and the plan is in some
+  [custodian](credential-custody.md)'s custody. The provider charges them. **Ownership is per
+  plan**: one custodian may hold plans of several owners, and none of them need be the bot owner.
+- **People:** Telegram users, each with grants in one or more tenants. A person who gives a session
+  instructions without running it (a sandbox's creator, a company's employee) is a **director**:
+  they hold a grant on the session, not the session itself.
 
-The first rule follows from the session operator: **a route to a session exists only when the bot
-owner's routing sends there and the session's operator accepts it.** The bot owner can't push work
-(and spend) onto a member's session without the member's consent, and a member's session can't
-take traffic the bot owner didn't route to it.
+Every principal is **a Telegram identity**: grants, budgets and attribution name people, and a
+principal known only as `user@host` can't take part in them. Machines are authenticated, not
+principals.
 
-### Who the operator is
+### A session's principal
 
-An operator is **a Telegram person**, as every other principal is: grants, budgets and attribution
-name people, and an operator known only as `user@host` can't take part in them. Today a session
-is known by its transport (the OS user on the socket, `user@host` through the relay, a sandbox's
-profile and creator), and the bot owner vouches for all of it, which is exactly what an operator's
-consent can't rest on.
+- **A headless session** (a runner's) runs on a plan; its principal is **the plan's owner**. The
+  session's incoming permissions (below) are theirs, so whoever pays decides who may cause spend.
+- **An interactive session** has no plan of teleclaude's (its harness's own login); its principal
+  is the person its key is paired with, recorded in that user's configuration per connected bot.
+- **The rule:** a route to a session exists only when the bot owner's routing sends there and the
+  session's principal permits it. The bot owner can't push work (and spend) onto someone's plan
+  without their consent, and a session can't take traffic the bot owner didn't route to it.
 
-- **A key per machine and OS user.** The `teleclaude` runner or command on the operator's machine
-  makes a key pair once for that OS user there; every session it starts there presents it when it
+**Incoming permissions** are kept simple: per person, role or tenant, one of
+
+- `direct`: their words are instructions to the session;
+- `converse`: their words reach the session as data; it answers within its policy;
+- `triage`: a small model answers them, and the session sees only what it escalates;
+- `delegate`: `direct` or `converse`, handled by a sub-agent.
+
+Capabilities such as images aren't among them: people don't call them; a session or a program uses
+them for someone, and the use is attributed to that person.
+
+The company of scenario 2 fits without more: its plans are in its own custody and run on its own
+machines, so the company is the plan owner and runs the sessions; its employees get a Telegram
+interface to them as directors, as a sandbox's creators do. Even where an employee drives a
+session on their own machine, what that session sees is no disclosure beyond what the company
+trusts them with.
+
+### Pairing
+
+A person proves they hold a key by pairing it in Telegram; the key proves the machine.
+
+- **Keys belong to a person**, and a person may hold several. A key is made per machine and OS user
+  by the `teleclaude` runner or command there; every session started there presents it when it
   attaches (over the relay, the same key can be the SSH one).
-- **Pairing, in Telegram.** The runner shows a one-time link (`t.me/<bot>?start=pair-…`); the
-  operator opens it in their own Telegram account and confirms. The switchboard records the key
-  against their Telegram id. Telegram proves the person, the key proves the machine; the bot owner
-  takes no part beyond allowing pairing on the bot.
-- **A session's operator** is the person its key is paired with: what the session accepts and the
-  plan it binds are theirs. Revoking a pairing (by the person or the bot owner, from Telegram) drops
-  every session presenting that key.
-- **Local sessions are the bot owner's.** A session of the switchboard's own OS user on its private
-  socket needs no pairing: there the bot's operator and the session's operator are the same person.
-- **Operator and director differ.** The operator controls the machine and so sees what arrives;
-  the director gives the instructions (holds `instruct`). A sandbox in a container on the bot
-  owner's host is operated by the bot owner and directed by its creator. Disclosure and spend are
-  the operator's consent, because only the operator can read what arrives.
+- **Pair:** the runner shows a one-time link (`t.me/<bot>?start=pair-…`); the person opens it in
+  their own Telegram account and confirms. The switchboard records the key against their Telegram
+  id. The bot owner takes no part beyond allowing pairing on the bot.
+- **Plans:** a plan's owner is confirmed in Telegram the same way when the plan is added to custody;
+  the custodian then vouches which plan a session runs on.
+- **Enrol another machine** without pairing it by hand: from an already-paired machine
+  (`teleclaude pair add`) or a pairing link, approved with one tap in Telegram.
+- **Share:** an owner may put the same key on several machines (a fleet); that is their choice, and
+  the switchboard sees the person either way.
+- **Rotate:** `teleclaude pair rotate` makes a new key, registers it with the old one, and revokes
+  the old one after an overlap (its length to be measured, not guessed).
+- **Revoke:** from Telegram, by the person, or by the bot owner for their bot; every session
+  presenting the key drops off.
+- **Local sessions** of the switchboard's own OS user on its private socket need no pairing when
+  the bot owner is also their principal (the plan's owner, or the person at the terminal).
 
 ## Tenants
 
@@ -185,9 +206,7 @@ it is not written in one before then.
 A grant gives a **subject** (a person, a chat, a group) a **right** on an **object** (a session, a
 role, an app, a tenant):
 
-- `instruct`: the subject's words are instructions to the object;
-- `converse`: the subject's words reach the object as data; it answers, and acts only under its
-  policy (below);
+- `direct`, `converse`, `triage`, `delegate`: as a session's [incoming permissions](#a-sessions-principal);
 - `use`: apps and commands, no model.
 
 **Delegation by attenuation:** a principal grants at most what it holds, and only within its
@@ -196,7 +215,7 @@ the tenant; a plan owner grants spend on their own plan; a creator in a sandbox 
 apps.
 
 **Policy for absent principals.** In scenario 3 nobody with authority watches the sessions. Today's
-rule, "anything outward needs the owner", becomes "anything outward needs someone with `instruct`
+rule, "anything outward needs the owner", becomes "anything outward needs someone with `direct`
 on the session, or a policy one of them wrote": per tenant, the tools a session may use for people
 it only converses with, and what it may say to whom.
 
@@ -241,14 +260,14 @@ is):
   whether app-level people's messages are collected by the knowledge extension is the tenant's
   disclosure policy.
 - **Sending as the owner ([envoy-send](envoy-send.md)):** sending as the owner's account is
-  `instruct` on that account; nobody reaches it through `converse`.
+  `direct` on that account; nobody reaches it through `converse`.
 - **Guest mode ([guest-mode](guest-mode.md)):** the summoner's grant decides whether the summons is
   an instruction or data; "only what both people are entitled to see" (decision 15) is the
   intersection of two disclosure sets; the switch for the owner's secretary chats is a disclosure
   policy.
 - **Probation, collection in `collect: all` chats:** authority and disclosure policy, per tenant.
-- **Other OS users' sessions (`share.trusted`):** the session operator relation, with grants
-  instead of trusted-or-not.
+- **Other OS users' sessions (`share.trusted`):** sessions with a paired principal and incoming
+  permissions, instead of trusted-or-not.
 
 ## Order of work
 
@@ -256,15 +275,15 @@ Nothing is built until the model is agreed. Then, roughly:
 
 1. The accounting record on every model run (plan, attributed principal, tenant, app, session),
    in today's single-tenant switchboard: it changes no behaviour and every later step needs it.
-2. Grants and the session operator's acceptance, in one tenant: scenario 1 on today's architecture.
+2. Pairing, grants and sessions' incoming permissions, in one tenant: scenario 1 on today's architecture.
 3. The router and a switchboard per tenant: scenario 3.
 
 ## Decisions
 
 The owner's answers so far (23 December 2026):
 
-1. **The session operator is a principal.** A session's operator takes part in deciding what is
-   routed to it.
+1. **A session's principal takes part in deciding what is routed to it** (first framed as the
+   session operator; refined by decisions 6 to 9).
 2. **A switchboard per tenant**, for isolation, behind a router that owns the bot's single stream
    of updates and does tenant routing, spam control, owner routing and self-service. Its
    performance is to be measured; a faster language is an option, not a plan.
@@ -273,23 +292,26 @@ The owner's answers so far (23 December 2026):
 4. **Write-up first**: this document.
 5. **An app's model use is attributed to the app's owner**, and allowing an app to use models is
    the app owner's decision.
-6. **An operator is a Telegram identity**, proven by pairing a machine key through Telegram.
-7. **The key is per machine and OS user**, shared by the sessions started there.
-8. **Local sessions need no pairing**: for them the bot's operator and the session's operator are
-   the same.
+6. **Every principal is a Telegram identity**, proven by pairing keys through Telegram; machines
+   are authenticated, not principals.
+7. **A key is per machine and OS user**; a person may hold several, with enrolment, sharing,
+   rotation and revocation.
+8. **Ownership is per plan.** A headless session's principal is its plan's owner; an interactive
+   session's is the person paired in the user's configuration, per connected bot. The bot owner
+   and a plan's owner may differ, and one custodian may hold plans of several owners.
+9. **Incoming permissions are `direct`, `converse`, `triage` and `delegate`**; capabilities are
+   used by sessions and programs, not called by people. In scenario 2 the company is the plan
+   owner and runs the sessions; employees are directors, and what they see is no disclosure issue.
 
 ## Open questions
 
-1. **Accepting routes:** how a session operator states what they accept (per role, per person, per
-   tenant, with budgets), where the statement lives (the session's project, the operator's own
-   configuration), and the default for an operator who states nothing.
-2. **A person in several tenants:** how they choose, and what the router does with a message that
+1. **A person in several tenants:** how they choose, and what the router does with a message that
    names none.
-3. **The router and the token:** does each tenant's switchboard hold the bot token (to send and to
+2. **The router and the token:** does each tenant's switchboard hold the bot token (to send and to
    check Mini App launches), or does only the router, sending for everyone?
-4. **Tenant creation:** by the operator only, or self-service with sign-up (and payment) through the
+3. **Tenant creation:** by the operator only, or self-service with sign-up (and payment) through the
    router.
-5. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
+4. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
    owner's default rather than the bot's rule.
-6. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
+5. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
    facts) may be learnt from several tenants' data, and on whose consent.
