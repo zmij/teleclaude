@@ -497,9 +497,16 @@ In your private chat with the bot:
    mentions and replies in groups do) or `/allow both`. Sending the command right after forwarding
    works too.
 
+`/allow app` gives **app-level access** instead: the person may open the [Mini Apps](apps.md)
+whose access admits it (`app: true`), and nothing else. Their messages and mentions are still
+refused as a stranger's, nothing of theirs reaches a session, and they never get the bot's AI (an
+app's model routes and image generation refuse them); see
+[App-level access](apps.md#app-level-access).
+
 Or pick the person instead of forwarding: `/allow` alone shows a keyboard with Telegram's user
-picker, one button per choice (private-chat access, group access, both, or a peer bot); `/allow dm`,
-`/allow group`, `/allow both` and `/allow bot` with no one named show the one button. Pressing a
+picker, one button per choice (private-chat access, group access, both, Mini Apps only, or a peer
+bot); `/allow dm`, `/allow group`, `/allow both`, `/allow app` and `/allow bot` with no one named
+show the one button. Pressing a
 button opens the picker, where you choose up to ten people (or bots, for the peer button) from your
 chats and contacts. They get the access the button named, exactly as `/allow` gives it, and the
 keyboard goes away. The bot gets each person's id, name and username from Telegram: no need for
@@ -507,8 +514,8 @@ them to write to the bot first. Once one of a keyboard's buttons is used, the ot
 work (the bot says the request is no longer open); an unanswered keyboard lasts a day, or until the
 switchboard restarts, so send `/allow` again then.
 
-`/revoke` (or `/revoke dm`, `/revoke group`) removes access the same way, and `/users` lists who has
-it. If someone hides their account when forwarded, use their numeric ID instead:
+`/revoke` removes access the same way (all of it, app-level access too; `/revoke dm`,
+`/revoke group` or `/revoke app` one kind), and `/users` lists who has it. If someone hides their account when forwarded, use their numeric ID instead:
 `/allow dm 123456789`, or their `@username` if they wrote where the bot could see it. Other bots
 are allowed as peers instead (`/allow bot @their_bot`): see [Peer bots](peers.md). `/info` shows the bot's settings (privacy mode, groups, threads, bot
 management) and its role and admin rights in each group it has recently seen messages from.
@@ -518,9 +525,9 @@ management) and its role and admin rights in each group it has recently seen mes
 The attached session can manage the same list with the `access` tool (`ctl access`):
 
 - `list` shows the people with access (and their scopes) and the peer bots, at once.
-- `revoke` takes access away at once (`scope` dm, group or both, the default), and the bot tells you
-  with a silent message who changed what.
-- `allow` only asks: the bot sends you a message in your private chat naming the person (id and
+- `revoke` takes access away at once (`scope` dm, group, both or app; without one, all of it), and
+  the bot tells you with a silent message who changed what.
+- `allow` (`scope` dm, group, both or app, the app-level access above) only asks: the bot sends you a message in your private chat naming the person (id and
   @username), the access asked for and the session asking, with **Allow** and **Decline** buttons.
   Nothing changes unless you press Allow; the request lapses after 10 minutes, like other
   confirmations, and the session hears how it ended. This holds even with `confirm: never`: anything

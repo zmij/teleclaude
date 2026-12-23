@@ -6817,6 +6817,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       store: store.apps,
       ownerId: bot.ownerId,
       accessOf: (userId) => store.accessOf(userId, bot.ownerId),
+      standingOf: (userId) => store.standingOf(userId, bot.ownerId),
       isMember: async (chatId, userId) =>
         ["creator", "administrator", "member", "restricted"].includes(
           await telegram.memberStatus(chatId, userId),

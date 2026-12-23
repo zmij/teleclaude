@@ -958,6 +958,7 @@ describe("access requests", () => {
       who: "@friend",
       scope: "dm",
     });
+    expect(access({ action: "allow", who: "123", scope: "app" })).toMatchObject({ scope: "app" });
     expect(access({ action: "revoke", who: "123", target: "bot" })).toMatchObject({
       who: "123",
       target: "bot",
@@ -974,6 +975,7 @@ describe("access requests", () => {
     [{ action: "allow", who: "1", scope: "all" }, /scope must be one of/],
     [{ action: "allow", who: "1", target: "group" }, /target must be one of/],
     [{ action: "allow", who: "1", target: "bot", scope: "dm" }, /only be peers in groups/],
+    [{ action: "allow", who: "1", target: "bot", scope: "app" }, /only be peers in groups/],
   ])("refuses %j", (body, error) => {
     expect(() => access(body)).toThrow(error);
   });

@@ -765,7 +765,7 @@ telegram:
         keep-uploads: 14d # optional: uploaded files are deleted this long after they came; default 14d
         secret-folders: [~/.config/myapp] # optional: folders a secret link (secret_link) may write into besides the bot's secrets folder; absolute or ~/; default none
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
-        board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), public or {users, dm, group, chats}
+        board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), any, public or {users, dm, group, app, chats}
         # optional on a permanent app, to serve a folder (an example clone, say) without editing it
         # (docs/apps.md#using-an-example-folder-as-it-is):
         #   manifest: { routes: { github: { handler: { repo: owner/repo } } } } # a JSON merge patch over its app.json

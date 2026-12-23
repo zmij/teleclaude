@@ -647,7 +647,7 @@ describe("Secretary", () => {
     db.close();
     store = MessageStore.open(file);
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     check.close();
     store.business.record(
       {
@@ -1517,7 +1517,7 @@ describe("the business tables", () => {
       expect(store.settings.lastBotId()).toBe(7);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -1546,7 +1546,7 @@ describe("the business tables", () => {
       expect(store.business.connections()).toHaveLength(1);
       store.close();
       const check = new DatabaseSync(file, { readOnly: true });
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
       check.close();
     } finally {
       await rm(dir, { recursive: true, force: true });

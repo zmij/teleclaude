@@ -374,15 +374,53 @@ stored.
 
 `access` (in the manifest or on `app_publish`; the tool's value wins):
 
-| `access`                                                        | Who                                                                                                          |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `"owner"` (default)                                             | the bot's owner                                                                                              |
-| `{ "users": [...], "dm": bool, "group": bool, "chats": [...] }` | the owner, plus the listed ids, everyone with DM or group access, members of these groups                    |
-| `"public"`                                                      | anyone with the URL, without a link; **permanent apps only**; files and `GET` static-json routes; no storage |
+| `access`                                                                     | Who                                                                                                                                                        |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"owner"` (default)                                                          | the bot's owner                                                                                                                                            |
+| `{ "users": [...], "dm": bool, "group": bool, "app": bool, "chats": [...] }` | the owner, plus the listed ids, everyone with DM (`dm`) or group (`group`) access, everyone with app-level access or more (`app`), members of these groups |
+| `"any"`                                                                      | any Telegram user Telegram signs in (a Mini App launch, or an entry link the bot sent them); storage, server code and every route as usual                 |
+| `"public"`                                                                   | anyone with the URL, without a link; **permanent apps only**; files and `GET` static-json routes; no storage                                               |
 
-People without any access to the bot are refused even when listed by id: an app never widens the
-bot's allowlist. Access is checked on every request, so revoking someone's access (or narrowing
-the app's) ends their session.
+The app's own lists are explicit grants: a person named in `users`, or a member of one of its
+`chats`, may open it even without any access to the bot, and so may anyone at all with `any`.
+`dm`, `group` and `app` go by the person's access to the bot: `dm` and `group` need that access,
+`app` takes anyone with [app-level access](#app-level-access) or more (DM or group access, a
+creator). Getting into an app gives nothing else: such people's messages to the bot are still
+refused as a stranger's, and they get [no AI](#no-ai-for-app-level-people). Access is checked on
+every request, so revoking someone's access (or narrowing the app's) ends their session.
+
+`any` is open to the whole of Telegram: whoever gets hold of a link can sign in. Set the app's
+limits for that: `storage-bytes` caps what its storage holds, and each route's `limits` (`rate`,
+`body`) what one person may send; nothing else limits strangers. Sandbox sessions can't publish
+an app with `any` or `app`.
+
+### App-level access
+
+The owner gives a person app-level access with `/allow app` (forward one of their messages and
+reply, or `/allow app <id>`; `/revoke app` takes it away, and a bare `/revoke` takes everything),
+or a session asks for it with the `access` tool's `scope: app` (the owner confirms in Telegram).
+It lets them open the apps whose access says `app: true` (and those that name them), and nothing
+else: their messages and mentions are handled as a stranger's and never reach a session, the
+knowledge extension and everything else that goes by access treat them as strangers, and they get
+no AI. It is for people outside
+the bot's circle who should be able to use an app, such as friends invited to a game.
+
+### Standing
+
+Besides how a person got into the app (`access` above, in `whoami` as `user.access`), the
+switchboard tells pages and server code their **standing** with the bot, whichever way they got
+in: `owner`, `creator` (in the bot's `creators:`), `dm`, `group`, `both`, `app` (app-level access
+alone) or `none`. Pages get it as `user.standing` from `whoami`; server code as
+`tc.invocation.user.standing`. Public visitors have none.
+
+### No AI for app-level people
+
+People whose standing is `app` or `none` never reach the bot's models through an app, however they
+got in (the app's lists or `any`): its model routes (`triage`, `delegate`, `agent`) and image
+generation answer **403 with the code `ai_not_allowed`** at once, without asking the owner. Show
+them something that works without a model (an app's `user.standing` says it before they try).
+There is no grant for it. The owner, creators and people with DM or group access keep the usual
+rules (route access, the per-person grants of [Images](#images)).
 
 ## The manifest
 
@@ -845,6 +883,8 @@ is the `route:` key of a type's handler.
 - `delegate`: a helper agent with only `app_answer` and `app_push` (for its own app) answers (one per app and route, started when
   the first request comes); if it can't start, the session answers.
 - `agent`: the session itself answers.
+- Whoever answers, people with app-level access or none get 403 `ai_not_allowed` before anything
+  reaches a model ([no AI](#no-ai-for-app-level-people)).
 - `instructions` (up to 8000 characters) or `instructions-file` (one of the app's files, read from
   the version served; it is served like the app's other files): what the requests mean and how to
   answer. `triage` and `delegate` need them. They are guidance from the manifest, never the
@@ -960,11 +1000,16 @@ await run({
 **What a run gets.** `tc.invocation`, with `kind` `app-request`:
 
 - `user`: the person the switchboard verified (an entry link's session, or Telegram's signed
-  launch data): `id`, `access`, and `name` and `username` when Telegram showed them;
+  launch data): `id`, `access` (how they got into the app), `standing` (their
+  [standing](#standing) with the bot: `app` and `none` get no AI), and `name` and `username` when
+  Telegram showed them;
 - `app`: `id`, `title`, `version`, `url`, the `route`, `method`, `path` (after the route's name),
   `query`, `body` (the POST's JSON), and `request`, the request's id in the switchboard's log;
   for a launch from a direct link, `chatType` and `chatInstance` (Telegram's, for the chat it was
-  tapped in); and `chatVia`, where `chat` came from: `link` or `telegram`;
+  tapped in); `chatVia`, where `chat` came from: `link` or `telegram`; and `param`, the launch's
+  start parameter, as `whoami` gives the page: from Telegram's signed launch data or the bot's own
+  entry link, so a room code in it is what the link said (though anyone the link reached may use
+  it);
 - `chat`: the chat the app was opened from (`id`, `type`), and `thread`, its topic: from the token
   of the link the bot posted there ([Links that know their chat](#links-that-know-their-chat);
   `chatVia: "link"`, with the topic when it was posted in one), or from Telegram's launch data
@@ -1035,7 +1080,8 @@ const result = await app.images.generate({
 ```
 
 - An app without `"images": true` gets 403 (`forbidden`); a bot without the extension answers 503
-  (`unavailable`). Public visitors can't call it: there is nobody to attribute the call to.
+  (`unavailable`). Public visitors can't call it: there is nobody to attribute the call to. People
+  with app-level access or none get 403 `ai_not_allowed` ([no AI](#no-ai-for-app-level-people)).
 - Each call goes through the owner's per-person grants for the person who asked, as a session's
   does ([Images: permission](images.md#permission)). A denial rejects with `forbidden` (the
   body's code `denied`, or `timed_out` when the owner didn't answer in time); `unavailable` and
@@ -1139,7 +1185,7 @@ apps:
       mount: /board/
       dir: ~/sites/board
       title: Board
-      access: public # owner (default), public, or {users, dm, group, chats}
+      access: public # owner (default), any, public, or {users, dm, group, app, chats}
 ```
 
 The switchboard takes a snapshot of each folder at start-up and on `apps` with `action: reload`; it
@@ -1229,13 +1275,15 @@ const diff = await app.api.call("diff");
 
 - `connect()` finds the app's mount, asks `<mount>_tc/whoami`, and returns the app, its version,
   the person and the link's `param`, if any. The person: `user.access` (`owner`, `dm`, `group`,
-  `both`, `chat`, `user` or `public`: how they may open the app), `user.id` (absent when the
+  `both`, `app`, `chat`, `user`, `any` or `public`: how they may open the app), `user.standing`
+  (their [standing](#standing) with the bot; absent for public visitors), `user.id` (absent when the
   switchboard doesn't know who opened the page), and `user.firstName` / `user.username` when the bot has
   seen them, from Telegram's launch data or the person's messages: display only, never trust them.
   `telegram` says whether the page runs inside Telegram, and `isolation` which kind of app it is.
 - `api.call(route, body?, options?)` calls a route (`options`: `method`, `path`, `timeoutMs`,
   `signal`); errors are `AppError` with a `code` (`bad_request`, `unauthorized`, `forbidden`,
-  `not_found`, `gone`, `too_large`, `unprocessable`, `rate_limited`, `unavailable`, `timeout` or
+  `not_found`, `gone`, `too_large`, `unprocessable`, `rate_limited`, `unavailable`, `timeout`,
+  `ai_not_allowed` ([no AI](#no-ai-for-app-level-people)) or
   `server`), the HTTP `status` (0 when the request never got an answer), `retryAfter` (seconds,
   when the switchboard says) and, for a model's refusal, its `body`. An async model route's
   answer is awaited by itself, up to `timeoutMs` or 10 minutes: it comes as an event, and

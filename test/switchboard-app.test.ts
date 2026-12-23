@@ -3610,9 +3610,11 @@ describe("switchboard with Telegram, store and sessions", () => {
         "Pick: private chat access",
         "Pick: group access",
         "Pick: both",
+        "Pick: Mini Apps only",
         "Pick a peer bot",
       ]);
       expect(buttons.map((button) => button.request_users.user_is_bot)).toEqual([
+        false,
         false,
         false,
         false,
@@ -3635,6 +3637,39 @@ describe("switchboard with Telegram, store and sessions", () => {
       await telegram.receive(shared(OWNER, dmOnly, [{ user_id: 2002 }]));
       expect(telegram.sent.at(-1)?.text).toMatch(/no longer open/);
       expect(store.access(OWNER).dmUsers.has(2002)).toBe(false);
+    });
+
+    it("gives app-level access with /allow app, which routes nothing of theirs", async () => {
+      const events = await attachedSession("a");
+      await telegram.receive({
+        ...dm(OWNER, "/allow app 2004"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      expect(telegram.sent.at(-1)?.text).toMatch(/^2004 now has app-level access/);
+      expect(store.standingOf(2004, OWNER)).toBe("app");
+      // Everything that goes by access sees a stranger.
+      expect(store.accessOf(2004, OWNER)).toBe("none");
+      expect(store.access(OWNER).dmUsers.has(2004)).toBe(false);
+      expect(store.access(OWNER).groupUsers.has(2004)).toBe(false);
+      await telegram.receive(dm(2004, "hello, can I come in?"));
+      await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toBe(REFUSAL));
+      expect(events.filter((event) => event.type === "message" && event.from?.id === 2004)).toEqual(
+        [],
+      );
+      // /users lists it; a bare /revoke takes it away.
+      await telegram.receive({
+        ...dm(OWNER, "/users"),
+        entities: [{ type: "bot_command", offset: 0, length: 6 }],
+      });
+      expect(telegram.sent.at(-1)?.text).toContain("2004: app (Mini Apps only)");
+      await telegram.receive({
+        ...dm(OWNER, "/revoke 2004"),
+        entities: [{ type: "bot_command", offset: 0, length: 7 }],
+      });
+      expect(telegram.sent.at(-1)?.text).toBe(
+        "Revoked private-chat and group and app-level access for 2004.",
+      );
+      expect(store.standingOf(2004, OWNER)).toBe("none");
     });
 
     it("keeps /allow with a forwarded message or an id as it was", async () => {
@@ -12336,6 +12371,30 @@ lines.on("line", async (line) => {
       expect(store.grants()).toContainEqual(
         expect.objectContaining({ userId: NEWCOMER, dm: true, group: true }),
       );
+    });
+
+    it("asks the owner for app-level access, lists it, and takes it away with a bare revoke", async () => {
+      const events = await attachedSession("a");
+      const reply = await access({ action: "allow", who: String(NEWCOMER), scope: "app" });
+      expect(reply.access).toMatchObject({ status: "pending" });
+      expect(telegram.sent.at(-1)?.text).toMatch(
+        /give \(id 1010\) app-level access: they may open the Mini Apps/,
+      );
+      const { messageId, yes } = confirmation();
+      await telegram.press(pressAs("u1", OWNER, messageId, yes));
+      await vi.waitFor(() => expect(results(events)).toHaveLength(1));
+      expect(store.standingOf(NEWCOMER, OWNER)).toBe("app");
+      expect(store.accessOf(NEWCOMER, OWNER)).toBe("none");
+      const listed = await access({ action: "list", target: "user" });
+      expect(listed.access?.status === "done" ? listed.access.entries : []).toContainEqual(
+        expect.objectContaining({ id: NEWCOMER, scopes: ["app"] }),
+      );
+      // `both` is DM and group: app-level access stays; no scope takes everything.
+      await access({ action: "revoke", who: String(NEWCOMER), scope: "both" });
+      expect(store.standingOf(NEWCOMER, OWNER)).toBe("app");
+      const gone = await access({ action: "revoke", who: String(NEWCOMER) });
+      expect(gone.access?.summary).toMatch(/revoked .*app-level access/);
+      expect(store.standingOf(NEWCOMER, OWNER)).toBe("none");
     });
 
     it("asks only for the access a person lacks, and not at all when they have it", async () => {

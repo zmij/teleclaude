@@ -608,6 +608,17 @@ describe("parseAccess, parseExpires, parseBytes", () => {
       group: true,
       chats: [-100],
     });
+    expect(parseAccess("any")).toBe("any");
+    expect(parseAccess({ users: [1], app: true })).toEqual({
+      users: [1],
+      dm: false,
+      group: false,
+      app: true,
+      chats: [],
+    });
+    // app: false is the same as leaving it out.
+    expect(parseAccess({ app: false })).toEqual({ users: [], dm: false, group: false, chats: [] });
+    expect(parseAccess({ app: "yes" })).toHaveProperty("error");
     expect(parseAccess({ users: [-1] })).toHaveProperty("error");
     expect(parseAccess({ chats: [5] })).toHaveProperty("error");
     expect(parseAccess({ everyone: true })).toHaveProperty("error");

@@ -138,10 +138,10 @@ export type AdminAction =
   // Built by the switchboard for the access request, never parsed from a session's admin request.
   | {
       kind: "grant-access";
-      /** A person (dm and/or group access) or a peer bot (group only). */
+      /** A person (dm, group and/or app access) or a peer bot (group only). */
       target: "user" | "bot";
       userId: number;
-      scopes: ("dm" | "group")[];
+      scopes: ("dm" | "group" | "app")[];
       name?: string;
       username?: string;
       /** Stored messages show it is a bot. */
@@ -510,7 +510,14 @@ export function describeAction(action: AdminAction, chat: string): string {
           "the bot will reach the session, as data"
         );
       }
-      const scopes = action.scopes
+      const routed = action.scopes.filter((scope) => scope !== "app");
+      if (routed.length === 0) {
+        return (
+          `give ${who} app-level access: they may open the Mini Apps that admit it, nothing ` +
+          "else (their messages stay refused, and they get no AI)"
+        );
+      }
+      const scopes = routed
         .map((scope) => (scope === "dm" ? "private-message" : "group"))
         .join(" and ");
       return `give ${who} ${scopes} access: their messages to the bot will reach the session`;

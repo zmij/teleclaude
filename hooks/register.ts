@@ -1054,7 +1054,7 @@ interface CtlResult {
       id: number;
       name?: string;
       username?: string;
-      scopes: ("dm" | "group")[];
+      scopes: ("dm" | "group" | "app")[];
       bot?: true;
       creator?: true;
       since: number;

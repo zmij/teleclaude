@@ -57,7 +57,7 @@ describe("spam filter marks in the store", () => {
     store.close();
 
     const check = new DatabaseSync(file);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 83 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 84 });
     for (const table of ["messages", "business_messages"]) {
       expect(columns(check, table)).toEqual(expect.arrayContaining(SCREEN_COLUMNS));
     }

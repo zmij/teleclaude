@@ -73,7 +73,7 @@ export async function handleAccessRequest(
     return revoke(deps, who, isBot, ask.scope);
   }
   if (isBot) {
-    if (ask.scope === "dm" || ask.scope === "both") {
+    if (ask.scope === "dm" || ask.scope === "both" || ask.scope === "app") {
       throw new AccessRefusal("bots can only be peers in groups (scope group)");
     }
     if (deps.store.isPeer(who.id)) {
@@ -94,7 +94,7 @@ export async function handleAccessRequest(
     );
   }
   if (ask.scope === undefined) {
-    throw new AccessRefusal("say which access to grant a person: scope dm, group or both");
+    throw new AccessRefusal("say which access to grant a person: scope dm, group, both or app");
   }
   if (deps.store.seenAsBot(who.id)) {
     throw new AccessRefusal(`${describe(who)} is a bot: allow it as a peer (target bot) instead`);
@@ -144,8 +144,9 @@ async function revoke(
     }
     summary = `${describe(target)} is no longer a peer bot`;
   } else {
+    // No scope takes all of it away, app-level access too; `both` is DM and group.
     const scopes: AccessScope[] =
-      scope === undefined || scope === "both" ? ["dm", "group"] : [scope];
+      scope === undefined ? ["dm", "group", "app"] : scope === "both" ? ["dm", "group"] : [scope];
     const known = deps.store.grants().find((grant) => grant.userId === who.id);
     const target = known === undefined ? who : { ...who, ...named(known) };
     const changed = scopes.map((s) => deps.store.revoke(who.id, s)).some(Boolean);
@@ -194,6 +195,7 @@ export function listAccess(store: AccessStore, target?: AccessAsk["target"]): Ac
           scopes: [
             ...(grant.dm ? ["dm" as const] : []),
             ...(grant.group ? ["group" as const] : []),
+            ...(grant.app === true ? ["app" as const] : []),
           ],
           ...(grant.creator === true && { creator: true as const }),
           since: grant.updatedAt,
@@ -248,7 +250,7 @@ function fromPeer(peer: { botId: number; name?: string; username?: string }): Gr
 }
 
 function scopeName(scope: AccessScope): string {
-  return scope === "dm" ? "private-message" : "group";
+  return scope === "dm" ? "private-message" : scope === "app" ? "app-level" : "group";
 }
 
 function describe(who: Grantee): string {

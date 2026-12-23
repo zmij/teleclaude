@@ -471,17 +471,24 @@ const SCOPE_WORDS: Record<string, AccessScope[]> = {
   groups: ["group"],
   both: ["dm", "group"],
   all: ["dm", "group"],
+  // App-level access: the Mini Apps that admit it, never routing, knowledge or AI.
+  app: ["app"],
+  apps: ["app"],
 };
+
+/** What /revoke takes away when it names no scope (or says all): everything, app-level access too. */
+const EVERY_SCOPE: AccessScope[] = ["dm", "group", "app"];
 
 const ALLOW_USAGE =
   "Forward a message from the person to me, then reply to it with /allow dm, /allow group or " +
   "/allow both. If they hide their account when forwarded, use /allow dm <their numeric ID> " +
-  "(or their @username, if they wrote where I could see it). For another bot, use " +
+  "(or their @username, if they wrote where I could see it). /allow app gives app-level access: " +
+  "the Mini Apps that admit it, and nothing else (no messages, no AI). For another bot, use " +
   "/allow bot @its_username (or its numeric ID), or forward one of its messages and reply /allow group.";
 
 const REVOKE_USAGE =
   "Forward a message from the person to me and reply to it with /revoke (or /revoke dm, " +
-  "/revoke group), or use /revoke <their numeric ID or @username>. For a peer bot: /revoke bot @its_username.";
+  "/revoke group, /revoke app), or use /revoke <their numeric ID or @username>. For a peer bot: /revoke bot @its_username.";
 
 /** Words that make /allow and /revoke about a peer bot. */
 const PEER_WORDS = new Set(["bot", "bots", "peer", "peers"]);
@@ -519,6 +526,9 @@ function grantTo(
     if (grant !== "peer" && grant.includes("dm")) {
       return BOT_DM_REFUSAL;
     }
+    if (grant !== "peer" && grant.includes("app")) {
+      return "Bots don't open Mini Apps: app-level access is for people.";
+    }
     if (target.id === context.botId) {
       return "I cannot be my own peer.";
     }
@@ -532,6 +542,12 @@ function grantTo(
     context.store.grant(target, scope);
   }
   const what = grant.map(describeScope).join(" and ");
+  if (grant.length === 1 && grant[0] === "app") {
+    return (
+      `${describe(target)} now has app-level access: the Mini Apps whose access admits it ` +
+      "(app: true, or naming them). Their messages still don't reach the session, and they get no AI."
+    );
+  }
   return `${describe(target)} now has ${what} access.`;
 }
 
@@ -571,6 +587,7 @@ export function allowPicker(
         { text: "Pick: private chat access", grant: ["dm"] },
         { text: "Pick: group access", grant: ["group"] },
         { text: "Pick: both", grant: ["dm", "group"] },
+        { text: "Pick: Mini Apps only", grant: ["app"] },
         { text: "Pick a peer bot", grant: "peer" },
       ],
     };
@@ -626,7 +643,7 @@ function revoke(args: string, message: TgMessage, context: CommandContext): stri
   const words = args.toLowerCase().split(/\s+/).filter(Boolean);
   const asPeer = PEER_WORDS.has(words[0] ?? "");
   const named = asPeer ? undefined : SCOPE_WORDS[words[0] ?? ""];
-  const scopes: AccessScope[] = named ?? ["dm", "group"];
+  const scopes: AccessScope[] = named === undefined || words[0] === "all" ? EVERY_SCOPE : named;
   const target = findTarget(
     named === undefined && !asPeer ? words : words.slice(1),
     message,
@@ -648,7 +665,10 @@ function revoke(args: string, message: TgMessage, context: CommandContext): stri
   const known = context.store.grants().find((grant) => grant.userId === target.id);
   const changed = scopes.map((scope) => context.store.revoke(target.id, scope)).some(Boolean);
   const who = describe(known === undefined ? target : { ...target, ...fromGrant(known) });
-  const what = scopes.map(describeScope).join(" and ");
+  // Taking everything away names app-level access only when they had it.
+  const told =
+    scopes === EVERY_SCOPE && known?.app !== true ? ["dm" as const, "group" as const] : scopes;
+  const what = told.map(describeScope).join(" and ");
   if (context.store.hasConfiguredAccess(target.id)) {
     return (
       `${who} is a creator: their access comes from creators: in the bot's config. ` +
@@ -665,7 +685,13 @@ function listUsers(store: MessageStore): string {
     return "No one besides you has access.";
   }
   const lines = grants.map((grant) => {
-    const scopes = [grant.dm ? "DM" : "", grant.group ? "group" : ""].filter(Boolean).join(", ");
+    const scopes = [
+      grant.dm ? "DM" : "",
+      grant.group ? "group" : "",
+      grant.app === true ? "app (Mini Apps only)" : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
     const source = grant.creator === true ? " (from creators: in the config)" : "";
     return `• ${describe(fromGrant(grant))}: ${scopes}${source}`;
   });
@@ -747,5 +773,5 @@ function describe(user: Grantee): string {
 }
 
 function describeScope(scope: AccessScope): string {
-  return scope === "dm" ? "private-chat" : "group";
+  return scope === "dm" ? "private-chat" : scope === "app" ? "app-level" : "group";
 }

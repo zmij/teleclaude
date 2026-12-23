@@ -39,7 +39,7 @@ import {
   TICKET_TTL_MS,
 } from "../shared/apps.js";
 import type { CodeCommandSpec } from "../shared/code-commands.js";
-import type { SenderAccess } from "../shared/protocol.js";
+import type { SenderAccess, Standing } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { Attributes } from "../shared/telemetry/otlp.js";
 import type { Tracer } from "../shared/telemetry/traces.js";
@@ -84,8 +84,13 @@ import type { AppButtonTarget } from "./store.js";
  * scratch apps that expire or go unused. See docs/apps.md.
  */
 
-/** How the person asking got access to an app, as the switchboard decided. */
-export type OpenerAccess = "owner" | "dm" | "group" | "both" | "chat" | "user";
+/**
+ * How the person asking got access to an app, as the switchboard decided: the owner, their DM
+ * and/or group access (`dm`, `group`, `both`), app-level access or more (`app`, the access map's
+ * `app: true`), membership of a listed chat (`chat`), the app's `users` (`user`), or `any`
+ * (an app open to any Telegram user). Their standing with the bot is apart ({@link Standing}).
+ */
+export type OpenerAccess = "owner" | "dm" | "group" | "both" | "app" | "chat" | "user" | "any";
 
 /** Where an entry link goes; the switchboard sends it (app.ts), never a session. */
 export interface LinkDelivery {
@@ -136,6 +141,11 @@ export interface AppsDeps {
   store: AppStore;
   ownerId: number;
   accessOf: (userId: number) => SenderAccess;
+  /**
+   * A person's standing with the bot (creators and app-level access included); without it,
+   * what accessOf says (no creators, no app-level access).
+   */
+  standingOf?: (userId: number) => Standing;
   /** Whether a person is a member of a group (for `access.chats`); cached here 5 minutes. */
   isMember?: (chatId: number, userId: number) => Promise<boolean>;
   /** Sends an entry link; resolves with where it went, rejects with why not. */
@@ -206,6 +216,10 @@ export interface CodeRequest {
   /** The verified person (an entry link's session, or Telegram's signed launch data). */
   userId: number;
   access: OpenerAccess;
+  /** Their standing with the bot (docs/apps.md#standing); without it, worked out here. */
+  standing?: Standing;
+  /** The session's start parameter, as whoami gives it (signed, or the bot's own link's). */
+  param?: string;
   launch?: AppLaunchChat;
 }
 
@@ -599,12 +613,14 @@ export class AppsService {
           ...(launch?.chatType !== undefined && { chatType: launch.chatType }),
           ...(launch?.chatInstance !== undefined && { chatInstance: launch.chatInstance }),
           ...(launch?.chatVia !== undefined && { chatVia: launch.chatVia }),
+          ...(request.param !== undefined && { param: request.param }),
         },
         user: {
           id: request.userId,
           ...(names?.firstName !== undefined && { name: names.firstName }),
           ...(names?.username !== undefined && { username: names.username }),
           access: request.access,
+          standing: request.standing ?? this.standingOf(request.userId),
         },
         ...(openedFrom !== undefined && {
           chat: {
@@ -1415,17 +1431,32 @@ export class AppsService {
     }
   }
 
-  /** Whether (and how) a person may open an app; undefined: they may not. */
+  /** A person's standing with the bot (docs/apps.md#standing). */
+  standingOf(userId: number): Standing {
+    if (this.#deps.standingOf !== undefined) {
+      return this.#deps.standingOf(userId);
+    }
+    return this.#deps.accessOf(userId);
+  }
+
+  /**
+   * Whether (and how) a person may open an app; undefined: they may not. The app's own
+   * lists (`users`, `chats`) and `any` admit people whatever their access to the bot (they are
+   * explicit grants); `dm`, `group` and `app` need that standing (docs/apps.md#who-may-open-an-app).
+   */
   async openerAccess(access: AppAccess, userId: number): Promise<OpenerAccess | undefined> {
     const bot = this.#deps.accessOf(userId);
     if (bot === "owner") {
       return "owner";
     }
-    if (bot === "none" || access === "owner") {
+    if (access === "owner") {
       return undefined;
     }
+    if (access === "any") {
+      return "any";
+    }
     if (access === "public") {
-      return bot;
+      return bot === "none" ? undefined : bot;
     }
     if (access.users.includes(userId)) {
       return "user";
@@ -1435,6 +1466,10 @@ export class AppsService {
     }
     if (access.group && (bot === "group" || bot === "both")) {
       return "group";
+    }
+    // App-level access or more: anyone with access to the bot, a creator, or `/allow app`.
+    if (access.app === true && this.standingOf(userId) !== "none") {
+      return "app";
     }
     for (const chatId of access.chats) {
       if (await this.#isMember(chatId, userId)) {
@@ -2135,7 +2170,9 @@ export class AppsService {
   async identify(
     app: AppRecord,
     token: string,
-  ): Promise<{ session: AppSession; access: OpenerAccess; hash: string } | undefined> {
+  ): Promise<
+    { session: AppSession; access: OpenerAccess; standing: Standing; hash: string } | undefined
+  > {
     return this.identifyHash(app, hashToken(token));
   }
 
@@ -2143,7 +2180,9 @@ export class AppsService {
   async identifyHash(
     app: AppRecord,
     hash: string,
-  ): Promise<{ session: AppSession; access: OpenerAccess; hash: string } | undefined> {
+  ): Promise<
+    { session: AppSession; access: OpenerAccess; standing: Standing; hash: string } | undefined
+  > {
     const session = this.#deps.store.session(hash);
     const now = this.#now();
     if (session === undefined || session.app !== app.id) {
@@ -2163,7 +2202,7 @@ export class AppsService {
       this.#touched.set(key, now);
       this.#deps.store.slideSession(hash, now);
     }
-    return { session, access, hash };
+    return { session, access, standing: this.standingOf(session.userId), hash };
   }
 
   /** A sandboxed app's bearer token for a session, for the app's current version. */

@@ -30,6 +30,7 @@ import {
   type StorageRight,
   TC_SEGMENT,
 } from "../shared/apps.js";
+import { type Standing, standingMayUseModels } from "../shared/protocol.js";
 import { routeNames } from "../shared/routes.js";
 import { type AppAnswer, answerResponse } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
@@ -75,6 +76,8 @@ const TICKET = /^[A-Za-z0-9_-]{43}$/;
 interface Person {
   userId?: number;
   access: OpenerAccess | "public";
+  /** Their standing with the bot (identified people only; docs/apps.md#standing). */
+  standing?: Standing;
   param?: string;
   /** The session's hash, to check the person again while a stream is open. */
   hash?: string;
@@ -549,6 +552,7 @@ export class AppsHttp {
         person = {
           userId: identified.session.userId,
           access: identified.access,
+          standing: identified.standing,
           ...(identified.session.param !== undefined && { param: identified.session.param }),
           hash: identified.hash,
           ...(identified.session.telegram === true && { telegram: true }),
@@ -563,6 +567,7 @@ export class AppsHttp {
         person = {
           userId: identified.session.userId,
           access: identified.access,
+          standing: identified.standing,
           ...(identified.session.param !== undefined && { param: identified.session.param }),
           hash: identified.hash,
           ...(identified.session.telegram === true && { telegram: true }),
@@ -736,6 +741,7 @@ export class AppsHttp {
           ...(person.userId !== undefined && { id: person.userId }),
           ...(person.userId !== undefined && this.#apps.nameOf(person.userId)),
           access: person.access,
+          ...(person.standing !== undefined && { standing: person.standing }),
         },
         ...(person.param !== undefined && { param: person.param }),
         telegram: person.telegram === true,
@@ -787,11 +793,16 @@ export class AppsHttp {
       return;
     }
     const page = this.#pageAt(sub);
+    const tool = MODEL_TOOL_PAGES[sub.split("/")[0] ?? ""];
+    if (tool !== undefined && sub.includes("/") && !this.#mayUseModels(person)) {
+      // A model tool (image generation): never for app-level people and below.
+      json(res, 403, headers, AI_NOT_ALLOWED);
+      return;
+    }
     if (page?.session === true) {
       await this.#extensionPage(req, res, app, page, person, headers);
       return;
     }
-    const tool = MODEL_TOOL_PAGES[sub.split("/")[0] ?? ""];
     if (page === undefined && tool !== undefined && sub.includes("/")) {
       json(res, 503, headers, error("unavailable", `${tool} is not on for this bot`));
       return;
@@ -947,6 +958,8 @@ export class AppsHttp {
       ...(body !== undefined && { body }),
       userId: person.userId,
       access: person.access as OpenerAccess,
+      ...(person.standing !== undefined && { standing: person.standing }),
+      ...(person.param !== undefined && { param: person.param }),
       ...(person.launch !== undefined && { launch: person.launch }),
     });
     if (outcome === undefined) {
@@ -1123,6 +1136,18 @@ export class AppsHttp {
       isolation: app.spec.isolation,
       ...(app.spec.images === true && { images: true }),
     };
+  }
+
+  /**
+   * Whether a person may use the bot's models through an app (model routes, image generation):
+   * not app-level people and below, however they got in (docs/apps.md#no-ai). Unidentified
+   * visitors are refused by those routes themselves.
+   */
+  #mayUseModels(person: Person): boolean {
+    if (person.userId === undefined) {
+      return true;
+    }
+    return standingMayUseModels(person.standing ?? this.#apps.standingOf(person.userId));
   }
 
   #personOf(person: Person | undefined): { person?: AppPerson } {
@@ -1335,6 +1360,10 @@ export class AppsHttp {
     const handler = route.handler as ModelHandler;
     if (person.userId === undefined) {
       json(res, 403, headers, error("forbidden", "public visitors may only read"));
+      return;
+    }
+    if (!this.#mayUseModels(person)) {
+      json(res, 403, headers, AI_NOT_ALLOWED);
       return;
     }
     let body: unknown;
@@ -1761,6 +1790,12 @@ function sendAnswer(res: ServerResponse, headers: Record<string, string>, answer
 function error(code: string, message: string): { error: { code: string; message: string } } {
   return { error: { code, message } };
 }
+
+/** The answer to an app-level person (or one with no access) asking for a model (docs/apps.md#no-ai). */
+const AI_NOT_ALLOWED = error(
+  "ai_not_allowed",
+  "the bot's AI is only for people with access to the bot, not for this app's other users",
+);
 
 function json(
   res: ServerResponse,
