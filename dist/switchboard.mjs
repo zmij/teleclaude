@@ -8653,7 +8653,7 @@ var require_numeric_data = __commonJS({
     NumericData.prototype.getBitsLength = /* @__PURE__ */ __name(function getBitsLength() {
       return NumericData.getBitsLength(this.data.length);
     }, "getBitsLength");
-    NumericData.prototype.write = /* @__PURE__ */ __name(function write2(bitBuffer) {
+    NumericData.prototype.write = /* @__PURE__ */ __name(function write(bitBuffer) {
       let i, group, value;
       for (i = 0; i + 3 <= this.data.length; i += 3) {
         group = this.data.substr(i, 3);
@@ -8736,7 +8736,7 @@ var require_alphanumeric_data = __commonJS({
     AlphanumericData.prototype.getBitsLength = /* @__PURE__ */ __name(function getBitsLength() {
       return AlphanumericData.getBitsLength(this.data.length);
     }, "getBitsLength");
-    AlphanumericData.prototype.write = /* @__PURE__ */ __name(function write2(bitBuffer) {
+    AlphanumericData.prototype.write = /* @__PURE__ */ __name(function write(bitBuffer) {
       let i;
       for (i = 0; i + 2 <= this.data.length; i += 2) {
         let value = ALPHA_NUM_CHARS.indexOf(this.data[i]) * 45;
@@ -29624,19 +29624,33 @@ import path6 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/code-commands.ts
+var ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+var MAX_ENV_NAMES = 32;
+function checkEnvNames(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ENV_NAMES || !value.every((name) => typeof name === "string" && ENV_NAME.test(name))) {
+    return `must be a list of 1-${MAX_ENV_NAMES} environment variable names (letters, digits and _, not starting with a digit)`;
+  }
+  const refused = value.filter(
+    (name) => name === "NODE_OPTIONS" || name.startsWith("TELECLAUDE_")
+  );
+  if (refused.length > 0) {
+    return `can't pass ${refused.join(", ")}: NODE_OPTIONS loads code, and TELECLAUDE_* are the run's own`;
+  }
+  if (new Set(value).size !== value.length) {
+    return "names a variable twice";
+  }
+  return void 0;
+}
+__name(checkEnvNames, "checkEnvNames");
 var DIALOG_MODES = ["restart", "concurrent"];
 var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
 var DEFAULT_CODE_TIMEOUT_MS = 6e4;
 var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
-var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
-var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
 var MAX_CODE_RUNS = 8;
 var OWNER_NOTICE_LIMIT = 20;
 var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
 var TOPIC_CREATE_LIMIT = 5;
 var MAX_WIRE_LINE = 1024 * 1024;
-var CODE_STORAGE_MAX_KEYS = 1e4;
-var CODE_STORAGE_MAX_VALUE = 256 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var INLINE_DEADLINE_MS = 2500;
@@ -29656,7 +29670,6 @@ var WIRE_CALLS = [
   "media",
   "delete",
   "push",
-  "storage",
   "history",
   "stickers",
   "chatAction",
@@ -29668,7 +29681,6 @@ var WIRE_CALLS = [
   "reloadConfig",
   "timer",
   "answer",
-  "appStorage",
   "appPush"
 ];
 var PUSH_TARGETS = ["triage", "delegate", "agent"];
@@ -30187,27 +30199,6 @@ var CSP_DIRECTIVES = [
   "script",
   "frame"
 ];
-var CHAT_INSTANCE = /^-?\d{1,20}$/;
-function chatScopeKey(where) {
-  if (where.chatId !== void 0) {
-    return where.threadId === void 0 ? `c${where.chatId}` : `c${where.chatId}/${where.threadId}`;
-  }
-  return where.chatInstance === void 0 ? void 0 : `i${where.chatInstance}`;
-}
-__name(chatScopeKey, "chatScopeKey");
-function chatOfScopeKey(key) {
-  const byId = /^c(-?\d{1,20})(?:\/(\d{1,12}))?$/.exec(key);
-  if (byId !== null) {
-    return {
-      chat: Number(byId[1]),
-      ...byId[2] !== void 0 && { thread: Number(byId[2]) }
-    };
-  }
-  return key.startsWith("i") && CHAT_INSTANCE.test(key.slice(1)) ? { chatInstance: key.slice(1) } : void 0;
-}
-__name(chatOfScopeKey, "chatOfScopeKey");
-var STORAGE_OPS = ["get", "set", "delete", "list", "incr", "append"];
-var STORAGE_WRITES = ["set", "delete", "incr", "append"];
 var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
 function isModelHandler(handler) {
   return MODEL_ROUTE_TYPES.includes(handler.type);
@@ -30226,15 +30217,6 @@ var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
 var MAX_APP_FILES = 500;
 var MAX_APP_DEPTH = 8;
 var MAX_APP_ROUTES = 50;
-var DEFAULT_STORAGE_BYTES = 5 * 1024 * 1024;
-var MAX_STORAGE_NAMESPACES = 20;
-var DEFAULT_MAX_KEYS = 1e3;
-var MAX_MAX_KEYS = 1e4;
-var DEFAULT_MAX_VALUE = 4 * 1024;
-var MAX_MAX_VALUE = 64 * 1024;
-var STORAGE_LIST_LIMIT = 200;
-var APPEND_MAX_ENTRIES = 1e3;
-var INCR_MAX_STEP = 1e3;
 var DEFAULT_ROUTE_BODY = 64 * 1024;
 var MAX_ROUTE_BODY = 1024 * 1024;
 var DEFAULT_ROUTE_RATE = { count: 60, windowMs: 6e4 };
@@ -30262,7 +30244,6 @@ var EVENTS_CONNECT_RATE = { count: 30, windowMs: 6e4 };
 var MAX_PUSH_BYTES = 64 * 1024;
 var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 var EVENT_TYPE = /^[a-z][a-z0-9_.-]{0,39}$/;
-var STORAGE_API_RATE = { count: 120, windowMs: 6e4 };
 var AUTH_RATE = { count: 20, windowMs: 6e4 };
 var TICKET_TTL_MS = 10 * 60 * 1e3;
 var SESSION_IDLE_MS = DAY_MS;
@@ -30276,22 +30257,6 @@ var MOUNT_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 var APP_ID = /^[a-z][a-z0-9-]{2,39}$/;
 var ROUTE_NAME = /^[a-z0-9-]{1,40}$/;
 var FILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-var NAMESPACE = /^[a-z0-9-]{1,40}$/;
-var STORAGE_KEY = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,127}$/;
-function checkStorageKey(key) {
-  if (typeof key !== "string" || !STORAGE_KEY.test(key)) {
-    return "key must be 1-128 of A-Z, a-z, 0-9, ., _, ~ and -, not starting with a dot";
-  }
-  return void 0;
-}
-__name(checkStorageKey, "checkStorageKey");
-function checkNamespace(name) {
-  if (typeof name !== "string" || !NAMESPACE.test(name)) {
-    return "namespace names are 1-40 of a-z, 0-9 and -";
-  }
-  return void 0;
-}
-__name(checkNamespace, "checkNamespace");
 var CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -30533,6 +30498,34 @@ function describeAccess(access2) {
   return parts.join(", ");
 }
 __name(describeAccess, "describeAccess");
+var STORAGE_GONE = "the switchboard no longer keeps apps' data: the app's server code keeps it in its own database (tc.db() or tc.kv(); see docs/apps.md#your-apps-data), and its pages reach it through code routes";
+var LEGACY_STORAGE_KEYS = ["storage", "storage-bytes"];
+function legacyStorageOf(spec) {
+  if (spec === null || typeof spec !== "object") {
+    return [];
+  }
+  const map2 = spec;
+  const found = [];
+  const namespaces = map2.storage;
+  if (namespaces !== null && typeof namespaces === "object") {
+    for (const name of Object.keys(namespaces)) {
+      found.push(`storage namespace ${name}`);
+    }
+  }
+  if (map2.storageBytes !== void 0) {
+    found.push("storage-bytes");
+  }
+  const routes = map2.routes;
+  if (routes !== null && typeof routes === "object") {
+    for (const [name, route2] of Object.entries(routes)) {
+      if (route2?.handler?.type === "storage") {
+        found.push(`storage route ${name}`);
+      }
+    }
+  }
+  return found;
+}
+__name(legacyStorageOf, "legacyStorageOf");
 var MANIFEST_KEYS = [
   "id",
   "title",
@@ -30542,8 +30535,6 @@ var MANIFEST_KEYS = [
   "csp",
   "access",
   "isolation",
-  "storage",
-  "storage-bytes",
   "routes",
   "follow",
   "images",
@@ -30557,7 +30548,9 @@ function parseAppSpec(manifest, overrides, options) {
   }
   const map2 = manifest;
   for (const key of Object.keys(map2)) {
-    if (!MANIFEST_KEYS.includes(key)) {
+    if (LEGACY_STORAGE_KEYS.includes(key)) {
+      errors.push(`app.json: ${key}: ${STORAGE_GONE}`);
+    } else if (!MANIFEST_KEYS.includes(key)) {
       errors.push(
         `app.json: unknown field ${key}${key === "live" ? " (live mode is not available)" : ""}`
       );
@@ -30643,16 +30636,11 @@ function parseAppSpec(manifest, overrides, options) {
       isolation === "origin" ? "isolation origin is not available yet; use path (the default) or sandbox" : "isolation must be path or sandbox"
     );
   }
-  const storage = parseStorage(map2.storage, errors);
-  let storageBytes;
-  if (map2["storage-bytes"] !== void 0) {
-    storageBytes = parseBytes(map2["storage-bytes"]);
-    if (storageBytes === void 0) {
-      errors.push("storage-bytes must be a size such as 256KiB");
-    }
-  }
-  const routes = parseRoutes(map2.routes, storage, errors, options.routeTypes);
+  const routes = parseRoutes(map2.routes, errors, options.routeTypes);
   const hasCode = Object.values(routes).some((route2) => route2.handler.type === "code");
+  if (isolation === "sandbox" && Object.values(routes).some((route2) => route2.handler.type === "code" && route2.handler.env)) {
+    errors.push("an app with sandbox isolation gets no environment variables (a code route's env)");
+  }
   if (!hasCode && (send !== void 0 || serverFiles !== void 0)) {
     errors.push(
       `${send !== void 0 ? "send" : "server-files"} is for apps with server code (a route of type code)`
@@ -30671,9 +30659,6 @@ function parseAppSpec(manifest, overrides, options) {
   }
   if (access2 === "public") {
     const needy = Object.entries(routes).filter(([, route2]) => route2.handler.type !== "static-json" || route2.method !== "GET").map(([name]) => name);
-    if (Object.keys(storage).length > 0) {
-      errors.push("a public app can't declare storage: visitors are unidentified");
-    }
     if (needy.length > 0) {
       errors.push(
         `a public app can only have GET static-json routes (visitors are unidentified): ${needy.join(", ")}`
@@ -30693,8 +30678,6 @@ function parseAppSpec(manifest, overrides, options) {
     access: access2,
     isolation,
     routes,
-    storage,
-    ...storageBytes !== void 0 && { storageBytes },
     ...follow !== void 0 && { follow },
     ...images && { images: true },
     ...serverFiles !== void 0 && { serverFiles },
@@ -30806,83 +30789,6 @@ function followsTarget(spec, source, target) {
   return follow.targets === void 0 || follow.targets.some((given) => given.toLowerCase() === target.toLowerCase());
 }
 __name(followsTarget, "followsTarget");
-var NAMESPACE_KEYS = ["scope", "read", "write", "max-keys", "max-value", "notify"];
-function parseStorage(value, errors) {
-  const out = {};
-  if (value === void 0) {
-    return out;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    errors.push("storage must be an object of namespaces");
-    return out;
-  }
-  const entries = Object.entries(value);
-  if (entries.length > MAX_STORAGE_NAMESPACES) {
-    errors.push(`at most ${MAX_STORAGE_NAMESPACES} storage namespaces`);
-  }
-  for (const [name, raw] of entries) {
-    const at = `storage.${name}`;
-    const badName = checkNamespace(name);
-    if (badName !== void 0) {
-      errors.push(`${at}: ${badName}`);
-      continue;
-    }
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      errors.push(`${at} must be an object such as {"scope": "user"}`);
-      continue;
-    }
-    const map2 = raw;
-    const before = errors.length;
-    for (const key of Object.keys(map2)) {
-      if (!NAMESPACE_KEYS.includes(key)) {
-        errors.push(`${at}: unknown ${key} (${NAMESPACE_KEYS.join(", ")})`);
-      }
-    }
-    const scope2 = map2.scope ?? "app";
-    if (scope2 !== "app" && scope2 !== "user" && scope2 !== "chat") {
-      errors.push(`${at}.scope must be app, user or chat`);
-    }
-    const right = /* @__PURE__ */ __name((key, fallback) => {
-      const entry = map2[key] ?? fallback;
-      if (entry !== "owner" && entry !== "members" && entry !== "access" && entry !== "none") {
-        errors.push(`${at}.${key} must be owner, members, access or none`);
-        return fallback;
-      }
-      return entry;
-    }, "right");
-    const read = right("read", "access");
-    const write2 = right("write", scope2 === "user" ? "access" : "owner");
-    const count5 = /* @__PURE__ */ __name((key, fallback, max, sizes) => {
-      const entry = map2[key];
-      if (entry === void 0) {
-        return fallback;
-      }
-      const parsed = sizes || typeof entry === "string" ? parseBytes(entry) : typeof entry === "number" && Number.isSafeInteger(entry) && entry > 0 ? entry : void 0;
-      if (parsed === void 0 || parsed > max) {
-        errors.push(`${at}.${key} must be from 1 to ${max}`);
-        return fallback;
-      }
-      return parsed;
-    }, "count");
-    const maxKeys = count5("max-keys", DEFAULT_MAX_KEYS, MAX_MAX_KEYS, false);
-    const maxValue = count5("max-value", DEFAULT_MAX_VALUE, MAX_MAX_VALUE, true);
-    if (map2.notify !== void 0 && typeof map2.notify !== "boolean") {
-      errors.push(`${at}.notify must be true or false`);
-    }
-    if (errors.length === before) {
-      out[name] = {
-        scope: scope2,
-        read,
-        write: write2,
-        maxKeys,
-        maxValue,
-        notify: map2.notify === true
-      };
-    }
-  }
-  return out;
-}
-__name(parseStorage, "parseStorage");
 function parseRate(value) {
   if (typeof value !== "string") {
     return void 0;
@@ -30959,7 +30865,6 @@ function parseLimits(value, kind, at, errors) {
 __name(parseLimits, "parseLimits");
 var CORE_HANDLER_TYPES = [
   "static-json",
-  "storage",
   "extension",
   "code",
   ...MODEL_ROUTE_TYPES
@@ -30973,28 +30878,31 @@ function extensionRouteOf(route2) {
   return { ...route2, handler: { type: "extension", routeType: type, params } };
 }
 __name(extensionRouteOf, "extensionRouteOf");
-function normalizeSpec(spec) {
+function normalizeSpec(stored) {
   const ignored = [];
-  const rawStorage = spec.storage ?? {};
-  const parsedStorage = Object.values(rawStorage).every(
-    (entry) => entry !== null && typeof entry === "object" && "maxKeys" in entry
-  );
-  const storage = parsedStorage ? spec.storage ?? {} : parseStorage(rawStorage, ignored);
+  const {
+    storage: _storage,
+    storageBytes: _bytes,
+    ...spec
+  } = stored;
   const routes = {};
-  for (const [name, stored] of Object.entries(spec.routes ?? {})) {
-    const route2 = extensionRouteOf(stored);
+  for (const [name, kept] of Object.entries(spec.routes ?? {})) {
+    if (kept.handler.type === "storage") {
+      continue;
+    }
+    const route2 = extensionRouteOf(kept);
     const written = route2.handler.spec;
     if (route2.access !== void 0 && route2.limits !== void 0 && written === void 0) {
       routes[name] = route2;
       continue;
     }
     const raw = route2.handler.type === "static-json" ? { method: route2.method, handler: route2.handler } : route2.handler.spec;
-    const parsed = parseRoutes({ [name]: raw }, storage, ignored)[name];
+    const parsed = parseRoutes({ [name]: raw }, ignored)[name];
     if (parsed !== void 0) {
       routes[name] = parsed;
     }
   }
-  return { ...spec, routes, storage };
+  return { ...spec, routes };
 }
 __name(normalizeSpec, "normalizeSpec");
 var CSP_SOURCE = /^https:\/\/(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*(:\d{1,5})?(\/[A-Za-z0-9._~/-]*)?$/;
@@ -31052,7 +30960,7 @@ function parseCsp(value, errors) {
 }
 __name(parseCsp, "parseCsp");
 var ROUTE_KEYS = ["method", "handler", "access", "limits", "mode"];
-function parseRoutes(value, storage, errors, routeTypes) {
+function parseRoutes(value, errors, routeTypes) {
   const routes = {};
   if (value === void 0) {
     return routes;
@@ -31115,32 +31023,9 @@ function parseRoutes(value, storage, errors, routeTypes) {
         routes[name] = { method, access: access2, limits, handler: { type: "static-json", file } };
         break;
       }
-      case "storage": {
-        const { ns, op } = handler;
-        const known2 = Object.keys(handler).filter((key) => !["type", "ns", "op"].includes(key));
-        if (known2.length > 0) {
-          errors.push(`${at}.handler: unknown ${known2.join(", ")} (type, ns, op)`);
-        }
-        if (typeof ns !== "string" || storage[ns] === void 0) {
-          errors.push(`${at}.handler.ns must name a namespace declared under storage`);
-          continue;
-        }
-        if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
-          errors.push(`${at}.handler.op must be one of ${STORAGE_OPS.join(", ")}`);
-          continue;
-        }
-        if (method === "GET" && STORAGE_WRITES.includes(op)) {
-          errors.push(`${at}: ${op} changes storage, so the route must be POST`);
-          continue;
-        }
-        routes[name] = {
-          method,
-          access: access2,
-          limits,
-          handler: { type: "storage", ns, op }
-        };
+      case "storage":
+        errors.push(`${at}.handler: storage routes are gone: ${STORAGE_GONE}`);
         break;
-      }
       case "triage":
       case "delegate":
       case "agent": {
@@ -31151,16 +31036,29 @@ function parseRoutes(value, storage, errors, routeTypes) {
         break;
       }
       case "code": {
-        const known2 = Object.keys(handler).filter((key) => key !== "type" && key !== "run");
+        const known2 = Object.keys(handler).filter(
+          (key) => key !== "type" && key !== "run" && key !== "env"
+        );
         if (known2.length > 0) {
-          errors.push(`${at}.handler: unknown ${known2.join(", ")} (type, run)`);
+          errors.push(`${at}.handler: unknown ${known2.join(", ")} (type, run, env)`);
         }
+        const envError = handler.env === void 0 ? void 0 : checkEnvNames(handler.env);
+        if (envError !== void 0) {
+          errors.push(`${at}.handler.env ${envError}`);
+          continue;
+        }
+        const env = handler.env;
         const run4 = handler.run;
         if (typeof run4 !== "string" || checkFilePath(run4) !== void 0 || !(run4.endsWith(".mjs") || run4.endsWith(".js"))) {
           errors.push(`${at}.handler.run must be one of the app's .mjs or .js files`);
           continue;
         }
-        routes[name] = { method, access: access2, limits, handler: { type: "code", run: run4 } };
+        routes[name] = {
+          method,
+          access: access2,
+          limits,
+          handler: { type: "code", run: run4, ...env !== void 0 && { env: [...env] } }
+        };
         break;
       }
       case "external":
@@ -31194,7 +31092,7 @@ function parseRoutes(value, storage, errors, routeTypes) {
           break;
         }
         errors.push(
-          `${at}.handler.type must be static-json, storage, code, triage, delegate, agent or a type an extension brings`
+          `${at}.handler.type must be static-json, code, triage, delegate, agent or a type an extension brings`
         );
     }
   }
@@ -31512,64 +31410,6 @@ function parseAppsAction(value) {
       const id = text9("app", 40);
       return { kind: "reload", ...id !== void 0 && { app: id } };
     }
-    case "storage": {
-      const ns = text9("ns", 40);
-      const nsError = checkNamespace(ns);
-      if (nsError !== void 0) {
-        throw new Error(`ns: ${nsError}`);
-      }
-      const op = map2.op;
-      if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
-        throw new Error(`op must be one of ${STORAGE_OPS.join(", ")}`);
-      }
-      const key = text9("key", 128);
-      if (op !== "list" && checkStorageKey(key) !== void 0) {
-        throw new Error(checkStorageKey(key));
-      }
-      const user = integer("user");
-      if (user !== void 0 && user <= 0) {
-        throw new Error("user must be a Telegram user id");
-      }
-      const chat = integer("chat");
-      if (chat === 0) {
-        throw new Error("chat must be a Telegram chat id");
-      }
-      const thread = integer("thread");
-      if (thread !== void 0 && (thread <= 0 || chat === void 0)) {
-        throw new Error("thread must be a topic's id, with its chat");
-      }
-      const chatInstance = text9("chatInstance", 21);
-      if (chatInstance !== void 0 && !CHAT_INSTANCE.test(chatInstance)) {
-        throw new Error("chatInstance must be Telegram's chat_instance (an integer, as text)");
-      }
-      if (chatInstance !== void 0 && chat !== void 0) {
-        throw new Error("give chat or chatInstance, not both");
-      }
-      if ((op === "set" || op === "append") && map2.value === void 0) {
-        throw new Error(`${op} needs a value (any JSON)`);
-      }
-      const by = integer("by");
-      const prefix2 = text9("prefix", 128);
-      const limit = integer("limit");
-      if (limit !== void 0 && (limit < 1 || limit > STORAGE_LIST_LIMIT)) {
-        throw new Error(`limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
-      }
-      return {
-        kind: "storage",
-        app: app(),
-        ns,
-        op,
-        ...op !== "list" && { key },
-        ...user !== void 0 && { user },
-        ...chat !== void 0 && { chat },
-        ...thread !== void 0 && { thread },
-        ...chatInstance !== void 0 && { chatInstance },
-        ...map2.value !== void 0 && { value: map2.value },
-        ...by !== void 0 && { by },
-        ...prefix2 !== void 0 && { prefix: prefix2 },
-        ...limit !== void 0 && { limit }
-      };
-    }
     case "push": {
       const channel = text9("channel", 40);
       if (channel === void 0 || channel !== "app" && channel !== "user" && !CHANNEL_NAME.test(channel)) {
@@ -31647,7 +31487,7 @@ function parseAppsAction(value) {
     }
     default:
       throw new Error(
-        "kind must be publish, link, menu, discard, list, reload, storage, push, answer, direct_links, direct_link_set, direct_link_remove or direct_link_setup"
+        "kind must be publish, link, menu, discard, list, reload, push, answer, direct_links, direct_link_set, direct_link_remove or direct_link_setup"
       );
   }
 }
@@ -37015,7 +36855,7 @@ function checkCodeAccess(value, at) {
 __name(checkCodeAccess, "checkCodeAccess");
 function parseCodeCommand(map2, at, baseDir) {
   const handler = expectMap2(map2.handler, `${at}.handler`);
-  rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
+  rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code") {
     throw new ConfigError(`${at}.handler.type must be code`);
   }
@@ -37033,15 +36873,16 @@ function parseCodeCommand(map2, at, baseDir) {
   }
   const run4 = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
+  const env = checkHandlerEnv(handler.env, `${at}.handler`);
   const access2 = checkCodeAccess(map2.access, `${at}.access`);
   const limits = {
     rate: DEFAULT_CODE_RATE,
-    timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
-    storageBytes: DEFAULT_CODE_STORAGE_BYTES
+    timeoutMs: DEFAULT_CODE_TIMEOUT_MS
   };
   if (map2.limits !== void 0) {
     const given = expectMap2(map2.limits, `${at}.limits`);
-    rejectUnknownKeys(given, ["rate", "timeout", "storage-bytes"], `${at}.limits`);
+    dropStorageBytes(given, `${at}.limits`);
+    rejectUnknownKeys(given, ["rate", "timeout"], `${at}.limits`);
     if (given.rate !== void 0) {
       const rate = parseRate(given.rate);
       if (rate === void 0) {
@@ -37056,19 +36897,10 @@ function parseCodeCommand(map2, at, baseDir) {
       }
       limits.timeoutMs = timeout;
     }
-    if (given["storage-bytes"] !== void 0) {
-      const bytes2 = parseBytes(given["storage-bytes"]);
-      if (bytes2 === void 0 || bytes2 > MAX_CODE_STORAGE_BYTES) {
-        throw new ConfigError(
-          `${at}.limits.storage-bytes must be a size up to 100MiB, such as 5MiB`
-        );
-      }
-      limits.storageBytes = bytes2;
-    }
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir, run: run4, args },
+    handler: { type: "code", dir, run: run4, args, ...env !== void 0 && { env } },
     access: access2,
     limits,
     ...dialog !== void 0 && { dialog }
@@ -37122,6 +36954,17 @@ function parseJobs(value, where, baseDir) {
   return jobs;
 }
 __name(parseJobs, "parseJobs");
+function checkHandlerEnv(value, at) {
+  if (value === void 0) {
+    return void 0;
+  }
+  const error2 = checkEnvNames(value);
+  if (error2 !== void 0) {
+    throw new ConfigError(`${at}.env ${error2}`);
+  }
+  return [...value];
+}
+__name(checkHandlerEnv, "checkHandlerEnv");
 function checkDialogMode(value, at) {
   if (value === void 0) {
     return void 0;
@@ -37139,27 +36982,27 @@ function checkCodeSpec(value, at) {
   const map2 = expectMap2(value, at);
   rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
-  rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
+  rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path6.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run4 = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
+  const env = checkHandlerEnv(handler.env, `${at}.handler`);
   const access2 = checkCodeAccess(map2.access, `${at}.access`);
   const limits = expectMap2(map2.limits, `${at}.limits`);
   const rate = limits.rate;
   const positive = /* @__PURE__ */ __name((n, max) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= max, "positive");
-  if (rate === void 0 || typeof rate !== "object" || !positive(rate.count, 1e6) || !positive(rate.windowMs, 36e5) || !positive(limits.timeoutMs, 6e5) || !positive(limits.storageBytes, MAX_CODE_STORAGE_BYTES)) {
+  if (rate === void 0 || typeof rate !== "object" || !positive(rate.count, 1e6) || !positive(rate.windowMs, 36e5) || !positive(limits.timeoutMs, 6e5)) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir: handler.dir, run: run4, args },
+    handler: { type: "code", dir: handler.dir, run: run4, args, ...env !== void 0 && { env } },
     access: access2,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
-      timeoutMs: limits.timeoutMs,
-      storageBytes: limits.storageBytes
+      timeoutMs: limits.timeoutMs
     },
     ...dialog !== void 0 && { dialog }
   };
@@ -37592,6 +37435,15 @@ function parseExtensionSections(value, where, base) {
   return sections;
 }
 __name(parseExtensionSections, "parseExtensionSections");
+function dropStorageBytes(map2, where) {
+  if (Object.hasOwn(map2, "storage-bytes")) {
+    delete map2["storage-bytes"];
+    noteWarning(
+      `${where}.storage-bytes is no longer used (programs keep their own data: docs/apps.md#your-apps-data); remove it`
+    );
+  }
+}
+__name(dropStorageBytes, "dropStorageBytes");
 function rejectUnknownKeys(map2, known2, where) {
   checkUnknownKeys(map2, known2, where, (message) => new ConfigError(message));
 }
@@ -38855,7 +38707,6 @@ var APPS_KEYS = [
   "public-url",
   "max-apps",
   "max-app-bytes",
-  "storage-bytes",
   "unused-after",
   "direct-link",
   "permanent",
@@ -38932,6 +38783,7 @@ function parsePermanentFiles(value, at) {
 __name(parsePermanentFiles, "parsePermanentFiles");
 function parseApps2(value, where, baseDir) {
   const map2 = expectMap2(value, where);
+  dropStorageBytes(map2, where);
   rejectUnknownKeys(map2, APPS_KEYS, where);
   const publicUrl = map2["public-url"];
   if (typeof publicUrl !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())) {
@@ -38946,10 +38798,6 @@ function parseApps2(value, where, baseDir) {
   const maxAppBytes = map2["max-app-bytes"] === void 0 ? DEFAULT_MAX_APP_BYTES : parseBytes(map2["max-app-bytes"]);
   if (maxAppBytes === void 0 || maxAppBytes > 512 * 1024 * 1024) {
     throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
-  }
-  const storageBytes = map2["storage-bytes"] === void 0 ? DEFAULT_STORAGE_BYTES : parseBytes(map2["storage-bytes"]);
-  if (storageBytes === void 0 || storageBytes > 1024 * 1024 * 1024) {
-    throw new ConfigError(`${where}.storage-bytes must be a size such as 5MiB (at most 1GiB)`);
   }
   const unusedAfterMs = map2["unused-after"] === void 0 ? DEFAULT_UNUSED_AFTER_MS : parseDuration(map2["unused-after"], `${where}.unused-after`);
   if (unusedAfterMs < 2 * DAY_MS) {
@@ -39013,7 +38861,6 @@ function parseApps2(value, where, baseDir) {
     publicUrl: publicUrl.trim(),
     maxApps,
     maxAppBytes,
-    storageBytes,
     unusedAfterMs,
     ...typeof directLink === "string" && { directLink },
     permanent,
@@ -46514,13 +46361,13 @@ var Logger = class _Logger {
     return value;
   }
 };
-function textSink(write2, prefix2, minimum = "warn") {
+function textSink(write, prefix2, minimum = "warn") {
   return (record4) => {
     if (LEVELS.indexOf(record4.level) < LEVELS.indexOf(minimum)) {
       return;
     }
     const event = record4.event === void 0 ? "" : ` ${record4.event}`;
-    write2(
+    write(
       `${new Date(record4.time).toISOString()} ${prefix2} ${record4.level}${event}: ${record4.body}
 `
     );
@@ -50470,8 +50317,6 @@ export async function connect(options = {}) {
     }
     location.reload();
   };
-  const storageUrl = (ns, key) =>
-    mount + "_tc/storage/" + encodeURIComponent(ns) + "/" + encodeURIComponent(key);
   const jsonBody = (method, body) => ({
     method,
     body: JSON.stringify(body),
@@ -50600,63 +50445,6 @@ export async function connect(options = {}) {
               (error) => finish(reject, error),
             );
           });
-  const storage = {
-    async get(ns, key) {
-      try {
-        const { value } = await request(storageUrl(ns, key));
-        return value;
-      } catch (error) {
-        if (error instanceof AppError && error.status === 404 && error.code === "not_found" && /^no key /.test(error.message)) return undefined;
-        throw error;
-      }
-    },
-    async set(ns, key, value) {
-      await request(storageUrl(ns, key), jsonBody("PUT", value === undefined ? null : value));
-    },
-    async delete(ns, key) {
-      await request(storageUrl(ns, key), { method: "DELETE" });
-    },
-    async list(ns, listOptions = {}) {
-      const query = new URLSearchParams();
-      if (listOptions.prefix) query.set("prefix", listOptions.prefix);
-      if (listOptions.limit) query.set("limit", String(listOptions.limit));
-      const suffix = query.toString() ? "?" + query.toString() : "";
-      const { items } = await request(mount + "_tc/storage/" + encodeURIComponent(ns) + suffix);
-      return items;
-    },
-    async incr(ns, key, by = 1) {
-      const { value } = await request(storageUrl(ns, key), jsonBody("POST", { op: "incr", by }));
-      return value;
-    },
-    async append(ns, key, value) {
-      const { length } = await request(storageUrl(ns, key), jsonBody("POST", { op: "append", value }));
-      return length;
-    },
-    // A room's view of a namespace: its keys prefixed with the launch's param
-    // ("<param>~"), or "~" for a launch without one. A param has no "~", so
-    // rooms' keys never meet. Convenience only: it isolates nothing.
-    room(ns) {
-      const param = context.param || undefined;
-      const prefix = param === undefined ? "~" : param + "~";
-      const full = (key) => prefix + key;
-      return {
-        ns,
-        param,
-        prefix,
-        key: full,
-        local: (key) => (typeof key === "string" && key.startsWith(prefix) ? key.slice(prefix.length) : undefined),
-        get: (key) => storage.get(ns, full(key)),
-        set: (key, value) => storage.set(ns, full(key), value),
-        delete: (key) => storage.delete(ns, full(key)),
-        async list(listOptions = {}) {
-          const items = await storage.list(ns, { ...listOptions, prefix: prefix + (listOptions.prefix || "") });
-          return items.map((item) => ({ ...item, key: item.key.slice(prefix.length) }));
-        },
-        incr: (key, by) => storage.incr(ns, full(key), by),
-        append: (key, value) => storage.append(ns, full(key), value),
-      };
-    },
-  };
   const app = {
     ...context,
     api: {
@@ -50697,7 +50485,6 @@ export async function connect(options = {}) {
         return request(mount + "_tc/images/generate", jsonBody("POST", body), undefined, signal, (id) => collect(id, undefined, signal));
       },
     },
-    storage,
     events: {
       subscribe(channels, onEvent, onState) {
         return listen(channels, onEvent, onState);
@@ -50846,54 +50633,12 @@ export declare class AppError extends Error {
   readonly body?: unknown;
 }
 
-/** app.storage.room(ns): the namespace's keys of this launch's room (its param). */
-export interface StorageRoom {
-  readonly ns: string;
-  /** The launch's param; undefined for a launch without one. */
-  readonly param?: string;
-  /** What the room's keys start with in the namespace: "<param>~", or "~". */
-  readonly prefix: string;
-  /** The full key in the namespace for a room key. */
-  key(key: string): string;
-  /** The room key of a full key (a storage event's), or undefined when it is another room's. */
-  local(key: string): string | undefined;
-  get<T = unknown>(key: string): Promise<T | undefined>;
-  set(key: string, value: unknown): Promise<void>;
-  delete(key: string): Promise<void>;
-  /** The room's keys only, without the prefix. */
-  list<T = unknown>(options?: { prefix?: string; limit?: number }): Promise<Array<{ key: string; value: T }>>;
-  incr(key: string, by?: number): Promise<number>;
-  append(key: string, value: unknown): Promise<number>;
-}
-
 export interface TeleclaudeApp extends AppContext {
   api: { call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T> };
   /**
-   * The app's storage namespaces (app.json "storage"), within their read and
-   * write rights; per person in "user" scope, per chat opened from in "chat" scope (403 when
-   * opened from no chat). get resolves undefined for a
-   * key that isn't set.
-   */
-  storage: {
-    get<T = unknown>(ns: string, key: string): Promise<T | undefined>;
-    set(ns: string, key: string, value: unknown): Promise<void>;
-    delete(ns: string, key: string): Promise<void>;
-    list<T = unknown>(ns: string, options?: { prefix?: string; limit?: number }): Promise<Array<{ key: string; value: T }>>;
-    incr(ns: string, key: string, by?: number): Promise<number>;
-    append(ns: string, key: string, value: unknown): Promise<number>;
-    /**
-     * A room's view of a namespace, for games and the like: every key is prefixed with the
-     * launch's param ("<param>~<key>"), or "~<key>" when the app was opened without one.
-     * Client-side convenience only: it does not keep one room from another's keys (use the
-     * namespace's rights, such as "members", to keep people out of data).
-     */
-    room(ns: string): StorageRoom;
-  };
-  /**
    * Live events (_tc/events): "app" (everyone who may open the app), "user"
-   * (this person only: async answers, per-person storage notify), "chat" (pages opened
-   * from the same chat: per-chat storage notify), "_version"
-   * and the named channels sessions push to. One stream serves every
+   * (this person only: async answers, the server code's events for them), "_version"
+   * and the named channels sessions and the app's server code push to. One stream serves every
    * subscription; it reconnects by itself and resumes where it left off, or
    * reports "reset" when events were missed (read the state again then).
    * "closed" for good when the server refuses the stream. Returns unsubscribe.
@@ -51005,9 +50750,6 @@ function canSee(audience, person2) {
   if (audience.userId !== void 0 && person2.userId !== audience.userId) {
     return false;
   }
-  if (audience.chatKey !== void 0 && person2.chatKey !== audience.chatKey) {
-    return false;
-  }
   const member = /* @__PURE__ */ __name(() => owner || person2.userId !== void 0 && person2.standing !== void 0 && isMemberStanding(person2.standing()), "member");
   if (audience.access !== void 0 && audience.access !== "app") {
     if (person2.userId === void 0) {
@@ -51018,17 +50760,6 @@ function canSee(audience, person2) {
         return false;
       }
     } else if (!owner && (audience.access === "owner" || !audience.access.includes(person2.userId))) {
-      return false;
-    }
-  }
-  if (audience.right !== void 0) {
-    if (person2.userId === void 0 || audience.right === "none") {
-      return false;
-    }
-    if (audience.right === "owner" && !owner) {
-      return false;
-    }
-    if (audience.right === "members" && !member()) {
       return false;
     }
   }
@@ -51254,132 +50985,6 @@ data: {}
     this.#heartbeat = void 0;
   }
 };
-
-// src/switchboard/app-storage.ts
-var PREFIX = /^[A-Za-z0-9._~-]{0,128}$/;
-function refuse(status, code6, message) {
-  return { ok: false, status, code: code6, message };
-}
-__name(refuse, "refuse");
-function whose(scope2, scopeKey) {
-  if (scopeKey === "") {
-    return {};
-  }
-  if (scope2 === "chat") {
-    return chatOfScopeKey(scopeKey) ?? {};
-  }
-  return { user: Number(scopeKey) };
-}
-__name(whose, "whose");
-function runStorage(store, target, request) {
-  const { app, ns } = target;
-  if (request.op === "list") {
-    const prefix2 = request.prefix ?? "";
-    if (typeof prefix2 !== "string" || !PREFIX.test(prefix2)) {
-      return refuse(400, "bad_request", "prefix must be up to 128 of A-Z, a-z, 0-9, ., _, ~ and -");
-    }
-    const limit = request.limit ?? STORAGE_LIST_LIMIT;
-    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > STORAGE_LIST_LIMIT) {
-      return refuse(400, "bad_request", `limit must be from 1 to ${STORAGE_LIST_LIMIT}`);
-    }
-    const rows = store.storageList(app, ns, target.scopeKey, prefix2, limit);
-    return {
-      ok: true,
-      result: {
-        items: rows.map((row) => ({
-          key: row.key,
-          value: JSON.parse(row.json),
-          ...target.scopeKey === void 0 && whose(target.spec.scope, row.scopeKey)
-        }))
-      }
-    };
-  }
-  const keyError = checkStorageKey(request.key);
-  if (keyError !== void 0) {
-    return refuse(400, "bad_request", keyError);
-  }
-  const key = request.key;
-  if (target.scopeKey === void 0) {
-    return refuse(
-      400,
-      "bad_request",
-      target.spec.scope === "chat" ? `${ns} is per chat: say which chat's key` : `${ns} is per person: say whose key`
-    );
-  }
-  const scopeKey = target.scopeKey;
-  const existing = store.storageGet(app, ns, scopeKey, key);
-  const current = existing === void 0 ? void 0 : JSON.parse(existing.json);
-  switch (request.op) {
-    case "get":
-      return existing === void 0 ? refuse(404, "not_found", `no key ${key}`) : { ok: true, result: { value: current, found: true } };
-    case "delete":
-      store.storageDelete(app, ns, scopeKey, key);
-      return { ok: true, result: {} };
-    case "set":
-      return write(store, target, key, existing, request.value, {});
-    case "incr": {
-      const by = request.by ?? 1;
-      if (typeof by !== "number" || !Number.isSafeInteger(by) || Math.abs(by) > INCR_MAX_STEP) {
-        return refuse(
-          400,
-          "bad_request",
-          `by must be an integer from -${INCR_MAX_STEP} to ${INCR_MAX_STEP}`
-        );
-      }
-      const start = current ?? 0;
-      if (typeof start !== "number" || !Number.isSafeInteger(start)) {
-        return refuse(400, "bad_request", `${key} doesn't hold an integer`);
-      }
-      const value = start + by;
-      if (!Number.isSafeInteger(value)) {
-        return refuse(400, "bad_request", `${key} would overflow`);
-      }
-      return write(store, target, key, existing, value, { value });
-    }
-    case "append": {
-      const list3 = current ?? [];
-      if (!Array.isArray(list3)) {
-        return refuse(400, "bad_request", `${key} doesn't hold a list`);
-      }
-      if (list3.length >= APPEND_MAX_ENTRIES) {
-        return refuse(413, "too_large", `${key} holds ${APPEND_MAX_ENTRIES} entries already`);
-      }
-      if (request.value === void 0) {
-        return refuse(400, "bad_request", "append needs a value");
-      }
-      const next = [...list3, request.value];
-      return write(store, target, key, existing, next, { length: next.length });
-    }
-  }
-}
-__name(runStorage, "runStorage");
-function write(store, target, key, existing, value, result) {
-  const { app, ns, spec } = target;
-  const scopeKey = target.scopeKey;
-  if (value === void 0) {
-    return refuse(400, "bad_request", "set needs a value (any JSON)");
-  }
-  const json2 = JSON.stringify(value);
-  const size = Buffer.byteLength(json2);
-  if (size > spec.maxValue) {
-    return refuse(
-      413,
-      "too_large",
-      `the value is ${size} bytes; ${ns} keeps at most ${spec.maxValue}`
-    );
-  }
-  if (existing === void 0 && store.storageKeys(app, ns, scopeKey) >= spec.maxKeys) {
-    return refuse(413, "too_large", `${ns} holds ${spec.maxKeys} keys already`);
-  }
-  const bytes2 = Buffer.byteLength(key) + size;
-  const total = store.storageBytes(app) - (existing?.bytes ?? 0) + bytes2;
-  if (total > target.capBytes) {
-    return refuse(413, "too_large", `the app's storage is full (${target.capBytes} bytes)`);
-  }
-  store.storagePut(app, ns, scopeKey, key, json2, bytes2, target.now);
-  return { ok: true, result };
-}
-__name(write, "write");
 
 // src/switchboard/apps-snapshot.ts
 import { createHash as createHash4, randomBytes as randomBytes8 } from "node:crypto";
@@ -51841,6 +51446,12 @@ var AppsService = class {
     for (const app of deps.store.all()) {
       this.#apps.set(app.id, app);
     }
+    for (const { app, ignored } of deps.store.legacyStorage()) {
+      deps.events.warn("apps.storage_ignored", "an app declares storage, which is ignored", {
+        app,
+        ignored: ignored.join(", ")
+      });
+    }
   }
   get config() {
     return this.#deps.config;
@@ -51979,10 +51590,16 @@ var AppsService = class {
     return `apps: ${live.length - permanent} scratch, ${permanent} permanent at ${this.#deps.config.publicUrl}`;
   }
   /** Runs a session's request. Throws AppsError with every reason it is refused. */
-  async run(action, by) {
+  /**
+   * `publisher.operator`: the call comes from a session of the switchboard's own
+   * OS user (not a sandbox's, nor another OS user's, local or remote). Only
+   * such a publish may name environment variables (a code route's `env`): the
+   * environment is the operator's to give. Default: not the operator's.
+   */
+  async run(action, by, publisher = { operator: false }) {
     switch (action.kind) {
       case "publish":
-        return this.#serial(() => this.#publish(action, by));
+        return this.#serial(() => this.#publish(action, by, publisher.operator));
       case "link":
         return this.link(action);
       case "menu":
@@ -52001,8 +51618,6 @@ var AppsService = class {
         return { summary: this.#listSummary(), apps: this.live().map((app) => this.info(app)) };
       case "reload":
         return this.#serial(() => this.#reload(action.app));
-      case "storage":
-        return this.#storageBySession(action);
       case "push":
         return this.#push(action);
       case "answer":
@@ -52039,8 +51654,8 @@ var AppsService = class {
   }
   /**
    * Runs an app's server code for a request to a code route
-   * (docs/apps.md#server-code), in the app's published folder: it reaches its
-   * own app's storage (every namespace and scope) and live events, and posts
+   * (docs/apps.md#server-code), in the app's published folder: it keeps its
+   * data in its own database (docs/apps.md#your-apps-data), sends live events, and posts
    * where the app was opened from (when Telegram said) or where its manifest's
    * `send` lists. Undefined when this switchboard runs no server code.
    */
@@ -52051,24 +51666,23 @@ var AppsService = class {
     }
     const by = `app ${app.id}/${route2}`;
     const run4 = {
-      handler: { type: "code", dir: this.versionDir(app), run: spec.handler.run, args: [] },
+      handler: {
+        type: "code",
+        dir: this.versionDir(app),
+        run: spec.handler.run,
+        args: [],
+        ...spec.handler.env !== void 0 && { env: spec.handler.env }
+      },
       access: "access",
       limits: {
         rate: spec.limits.rate,
-        timeoutMs: spec.limits.timeoutMs,
-        storageBytes: this.storageCap(app)
+        timeoutMs: spec.limits.timeoutMs
       }
     };
     const openedFrom = request.launch?.chatId;
     const openedIn = request.launch?.threadId;
     const context = {
       // Its own app's only: the app's id is put over anything the code names.
-      // A chat namespace's keys are the run's chat's unless the code names another.
-      storage: /* @__PURE__ */ __name(async (args) => {
-        const runChat = typeof args.ns === "string" && app.spec.storage[args.ns]?.scope === "chat" && args.chat === void 0 && args.chatInstance === void 0 && args.op !== "list" ? runChatArgs(request.launch) : {};
-        const action = parseAppsAction({ ...args, ...runChat, kind: "storage", app: app.id });
-        return (await this.run(action, by)).storage;
-      }, "storage"),
       push: /* @__PURE__ */ __name(async (args) => {
         const action = parseAppsAction({ ...args, kind: "push", app: app.id });
         return (await this.run(action, by)).event;
@@ -52130,54 +51744,6 @@ var AppsService = class {
       context
     );
   }
-  /** The bytes an app's storage may hold: the config's cap, or the app's own lower one. */
-  storageCap(app) {
-    const config = this.#deps.config.storageBytes ?? DEFAULT_STORAGE_BYTES;
-    return Math.min(config, app.spec.storageBytes ?? config);
-  }
-  /** Runs a storage operation on an app's namespace, for a scope (see runStorage). */
-  storage(app, ns, scopeKey, request) {
-    const spec = app.spec.storage[ns];
-    if (spec === void 0) {
-      return { ok: false, status: 404, code: "not_found", message: `no storage namespace ${ns}` };
-    }
-    const answer2 = runStorage(
-      this.#deps.store,
-      { app: app.id, ns, spec, scopeKey, capBytes: this.storageCap(app), now: this.#now() },
-      request
-    );
-    if (answer2.ok && STORAGE_WRITES.includes(request.op)) {
-      this.#deps.events.debug("apps.storage_written", "an app's storage changed", {
-        app: app.id,
-        ns,
-        op: request.op
-      });
-      if (spec.notify) {
-        const perUser = spec.scope === "user" && scopeKey !== void 0 && scopeKey !== "";
-        const perChat = spec.scope === "chat" && scopeKey !== void 0;
-        this.channels.push(app.id, {
-          channel: perUser ? "user" : perChat ? "chat" : "app",
-          type: "storage",
-          data: {
-            ns,
-            op: request.op,
-            ...request.key !== void 0 && { key: request.key },
-            ...(request.op === "set" || request.op === "append") && {
-              value: request.value ?? null
-            },
-            ...request.op === "incr" && { value: answer2.result.value },
-            ...request.op === "append" && { length: answer2.result.length }
-          },
-          audience: {
-            right: spec.read,
-            ...perUser && { userId: Number(scopeKey) },
-            ...perChat && { chatKey: scopeKey }
-          }
-        });
-      }
-    }
-    return answer2;
-  }
   /** The session (or a helper) sends an event to an app's open pages. */
   async #push(action) {
     const app = this.#apps.get(action.app);
@@ -52229,77 +51795,8 @@ var AppsService = class {
     });
     void this.channels.recheck(app.id);
   }
-  /** The session reads or writes an app's storage, in any scope (the owner's agent). */
-  #storageBySession(action) {
-    const app = this.#apps.get(action.app);
-    if (app === void 0 || app.discardedAt !== void 0) {
-      throw new AppsError(`there is no app ${action.app}`);
-    }
-    const spec = app.spec.storage[action.ns];
-    if (spec === void 0) {
-      const declared = Object.keys(app.spec.storage);
-      throw new AppsError(
-        `${app.id} has no storage namespace ${action.ns}` + (declared.length > 0 ? ` (it has ${declared.join(", ")})` : "")
-      );
-    }
-    const namesChat = action.chat !== void 0 || action.chatInstance !== void 0;
-    let scopeKey = "";
-    if (spec.scope === "user") {
-      scopeKey = action.user === void 0 ? void 0 : String(action.user);
-      if (scopeKey === void 0 && action.op !== "list") {
-        throw new AppsError(`${action.ns} is per person: give user, whose key it is`);
-      }
-      if (namesChat) {
-        throw new AppsError(`${action.ns} is per person: leave out chat`);
-      }
-    } else if (spec.scope === "chat") {
-      scopeKey = chatScopeKey({
-        ...action.chat !== void 0 && { chatId: action.chat },
-        ...action.thread !== void 0 && { threadId: action.thread },
-        ...action.chatInstance !== void 0 && { chatInstance: action.chatInstance }
-      });
-      if (scopeKey === void 0 && action.op !== "list") {
-        throw new AppsError(
-          `${action.ns} is per chat: give chat (and thread, for a topic), or chatInstance, whose key it is`
-        );
-      }
-      if (action.user !== void 0) {
-        throw new AppsError(`${action.ns} is per chat: leave out user`);
-      }
-    } else if (action.user !== void 0 || namesChat) {
-      throw new AppsError(
-        `${action.ns} is shared by the app: leave out ${action.user !== void 0 ? "user" : "chat"}`
-      );
-    }
-    const answer2 = this.storage(app, action.ns, scopeKey, {
-      op: action.op,
-      ...action.key !== void 0 && { key: action.key },
-      ...action.value !== void 0 && { value: action.value },
-      ...action.by !== void 0 && { by: action.by },
-      ...action.prefix !== void 0 && { prefix: action.prefix },
-      ...action.limit !== void 0 && { limit: action.limit }
-    });
-    if (!answer2.ok) {
-      if (answer2.status === 404 && action.op === "get") {
-        return { summary: `${action.ns}/${action.key} is not set`, storage: { found: false } };
-      }
-      throw new AppsError(answer2.message);
-    }
-    const whose2 = scopeKey === void 0 || scopeKey === "" ? "" : spec.scope === "chat" ? ` (chat ${describeStorageChat(scopeKey)})` : ` (user ${scopeKey})`;
-    const where = `${app.id} ${action.ns}${whose2}`;
-    const summaries = {
-      get: `${where}: ${action.key}`,
-      set: `Set ${action.key} in ${where}`,
-      delete: `Deleted ${action.key} from ${where}`,
-      list: `${answer2.result.items?.length ?? 0} key(s) in ${where}`,
-      incr: `${action.key} in ${where} is now ${String(answer2.result.value)}`,
-      append: `Appended to ${action.key} in ${where}: ${answer2.result.length} entries`
-    };
-    return { summary: summaries[action.op], storage: answer2.result };
-  }
   info(app) {
     const bytes2 = Object.values(app.files).reduce((sum, file) => sum + file.size, 0);
-    const storageBytes = this.#deps.store.storageBytes(app.id);
     const discardAt = app.kind === "config" ? void 0 : Math.min(
       app.spec.expiresAt ?? Number.POSITIVE_INFINITY,
       Math.max(app.updatedAt, app.lastUsedAt ?? 0) + this.#unusedAfter()
@@ -52314,7 +51811,6 @@ var AppsService = class {
       access: describeAccess(app.spec.access),
       files: Object.keys(app.files).length,
       bytes: bytes2,
-      ...storageBytes > 0 && { storageBytes },
       ...app.command !== void 0 && { command: `/${app.command.name}` },
       ...app.createdBy !== void 0 && { createdBy: app.createdBy },
       updatedAt: app.updatedAt,
@@ -52361,7 +51857,7 @@ var AppsService = class {
     this.#queue = run4.catch(() => void 0);
     return run4;
   }
-  async #publish(action, by) {
+  async #publish(action, by, operator) {
     const { config } = this.#deps;
     const now = this.#now();
     const folderError = await checkFolder(action.dir, this.#deps.home ?? homedir3());
@@ -52409,6 +51905,14 @@ var AppsService = class {
     );
     const errors = "errors" in parsed ? [...parsed.errors] : [];
     const spec = "errors" in parsed ? void 0 : parsed;
+    const named3 = Object.entries(spec?.routes ?? {}).filter(
+      ([, route2]) => route2.handler.type === "code" && route2.handler.env !== void 0
+    );
+    if (!operator && named3.length > 0) {
+      errors.push(
+        `code routes ${named3.map(([name]) => name).join(", ")} name environment variables (env): the switchboard's environment is the operator's to give, so only a session of the switchboard's own OS user publishes an app with env`
+      );
+    }
     const id = spec?.id ?? action.id;
     const existing = id === void 0 ? void 0 : this.#apps.get(id);
     if (existing?.kind === "config") {
@@ -53540,27 +53044,6 @@ ${lines.join("\n")}`,
     }
   }
 };
-function runChatArgs(launch) {
-  if (launch?.chatId !== void 0) {
-    return {
-      chat: launch.chatId,
-      ...launch.threadId !== void 0 && { thread: launch.threadId }
-    };
-  }
-  return launch?.chatInstance === void 0 ? {} : { chatInstance: launch.chatInstance };
-}
-__name(runChatArgs, "runChatArgs");
-function describeStorageChat(scopeKey) {
-  const chat = chatOfScopeKey(scopeKey);
-  if (chat === void 0) {
-    return scopeKey;
-  }
-  if ("chatInstance" in chat) {
-    return `instance ${chat.chatInstance}`;
-  }
-  return chat.thread === void 0 ? String(chat.chat) : `${chat.chat} topic ${chat.thread}`;
-}
-__name(describeStorageChat, "describeStorageChat");
 function chatTypeOfId(id) {
   return id > 0 ? "private" : id <= -1e12 ? "supergroup" : "group";
 }
@@ -53592,7 +53075,7 @@ var AppsHttp = class {
   }
   #apps;
   #visits = /* @__PURE__ */ new Map();
-  /** Requests per person (or address) per route and to the storage API, in the current window. */
+  /** Requests per person (or address) per route, in the current window. */
   #rates = /* @__PURE__ */ new Map();
   constructor(apps2) {
     this.#apps = apps2;
@@ -54139,10 +53622,6 @@ var AppsHttp = class {
       );
       return;
     }
-    if (sub === "storage" || sub.startsWith("storage/")) {
-      await this.#storageApi(req, res, app, sub.slice("storage/".length), person2, headers);
-      return;
-    }
     const page2 = this.#pageAt(sub);
     const tool = MODEL_TOOL_PAGES[sub.split("/")[0] ?? ""];
     if (tool !== void 0 && sub.includes("/") && !this.#mayUseModels(person2)) {
@@ -54237,9 +53716,6 @@ var AppsHttp = class {
           "application/json; charset=utf-8"
         );
         return;
-      case "storage":
-        await this.#storageRoute(req, res, app, route2, restPath, person2, headers);
-        return;
       case "extension":
         await this.#extensionRoute(req, res, app, name, route2, restPath, person2, headers);
         return;
@@ -54308,79 +53784,6 @@ var AppsHttp = class {
     }
     sendAnswer(res, headers, { status: outcome.status, body: outcome.body });
   }
-  /**
-   * `_tc/storage/<ns>[/<key>]`: GET a key, or list the namespace (`?prefix=`,
-   * `?limit=`); PUT a key's value (the body is the JSON value); DELETE a key;
-   * POST `{"op": "incr", "by"}` or `{"op": "append", "value"}` to a key.
-   * Within the namespace's read and write rights; per person in `user` scope.
-   */
-  async #storageApi(req, res, app, rest, person2, headers) {
-    const method = req.method === "HEAD" ? "GET" : req.method ?? "GET";
-    const [ns = "", key, ...more] = rest.split("/");
-    const spec = app.spec.storage[ns];
-    if (spec === void 0 || more.length > 0 || key === "") {
-      json(res, 404, headers, error("not_found", `no storage namespace ${ns}`));
-      return;
-    }
-    if (person2.userId === void 0) {
-      json(res, 403, headers, error("forbidden", "public visitors have no storage"));
-      return;
-    }
-    let request;
-    const query = queryOf(req);
-    if (key === void 0) {
-      if (method === "GET") {
-        request = {
-          op: "list",
-          ...query.has("prefix") && { prefix: query.get("prefix") },
-          ...query.has("limit") && { limit: Number(query.get("limit")) }
-        };
-      }
-    } else if (method === "GET") {
-      request = { op: "get", key };
-    } else if (method === "DELETE") {
-      request = { op: "delete", key };
-    } else if (method === "PUT" || method === "POST") {
-      const body = await readJson(req, spec.maxValue + 1024);
-      if (!body.ok) {
-        json(res, body.status, headers, error(body.code, body.message));
-        return;
-      }
-      if (method === "PUT") {
-        request = { op: "set", key, value: body.value };
-      } else {
-        const fields = body.value ?? {};
-        if (fields.op !== "incr" && fields.op !== "append") {
-          json(res, 400, headers, error("bad_request", 'POST takes {"op": "incr" or "append"}'));
-          return;
-        }
-        request = { op: fields.op, key, by: fields.by, value: fields.value };
-      }
-    }
-    if (request === void 0) {
-      json(res, 405, headers, error("bad_request", "GET, PUT, DELETE or POST"));
-      return;
-    }
-    const writing = STORAGE_WRITES.includes(request.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person2, () => this.#standing(person2))) {
-      json(
-        res,
-        403,
-        headers,
-        error("forbidden", `you may not ${writing ? "write" : "read"} ${ns}`)
-      );
-      return;
-    }
-    const wait = this.#limit(`${app.id}:storage`, req, person2, STORAGE_API_RATE);
-    if (wait !== void 0) {
-      json(res, 429, headers, error("rate_limited", "too many requests"), {
-        "retry-after": String(wait)
-      });
-      return;
-    }
-    this.#answerStorage(res, app, ns, spec.scope, person2, request, headers);
-  }
-  /** A route whose handler is a storage operation: the key from the path, the body or the query. */
   /**
    * A route of a type an extension registered: the request goes to the
    * extension's handler, and its answer back as JSON. An extension that is off
@@ -54552,66 +53955,6 @@ var AppsHttp = class {
     });
     res.end(method === "HEAD" ? void 0 : data);
   }
-  async #storageRoute(req, res, app, route2, restPath, person2, headers) {
-    const handler = route2.handler;
-    const spec = app.spec.storage[handler.ns];
-    if (spec === void 0 || restPath.length > 1) {
-      json(res, 404, headers, error("not_found", "not found"));
-      return;
-    }
-    let fields = {};
-    if (route2.method === "POST") {
-      const body = await readJson(req, route2.limits.bodyBytes);
-      if (!body.ok) {
-        json(res, body.status, headers, error(body.code, body.message));
-        return;
-      }
-      if (body.value !== void 0 && body.value !== null) {
-        if (typeof body.value !== "object" || Array.isArray(body.value)) {
-          json(res, 400, headers, error("bad_request", "the body must be a JSON object"));
-          return;
-        }
-        fields = body.value;
-      }
-    } else {
-      const query = queryOf(req);
-      for (const name of ["key", "prefix"]) {
-        if (query.has(name)) {
-          fields[name] = query.get(name);
-        }
-      }
-      if (query.has("limit")) {
-        fields.limit = Number(query.get("limit"));
-      }
-    }
-    const key = restPath[0] ?? fields.key;
-    const writing = STORAGE_WRITES.includes(handler.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person2, () => this.#standing(person2))) {
-      json(
-        res,
-        403,
-        headers,
-        error("forbidden", `you may not ${writing ? "write" : "read"} ${handler.ns}`)
-      );
-      return;
-    }
-    this.#answerStorage(
-      res,
-      app,
-      handler.ns,
-      spec.scope,
-      person2,
-      {
-        op: handler.op,
-        ...key !== void 0 && { key },
-        ...fields.value !== void 0 && { value: fields.value },
-        ...fields.by !== void 0 && { by: fields.by },
-        ...fields.prefix !== void 0 && { prefix: fields.prefix },
-        ...fields.limit !== void 0 && { limit: fields.limit }
-      },
-      headers
-    );
-  }
   /**
    * A route a model answers (#156): the request goes to the attached session
    * as an app-request event (the body and query as the person's data, the
@@ -54719,7 +54062,6 @@ var AppsHttp = class {
     const key = person2.userId !== void 0 ? `u${person2.userId}` : `a${clientAddress(req)}`;
     let open11 = true;
     let started = false;
-    const chatKey = person2.launch === void 0 ? void 0 : chatScopeKey(person2.launch);
     const userId = person2.userId;
     const opened = this.#apps.channels.subscribe(
       {
@@ -54728,8 +54070,7 @@ var AppsHttp = class {
           ...person2.userId !== void 0 && { userId: person2.userId },
           access: person2.access,
           // Asked as each event goes out, not as the stream opens (access can change).
-          ...userId !== void 0 && { standing: /* @__PURE__ */ __name(() => this.#apps.standingOf(userId), "standing") },
-          ...chatKey !== void 0 && { chatKey }
+          ...userId !== void 0 && { standing: /* @__PURE__ */ __name(() => this.#apps.standingOf(userId), "standing") }
         },
         key,
         ...channels !== void 0 && { channels },
@@ -54822,32 +54163,6 @@ var AppsHttp = class {
       return void 0;
     }
   }
-  #answerStorage(res, app, ns, scope2, person2, request, headers) {
-    let scopeKey = scope2 === "user" ? String(person2.userId) : "";
-    if (scope2 === "chat") {
-      const chatKey = person2.launch === void 0 ? void 0 : chatScopeKey(person2.launch);
-      if (chatKey === void 0) {
-        json(
-          res,
-          403,
-          headers,
-          error(
-            "forbidden",
-            `${ns} is kept per chat, and this app wasn't opened from a chat: open it from a link or button the bot posted in the chat`
-          )
-        );
-        return;
-      }
-      scopeKey = chatKey;
-    }
-    const answer2 = this.#apps.storage(app, ns, scopeKey, request);
-    if (!answer2.ok) {
-      json(res, answer2.status, headers, error(answer2.code, answer2.message));
-      return;
-    }
-    const { found: _found, ...result } = answer2.result;
-    json(res, 200, headers, result);
-  }
   /** Counts a request against a rate; seconds to wait when over it. */
   #limit(scope2, req, person2, rate) {
     const now = this.#apps.now();
@@ -54929,16 +54244,6 @@ function routeAllows(access2, person2, standing) {
   return access2 === "members" ? isMemberStanding(standing()) : access2.includes(person2.userId);
 }
 __name(routeAllows, "routeAllows");
-function rightAllows(right, person2, standing) {
-  if (person2.userId === void 0 || right === "none") {
-    return false;
-  }
-  if (right === "access" || person2.access === "owner") {
-    return true;
-  }
-  return right === "members" && isMemberStanding(standing());
-}
-__name(rightAllows, "rightAllows");
 function queryOf(req) {
   const url = req.url ?? "";
   const at = url.indexOf("?");
@@ -57654,16 +56959,9 @@ function rekeyChat(db, from, to) {
     const made = db.prepare("UPDATE OR IGNORE made_by SET key = ? || substr(key, ?) WHERE substr(key, 1, ?) = ?").run(`${to}:`, prefix2.length + 1, prefix2.length, prefix2);
     count5("made_by", made.changes);
     db.prepare("DELETE FROM made_by WHERE substr(key, 1, ?) = ?").run(prefix2.length, prefix2);
-    const scope2 = `c${from}`;
-    const inChat2 = "(scope_key = ? OR substr(scope_key, 1, ?) = ?)";
-    const kept = db.prepare(
-      `UPDATE OR IGNORE app_storage SET scope_key = ? || substr(scope_key, ?) WHERE ${inChat2}`
-    ).run(`c${to}`, scope2.length + 1, scope2, scope2.length + 1, `${scope2}/`);
-    count5("app_storage", kept.changes);
-    db.prepare(`DELETE FROM app_storage WHERE ${inChat2}`).run(scope2, scope2.length + 1, `${scope2}/`);
     for (const { table, key, column: column2 } of CHAT_JSON_COLUMNS) {
       const rows = db.prepare(`SELECT "${key}" AS k, "${column2}" AS v FROM "${table}" WHERE "${column2}" LIKE ?`).all(`%${from}%`);
-      const write2 = db.prepare(`UPDATE "${table}" SET "${column2}" = ? WHERE "${key}" = ?`);
+      const write = db.prepare(`UPDATE "${table}" SET "${column2}" = ? WHERE "${key}" = ?`);
       for (const row of rows) {
         let parsed;
         try {
@@ -57673,7 +56971,7 @@ function rekeyChat(db, from, to) {
         }
         const replaced = replaceNumber(parsed, from, to);
         if (replaced !== void 0) {
-          count5(table, write2.run(JSON.stringify(replaced), row.k).changes);
+          count5(table, write.run(JSON.stringify(replaced), row.k).changes);
         }
       }
     }
@@ -58445,28 +57743,20 @@ import { spawn as spawn2 } from "node:child_process";
 import { randomBytes as randomBytes12 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path16 from "node:path";
-var APP_RUN_CALLS = [
-  "answer",
-  "appStorage",
-  "appPush",
-  "send",
-  "media",
-  "log"
-];
-var APP_ONLY_CALLS = ["answer", "appStorage", "appPush"];
+var APP_RUN_CALLS = ["answer", "appPush", "send", "media", "log"];
+var APP_ONLY_CALLS = ["answer", "appPush"];
 function appRunName(app) {
   return `app-${app}`;
 }
 __name(appRunName, "appRunName");
-var INLINE_RUN_CALLS = ["storage", "log", "stickers", "send", "inline"];
-var PICK_RUN_CALLS = ["storage", "log", "send", "pick"];
+var INLINE_RUN_CALLS = ["log", "stickers", "send", "inline"];
+var PICK_RUN_CALLS = ["log", "send", "pick"];
 var JOB_RUN_CALLS = [
   "send",
   "edit",
   "react",
   "media",
   "delete",
-  "storage",
   "history",
   "stickers",
   "chatAction",
@@ -58492,6 +57782,40 @@ function pickRunName(role) {
   return `pick-${role}`;
 }
 __name(pickRunName, "pickRunName");
+var RUN_ENV_NAMES = [
+  // Finding the programs it runs (and `#!/usr/bin/env node`).
+  "PATH",
+  // os.homedir(), and tools that keep their settings there.
+  "HOME",
+  // os.userInfo() falls back on the passwd entry; some tools read these.
+  "USER",
+  "LOGNAME",
+  // os.tmpdir() (TMPDIR on Unix; TMP and TEMP elsewhere and in some tools).
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  // Locale: Intl's default, and the text encoding of tools it runs.
+  "LANG",
+  "LANGUAGE",
+  // The time zone of new Date() and Intl.
+  "TZ",
+  // What a terminal-aware tool it runs may assume (colours, width).
+  "TERM"
+];
+var RUN_ENV_PREFIXES = ["LC_"];
+function runEnvironment(source, declared = []) {
+  const env = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === void 0 || name === "NODE_OPTIONS") {
+      continue;
+    }
+    if (RUN_ENV_NAMES.includes(name) || RUN_ENV_PREFIXES.some((prefix2) => name.startsWith(prefix2)) || declared.includes(name)) {
+      env[name] = value;
+    }
+  }
+  return env;
+}
+__name(runEnvironment, "runEnvironment");
 var CallError = class extends Error {
   static {
     __name(this, "CallError");
@@ -59022,7 +58346,7 @@ var CodeCommands = class {
     });
     const context = span === void 0 ? void 0 : traceContextOf(span);
     const env = {
-      ...process.env,
+      ...runEnvironment(this.#deps.environment ?? process.env, spec.handler.env),
       TELECLAUDE_COMMAND: name,
       TELECLAUDE_STATE_DIR: invocation.stateDir,
       ...this.#deps.sdkPath !== void 0 && { TELECLAUDE_SDK: this.#deps.sdkPath },
@@ -59055,7 +58379,7 @@ var CodeCommands = class {
       let buffer = "";
       let spawnError;
       const startedAt = this.#now();
-      const write2 = /* @__PURE__ */ __name((value) => {
+      const write = /* @__PURE__ */ __name((value) => {
         if (ended || child.stdin.destroyed) {
           return;
         }
@@ -59083,7 +58407,7 @@ var CodeCommands = class {
           buffer = buffer.slice(newline + 1);
           if (line !== "") {
             calls += 1;
-            void this.#onLine(name, spec, invocation, target, line, write2, () => {
+            void this.#onLine(name, spec, invocation, target, line, write, () => {
               const left = spec.limits.timeoutMs - (this.#now() - startedAt);
               return Math.max(0, left);
             });
@@ -59134,7 +58458,7 @@ var CodeCommands = class {
         }
         resolve2({ ok: true, exitCode, timedOut, calls, ...error2 !== void 0 && { error: error2 } });
       });
-      write2(invocation);
+      write(invocation);
     }, "start");
     return new Promise((resolve2) => {
       if (tracer !== void 0 && span !== void 0) {
@@ -59144,26 +58468,34 @@ var CodeCommands = class {
       }
     });
   }
-  async #onLine(name, spec, invocation, target, line, write2, timeLeft) {
+  async #onLine(name, spec, invocation, target, line, write, timeLeft) {
     let message;
     try {
       message = JSON.parse(line);
     } catch {
-      write2({ ok: false, error: "every line must be one JSON object" });
+      write({ ok: false, error: "every line must be one JSON object" });
       return;
     }
     const id = message.id;
     if (typeof id !== "number" && typeof id !== "string") {
-      write2({ ok: false, error: "a call needs an id (a number or a text)" });
+      write({ ok: false, error: "a call needs an id (a number or a text)" });
+      return;
+    }
+    if (message.call === "storage" || message.call === "appStorage") {
+      write({
+        id,
+        ok: false,
+        error: `${message.call} is gone: a program keeps its own data in its state folder (the SDK's tc.db() and tc.kv(); docs/apps.md#your-apps-data)`
+      });
       return;
     }
     if (typeof message.call !== "string" || !WIRE_CALLS.includes(message.call)) {
-      write2({ id, ok: false, error: `call must be one of ${WIRE_CALLS.join(", ")}` });
+      write({ id, ok: false, error: `call must be one of ${WIRE_CALLS.join(", ")}` });
       return;
     }
     const args = message.args === void 0 ? {} : message.args !== null && typeof message.args === "object" && !Array.isArray(message.args) ? message.args : void 0;
     if (args === void 0) {
-      write2({ id, ok: false, error: "args must be an object" });
+      write({ id, ok: false, error: "args must be an object" });
       return;
     }
     try {
@@ -59176,9 +58508,9 @@ var CodeCommands = class {
         args,
         timeLeft
       );
-      write2({ id, ok: true, result });
+      write({ id, ok: true, result });
     } catch (error2) {
-      write2({ id, ok: false, error: error2.message });
+      write({ id, ok: false, error: error2.message });
     }
   }
   async #call(name, spec, invocation, target, call, args, timeLeft) {
@@ -59194,7 +58526,7 @@ var CodeCommands = class {
       const slot = target.app;
       if (!APP_RUN_CALLS.includes(call) || slot === void 0) {
         throw new CallError(
-          `${call} is not for an app's server code: it may answer, use its app's storage and events (appStorage, appPush), send, media and log`
+          `${call} is not for an app's server code: it may answer, push its app's events (appPush), send, media and log`
         );
       }
       return this.#appCall(name, target, slot, call, args);
@@ -59328,8 +58660,6 @@ var CodeCommands = class {
         }
         return this.#deps.host.history(target, last);
       }
-      case "storage":
-        return this.#storage(name, spec, invocation, args);
       case "push":
         return this.#push(name, invocation, target, args, timeLeft);
       case "stickers":
@@ -59344,8 +58674,8 @@ var CodeCommands = class {
     }
   }
   /**
-   * A call of an app's server code: its answer to the page, its app's storage
-   * and live events (the apps' side checks them, for that app only), and
+   * A call of an app's server code: its answer to the page, its app's live
+   * events (the apps' side checks them, for that app only), and
    * posts to the chats the app may post to.
    */
   async #appCall(name, target, slot, call, args) {
@@ -59366,8 +58696,6 @@ var CodeCommands = class {
         slot.deliver(status, body);
         return {};
       }
-      case "appStorage":
-        return this.#appContext(() => slot.context.storage(args));
       case "appPush":
         return this.#appContext(() => slot.context.push(args));
       case "log": {
@@ -59748,48 +59076,6 @@ var CodeCommands = class {
     this.#showing.add(target);
     show(target, args.action, ms);
     return {};
-  }
-  #storage(name, spec, invocation, args) {
-    const op = args.op;
-    if (typeof op !== "string" || !STORAGE_OPS.includes(op)) {
-      throw new CallError(`op must be one of ${STORAGE_OPS.join(", ")}`);
-    }
-    const scope2 = args.scope ?? "command";
-    if (scope2 !== "command" && scope2 !== "user") {
-      throw new CallError("scope must be command (shared by every run) or user (the caller's own)");
-    }
-    const namespace = {
-      scope: scope2 === "user" ? "user" : "app",
-      read: "access",
-      write: "access",
-      maxKeys: CODE_STORAGE_MAX_KEYS,
-      maxValue: CODE_STORAGE_MAX_VALUE,
-      notify: false
-    };
-    const answer2 = runStorage(
-      this.#deps.storage,
-      {
-        // Commands' storage sits beside the apps', under a name no app id can have.
-        app: `cmd:${name}`,
-        ns: "data",
-        spec: namespace,
-        scopeKey: scope2 === "user" ? String(invocation.user.id) : "",
-        capBytes: spec.limits.storageBytes,
-        now: this.#now()
-      },
-      {
-        op,
-        key: args.key,
-        value: args.value,
-        by: args.by,
-        prefix: args.prefix,
-        limit: args.limit
-      }
-    );
-    if (!answer2.ok) {
-      throw new CallError(`${answer2.code}: ${answer2.message}`);
-    }
-    return answer2.result;
   }
   async #push(name, invocation, target, args, timeLeft) {
     const to = args.to;
@@ -63148,11 +62434,11 @@ var SwitchboardTelemetry = class {
     return this.registry.collect();
   }
   /** Appends a metrics snapshot to `write` every `intervalMs` (and once at stop). */
-  startWriting(write2, resource, scope2, intervalMs) {
+  startWriting(write, resource, scope2, intervalMs) {
     this.stopWriting();
     const flush = /* @__PURE__ */ __name(() => {
       try {
-        write2(encodeMetricsLine(this.snapshot(), resource, scope2, this.startedAt, this.#now()));
+        write(encodeMetricsLine(this.snapshot(), resource, scope2, this.startedAt, this.#now()));
       } catch {
       }
     }, "flush");
@@ -72776,7 +72062,7 @@ var JobClock = class {
 };
 
 // src/switchboard/kept-board.ts
-var PREFIX2 = "kq:";
+var PREFIX = "kq:";
 function roleText(role) {
   return role === "front-desk" ? "the front desk" : `role ${role}`;
 }
@@ -72880,8 +72166,8 @@ var KeptBoard = class {
     return {
       inline_keyboard: [
         [
-          { text: "Hand over\u2026", callback_data: `${PREFIX2}h:${id}` },
-          { text: "Discard", callback_data: `${PREFIX2}d:${id}` }
+          { text: "Hand over\u2026", callback_data: `${PREFIX}h:${id}` },
+          { text: "Discard", callback_data: `${PREFIX}d:${id}` }
         ]
       ]
     };
@@ -72931,9 +72217,9 @@ var KeptBoard = class {
         await this.#setKeyboard(press, {
           inline_keyboard: [
             ...targets.map((target, index) => [
-              { text: target.name, callback_data: `${PREFIX2}t:${id}:${index}` }
+              { text: target.name, callback_data: `${PREFIX}t:${id}:${index}` }
             ]),
-            [{ text: "Cancel", callback_data: `${PREFIX2}c:${id}` }]
+            [{ text: "Cancel", callback_data: `${PREFIX}c:${id}` }]
           ]
         });
         await answer2("Pick the session to hand them to.");
@@ -80608,7 +79894,7 @@ __name(heldOf, "heldOf");
 var GITHUB_TOKEN_TOOL = "github_token";
 var OWNER_ONLY = "is owner-level: never from a sandbox";
 var allow2 = /* @__PURE__ */ __name((request) => ({ ok: true, request }), "allow");
-var refuse2 = /* @__PURE__ */ __name((why) => () => ({ ok: false, reason: why }), "refuse");
+var refuse = /* @__PURE__ */ __name((why) => () => ({ ok: false, reason: why }), "refuse");
 function no(reason) {
   return { ok: false, reason };
 }
@@ -80678,67 +79964,67 @@ var RULES = {
   permission: allow2,
   "owner-request": allow2,
   // Known by its socket: a sandbox link proves and names nothing.
-  "auth-challenge": refuse2("a sandbox link is known by its socket; it proves no OS user"),
-  "auth-prove": refuse2("a sandbox link is known by its socket; it proves no OS user"),
-  "auth-remote": refuse2("a sandbox link is known by its socket; it names no user or host"),
+  "auth-challenge": refuse("a sandbox link is known by its socket; it proves no OS user"),
+  "auth-prove": refuse("a sandbox link is known by its socket; it proves no OS user"),
+  "auth-remote": refuse("a sandbox link is known by its socket; it names no user or host"),
   // Owner-level and admin, whatever share.trusted says.
-  shutdown: refuse2(`shutdown ${OWNER_ONLY}`),
-  "resume-polling": refuse2(`resume-polling ${OWNER_ONLY}`),
-  "reload-config": refuse2(`reload-config ${OWNER_ONLY}`),
-  admin: refuse2(`admin ${OWNER_ONLY}`),
-  access: refuse2(`access ${OWNER_ONLY}`),
-  bots: refuse2(`bots ${OWNER_ONLY}`),
-  logs: refuse2(`logs ${OWNER_ONLY}`),
-  "bot-plans": refuse2(`bot-plans ${OWNER_ONLY}`),
+  shutdown: refuse(`shutdown ${OWNER_ONLY}`),
+  "resume-polling": refuse(`resume-polling ${OWNER_ONLY}`),
+  "reload-config": refuse(`reload-config ${OWNER_ONLY}`),
+  admin: refuse(`admin ${OWNER_ONLY}`),
+  access: refuse(`access ${OWNER_ONLY}`),
+  bots: refuse(`bots ${OWNER_ONLY}`),
+  logs: refuse(`logs ${OWNER_ONLY}`),
+  "bot-plans": refuse(`bot-plans ${OWNER_ONLY}`),
   // The owner's personal chats (secretary mode): the switchboard checks the role.
   secretary: allow2,
-  "guard-decide": refuse2(`guard-decide ${OWNER_ONLY}`),
-  "welcome-post": refuse2(`welcome-post ${OWNER_ONLY}`),
-  inline: refuse2(`inline ${OWNER_ONLY}`),
-  "bot-profile": refuse2(`bot-profile ${OWNER_ONLY}`),
-  handoff: refuse2(`handoff ${OWNER_ONLY}`),
-  "all-watch": refuse2(`all-watch ${OWNER_ONLY}`),
-  "runtime-settings": refuse2(`runtime-settings ${OWNER_ONLY}`),
-  jobs: refuse2(`jobs ${OWNER_ONLY}`),
-  usage: refuse2(`usage ${OWNER_ONLY}`),
+  "guard-decide": refuse(`guard-decide ${OWNER_ONLY}`),
+  "welcome-post": refuse(`welcome-post ${OWNER_ONLY}`),
+  inline: refuse(`inline ${OWNER_ONLY}`),
+  "bot-profile": refuse(`bot-profile ${OWNER_ONLY}`),
+  handoff: refuse(`handoff ${OWNER_ONLY}`),
+  "all-watch": refuse(`all-watch ${OWNER_ONLY}`),
+  "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY}`),
+  jobs: refuse(`jobs ${OWNER_ONLY}`),
+  usage: refuse(`usage ${OWNER_ONLY}`),
   // The file lands in the owner's folders, which a sandbox can't read.
-  "one-shot-link": refuse2("one-shot links are for the owner's own sessions, not sandboxes"),
-  metrics: refuse2(`metrics ${OWNER_ONLY}`),
-  info: refuse2(`info ${OWNER_ONLY}`),
-  stickers: refuse2(`stickers ${OWNER_ONLY}: the bot's sticker packs are the owner's`),
-  commands: refuse2("commands add to the bot's menu: the owner's"),
-  "extension-command": refuse2("extension commands are the owner's"),
-  widget: refuse2("widgets are not for sandbox sessions yet"),
+  "one-shot-link": refuse("one-shot links are for the owner's own sessions, not sandboxes"),
+  metrics: refuse(`metrics ${OWNER_ONLY}`),
+  info: refuse(`info ${OWNER_ONLY}`),
+  stickers: refuse(`stickers ${OWNER_ONLY}: the bot's sticker packs are the owner's`),
+  commands: refuse("commands add to the bot's menu: the owner's"),
+  "extension-command": refuse("extension commands are the owner's"),
+  widget: refuse("widgets are not for sandbox sessions yet"),
   // No spawns. The profile's runner (teleclaude run --sandbox) runs its sessions through
   // sandbox-runner alone, which the switchboard checks against the profile; it takes no
   // terminal in the owner's chat, so none of the runner's owner-chat requests.
-  spawn: refuse2("a sandbox session spawns nothing"),
-  "spawn-answer": refuse2("a sandbox link hosts no spawns"),
-  "spawn-models": refuse2("a sandbox link hosts no spawns"),
-  "model-capabilities": refuse2("a sandbox link makes no model calls"),
-  "busy-folders": refuse2("a sandbox link hosts no spawns"),
+  spawn: refuse("a sandbox session spawns nothing"),
+  "spawn-answer": refuse("a sandbox link hosts no spawns"),
+  "spawn-models": refuse("a sandbox link hosts no spawns"),
+  "model-capabilities": refuse("a sandbox link makes no model calls"),
+  "busy-folders": refuse("a sandbox link hosts no spawns"),
   "sandbox-runner": allow2,
-  runner: refuse2("a sandbox's runner takes no terminal in the owner's chat"),
-  "runner-link": refuse2("a sandbox link hosts no spawns"),
+  runner: refuse("a sandbox's runner takes no terminal in the owner's chat"),
+  "runner-link": refuse("a sandbox link hosts no spawns"),
   // The envoy links the owner's own account, on the owner's private socket only.
-  envoy: refuse2("a sandbox link is no envoy"),
-  "account-state": refuse2("a sandbox link is no envoy"),
-  "account-login": refuse2("a sandbox link is no envoy"),
-  "account-history": refuse2("a sandbox link is no envoy"),
-  "account-media": refuse2("a sandbox link is no envoy"),
-  "account-peer-action": refuse2("a sandbox link is no envoy"),
-  "account-renamed": refuse2("a sandbox link is no envoy"),
-  "account-removed": refuse2("a sandbox link is no envoy"),
-  "runner-status": refuse2("a sandbox link takes no runner topic"),
-  "runner-check": refuse2("a sandbox link takes no runner topic"),
-  "runner-redact": refuse2("a sandbox link takes no runner topic"),
-  "runner-commands": refuse2("a sandbox link takes no runner topic"),
-  "model-call-result": refuse2("a sandbox link makes no model calls"),
+  envoy: refuse("a sandbox link is no envoy"),
+  "account-state": refuse("a sandbox link is no envoy"),
+  "account-login": refuse("a sandbox link is no envoy"),
+  "account-history": refuse("a sandbox link is no envoy"),
+  "account-media": refuse("a sandbox link is no envoy"),
+  "account-peer-action": refuse("a sandbox link is no envoy"),
+  "account-renamed": refuse("a sandbox link is no envoy"),
+  "account-removed": refuse("a sandbox link is no envoy"),
+  "runner-status": refuse("a sandbox link takes no runner topic"),
+  "runner-check": refuse("a sandbox link takes no runner topic"),
+  "runner-redact": refuse("a sandbox link takes no runner topic"),
+  "runner-commands": refuse("a sandbox link takes no runner topic"),
+  "model-call-result": refuse("a sandbox link makes no model calls"),
   // The channel between extension parts and the spawn form's queries are runners' (#364).
-  "part-call": refuse2("a sandbox link carries no extension channel"),
-  "part-call-answer": refuse2("a sandbox link carries no extension channel"),
-  "part-event": refuse2("a sandbox link carries no extension channel"),
-  "spawn-query-answer": refuse2("a sandbox session answers no spawn queries"),
+  "part-call": refuse("a sandbox link carries no extension channel"),
+  "part-call-answer": refuse("a sandbox link carries no extension channel"),
+  "part-event": refuse("a sandbox link carries no extension channel"),
+  "spawn-query-answer": refuse("a sandbox session answers no spawn queries"),
   // Roles: the ones its profile and creator give it, set by the config alone.
   roles: /* @__PURE__ */ __name((request, context) => {
     const held = heldOf(context);
@@ -80746,14 +80032,14 @@ var RULES = {
       held.length === 0 ? "a sandbox session holds the roles its profile and creator give it (roles: in the config): none here" : `a sandbox session holds the roles its profile and creator give it (roles: in the config): ${held.join(", ")}`
     );
   }, "roles"),
-  lead: refuse2("a sandbox session leads no roles: /role lead is the owner's"),
+  lead: refuse("a sandbox session leads no roles: /role lead is the owner's"),
   // A message routed to it, which its triage hands to a role (the switchboard checks it).
   "handoff-message": allow2,
   "handoff-refusal": allow2,
   // Its roles' work: a pick or a bot command routed to a role it holds.
   "role-pick-answer": /* @__PURE__ */ __name((request, context) => heldOf(context).length > 0 ? { ok: true, request } : no("a sandbox session picks only for roles it holds"), "role-pick-answer"),
   // Inline queries come from chats no session sees; a sandbox session is never asked.
-  "inline-discover-answer": refuse2("inline queries are never handed to a sandbox session"),
+  "inline-discover-answer": refuse("inline queries are never handed to a sandbox session"),
   "command-answer": /* @__PURE__ */ __name((request, context) => heldOf(context).length > 0 ? { ok: true, request } : no("bot commands are answered by the front desk, or the sessions holding their role"), "command-answer"),
   // Its own identity only.
   forget: /* @__PURE__ */ __name((request) => request.identity === void 0 ? { ok: true, request } : no("a sandbox session forgets only its own identity"), "forget"),
@@ -86908,37 +86194,37 @@ var SwitchboardServer = class {
       }
       return request;
     }
-    const refuse3 = /* @__PURE__ */ __name((message, code6 = "not-shared") => {
+    const refuse2 = /* @__PURE__ */ __name((message, code6 = "not-shared") => {
       this.#respond(connection, id, code6, message);
       return void 0;
     }, "refuse");
     if (holder !== void 0 && holder !== owner) {
-      return refuse3("that session belongs to another user", "unauthorized");
+      return refuse2("that session belongs to another user", "unauthorized");
     }
     if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal)) {
-      return refuse3(`${request.type} is for the owner's own sessions, not other OS users'`);
+      return refuse2(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
     if (request.type === "usage" && request.by === "user" && !this.#isTrusted(principal)) {
-      return refuse3("usage by user is for the owner's own sessions, not other OS users'");
+      return refuse2("usage by user is for the owner's own sessions, not other OS users'");
     }
     if (request.type === "download" && request.contents !== true) {
-      return refuse3(
+      return refuse2(
         "files travel as contents for sessions of other OS users: download with contents"
       );
     }
     if (request.type === "one-shot-link") {
-      return refuse3("one-shot links are for the owner's own sessions, not other OS users'");
+      return refuse2("one-shot links are for the owner's own sessions, not other OS users'");
     }
     const pathProblem = await this.#pathProblem(principal, request);
     if (pathProblem !== void 0) {
-      return refuse3(pathProblem);
+      return refuse2(pathProblem);
     }
     if (request.type === "bot-profile" && request.action === "set" && request.confirm !== true) {
       return { ...request, confirm: true };
     }
     if (request.type === "forget" && request.identity !== void 0) {
       if (!this.#identityIsUsers(request.identity, principal.user)) {
-        return refuse3("that identity belongs to another user", "unauthorized");
+        return refuse2("that identity belongs to another user", "unauthorized");
       }
     }
     if (request.type === "register" && holder === void 0) {
@@ -86982,7 +86268,7 @@ var SwitchboardServer = class {
    */
   #gateSandbox(connection, request, name) {
     const { id, sessionId } = request;
-    const refuse3 = /* @__PURE__ */ __name((message, code6 = "sandbox-refused") => {
+    const refuse2 = /* @__PURE__ */ __name((message, code6 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: ${request.type} of session ${sessionId} refused: ${message}`);
       this.#respond(connection, id, code6, message);
       return void 0;
@@ -86990,15 +86276,15 @@ var SwitchboardServer = class {
     const config = this.#options.sandboxes;
     const profile = config?.profiles.get(name);
     if (config === void 0 || profile === void 0) {
-      return refuse3(`sandbox profile ${name} is no longer configured`);
+      return refuse2(`sandbox profile ${name} is no longer configured`);
     }
     const owner = sandboxOwner(name);
     const holder = this.#sessionOwners.get(sessionId);
     if (holder !== void 0 && holder !== owner) {
-      return refuse3("that session is not one of this sandbox's", "unauthorized");
+      return refuse2("that session is not one of this sandbox's", "unauthorized");
     }
     if (holder === void 0 && !SANDBOX_BEFORE_REGISTER.has(request.type)) {
-      return refuse3("register the session on this link first", "not-registered");
+      return refuse2("register the session on this link first", "not-registered");
     }
     let creator = this.#sandboxSessions.get(sessionId)?.creator;
     if (request.type === "attach") {
@@ -87008,23 +86294,23 @@ var SwitchboardServer = class {
         if (waits) {
           this.#sandboxAwaitingName.set(sessionId, name);
         }
-        return refuse3(
+        return refuse2(
           `session ${sessionId} was not named by sandbox ${name}'s runner: sandbox sessions are run by teleclaude run --sandbox ${name}${waits ? " (it is told to attach again once its runner names it)" : ""}`
         );
       }
       this.#sandboxAwaitingName.delete(sessionId);
       const why = this.#sandboxCreatorProblem(sessionId, profile, named3.creator);
       if (why !== void 0) {
-        return refuse3(why);
+        return refuse2(why);
       }
       creator = named3.creator;
     }
     if (request.type === "download" && request.contents !== true) {
-      return refuse3("files travel as contents for sandbox sessions: download with contents");
+      return refuse2("files travel as contents for sandbox sessions: download with contents");
     }
     const paths = sandboxPathProblem(request);
     if (paths !== void 0) {
-      return refuse3(paths);
+      return refuse2(paths);
     }
     const context = this.#sandboxContext(
       config,
@@ -87034,7 +86320,7 @@ var SwitchboardServer = class {
     );
     const verdict = sandboxVerdict(request, context);
     if (!verdict.ok) {
-      return refuse3(verdict.reason);
+      return refuse2(verdict.reason);
     }
     const allowed = verdict.request;
     if (allowed.type === "register" && holder === void 0) {
@@ -87179,18 +86465,18 @@ var SwitchboardServer = class {
     const name = principal.profile;
     const config = this.#options.sandboxes;
     const profile = config?.profiles.get(name);
-    const refuse3 = /* @__PURE__ */ __name((message, code6 = "sandbox-refused") => {
+    const refuse2 = /* @__PURE__ */ __name((message, code6 = "sandbox-refused") => {
       this.#log(`sandbox ${name}: its runner's ${action.kind} refused: ${message}`);
       this.#respond(connection, id, code6, message);
     }, "refuse");
     if (config === void 0 || profile === void 0) {
-      refuse3(`sandbox profile ${name} is no longer configured`);
+      refuse2(`sandbox profile ${name} is no longer configured`);
       return;
     }
     if (action.kind === "claim") {
       const why = this.#sandboxClaimProblem(connection, config, profile, action.creator);
       if (why !== void 0) {
-        refuse3(why);
+        refuse2(why);
         return;
       }
       const claim2 = {
@@ -87217,7 +86503,7 @@ var SwitchboardServer = class {
     }
     const claim = this.#sandboxRunners.get(connection);
     if (claim === void 0 || claim.profile !== name) {
-      refuse3(`only sandbox ${name}'s runner asks this: claim the profile first`, "unauthorized");
+      refuse2(`only sandbox ${name}'s runner asks this: claim the profile first`, "unauthorized");
       return;
     }
     if (action.kind === "report" || action.kind === "model-refused") {
@@ -87234,18 +86520,18 @@ var SwitchboardServer = class {
     }
     const creator = action.kind === "credentials" ? void 0 : action.creator;
     if (claim.creator !== void 0 && (action.kind === "session" || action.kind === "token") && creator !== claim.creator) {
-      refuse3(`this runner claimed creator ${claim.creator} of sandbox ${name} alone`);
+      refuse2(`this runner claimed creator ${claim.creator} of sandbox ${name} alone`);
       return;
     }
     if (action.kind === "session" || action.kind === "token") {
       if (profile.per === "profile" && creator !== void 0) {
-        refuse3(`sandbox ${name} has one session for everyone it serves: it names no creator`);
+        refuse2(`sandbox ${name} has one session for everyone it serves: it names no creator`);
         return;
       }
       if (profile.per === "creator") {
         const entry = creator === void 0 ? void 0 : config.creators.get(creator);
         if (entry === void 0 || entry.sandbox !== name) {
-          refuse3(
+          refuse2(
             creator === void 0 ? `sandbox ${name} has a session per creator: name one` : `${creator} is not a creator of sandbox ${name}`
           );
           return;
@@ -87256,7 +86542,7 @@ var SwitchboardServer = class {
       case "session": {
         const known2 = this.#sandboxNamed.get(action.session);
         if (known2 !== void 0 && (known2.profile !== name || known2.creator !== creator) || (this.#sessionOwners.get(action.session) ?? sandboxOwner(name)) !== sandboxOwner(name)) {
-          refuse3(`session ${action.session} is another's: a session's creator never changes`);
+          refuse2(`session ${action.session} is another's: a session's creator never changes`);
           return;
         }
         for (const [other, named3] of [...this.#sandboxNamed]) {
@@ -87276,18 +86562,18 @@ var SwitchboardServer = class {
         const plan = profile.plan;
         const ask = this.#options.sandboxPlan;
         if (plan === void 0) {
-          refuse3(`sandbox ${name} names no plan (plan:)`);
+          refuse2(`sandbox ${name} names no plan (plan:)`);
           return;
         }
         if (ask === void 0) {
-          refuse3("this switchboard can't reach the owner's custodian", "bad-request");
+          refuse2("this switchboard can't reach the owner's custodian", "bad-request");
           return;
         }
         let token;
         try {
           token = await ask(plan);
         } catch (error2) {
-          refuse3(`plan ${plan}: ${error2.message}`, "bad-request");
+          refuse2(`plan ${plan}: ${error2.message}`, "bad-request");
           return;
         }
         this.#log(`sandbox ${name}: its runner got plan ${plan}'s credentials`);
@@ -87303,7 +86589,7 @@ var SwitchboardServer = class {
       case "token": {
         const repos2 = sandboxRepos(config, profile, creator);
         if (!repos2.some((repo) => repo.toLowerCase() === action.repo.toLowerCase())) {
-          refuse3(
+          refuse2(
             repos2.length === 0 ? `sandbox ${name} has no repositories` : `a token only for the sandbox's repositories (${repos2.join(", ")})`
           );
           return;
@@ -90464,7 +89750,12 @@ var SwitchboardServer = class {
           return;
         }
         try {
-          const apps2 = await this.#runApps(connection, request.action, run4);
+          const local = (this.#principals.get(connection) ?? { kind: "local" }).kind === "local" && this.#sandboxOf(sessionId) === void 0;
+          const apps2 = await this.#runApps(
+            connection,
+            request.action,
+            (action) => run4(action, { operator: local })
+          );
           if (request.action.kind === "publish" && apps2.app !== void 0) {
             this.#noteCreated(sessionId, [appKey(apps2.app.id)]);
           }
@@ -95558,7 +94849,7 @@ The runner offers it no more.`, rows: [] };
         );
       }
       for (const source of data.merged.sources) {
-        const whose2 = several ? `${escapeHtml2(source.name)}: ` : "";
+        const whose = several ? `${escapeHtml2(source.name)}: ` : "";
         if (source.state === "listing") {
           lines.push(`<i>${escapeHtml2(source.name)}: still listing\u2026</i>`);
         } else if (source.state === "failed") {
@@ -95566,10 +94857,10 @@ The runner offers it no more.`, rows: [] };
             `<i>${escapeHtml2(source.name)}: did not answer (${escapeHtml2(source.note ?? "")}); \u21BB asks again</i>`
           );
         } else if (source.note !== void 0) {
-          lines.push(`<i>${whose2}${escapeHtml2(source.note)}</i>`);
+          lines.push(`<i>${whose}${escapeHtml2(source.note)}</i>`);
         }
         if (source.asOf !== void 0) {
-          lines.push(`<i>${whose2}as of ${escapeHtml2(source.asOf.slice(0, 16).replace("T", " "))} UTC</i>`);
+          lines.push(`<i>${whose}as of ${escapeHtml2(source.asOf.slice(0, 16).replace("T", " "))} UTC</i>`);
         }
       }
       const buttons = items.map((item) => {
@@ -97425,6 +96716,21 @@ var AppStore = class {
       fromRow2
     );
   }
+  /**
+   * The apps whose stored spec still declares the storage apps no longer have
+   * (legacyStorageOf), and what of it: it is ignored, and the switchboard logs it.
+   */
+  legacyStorage() {
+    const rows = this.#db.prepare("SELECT id, spec FROM apps ORDER BY id").all();
+    const found = [];
+    for (const row of rows) {
+      const ignored = legacyStorageOf(JSON.parse(row.spec));
+      if (ignored.length > 0) {
+        found.push({ app: row.id, ignored });
+      }
+    }
+    return found;
+  }
   /** Apps that are served (not discarded). */
   live() {
     return this.all().filter((app) => app.discardedAt === void 0);
@@ -97484,12 +96790,11 @@ var AppStore = class {
     this.revoke(id);
   }
   /**
-   * Forgets an app entirely, its storage too (a discarded one, after a
-   * while; a permanent one gone from the config).
+   * Forgets an app entirely (a discarded one, after a while; a permanent one
+   * gone from the config).
    */
   remove(id) {
     this.#db.prepare("DELETE FROM apps WHERE id = ?").run(id);
-    this.#db.prepare("DELETE FROM app_storage WHERE app = ?").run(id);
     this.#db.prepare("DELETE FROM app_channels WHERE app = ?").run(id);
     this.#db.prepare("DELETE FROM app_chat_links WHERE app = ?").run(id);
     this.revoke(id);
@@ -97551,53 +96856,6 @@ var AppStore = class {
   /** Forgets a direct link; whether there was one. */
   removeDirectLink(name) {
     return Number(this.#db.prepare("DELETE FROM app_direct_links WHERE name = ?").run(name).changes) > 0;
-  }
-  storageGet(app, ns, scopeKey, key) {
-    const row = this.#db.prepare(
-      "SELECT value, bytes FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ? AND key = ?"
-    ).get(app, ns, scopeKey, key);
-    return row === void 0 ? void 0 : { key, scopeKey, json: row.value, bytes: row.bytes };
-  }
-  storagePut(app, ns, scopeKey, key, json2, bytes2, at) {
-    this.#db.prepare(
-      `INSERT INTO app_storage (app, ns, scope_key, key, value, bytes, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (app, ns, scope_key, key) DO UPDATE SET value = excluded.value,
-           bytes = excluded.bytes, updated_at = excluded.updated_at`
-    ).run(app, ns, scopeKey, key, json2, bytes2, at);
-  }
-  storageDelete(app, ns, scopeKey, key) {
-    const result = this.#db.prepare("DELETE FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ? AND key = ?").run(app, ns, scopeKey, key);
-    return Number(result.changes) > 0;
-  }
-  /** Values of a namespace by key (one scope, or every scope), from a prefix. */
-  storageList(app, ns, scopeKey, prefix2, limit) {
-    const like = `${prefix2.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
-    const rows = scopeKey === void 0 ? this.#db.prepare(
-      `SELECT scope_key, key, value, bytes FROM app_storage
-               WHERE app = ? AND ns = ? AND key LIKE ? ESCAPE '\\'
-               ORDER BY key, scope_key LIMIT ?`
-    ).all(app, ns, like, limit) : this.#db.prepare(
-      `SELECT scope_key, key, value, bytes FROM app_storage
-               WHERE app = ? AND ns = ? AND scope_key = ? AND key LIKE ? ESCAPE '\\'
-               ORDER BY key LIMIT ?`
-    ).all(app, ns, scopeKey, like, limit);
-    return rows.map((row) => ({
-      key: row.key,
-      scopeKey: row.scope_key,
-      json: row.value,
-      bytes: row.bytes
-    }));
-  }
-  /** Keys a namespace holds in one scope. */
-  storageKeys(app, ns, scopeKey) {
-    const row = this.#db.prepare("SELECT count(*) AS n FROM app_storage WHERE app = ? AND ns = ? AND scope_key = ?").get(app, ns, scopeKey);
-    return row.n;
-  }
-  /** Bytes an app's storage holds. */
-  storageBytes(app) {
-    const row = this.#db.prepare("SELECT coalesce(sum(bytes), 0) AS n FROM app_storage WHERE app = ?").get(app);
-    return row.n;
   }
   /** Ends every session and ticket of an app (discard, move). */
   revoke(id) {
@@ -100333,7 +99591,7 @@ function storePath(bot, dir = dataDir()) {
   return path29.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 84;
+var SCHEMA_VERSION = 85;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -101000,6 +100258,9 @@ var MessageStore = class _MessageStore {
       if (!columns.some((known2) => known2.name === "app")) {
         db.exec("ALTER TABLE access ADD COLUMN app INTEGER NOT NULL DEFAULT 0");
       }
+    }
+    if (version < 85) {
+      db.exec("DROP TABLE IF EXISTS app_storage");
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -104560,28 +103821,28 @@ var WebhookServer = class {
    */
   async #stream(req, res, route2, sub) {
     const method = req.method ?? "GET";
-    const refuse3 = /* @__PURE__ */ __name((status, text9) => {
+    const refuse2 = /* @__PURE__ */ __name((status, text9) => {
       res.setHeader("connection", "close");
       answer(res, status, text9);
       res.once("finish", () => req.destroy());
     }, "refuse");
     if (!route2.methods.includes(method)) {
-      refuse3(405, `${route2.methods.join(", ")} only`);
+      refuse2(405, `${route2.methods.join(", ")} only`);
       return;
     }
     const raw = req.headers["content-length"];
     const declared = raw === void 0 ? void 0 : Number(raw);
     if (declared !== void 0 && (!Number.isSafeInteger(declared) || declared < 0)) {
-      refuse3(400, "bad Content-Length");
+      refuse2(400, "bad Content-Length");
       return;
     }
     const chunked = req.headers["transfer-encoding"] !== void 0;
     if (declared === void 0 && chunked && route2.requireLength === true) {
-      refuse3(411, "Content-Length required");
+      refuse2(411, "Content-Length required");
       return;
     }
     if (declared !== void 0 && declared > route2.maxBodyBytes) {
-      refuse3(413, "too large");
+      refuse2(413, "too large");
       return;
     }
     req.clearDeadline?.();
@@ -110929,7 +110190,6 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "withMention");
   const codeCommands = new CodeCommands({
     dialogs,
-    storage: store.apps,
     ownerId: bot.ownerId,
     stateRoot: deps.commandsDir ?? path32.join(dataDir(), "commands", bot.fileKey),
     ...deps.commandSdkPath !== void 0 && { sdkPath: deps.commandSdkPath },
@@ -112266,7 +111526,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     commandAnswer: /* @__PURE__ */ __name((answer2, by) => codeCommands.answer(answer2.request, answer2, by), "commandAnswer"),
     runPick: /* @__PURE__ */ __name((spec, call) => codeCommands.pick(spec, call), "runPick"),
     ...apps2 !== void 0 && {
-      apps: /* @__PURE__ */ __name((action) => apps2.run(action, sessionBy()), "apps")
+      apps: /* @__PURE__ */ __name((action, publisher) => apps2.run(action, sessionBy(), publisher), "apps")
     },
     // The attached session acts for the owner; the server checked the chats it reaches.
     stickers: /* @__PURE__ */ __name((action) => stickers.run(action, { userId: bot.ownerId, owner: true, by: sessionBy() }), "stickers"),

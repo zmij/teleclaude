@@ -7649,11 +7649,8 @@ import { inspect } from "node:util";
 
 // src/shared/code-commands.ts
 var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
-var DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
-var MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
 var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
 var MAX_WIRE_LINE = 1024 * 1024;
-var CODE_STORAGE_MAX_VALUE = 256 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;
@@ -7675,9 +7672,6 @@ var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
-var DEFAULT_STORAGE_BYTES = 5 * 1024 * 1024;
-var DEFAULT_MAX_VALUE = 4 * 1024;
-var MAX_MAX_VALUE = 64 * 1024;
 var DEFAULT_ROUTE_BODY = 64 * 1024;
 var MAX_ROUTE_BODY = 1024 * 1024;
 var MAX_ANSWER_BYTES = 256 * 1024;
@@ -7690,7 +7684,6 @@ var SESSION_MAX_MS = 7 * DAY_MS;
 var BEARER_TTL_MS = 15 * 60 * 1e3;
 var CORE_HANDLER_TYPES = [
   "static-json",
-  "storage",
   "extension",
   "code",
   ...MODEL_ROUTE_TYPES

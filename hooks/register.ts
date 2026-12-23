@@ -853,7 +853,6 @@ interface AppView {
   access: string;
   files: number;
   bytes: number;
-  storageBytes?: number;
   command?: string;
   createdBy?: string;
   updatedAt: number;
@@ -1018,13 +1017,6 @@ interface CtlResult {
     apps?: AppView[];
     skipped?: string[];
     notes?: string[];
-    /** A storage action's answer: values are what people wrote. */
-    storage?: {
-      value?: unknown;
-      found?: boolean;
-      length?: number;
-      items?: { key: string; value: unknown; user?: number }[];
-    };
   };
   /** `ctl attach`: the runtime settings recorded under this session's identity (see recordSettings). */
   settings?: unknown;

@@ -249,7 +249,7 @@ telegram:
         pick: # dispatch: pick only: where the holder is chosen: deterministic (a program you write) or triage (a model: instructions, and model, as a triage route)
           route: deterministic
           handler: { type: code, dir: ~/bots/pick-reviewer, run: pick.mjs } # as a code command's (docs/commands.md#choosing-a-roles-holder)
-          limits: { timeout: 5s } # optional: timeout (default 10s) and storage-bytes
+          limits: { timeout: 5s } # optional: timeout (default 10s)
       triager:
         dispatch: pick
         pick: { route: triage, instructions: "Bugs go to the session holding coder.", model: haiku }
@@ -758,7 +758,6 @@ telegram:
       public-url: https://example.com/tlc # what your tunnel serves the listener's base-path as (https, no trailing slash)
       max-apps: 30 # optional: scratch apps at once; default 30
       max-app-bytes: 20MiB # optional: the files of one version; default 20MiB
-      storage-bytes: 5MiB # optional: what one app's storage may hold (keys and values); default 5MiB
       unused-after: 7d # optional: scratch apps nobody opened for this long are discarded (you're told a day before); default 7d
       links: # optional: one-shot upload and secret links (upload_link, secret_link) on the same public URL; see docs/one-shot-links.md
         upload-max-size: 2GiB # optional: the largest file a link takes (a session may ask for less); default 2GiB, at most 20GiB
@@ -789,6 +788,10 @@ telegram:
           actions: [approve] # optional: write actions apps may offer
         slug: { model: haiku } # optional: the triage helper's model for an issue branch's slug in spawn forms (default: the bot's triage model); false turns the helper off (the title's first words instead); see docs/running-as-a-service.md#issues-and-pull-requests-from-the-bot
 ```
+
+Apps keep their own data, in a database of their server code's ([docs/apps.md](apps.md#your-apps-data)):
+the switchboard holds none, so `apps.storage-bytes` (and a code command's, job's or pick's
+`limits.storage-bytes`) is no longer read. A config that still has it loads, with a warning.
 
 A caller chooses the App: `github_token` takes `app`, `teleclaude git-credential` and
 `teleclaude github-token` take `--app`, and a page's `signIn({githubApp})` names the App people sign
@@ -978,12 +981,19 @@ telegram:
       dice: # answered by your program, run by the switchboard; see docs/commands.md
         description: "Roll a die"
         handler: { type: code, dir: ~/bots/dice, run: main.mjs } # .mjs/.js/.cjs run with Node; else executable
+        # handler may also have args: [--fast] and env: [DICE_SIDES] (names of the switchboard's
+        # variables the program gets; docs/commands.md#its-environment)
         access: access # optional: access (default), owner, or a list of user ids
-        limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional; defaults 10/min, 60s, 5MiB
+        limits: { rate: 6/min, timeout: 30s } # optional; defaults 10/min, 60s
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
         dialog: restart # optional: restart (default) or concurrent; see docs/commands.md#dialogues
 ```
 
+- `handler.env:` lists names of the switchboard's environment variables the program also gets
+  (1 to 32; not `NODE_OPTIONS` or `TELECLAUDE_*`); without it a run gets only a minimal
+  environment (`PATH`, `HOME`, the locale, ...) and the SDK's variables. Only names: values are
+  never written in the config. Jobs' and picks' `handler:` take it too. See
+  [Its environment](commands.md#its-environment).
 - `session:` sends a command that goes to a session to the one it names (see
   [Target sessions](#target-sessions)); on a command the switchboard answers (`response`, `photo`,
   `app`, `handler`) it is ignored.
@@ -1014,7 +1024,7 @@ telegram:
         chat: -1001234567890 # optional: where it posts; default your private chat
         thread: 12 # optional: the forum topic in that chat
         handler: { type: code, dir: ~/bots/morning, run: main.mjs } # as a command handled by code
-        limits: { timeout: 60s, storage-bytes: 5MiB } # optional; no rate: the schedule is the rate
+        limits: { timeout: 60s } # optional; no rate: the schedule is the rate
 ```
 
 ## Delegation

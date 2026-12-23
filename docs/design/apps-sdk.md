@@ -8,6 +8,13 @@ the Telegram launch is built; pages load their code from module files, not inlin
 the client library's types below are a sketch, and the served `teleclaude.d.ts` is what ships
 ([The client library](../apps.md#the-client-library)). Where this document says something is for later, check the
 user guide.
+**Apps keep their own data (schema 85).** The switchboard no longer holds apps' data: the storage
+namespaces, `storage` routes, `_tc/storage`, the `apps` `storage` action, storage `notify` events,
+`storage-bytes` and the `appStorage` call described below are gone, and the store's `app_storage`
+table is dropped. An app's server code keeps its data in its own database in its state folder
+(`tc.db()`, `tc.kv()`; [Your app's data](../apps.md#your-apps-data)), which the switchboard never
+opens, and its pages reach it through `code` routes. Isolating that code from the rest of the owner's
+account is the sandbox's, [#552](https://github.com/zmij/teleclaude/issues/552).
 Umbrella issue [#153](https://github.com/zmij/teleclaude/issues/153); parts
 [#154](https://github.com/zmij/teleclaude/issues/154)–[#158](https://github.com/zmij/teleclaude/issues/158).
 
@@ -548,16 +555,15 @@ Global, under `<base>`:
 
 Per app, under `<mount>`:
 
-| Path                       | Method              | What                                                                                          |
-| -------------------------- | ------------------- | --------------------------------------------------------------------------------------------- |
-| `` (the mount), files      | GET                 | the entry and files; needs a session unless `public` (section 4)                              |
-| `_tc/whoami`               | GET                 | the context for the SDK, or 401                                                               |
-| `_tc/version`              | GET                 | the current version                                                                           |
-| `_tc/auth`                 | POST                | later: Telegram `initData` → session                                                          |
-| `_tc/logout`               | POST                | ends the session                                                                              |
-| `_tc/api/<route>[/<rest>]` | GET or POST         | the route's handler                                                                           |
-| `_tc/storage/<ns>/<key>`   | GET/PUT/DELETE/POST | the storage API, per the manifest's permissions                                               |
-| `_tc/events`               | GET                 | the event stream (`text/event-stream`), `Last-Event-ID` honoured for 10 minutes or 500 events |
+| Path                       | Method      | What                                                                                          |
+| -------------------------- | ----------- | --------------------------------------------------------------------------------------------- |
+| `` (the mount), files      | GET         | the entry and files; needs a session unless `public` (section 4)                              |
+| `_tc/whoami`               | GET         | the context for the SDK, or 401                                                               |
+| `_tc/version`              | GET         | the current version                                                                           |
+| `_tc/auth`                 | POST        | later: Telegram `initData` → session                                                          |
+| `_tc/logout`               | POST        | ends the session                                                                              |
+| `_tc/api/<route>[/<rest>]` | GET or POST | the route's handler                                                                           |
+| `_tc/events`               | GET         | the event stream (`text/event-stream`), `Last-Event-ID` honoured for 10 minutes or 500 events |
 
 Files of a non-public app need a session too: a prototype may hold things that shouldn't be public.
 Unknown paths under a mount answer 404, never the entry (no SPA fallback unless a later manifest
@@ -565,31 +571,9 @@ field asks for it).
 
 ### Deterministic handlers
 
-`static-json` and `storage` answer from the switchboard alone, with no session needed, in milliseconds.
-
-Storage lives in the bot's store, in a table keyed by `(app, ns, scope_key, key)` where `scope_key`
-is `""`, the user id, or for `chat` scope the chat: `c<chat id>` or `c<chat id>/<topic>` when the
-launch named the chat (a link token, with its topic; the attachment menu's chat), else
-`i<chat_instance>` when Telegram gave only that (a direct link the bot didn't post). The two forms
-of one chat never meet: Telegram's `chat_instance` can't be mapped to the chat's id. A launch with
-neither (an entry link, the menu button) is refused `chat` namespaces (403). Topics of a forum
-are separate scope keys, since a link knows its topic; the attachment menu's launches never do,
-so they share the chat's own key. A group's migration to a supergroup moves its `c<id>` keys.
-Values are JSON, at most `max-value`; a namespace at most `max-keys` keys per scope key; an app at
-most `storage-bytes` in all.
-
-| `op`     | Request                    | Answer                                                   |
-| -------- | -------------------------- | -------------------------------------------------------- |
-| `get`    | key                        | `{ "value": ... }` or 404                                |
-| `set`    | key, `value`               | `{}`; refused over the limits (413)                      |
-| `delete` | key                        | `{}`                                                     |
-| `list`   | optional `prefix`, `limit` | `{ "items": [{ "key", "value" }] }`, at most 200, by key |
-| `incr`   | key, optional `by` (±1000) | `{ "value": n }`; a missing key starts at 0              |
-| `append` | key, `value`               | `{ "length": n }`; a list value capped at 1000 entries   |
-
-A write to a namespace with `"notify": true` emits an event on its scope's channel, so other open
-copies update without polling. The session reads and writes the same storage with `apps` (`action:
-storage`). An app's storage survives new versions and moves; it is deleted 7 days after discard.
+`static-json` answers from the switchboard alone, with no session needed, in milliseconds. (The
+`storage` handler and the storage table this section described were removed at schema 85: apps
+keep their own data, see the status note.)
 
 ### Model routes
 
@@ -668,11 +652,8 @@ sandbox, is [#552](https://github.com/zmij/teleclaude/issues/552).
   page has it at once and the run may go on until its timeout. The SDK also answers with what the
   `appRequest` handler returns. No answer: 500 (504 when the run was stopped), with the reason in
   the owner's log.
-- **Storage.** `appStorage` runs the session's storage action on the app's own storage: the
-  app's id is set by the switchboard over anything the program names; every namespace and scope,
-  any person's keys (`user`), any chat's (`chat` and `thread`, or `chatInstance`; default the
-  run's chat for a `chat` namespace); the namespaces' rights are the pages', their limits apply.
-  No path to the database is ever given.
+- **Data.** The program keeps its own: a database in its state folder (`tc.db()`, `tc.kv()`), which
+  no other app shares and the switchboard never opens. (The `appStorage` call is gone.)
 - **Live events.** `appPush`, the session's `app_push` on the app's own channels.
 - **Posting.** `send` and `media` (files as documents included) to the chat the app was opened
   from when its link or Telegram said (only the link's topic, when it names one), and to the chats
@@ -870,8 +851,8 @@ After #154 alone, the main loop works: publish, reload, iterate; permanent stati
    App) are decided when that phase (#160) starts; one short name is probably enough.
 9. **Server code (2026-12-21):** code lives with the app (a `code` route's `run` file, published
    with it), with no approval gate for now; it runs like a code command, as the owner's OS user in
-   the app's published folder, with code commands' limits; it has full access to its own app's
-   storage (every scope, any person) and never to another app's or the database; it posts only
+   the app's published folder, with code commands' limits; it keeps its data in its own
+   database in its state folder (from schema 85; before, the switchboard kept it); it posts only
    where the app was opened from (when its link's token or Telegram's launch data says) and where
    its manifest's `send` lists; the verified caller is in the invocation, the body is the person's data. The SDK
    limited to the manifest, and an OS sandbox, are [#552](https://github.com/zmij/teleclaude/issues/552).
