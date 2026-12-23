@@ -483,11 +483,19 @@ An app keeps data in **namespaces** it declares, in the bot's store, answered by
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | name        | 1-40 of `a-z`, `0-9`, `-`; at most 20 namespaces.                                                                                                                                            |
 | `scope`     | `app` (default): one set of keys everyone shares; `user`: a set per person, each sees only their own; `chat`: a set per chat the app is opened from ([Per-chat storage](#per-chat-storage)). |
-| `read`      | who may read from a page: `owner`, `access` (everyone who may open the app; the default) or `none`.                                                                                          |
+| `read`      | who may read from a page: `owner`, `members` (see below), `access` (everyone who may open the app; the default) or `none`.                                                                   |
 | `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` and `chat` scope.                                                                                              |
 | `max-keys`  | keys per scope (the app, each person, or each chat); default 1000, at most 10000.                                                                                                            |
 | `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                                                                     |
 | `notify`    | writes send a `storage` [event](#live-events) to open pages whose people may read the namespace.                                                                                             |
+
+`members` is for data the bot's own people share but guests must not reach: it lets in people
+whose [standing](#standing) is `owner`, `creator`, `dm`, `group` or `both`, and keeps out people
+with [app-level access](#app-level-access) alone and anyone else the app takes in (`any`, its
+lists) without DM or group access. `access` takes them all. In an app open to guests, give its
+private namespaces `members` and its shared play `access`; a guest gets 403 `forbidden` on a
+`members` namespace, through the storage API and `storage` routes alike, and gets no `storage`
+events from it.
 
 `storage-bytes` lowers the cap on everything the app stores (keys and values); the config's
 `storage-bytes` is the most it can be. Keys are 1-128 of `A-Z a-z 0-9 . _ ~ -`, not starting with a
@@ -576,7 +584,13 @@ Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>
   offers `open-items` (POST `{repo, kind: issue | pr, offset, limit}`: a page of a configured
   repository's open issues or pull requests, as its runner parts get it).
 - `access`: narrows who may call it, never widens the app's: `app` (default, whoever may open the
-  app), `owner`, or a list of user ids (the owner always may).
+  app), `members` (people with DM or group access, creators and the owner, as the storage right:
+  not people with [app-level access](#app-level-access) alone, nor anyone else the app takes in
+  without DM or group access), `owner`, or a list of user ids (the owner always may). Anyone it
+  leaves out gets 403 `forbidden` before the handler runs, whatever its type. A model route with
+  `members` refuses guests this way before [no AI](#no-ai-for-app-level-people) would (the same
+  people either way). `members` is how to keep guests away from [server code](#server-code):
+  server code isn't bound by the namespaces' rights.
 - `limits`: `body` (default 64KiB, at most 1MiB), `rate` per person (`60/min` by default, `6/min`
   for model routes, `10/min` for code routes; also `5/s` or `100/h`), `timeout` (how long a sync
   model route waits: default `15s`; how long a code route's run may take: default `60s`; at most
@@ -1038,7 +1052,10 @@ which the owner reads with `/teleclaude logs`; the page gets only the status.
   are the run's chat's ([Per-chat storage](#per-chat-storage)) unless `chat` (and `thread`) or
   `chatInstance` names another; a run opened from no chat must name one, and a `list` without
   one lists every chat's, each item with its `chat` and `thread`, or `chatInstance`. The namespaces' `read` and `write` rights are the pages',
-  not the server code's; their limits and the app's `storage-bytes` apply. `get` of a key that
+  not the server code's: server code is the app's trusted logic, and reads and writes every
+  namespace whoever called it (so it can keep keys pages can't touch). Their limits and the app's
+  `storage-bytes` apply. To keep guests away from what server code reaches, give its routes
+  `"access": "members"` ([Routes](#routes)), or check `tc.invocation.user.standing` in the code. `get` of a key that
   isn't set gives `{found: false}`. It never reaches another app's storage, nor the bot's database
   (it has no path to it).
 - `tc.app.push(channel, type, data, {user, access})`: an event to the app's open pages, as
@@ -1119,13 +1136,13 @@ const result = await app.images.generate({
 Open pages can listen to `<mount>_tc/events`, a stream of server-sent events (one per page; the
 client library opens it). Each event has an `id`, a `channel`, a `type` and JSON `data`:
 
-| Channel    | Who gets it                                        | What sends it                                                         |
-| ---------- | -------------------------------------------------- | --------------------------------------------------------------------- |
-| `app`      | everyone with the app open                         | `app_push`; `storage` events of `notify` namespaces in app scope      |
-| `user`     | one person's pages                                 | `app_push` with `user`; `answer` (async routes); per-person `storage` |
-| `chat`     | the pages opened from one chat (and topic)         | per-chat `storage` ([Per-chat storage](#per-chat-storage))            |
-| `_version` | everyone                                           | `version` (`{version}`) when a new version is served                  |
-| a name     | the channel's `access`: `owner`, `app` or user ids | `app_push`                                                            |
+| Channel    | Who gets it                                                   | What sends it                                                         |
+| ---------- | ------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `app`      | everyone with the app open                                    | `app_push`; `storage` events of `notify` namespaces in app scope      |
+| `user`     | one person's pages                                            | `app_push` with `user`; `answer` (async routes); per-person `storage` |
+| `chat`     | the pages opened from one chat (and topic)                    | per-chat `storage` ([Per-chat storage](#per-chat-storage))            |
+| `_version` | everyone                                                      | `version` (`{version}`) when a new version is served                  |
+| a name     | the channel's `access`: `owner`, `members`, `app` or user ids | `app_push`                                                            |
 
 - **`app_push`** (the session, or an app's helper agent for its own app): `app`, `channel`,
   `type` (a-z, 0-9, `_ . -`), `data` (any JSON, at most 64KiB), `user` for the `user` channel
@@ -1135,7 +1152,9 @@ client library opens it). Each event has an `id`, a `channel`, a `type` and JSON
 - **`storage` events** carry `{ns, op, key, value}` (`value` is the new value for `set` and
   `append`, the total for `incr`; `append` adds `length`), only to people the namespace's `read`
   right lets read it; per-person namespaces only to that person, per-chat ones only to pages
-  opened from that chat.
+  opened from that chat. Whether someone is a member (`members` rights and channels) is asked as
+  each event goes out: a person who loses DM or group access but keeps the app gets no more of
+  them from that moment.
 - **Missed events**: each app keeps its last 500 events (10 minutes, 4MiB). A page that
   reconnects with `Last-Event-ID` gets what it missed; when that is gone (or the switchboard
   restarted) the stream starts with a `reset` event, and the page should read its state again.
@@ -1292,6 +1311,16 @@ const diff = await app.api.call("diff");
 - `storage.get(ns, key)` (undefined when not set), `set(ns, key, value)`, `delete(ns, key)`,
   `list(ns, { prefix, limit })`, `incr(ns, key, by?)` and `append(ns, key, value)`: see
   [Storage](#storage).
+- `storage.room(ns)` is a room's view of a namespace, for games and anything else that runs one
+  instance per link: the same `get`, `set`, `delete`, `list`, `incr` and `append` without the
+  `ns`, on keys prefixed with the launch's param (`<param>~<key>`, the param the link or launch
+  carried, as `param` gives it), or `~<key>` when the app was opened without one. `list` gives
+  the room's keys only, without the prefix; `key(k)` gives the full key, `local(fullKey)` the room
+  key of a `storage` event's key (undefined for another room's), and `param` and `prefix` are
+  there too. A param never holds `~`, so rooms' keys never meet, but this is **convenience, not
+  isolation**: it runs in the page, and anyone who may use the namespace can read and write every
+  room's keys through the storage API. Keep people out of data with the namespace's rights
+  (`members` keeps app-level guests out).
 - `events.subscribe(channels, onEvent, onState?)` (`channels` a list or `"all"`) returns an
   unsubscribe function. All subscriptions share one stream, which reconnects by itself (after 1
   to 30 seconds) and resumes with `Last-Event-ID`. `onState` hears `open`, `reconnecting`,

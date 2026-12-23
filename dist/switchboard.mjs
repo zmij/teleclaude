@@ -30844,8 +30844,8 @@ function parseStorage(value, errors) {
     }
     const right = /* @__PURE__ */ __name((key, fallback) => {
       const entry = map2[key] ?? fallback;
-      if (entry !== "owner" && entry !== "access" && entry !== "none") {
-        errors.push(`${at}.${key} must be owner, access or none`);
+      if (entry !== "owner" && entry !== "members" && entry !== "access" && entry !== "none") {
+        errors.push(`${at}.${key} must be owner, members, access or none`);
         return fallback;
       }
       return entry;
@@ -30900,13 +30900,13 @@ function parseRouteAccess(value, at, errors) {
   if (value === void 0 || value === "app") {
     return "app";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "members") {
+    return value;
   }
   if (Array.isArray(value) && value.length > 0 && value.length <= 200 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
     return value;
   }
-  errors.push(`${at}.access must be app, owner or a list of Telegram user ids`);
+  errors.push(`${at}.access must be app, members, owner or a list of Telegram user ids`);
   return "owner";
 }
 __name(parseRouteAccess, "parseRouteAccess");
@@ -42976,9 +42976,13 @@ var LIMITS = {
   inlinePlaceholder: 256
 };
 function standingMayUseModels(standing) {
-  return standing !== "app" && standing !== "none";
+  return isMemberStanding(standing);
 }
 __name(standingMayUseModels, "standingMayUseModels");
+function isMemberStanding(standing) {
+  return standing !== "app" && standing !== "none";
+}
+__name(isMemberStanding, "isMemberStanding");
 var FILES_TOO_OLD_REASON = "its teleclaude plugin is too old to receive files; update it";
 var WRAP_STATUSES = ["online", "waiting"];
 function parseModelCallReading(value) {
@@ -50596,6 +50600,63 @@ export async function connect(options = {}) {
               (error) => finish(reject, error),
             );
           });
+  const storage = {
+    async get(ns, key) {
+      try {
+        const { value } = await request(storageUrl(ns, key));
+        return value;
+      } catch (error) {
+        if (error instanceof AppError && error.status === 404 && error.code === "not_found" && /^no key /.test(error.message)) return undefined;
+        throw error;
+      }
+    },
+    async set(ns, key, value) {
+      await request(storageUrl(ns, key), jsonBody("PUT", value === undefined ? null : value));
+    },
+    async delete(ns, key) {
+      await request(storageUrl(ns, key), { method: "DELETE" });
+    },
+    async list(ns, listOptions = {}) {
+      const query = new URLSearchParams();
+      if (listOptions.prefix) query.set("prefix", listOptions.prefix);
+      if (listOptions.limit) query.set("limit", String(listOptions.limit));
+      const suffix = query.toString() ? "?" + query.toString() : "";
+      const { items } = await request(mount + "_tc/storage/" + encodeURIComponent(ns) + suffix);
+      return items;
+    },
+    async incr(ns, key, by = 1) {
+      const { value } = await request(storageUrl(ns, key), jsonBody("POST", { op: "incr", by }));
+      return value;
+    },
+    async append(ns, key, value) {
+      const { length } = await request(storageUrl(ns, key), jsonBody("POST", { op: "append", value }));
+      return length;
+    },
+    // A room's view of a namespace: its keys prefixed with the launch's param
+    // ("<param>~"), or "~" for a launch without one. A param has no "~", so
+    // rooms' keys never meet. Convenience only: it isolates nothing.
+    room(ns) {
+      const param = context.param || undefined;
+      const prefix = param === undefined ? "~" : param + "~";
+      const full = (key) => prefix + key;
+      return {
+        ns,
+        param,
+        prefix,
+        key: full,
+        local: (key) => (typeof key === "string" && key.startsWith(prefix) ? key.slice(prefix.length) : undefined),
+        get: (key) => storage.get(ns, full(key)),
+        set: (key, value) => storage.set(ns, full(key), value),
+        delete: (key) => storage.delete(ns, full(key)),
+        async list(listOptions = {}) {
+          const items = await storage.list(ns, { ...listOptions, prefix: prefix + (listOptions.prefix || "") });
+          return items.map((item) => ({ ...item, key: item.key.slice(prefix.length) }));
+        },
+        incr: (key, by) => storage.incr(ns, full(key), by),
+        append: (key, value) => storage.append(ns, full(key), value),
+      };
+    },
+  };
   const app = {
     ...context,
     api: {
@@ -50636,39 +50697,7 @@ export async function connect(options = {}) {
         return request(mount + "_tc/images/generate", jsonBody("POST", body), undefined, signal, (id) => collect(id, undefined, signal));
       },
     },
-    storage: {
-      async get(ns, key) {
-        try {
-          const { value } = await request(storageUrl(ns, key));
-          return value;
-        } catch (error) {
-          if (error instanceof AppError && error.status === 404 && error.code === "not_found" && /^no key /.test(error.message)) return undefined;
-          throw error;
-        }
-      },
-      async set(ns, key, value) {
-        await request(storageUrl(ns, key), jsonBody("PUT", value === undefined ? null : value));
-      },
-      async delete(ns, key) {
-        await request(storageUrl(ns, key), { method: "DELETE" });
-      },
-      async list(ns, listOptions = {}) {
-        const query = new URLSearchParams();
-        if (listOptions.prefix) query.set("prefix", listOptions.prefix);
-        if (listOptions.limit) query.set("limit", String(listOptions.limit));
-        const suffix = query.toString() ? "?" + query.toString() : "";
-        const { items } = await request(mount + "_tc/storage/" + encodeURIComponent(ns) + suffix);
-        return items;
-      },
-      async incr(ns, key, by = 1) {
-        const { value } = await request(storageUrl(ns, key), jsonBody("POST", { op: "incr", by }));
-        return value;
-      },
-      async append(ns, key, value) {
-        const { length } = await request(storageUrl(ns, key), jsonBody("POST", { op: "append", value }));
-        return length;
-      },
-    },
+    storage,
     events: {
       subscribe(channels, onEvent, onState) {
         return listen(channels, onEvent, onState);
@@ -50817,6 +50846,26 @@ export declare class AppError extends Error {
   readonly body?: unknown;
 }
 
+/** app.storage.room(ns): the namespace's keys of this launch's room (its param). */
+export interface StorageRoom {
+  readonly ns: string;
+  /** The launch's param; undefined for a launch without one. */
+  readonly param?: string;
+  /** What the room's keys start with in the namespace: "<param>~", or "~". */
+  readonly prefix: string;
+  /** The full key in the namespace for a room key. */
+  key(key: string): string;
+  /** The room key of a full key (a storage event's), or undefined when it is another room's. */
+  local(key: string): string | undefined;
+  get<T = unknown>(key: string): Promise<T | undefined>;
+  set(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+  /** The room's keys only, without the prefix. */
+  list<T = unknown>(options?: { prefix?: string; limit?: number }): Promise<Array<{ key: string; value: T }>>;
+  incr(key: string, by?: number): Promise<number>;
+  append(key: string, value: unknown): Promise<number>;
+}
+
 export interface TeleclaudeApp extends AppContext {
   api: { call<T = unknown>(route: string, body?: unknown, options?: CallOptions): Promise<T> };
   /**
@@ -50832,6 +50881,13 @@ export interface TeleclaudeApp extends AppContext {
     list<T = unknown>(ns: string, options?: { prefix?: string; limit?: number }): Promise<Array<{ key: string; value: T }>>;
     incr(ns: string, key: string, by?: number): Promise<number>;
     append(ns: string, key: string, value: unknown): Promise<number>;
+    /**
+     * A room's view of a namespace, for games and the like: every key is prefixed with the
+     * launch's param ("<param>~<key>"), or "~<key>" when the app was opened without one.
+     * Client-side convenience only: it does not keep one room from another's keys (use the
+     * namespace's rights, such as "members", to keep people out of data).
+     */
+    room(ns: string): StorageRoom;
   };
   /**
    * Live events (_tc/events): "app" (everyone who may open the app), "user"
@@ -50952,11 +51008,16 @@ function canSee(audience, person2) {
   if (audience.chatKey !== void 0 && person2.chatKey !== audience.chatKey) {
     return false;
   }
+  const member = /* @__PURE__ */ __name(() => owner || person2.userId !== void 0 && person2.standing !== void 0 && isMemberStanding(person2.standing()), "member");
   if (audience.access !== void 0 && audience.access !== "app") {
     if (person2.userId === void 0) {
       return false;
     }
-    if (!owner && (audience.access === "owner" || !audience.access.includes(person2.userId))) {
+    if (audience.access === "members") {
+      if (!member()) {
+        return false;
+      }
+    } else if (!owner && (audience.access === "owner" || !audience.access.includes(person2.userId))) {
       return false;
     }
   }
@@ -50965,6 +51026,9 @@ function canSee(audience, person2) {
       return false;
     }
     if (audience.right === "owner" && !owner) {
+      return false;
+    }
+    if (audience.right === "members" && !member()) {
       return false;
     }
   }
@@ -52131,7 +52195,7 @@ var AppsService = class {
       const access2 = action.access ?? this.#deps.store.channelAccess(app.id, action.channel);
       if (access2 === void 0) {
         throw new AppsError(
-          `channel ${action.channel} is new: give its access (app, owner or a list of user ids)`
+          `channel ${action.channel} is new: give its access (app, members, owner or a list of user ids)`
         );
       }
       if (action.access !== void 0) {
@@ -54115,7 +54179,7 @@ var AppsHttp = class {
         json(res, 403, headers, error("forbidden", "public visitors may only read"));
         return;
       }
-      if (!routeAllows(route2.access, person2)) {
+      if (!routeAllows(route2.access, person2, () => this.#standing(person2))) {
         json(res, 403, headers, error("forbidden", `${name} is not open to you`));
         return;
       }
@@ -54298,7 +54362,7 @@ var AppsHttp = class {
       return;
     }
     const writing = STORAGE_WRITES.includes(request.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person2)) {
+    if (!rightAllows(writing ? spec.write : spec.read, person2, () => this.#standing(person2))) {
       json(
         res,
         403,
@@ -54380,7 +54444,14 @@ var AppsHttp = class {
     if (person2.userId === void 0) {
       return true;
     }
-    return standingMayUseModels(person2.standing ?? this.#apps.standingOf(person2.userId));
+    return standingMayUseModels(this.#standing(person2));
+  }
+  /** An identified person's standing with the bot (public visitors: none). */
+  #standing(person2) {
+    if (person2.userId === void 0) {
+      return "none";
+    }
+    return person2.standing ?? this.#apps.standingOf(person2.userId);
   }
   #personOf(person2) {
     return person2?.userId === void 0 ? {} : {
@@ -54515,7 +54586,7 @@ var AppsHttp = class {
     }
     const key = restPath[0] ?? fields.key;
     const writing = STORAGE_WRITES.includes(handler.op);
-    if (!rightAllows(writing ? spec.write : spec.read, person2)) {
+    if (!rightAllows(writing ? spec.write : spec.read, person2, () => this.#standing(person2))) {
       json(
         res,
         403,
@@ -54649,12 +54720,15 @@ var AppsHttp = class {
     let open11 = true;
     let started = false;
     const chatKey = person2.launch === void 0 ? void 0 : chatScopeKey(person2.launch);
+    const userId = person2.userId;
     const opened = this.#apps.channels.subscribe(
       {
         app: app.id,
         person: {
           ...person2.userId !== void 0 && { userId: person2.userId },
           access: person2.access,
+          // Asked as each event goes out, not as the stream opens (access can change).
+          ...userId !== void 0 && { standing: /* @__PURE__ */ __name(() => this.#apps.standingOf(userId), "standing") },
           ...chatKey !== void 0 && { chatKey }
         },
         key,
@@ -54842,21 +54916,27 @@ function clientAddress(req) {
   return loopback && typeof forwarded === "string" && forwarded !== "" ? forwarded.split(",")[0].trim() : remote;
 }
 __name(clientAddress, "clientAddress");
-function routeAllows(access2, person2) {
+function routeAllows(access2, person2, standing) {
   if (access2 === "app") {
     return true;
   }
   if (person2.access === "owner") {
     return true;
   }
-  return access2 !== "owner" && person2.userId !== void 0 && access2.includes(person2.userId);
+  if (person2.userId === void 0 || access2 === "owner") {
+    return false;
+  }
+  return access2 === "members" ? isMemberStanding(standing()) : access2.includes(person2.userId);
 }
 __name(routeAllows, "routeAllows");
-function rightAllows(right, person2) {
+function rightAllows(right, person2, standing) {
   if (person2.userId === void 0 || right === "none") {
     return false;
   }
-  return right === "access" || person2.access === "owner";
+  if (right === "access" || person2.access === "owner") {
+    return true;
+  }
+  return right === "members" && isMemberStanding(standing());
 }
 __name(rightAllows, "rightAllows");
 function queryOf(req) {

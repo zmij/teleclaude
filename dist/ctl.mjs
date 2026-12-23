@@ -25690,13 +25690,13 @@ function parseRouteAccess(value, at, errors) {
   if (value === void 0 || value === "app") {
     return "app";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "members") {
+    return value;
   }
   if (Array.isArray(value) && value.length > 0 && value.length <= 200 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
     return value;
   }
-  errors.push(`${at}.access must be app, owner or a list of Telegram user ids`);
+  errors.push(`${at}.access must be app, members, owner or a list of Telegram user ids`);
   return "owner";
 }
 __name(parseRouteAccess, "parseRouteAccess");
