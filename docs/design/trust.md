@@ -76,6 +76,31 @@ owner's routing sends there and the session's operator accepts it.** The bot own
 (and spend) onto a member's session without the member's consent, and a member's session can't
 take traffic the bot owner didn't route to it.
 
+### Who the operator is
+
+An operator is **a Telegram person**, as every other principal is: grants, budgets and attribution
+name people, and an operator known only as `user@host` can't take part in them. Today a session
+is known by its transport (the OS user on the socket, `user@host` through the relay, a sandbox's
+profile and creator), and the bot owner vouches for all of it, which is exactly what an operator's
+consent can't rest on.
+
+- **A key per machine and OS user.** The `teleclaude` runner or command on the operator's machine
+  makes a key pair once for that OS user there; every session it starts there presents it when it
+  attaches (over the relay, the same key can be the SSH one).
+- **Pairing, in Telegram.** The runner shows a one-time link (`t.me/<bot>?start=pair-…`); the
+  operator opens it in their own Telegram account and confirms. The switchboard records the key
+  against their Telegram id. Telegram proves the person, the key proves the machine; the bot owner
+  takes no part beyond allowing pairing on the bot.
+- **A session's operator** is the person its key is paired with: what the session accepts and the
+  plan it binds are theirs. Revoking a pairing (by the person or the bot owner, from Telegram) drops
+  every session presenting that key.
+- **Local sessions are the bot owner's.** A session of the switchboard's own OS user on its private
+  socket needs no pairing: there the bot's operator and the session's operator are the same person.
+- **Operator and director differ.** The operator controls the machine and so sees what arrives;
+  the director gives the instructions (holds `instruct`). A sandbox in a container on the bot
+  owner's host is operated by the bot owner and directed by its creator. Disclosure and spend are
+  the operator's consent, because only the operator can read what arrives.
+
 ## Tenants
 
 A **tenant** is the unit of isolation: it has people, chats, storage, extensions' data, sessions
@@ -248,12 +273,16 @@ The owner's answers so far (23 December 2026):
 4. **Write-up first**: this document.
 5. **An app's model use is attributed to the app's owner**, and allowing an app to use models is
    the app owner's decision.
+6. **An operator is a Telegram identity**, proven by pairing a machine key through Telegram.
+7. **The key is per machine and OS user**, shared by the sessions started there.
+8. **Local sessions need no pairing**: for them the bot's operator and the session's operator are
+   the same.
 
 ## Open questions
 
-1. **Accepting routes:** how a session operator states what they accept: per role, per person, per
-   tenant, with budgets, and where the statement lives (the session's project, the operator's own
-   configuration, the switchboard).
+1. **Accepting routes:** how a session operator states what they accept (per role, per person, per
+   tenant, with budgets), where the statement lives (the session's project, the operator's own
+   configuration), and the default for an operator who states nothing.
 2. **A person in several tenants:** how they choose, and what the router does with a message that
    names none.
 3. **The router and the token:** does each tenant's switchboard hold the bot token (to send and to
