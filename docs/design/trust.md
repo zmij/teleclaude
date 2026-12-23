@@ -186,16 +186,37 @@ What the router needs to know, per kind of update:
 - poll answers: the poll → its tenant; inline queries, guest queries and payments: the person, as
   for private messages;
 - Mini App requests (HTTP, not updates): the app's host or path → its tenant; Telegram's signed
-  launch data is checked with the bot token, so either the router checks it or each tenant's
-  switchboard holds a key that can.
+  launch data is checked by the router (below).
 
 **What stays bot-wide** and so belongs to the operator: the bot's name, descriptions and photo
 ([`bot_profile`](../../src/switchboard/bot-profile.ts)), guest mode's switch, the commands menu's
 defaults (Telegram can scope a commands menu to one chat or one person, so tenants can still have
 their own), and the limits Telegram sets on what the bot sends. Those limits are per bot, not per
 tenant (about 30 messages a second overall, one a second in a chat, 20 a minute in a group), so
-**sending needs one limiter**: either the router sends for everyone, or the switchboards share a
-budget it hands out.
+**sending needs one limiter**, and the router is where it lives (below).
+
+### The router and the token
+
+Only the router holds the bot token (decided). The shape:
+
+- **A switchboard takes its updates from one of two sources:** Telegram itself (the long poll, or a
+  webhook of its own) when it is the bot's only switchboard, as today; or **the router**, which
+  pushes updates to it as webhooks. It is the same switchboard either way.
+- **The router issues each tenant an API key.** The keys make its dispatch table: which tenant's
+  switchboard each key belongs to, and where its hook is. The router takes Telegram's updates (by
+  its own webhook or poll), finds the tenant, and forwards them to that switchboard's hook, signed
+  with the tenant's key so the switchboard knows they are the router's.
+- **Outgoing calls go through the router**, with the tenant's key. The router checks each call is
+  within the tenant (its own chats and people; no bot-wide methods such as the profile, the
+  default commands menu, the webhook or the poll), applies the bot's one send limiter, and makes
+  the call with the real token. File downloads and uploads go the same way.
+
+Proposed, to make that cheap: the router speaks **the Bot API's own shape**, with the tenant's key
+in place of the token (`https://<router>/bot<key>/sendMessage`, `/file/bot<key>/…`). A switchboard
+then needs only another API root and its key, not a second Telegram adapter. Mini App launch data,
+signed by Telegram with the real token, is checked by the router and passed on **signed again with
+the tenant's key**, so the switchboard's existing check works with the key as if it were the token;
+the webhook's secret header likewise.
 
 **Telegram webhooks.** Telegram can push updates to an HTTPS URL instead of being polled
 (`setWebhook`; the two are exclusive): ports 443, 80, 88 or 8443, a secret token Telegram sends
@@ -315,11 +336,15 @@ The owner's answers so far (23 December 2026):
 10. **Two kinds of tenancy**: personal (a tenant is one person) and group (a tenant is a group of
     people); a bot is one or the other. Under group tenancy a person in several tenants gets a
     topic per tenant in their private chat with the bot.
+11. **Only the router holds the bot token.** A switchboard takes updates from Telegram directly (a
+    single-tenant bot) or from the router as webhooks; the router issues tenants API keys, builds
+    its dispatch table from them and forwards updates to the tenants' hooks; outgoing calls go
+    through the router.
 
 ## Open questions
 
-1. **The router and the token:** does each tenant's switchboard hold the bot token (to send and to
-   check Mini App launches), or does only the router, sending for everyone?
+1. **The router's protocol:** the Bot API's own shape with the tenant's key in place of the token,
+   and Mini App launch data and webhook secrets signed again with the key (proposed).
 2. **Tenant creation:** by the operator only, or self-service with sign-up (and payment) through the
    router.
 3. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
