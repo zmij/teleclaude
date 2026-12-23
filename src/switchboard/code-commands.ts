@@ -311,6 +311,60 @@ export interface CodeCommandsHost {
   };
 }
 
+/**
+ * Variables every run gets from the switchboard's environment, when set: what a
+ * program needs to run normally, none of them a secret.
+ */
+const RUN_ENV_NAMES = [
+  // Finding the programs it runs (and `#!/usr/bin/env node`).
+  "PATH",
+  // os.homedir(), and tools that keep their settings there.
+  "HOME",
+  // os.userInfo() falls back on the passwd entry; some tools read these.
+  "USER",
+  "LOGNAME",
+  // os.tmpdir() (TMPDIR on Unix; TMP and TEMP elsewhere and in some tools).
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  // Locale: Intl's default, and the text encoding of tools it runs.
+  "LANG",
+  "LANGUAGE",
+  // The time zone of new Date() and Intl.
+  "TZ",
+  // What a terminal-aware tool it runs may assume (colours, width).
+  "TERM",
+];
+/** Prefixes of variables every run gets: the locale's categories (LC_ALL, LC_CTYPE, ...). */
+const RUN_ENV_PREFIXES = ["LC_"];
+
+/**
+ * A run's environment before the SDK's own variables: RUN_ENV_NAMES and
+ * RUN_ENV_PREFIXES, plus the names the program's declaration lists
+ * (`handler.env`, `env` on an app's code route), each taken from `source` (the
+ * switchboard's environment) when it is set there. Never NODE_OPTIONS: it would
+ * load code into the program (and `env:` can't name it).
+ */
+export function runEnvironment(
+  source: NodeJS.ProcessEnv,
+  declared: readonly string[] = [],
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === undefined || name === "NODE_OPTIONS") {
+      continue;
+    }
+    if (
+      RUN_ENV_NAMES.includes(name) ||
+      RUN_ENV_PREFIXES.some((prefix) => name.startsWith(prefix)) ||
+      declared.includes(name)
+    ) {
+      env[name] = value;
+    }
+  }
+  return env;
+}
+
 export interface CodeCommandsDeps {
   host: CodeCommandsHost;
   ownerId: number;
@@ -324,6 +378,11 @@ export interface CodeCommandsDeps {
   /** Spans of the runs (docs/observability.md#traces); none: no spans. */
   tracer?: Tracer;
   now?: () => number;
+  /**
+   * The switchboard's environment, which a run's is picked from (runEnvironment):
+   * default process.env (tests swap it).
+   */
+  environment?: NodeJS.ProcessEnv;
   /** How processes are started (tests swap it). */
   spawn?: (
     command: string,
@@ -949,8 +1008,11 @@ export class CodeCommands {
       },
     });
     const context = span === undefined ? undefined : traceContextOf(span);
+    // Built from nothing (docs/design/program-isolation.md): what any Node.js program needs, the
+    // names the program's declaration lists, and the SDK's own; never the switchboard's whole
+    // environment, which may hold tokens and keys.
     const env: NodeJS.ProcessEnv = {
-      ...process.env,
+      ...runEnvironment(this.#deps.environment ?? process.env, spec.handler.env),
       TELECLAUDE_COMMAND: name,
       TELECLAUDE_STATE_DIR: invocation.stateDir,
       ...(this.#deps.sdkPath !== undefined && { TELECLAUDE_SDK: this.#deps.sdkPath }),

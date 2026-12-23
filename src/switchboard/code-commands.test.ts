@@ -193,6 +193,67 @@ describe("CodeCommands", () => {
     expect(sent[0]?.target).toMatchObject({ chatId: CHAT, by: "command /echo" });
   });
 
+  describe("the run's environment", () => {
+    const source: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      HOME: "/home/someone",
+      TMPDIR: "/tmp/someone",
+      LANG: "en_GB.UTF-8",
+      LC_TIME: "en_GB.UTF-8",
+      TZ: "Europe/London",
+      TELECLAUDE_TEST_SECRET: "token-of-the-switchboard",
+      TELECLAUDE_SOCKET: "/run/teleclaude.sock",
+      SOME_API_KEY: "sk-fake",
+      NODE_OPTIONS: "--require /tmp/evil.cjs",
+      CAT_PACK: "cats",
+    };
+    // Variables the OS or the shell adds to every process: PWD, SHLVL and _ (shells), and
+    // __CF_USER_TEXT_ENCODING (macOS sets it in every process it starts).
+    const seen = `await call("send", { text: JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => !["PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"].includes(name)))) });`;
+
+    beforeEach(() => {
+      commands.stop();
+      commands = new CodeCommands({
+        host: host(),
+        ownerId: OWNER,
+        stateRoot: path.join(dir, "state"),
+        sdkPath: "/opt/teleclaude/sdk.mjs",
+        events: new Logger({ level: "error", sinks: [] }),
+        now: () => now,
+        environment: source,
+      });
+    });
+
+    it("is the minimal one and the SDK's, never the switchboard's other variables", async () => {
+      const command = await spec(seen);
+      await commands.run("env", command, call(), target());
+      const env = JSON.parse(sent[0]?.text ?? "{}") as Record<string, string>;
+      expect(env).toEqual({
+        PATH: process.env.PATH,
+        HOME: "/home/someone",
+        TMPDIR: "/tmp/someone",
+        LANG: "en_GB.UTF-8",
+        LC_TIME: "en_GB.UTF-8",
+        TZ: "Europe/London",
+        TELECLAUDE_COMMAND: "env",
+        TELECLAUDE_STATE_DIR: path.join(dir, "state", "env"),
+        TELECLAUDE_SDK: "/opt/teleclaude/sdk.mjs",
+      });
+    });
+
+    it("adds the variables the program declares, and only those", async () => {
+      const command = await spec(seen);
+      command.handler.env = ["CAT_PACK", "NOT_SET_ANYWHERE"];
+      await commands.run("env", command, call(), target());
+      const env = JSON.parse(sent[0]?.text ?? "{}") as Record<string, string>;
+      expect(env.CAT_PACK).toBe("cats");
+      expect("NOT_SET_ANYWHERE" in env).toBe(false);
+      expect(env.TELECLAUDE_TEST_SECRET).toBeUndefined();
+      expect(env.SOME_API_KEY).toBeUndefined();
+      expect(env.NODE_OPTIONS).toBeUndefined();
+    });
+  });
+
   it("answers a bad call with an error, and the run goes on", async () => {
     const command = await spec(`
       const bad = await call("shell", { text: "rm -rf /" });

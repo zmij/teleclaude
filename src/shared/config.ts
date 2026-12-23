@@ -32,6 +32,7 @@ import {
   type CodeCommandAccess,
   type CodeCommandLimits,
   type CodeCommandSpec,
+  checkEnvNames,
   DEFAULT_CODE_RATE,
   DEFAULT_CODE_TIMEOUT_MS,
   DIALOG_MODES,
@@ -2301,7 +2302,7 @@ function parseCodeCommand(
   baseDir: string | undefined,
 ): CodeCommandSpec {
   const handler = expectMap(map.handler, `${at}.handler`);
-  rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
+  rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code") {
     throw new ConfigError(`${at}.handler.type must be code`);
   }
@@ -2319,6 +2320,7 @@ function parseCodeCommand(
   }
   const run = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
+  const env = checkHandlerEnv(handler.env, `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits: CodeCommandLimits = {
     rate: DEFAULT_CODE_RATE,
@@ -2345,7 +2347,7 @@ function parseCodeCommand(
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir, run, args },
+    handler: { type: "code", dir, run, args, ...(env !== undefined && { env }) },
     access,
     limits,
     ...(dialog !== undefined && { dialog }),
@@ -2408,6 +2410,21 @@ function parseJobs(
   return jobs;
 }
 
+/**
+ * A handler's `env:`: names of the switchboard's environment variables the
+ * program also gets (docs/commands.md#its-environment); undefined when absent.
+ */
+function checkHandlerEnv(value: unknown, at: string): string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const error = checkEnvNames(value);
+  if (error !== undefined) {
+    throw new ConfigError(`${at}.env ${error}`);
+  }
+  return [...(value as string[])];
+}
+
 /** A code command's `dialog:` (docs/design/dialogs.md): restart or concurrent. */
 function checkDialogMode(value: unknown, at: string): DialogMode | undefined {
   if (value === undefined) {
@@ -2427,12 +2444,13 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   const map = expectMap(value, at);
   rejectUnknownKeys(map, ["handler", "access", "limits", "dialog"], at);
   const handler = expectMap(map.handler, `${at}.handler`);
-  rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
+  rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
+  const env = checkHandlerEnv(handler.env, `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap(map.limits, `${at}.limits`);
   const rate = limits.rate as { count?: unknown; windowMs?: unknown } | undefined;
@@ -2449,7 +2467,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir: handler.dir, run, args },
+    handler: { type: "code", dir: handler.dir, run, args, ...(env !== undefined && { env }) },
     access,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },

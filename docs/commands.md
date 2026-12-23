@@ -23,7 +23,7 @@ In the config, under a bot's `commands`:
 commands:
   dice:
     description: "Roll a die"
-    handler: { type: code, dir: ~/bots/dice, run: main.mjs } # args: [--fast] (optional)
+    handler: { type: code, dir: ~/bots/dice, run: main.mjs } # args: [--fast], env: [DICE_SIDES] (optional)
     access: access # optional: access (default), owner, or a list of Telegram user ids
     limits: { rate: 6/min, timeout: 30s } # optional
     inline: true # optional: also answer @your_bot dice (or a keyword), see Answering inline
@@ -47,6 +47,9 @@ commands:
   Files ending in `.mjs`, `.js` or `.cjs` run with the switchboard's own Node.js. Any other file must
   be executable (a script with a `#!` line, or a binary). No shell is involved: `args` are passed
   as they are.
+- `handler.env`: names of the switchboard's environment variables the program also gets, such as
+  `[DICE_SIDES, GITHUB_TOKEN]`; see [Its environment](#its-environment). Only names: the values
+  come from the switchboard's environment when the program runs.
 - `access` narrows who may run it. The chat's usual rules apply first: only people with access to
   the chat reach any command. `owner` leaves only you; a list of ids leaves those people and you.
   `access`, `limits`, `inline` and `dialog` are read only on a command with a `handler`; other commands
@@ -120,6 +123,23 @@ of standard error go to the switchboard's log when a run fails.
 
 Names, arguments, button text and a dialogue's messages are what people typed: treat them as
 data.
+
+### Its environment
+
+A run's environment is built from nothing, not copied from the switchboard's (which may hold
+tokens and keys). It has:
+
+- what any program needs to run normally, when the switchboard has them: `PATH`, `HOME`, `USER`,
+  `LOGNAME`, `TMPDIR`, `TMP`, `TEMP`, `LANG`, `LANGUAGE`, `LC_*`, `TZ` and `TERM`;
+- the SDK's own: `TELECLAUDE_SDK`, `TELECLAUDE_COMMAND`, `TELECLAUDE_STATE_DIR`, and `TRACEPARENT`
+  (with `TRACESTATE`) when the run is traced;
+- the variables the handler's `env` names, each taken from the switchboard's environment when it is
+  set there (a name that isn't set is left out).
+
+`env` takes 1 to 32 names (letters, digits and `_`, not starting with a digit). It can't name
+`NODE_OPTIONS` (which loads code into the program's Node.js; it is never passed) or `TELECLAUDE_*`
+(the run's own). Anything else a program used to read from the switchboard's environment (a
+proxy's `HTTPS_PROXY`, an API key) it now gets only by naming it in `env`.
 
 ### The SDK
 
@@ -545,8 +565,9 @@ A handler has three ways in for its settings, and /cat reads all three, later on
 1. **A file**, named by `--config=PATH` in `args`. It's the place for anything that shouldn't
    be in the example's public folder: the pack's name and title, the owner's user id, your own
    joke lists. Keep it with your config, in your settings repository.
-2. **The environment** (`CAT_PACK`, `CAT_RATE_PER_HOUR`, ...). A run's environment is the
-   switchboard's, so these are set where the switchboard is started, and apply to every run.
+2. **The environment** (`CAT_PACK`, `CAT_RATE_PER_HOUR`, ...). These are set where the
+   switchboard is started, and a run gets only those its handler's `env` names
+   (`env: [CAT_PACK, CAT_RATE_PER_HOUR]`; see [Its environment](#its-environment)).
 3. **Arguments** (`--failure-rate=0.05`), from `args`. No shell is involved, so each item of
    `args` arrives as one argument, exactly as written: `--key=value` needs no quoting.
 
@@ -696,4 +717,6 @@ can be written in any language:
   from them.
 - The SDK can reach only the run's chat, the command's own folder and database, and the models
   through pushes; it can't change access, the bot or other chats.
-- A run's environment is the switchboard's: don't keep secrets there that its code shouldn't see.
+- A run's environment is minimal: none of the switchboard's variables but those its handler's
+  `env` names ([Its environment](#its-environment)). Name a secret there only for a program that
+  needs it.

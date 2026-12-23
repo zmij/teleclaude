@@ -981,12 +981,19 @@ telegram:
       dice: # answered by your program, run by the switchboard; see docs/commands.md
         description: "Roll a die"
         handler: { type: code, dir: ~/bots/dice, run: main.mjs } # .mjs/.js/.cjs run with Node; else executable
+        # handler may also have args: [--fast] and env: [DICE_SIDES] (names of the switchboard's
+        # variables the program gets; docs/commands.md#its-environment)
         access: access # optional: access (default), owner, or a list of user ids
         limits: { rate: 6/min, timeout: 30s } # optional; defaults 10/min, 60s
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
         dialog: restart # optional: restart (default) or concurrent; see docs/commands.md#dialogues
 ```
 
+- `handler.env:` lists names of the switchboard's environment variables the program also gets
+  (1 to 32; not `NODE_OPTIONS` or `TELECLAUDE_*`); without it a run gets only a minimal
+  environment (`PATH`, `HOME`, the locale, ...) and the SDK's variables. Only names: values are
+  never written in the config. Jobs' and picks' `handler:` take it too. See
+  [Its environment](commands.md#its-environment).
 - `session:` sends a command that goes to a session to the one it names (see
   [Target sessions](#target-sessions)); on a command the switchboard answers (`response`, `photo`,
   `app`, `handler`) it is ignored.

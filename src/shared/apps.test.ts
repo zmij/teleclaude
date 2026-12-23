@@ -114,6 +114,27 @@ describe("parseAppSpec", () => {
     expect(spec.files).toBeUndefined();
   });
 
+  it("takes a code route's env names, never in a sandboxed app", () => {
+    const manifest = (env: unknown) => ({
+      routes: { draw: { handler: { type: "code", run: "server/draw.mjs", env } } },
+    });
+    const spec = parseAppSpec(manifest(["WORDS_FILE"]), {}, options) as AppSpec;
+    expect(spec.routes.draw?.handler).toEqual({
+      type: "code",
+      run: "server/draw.mjs",
+      env: ["WORDS_FILE"],
+    });
+    expect(parseAppSpec(manifest(["NODE_OPTIONS"]), {}, options)).toEqual({
+      errors: [expect.stringMatching(/routes\.draw\.handler\.env can't pass NODE_OPTIONS/)],
+    });
+    expect(parseAppSpec(manifest("WORDS_FILE"), {}, options)).toEqual({
+      errors: [expect.stringMatching(/handler\.env must be a list/)],
+    });
+    expect(parseAppSpec(manifest(["WORDS_FILE"]), { isolation: "sandbox" }, options)).toEqual({
+      errors: ["an app with sandbox isolation gets no environment variables (a code route's env)"],
+    });
+  });
+
   it("lets the publish request win over the manifest", () => {
     const spec = parseAppSpec(
       { id: "from-manifest", title: "Manifest", access: "owner" },

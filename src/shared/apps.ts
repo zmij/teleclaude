@@ -6,7 +6,7 @@
  * See docs/apps.md (and the design, docs/design/apps-sdk.md).
  */
 
-import { DEFAULT_CODE_RATE, DEFAULT_CODE_TIMEOUT_MS } from "./code-commands.js";
+import { checkEnvNames, DEFAULT_CODE_RATE, DEFAULT_CODE_TIMEOUT_MS } from "./code-commands.js";
 import type { OneShotLinksConfig } from "./one-shot-links.js";
 import { parseRouteRole, parseRouteSession } from "./routes.js";
 
@@ -104,6 +104,12 @@ export interface ModelHandler {
 export interface CodeRouteHandler {
   type: "code";
   run: string;
+  /**
+   * Names of the switchboard's environment variables the code also gets, beyond
+   * the minimal environment every run has (docs/apps.md#server-code). Never in
+   * an app with sandbox isolation: its publisher may not be the owner.
+   */
+  env?: string[];
 }
 
 /**
@@ -798,6 +804,13 @@ export function parseAppSpec(
   }
   const routes = parseRoutes(map.routes, errors, options.routeTypes);
   const hasCode = Object.values(routes).some((route) => route.handler.type === "code");
+  if (
+    isolation === "sandbox" &&
+    Object.values(routes).some((route) => route.handler.type === "code" && route.handler.env)
+  ) {
+    // A sandboxed app may come from a sandbox session: the switchboard's variables aren't its.
+    errors.push("an app with sandbox isolation gets no environment variables (a code route's env)");
+  }
   if (!hasCode && (send !== undefined || serverFiles !== undefined)) {
     errors.push(
       `${send !== undefined ? "send" : "server-files"} is for apps with server code (a route of type code)`,
@@ -1297,10 +1310,18 @@ function parseRoutes(
         break;
       }
       case "code": {
-        const known = Object.keys(handler).filter((key) => key !== "type" && key !== "run");
+        const known = Object.keys(handler).filter(
+          (key) => key !== "type" && key !== "run" && key !== "env",
+        );
         if (known.length > 0) {
-          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, run)`);
+          errors.push(`${at}.handler: unknown ${known.join(", ")} (type, run, env)`);
         }
+        const envError = handler.env === undefined ? undefined : checkEnvNames(handler.env);
+        if (envError !== undefined) {
+          errors.push(`${at}.handler.env ${envError}`);
+          continue;
+        }
+        const env = handler.env as string[] | undefined;
         const run = handler.run;
         if (
           typeof run !== "string" ||
@@ -1310,7 +1331,12 @@ function parseRoutes(
           errors.push(`${at}.handler.run must be one of the app's .mjs or .js files`);
           continue;
         }
-        routes[name] = { method, access, limits, handler: { type: "code", run } };
+        routes[name] = {
+          method,
+          access,
+          limits,
+          handler: { type: "code", run, ...(env !== undefined && { env: [...env] }) },
+        };
         break;
       }
       case "external":
