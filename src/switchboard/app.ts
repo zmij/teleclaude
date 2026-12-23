@@ -9278,7 +9278,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     commandAnswer: (answer, by) => codeCommands.answer(answer.request, answer, by),
     runPick: (spec, call) => codeCommands.pick(spec, call),
     ...(apps !== undefined && {
-      apps: (action: AppsAction) => (apps as AppsService).run(action, sessionBy()),
+      apps: (action: AppsAction, publisher: { operator: boolean }) =>
+        (apps as AppsService).run(action, sessionBy(), publisher),
     }),
     // The attached session acts for the owner; the server checked the chats it reaches.
     stickers: (action: StickersAction) =>

@@ -578,6 +578,37 @@ describe("a shared socket", () => {
       expect(await refusal(publish())).not.toBe("not-shared");
     });
 
+    it("publishes apps as the operator's only for the owner's own sessions, never a trusted user's", async () => {
+      const app = path.join(pub, "app");
+      await mkdir(app);
+      await chmod(app, 0o755);
+      await writeFile(path.join(app, "index.html"), "<p>hi</p>");
+      await chmod(path.join(app, "index.html"), 0o644);
+      const publishers: { operator: boolean }[] = [];
+      await server.close();
+      await start(undefined, ["alice"], {
+        apps: async (_action, publisher) => {
+          publishers.push(publisher);
+          return { summary: "published" };
+        },
+      });
+      const alice = await asAlice();
+      await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+      await alice.request({ type: "attach", sessionId: "a1" });
+      await alice.request({ type: "apps", sessionId: "a1", action: { kind: "publish", dir: app } });
+      await alice.request({ type: "detach", sessionId: "a1" });
+      const owner = await SwitchboardConnection.connect(privateSocket);
+      open.push(owner);
+      await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+      await owner.request({ type: "attach", sessionId: "own", takeover: true });
+      await owner.request({
+        type: "apps",
+        sessionId: "own",
+        action: { kind: "publish", dir: app },
+      });
+      expect(publishers).toEqual([{ operator: false }, { operator: true }]);
+    });
+
     it("never takes a path for sticker files it would write as the owner", async () => {
       const alice = await asAlice();
       await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });

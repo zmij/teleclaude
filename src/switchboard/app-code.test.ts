@@ -179,6 +179,7 @@ async function publish(
   id: string,
   manifest: Record<string, unknown>,
   files: Record<string, string>,
+  publisher = { operator: true },
 ) {
   const dir = path.join(h.root, "src", id);
   const all = { "index.html": "<h1>hi</h1>", "app.json": JSON.stringify(manifest), ...files };
@@ -186,7 +187,7 @@ async function publish(
     await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
     await writeFile(path.join(dir, file), content);
   }
-  return h.service.run({ kind: "publish", dir, id }, "session test");
+  return h.service.run({ kind: "publish", dir, id }, "session test", publisher);
 }
 
 /** Sends an entry link to a person and opens it: the session cookie. */
@@ -379,6 +380,26 @@ describe("code routes", () => {
     const cookie = await enter("game", FRIEND);
     const response = await api("game", "api/draw", cookie, {});
     expect(await response.json()).toEqual({ secret: null, key: "words-key", sdk: true });
+  });
+
+  it("takes a route's env only from the operator's own sessions", async () => {
+    const manifest = gameManifest();
+    manifest.routes.draw.handler = {
+      type: "code",
+      run: "server/main.mjs",
+      env: ["GAME_WORDS_KEY"],
+    } as typeof manifest.routes.draw.handler;
+    const files = { "server/main.mjs": handler(`await call("answer", { body: {} });`) };
+    await expect(publish("game", manifest, files, { operator: false })).rejects.toThrow(
+      /code routes draw name environment variables \(env\): the switchboard's environment is the operator's to give/,
+    );
+    // Without env, anyone's publish of server code goes as before.
+    await expect(
+      publish("game", gameManifest(), files, { operator: false }),
+    ).resolves.toMatchObject({ app: { id: "game" } });
+    await expect(publish("game", manifest, files)).resolves.toMatchObject({
+      app: { id: "game" },
+    });
   });
 
   it("runs for anyone an `any` app admits, telling the code their standing", async () => {

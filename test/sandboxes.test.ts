@@ -964,6 +964,7 @@ describe("sandbox links", () => {
   describe("apps from contents", () => {
     let published: { action: Record<string, unknown>; files: Record<string, string> }[];
     let unpackedIn: string | undefined;
+    let publishers: { operator: boolean }[];
 
     async function readTree(root: string, rel = ""): Promise<Record<string, string>> {
       const out: Record<string, string> = {};
@@ -980,11 +981,13 @@ describe("sandbox links", () => {
 
     beforeEach(async () => {
       published = [];
+      publishers = [];
       unpackedIn = undefined;
       await server.close();
       await start(sandboxes(), {
-        apps: async (action) => {
+        apps: async (action, publisher) => {
           if (action.kind === "publish") {
+            publishers.push(publisher);
             unpackedIn = action.dir;
             published.push({
               action: action as unknown as Record<string, unknown>,
@@ -1037,6 +1040,8 @@ describe("sandbox links", () => {
         access: { users: [ALICE], dm: false, group: false, chats: [GROUP] },
       });
       expect(published[0]?.action.contents).toBeUndefined();
+      // Not the operator's: its app names no environment variables.
+      expect(publishers).toEqual([{ operator: false }]);
       // Gone once published: the apps keep their own copy.
       await expect(stat(unpackedIn as string)).rejects.toThrow();
     });

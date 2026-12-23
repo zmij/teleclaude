@@ -928,8 +928,10 @@ decide who may see what, post to a group.
   code also gets, such as `"env": ["WORDS_API_KEY"]`; without it a run gets only a minimal
   environment and the SDK's variables, as code commands' do
   ([Its environment](commands.md#its-environment)). Only names: the values come from the
-  switchboard's environment. An app with sandbox isolation can't have it (its publisher may be a
-  sandbox session).
+  switchboard's environment. The environment is the operator's to give: only a session of the
+  switchboard's own OS user publishes an app with `env` (a sandbox session's, or another OS user's,
+  trusted or not, local or through a relay, is refused), and an app with sandbox isolation never
+  has it.
 - `limits`: the route's, with code commands' defaults: `rate` `10/min` per person, `timeout` `60s`
   (at most `120s`) for the whole run; `body` as for any route.
 

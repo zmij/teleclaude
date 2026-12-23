@@ -465,10 +465,20 @@ export class AppsService {
   }
 
   /** Runs a session's request. Throws AppsError with every reason it is refused. */
-  async run(action: AppsAction, by: string): Promise<AppsOutcome> {
+  /**
+   * `publisher.operator`: the call comes from a session of the switchboard's own
+   * OS user (not a sandbox's, nor another OS user's, local or remote). Only
+   * such a publish may name environment variables (a code route's `env`): the
+   * environment is the operator's to give. Default: not the operator's.
+   */
+  async run(
+    action: AppsAction,
+    by: string,
+    publisher: { operator: boolean } = { operator: false },
+  ): Promise<AppsOutcome> {
     switch (action.kind) {
       case "publish":
-        return this.#serial(() => this.#publish(action, by));
+        return this.#serial(() => this.#publish(action, by, publisher.operator));
       case "link":
         return this.link(action);
       case "menu":
@@ -762,6 +772,7 @@ export class AppsService {
   async #publish(
     action: Extract<AppsAction, { kind: "publish" }>,
     by: string,
+    operator: boolean,
   ): Promise<AppsOutcome> {
     const { config } = this.#deps;
     const now = this.#now();
@@ -834,6 +845,15 @@ export class AppsService {
     );
     const errors = "errors" in parsed ? [...parsed.errors] : [];
     const spec = "errors" in parsed ? undefined : parsed;
+    const named = Object.entries(spec?.routes ?? {}).filter(
+      ([, route]) => route.handler.type === "code" && route.handler.env !== undefined,
+    );
+    if (!operator && named.length > 0) {
+      // An app's publisher never widens its code's reach past what the operator grants.
+      errors.push(
+        `code routes ${named.map(([name]) => name).join(", ")} name environment variables (env): the switchboard's environment is the operator's to give, so only a session of the switchboard's own OS user publishes an app with env`,
+      );
+    }
     const id = spec?.id ?? action.id;
     const existing = id === undefined ? undefined : this.#apps.get(id);
     if (existing?.kind === "config") {
