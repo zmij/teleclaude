@@ -56,7 +56,7 @@ import {
   type GuardRules,
   type GuardSourceKey,
 } from "./guard.js";
-import { INLINE_KEYWORD, type InlineConfig, parseInlineConfig } from "./inline.js";
+import { checkInlineMenu, INLINE_KEYWORD, type InlineConfig, parseInlineConfig } from "./inline.js";
 import { WELCOME_SOURCE_KEYS, type WelcomeSourceKey } from "./join-source.js";
 import { MAX_UPLOAD_MAX_BYTES, type OneShotLinksConfig } from "./one-shot-links.js";
 import { isReactionEmoji } from "./reactions.js";
@@ -1842,6 +1842,13 @@ function parseConfigBody(
           throw new ConfigError(
             `${where}.inline.handlers must name at least one handler (or a command its inline keyword)`,
           );
+        }
+        if (inline !== undefined) {
+          try {
+            checkInlineMenu(inline, `${where}.inline`);
+          } catch (cause) {
+            throw new ConfigError((cause as Error).message);
+          }
         }
         const appCommand = [...commands].find(([, command]) => command.app !== undefined);
         if (appCommand !== undefined && apps === undefined) {

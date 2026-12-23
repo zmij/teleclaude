@@ -138,7 +138,8 @@ export interface InlineSummary {
     description?: string;
   }[];
   default?: string;
-  menu: boolean;
+  /** true: the keyword menu; a keyword: that handler answers the empty query. */
+  menu: boolean | string;
   discovery: InlineDiscovery;
   groupUsers: boolean;
   cacheSeconds: number;
@@ -353,16 +354,23 @@ export class InlineService {
       outcome: "empty",
       cache: true,
     });
-    if (query === "") {
+    if (query === "" && typeof config.menu !== "string") {
       return config.menu ? this.#menu(userId, person, cacheTime) : empty();
     }
-    const word = (query.split(" ")[0] as string).toLowerCase();
+    // `menu: <keyword>`: the empty query runs that handler, as if its keyword was typed.
+    const word =
+      query === "" ? (config.menu as string) : (query.split(" ")[0] as string).toLowerCase();
     let handler = config.handlers.get(word);
     let argument = query.slice(word.length).trim();
     // Not kept when discovery did not settle it (typed over, over the rate, no
     // answer): the same query may find its keyword next time.
     let settled = true;
-    if (handler === undefined && config.discovery === "triage" && this.#d.discover !== undefined) {
+    if (
+      handler === undefined &&
+      query !== "" &&
+      config.discovery === "triage" &&
+      this.#d.discover !== undefined
+    ) {
       const found = await this.#discover(userId, person, query, sequence);
       if (found === "superseded") {
         // A newer query from the same person gets its own answer.
@@ -381,7 +389,7 @@ export class InlineService {
         argument = query;
       }
     }
-    if (handler === undefined && config.default !== undefined) {
+    if (handler === undefined && query !== "" && config.default !== undefined) {
       handler = config.handlers.get(config.default);
       argument = query;
     }

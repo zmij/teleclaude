@@ -97,6 +97,12 @@ describe("parseInlineConfig", () => {
     expect(parseInlineConfig({}, W, { allowEmpty: true }).handlers.size).toBe(0);
   });
 
+  it("takes a handler's keyword for the empty query", () => {
+    expect(parseInlineConfig({ handlers: { a: { type: "apps" } }, menu: "a" }, W).menu).toBe("a");
+    // Handlers may still come from commands: the caller checks the keyword then.
+    expect(parseInlineConfig({ menu: "cat" }, W, { allowEmpty: true }).menu).toBe("cat");
+  });
+
   it.each([
     [{}, /handlers must name at least one handler/],
     [
@@ -117,7 +123,9 @@ describe("parseInlineConfig", () => {
       /feedback must be one of 0, 1, 10, 100, 1000/,
     ],
     [{ handlers: { a: { type: "apps" } }, cache: "2h" }, /cache must be a duration/],
-    [{ handlers: { a: { type: "apps" } }, menu: "yes" }, /menu must be true or false/],
+    [{ handlers: { a: { type: "apps" } }, menu: 1 }, /menu must be true, false or the keyword/],
+    [{ handlers: { a: { type: "apps" } }, menu: "Cat" }, /menu must be true, false or the keyword/],
+    [{ handlers: { a: { type: "apps" } }, menu: "b" }, /menu: b is not the keyword of a handler/],
     [{ handlers: { a: { type: "apps" } }, extra: 1 }, /unknown key "extra"/],
     [{ handlers: { a: { type: "apps", access: "everyone" } } }, /access must be owner, access/],
     [{ handlers: { a: { type: "stickers" } } }, /pack must be the name/],

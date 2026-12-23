@@ -125,8 +125,12 @@ export function formatInline(inline: InlineState): string {
     lines.push("No inline: config, so queries are not answered.");
   } else {
     const counts = configured.counts;
+    const emptyQuery =
+      typeof configured.menu === "string"
+        ? `the empty query runs ${configured.menu}`
+        : `menu ${configured.menu ? "on" : "off"}`;
     lines.push(
-      `Handlers (cache ${configured.cacheSeconds}s, menu ${configured.menu ? "on" : "off"}, ` +
+      `Handlers (cache ${configured.cacheSeconds}s, ${emptyQuery}, ` +
         `group-only people ${configured.groupUsers ? "in" : "out"}, default ${configured.default ?? "none"}` +
         `${configured.discovery === "triage" ? ", unknown words mapped by triage" : ""}):`,
     );

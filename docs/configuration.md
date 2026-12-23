@@ -910,7 +910,7 @@ telegram:
       feedback: 1 # optional: share of chosen results reported back (1, 10, 100, 1000; 0 off), applied at start-up
       group-users: false # optional: people with group-only access may use it; default false
       cache: 30s # optional: how long an answer is cached per person and query (0s to 60m); default 30s
-      menu: false # optional: answer the empty query with the keywords; default false
+      menu: false # optional: the empty query: true lists the keywords, a handler's keyword runs it as if typed; default false
       discovery: keywords # optional: or triage, a small model maps a query whose first word is no keyword to one; default keywords
       handlers: # the first word of the query picks one by keyword (lower case)
         link: { type: static, results: [{ title: "Our repo", text: "https://github.com/me/repo" }] }
