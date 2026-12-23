@@ -185,6 +185,30 @@ kept until `/settings save`, as the card says. Only your presses count. Anyone e
 `/start bizChat…` is an ordinary `/start`: nothing is revealed and nothing woken. Each tap is
 logged (`secretary.manage_bot`) with its kind and the chat id, never a name.
 
+### Compose reply
+
+A recorded chat's card also has **Compose reply**. Your press asks the session holding the
+secretary role for a draft of your reply there (a `secretary-draft-request` event with the chat's
+latest recorded messages, as the wake carries them); with no session holding the role, nothing
+is asked and the card says so. The role answers with the `secretary` tool's `draft` (the chat
+and the text): only the role, only for that chat, only while your request is open (24 hours),
+and once.
+
+The draft comes to your chat with the bot as a code block, with two buttons:
+
+- **Send** sends it into the chat as you, through the same path as the tool's `reply`. It is
+  there only when the chat's reply switch is on and Telegram's 24-hour window is open by the
+  record; otherwise the draft comes without it, with a line saying why, for you to copy. If
+  Telegram refuses anyway, you are told why and the draft stays. Only your press counts, and
+  once.
+- **Edit** asks for the corrected text: send it as a reply to that prompt (or to the draft
+  itself), and it replaces the draft, shown again with its buttons.
+
+Drafts stay pressable for 24 hours, then their buttons go. They live in memory: a restart
+forgets them, and a press on one the switchboard no longer knows only takes its buttons off.
+Sending through your own account where the bot can't (the envoy, docs/design/envoy-send.md) is
+not built yet.
+
 ## Edits and deletions
 
 - **Edits** of a message the role got follow the bot's own rules for edited messages

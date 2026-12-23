@@ -1041,6 +1041,11 @@ export interface SwitchboardServerOptions {
     download?(request: DownloadRequest & { chatId: number }): Promise<DownloadResult>;
     /** Changes a chat's switches at runtime (kept in the store over the config). */
     set(chat: string, change: { route?: boolean; reply?: boolean }): SecretaryResult;
+    /**
+     * Shows the owner a reply draft they asked for (Compose reply); throws when no request for
+     * the chat is open. None: this switchboard takes no drafts.
+     */
+    draft?(chatId: number, text: string): Promise<SecretaryResult>;
   };
   /** The bot's reactions, and which messages' reactions the session hears about. */
   reactions?: {
@@ -15614,6 +15619,18 @@ export class SwitchboardServer {
           });
           return;
         }
+        case "draft":
+          if (secretary.draft === undefined) {
+            this.#respond(connection, id, "disabled", "this switchboard takes no reply drafts");
+            return;
+          }
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: await secretary.draft(request.chatId as number, request.text ?? ""),
+          });
+          return;
         case "set":
           this.#write(connection, {
             type: "response",
@@ -15632,7 +15649,7 @@ export class SwitchboardServer {
         id,
         request.action === "reply"
           ? "send-failed"
-          : request.action === "set"
+          : request.action === "set" || request.action === "draft"
             ? "bad-request"
             : "history-failed",
         error as Error,

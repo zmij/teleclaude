@@ -637,6 +637,40 @@ export class Secretary {
   }
 
   /** Sends a text into a chat whose `reply` is on, on the owner's behalf; returns its message id. */
+  /**
+   * Why a reply into a chat can't go now, as `reply` would refuse it, or because Telegram's
+   * 24-hour window is closed by the record (Telegram is the judge: an open one may still be
+   * refused); undefined: it may. For a draft's Send button (docs/secretary.md#compose-reply).
+   */
+  cannotReply(chatId: number): string | undefined {
+    const config = this.#config();
+    if (config === undefined) {
+      return "secretary mode is not configured for this bot";
+    }
+    const connection = this.#current();
+    if (connection === undefined) {
+      return "your account has not connected this bot";
+    }
+    if (!connection.enabled || !connection.rights.includes("can_reply")) {
+      return "your connection doesn't let the bot reply now (paused, or Telegram's rights)";
+    }
+    const card = this.chatCard(chatId);
+    const switches = this.switchesOf({
+      id: chatId,
+      ...(card?.username !== undefined && { username: card.username }),
+    });
+    if (switches.excluded) {
+      return "the chat is excluded from the record";
+    }
+    if (!switches.reply) {
+      return "the chat's reply switch is off";
+    }
+    if (card?.replyWindowOpen !== true) {
+      return "by the record they haven't written in the last 24 hours, and Telegram lets the bot answer for you only then";
+    }
+    return undefined;
+  }
+
   async reply(chatId: number, text: string): Promise<number> {
     const config = this.#config();
     if (config === undefined) {

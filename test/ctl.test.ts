@@ -382,7 +382,7 @@ describe("ctl command line", () => {
     });
     expect(run(["secretary", "--session=s", "--action=forget"]).out).toMatchObject({
       ok: false,
-      message: "--action must be connections, chats, history, reply, set or transcribe",
+      message: "--action must be connections, chats, history, reply, set, transcribe or draft",
     });
     // history's window: a span back or an ISO time, read before the switchboard is asked.
     expect(

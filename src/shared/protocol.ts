@@ -2234,8 +2234,9 @@ type RequestKind =
   | { id: number; type: "topics"; sessionId: string; chatId?: number }
   /**
    * Secretary mode (docs/design/secretary.md): the business connections, and
-   * for the secretary role the owner's recorded chats, one chat's history, or
-   * a reply on the owner's behalf (`text`).
+   * for the secretary role the owner's recorded chats, one chat's history, a
+   * reply on the owner's behalf (`text`), or a reply draft the owner asked for
+   * (`draft`, `text`).
    */
   | {
       id: number;
@@ -5357,7 +5358,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         !(SECRETARY_ACTIONS as readonly string[]).includes(action)
       ) {
         throw new ProtocolError(
-          "action must be connections, chats, history, reply, set or transcribe",
+          "action must be connections, chats, history, reply, set, transcribe or draft",
         );
       }
       const chatId = optionalInteger(record, "chatId");
@@ -5392,14 +5393,20 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         throw new ProtocolError("limit must be a positive integer");
       }
       if (
-        (action === "history" || action === "reply" || action === "transcribe") &&
+        (action === "history" ||
+          action === "reply" ||
+          action === "transcribe" ||
+          action === "draft") &&
         chatId === undefined
       ) {
         throw new ProtocolError(`${action} needs chatId`);
       }
       const text = record.text;
-      if (action === "reply" && (typeof text !== "string" || text.trim() === "")) {
-        throw new ProtocolError("reply needs a text");
+      if (
+        (action === "reply" || action === "draft") &&
+        (typeof text !== "string" || text.trim() === "")
+      ) {
+        throw new ProtocolError(`${action} needs a text`);
       }
       // history's page: around a message (ids), within a time window (ms).
       const page: { before?: number; after?: number; since?: number; until?: number } = {};
@@ -5433,7 +5440,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(action === "history" && page),
         ...(action === "transcribe" && { messageId: messageId as number }),
         ...(action === "transcribe" && record.retry === true && { retry: true }),
-        ...(action === "reply" && { text: text as string }),
+        ...((action === "reply" || action === "draft") && { text: text as string }),
         ...(action === "set" && switches),
       };
     }

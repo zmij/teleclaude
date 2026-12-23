@@ -87,6 +87,12 @@ export interface ManageBotDeps {
     person: { chatId: number; name?: string; username?: string },
     threadId: number | undefined,
   ): void;
+  /**
+   * Asks the secretary role for a reply draft of a recorded chat (Compose reply,
+   * docs/secretary.md#compose-reply): `sent`, `no-holder` (nothing asked, nothing kept), or
+   * why it can't be asked. None: the card has no Compose reply.
+   */
+  compose?(chatId: number): "sent" | "no-holder" | { refused: string };
   now(): number;
 }
 
@@ -199,6 +205,32 @@ export function manageBotForm(deps: ManageBotDeps): FormDefinition<ManageBotStat
     },
   ];
 
+  // Compose reply: a recorded chat's draft, asked of the secretary role; it comes as its own message.
+  const composeRow = (state: ManageBotState): FormButton<ManageBotState>[] => {
+    const compose = deps.compose;
+    if (compose === undefined || state.card === undefined) {
+      return [];
+    }
+    const excluded = deps.switches(chatOf(state)).excluded;
+    return [
+      {
+        text: "✍️ Compose reply",
+        run: (ctx) => {
+          delete ctx.state.done;
+          const asked = compose(ctx.state.chatId);
+          ctx.state.done =
+            asked === "sent"
+              ? "✍️ Asked the secretary for a reply draft: it comes here, with Send and Edit."
+              : asked === "no-holder"
+                ? "No session holds the secretary role now: no draft was asked for."
+                : `No draft was asked for: ${esc(asked.refused)}`;
+          ctx.home();
+        },
+        ...(excluded && { locked: "The chat is excluded: the record holds nothing new of it." }),
+      },
+    ];
+  };
+
   return {
     name: "manage_bot",
     loading: `${head("Manage bot")}\n\n<i>Opening…</i>`,
@@ -238,7 +270,7 @@ export function manageBotForm(deps: ManageBotDeps): FormDefinition<ManageBotStat
       return lines.join("\n");
     },
     fields,
-    extraRows: (state) => [backfillRow(state)],
+    extraRows: (state) => [composeRow(state), backfillRow(state)].filter((row) => row.length > 0),
     view: () => ({ html: "?", rows: [] }),
     action: {
       button: "✔️ Done",
