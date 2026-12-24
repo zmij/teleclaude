@@ -371,7 +371,33 @@ WebSocket server), `src/switchboard/relay.ts` (the relay), `AppsHttp.upgrade` an
   connection id offers a data channel, offer, answer and ICE candidates go through the room
   (hidden from `onMessage`), and when no channel opens within `timeoutMs` (5 seconds by default,
   the app's to change: not measured) or the WebView has no `RTCPeerConnection`, it answers the
-  relay instead, behind the same `{kind, send, onMessage, close}`.
+  relay instead, behind the same `{kind, open, peer, send, onMessage, onClose, close}`.
+  `iceServers` stays empty unless the app passes it: which STUN server sees the players'
+  addresses is the app owner's choice. Since its use in a two-player game, the choice is agreed
+  rather than each side's own (each side's clock started at its own call, so near the deadline one
+  side took the channel and the other the relay, whose close then killed the channel unannounced):
+  - The offerer alone decides: `webrtc` when its channel opens in time, sent as the channel's first
+    frame (`{c: "webrtc"}`; the app's messages go as `{d}`), so nothing of the app's can come
+    before it; `relay` at its deadline, with its connection closed and `{id, decide: "relay"}`
+    through the room. The answerer's own clock runs only until an offer arrives; after that it
+    waits for the decision, and asks again (`{id, ask: true}`) every `timeoutMs` without one: the
+    offerer answers `relay` for any attempt that isn't running and didn't end with a channel. It
+    also falls back when the offerer's connection leaves, or its own socket drops before its
+    channel opened (the offerer sees it leave and does the same). Every signal carries the
+    attempt's `id`.
+  - Signalling for a page that hasn't called `direct()` yet is kept: one slot per peer connection,
+    the latest offer and the candidates after it, replaced by a newer offer, dropped by that
+    attempt's `relay` decision, when the peer's connection leaves, or when the page rejoins.
+  - The `webrtc` transport never throws: `send` checks the channel's state and catches, and the
+    channel's end (closed, the connection `failed`, `send_failed`) is told once on `onClose`.
+  - The `relay` transport follows the peer: when the peer's connection is gone, it sends to that
+    person's newest connection in the room, and takes messages from it.
+  - Candidates go only after their connection's own description, so the other side never adds
+    one before the description it belongs to.
+
+  Fixed with it: the socket's events count only from the socket being opened or open (an old
+  one's late close, while a new one opened, rejoined every room twice); a page that leaves its last
+  room lets go of the socket at once; and a room's `send` works again after `rejoined`.
 - **Expiry**: a room has none unless `expires` is given; there is no app-wide default or maximum.
 - **The bytes budgets count each delivery as at least 2KiB**, because the load test found the
   relay's cost is per message, not per byte, below 64KiB (below).
@@ -451,7 +477,8 @@ refusing the rest with `rate_limited`.
   time (which the ticket's lifetime should be set from). Nothing here went through a tunnel.
 - **Real phones** on mobile networks, inside Telegram on iOS and Android: network changes,
   WebViews' WebSocket and WebRTC, how a game feels. The WebRTC helper (`direct`) has not run in a
-  browser at all; its relay fallback is what the tests cover.
+  browser at all; the tests cover it against fake `RTCPeerConnection`s and data channels (the
+  agreement, the early offer, the channel's end) and its relay fallback.
 - **Other traffic meanwhile**: the load test ran the relay alone, not beside Telegram polling and
   other apps' requests in one switchboard.
 

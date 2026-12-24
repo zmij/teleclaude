@@ -35,6 +35,7 @@ link; and an app can run **sandboxed**, out of the other apps' reach. The design
 - [Model routes](#model-routes)
 - [Live events](#live-events)
 - [Rooms](#rooms)
+  - [Direct connections](#direct-connections)
 - [Bot commands that open an app](#bot-commands-that-open-an-app)
 - [Permanent apps](#permanent-apps)
 - [Lifetime](#lifetime)
@@ -1234,10 +1235,10 @@ const mine = await app.rooms.mine(); // after a reload: the rooms this person is
   closed), `access` (the person lost access, or the app was discarded), `not_member`, `no_room`.
   A republish leaves open rooms alone; a page that reloads rejoins through the new version.
 - `duel.direct(conn, {iceServers, timeoutMs})` tries a direct WebRTC data channel to one of the
-  room's pages, signalled through the room, with STUN servers of the app's choosing; when it
-  doesn't connect within `timeoutMs` (5 seconds by default), or the WebView has no WebRTC, it
-  answers the relay instead. Either way it is `{kind, send, onMessage, close}`, `kind` saying
-  which. The switchboard runs no TURN server.
+  room's pages, signalled through the room; when it doesn't connect within `timeoutMs` (5 seconds
+  by default), or the WebView has no WebRTC, it answers the relay instead. Either way it is
+  `{kind, open, peer, send, onMessage, onClose, close}`, `kind` saying which. More on it
+  [below](#direct-connections).
 
 What other pages send is another person's input: validate it and show it as text, never as HTML.
 The switchboard never logs, stores or shows a model what a room carries; it counts messages and
@@ -1250,6 +1251,43 @@ it is closed as `slow`; 32 pages in a room, 4 sockets per person per app, 16 roo
 admissions a minute per person; and what the relay delivers, 16MiB a second per app and 64MiB a
 second per bot (each delivery counts at least 2KiB). A page over a rate gets `rate_limited` and
 nothing is relayed.
+
+### Direct connections
+
+Both pages call `direct()` for each other, and both always get the same `kind`: the page with
+the smaller connection id offers and decides. It answers `webrtc` when its data channel opens
+within its `timeoutMs` (counted from its own call), and tells the other page so as the channel's
+first message; otherwise it closes the attempt, answers `relay`, and tells the other page through
+the room. The other page follows that decision whatever its own clock says: it gives up by itself
+only when no offer came within its `timeoutMs`, when the deciding page leaves the room, or when
+its own socket drops before its channel opened (then the deciding page, seeing it go, answers the
+relay too). If a decision is lost on the way (a `rate_limited` send, say), the other page asks
+again every `timeoutMs` until it has one.
+
+- **Call it early**, as soon as the other page is in `connected`. An offer that comes before this
+  page calls `direct()` is kept for it (the latest one per page, until that page leaves the room),
+  but every second spent before the call is a second of the deciding page's `timeoutMs` gone.
+- **STUN is the app's choice.** `iceServers` is empty unless the app passes it, so without it only
+  pages that can reach each other's own addresses (the same network) connect directly. Choosing a
+  STUN server (a third party that sees both pages' addresses) is the app owner's decision; pass it
+  on both pages:
+
+  ```js
+  const channel = await duel.direct(peerConn, {
+    iceServers: [{ urls: "stun:stun.example.org:3478" }], // a STUN server you chose
+    timeoutMs: 5000,
+  });
+  ```
+
+  The switchboard runs no TURN server, so pages behind strict NATs stay on the relay.
+- **`send` never throws.** It returns false when the message can't go. A `webrtc` channel that
+  closes (the other page closed it, the network went, the connection failed, a send failed) says
+  so once on `onClose` (`{reason}`: `closed`, `failed`, `send_failed`), and `open` turns false; a
+  `relay` one ends when the room closes for the page. Call `direct()` again for a new one (or keep
+  using the room). Your own `close()` isn't told.
+- **The relay follows the page.** When the other page reconnects (a new connection id), a `relay`
+  channel goes on to that person's newest page in the room; `peer` says which connection it is
+  now. A `webrtc` channel doesn't depend on the relay at all.
 
 ## Bot commands that open an app
 
