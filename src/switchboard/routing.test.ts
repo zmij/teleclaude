@@ -340,6 +340,38 @@ describe("route: bot commands", () => {
     });
   });
 
+  it("answers commands open to anyone for strangers, in private chats only", () => {
+    const commands = new Map<
+      string,
+      { response?: string; code?: unknown; app?: string; access?: string }
+    >([
+      ["start", { response: "Hi!", access: "any" }],
+      ["roll", { code: {}, access: "any" }],
+      ["play", { app: "dice", access: "any" }],
+      ["hello", {}],
+      // Open to anyone, but a session would answer it: never taken (the config refuses it anyway).
+      ["ask", { access: "any" }],
+    ]);
+    const asStranger = (text: string) => route(command(dm(STRANGER), text), bot, access, commands);
+    expect(asStranger("/start")).toEqual({ action: "respond", text: "Hi!" });
+    expect(asStranger("/roll 2d6")).toEqual({ action: "respond", code: "roll", args: "2d6" });
+    expect(asStranger("/play")).toEqual({ action: "respond", app: "dice" });
+    expect(asStranger("/hello")).toEqual({ action: "refuse" });
+    expect(asStranger("/ask why")).toEqual({ action: "refuse" });
+    // Their plain messages are refused as ever.
+    expect(route(dm(STRANGER, "hi"), bot, access, commands)).toEqual({ action: "refuse" });
+    // Groups: as before, only people with group access.
+    expect(route(command(group(STRANGER, ""), "/roll"), bot, access, commands)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
+    });
+    expect(route(command(group(FRIEND, ""), "/roll"), bot, access, commands)).toEqual({
+      action: "respond",
+      code: "roll",
+      args: "",
+    });
+  });
+
   it("takes bare group commands only when it declares them, explicit ones always", () => {
     const commands = new Map<string, { response?: string }>([["hello", {}]]);
     const inGroup = (from: number, text: string) => command(group(from, ""), text);

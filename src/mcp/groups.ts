@@ -145,7 +145,10 @@ export function formatInline(inline: InlineState): string {
     }
     lines.push(
       `Since start-up: ${counts.people} people with access queried; ${counts.strangers} queries ` +
-        "from people without inline access got empty answers.",
+        "from people without inline access got empty answers" +
+        (counts.strangersServed !== undefined && counts.strangersServed > 0
+          ? `; ${counts.strangersServed} were answered by handlers open to anyone.`
+          : "."),
     );
   }
   return lines.join("\n");

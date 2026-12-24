@@ -3546,6 +3546,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           ...(message.ephemeral_message_id !== undefined && {
             replyToEphemeral: message.ephemeral_message_id,
           }),
+          // Someone without access came in by the command's `access: any`: only an app open to anyone.
+          ...(store.accessOf(message.from.id, bot.ownerId) === "none" && { anyOnly: true }),
         },
         (text) => answerIn(message, text),
       );
@@ -4155,6 +4157,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
 
   /** The hashtags the bot watches: the config's, with the attached session's changes. */
   const tagWatches = (): readonly TagWatch[] => server.tagWatches;
+
+  /**
+   * Whether a code command open to anyone (`access: any`) takes people
+   * without access in this kind of chat: private chats with the bot only.
+   */
+  const openToAnyone = (spec: CodeCommandSpec, chatType: string): boolean =>
+    spec.access === "any" && chatType === "private";
 
   /** Whether a user has access to the bot in this kind of chat (the owner everywhere). */
   const allowedIn = (chatType: string, userId: number): boolean => {
@@ -5367,7 +5376,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await onLegacyApprovePress(press, message, button, answer);
       return;
     }
-    const allowed = isAllowed(press.from.id);
+    // A button of a code command open to anyone, under its run's message in
+    // the presser's own private chat with the bot: theirs to press, whatever
+    // their access (the run was for them; nobody else is in that chat).
+    const pressedCode = parseCodeButtonLabel(button.label);
+    const pressedSpec =
+      pressedCode === undefined ? undefined : commands().get(pressedCode.command)?.code;
+    const ownRun =
+      pressedSpec !== undefined &&
+      openToAnyone(pressedSpec, message.chat.id > 0 ? "private" : "group") &&
+      message.chat.id === press.from.id;
+    const allowed = isAllowed(press.from.id) || ownRun;
     if (!allowed) {
       await answer(BUTTON_NOT_ALLOWED);
       store.recordPress(button, pressUser(press.from), false);
@@ -7113,6 +7132,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
                         id: app.id,
                         title: app.title,
                         ...(link !== undefined && { link }),
+                        anyone: app.spec.access === "any",
                       });
                     }
                     return open;
@@ -8218,7 +8238,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
 
   /**
    * The command of an open dialog, when the person may still run it
-   * (the chat's rules, then its access); else the dialog ends (refused).
+   * (the chat's rules, then its access; a command open to anyone takes
+   * anyone in a private chat); else the dialog ends (refused).
    */
   const dialogSpec = (
     open: Dialog,
@@ -8228,7 +8249,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     const spec = commands().get(open.command)?.code;
     if (
       spec === undefined ||
-      !allowedIn(message.chat.type, userId) ||
+      !(allowedIn(message.chat.type, userId) || openToAnyone(spec, message.chat.type)) ||
       !codeCommands.allows(spec, userId)
     ) {
       dialogs.close(open.id, "refused");

@@ -376,6 +376,8 @@ export function route(
       app?: string | undefined;
       code?: unknown;
       extension?: string | undefined;
+      /** `any`: open to anyone in a private chat with the bot (answered without a session or a model). */
+      access?: string | undefined;
     }
   > = new Map(),
 ): Route {
@@ -423,12 +425,22 @@ export function route(
     const allowedHere =
       from.id === access.ownerId ||
       (chat.type === "private" ? access.dmUsers.has(from.id) : access.groupUsers.has(from.id));
-    if (!allowedHere) {
+    const configured = responses.get(addressed.name);
+    // A command open to anyone (`access: any`, answered without a session or a
+    // model) takes people without access too, in a private chat with the bot only.
+    const openToAnyone =
+      chat.type === "private" &&
+      configured?.access === "any" &&
+      configured.extension === undefined &&
+      (configured.code !== undefined ||
+        configured.app !== undefined ||
+        configured.response !== undefined ||
+        configured.photo !== undefined);
+    if (!allowedHere && !openToAnyone) {
       return chat.type === "private"
         ? { action: "refuse" }
         : { action: "ignore", reason: "not-allowed" };
     }
-    const configured = responses.get(addressed.name);
     if (configured?.app !== undefined) {
       return { action: "respond", app: configured.app };
     }

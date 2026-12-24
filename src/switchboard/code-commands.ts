@@ -156,6 +156,24 @@ export interface InlineRunCall {
   inline: InlineInvocation;
 }
 
+/** The kinds of run a person starts (by a command, a press, a dialogue's message or a query). */
+const PERSON_RUN_KINDS: ReadonlySet<string> = new Set([
+  "command",
+  "button",
+  "dialog-message",
+  "inline",
+  "inline-chosen",
+]);
+
+/**
+ * Whether a run a person starts is open to them: someone without access to
+ * the bot only runs a command open to anyone (`access: any`). The callers
+ * check the chat's rules; this keeps a stranger's run out whatever they missed.
+ */
+function openTo(spec: CodeCommandSpec, kind: string, access: string): boolean {
+  return access !== "none" || spec.access === "any" || !PERSON_RUN_KINDS.has(kind);
+}
+
 /** The calls an inline run may make: none that write to a chat (a query names none). */
 const INLINE_RUN_CALLS: readonly string[] = ["log", "stickers", "send", "inline"];
 
@@ -447,9 +465,12 @@ export class CodeCommands {
     return this.#running;
   }
 
-  /** Whether the person may run the command, by its access (the chat's usual access was checked already). */
+  /**
+   * Whether the person may run the command, by its access (the chat's usual
+   * access was checked already, or the command is open to anyone: `any`).
+   */
   allows(spec: CodeCommandSpec, userId: number): boolean {
-    if (userId === this.#deps.ownerId || spec.access === "access") {
+    if (userId === this.#deps.ownerId || spec.access === "access" || spec.access === "any") {
       return true;
     }
     return spec.access !== "owner" && spec.access.includes(userId);
@@ -468,7 +489,10 @@ export class CodeCommands {
     target: Omit<RunTarget, "by">,
     options: { system?: boolean; by?: string } = {},
   ): Promise<RunOutcome> {
-    if (options.system !== true && !this.allows(spec, call.user.id)) {
+    if (
+      options.system !== true &&
+      (!this.allows(spec, call.user.id) || !openTo(spec, call.kind, call.user.access))
+    ) {
       return { ok: false, refused: `/${name} is not for you.` };
     }
     const key = `${name} ${call.user.id}`;
@@ -517,7 +541,7 @@ export class CodeCommands {
     deadlineMs = INLINE_DEADLINE_MS,
   ): Promise<InlineRunAnswer> {
     const userId = call.user.id;
-    if (!this.allows(spec, userId)) {
+    if (!this.allows(spec, userId) || !openTo(spec, "inline", call.user.access)) {
       return Promise.reject(new Error(`/${name} is not for this person`));
     }
     const key = `${name} ${userId}`;
@@ -1898,6 +1922,12 @@ export class CodeCommands {
     args: Record<string, unknown>,
     timeLeft: () => number,
   ): Promise<unknown> {
+    if (invocation.user.access === "none") {
+      // A run for someone without access (a command open to anyone): no AI for them.
+      throw new CallError(
+        "push is not for runs by people without access to the bot: they never reach a model",
+      );
+    }
     const to = args.to;
     if (typeof to !== "string" || !(PUSH_TARGETS as readonly string[]).includes(to)) {
       throw new CallError(`to must be one of ${PUSH_TARGETS.join(", ")}`);

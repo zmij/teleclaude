@@ -12,8 +12,13 @@
 import { type Formatted, formatText, TEXT_FORMATS, type TextFormat } from "./format.js";
 import { checkUnknownKeys, noteWarning } from "./unknown-keys.js";
 
-/** Who may use a handler: the owner, everyone with access (default), or listed people with access. */
-export type InlineHandlerAccess = "owner" | "access" | { users: number[] };
+/**
+ * Who may use a handler: the owner, everyone with access (default), listed
+ * people with access, or `any`: anyone with a Telegram account (not bots),
+ * people without access to the bot too. `any` only for the handler types that
+ * involve no session and no model (INLINE_ANY_TYPES).
+ */
+export type InlineHandlerAccess = "owner" | "access" | "any" | { users: number[] };
 
 /** What the `apps` handler offers: the results button, share cards, or both. */
 export type InlineAppsOffer = "open" | "share" | "both";
@@ -53,6 +58,13 @@ export type InlineHandler = {
 export type StickerStash = "owner" | { chatId: number };
 
 export type InlineHandlerType = InlineHandler["type"];
+
+/**
+ * The handler types that may be open to anyone (`access: any`): answered from
+ * the config or by the command's own code, never by a session or a model. An
+ * `apps` handler offers such people only the apps open to anyone.
+ */
+export const INLINE_ANY_TYPES: readonly InlineHandlerType[] = ["static", "command", "apps"];
 
 /** How a query finds its handler: its first word alone, or the triage model for unknown words. */
 export type InlineDiscovery = "keywords" | "triage";
@@ -250,6 +262,11 @@ function parseHandler(keyword: string, value: unknown, where: string): InlineHan
     ...(typeof description === "string" && { description }),
     access: parseAccess(map.access, `${where}.access`),
   };
+  if (common.access === "any" && !(INLINE_ANY_TYPES as readonly string[]).includes(type)) {
+    throw new Error(
+      `${where}.access: any is only for ${INLINE_ANY_TYPES.join(", ")} handlers (answered without a session or a model), not ${type}`,
+    );
+  }
   switch (type) {
     case "static": {
       if (!Array.isArray(map.results) || map.results.length === 0) {
@@ -340,8 +357,8 @@ function parseAccess(value: unknown, where: string): InlineHandlerAccess {
   if (value === undefined || value === "access") {
     return "access";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "any") {
+    return value;
   }
   if (
     Array.isArray(value) &&
@@ -350,7 +367,7 @@ function parseAccess(value: unknown, where: string): InlineHandlerAccess {
   ) {
     return { users: [...new Set(value as number[])] };
   }
-  throw new Error(`${where} must be owner, access, or a list of Telegram user ids`);
+  throw new Error(`${where} must be owner, access, any, or a list of Telegram user ids`);
 }
 
 function parseCache(value: unknown, where: string): number {

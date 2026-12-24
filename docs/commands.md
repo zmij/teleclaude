@@ -24,7 +24,7 @@ commands:
   dice:
     description: "Roll a die"
     handler: { type: code, dir: ~/bots/dice, run: main.mjs } # args: [--fast], env: [DICE_SIDES] (optional)
-    access: access # optional: access (default), owner, or a list of Telegram user ids
+    access: access # optional: access (default), owner, any (anyone, see A public bot), or a list of Telegram user ids
     limits: { rate: 6/min, timeout: 30s } # optional
     inline: true # optional: also answer @your_bot dice (or a keyword), see Answering inline
     dialog: restart # optional: restart (default) or concurrent, see Dialogues
@@ -52,8 +52,11 @@ commands:
   come from the switchboard's environment when the program runs.
 - `access` narrows who may run it. The chat's usual rules apply first: only people with access to
   the chat reach any command. `owner` leaves only you; a list of ids leaves those people and you.
-  `access`, `limits`, `inline` and `dialog` are read only on a command with a `handler`; other commands
-  (`response`, `photo`, `app`, or one a session answers) follow the chat's usual rules alone.
+  `any` is the one value that widens it: anyone may run it in a private chat with the bot (see
+  [A public bot](#a-public-bot)).
+  `limits`, `inline` and `dialog` are read only on a command with a `handler`; other commands
+  (`response`, `photo`, `app`, or one a session answers) follow the chat's usual rules alone, but
+  `response`, `photo` and `app` commands may take `access: any`.
 - `limits`:
   - `rate`: runs per person per command, such as `6/min` or `1/s` (default `10/min`);
   - `timeout`: how long a run may take, from `1s` to `10m` (default `60s`). After that the program
@@ -68,6 +71,64 @@ commands:
 
 The folder is checked when the config (or project file) is read; a missing file is an error there,
 not a surprise later.
+
+## A public bot
+
+A bot for anyone, a games bot say, answers people without access with what is **answered without
+AI**: by the config or by your code. Sessions and models stay behind access. `access: any` opens
+one thing to anyone with a Telegram account (never to bots):
+
+```yaml
+commands:
+  start: { description: "Start", response: "Hi! Try /roll.", access: any }
+  roll:
+    description: "Roll the dice"
+    handler: { type: code, dir: ~/bots/dice, run: main.mjs }
+    access: any
+    inline: true # @your_bot roll answers anyone too
+  play: { description: "Play", app: dice, access: any } # only if the app's own access is any
+inline:
+  handlers:
+    rules: { type: static, access: any, results: [{ title: "Rules", text: "…" }] }
+    apps: { type: apps, access: any } # offers people without access only apps with access any
+```
+
+What may be open to anyone:
+
+| What                                                | Where                                                                         |
+| --------------------------------------------------- | ----------------------------------------------------------------------------- |
+| commands with a `response` or `photo`               | private chats with the bot                                                    |
+| commands handled by code (`handler`)                | private chats with the bot; with their buttons and dialogues, and inline      |
+| `app` commands                                      | private chats, when the app's own `access` is `any`; else refused as anyone's |
+| inline handlers: `static`, `command`, `apps`        | anywhere `@your_bot` is typed ([Inline mode](inline.md#who-gets-results))     |
+| [Mini Apps](apps.md#who-may-open-an-app) with `any` | as before: anyone Telegram signs in                                           |
+
+What never is, whatever the config says:
+
+- **Sessions.** Their messages, and commands a session answers, are refused as today (the
+  `strangers:` refusal, the access request to you). `access: any` on a command a session answers,
+  on an inline `stickers` handler or on anything not listed above is refused when the config loads.
+- **Models.** A run for someone without access may not `push` (it fails with a reason); Mini
+  Apps' model routes answer them `ai_not_allowed` ([No AI](apps.md#no-ai-for-app-level-people));
+  inline `discovery: triage` never runs for them, and `default` and `menu` answer them only with
+  handlers open to anyone.
+- **Groups**, for now: in a group only people with group access reach a command, `any` or not.
+
+How it works for them:
+
+- A run gets them as `tc.invocation.user`, with `access: none`: their id and name are data, as
+  anyone's. Their message is stored like any other, but never reaches a session, the knowledge
+  extension or a helper.
+- **Buttons** a run sends in their private chat are theirs to press: a press there by that person
+  runs the command again. Nobody else is in that chat.
+- **Dialogues** take their plain text in their private chat while one is open, as anyone's; when it
+  ends, they are refused as before.
+- The limits are the usual ones, per person: the command's `rate` (inline queries: 60 a minute per
+  person and command), the bot's 8 runs at once, and `owner.send`'s 20 an hour per command. Your
+  handler's code runs for anyone who asks: guard what it spends ([Rate
+limits](#rate-limits-the-switchboards-and-your-own)).
+- `/start`, which Telegram sends on someone's first contact, can be open to anyone with a
+  `response` or `photo` (it can't have a handler).
 
 ## Writing a handler
 
@@ -108,7 +169,8 @@ of standard error go to the switchboard's log when a run fails.
 - `command`, and `args` (the text after the command);
 - `chat` (`id`, `type`, `title`; absent for inline runs), `thread`, `message` (the command's message, or the message
   under which the button was pressed), `ephemeral`, `replyTo` (the message the command replied to);
-- `user`: `id`, `name`, `username` and `access` (`owner`, `dm`, `group`, `both`);
+- `user`: `id`, `name`, `username` and `access` (`owner`, `dm`, `group`, `both`; `none` for
+  someone without access, in a command open to anyone: [A public bot](#a-public-bot));
 - `button`: `label` and `text`, for a press;
 - `text`: what the person typed, for a `dialog-message` run;
 - `edited`: `true` on a `dialog-message` run for an edit of a message the dialogue took;
@@ -212,6 +274,7 @@ program in another language opens `data.sqlite` in its `stateDir` itself.
 A failed call rejects with `CallFailed` and the switchboard's reason; the run goes on.
 
 **Buttons.** A callback button a run sends belongs to its command: a press by someone with access
+(or, for a command open to anyone, by the person in their own private chat with the bot)
 runs the command again with `kind: "button"`, and never reaches the session. The press is answered
 (its `toast` shown) before the run starts. Link and copy buttons work as anywhere else.
 
@@ -363,6 +426,8 @@ answer work. Their limits and the stash are in [Inline mode](inline.md#code-comm
   came before the run's time ran out. Without it, it returns `{request}` at once and a text answer
   is sent to the chat for you; answers are taken for 10 minutes.
 - A push fails at once when no session is attached: the helpers run in it.
+- A run for someone without access (`user.access` `none`, [A public bot](#a-public-bot)) may not
+  push: no model answers them.
 
 ### Stickers
 

@@ -293,6 +293,46 @@ describe("CodeCommands", () => {
     });
   });
 
+  it("runs a command open to anyone for people without access, with no push to a model", async () => {
+    const STRANGER = 999;
+    const stranger = {
+      kind: "command" as const,
+      args: "",
+      chat: { id: STRANGER, type: "private" },
+      user: { id: STRANGER, access: "none" },
+    };
+    const there = {
+      chatId: STRANGER,
+      threadId: undefined,
+      userId: STRANGER,
+      replyToEphemeral: undefined,
+    };
+    const body = `
+      const got = await call("push", { to: "triage", task: "x" });
+      await call("send", { text: got.ok ? "pushed" : got.error });
+    `;
+    const open = await spec(body, { access: "any" });
+    expect(await commands.run("game", open, stranger, there)).toMatchObject({ ok: true });
+    expect(sent[0]?.text).toMatch(/push is not for runs by people without access/);
+    expect(pushed).toEqual([]);
+    // A command not open to anyone refuses them, whatever let the call through.
+    const closed = await spec(body);
+    expect(await commands.run("closed", closed, stranger, there)).toEqual({
+      ok: false,
+      refused: "/closed is not for you.",
+    });
+    await expect(
+      commands.inline("closed", closed, {
+        user: { id: STRANGER, access: "none" },
+        inline: { query: "", offset: "" },
+      }),
+    ).rejects.toThrow(/not for this person/);
+    // Their rate is the command's, as anyone's.
+    open.limits.rate = { count: 1, windowMs: 60_000 };
+    expect(await commands.run("game2", open, stranger, there)).toMatchObject({ ok: true });
+    expect(await commands.run("game2", open, stranger, there)).toMatchObject({ ok: false });
+  });
+
   it("limits how often one person runs a command", async () => {
     const command = await spec(`await call("log", { text: "ran" });`);
     command.limits.rate = { count: 2, windowMs: 60_000 };

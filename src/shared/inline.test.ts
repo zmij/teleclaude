@@ -97,6 +97,33 @@ describe("parseInlineConfig", () => {
     expect(parseInlineConfig({}, W, { allowEmpty: true }).handlers.size).toBe(0);
   });
 
+  it("opens static, command and apps handlers to anyone, and no other kind", () => {
+    const config = parseInlineConfig(
+      {
+        handlers: {
+          link: { type: "static", access: "any", results: [{ title: "T", text: "t" }] },
+          game: { type: "command", command: "game", access: "any" },
+          app: { type: "apps", access: "any" },
+        },
+      },
+      W,
+    );
+    expect([...config.handlers.values()].map((handler) => handler.access)).toEqual([
+      "any",
+      "any",
+      "any",
+    ]);
+    expect(() =>
+      parseInlineConfig(
+        { handlers: { cat: { type: "stickers", pack: "cats", access: "any" } } },
+        W,
+      ),
+    ).toThrow(/access: any is only for static, command, apps handlers .*not stickers/);
+    expect(() =>
+      parseInlineConfig({ handlers: { a: { type: "apps", access: "anyone" } } }, W),
+    ).toThrow(/must be owner, access, any, or a list/);
+  });
+
   it("takes a handler's keyword for the empty query", () => {
     expect(parseInlineConfig({ handlers: { a: { type: "apps" } }, menu: "a" }, W).menu).toBe("a");
     // Handlers may still come from commands: the caller checks the keyword then.

@@ -13,8 +13,12 @@
  * `tc.kv()`), never the switchboard's.
  */
 
-/** Who may run a code command, narrowing the chat's usual access: owner only, or listed ids (and the owner). */
-export type CodeCommandAccess = "access" | "owner" | number[];
+/**
+ * Who may run a code command, narrowing the chat's usual access: owner only,
+ * or listed ids (and the owner); or `any`: anyone, people without access too,
+ * in a private chat with the bot (docs/commands.md#a-public-bot).
+ */
+export type CodeCommandAccess = "access" | "owner" | "any" | number[];
 
 export interface CodeCommandLimits {
   /** Calls per person in a window. */

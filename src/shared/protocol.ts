@@ -3519,6 +3519,8 @@ export interface InlineConfigured {
     answered: Record<string, number>;
     chosen: Record<string, number>;
     strangers: number;
+    /** Queries from people without access answered by a handler open to anyone (`access: any`). */
+    strangersServed?: number;
     people: number;
   };
 }

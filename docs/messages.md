@@ -563,6 +563,8 @@ switchboard answers them itself, from the bot's `strangers:` settings:
   - `ask-owner: false` turns the requests off.
 - **Per group:** `strangers.groups` sets `route`, `refusal` and `rate-per-hour` for one group by its
   chat id; the rest of the bot's settings apply elsewhere.
+- **Open to anyone:** commands and inline handlers with `access: any` answer them in private chats
+  (and inline), without a session or a model; see [A public bot](commands.md#a-public-bot).
 - **Hashtags:** a stranger's tagged message never goes to the session; it may still go to a
   `triage` or `agent` helper ([Hashtag watch](tags.md)).
 

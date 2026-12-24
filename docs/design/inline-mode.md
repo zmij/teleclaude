@@ -29,7 +29,8 @@ Goals, in order:
 2. **Apps anywhere.** Open a Mini App, or share a link to one, from chats the bot isn't in.
 3. **Stickers anywhere.** Offer stickers from a pack the bot owns, e.g. `@tcldbot cat`.
 4. **Code commands answer inline** through the command SDK, with a hard deadline.
-5. **Default deny.** Only people with access get results; everyone else gets nothing.
+5. **Default deny.** Only people with access get results; everyone else gets nothing, unless the
+   owner opens a handler answered without a session or a model to anyone (`access: any`).
 6. **Quiet.** Ordinary `@bot please look` mentions in groups aren't disturbed.
 
 Non-goals (for now): games, payments and paid media, location-based results, widgets in inline
@@ -94,7 +95,9 @@ chat-based rules (group access, allowed chats) can't apply.
   would be sent into the chat if tapped and would advertise the bot. Rejected: a `start_parameter`
   button asking for access (it invites noise).
 - **Per-handler access:** `owner`, `access` (default) or a list of user ids, never wider than the
-  bot's allowlist (as for apps and commands).
+  bot's allowlist (as for apps and commands); or `any`, the one opt-in wider than it, for `static`,
+  `command` and `apps` handlers only (no session, no model, never triage): strangers then get
+  those handlers, by keyword, `default` or `menu` (docs/inline.md#a-public-bot).
 - **Rate limits per user:** inline queries arrive per keystroke (section 5), so the limit counts
   **handler runs**, not queries: static, apps and stickers answers are cheap and cached; `command`
   handlers default to 30 runs a minute per person, model handlers to 10 an hour per person. Over the
