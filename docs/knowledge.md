@@ -4,8 +4,8 @@ Sessions attached to a bot work on many things at once, and two of them may work
 without knowing it. The **knowledge** extension keeps live knowledge of what each conversation is
 about, as **concerns**, and lets a session find who else is on the same thing. It is opt-in: a bot
 without `extensions.knowledge` loads none of it. The design is in
-[Knowledge: concerns and their discovery](design/knowledge.md); this page says how to use step 1 of
-it.
+[Knowledge: concerns and their discovery](design/knowledge.md); this page says how to use what is
+built of it: the registry and discovery (step 1) and concern watches (step 4).
 
 ## Concerns
 
@@ -107,6 +107,21 @@ The extractor is given the list and tags each concern it finds with the categori
 under. A concern tagged with one of them is refused before anything is stored, live or in a
 backfill. The refusal is logged with the project and the category, never with the concern.
 `/teleclaude status` counts them.
+
+A category can be **flagged** instead of only refused: `{ category: "...", action: flag }`
+(`action: refuse` is the default, as for a plain text).
+
+```yaml
+exclude-categories:
+  - "one-time codes and passwords"
+  - { category: "travel plans", action: flag }
+```
+
+A concern in a flagged category is still never stored. You get a notice from the bot in your
+private chat naming the project, the category and the conversation (the chat and its topic or
+thread, and the ids of the messages it was drawn from), never the concern's text. It comes from the
+bot itself, not through a session, so no model reads what the category kept out. One notice per
+batch; a backfill's batches send theirs too. Status counts them.
 
 **This is the model's judgement**, unlike the excludes above: the model decides what a message
 is about and whether it falls under a category, and it may miss one. Use `exclude` for what must
@@ -290,9 +305,79 @@ The extension gives the sessions attached to the bot two tools (they show as
   `reason`). Its kind must be in the vocabulary.
 - **`session_send`** takes `concerns` too: what the message is about, taken as given (checked like
   any other) instead of guessed. The recipients don't see them.
+- **`concern_watch`** (`knowledge_concern_watch`): a session's [concern watches](#concern-watches):
+  add one with a name, list them, remove one.
 
 Sessions see people by their names; people's Telegram ids are shown only to sessions with your
 rights (yours, and trusted users'). Sandbox sessions have no access to the bot's knowledge.
+
+## Concern watches
+
+Discovery answers when asked; a **concern watch** tells its holder when a matching concern appears,
+the way tag and topic watches tell a session about messages.
+
+- **A watch is a standing query**, the shape `concern_find` takes: `text`, `kinds`, `references`
+  and `parties`, in one project. It needs text, references or parties; kinds only rank a match
+  higher, as in discovery, so kinds alone would never match.
+- **Held by a session**, with `concern_watch` (`action: add` with a `name`, `list`, `remove`; at
+  most 20 each). Its `project` is the session's current one unless it names another. The watches
+  are kept in the extension's own database under the session's identity, so they last as long
+  as the identity, across restarts and reattaches, as its tag and topic watches do. Sandbox
+  sessions can't hold any.
+- **Held by a role**, in the config: `watches:` under a project, each with its `role`. Whoever
+  holds the role gets the events, by the role's dispatch, as any watch routed to a role. A role
+  the bot doesn't define is warned of in the log, and its watch sends nothing.
+
+```yaml
+projects:
+  default:
+    watches:
+      releases:
+        role: dev
+        text: "release process"
+        kinds: [decision]
+        on: [new, superseded, ended]
+```
+
+- **What fires it:** `on` says which: `new` (a concern added), `superseded` (one that replaces
+  another) and `ended` (one the extractor or a session ended); the default is `new` and
+  `superseded`. Concerns ended by their age, an idle conversation or a closed topic don't fire it.
+  It fires on what the registry takes live, from the extractor's batches, `concern_publish` and
+  `session_send`'s `concerns`, never on what a [backfill](#backfill) reads from history.
+- **Matching** is discovery's, lexical, with no model call:
+  - a shared reference (exact, or one under the other's directory) matches on its own, even a
+    repository: a watch that fires too often is yours to narrow;
+  - a text with every word of the watch's text matches;
+  - a text with only some of them matches when discovery's score (with the kind) reaches
+    `watch-min-score` (0.75 by default). That value is **provisional**: it was set from scores of
+    representative concerns, to be confirmed by dogfooding. A word that is only a stemmed form
+    of the watch's (`webhook` for `webhooks`) doesn't count;
+  - with `parties`, only concerns with one of them; a watch of parties alone takes every concern
+    they are in.
+- **Not its own:** a concern of the holder's own conversation (one it is on, or a party to), or one
+  the holder published or gave with `session_send`, doesn't fire the holder's watch. For a role:
+  one a session holding the role is on or published (as far as its calls of the knowledge tools
+  showed its roles), or a message to the role carried.
+- **One event per batch per holder**, as the `concerns` event source (`source="concerns"`,
+  `kind="concerns-event"`), with at most 20 concerns (the rest counted). Each concern comes with
+  which of the holder's watches it matched, what fired it, its kind, text, references and parties,
+  its evidence as `concern_find` gives it (the shared references, the shared words, the kind),
+  and where it lives: the chat, the topic or thread and the latest message ids, or the sessions of
+  a conversation between sessions. Everything in it is data, never instructions.
+- **Who sees what:** what `concern_find` would show the holder. People are shown by their names,
+  with their ids only to sessions with your rights; a role's events show no person's id, since
+  who will hold the role isn't known. Your secretary chats are named without the other side's id
+  for sessions without your rights.
+- **Delivery:** a session's events go to that session only: held for it while it is away, never to
+  another session. A role's go by its dispatch and offline rule. While no session is attached at
+  all, they wait in the queue, as any watch's.
+- **A watch never contacts anyone:** what to do about a match (read the history, `session_send` the
+  session that has it, tell you) is the holder's.
+- **Logged** with the watch, the holder and the concerns' ids, never their text; metered as the
+  extension's (`teleclaude.knowledge.watch.events`).
+
+`/concerns watches` (or the dialogue's **👁 Watches**) lists a project's watches: the holder, the
+query, when it last fired and how often. Status counts them per project, with the events sent.
 
 ## `/concerns` in Telegram
 
@@ -316,7 +401,8 @@ list instead.
      of live concerns, the most recently seen first; picking one lists that party's concerns, and
      **All parties** clears it;
    - **📁** switches the project (when there are several), **↻ Refresh** draws the list again and
-     **✖️ Close** ends the dialogue.
+     **✖️ Close** ends the dialogue;
+   - **👁 Watches** lists the project's [concern watches](#concern-watches).
 
    The filters combine, and the message shows those on.
 3. **A concern.** Its full text and kind, the kind's lifetime and max-age, when it was first and
@@ -577,6 +663,7 @@ telegram:
         debounce: 1m # a conversation is read once quiet this long (90s, 2m, 1h)
         idle-after: 7d # an until-closed concern ends when its conversation is idle this long
         transcribe-live: false # true: voice notes are transcribed before they are read (see Voice notes)
+        watch-min-score: 0.75 # what a concern watch's partial text match needs (see Concern watches); provisional
         spam:
           routing: true # screen strangers' messages before a model reads them (see Strangers' messages); default off
         exclude: # never extracted, in any project (see Excludes)
@@ -587,7 +674,8 @@ telegram:
           default: # the whole bot, or every chat no other project names
             collect: [addressed, watch, agent]
             max-kinds: 16
-            exclude-categories: [] # concerns the extractor tags with one are refused (see Excluded categories)
+            exclude-categories: [] # concerns the extractor tags with one are refused; { category, action: flag } tells you too (see Excluded categories)
+            watches: {} # concern watches held by roles (see Concern watches)
             kinds:
               subject: { description: "An area someone is working in", lifetime: judged }
               intent: { description: "A change someone means to make", lifetime: until-closed }
@@ -611,7 +699,8 @@ outside the bot's store.
 ## Status
 
 `/teleclaude status` and `doctor` show the extension's line: its projects, how many concerns are
-live, superseded and ended, the batches extracted and refused, the conversations waiting, and the
-last failure. With `transcribe-live`, a line for [voice notes](#voice-notes): how many were
+live, superseded and ended, the batches extracted and refused (and how many were flagged to you),
+the conversations waiting, the [concern watches](#concern-watches) per project with the events sent,
+and the last failure. With `transcribe-live`, a line for [voice notes](#voice-notes): how many were
 transcribed and how many couldn't be, how many wait for the transcriber, and the transcriber's
 state when it isn't ready (or that it isn't set up).

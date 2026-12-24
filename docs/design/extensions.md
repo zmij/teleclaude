@@ -62,7 +62,10 @@ today:
   of thing a route can follow. Its routes are the usual ones (`agent`, `triage`, `delegate`,
   `deterministic`), and they name a session with `session:` or a role with `role:`, never both
   ([Routing](../routing.md#targets-which-session-answers)). A role's dispatch strategy picks the
-  holder ([Roles](roles.md#dispatch-strategies)).
+  holder ([Roles](roles.md#dispatch-strategies)). A watch a session holds itself (the knowledge
+  extension's [concern watches](knowledge.md#concern-watches)) names the session by its
+  `identity` instead, on the `agent` route: its events go to that session alone, held for it while
+  it is away, never to another session.
 - **The switchboard keeps the routing machinery:**
   - queueing while no session is attached, with the per-source cap and `stale-after`;
   - the backlog summary on attach;
