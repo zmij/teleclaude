@@ -41,6 +41,8 @@ export interface LaunchOptions<C> {
   spawn?: SpawnFn;
   /** What is started, in messages (default "the switchboard"). */
   what?: string;
+  /** A line for the log when it starts one (which build, and why). */
+  startNote?: string;
 }
 
 interface Exit {
@@ -90,6 +92,9 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
       mode: 0o600,
     }).catch(() => undefined);
 
+  if (options.startNote !== undefined) {
+    await note(options.startNote);
+  }
   let scoped = options.scopeUnit !== undefined;
   // Where this start's output begins in the log, to read systemd-run's own.
   const logStart = scoped ? await logSize(options.logPath) : 0;

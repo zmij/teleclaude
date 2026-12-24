@@ -183,6 +183,7 @@ import { type Reply, type SwitchboardConnection, SwitchboardError } from "../sha
 import { parseCommandAnswer } from "../shared/code-commands.js";
 import {
   type BotConfig,
+  ConfigError,
   DELEGATE_MODES,
   type DelegateMode,
   defaultConfigPath,
@@ -260,6 +261,7 @@ import {
   delegateSettings,
   listBots,
   resolveTarget,
+  type SwitchboardTarget,
   widgetSettings,
 } from "../shared/switchboard.js";
 import {
@@ -2035,7 +2037,22 @@ async function main(): Promise<number> {
     return 0;
   }
   if (verb === "restart") {
-    const target = await resolveTarget(values.project, values.bot);
+    let target: SwitchboardTarget;
+    try {
+      target = await resolveTarget(values.project, values.bot);
+    } catch (error) {
+      if (!(error instanceof ConfigError)) {
+        throw error;
+      }
+      // Stopping it now would leave the bot without one: this build could not start another.
+      print({
+        ok: false,
+        ...(values.bot !== undefined && { bot: values.bot }),
+        error: "restart-failed",
+        message: `${error.message}. The running switchboard was left alone.`,
+      });
+      return 1;
+    }
     if (target.bot.remote !== undefined) {
       print({
         ok: false,

@@ -101,6 +101,15 @@ async function main(): Promise<number> {
     restart: async (reason) => {
       await restartSwitchboard(target.paths, { sessionId, reason });
     },
+    // The config as it reads now, which the switchboard started next reads.
+    cannotStart: async () => {
+      try {
+        await resolveTarget(values.project, target.bot.name);
+        return undefined;
+      } catch (error) {
+        return (error as Error).message;
+      }
+    },
     log: (line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}\n`),
   });
 

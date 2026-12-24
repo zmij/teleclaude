@@ -165,6 +165,15 @@ it. The session that was attached attaches again by itself.
   session gives up after three restarts that still leave an older switchboard (another old session
   keeps starting its own); `/teleclaude restart` from a session on the new build fixes that once
   the old sessions are gone.
+- **Starting picks the newest installed build.** When no switchboard answers, the session (or
+  runner) that starts one starts the newest teleclaude installed where its own build came from
+  (Claude Code's installed plugin, or the installation script's `current`) when that is newer than
+  its own, so an older session that wins the race after a restart doesn't start a build that
+  refuses a config written for the newer one. A checkout (`--plugin-dir`) starts its own build.
+- **Never stopped for one that can't start.** A restart, or a newer session replacing an older
+  switchboard, first reads the bot's config as it is now; if that build refuses it, the running
+  switchboard is left alone and the refusal says why, naming the newer installed build when there
+  is one (restart the session on it).
 - **Not mid-task.** If the switchboard is transcribing voice notes, installing transcription, or
   waiting on a permission prompt, the session waits until it is done (looking again every 30
   seconds, for 15 minutes at most) before replacing it.

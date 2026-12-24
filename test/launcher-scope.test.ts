@@ -114,6 +114,32 @@ describe("starting the switchboard in a systemd scope", () => {
     expect(calls.map((call) => call.executable)).toEqual(["/usr/bin/node"]);
   });
 
+  it("notes which build it starts, only when it starts one", async () => {
+    const startNote = "starting the installed build 0.1.283, newer than this client's 0.1.281";
+    const calls: Call[] = [];
+    await connectOrStart({
+      connect: connector({ serving: true }),
+      command,
+      logPath,
+      startNote,
+      spawn: fakeSpawn(calls, [], { serving: true }),
+      timeoutMs: 2000,
+    });
+    expect(calls).toHaveLength(0);
+    expect(await readFile(logPath, "utf8").catch(() => "")).not.toContain(startNote);
+    const state = { serving: false };
+    await connectOrStart({
+      connect: connector(state),
+      command,
+      logPath,
+      startNote,
+      spawn: fakeSpawn(calls, [{ serves: true, exit: 0 }], state),
+      timeoutMs: 2000,
+    });
+    expect(calls).toHaveLength(1);
+    expect(await readFile(logPath, "utf8")).toContain(startNote);
+  });
+
   it("falls back to a direct start when systemd-run is missing", async () => {
     const calls: Call[] = [];
     const state = { serving: false };

@@ -16,6 +16,7 @@ import {
   type TriageHistory,
   warningsFor,
 } from "./config.js";
+import { newerBuildNote, newerInstalledBuild, type SwitchboardBuild } from "./installed-builds.js";
 import { connectOrStart } from "./launcher.js";
 import { stopLegacySidecar } from "./legacy-names.js";
 import { type BotPaths, botPaths, ensureRuntimeDir } from "./paths.js";
@@ -24,6 +25,7 @@ import { canUseScope, switchboardScopeUnit } from "./scope.js";
 import { writeProof } from "./share.js";
 import { connectOverSsh, type SshSpawner } from "./ssh-relay.js";
 import { switchboardEnv } from "./switchboard-env.js";
+import { buildLabel, pluginRoot, readBuild } from "./version.js";
 import { DEFAULT_WIDGETS_CONFIG, type WidgetsConfig } from "./widgets.js";
 
 /**
@@ -46,14 +48,38 @@ export async function resolveTarget(
   projectDir: string | undefined,
   botName?: string | undefined,
 ): Promise<SwitchboardTarget> {
-  const config = await loadClientConfig();
-  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  let config: Config;
+  let bot: BotConfig;
+  try {
+    config = await loadClientConfig();
+    bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  } catch (error) {
+    throw withNewerBuildNote(error);
+  }
   await ensureRuntimeDir();
   return {
     bot,
     paths: targetPaths(bot),
     configWarnings: configWarningsOf(config, bot.name),
   };
+}
+
+/**
+ * A config error, with a note when a newer build is installed: the config may have been written
+ * for it (a key this build does not know yet), and restarting the session on it is the way out.
+ */
+export function withNewerBuildNote(
+  error: unknown,
+  newer: () => SwitchboardBuild | undefined = () =>
+    newerInstalledBuild(ownSwitchboard(), pluginRoot()),
+): unknown {
+  if (!(error instanceof ConfigError)) {
+    return error;
+  }
+  const found = newer();
+  return found === undefined
+    ? error
+    : new ConfigError(`${error.message}; ${newerBuildNote(readBuild(), found.build)}`);
 }
 
 /**
@@ -309,6 +335,11 @@ export function switchboardScript(): string {
   return fileURLToPath(new URL("./switchboard.mjs", import.meta.url));
 }
 
+/** This build and its switchboard. */
+function ownSwitchboard(): SwitchboardBuild {
+  return { script: switchboardScript(), build: readBuild() };
+}
+
 /**
  * Connects to the target's switchboard, starting it in the background if none
  * runs: in its own systemd scope where that works (unless the config turns it
@@ -334,11 +365,17 @@ export async function connectOrStartSwitchboard(
     ).catch(() => undefined);
   }
   const useScope = target.bot.switchboardScope && canUseScope();
+  // A newer installed build starts it, never this one when it is older (installed-builds.ts).
+  const own = ownSwitchboard();
+  const start = newerInstalledBuild(own, pluginRoot()) ?? own;
   return connectOrStart({
     connect: () => SwitchboardConnection.connect(target.paths.socket),
-    command: [process.execPath, "--no-deprecation", switchboardScript(), "--bot", target.bot.name],
+    command: [process.execPath, "--no-deprecation", start.script, "--bot", target.bot.name],
     logPath: target.paths.log,
     env: switchboardEnv(),
     ...(useScope && { scopeUnit: switchboardScopeUnit(target.bot.name) }),
+    ...(start !== own && {
+      startNote: `starting the installed build ${buildLabel(start.build)}, newer than this client's ${buildLabel(own.build)}`,
+    }),
   });
 }
