@@ -1,7 +1,7 @@
 # Trust: principals, tenants and grants
 
-Status: a write-up for discussion (23 December 2026); nothing is built. It records the owner's
-first answers at the end, and the questions still open. The extensions are left aside for now:
+Status: designed, nothing built; the owner's decisions are recorded at the end (23 and 24
+December 2026), with one question left open. The extensions are left aside for now:
 they come in later, as tenants' data and as code acting for a principal.
 
 teleclaude started as one person's bot: one owner, their own sessions, their own plans, everybody
@@ -311,6 +311,19 @@ is the default of an app whose owner hasn't allowed model use for guests, not a 
 - an app published by someone other than the operator may open it only as far as its tenant's
   template allows, as with `env`: an app's owner never spends a plan that isn't theirs.
 
+## Learning across tenants
+
+Learning from several tenants' data at once is a flow across the wall, so (decided):
+
+- **Nothing is shared by default.** A tenant's classifier and knowledge are its own, trained on its
+  own data only.
+- **A shared model learns only from tenants that opt in.** A tenant's admin may opt in to
+  contributing to a named shared model (the spam classifier, say). Only derived signals leave the
+  tenant (token counts with their spam or ham labels), never messages. The operator trains it; any
+  tenant may use it, whether it contributed or not.
+- **Pretrained and open-source models** are outside data: any tenant may use them, with no consent.
+- **Knowledge facts are never shared** across tenants, opted in or not: they are about people.
+
 ## What this settles
 
 The questions other designs left open, as this model answers them (to be confirmed when the model
@@ -379,10 +392,10 @@ The owner's answers so far (23 December 2026):
 14. **Model use for an app's guests is the app owner's choice**, off by default, declared in the
     manifest and charged to the owner, within what the tenant's template allows; #599's
     `ai_not_allowed` becomes that default.
+15. **Learning across tenants is opt-in, of derived signals only**; nothing is shared by default,
+    pretrained models need no consent, and knowledge facts are never shared.
 
 ## Open questions
 
 1. **Ending a tenant:** how long its data is kept after it ends, and whether it can be exported
    first.
-2. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
-   facts) may be learnt from several tenants' data, and on whose consent.
