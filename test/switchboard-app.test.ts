@@ -80,6 +80,8 @@ import type {
   TelegramPort,
   TgManagedBotUpdate,
   TgWidgetQuery,
+  UpdatesSource,
+  WebhookUpdate,
 } from "../src/switchboard/telegram.js";
 import { MissingThreadError } from "../src/switchboard/telegram.js";
 import { SwitchboardTelemetry } from "../src/switchboard/telemetry.js";
@@ -584,6 +586,27 @@ class FakeTelegram implements TelegramPort {
   fail(end: PollingEnd) {
     this.polling = false;
     this.#onEnd?.(end);
+  }
+
+  /** How the switchboard asked for updates (telegram.updates). */
+  updatesSource: UpdatesSource = { kind: "poll" };
+  /** Updates the webhook listener handed over. */
+  readonly webhookUpdates: WebhookUpdate[] = [];
+
+  setUpdatesSource(source: UpdatesSource) {
+    this.updatesSource = source;
+  }
+
+  webhookUpdate(update: WebhookUpdate) {
+    if (!this.polling) {
+      return false;
+    }
+    this.webhookUpdates.push(update);
+    const message = update.message as TgMessage | undefined;
+    if (message !== undefined) {
+      void this.#onMessage?.(message);
+    }
+    return true;
   }
 }
 
@@ -14443,6 +14466,77 @@ lines.on("line", async (line) => {
       await vi.waitFor(() =>
         expect(telegram.apiCalls.some((call) => call.method === "editMessageText")).toBe(true),
       );
+    });
+
+    it("takes Telegram's updates by webhook: subscribes after the listener, checks the secret", async () => {
+      const port = await freePort();
+      await switchboard.stop();
+      const startsBefore = telegram.starts;
+      telegram.apiResults.set("getWebhookInfo", {
+        url: "https://apps.example.test/tlc/webhooks/telegram",
+        pending_update_count: 2,
+        last_error_date: Math.floor(Date.now() / 1000) - 30,
+        last_error_message: "Connection refused",
+      });
+      switchboard = await startSwitchboard({
+        bot: {
+          ...appsBot,
+          webhooks: { host: "127.0.0.1", port, basePath: "/tlc" },
+          telegram: { updates: "webhook" },
+        },
+        telegram,
+        store,
+        socketPath,
+        idleTimeoutMs: 60_000,
+        onIdle: () => {},
+        log: () => {},
+        appsDir: path.join(dir, "apps"),
+      });
+      expect(telegram.starts).toBe(startsBefore + 1);
+      const source = telegram.updatesSource;
+      if (source.kind !== "webhook") {
+        throw new Error("not subscribed by webhook");
+      }
+      expect(source.url).toBe("https://apps.example.test/tlc/webhooks/telegram");
+      const secret = source.secret.reveal();
+      expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      const events = await attachedSession("s1");
+      const url = `http://127.0.0.1:${port}/tlc/webhooks/telegram`;
+      const update = {
+        update_id: 501,
+        message: { ...dm(OWNER, "hello by webhook"), date: Math.floor(Date.now() / 1000) },
+      };
+      const post = (headers: Record<string, string>, body = JSON.stringify(update)) =>
+        fetch(url, {
+          method: "POST",
+          body,
+          headers: { "content-type": "application/json", ...headers },
+        });
+
+      // Without the secret, or with another: refused, nothing handed over.
+      expect((await post({})).status).toBe(401);
+      expect((await post({ "x-telegram-bot-api-secret-token": "x".repeat(43) })).status).toBe(401);
+      expect(telegram.webhookUpdates).toEqual([]);
+      // Not an update: refused.
+      expect((await post({ "x-telegram-bot-api-secret-token": secret }, "[]")).status).toBe(400);
+      // With it: answered at once and handled as a polled update.
+      expect((await post({ "x-telegram-bot-api-secret-token": secret })).status).toBe(200);
+      expect(telegram.webhookUpdates.map((u) => u.update_id)).toEqual([501]);
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({ type: "message", text: "hello by webhook" }),
+      );
+
+      // Status shows the mode and Telegram's view, never the secret.
+      const status = await request({ type: "status", sessionId: "s1" });
+      expect(status.status).toMatchObject({
+        updates: "webhook",
+        webhook: { subscribed: true, pending: 2, lastError: { message: "Connection refused" } },
+      });
+      expect(JSON.stringify(status)).not.toContain(secret);
+
+      // Stopped: Telegram is told to retry later.
+      telegram.polling = false;
+      expect((await post({ "x-telegram-bot-api-secret-token": secret })).status).toBe(503);
     });
 
     it("takes an expired one-shot link's button off on the hourly sweep", async () => {

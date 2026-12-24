@@ -3358,6 +3358,10 @@ export interface StatusResult {
   /** When the last Telegram update arrived, and the last successful poll (heartbeat). */
   lastUpdateAt?: number;
   lastPollOkAt?: number;
+  /** How updates come in, when not by the long poll (`telegram.updates: webhook`). */
+  updates?: "webhook";
+  /** The webhook subscription as Telegram reports it, or why it couldn't be read. */
+  webhook?: WebhookState | { error: string };
   /** The last Telegram API error (method or place, Telegram's description; never content). */
   lastError?: { at: number; where: string; message: string };
   /** Telegram API errors in the last five minutes. */
@@ -3375,6 +3379,16 @@ export interface StatusResult {
   /** IPC connections (bridges and ctl) and registered sessions. */
   connections?: number;
   sessions?: number;
+}
+
+/** A bot's webhook subscription as Telegram reports it (getWebhookInfo). */
+export interface WebhookState {
+  /** Whether Telegram delivers to this switchboard's URL. */
+  subscribed: boolean;
+  /** Updates Telegram holds, not yet delivered. */
+  pending: number;
+  /** The last delivery that failed: when (ms since epoch) and Telegram's description. */
+  lastError?: { at: number; message: string };
 }
 
 export type HealthStatus = "ok" | "degraded" | "down";

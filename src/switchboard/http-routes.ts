@@ -4,7 +4,7 @@ import type {
   EndpointDefinition,
   EndpointRequest,
 } from "../extension-sdk/index.js";
-import { HEALTH_PATH } from "../shared/webhooks.js";
+import { HEALTH_PATH, TELEGRAM_WEBHOOK_PATH } from "../shared/webhooks.js";
 
 /**
  * Routes on the bot's listener (`webhooks:`), under its base path: the one
@@ -18,7 +18,8 @@ import { HEALTH_PATH } from "../shared/webhooks.js";
  * host (extensions.ts) and checked against the same reserved paths.
  *
  * Reserved for teleclaude itself: `/_tc/...` (its own pages, the apps'
- * launcher and the one-shot links), `/health`; apps' mounts are checked when
+ * launcher and the one-shot links), `/health`, and `/webhooks/telegram` (the
+ * bot's own updates, `telegram.updates: webhook`); apps' mounts are checked when
  * a request comes (they come and go), and an app holding a path wins over
  * anyone else's route there.
  */
@@ -42,6 +43,9 @@ export function routeProblem(path: string, owner: RouteOwner): string | undefine
   }
   if (path === HEALTH_PATH || path === "/_tc" || path.startsWith(CORE_PREFIX)) {
     return `${path} is teleclaude's own (/health and /_tc/ are reserved)`;
+  }
+  if (path === TELEGRAM_WEBHOOK_PATH) {
+    return `${path} is teleclaude's own: Telegram delivers the bot's updates there`;
   }
   return undefined;
 }

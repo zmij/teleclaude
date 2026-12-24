@@ -280,6 +280,12 @@ import {
   type ReactionUpdate,
   type TelegramPort,
 } from "./telegram.js";
+import {
+  newWebhookSecret,
+  parseWebhookInfo,
+  telegramWebhookRoute,
+  telegramWebhookUrl,
+} from "./telegram-webhook.js";
 import { SwitchboardTelemetry } from "./telemetry.js";
 import type { TimerRecord } from "./timer-store.js";
 import { Timers, timerView } from "./timers.js";
@@ -6901,6 +6907,45 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
   // The listener's own routes (http-routes.ts): the one-shot links' pages, on the apps' public URL.
   const httpRoutes = new HttpRoutes();
+  // Telegram's updates by webhook (telegram.updates: webhook): delivered to the listener at the
+  // apps' public URL, with a secret made for this start; the config made sure both are there.
+  const updatesByWebhook =
+    bot.telegram?.updates === "webhook" && bot.apps !== undefined && bot.webhooks !== undefined
+      ? { url: telegramWebhookUrl(bot.apps.publicUrl), secret: newWebhookSecret() }
+      : undefined;
+  if (updatesByWebhook !== undefined) {
+    telegram.setUpdatesSource({ kind: "webhook", ...updatesByWebhook });
+    httpRoutes.register(
+      "core",
+      telegramWebhookRoute({
+        secret: updatesByWebhook.secret,
+        take: (update) => telegram.webhookUpdate(update),
+        refused: (why) =>
+          events.warn(
+            "telegram.webhook_refused",
+            why === "secret"
+              ? "a request to the Telegram webhook without its secret was refused"
+              : "a request to the Telegram webhook held no update",
+            { why },
+          ),
+      }),
+    );
+  }
+  /** The webhook subscription as Telegram has it (getWebhookInfo), for status and health. */
+  const webhookState = async (): Promise<StatusResult["webhook"]> => {
+    if (updatesByWebhook === undefined) {
+      return undefined;
+    }
+    try {
+      const info = parseWebhookInfo(
+        await telegram.callApi("getWebhookInfo", {}),
+        updatesByWebhook.url,
+      );
+      return info ?? { error: "Telegram's answer was not webhook info" };
+    } catch (error) {
+      return { error: (error as Error).message };
+    }
+  };
   /**
    * The envoy logins the owner runs from `/envoy` (docs/envoy.md#logging-in-from-the-bot), by id:
    * their account, and the dialogue's ears for their steps and their page's answer.
@@ -8873,6 +8918,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       ...(activity?.lastPollOkAt !== undefined && { lastPollOkAt: activity.lastPollOkAt }),
       ...(activity?.lastError !== undefined && { lastError: activity.lastError }),
       ...(activity !== undefined && { recentErrors: activity.recentErrors }),
+      ...(updatesByWebhook !== undefined && {
+        updates: "webhook" as const,
+        webhook: (await webhookState()) ?? { error: "not subscribed" },
+      }),
       transcriptionQueue: transcriber.queued,
       openPolls: polls.list(true).length,
       pendingConfirmations: store.admin.pendingActions().length,
@@ -8901,6 +8950,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       startedAt,
       polling: telegram.polling,
       activity: telegram.activity ?? { recentErrors: 0 },
+      ...(updatesByWebhook !== undefined && {
+        webhook: (await webhookState()) ?? { error: "not subscribed" },
+      }),
       storeOk: store.ping(),
       ...(transcriptionState !== undefined && { transcription: transcriptionState }),
       ...(Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }),
@@ -9861,7 +9913,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   polls.restore();
   // Dialogs that expired while the switchboard was down get their end runs now.
   dialogs.sweep();
-  startPolling();
+  if (updatesByWebhook === undefined) {
+    startPolling();
+  }
   // A watched group whose messages the bot can't read (privacy mode on, not an administrator):
   // the owner is told once, until something changes.
   server.allWatchReport().catch((error: unknown) => {
@@ -9902,6 +9956,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     });
   }
   await webhooks?.start();
+  if (updatesByWebhook !== undefined) {
+    // Subscribed once the listener is up, so Telegram's first deliveries find it.
+    startPolling();
+  }
   statusBoard?.start(`Switchboard started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   // Restarts asked for with a notice (restart-notes.ts): reported back now that extensions run.
   deliverRestartNotes({

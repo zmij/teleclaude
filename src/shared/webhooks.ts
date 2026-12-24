@@ -26,6 +26,11 @@ export const LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
 
 /** The path GitHub delivers to, under the base path. */
 export const GITHUB_WEBHOOK_PATH = "/webhooks/github";
+/**
+ * The path Telegram delivers the bot's updates to, under the base path, when
+ * the bot takes them by webhook (`telegram.updates: webhook`).
+ */
+export const TELEGRAM_WEBHOOK_PATH = "/webhooks/telegram";
 /** A plain health check, under the base path: answers ok (for checking a tunnel). */
 export const HEALTH_PATH = "/health";
 

@@ -2,7 +2,7 @@ import { createWriteStream } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { Api, Bot, GrammyError, InputFile } from "grammy";
+import { Api, Bot, BotError, GrammyError, InputFile } from "grammy";
 import type {
   InputMediaAudio,
   InputMediaDocument,
@@ -493,6 +493,16 @@ export type PollingEnd =
   | { kind: "unauthorized" }
   | { kind: "error"; message: string };
 
+/**
+ * How the switchboard takes Telegram's updates (`telegram.updates`): the long
+ * poll, or Telegram delivering them to the webhook listener at `url`, each
+ * request carrying `secret` in its X-Telegram-Bot-Api-Secret-Token header.
+ */
+export type UpdatesSource = { kind: "poll" } | { kind: "webhook"; url: string; secret: Secret };
+
+/** An update as Telegram delivers it to a webhook: an object with its update_id. */
+export type WebhookUpdate = { update_id: number } & Record<string, unknown>;
+
 /** What the switchboard needs from Telegram; faked in tests. */
 /** A Stop press under one of the bot's drafts (Bot API MessageGenerationStopped). */
 export interface GenerationStopped {
@@ -577,7 +587,20 @@ export interface TelegramPort {
   /** Closes a poll the bot sent; returns its final state. */
   stopPoll(chatId: number, messageId: number): Promise<TgPoll>;
   /**
-   * Starts long polling in the background; `onEnd` runs once when it stops.
+   * How `startPolling` takes updates from its next start: the long poll (the
+   * default), or by webhook (it subscribes with setWebhook, and updates come
+   * through `webhookUpdate`).
+   */
+  setUpdatesSource(source: UpdatesSource): void;
+  /**
+   * An update the webhook listener took (its secret checked), handled in
+   * turn as the long poll's are. False when the switchboard isn't taking
+   * webhooks now (not subscribed yet, or stopped): Telegram is to retry.
+   */
+  webhookUpdate(update: WebhookUpdate): boolean;
+  /**
+   * Starts taking updates in the background (the long poll, or the webhook
+   * subscription: setUpdatesSource); `onEnd` runs once when it stops.
    * Poll votes and poll state changes go to `onPoll`, reaction changes to
    * `onReaction`.
    */
@@ -645,6 +668,9 @@ export class Telegram implements TelegramPort {
   readonly #fetch: typeof fetch;
   readonly #telemetry: SwitchboardTelemetry | undefined;
   #bot: Bot | undefined;
+  #source: UpdatesSource = { kind: "poll" };
+  /** The webhook subscription, while taking updates by webhook. */
+  #webhook: WebhookRun | undefined;
 
   readonly #environment: BotEnvironment;
 
@@ -1188,7 +1214,38 @@ export class Telegram implements TelegramPort {
   }
 
   get polling(): boolean {
+    if (this.#webhook !== undefined) {
+      return this.#webhook.subscribed;
+    }
     return this.#bot?.isRunning() ?? false;
+  }
+
+  setUpdatesSource(source: UpdatesSource): void {
+    this.#source = source;
+  }
+
+  webhookUpdate(update: WebhookUpdate): boolean {
+    const run = this.#webhook;
+    if (run === undefined || !run.subscribed) {
+      return false;
+    }
+    // Telegram delivers again what it didn't see answered: each update is handled once.
+    if (run.seen.has(update.update_id)) {
+      return true;
+    }
+    run.seen.add(update.update_id);
+    if (run.seen.size > WEBHOOK_SEEN_IDS) {
+      const oldest = run.seen.values().next().value as number;
+      run.seen.delete(oldest);
+    }
+    // One at a time and in order, as the long poll hands them over.
+    run.queue = run.queue
+      .then(() => run.bot.handleUpdate(update as unknown as Parameters<Bot["handleUpdate"]>[0]))
+      .catch((error: unknown) => {
+        const cause = error instanceof BotError ? error.error : error;
+        this.#log(`handling an update failed: ${describeError(cause)}`);
+      });
+    return true;
   }
 
   startPolling(
@@ -1207,7 +1264,7 @@ export class Telegram implements TelegramPort {
     onEdited?: (message: TgMessage) => Promise<void>,
     onBusiness?: (update: BusinessUpdate) => Promise<void>,
   ): void {
-    if (this.#bot !== undefined) {
+    if (this.#bot !== undefined || this.#webhook !== undefined) {
       throw new Error("already polling");
     }
     // A grammY Bot cannot be started twice, so each polling run gets its own.
@@ -1426,37 +1483,43 @@ export class Telegram implements TelegramPort {
     }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
+    // Reaction and chat_member updates are never sent unless asked for by name.
+    const allowedUpdates: AllowedUpdates = [
+      "message",
+      "poll",
+      "poll_answer",
+      "message_reaction",
+      "message_reaction_count",
+      "callback_query",
+      // Membership: the bot's own status, others' (admins only, by name), join requests.
+      "my_chat_member",
+      "chat_member",
+      "chat_join_request",
+      // Requests from widgets (Bot API 10.4); grammY's update list predates it.
+      "widget_query" as "message",
+      // Bots this bot manages: created, new token, new owner (Bot API 9.6).
+      "managed_bot" as "message",
+      // Group boosts (administrators only, by name).
+      "chat_boost",
+      "removed_chat_boost",
+      // Stop presses under the bot's drafts (Bot API 10.3).
+      "stopped_message_generation" as "message",
+      // Inline mode, only when configured (inline:), so a bot without it gets none.
+      ...(onInline === undefined ? [] : (["inline_query", "chosen_inline_result"] as const)),
+      // Edits, only when asked for (a code command's dialog takes edits of its answers).
+      ...(onEdited === undefined ? [] : (["edited_message"] as const)),
+      // Secretary mode: business connections and the connected accounts' messages.
+      ...(onBusiness === undefined ? [] : BUSINESS_UPDATE_TYPES),
+    ];
+    const source = this.#source;
+    if (source.kind === "webhook") {
+      this.#subscribe(bot, source, allowedUpdates, onEnd);
+      return;
+    }
+    // grammY deletes a webhook left set (deleteWebhook, keeping what is pending)
+    // before its first getUpdates: Telegram refuses the long poll while one is set.
     bot
-      // Reaction and chat_member updates are never sent unless asked for by name.
-      .start({
-        allowed_updates: [
-          "message",
-          "poll",
-          "poll_answer",
-          "message_reaction",
-          "message_reaction_count",
-          "callback_query",
-          // Membership: the bot's own status, others' (admins only, by name), join requests.
-          "my_chat_member",
-          "chat_member",
-          "chat_join_request",
-          // Requests from widgets (Bot API 10.4); grammY's update list predates it.
-          "widget_query" as "message",
-          // Bots this bot manages: created, new token, new owner (Bot API 9.6).
-          "managed_bot" as "message",
-          // Group boosts (administrators only, by name).
-          "chat_boost",
-          "removed_chat_boost",
-          // Stop presses under the bot's drafts (Bot API 10.3).
-          "stopped_message_generation" as "message",
-          // Inline mode, only when configured (inline:), so a bot without it gets none.
-          ...(onInline === undefined ? [] : (["inline_query", "chosen_inline_result"] as const)),
-          // Edits, only when asked for (a code command's dialog takes edits of its answers).
-          ...(onEdited === undefined ? [] : (["edited_message"] as const)),
-          // Secretary mode: business connections and the connected accounts' messages.
-          ...(onBusiness === undefined ? [] : BUSINESS_UPDATE_TYPES),
-        ],
-      })
+      .start({ allowed_updates: allowedUpdates })
       .then(
         () => ({ kind: "stopped" }) as const,
         (error: unknown) => classifyPollingError(error),
@@ -1469,11 +1532,94 @@ export class Telegram implements TelegramPort {
       });
   }
 
+  /**
+   * Subscribes to updates by webhook: setWebhook with the URL, the secret and
+   * the same update types the long poll asks for. One update at a time is
+   * delivered (max_connections 1), so they are handled in order, as polled
+   * ones are. What Telegram holds already stays pending and comes in.
+   */
+  #subscribe(
+    bot: Bot,
+    source: Extract<UpdatesSource, { kind: "webhook" }>,
+    allowedUpdates: AllowedUpdates,
+    onEnd: (end: PollingEnd) => void,
+  ): void {
+    const run: WebhookRun = {
+      bot,
+      subscribed: false,
+      queue: Promise.resolve(),
+      seen: new Set(),
+      onEnd,
+    };
+    this.#webhook = run;
+    (async () => {
+      // handleUpdate needs the bot's own identity, as bot.start fetches it.
+      await bot.init();
+      await bot.api.setWebhook(source.url, {
+        // Kept in the Secret until this call: never logged, never in an error.
+        secret_token: source.secret.reveal(),
+        allowed_updates: allowedUpdates,
+        max_connections: 1,
+      });
+    })().then(
+      () => {
+        if (this.#webhook === run) {
+          run.subscribed = true;
+          this.#log("taking updates by webhook");
+        }
+      },
+      (error: unknown) => {
+        if (this.#webhook !== run) {
+          return;
+        }
+        this.#webhook = undefined;
+        if (this.#bot === bot) {
+          this.#bot = undefined;
+        }
+        onEnd(classifyPollingError(error));
+      },
+    );
+  }
+
+  /**
+   * Stops taking updates. By webhook, the subscription is left set at
+   * Telegram: what comes while the switchboard is down waits there (Telegram
+   * retries) until the next start subscribes again. Updates already taken
+   * are handled before this resolves.
+   */
   async stopPolling(): Promise<void> {
+    const run = this.#webhook;
+    if (run !== undefined) {
+      this.#webhook = undefined;
+      run.subscribed = false;
+      if (this.#bot === run.bot) {
+        this.#bot = undefined;
+      }
+      await run.queue;
+      run.onEnd({ kind: "stopped" });
+      return;
+    }
     const bot = this.#bot;
     this.#bot = undefined;
     await bot?.stop();
   }
+}
+
+/** The update types the switchboard asks Telegram for. */
+type AllowedUpdates = NonNullable<NonNullable<Parameters<Bot["start"]>[0]>["allowed_updates"]>;
+
+/** How many update ids a webhook subscription remembers, to handle a redelivery once. */
+const WEBHOOK_SEEN_IDS = 1000;
+
+/** A webhook subscription: its bot, whether Telegram took it, and the updates in hand. */
+interface WebhookRun {
+  bot: Bot;
+  subscribed: boolean;
+  /** The updates taken, handled one after another. */
+  queue: Promise<void>;
+  /** Update ids seen lately, oldest first. */
+  seen: Set<number>;
+  onEnd: (end: PollingEnd) => void;
 }
 
 /** Whether Telegram refused a message because its thread no longer exists. */

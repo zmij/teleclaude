@@ -68,7 +68,7 @@ the token is (a `Secret`, never logged or shown).
 - **`poll`** (the default): the long poll, `getUpdates`, as today. A tenant's switchboard needs no
   address of its own.
 - **`webhook`**: the switchboard's webhook listener (the one that already takes GitHub's) at
-  `<public-url>/telegram`, a secret checked in Telegram's header, `setWebhook` at start and
+  `<public-url>/webhooks/telegram`, a secret checked in Telegram's header, `setWebhook` at start and
   `deleteWebhook` when switched back. For a single-tenant bot that needs a public address; for a
   tenant, an address the router can reach.
 
@@ -251,9 +251,10 @@ Across tenants:
 
 ## Order of work
 
-1. **Webhooks in the switchboard**: `telegram.updates: webhook`, taking Telegram's updates at the
-   switchboard's webhook listener and subscribing to them (`setWebhook` at start, `deleteWebhook`
-   when switched back).
+1. **Webhooks in the switchboard** (done): `telegram.updates: webhook`, taking Telegram's updates
+   at the switchboard's webhook listener and subscribing to them (`setWebhook` at start,
+   `deleteWebhook` when switched back); see
+   [Telegram's updates by webhook](../watch.md#telegrams-updates-by-webhook).
 2. **A tenant**: a switchboard with `telegram.api-root` and its key in place of the token, so the
    router has something to fan out to.
 3. **The router, with the administration tenant and one tenant**: keys, updates to tenants by long

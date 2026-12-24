@@ -272,7 +272,8 @@ than the bot's `stale-after` are handed over as one backlog notice per topic ins
 Instead of polling, GitHub can deliver a repository's events as they happen. That needs a
 listener reachable from GitHub: one bot's switchboard runs a small HTTP server, usually on
 `127.0.0.1` with a tunnel (ngrok, Cloudflare Tunnel, Tailscale Funnel, ...) in front of it.
-The same listener serves [Mini Apps](apps.md).
+The same listener serves [Mini Apps](apps.md), and can take the bot's own updates from
+Telegram ([below](#telegrams-updates-by-webhook)).
 
 ```yaml
 # ~/.config/teleclaude/config.yaml: the private file, never a settings file
@@ -342,6 +343,40 @@ On the repository (Settings → Webhooks → Add webhook), or on a GitHub App (i
 
 The switchboard answers GitHub's first `ping`, and `/teleclaude status` then shows the time of the
 last delivery.
+
+### Telegram's updates by webhook
+
+The same listener can take the bot's own updates from Telegram, instead of the long poll:
+
+```yaml
+telegram:
+  my_bot:
+    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc }
+    apps: { public-url: https://example.com/tlc } # what the tunnel serves the base path as
+    telegram:
+      updates: webhook # poll (the default) or webhook
+```
+
+- **Where:** Telegram delivers to `<apps.public-url>/webhooks/telegram`, so it needs the listener
+  (`webhooks:`) and the public URL your tunnel serves it as (`apps.public-url`); the config is
+  refused without either. Telegram delivers only to https on ports 443, 80, 88 or 8443.
+- **Subscribing:** when the switchboard starts (once its listener is up), it calls `setWebhook` with
+  that URL, the update types it would poll for, and a new random secret. Telegram sends the secret
+  in the `X-Telegram-Bot-Api-Secret-Token` header of every delivery; a request without it is
+  refused (401) and never handled. The secret lives only in the running switchboard: never in a
+  file, a log, status or an error. A delivery is answered at once and handled after, in the order
+  Telegram sends them (one at a time), as polled updates are; one delivered twice is handled once.
+- **Stopping and restarting:** a stopping switchboard leaves the webhook set, so what comes while it
+  is down waits at Telegram (which keeps retrying, for up to a day) and arrives once the next start
+  subscribes again. Deliveries refused meanwhile (the listener down, or the old secret) are retried
+  the same way.
+- **Back to the long poll:** with `updates: poll` (or the key gone) the switchboard deletes the
+  webhook before it polls, keeping what Telegram holds; Telegram refuses to be polled while a
+  webhook is set. Changing the key takes a restart (`/teleclaude restart`).
+- **Status:** `status` says `updates by webhook on` instead of `polling on`, with what Telegram
+  reports of the webhook (`getWebhookInfo`): whether it delivers to this switchboard, how many
+  updates wait, and the last failed delivery. `doctor` (health) checks the same: down when
+  Telegram delivers elsewhere, degraded after a failed delivery in the last five minutes.
 
 ## Status
 

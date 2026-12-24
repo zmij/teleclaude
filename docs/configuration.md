@@ -749,6 +749,22 @@ telegram:
         secret-file: ~/.config/teleclaude/secrets/github-webhook # the webhook secret of the shared path (chmod 600), or secret: "…" inline; an App's own path takes its webhook-secret-file instead
 ```
 
+### Telegram's updates by webhook
+
+```yaml
+telegram:
+  my_bot:
+    telegram: # optional: the bot's connection to Telegram
+      updates: webhook # optional: poll (the long poll, the default) or webhook (Telegram delivers to the listener; needs webhooks: and apps.public-url); see docs/watch.md#telegrams-updates-by-webhook
+```
+
+- `telegram.updates`: how the switchboard takes the bot's updates. `poll` (the default) long-polls
+  Telegram, as always. `webhook` has Telegram deliver them to the webhook listener at
+  `<apps.public-url>/webhooks/telegram`: the switchboard subscribes when it starts, with a secret it
+  makes for that start, and refuses every request without it. The config is refused when
+  `webhooks:` or `apps.public-url` is missing. Back to `poll`, the switchboard removes the webhook
+  before it polls (what Telegram holds stays pending). A change takes a restart.
+
 ### Mini Apps and GitHub routes
 
 ```yaml

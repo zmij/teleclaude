@@ -50,9 +50,14 @@ export function formatStatus(
       : ` teleclaude ${status.version}${status.source !== undefined ? ` (${status.source})` : ""}` +
         (status.startedAt !== undefined ? `, up ${shortAge(now - status.startedAt)}` : "") +
         ".";
-  const lines = [
-    `Telegram bot ${result.bot}: switchboard running, polling ${status?.polling ? "on" : "stopped"}.${build}`,
-  ];
+  const taking =
+    status?.updates === "webhook"
+      ? `updates by webhook ${status.polling ? "on" : "stopped"}`
+      : `polling ${status?.polling ? "on" : "stopped"}`;
+  const lines = [`Telegram bot ${result.bot}: switchboard running, ${taking}.${build}`];
+  if (status?.webhook !== undefined) {
+    lines.push(webhookLine(status.webhook, now));
+  }
   if (status?.environment === "test") {
     lines.push("This bot is on Telegram's test server.");
   }
@@ -189,6 +194,21 @@ export function formatStatus(
     );
   }
   return lines.join("\n") + ignored;
+}
+
+/** The webhook subscription as Telegram reports it, one line. */
+function webhookLine(webhook: NonNullable<StatusResult["webhook"]>, now: number): string {
+  if ("error" in webhook) {
+    return `Webhook: Telegram's webhook info could not be read (${webhook.error}).`;
+  }
+  if (!webhook.subscribed) {
+    return "Webhook: Telegram delivers the bot's updates elsewhere, or nowhere; restarting the switchboard subscribes again.";
+  }
+  const failed =
+    webhook.lastError === undefined
+      ? ""
+      : `; the last failed delivery ${shortAge(now - webhook.lastError.at)} ago: ${webhook.lastError.message}`;
+  return `Webhook: subscribed, ${webhook.pending} update(s) waiting at Telegram${failed}.`;
 }
 
 export function statusTool(context: SendContext): McpTool {

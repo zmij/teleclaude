@@ -2820,3 +2820,49 @@ telegram:
     expect(warningsFor(config).join("\n")).toContain('facts: ignored unknown key "often"');
   });
 });
+
+describe("telegram.updates (updates by webhook)", () => {
+  const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const bot = (body: string): string => `
+telegram:
+  alpha_bot:
+    api-key: "${TOKEN}"
+    owner-id: 1001
+${body}`;
+  const listener = "    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc }\n";
+  const apps = "    apps: { public-url: https://wip.example.test/tlc }\n";
+  const refusal = (body: string): string => {
+    try {
+      const config = parseConfig(bot(body));
+      return `${config.invalidBots?.get("alpha_bot") ?? ""}${warningsFor(config).join("\n")}`;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  it("polls unless told otherwise", () => {
+    expect(parseConfig(bot("")).bots.get("alpha_bot")?.telegram).toBeUndefined();
+    expect(
+      parseConfig(bot("    telegram: { updates: poll }")).bots.get("alpha_bot")?.telegram,
+    ).toEqual({ updates: "poll" });
+    expect(parseConfig(bot("    telegram: {}")).bots.get("alpha_bot")?.telegram).toEqual({
+      updates: "poll",
+    });
+  });
+
+  it("takes webhook with the listener and the public URL", () => {
+    const config = parseConfig(bot(`${listener}${apps}    telegram: { updates: webhook }`));
+    expect(config.bots.get("alpha_bot")?.telegram).toEqual({ updates: "webhook" });
+  });
+
+  it("refuses webhook without the listener or the public URL, and unknown values", () => {
+    expect(refusal("    telegram: { updates: webhook }")).toMatch(
+      /telegram\.updates: webhook .*configure webhooks: and apps\.public-url/,
+    );
+    expect(refusal(`${listener}    telegram: { updates: webhook }`)).toMatch(/apps\.public-url/);
+    expect(refusal("    telegram: { updates: push }")).toMatch(
+      /telegram\.updates must be poll .* or webhook/,
+    );
+    expect(refusal("    telegram: { api-root: https://x.test }")).toMatch(/api-root/);
+  });
+});

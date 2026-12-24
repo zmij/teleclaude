@@ -481,6 +481,12 @@ export interface BotConfig {
    */
   apps?: AppsConfig;
   /**
+   * The bot's Telegram connection (`telegram:`): how its updates come in
+   * (`updates`: the long poll, or webhooks on the listener at the apps'
+   * public URL). Left out: the long poll.
+   */
+  telegram?: TelegramSettings;
+  /**
    * Extensions (`extensions:`, docs/design/extensions.md): each one named
    * there is on for the bot, with its section as written; the extension
    * validates it when the switchboard loads it.
@@ -1605,6 +1611,7 @@ function parseConfigBody(
             "watch",
             "webhooks",
             "apps",
+            "telegram",
             "github",
             "inline",
             "jobs",
@@ -1701,6 +1708,18 @@ function parseConfigBody(
         if (apps !== undefined && webhooks === undefined) {
           throw new ConfigError(
             `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`,
+          );
+        }
+        const telegramSettings =
+          bot.telegram === undefined || bot.telegram === null
+            ? undefined
+            : parseTelegramSettings(bot.telegram, `${where}.telegram`);
+        if (
+          telegramSettings?.updates === "webhook" &&
+          (webhooks === undefined || apps === undefined)
+        ) {
+          throw new ConfigError(
+            `${where}.telegram.updates: webhook takes Telegram's updates on the webhook listener at the public URL: configure webhooks: and apps.public-url for this bot too`,
           );
         }
         const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
@@ -1968,6 +1987,7 @@ function parseConfigBody(
           ...(watch !== undefined && { watch }),
           ...(webhooks !== undefined && { webhooks }),
           ...(apps !== undefined && { apps }),
+          ...(telegramSettings !== undefined && { telegram: telegramSettings }),
           ...(() => {
             const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
             return all === undefined ? {} : { extensions: all };
@@ -4673,6 +4693,27 @@ function parseWebhooks(value: unknown, where: string): WebhooksConfig {
     }
   }
   return { host, port, basePath, ...(github !== undefined && { github }) };
+}
+
+/** How a bot's switchboard takes Telegram's updates (`telegram.updates`). */
+export type UpdatesMode = "poll" | "webhook";
+
+/** A bot's `telegram:` section. */
+export interface TelegramSettings {
+  updates: UpdatesMode;
+}
+
+/** `telegram:` in a bot's section: `updates: poll | webhook`. */
+function parseTelegramSettings(value: unknown, where: string): TelegramSettings {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["updates"], where);
+  const updates = map.updates ?? "poll";
+  if (updates !== "poll" && updates !== "webhook") {
+    throw new ConfigError(
+      `${where}.updates must be poll (the long poll, the default) or webhook (Telegram delivers to the webhook listener)`,
+    );
+  }
+  return { updates };
 }
 
 const APPS_KEYS = [
