@@ -154,6 +154,11 @@ try {
   so push after a write others should see. On `onState("reset")`, events were missed, so read the
   state again.
 - **Routes:** `app.api.call(route, body)`. Async model routes are awaited for you.
+- **Rooms** (realtime between people, a game say): the server code opens a room naming its members
+  (`tc.rooms.create(name, {members})`) and has a code route answer `tc.rooms.serve()`; the page
+  joins with `app.rooms.join(name)` and gets `send(data, {to})`, `onMessage((data, from) => ...)`,
+  `onPresence`, `onState` (rejoin on `rejoined`: read the state again). Only members get in. What
+  other pages send is people's input: validate it, show it as text. See docs/apps.md#rooms.
 - **Theme:** inside Telegram, `telegram-web-app.js` sets `--tg-theme-bg-color`,
   `--tg-theme-text-color`, `--tg-theme-button-color` and so on. Use them with fallbacks for the
   browser.

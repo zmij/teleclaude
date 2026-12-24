@@ -699,7 +699,8 @@ can be written in any language:
    `dialog` (`{op: "start", state, timeout}`, `{op: "set", state}` or `{op: "end"}`), `timer`
    (`{op: "set", timer}`, `{op: "list"}`, `{op: "cancel", id | name}`), `restart`
    and `reloadConfig` (owner's runs only), and for a Mini App's server code `answer`
-   (`{status, body}`) and `appPush` ([Server code](apps.md#server-code));
+   (`{status, body}`), `appPush` and `relay` (`{op: "admit" | "evict" | "connections" | "send", ...}`;
+   [Server code](apps.md#server-code), [Rooms](apps.md#rooms));
    `owner.send` is `send` with
    `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for
    several). The program's data needs no call: it opens `data.sqlite` in its `stateDir`
