@@ -3,10 +3,6 @@ commands:
   hours:
     description: When the developer is around
     response: Usually within the hour, while working on teleclaude.
-  spawnw:
-    description: Spawn a session, step by step (prototype)
-    access: owner
-    handler: { type: code, dir: .teleclaude/spawnw, run: main.mjs }
 ---
 
 <!--
