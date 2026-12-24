@@ -254,7 +254,9 @@ Across tenants:
 1. **Webhooks in the switchboard** (done): `telegram.updates: webhook`, taking Telegram's updates
    at the switchboard's webhook listener and subscribing to them (`setWebhook` at start,
    `deleteWebhook` when switched back); see
-   [Telegram's updates by webhook](../watch.md#telegrams-updates-by-webhook).
+   [Telegram's updates by webhook](../watch.md#telegrams-updates-by-webhook). A switchboard
+   handles its updates one at a time, in order; spreading load is the router's, which fans out to
+   tenants, and handling updates in parallel within a switchboard is a later topic.
 2. **A tenant**: a switchboard with `telegram.api-root` and its key in place of the token, so the
    router has something to fan out to.
 3. **The router, with the administration tenant and one tenant**: keys, updates to tenants by long
