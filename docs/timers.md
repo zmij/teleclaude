@@ -114,10 +114,10 @@ everyone else's.
 
 ## Missed fires
 
-The switchboard runs only while it is up: it usually starts with the first session and exits a
-while after the last one leaves. A switchboard that keeps timers stays up, as it does for
-scheduled jobs, but nothing brings it back after a reboot until a session connects (or a session
-runs [as a service](running-as-a-service.md)).
+The switchboard runs only while it is up: it starts with the first session and stays up with
+none attached, but nothing brings it back after a reboot until a session connects, unless the
+bot's switchboard runs [as a service](running-as-a-service.md#a-bot-without-sessions) (or a
+session does).
 
 What came due while it was down fires **once** when it is back, marked late: a one-shot once, a
 recurring one once (not once for each minute it missed), and then on its schedule from then on. A

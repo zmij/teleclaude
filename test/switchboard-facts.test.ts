@@ -69,8 +69,6 @@ describe("switchboard: session facts (docs/design/session-metadata.md)", () => {
       messenger: new FakeMessenger(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
       describe: async () => BOT_INFO,
     });

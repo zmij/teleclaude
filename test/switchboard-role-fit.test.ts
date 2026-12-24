@@ -82,8 +82,6 @@ describe("switchboard: roles' require: and prefer: (docs/design/session-metadata
       messenger,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
       roles,
     });

@@ -125,6 +125,54 @@ teleclaude service uninstall myproject # stops it and deletes its unit or plist
 - **A switchboard restart doesn't restart claude:** the runner links to the new switchboard again and the
   session reattaches within seconds (tested on macOS).
 
+### A bot without sessions
+
+A bot that answers without any session, a public bot whose commands, inline answers and Mini
+Apps are [answered without AI](commands.md#a-public-bot) say, or one with [scheduled
+jobs](jobs.md), needs only its switchboard. Once started, a switchboard stays up whether or not a
+session is attached; what it lacks is something that starts it after a reboot. Run it as a
+service:
+
+```sh
+teleclaude service install --switchboard --bot my_bot
+teleclaude service status --switchboard --bot my_bot   # or: teleclaude service status switchboard-my_bot
+teleclaude service uninstall --switchboard --bot my_bot
+```
+
+- **What it writes:** `teleclaude-switchboard-<bot>.service` or
+  `com.teleclaude.switchboard-<bot>.plist` (the service is named `switchboard-<bot>`; a bot on
+  Telegram's test server is `switchboard-test.<bot>`), which runs `teleclaude switchboard --bot
+  <bot>` through the `~/.local/bin/teleclaude` launcher in your home folder, with the small `PATH`
+  above (`--path` sets your own). It starts at login, on Linux also at boot with lingering on.
+- **Its build:** like a session's service, it takes the plugin version installed when it starts,
+  never a versioned folder.
+- **Restarts:** systemd's `Restart=always` (5 seconds after it exits) or launchd's `KeepAlive`, so
+  a switchboard that is asked to restart (`/teleclaude restart`, `/restart_switchboard`, a reload
+  that needs one) comes back on its own, with no session to start it. `systemctl --user stop`
+  (or `uninstall`) stops it for good. `KillMode=mixed`: the stop signal goes to
+  `teleclaude switchboard`, which passes it on, so the switchboard stops gracefully.
+- **Sessions start it through the service.** With the unit or plist there, a session that finds
+  no switchboard runs `systemctl --user start` (or `launchctl kickstart`) instead of starting one
+  of its own, so there is never a second switchboard beside the service's (nor a
+  `teleclaude-switchboard-<bot>.scope`; `/teleclaude status` and `doctor` say it runs as its
+  service). If that fails, the session starts one itself, as before, and notes why in the bot's
+  log; the service's switchboard then waits for that one to exit and takes over.
+- **Upgrades:** a session on a newer build than the running switchboard asks it to restart, as
+  ever; the service starts it again on the plugin version installed now, which is the newer one
+  once the plugin is updated. A session run from a checkout newer than the installed plugin can't
+  get its own build into the service: it gives up after three restarts and works with the
+  installed one. `teleclaude service restart switchboard-<bot>` after `claude plugin update` moves
+  it to the new version at once.
+- **Installing it** asks a switchboard that already runs for the bot (a session started it) to
+  hand over: it stops gracefully, and the service's takes over within seconds; the attached
+  sessions reattach by themselves. `--dry-run` prints the file and the commands and changes
+  nothing.
+- **Logs:** the switchboard's own files, as for any switchboard (see [Troubleshooting](troubleshooting.md));
+  warnings and errors also go to the journal (`journalctl --user -u
+  teleclaude-switchboard-<bot>.service`) or `~/Library/Logs/teleclaude-switchboard-<bot>.err.log`.
+- **Uninstalling** stops the switchboard; the next session that needs it starts it again, without
+  the service.
+
 The sections below are the same setups by hand, and what to know about each.
 
 ## 1. Prerequisites
@@ -949,8 +997,10 @@ still holds. A second live session under the same identity is refused unless you
 Restarting the service ends its running sessions; the conversations are kept. A session that
 comes back under the same session id reattaches to its bot by itself: with Remote Control, when
 you next message it from the app; headless, as soon as `--continue` brings it back. A new session
-needs `/teleclaude connect`. The bot's switchboard exits on its own 15 minutes after the last session
-disconnects and starts again when a session needs it. The [custodian](configuration.md#credential-custody),
+needs `/teleclaude connect`. The bot's switchboard doesn't stop with them: it stays up with no
+session attached, and restarts only when asked to (`/teleclaude restart`) or when a session on a
+newer build replaces it; a stopped one starts again when a session needs it, or by its service
+([A bot without sessions](#a-bot-without-sessions)). The [custodian](configuration.md#credential-custody),
 when you use custody, is restarted on the new version by the first runner of that version
 that needs it.
 

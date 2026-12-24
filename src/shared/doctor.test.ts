@@ -332,6 +332,19 @@ describe("doctor", () => {
       status: "pass",
       detail: "n/a: switchboard.scope is off",
     });
+    const asService = await runDoctor(
+      await deps({
+        only: "mybot",
+        ask: async () => ({
+          status: { registered: false, attached: false, polling: true, service: true },
+        }),
+        canUseScope: () => true,
+      }),
+    );
+    expect(check(asService, "switchboard scope", "mybot")).toMatchObject({
+      status: "pass",
+      detail: expect.stringMatching(/^runs as its service/),
+    });
     const idle = await runDoctor(await deps({ only: "mybot" }));
     expect(idle.checks.some((entry) => entry.name === "switchboard scope")).toBe(false);
   });

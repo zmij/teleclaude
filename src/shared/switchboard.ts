@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { appendFile, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { SwitchboardConnection } from "./client.js";
 import {
@@ -25,6 +27,7 @@ import { canUseScope, switchboardScopeUnit } from "./scope.js";
 import { writeProof } from "./share.js";
 import { connectOverSsh, type SshSpawner } from "./ssh-relay.js";
 import { switchboardEnv } from "./switchboard-env.js";
+import { switchboardServiceStart } from "./switchboard-service.js";
 import { buildLabel, pluginRoot, readBuild } from "./version.js";
 import { DEFAULT_WIDGETS_CONFIG, type WidgetsConfig } from "./widgets.js";
 
@@ -368,6 +371,20 @@ export async function connectOrStartSwitchboard(
   // A newer installed build starts it, never this one when it is older (installed-builds.ts).
   const own = ownSwitchboard();
   const start = newerInstalledBuild(own, pluginRoot()) ?? own;
+  // A bot whose switchboard is a service (teleclaude service install --switchboard): started
+  // through it, never beside it (docs/running-as-a-service.md#a-bot-without-sessions).
+  const serviceStart = switchboardServiceStart(target.bot.fileKey, {
+    platform: process.platform,
+    home: homedir(),
+    uid: process.getuid?.() ?? 0,
+    readFile: (file) => {
+      try {
+        return readFileSync(file, "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+  });
   return connectOrStart({
     connect: () => SwitchboardConnection.connect(target.paths.socket),
     command: [process.execPath, "--no-deprecation", start.script, "--bot", target.bot.name],
@@ -377,5 +394,6 @@ export async function connectOrStartSwitchboard(
     ...(start !== own && {
       startNote: `starting the installed build ${buildLabel(start.build)}, newer than this client's ${buildLabel(own.build)}`,
     }),
+    ...(serviceStart !== undefined && { serviceStart }),
   });
 }

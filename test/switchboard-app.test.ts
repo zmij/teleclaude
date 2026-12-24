@@ -808,9 +808,7 @@ describe("switchboard with Telegram, store and sessions", () => {
       telegram,
       store,
       socketPath,
-      idleTimeoutMs: 60_000,
       forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
-      onIdle: () => {},
       log: () => {},
     });
   });
@@ -833,8 +831,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: (line) => lines.push(line),
       });
       await attachedSession("a");
@@ -859,8 +855,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     });
@@ -941,9 +935,7 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -997,8 +989,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         onShutdown: (by) => shutdowns.push(by),
         log: () => {},
       });
@@ -1094,9 +1084,7 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         statusDebounceMs: 20,
-        onIdle: () => {},
         onShutdown: () => {},
         log: () => {},
       });
@@ -1221,7 +1209,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
         transcribeRun: async (program, args) => {
           const input = args[args.length - 1] ?? "";
@@ -1232,7 +1219,6 @@ describe("switchboard with Telegram, store and sessions", () => {
           runs.push({ program, args, input, existed });
           return answer(input);
         },
-        onIdle: () => {},
         log: () => {},
         ...more,
       });
@@ -1763,8 +1749,6 @@ describe("switchboard with Telegram, store and sessions", () => {
       telegram,
       store,
       socketPath,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       log: () => {},
     });
     const events = await attachedSession("t");
@@ -1788,8 +1772,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     });
@@ -1848,8 +1830,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         logger,
       });
@@ -2011,8 +1991,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     });
@@ -2540,8 +2518,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     });
@@ -2928,8 +2904,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
       await telegram.businessUpdate({
@@ -3984,8 +3958,6 @@ describe("switchboard with Telegram, store and sessions", () => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
       expect(telegram.inlineWired).toBe(true);
@@ -4157,9 +4129,7 @@ lines.on("line", async (line) => {
           telegram,
           store,
           socketPath,
-          idleTimeoutMs: 60_000,
           commandsDir: path.join(dir, "commands"),
-          onIdle: () => {},
           log: () => {},
         });
       }
@@ -4528,9 +4498,7 @@ lines.on("line", async (line) => {
           telegram,
           store,
           socketPath,
-          idleTimeoutMs: 60_000,
           commandsDir: path.join(dir, "commands"),
-          onIdle: () => {},
           log: () => {},
         });
       }
@@ -4992,9 +4960,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         staleSettleMs: SETTLE_MS,
-        onIdle: () => {},
         log: () => {},
       });
     });
@@ -6229,8 +6195,6 @@ lines.on("line", async (line) => {
           telegram,
           store,
           socketPath,
-          idleTimeoutMs: 60_000,
-          onIdle: () => {},
           log: () => {},
         });
       }
@@ -6772,7 +6736,6 @@ lines.on("line", async (line) => {
 
   describe("scheduled jobs (docs/jobs.md)", () => {
     const at = Date.parse("2026-12-17T16:07:20Z");
-    let idle: number;
 
     const dueCall = `{ id: 1, call: "send", args: { text: "due " + inv.job.scheduled } }`;
 
@@ -6794,7 +6757,6 @@ lines.on("line", async (line) => {
         });`,
       );
       await switchboard.stop();
-      idle = 0;
       switchboard = await startSwitchboard({
         bot: {
           ...bot,
@@ -6822,18 +6784,14 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 20,
         commandsDir: path.join(dir, "commands"),
         now: () => now,
-        onIdle: () => {
-          idle += 1;
-        },
         log: () => {},
       });
     }
     const posts = () => telegram.sent.filter((one) => one.text.startsWith("due "));
 
-    it("posts with no session attached, once for a minute it restarts in, and stays up", async () => {
+    it("posts with no session attached, once for a minute it restarts in", async () => {
       await restartWithJob(at);
       await vi.waitFor(() => expect(posts()).toHaveLength(1), { timeout: 10_000 });
       expect(posts()[0]).toMatchObject({
@@ -6843,7 +6801,6 @@ lines.on("line", async (line) => {
       await restartWithJob(at + 20_000);
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(posts()).toHaveLength(1);
-      expect(idle).toBe(0);
     });
 
     it("lists its jobs, next run and last run, by /jobs and over IPC", async () => {
@@ -6969,11 +6926,6 @@ lines.on("line", async (line) => {
       expect(telegram.sent.find((one) => one.text.startsWith("Timer later"))?.chatId).toBe(OWNER);
       expect(store.timers.count()).toBe(0);
     });
-
-    it("exits on idle as before when there are no jobs", async () => {
-      await restartWithJob(at, false);
-      await vi.waitFor(() => expect(idle).toBeGreaterThan(0), { timeout: 10_000 });
-    });
   });
 
   describe("the group watch (fan-out step 5)", () => {
@@ -6987,8 +6939,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -7077,8 +7027,6 @@ lines.on("line", async (line) => {
         store,
         socketPath,
         configFile,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
       await attachedSession("a");
@@ -7241,8 +7189,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -7486,8 +7432,6 @@ lines.on("line", async (line) => {
           telegram,
           store,
           socketPath,
-          idleTimeoutMs: 60_000,
-          onIdle: () => {},
           log: (line) => lines.push(line),
         });
       }
@@ -7580,8 +7524,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -7823,8 +7765,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -8034,8 +7974,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -8112,9 +8050,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         statusDebounceMs: 20,
-        onIdle: () => {},
         onShutdown: () => {},
         log: () => {},
       });
@@ -9366,9 +9302,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         alertCheckIntervalMs: checkMs,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -9503,9 +9437,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         confirmTimeoutMs: CONFIRM_MS,
-        onIdle: () => {},
         log: () => {},
       });
       // The owner addressed the bot in the group, so sessions may act there.
@@ -9613,8 +9545,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
       await attachedSession("a");
@@ -9834,10 +9764,8 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
         telemetry,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -10073,9 +10001,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         telemetry,
-        onIdle: () => {},
         log: () => {},
         extensionDataDir: path.join(dir, "ext-pics"),
         loadExtension: async (name) =>
@@ -10294,10 +10220,8 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
         widgetTiming: { autoAnswerMs: 150, updateIntervalMs: 120, inertAfterMs: 100 },
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -10678,9 +10602,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -10958,8 +10880,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -11048,8 +10968,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -11275,8 +11193,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         configFile,
         envoy: { send, running: async () => true, file: path.join(dir, "envoy.yaml") },
@@ -11433,8 +11349,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         configFile,
       });
@@ -11479,8 +11393,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         configFile,
       });
@@ -11641,8 +11553,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         configFile,
       });
@@ -11990,9 +11900,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         confirmTimeoutMs: CONFIRM_MS,
-        onIdle: () => {},
         log: () => {},
         configFile,
         callAs: async (token, method, params) => {
@@ -12401,9 +12309,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         forwardBurst: { quietMs: QUIET_MS, maxMs: QUIET_MS * 20 },
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -12517,9 +12423,7 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
         confirmTimeoutMs: CONFIRM_MS,
-        onIdle: () => {},
         log: () => {},
       });
     });
@@ -12682,8 +12586,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -12855,8 +12757,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -12984,8 +12884,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -13125,8 +13023,6 @@ lines.on("line", async (line) => {
       telegram,
       store,
       socketPath,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       log: () => {},
       extensionDataDir: path.join(dir, "ext-cmds"),
       loadExtension: async (name) =>
@@ -13166,8 +13062,6 @@ lines.on("line", async (line) => {
       telegram,
       store,
       socketPath,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       log: () => {},
       extensionDataDir: path.join(dir, "ext-asker"),
       loadExtension: async (name) =>
@@ -13228,8 +13122,6 @@ lines.on("line", async (line) => {
       telegram,
       store,
       socketPath,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       log: () => {},
       extensionDataDir: path.join(dir, "ext-seer"),
       loadExtension: async (name) =>
@@ -13295,8 +13187,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         extensionDataDir: path.join(dir, "ext-screen"),
         loadExtension: async (name) =>
@@ -13646,8 +13536,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         extensionDataDir: path.join(dir, "ext-notes"),
         // A restart stops nothing here: the test stops and starts the switchboard itself.
@@ -13715,8 +13603,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
       await vi.waitFor(() =>
@@ -13836,8 +13722,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         // A restart stops nothing here: the test stops and starts the switchboard itself.
         restartBot: async (name) => {
@@ -13890,8 +13774,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         restartBot: async () => {
           throw new Error("no socket");
@@ -13936,8 +13818,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         reloadBotConfig,
       });
@@ -14026,8 +13906,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         extensionDataDir: path.join(dir, "ext-keys"),
         loadExtension: async (name) =>
@@ -14143,8 +14021,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         extensionDataDir: extDir,
         loadExtension: async (name) =>
@@ -14294,8 +14170,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
     }
@@ -14380,8 +14254,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         appsDir: path.join(dir, "apps"),
       });
@@ -14539,8 +14411,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         appsDir: path.join(dir, "apps"),
         uploadsDir: path.join(dir, "uploads"),
@@ -14623,8 +14493,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         appsDir: path.join(dir, "apps"),
         uploadsDir: path.join(dir, "uploads"),
@@ -14684,8 +14552,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         appsDir: path.join(dir, "apps"),
         updateLogFile: path.join(dir, "bot.updates.ndjson"),
@@ -14751,8 +14617,6 @@ lines.on("line", async (line) => {
           telegram,
           store,
           socketPath,
-          idleTimeoutMs: 60_000,
-          onIdle: () => {},
           log: () => {},
           appsDir: path.join(dir, "apps"),
           updateLogFile: logFile,
@@ -14806,8 +14670,6 @@ lines.on("line", async (line) => {
           telegram,
           store,
           socketPath,
-          idleTimeoutMs: 60_000,
-          onIdle: () => {},
           log: () => {},
           appsDir: path.join(dir, "apps"),
           uploadsDir: path.join(dir, "uploads"),
@@ -14877,8 +14739,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
       await attachedSession("s1");
@@ -14900,8 +14760,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
       });
       await attachedSession("s1");
@@ -14926,8 +14784,6 @@ lines.on("line", async (line) => {
         telegram,
         store,
         socketPath,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         log: () => {},
         appsDir: path.join(dir, "apps"),
       });

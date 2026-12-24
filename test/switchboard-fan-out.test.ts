@@ -115,8 +115,6 @@ describe("switchboard: fan-out of the owner's @all (docs/design/fan-out.md, step
       messenger,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === GROUP,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       roles: ROLES,
     });
     await server.listen(socketPath);

@@ -1,9 +1,15 @@
 // The teleclaude switchboard: one process per bot, started on demand by a client.
 //
-//   node switchboard.mjs --bot <name> [--config <path>] [--idle-timeout <seconds>] [--foreground]
+//   node switchboard.mjs --bot <name> [--config <path>] [--foreground] [--service]
 //
-// Exits 0 without doing anything if another switchboard already serves the bot,
-// and after the idle timeout once no session is connected.
+// Exits 0 without doing anything if another switchboard already serves the bot
+// (with --service, it waits for that one to exit and takes over instead). It never
+// exits on its own once serving: only when asked to (a restart, a newer build's
+// handover) or stopped by a signal. Sessions with none attached is a normal state:
+// commands, inline answers, Mini Apps and jobs need none.
+//
+// --service: run by its service (`teleclaude service install --switchboard`, through
+// `teleclaude switchboard`); implies --foreground.
 //
 // Unless --foreground is given, it first re-launches itself as an independent
 // process and exits, so it leaves the process tree of whichever session started
@@ -37,18 +43,23 @@ import { describeError, Telegram } from "./telegram.js";
 import { SwitchboardTelemetry } from "./telemetry.js";
 import { updateLogPath } from "./update-log.js";
 
-const DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
+/** With --service, how often to look whether another switchboard still holds the lock. */
+const LOCK_RETRY_MS = 5_000;
 
 const { values } = parseArgs({
   options: {
     bot: { type: "string" },
     config: { type: "string" },
+    // Accepted and ignored: the switchboard no longer exits when idle.
     "idle-timeout": { type: "string" },
     foreground: { type: "boolean" },
+    service: { type: "boolean" },
   },
 });
 
-if (!values.foreground) {
+const asService = values.service === true;
+
+if (!values.foreground && !asService) {
   detachFromParent();
 }
 
@@ -84,12 +95,7 @@ function commandSdk(): string | undefined {
 
 async function main(): Promise<number> {
   if (botName === "") {
-    log("usage: switchboard --bot <name> [--config <path>] [--idle-timeout <seconds>]");
-    return 2;
-  }
-  const idleTimeoutS = Number(values["idle-timeout"] ?? DEFAULT_IDLE_TIMEOUT_S);
-  if (!Number.isFinite(idleTimeoutS) || idleTimeoutS <= 0) {
-    log("--idle-timeout must be a positive number of seconds");
+    log("usage: switchboard --bot <name> [--config <path>] [--foreground] [--service]");
     return 2;
   }
 
@@ -153,6 +159,12 @@ async function main(): Promise<number> {
   }).child("switchboard");
   log = logger.line;
   logger.info("switchboard.start", "switchboard starting", { version: pluginVersion() });
+  if (values["idle-timeout"] !== undefined) {
+    logger.warn(
+      "switchboard.deprecated",
+      "--idle-timeout is ignored: the switchboard no longer exits when no session is attached",
+    );
+  }
   for (const warning of warningsFor(config, bot.name)) {
     logger.warn("config.unknown-key", warning);
   }
@@ -210,11 +222,38 @@ async function main(): Promise<number> {
       `could not stop the old sidecar: ${(error as Error).message}`,
     );
   }
-  const lock = await acquireLock(paths.lock, { isServing: () => socketIsServing(paths.socket) });
-  if (lock === undefined) {
+  const takeLock = () =>
+    acquireLock(paths.lock, { isServing: () => socketIsServing(paths.socket) });
+  let lock = await takeLock();
+  if (lock === undefined && !asService) {
     logger.info("switchboard.duplicate", "another switchboard serves this bot; exiting");
     return 0;
   }
+  if (lock === undefined) {
+    // Its service's: a switchboard started before the service was installed (or by an older
+    // build) still serves the bot; take over once it exits, rather than exit and be restarted.
+    logger.info(
+      "switchboard.duplicate",
+      "another switchboard serves this bot; taking over once it exits",
+    );
+    let stop = false;
+    const giveUp = () => {
+      stop = true;
+    };
+    process.once("SIGTERM", giveUp);
+    process.once("SIGINT", giveUp);
+    while (lock === undefined && !stop) {
+      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      lock = stop ? undefined : await takeLock();
+    }
+    process.off("SIGTERM", giveUp);
+    process.off("SIGINT", giveUp);
+    if (lock === undefined) {
+      return 0;
+    }
+    logger.info("switchboard.takeover", "the other switchboard exited; taking over");
+  }
+  const held = lock;
 
   try {
     // We hold the lock, so whatever socket file is there is stale.
@@ -234,10 +273,15 @@ async function main(): Promise<number> {
     }
     logger.info(
       "switchboard.scope",
-      scope === undefined ? "running without a scope of its own" : `running in ${scope}`,
+      asService
+        ? "running as its service"
+        : scope === undefined
+          ? "running without a scope of its own"
+          : `running in ${scope}`,
     );
     const switchboard = await startSwitchboard({
       ...(scope !== undefined && { scope }),
+      ...(asService && { service: true }),
       bot,
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
         environment: bot.environment,
@@ -248,15 +292,6 @@ async function main(): Promise<number> {
       socketPath: paths.socket,
       // Read in either mode, for what a webhook run left undone.
       updateLogFile: updateLogPath(dataDir(), bot.fileKey),
-      idleTimeoutMs: idleTimeoutS * 1000,
-      onIdle: () => {
-        if (bot.share !== undefined) {
-          // Sessions of other OS users can't start it again: a shared switchboard stays up.
-          return;
-        }
-        logger.info("switchboard.idle", "no sessions; exiting");
-        shutdown();
-      },
       onShutdown: (by, reason) => {
         logger.info("switchboard.shutdown", "restart requested; exiting", {
           by,
@@ -279,7 +314,7 @@ async function main(): Promise<number> {
     await rm(paths.socket, { force: true });
     return 0;
   } finally {
-    await lock.release();
+    await held.release();
   }
 }
 

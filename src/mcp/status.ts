@@ -61,7 +61,11 @@ export function formatStatus(
   if (status?.environment === "test") {
     lines.push("This bot is on Telegram's test server.");
   }
-  if (status?.scope !== undefined) {
+  if (status?.service === true) {
+    lines.push(
+      "The switchboard runs as its service (teleclaude service install --switchboard): started at boot or login and again when it exits, whether or not a session is attached.",
+    );
+  } else if (status?.scope !== undefined) {
     lines.push(
       `The switchboard runs in its own systemd scope (${status.scope}), so restarting a session or its service doesn't stop it.`,
     );

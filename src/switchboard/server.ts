@@ -962,10 +962,6 @@ export interface SwitchboardServerOptions {
   transcription?: () => Promise<string>;
   /** Answers `info` requests: the bot overview, or one group when `chatId` is given. */
   describe?: (chatId?: number) => Promise<InfoResult>;
-  /** How long to wait with no registered session before {@link onIdle} fires. */
-  idleTimeoutMs: number;
-  /** Called once the switchboard has been idle for {@link idleTimeoutMs}. */
-  onIdle: () => void;
   /**
    * Called when a connection asks the switchboard to shut down (`/teleclaude
    * restart`), after the reply and notices went out; without it the request
@@ -2181,7 +2177,6 @@ export class SwitchboardServer {
   #options: SwitchboardServerOptions;
   readonly #server: Server;
   #nextConnection = 1;
-  #idleTimer: NodeJS.Timeout | undefined;
   /**
    * Messages for the front desk held while it is out of usage limits and no
    * capable session has headroom (#225, step 6); they go to the front desk
@@ -2464,7 +2459,6 @@ export class SwitchboardServer {
       });
     });
     await chmod(socketPath, 0o600);
-    this.#armIdleTimer();
     this.#armGuidanceTimer();
   }
 
@@ -2485,8 +2479,6 @@ export class SwitchboardServer {
 
   /** Stops accepting connections and closes the open ones. */
   async close(): Promise<void> {
-    clearTimeout(this.#idleTimer);
-    this.#idleTimer = undefined;
     clearInterval(this.#guidanceTimer);
     this.#guidanceTimer = undefined;
     clearTimeout(this.#resetTimer?.timer);
@@ -7206,7 +7198,6 @@ export class SwitchboardServer {
         this.#unanswered.forget(sessionId);
       }
       this.#checkCommands();
-      this.#armIdleTimer();
     });
   }
 
@@ -9259,8 +9250,6 @@ export class SwitchboardServer {
           this.#respond(connection, id, "bad-request", error as Error);
           return;
         }
-        clearTimeout(this.#idleTimer);
-        this.#idleTimer = undefined;
         this.#write(connection, { type: "response", id, ok: true });
         await this.#apply(effects);
         return;
@@ -15892,24 +15881,6 @@ export class SwitchboardServer {
       }
     }
     return Object.keys(given).length === 0 ? event : { ...event, roleInstructions: given };
-  }
-
-  #armIdleTimer(): void {
-    if (
-      this.#closing ||
-      this.#attachments.size > 0 ||
-      this.#idleTimer !== undefined ||
-      !this.#server.listening
-    ) {
-      return;
-    }
-    this.#idleTimer = setTimeout(() => {
-      this.#idleTimer = undefined;
-      if (this.#attachments.size === 0) {
-        this.#options.onIdle();
-      }
-    }, this.#options.idleTimeoutMs);
-    this.#idleTimer.unref();
   }
 
   #log(line: string): void {

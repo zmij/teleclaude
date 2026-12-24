@@ -105,20 +105,17 @@ describe("switchboard IPC with several sessions", () => {
   let socketPath: string;
   let owner: FakeOwner;
   let server: SwitchboardServer;
-  let onIdle: () => void;
   let shutdowns: string[];
   let allowedChats: Set<number>;
   let polling: PollingControl & { active: boolean; resumes: number; failResume: boolean };
   const open: SwitchboardConnection[] = [];
 
-  async function startServer(idleTimeoutMs = 60_000): Promise<void> {
+  async function startServer(): Promise<void> {
     server = new SwitchboardServer({
       messenger: owner,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || allowedChats.has(chatId),
       polling,
-      idleTimeoutMs,
-      onIdle: () => onIdle(),
       onShutdown: (by) => shutdowns.push(by),
     });
     await server.listen(socketPath);
@@ -147,7 +144,6 @@ describe("switchboard IPC with several sessions", () => {
     dir = await mkdtemp(path.join(tmpdir(), "teleclaude-ipc-"));
     socketPath = path.join(dir, "bot.sock");
     owner = new FakeOwner();
-    onIdle = () => {};
     shutdowns = [];
     allowedChats = new Set();
     polling = {
@@ -710,28 +706,6 @@ describe("switchboard IPC with several sessions", () => {
     await closed;
   });
 
-  it("goes idle only once no session is registered", async () => {
-    await server.close();
-    let idle = 0;
-    onIdle = () => idle++;
-    await startServer(50);
-
-    const a = await session("a");
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(idle).toBe(0);
-
-    a.bridge.close();
-    await vi.waitFor(() => expect(idle).toBe(1), { timeout: 1000 });
-  });
-
-  it("goes idle when nobody registers after start", async () => {
-    await server.close();
-    let idle = 0;
-    onIdle = () => idle++;
-    await startServer(50);
-    await vi.waitFor(() => expect(idle).toBe(1), { timeout: 1000 });
-  });
-
   describe("a runner session (teleclaude run)", () => {
     /** The runner's own connection, collecting the events it gets. */
     async function runner(sessionId: string) {
@@ -772,8 +746,6 @@ describe("switchboard IPC with several sessions", () => {
         ownerChatId: OWNER_CHAT,
         canSendTo: (chatId) => chatId === OWNER_CHAT,
         runnerTopic: async (name) => (name === "project" ? 77 : undefined),
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
       });
       await server.listen(socketPath);
       const a = await session("a");
@@ -801,8 +773,6 @@ describe("switchboard IPC with several sessions", () => {
         ownerChatId: OWNER_CHAT,
         canSendTo: (chatId) => chatId === OWNER_CHAT,
         runnerTopic: async () => 77,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
       });
       await server.listen(socketPath);
       const a = await session("a");
@@ -836,8 +806,6 @@ describe("switchboard IPC with several sessions", () => {
         ownerChatId: OWNER_CHAT,
         canSendTo: (chatId) => chatId === OWNER_CHAT,
         runnerTopic: async () => 77,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
       });
       await server.listen(socketPath);
       const a = await session("a");
@@ -868,8 +836,6 @@ describe("switchboard IPC with several sessions", () => {
         ownerChatId: OWNER_CHAT,
         canSendTo: (chatId) => chatId === OWNER_CHAT,
         runnerTopic: async () => 77,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
       });
       await server.listen(socketPath);
       const a = await session("a");
@@ -930,8 +896,6 @@ describe("switchboard IPC with several sessions", () => {
         draft: async (request) => {
           drafts.push(request);
         },
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
       });
       await server.listen(socketPath);
       const a = await session("a");
@@ -1065,8 +1029,6 @@ describe("switchboard IPC with several sessions", () => {
           renames.push([threadId, name]);
         },
         topicStatusDelayMs: 30,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
       });
       await server.listen(socketPath);
       const a = await session("a");
@@ -1097,8 +1059,6 @@ describe("switchboard IPC with several sessions", () => {
         canSendTo: (chatId) => chatId === OWNER_CHAT,
         draft: async () => {},
         streamDrafts: true,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
       });
       await server.listen(socketPath);
       const a = await session("a");
@@ -1179,8 +1139,6 @@ describe("switchboard IPC with several sessions", () => {
           ownerChatId: OWNER_CHAT,
           canSendTo: (chatId) => chatId === OWNER_CHAT,
           runnerTopic: async (name) => topics[name],
-          idleTimeoutMs: 60_000,
-          onIdle: () => {},
         });
         await server.listen(socketPath);
         const wrapAs = async (sessionId: string, name: string) => {
@@ -1223,8 +1181,6 @@ describe("switchboard IPC with several sessions", () => {
           messenger: owner,
           ownerChatId: OWNER_CHAT,
           canSendTo: (chatId) => chatId === OWNER_CHAT,
-          idleTimeoutMs: 60_000,
-          onIdle: () => {},
           telemetry,
         });
         await server.listen(socketPath);
@@ -1256,8 +1212,6 @@ describe("switchboard IPC with several sessions", () => {
           messenger: owner,
           ownerChatId: OWNER_CHAT,
           canSendTo: (chatId) => chatId === OWNER_CHAT,
-          idleTimeoutMs: 60_000,
-          onIdle: () => {},
           telemetry,
         });
         await server.listen(socketPath);
@@ -1637,8 +1591,6 @@ describe("switchboard IPC with several sessions", () => {
           messenger: owner,
           ownerChatId: OWNER_CHAT,
           canSendTo: (chatId) => chatId === OWNER_CHAT,
-          idleTimeoutMs: 60_000,
-          onIdle: () => {},
           parts: {
             bot: "tcldbot",
             head: () => ({
@@ -1826,8 +1778,6 @@ describe("switchboard IPC: resuming after a session restarts", () => {
       messenger: owner,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
     });
     await server.listen(socketPath);
@@ -2147,8 +2097,6 @@ describe("switchboard IPC: the owner's /frontdesk across a reconnect", () => {
       messenger: owner,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
     });
     await server.listen(socketPath);
@@ -2351,8 +2299,6 @@ describe("switchboard IPC: session identities (#225)", () => {
       messenger: new FakeOwner(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
     });
     await server.listen(socketPath);
@@ -2805,8 +2751,6 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
         renames.push([threadId, name]);
       },
       topicStatusDelayMs: 10,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
     });
     await server.listen(socketPath);
@@ -2990,8 +2934,6 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
           renames.push([threadId, name]);
         },
         topicStatusDelayMs: 10,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         sessions: store.sessions,
       });
       server = new SwitchboardServer(
@@ -3229,8 +3171,6 @@ describe("switchboard IPC: a runner session's new conversation keeps its topic",
         closed.push(threadId);
       },
       topicStatusDelayMs: 10,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
     });
     await server.listen(socketPath);
@@ -3402,8 +3342,6 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
       sessionTopics: topics,
       tagWatches: [{ tag: "config", route: "agent", from: "all" }],
       ...(offlineRule !== undefined && { offlineRule }),
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
     });
     await server.listen(socketPath);
@@ -5344,8 +5282,6 @@ describe("switchboard IPC: choosing the front desk (#225, step 5)", () => {
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === STRANGER || chatId === GROUP_CHAT,
       sessionTopics: topics,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
     });
     await server.listen(socketPath);

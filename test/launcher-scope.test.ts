@@ -140,6 +140,42 @@ describe("starting the switchboard in a systemd scope", () => {
     expect(await readFile(logPath, "utf8")).toContain(startNote);
   });
 
+  const serviceStart = ["systemctl", "--user", "start", "teleclaude-switchboard-b.service"];
+
+  it("starts the bot's service instead, when it has one, and connects once it serves", async () => {
+    const calls: Call[] = [];
+    const state = { serving: false };
+    const result = await connectOrStart({
+      connect: connector(state),
+      command,
+      logPath,
+      scopeUnit: "teleclaude-switchboard-b.scope",
+      serviceStart,
+      spawn: fakeSpawn(calls, [{ exit: 0, serves: true }], state),
+      timeoutMs: 2000,
+    });
+    expect(result).toBe("connected");
+    expect(calls.map((call) => [call.executable, ...call.args])).toEqual([serviceStart]);
+  });
+
+  it("starts the switchboard itself when its service can't be started", async () => {
+    const calls: Call[] = [];
+    const state = { serving: false };
+    const result = await connectOrStart({
+      connect: connector(state),
+      command,
+      logPath,
+      serviceStart,
+      spawn: fakeSpawn(calls, [{ exit: 5 }, { serves: true, exit: 0 }], state),
+      timeoutMs: 2000,
+    });
+    expect(result).toBe("connected");
+    expect(calls.map((call) => call.executable)).toEqual(["systemctl", "/usr/bin/node"]);
+    expect(await readFile(logPath, "utf8")).toContain(
+      "could not start the switchboard through its service (systemctl exited with code 5)",
+    );
+  });
+
   it("falls back to a direct start when systemd-run is missing", async () => {
     const calls: Call[] = [];
     const state = { serving: false };

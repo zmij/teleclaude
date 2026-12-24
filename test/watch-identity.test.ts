@@ -67,8 +67,6 @@ describe("switchboard: watch events for one session by its identity", () => {
       messenger: new Quiet(),
       ownerChatId: 1001,
       canSendTo: () => true,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
     });
     await server.listen(socketPath);

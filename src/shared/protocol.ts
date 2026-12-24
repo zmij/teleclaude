@@ -3376,6 +3376,11 @@ export interface StatusResult {
   permissionRelay?: boolean;
   /** The systemd scope the switchboard runs in (`teleclaude-switchboard-<bot>.scope`), if any. */
   scope?: string;
+  /**
+   * The switchboard runs as its service (`teleclaude service install --switchboard`): started at
+   * boot or login, and restarted by the service manager.
+   */
+  service?: true;
   /** IPC connections (bridges and ctl) and registered sessions. */
   connections?: number;
   sessions?: number;

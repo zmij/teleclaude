@@ -183,8 +183,6 @@ describe("switchboard: the one response policy (fan-out step 6)", () => {
       messenger,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === GROUP,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
       roles: ROLES,
       ownMessages,

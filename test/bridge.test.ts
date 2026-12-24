@@ -21,8 +21,6 @@ describe("bridge", () => {
       messenger: { send: async () => [] },
       ownerChatId: OWNER,
       canSendTo: () => true,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
     });
     await started.listen(socketPath);
     server = started;
