@@ -91,8 +91,6 @@ describe("switchboard IPC: messages between sessions (#225, step 11)", () => {
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
       handOffsDir: path.join(dir, "hand-offs"),
     });

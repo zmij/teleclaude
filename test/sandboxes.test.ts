@@ -151,8 +151,6 @@ describe("sandbox links", () => {
       messenger,
       ownerChatId: OWNER,
       canSendTo: () => true,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       onShutdown: () => {},
       sessions: store.sessions,
       transfersDir: dir,

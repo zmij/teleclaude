@@ -139,9 +139,10 @@ Run it again until it says everything is ready (it exits 0). `teleclaude` is on 
 Claude Code sessions; for a terminal, `/teleclaude install-cli` once writes a launcher to
 `~/.local/bin`.
 
-**Keep the switchboard running.** Other users' sessions can't start your switchboard, so a shared switchboard
-doesn't stop when it is idle. Start it with a session of yours, or run Claude Code as a service
-([Running Claude Code as a service](running-as-a-service.md)) so it is there after a reboot.
+**Keep the switchboard running.** Other users' sessions can't start your switchboard. Once
+started it stays up, idle or not; start it with a session of yours, or run it as a service
+([A bot without sessions](running-as-a-service.md#a-bot-without-sessions)) so it is there after a
+reboot.
 
 ### 3. Each other user: join
 

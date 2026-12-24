@@ -114,8 +114,6 @@ describe("switchboard IPC: trust between sessions", () => {
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === GROUP_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
       roles: ROLES,
       accessOf: (userId) => (userId === OWNER_CHAT ? "owner" : userId === DM_USER ? "dm" : "none"),
@@ -462,8 +460,6 @@ describe("switchboard IPC: trust between sessions", () => {
         messenger: new Quiet(),
         ownerChatId: OWNER_CHAT,
         canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === GROUP_CHAT,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         sessions: store.sessions,
         roles: ROLES,
       });
@@ -582,8 +578,6 @@ describe("switchboard IPC: trust between sessions", () => {
         messenger: new Quiet(),
         ownerChatId: OWNER_CHAT,
         canSendTo: (chatId) => chatId === OWNER_CHAT,
-        idleTimeoutMs: 60_000,
-        onIdle: () => {},
         sessions: store.sessions,
         roles: ROLES,
         sessionTopics: {

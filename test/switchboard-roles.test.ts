@@ -51,8 +51,6 @@ describe("switchboard IPC: roles (docs/design/roles.md)", () => {
       messenger: owner,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
       ...(roles !== undefined && { roles }),
       ...(readInstructions !== undefined && { readInstructions, guidanceCheckMs: 0 }),

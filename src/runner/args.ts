@@ -67,8 +67,11 @@ export const USAGE = `Usage:
       The guided setup: the bot, its owner, the plugin and a session for a project
       folder, run as a service; teleclaude setup --help tells more.
   teleclaude service install|list|status|restart|uninstall ...
-      Run a session as a service: a systemd user unit (Linux) or a launchd agent
-      (macOS); teleclaude service --help tells more.
+      Run a session, or a bot's switchboard, as a service: a systemd user unit (Linux)
+      or a launchd agent (macOS); teleclaude service --help tells more.
+  teleclaude switchboard --bot <name>
+      Run the bot's switchboard in the foreground, of this version: what the service
+      teleclaude service install --switchboard installs runs.
   teleclaude proxy install|login|status|uninstall [--dry-run]
       The Codex proxy (CLIProxyAPI) that lets sessions use Codex (OpenAI) models
       through your ChatGPT account, as a service; teleclaude proxy --help tells more.
@@ -145,6 +148,11 @@ export const SERVICE_USAGE = `Usage:
       Run the session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS) that runs teleclaude run with the config (or claude remote-control),
       now and at each login. Installing again rewrites the file and restarts it.
+  teleclaude service install --switchboard --bot <name> [--path <PATH>] [--dry-run]
+      Run the bot's switchboard as a service, named switchboard-<bot>: up from boot (with
+      linger) or login whether or not a session is attached, started again when it exits,
+      on the plugin version installed now; sessions start it through the service. A
+      switchboard running for the bot is asked to hand over to it.
   teleclaude service list
       The services installed so, with their state.
   teleclaude service status <name>
@@ -153,10 +161,12 @@ export const SERVICE_USAGE = `Usage:
       A graceful restart: the current turn finishes first.
   teleclaude service uninstall <name> [--dry-run]
       Stop it and delete its unit or plist, nothing else (its logs stay).
+      status, restart and uninstall take --switchboard --bot <name> for a switchboard's.
 
 Options of install:
   --config <path>   the runner config (the runner)
   --remote-control  run claude remote-control instead of the runner (no --config)
+  --switchboard     the bot's switchboard (--bot) instead of a session
   --name <name>     the service's name: teleclaude-<name>.service, com.teleclaude.<name>
                     (default: the config's folder, or --dir's)
   --dir <folder>    the service's folder (default: the config's dir:, else its folder)
@@ -193,6 +203,8 @@ export type Parsed =
   | { kind: "custodian"; action: CustodianAction }
   /** `envoy ...`: handed over as they are to the envoy's own bundle, which parses them. */
   | { kind: "envoy"; args: string[] }
+  /** `switchboard --bot <name>`: the bot's switchboard in the foreground (its service runs it). */
+  | { kind: "switchboard"; bot: string }
   | { kind: "mcp"; mcp: McpArgs }
   | { kind: "migrate"; migrate: MigrateArgs };
 
@@ -465,7 +477,7 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
     }
     const eq = arg.indexOf("=");
     const name = eq === -1 ? arg : arg.slice(0, eq);
-    if (installOnly.has(name) && service.action !== "install") {
+    if (installOnly.has(name) && service.action !== "install" && name !== "--bot") {
       return { kind: "error", message: `service ${action}: ${name} is install's` };
     }
     if (arg === "--dry-run") {
@@ -474,6 +486,13 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
     }
     if (arg === "--remote-control") {
       service.remoteControl = true;
+      continue;
+    }
+    if (arg === "--switchboard") {
+      if (service.action === "list") {
+        return { kind: "error", message: "service list: --switchboard is not list's" };
+      }
+      service.switchboard = true;
       continue;
     }
     if (arg === "--codex" || arg === "--no-codex") {
@@ -495,10 +514,58 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
     }
     service[keys[name as keyof typeof keys]] = value;
   }
+  if (service.switchboard === true) {
+    if (service.bot === undefined) {
+      return { kind: "error", message: `service ${action}: --switchboard needs --bot <bot>` };
+    }
+    const other = [
+      service.name !== undefined && (service.action === "install" ? "--name" : "a name"),
+      service.config !== undefined && "--config",
+      service.dir !== undefined && "--dir",
+      service.remoteControl && "--remote-control",
+      service.codex !== undefined && (service.codex ? "--codex" : "--no-codex"),
+      service.extraArgs.length > 0 && "claude's arguments",
+    ].filter((one): one is string => typeof one === "string");
+    if (other.length > 0) {
+      return {
+        kind: "error",
+        message: `service ${action} --switchboard takes no ${other.join(", ")}: the service is switchboard-<bot>`,
+      };
+    }
+    return { kind: "service", service };
+  }
+  if (service.bot !== undefined && service.action !== "install") {
+    return { kind: "error", message: `service ${action}: --bot is install's (or --switchboard's)` };
+  }
   if (service.action !== "install" && service.action !== "list" && service.name === undefined) {
     return { kind: "error", message: `service ${action} takes the service's name` };
   }
   return { kind: "service", service };
+}
+
+/** `switchboard --bot <name>`. */
+function parseSwitchboardArgs(rest: readonly string[]): Parsed {
+  let bot: string | undefined;
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index] as string;
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== "--bot") {
+      return { kind: "error", message: `switchboard: unknown argument "${arg}"` };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === undefined || value === "") {
+      return { kind: "error", message: "switchboard: --bot needs a value" };
+    }
+    bot = value;
+  }
+  if (bot === undefined) {
+    return { kind: "error", message: "switchboard needs --bot <name>" };
+  }
+  return { kind: "switchboard", bot };
 }
 
 export const SETUP_USAGE = `Usage:
@@ -772,6 +839,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
   }
   if (command === "envoy") {
     return { kind: "envoy", args: [...rest] };
+  }
+  if (command === "switchboard") {
+    return parseSwitchboardArgs(rest);
   }
   if (command === "mcp") {
     return parseMcpArgs(rest);

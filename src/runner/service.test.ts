@@ -760,3 +760,218 @@ describe("install with Codex models", () => {
     expect(parseArgs(["service", "status", "x", "--codex"]).kind).toBe("error");
   });
 });
+
+describe("a bot's switchboard as a service (--switchboard)", () => {
+  const unitFile = `${HOME}/.config/systemd/user/teleclaude-switchboard-mybot.service`;
+  const plist = "/Users/alice/Library/LaunchAgents/com.teleclaude.switchboard-mybot.plist";
+  const switchboard = (more: Partial<ServiceArgs> = {}): ServiceArgs => ({
+    action: "install",
+    switchboard: true,
+    bot: "mybot",
+    remoteControl: false,
+    dryRun: false,
+    extraArgs: [],
+    ...more,
+  });
+  /** fakeSystem with the bots' config and a running switchboard to hand over. */
+  const withBots = (system: ReturnType<typeof fakeSystem>) => {
+    const handedOver: string[] = [];
+    system.deps.switchboardBot = async (name) => {
+      if (name === "mybot") {
+        return { name, fileKey: "mybot" };
+      }
+      if (name === "test:tbot") {
+        return { name, fileKey: "test.tbot" };
+      }
+      throw new Error(`no bot "${name}" is configured`);
+    };
+    system.deps.handOver = async (bot) => {
+      handedOver.push(bot);
+      system.ran.push(`hand over ${bot}`);
+      return `the switchboard of ${bot} that was running stopped`;
+    };
+    return { ...system, handedOver };
+  };
+
+  it("parses --switchboard --bot for install, status, restart and uninstall", () => {
+    expect(parseArgs(["service", "install", "--switchboard", "--bot=mybot"])).toEqual({
+      kind: "service",
+      service: {
+        action: "install",
+        switchboard: true,
+        bot: "mybot",
+        remoteControl: false,
+        dryRun: false,
+        extraArgs: [],
+      },
+    });
+    for (const action of ["status", "restart", "uninstall"]) {
+      expect(parseArgs(["service", action, "--bot", "mybot", "--switchboard"])).toMatchObject({
+        kind: "service",
+        service: { action, switchboard: true, bot: "mybot" },
+      });
+    }
+    expect(parseArgs(["service", "install", "--switchboard"])).toMatchObject({
+      kind: "error",
+      message: expect.stringContaining("--bot"),
+    });
+    for (const argv of [
+      ["service", "install", "--switchboard", "--bot=b", "--config=c"],
+      ["service", "install", "--switchboard", "--bot=b", "--name=n"],
+      ["service", "install", "--switchboard", "--bot=b", "--remote-control"],
+      ["service", "install", "--switchboard", "--bot=b", "--", "--model", "x"],
+      ["service", "status", "x", "--switchboard", "--bot=b"],
+      ["service", "list", "--switchboard"],
+      // --bot outside install is --switchboard's only.
+      ["service", "status", "x", "--bot=b"],
+    ]) {
+      expect(parseArgs(argv).kind).toBe("error");
+    }
+  });
+
+  it("parses teleclaude switchboard --bot", () => {
+    expect(parseArgs(["switchboard", "--bot", "mybot"])).toEqual({
+      kind: "switchboard",
+      bot: "mybot",
+    });
+    expect(parseArgs(["switchboard", "--bot=test:tbot"])).toEqual({
+      kind: "switchboard",
+      bot: "test:tbot",
+    });
+    expect(parseArgs(["switchboard"]).kind).toBe("error");
+    expect(parseArgs(["switchboard", "--bot"]).kind).toBe("error");
+    expect(parseArgs(["switchboard", "--bot=b", "--idle-timeout=5"]).kind).toBe("error");
+  });
+
+  it("writes a unit that runs the switchboard through the launcher, restarting it always", async () => {
+    const system = withBots(fakeSystem("linux"));
+    expect(await service(switchboard(), system.deps)).toBe(0);
+    const unit = system.files.get(unitFile) as string;
+    expect(unit).toContain(SERVICE_MARKER);
+    expect(unit).toContain("X-Teleclaude-Service=switchboard-mybot\n");
+    expect(unit).toContain("Description=teleclaude: the switchboard of mybot\n");
+    expect(unit).toContain(`ExecStart=${HOME}/.local/bin/teleclaude switchboard --bot mybot\n`);
+    expect(unit).toContain(`WorkingDirectory=${HOME}\n`);
+    expect(unit).toContain('Environment="TELECLAUDE_SERVICE=systemd"\n');
+    expect(unit).toContain(`Environment="PATH=/usr/bin:${HOME}/.local/bin:/bin:/usr/sbin:/sbin"\n`);
+    expect(unit).toContain("Restart=always\nRestartSec=5\nKillMode=mixed\n");
+    expect(unit).toContain("WantedBy=default.target\n");
+    // The running switchboard hands over once the unit is enabled, before it starts.
+    expect(system.ran.slice(0, 4)).toEqual([
+      "systemctl --user daemon-reload",
+      "systemctl --user enable teleclaude-switchboard-mybot.service",
+      "hand over mybot",
+      "systemctl --user restart teleclaude-switchboard-mybot.service",
+    ]);
+    expect(system.output()).toContain("sessions start it through the service");
+  });
+
+  it("names a test-server bot's service by its file key", async () => {
+    const system = withBots(fakeSystem("linux"));
+    expect(await service(switchboard({ bot: "test:tbot" }), system.deps)).toBe(0);
+    const unit = system.files.get(
+      `${HOME}/.config/systemd/user/teleclaude-switchboard-test.tbot.service`,
+    ) as string;
+    expect(unit).toContain(`ExecStart=${HOME}/.local/bin/teleclaude switchboard --bot test:tbot\n`);
+  });
+
+  it("changes nothing with --dry-run, and hands nothing over", async () => {
+    const system = withBots(fakeSystem("linux"));
+    expect(await service(switchboard({ dryRun: true }), system.deps)).toBe(0);
+    expect(system.files.size).toBe(0);
+    expect(system.ran).toEqual([]);
+    expect(system.handedOver).toEqual([]);
+    expect(system.output()).toContain(
+      "would ask a switchboard of mybot that runs now to hand over",
+    );
+  });
+
+  it("refuses a bot that isn't configured, and an install without the launcher", async () => {
+    const unknown = withBots(fakeSystem("linux"));
+    expect(await service(switchboard({ bot: "nobody" }), unknown.deps)).toBe(2);
+    expect(unknown.errors.join("\n")).toContain('no bot "nobody"');
+    expect(unknown.files.size).toBe(0);
+    const noLauncher = withBots(fakeSystem("linux"));
+    noLauncher.deps.teleclaudeCommand = async () => ({ ok: false, message: "run install-cli" });
+    expect(await service(switchboard(), noLauncher.deps)).toBe(2);
+    expect(noLauncher.files.size).toBe(0);
+  });
+
+  it("keeps switchboard- names to switchboards", async () => {
+    const system = fakeSystem("linux");
+    expect(await service(install({ name: "switchboard-x" }), system.deps)).toBe(2);
+    expect(system.errors.join("\n")).toContain("are switchboards'");
+  });
+
+  it("writes a launchd agent kept alive, handing over before bootstrap", async () => {
+    const system = withBots(
+      fakeSystem("darwin", {
+        answers: (line) =>
+          line.startsWith("launchctl print") ? { code: 113, stdout: "", stderr: "" } : undefined,
+      }),
+    );
+    expect(await service(switchboard(), system.deps)).toBe(0);
+    const text = system.files.get(plist) as string;
+    expect(text).toContain("<string>com.teleclaude.switchboard-mybot</string>");
+    expect(text).toContain(
+      "<string>/Users/alice/.local/bin/teleclaude</string>\n    <string>switchboard</string>\n    <string>--bot</string>\n    <string>mybot</string>",
+    );
+    expect(text).toContain("<key>KeepAlive</key>\n  <true/>");
+    expect(text).toContain("<key>ThrottleInterval</key>\n  <integer>5</integer>");
+    expect(text).toContain(
+      "<string>/Users/alice/Library/Logs/teleclaude-switchboard-mybot.err.log</string>",
+    );
+    expect(system.ran).toEqual([
+      "launchctl print gui/501/com.teleclaude.switchboard-mybot",
+      "hand over mybot",
+      `launchctl bootstrap gui/501 ${plist}`,
+      "launchctl kickstart gui/501/com.teleclaude.switchboard-mybot",
+    ]);
+  });
+
+  it("is listed, shown, restarted and uninstalled by --switchboard --bot or its name", async () => {
+    const installed = withBots(
+      fakeSystem("linux", {
+        answers: (line) =>
+          line.includes("is-active") ? { code: 0, stdout: "active\n", stderr: "" } : undefined,
+      }),
+    );
+    await service(switchboard(), installed.deps);
+    installed.ran.length = 0;
+    expect(await service({ ...switchboard(), action: "list" }, installed.deps)).toBe(0);
+    expect(installed.output()).toContain("switchboard-mybot: active\n");
+
+    installed.ran.length = 0;
+    expect(await service({ ...switchboard(), action: "status" }, installed.deps)).toBe(0);
+    expect(installed.ran[0]).toBe(
+      "systemctl --user status --no-pager --lines=0 teleclaude-switchboard-mybot.service",
+    );
+    expect(installed.output()).toContain(`file: ${unitFile}`);
+
+    installed.ran.length = 0;
+    expect(await service({ ...switchboard(), action: "restart" }, installed.deps)).toBe(0);
+    expect(installed.ran).toEqual([
+      "systemctl --user restart teleclaude-switchboard-mybot.service",
+    ]);
+
+    installed.ran.length = 0;
+    expect(
+      await service(
+        {
+          action: "uninstall",
+          name: "switchboard-mybot",
+          remoteControl: false,
+          dryRun: false,
+          extraArgs: [],
+        },
+        installed.deps,
+      ),
+    ).toBe(0);
+    expect(installed.files.has(unitFile)).toBe(false);
+    expect(installed.ran).toEqual([
+      "systemctl --user disable --now teleclaude-switchboard-mybot.service",
+      "systemctl --user daemon-reload",
+    ]);
+    expect(installed.output()).toContain("sessions start it again when they need it");
+  });
+});

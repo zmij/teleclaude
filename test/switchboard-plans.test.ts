@@ -33,8 +33,6 @@ describe("switchboard plans", () => {
       messenger: new FakeOwner(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       botPlans: () => botPlans(),
       planFact: (fact) => facts.push(fact),
     });

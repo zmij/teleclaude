@@ -38,8 +38,6 @@ describe("switchboard budget facts", () => {
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
       polling: { active: true, async resume() {} },
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       onShutdown: () => {},
       budgetAlerts: () => alertsOn,
     });

@@ -719,9 +719,6 @@ export interface SwitchboardDeps {
   telegram: TelegramPort;
   store: MessageStore;
   socketPath: string;
-  idleTimeoutMs: number;
-  /** Called when the switchboard has been idle long enough to exit. */
-  onIdle: () => void;
   /** Called when a session or ctl asks the switchboard to stop (`/teleclaude restart`). */
   onShutdown?: (requestedBy: string, reason?: string) => void;
   log: (line: string) => void;
@@ -749,6 +746,8 @@ export interface SwitchboardDeps {
   build?: BuildInfo;
   /** The systemd scope the switchboard runs in, if the launcher gave it one. */
   scope?: string;
+  /** Run by its service (`teleclaude service install --switchboard`). */
+  service?: boolean;
   /** The clock for health and uptime (tests fake it). */
   now?: () => number;
   /** Runs the transcriber, and the command it runs (tests fake both). */
@@ -9029,6 +9028,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       ...(permissions.pending > 0 && { pendingPermissions: permissions.pending }),
       ...(bot.permissionRelay && { permissionRelay: true }),
       ...(deps.scope !== undefined && { scope: deps.scope }),
+      ...(deps.service === true && { service: true as const }),
       ...(webhooks !== undefined && {
         watches: [
           ...(webhooks !== undefined ? [webhooks.describe()] : []),
@@ -9916,14 +9916,6 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       updateMenus();
     },
     transcription: () => transcription.state(),
-    idleTimeoutMs: deps.idleTimeoutMs,
-    onIdle: () => {
-      // Scheduled jobs need no session: a switchboard that has some stays up (docs/jobs.md).
-      // So do kept timers (docs/timers.md).
-      if (bot.setupMode || ((bot.jobs?.size ?? 0) === 0 && timers.count() === 0)) {
-        deps.onIdle();
-      }
-    },
     ...(deps.onShutdown !== undefined && { onShutdown: deps.onShutdown }),
     log,
   });

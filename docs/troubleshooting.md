@@ -82,8 +82,9 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
   restarted"), however long ago that was, with what it had changed while attached (watched tags,
   delegation, widget handlers), which the store keeps for it. This covers that session only, not a
   new one. A disconnect or a take-over leaves it detached for good, and drops those changes: run `/teleclaude connect` (any session can
-  always take a bot over). A switchboard with no sessions exits after 15 minutes and starts again on
-  the next connect.
+  always take a bot over). A switchboard stays up with no session attached; one that was stopped
+  starts again on the next connect, or by its service ([A bot without
+sessions](running-as-a-service.md#a-bot-without-sessions)).
 - **After updating teleclaude, or when the switchboard misbehaves:** `/teleclaude restart [bot]`. It
   asks the running switchboard to stop (the status board notes "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
@@ -139,7 +140,7 @@ other project's bot it happened to start.
   `systemctl --user list-units 'teleclaude-switchboard-*'`. `/teleclaude status` says when the switchboard
   runs in its own scope.
 - **Nothing to install:** systemd creates the scope when the switchboard starts and removes it when the
-  switchboard exits (idle timeout, `/teleclaude restart`). Its output still goes to the bot's log file
+  switchboard exits (`/teleclaude restart`, an upgrade). Its output still goes to the bot's log file
   and its OpenTelemetry files, not the journal.
 - **Fallback:** where systemd isn't running (macOS, containers) or `systemd-run` fails, the switchboard
   starts directly, as before; the reason is noted in the bot's log file.
