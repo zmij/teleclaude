@@ -108,6 +108,11 @@ export interface WatchSessionEvent {
     session?: string;
     /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
     role?: string;
+    /**
+     * A session by its identity (an extension's watch the session holds): it
+     * goes to that session alone, held for it while it is away.
+     */
+    identity?: string;
   };
   event: WatchedEvent;
 }

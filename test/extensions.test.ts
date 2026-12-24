@@ -421,6 +421,20 @@ describe("ExtensionHost", () => {
     await extensions.stop();
   });
 
+  it("names the session a watch is held by, by its identity, and refuses a muddled watch", async () => {
+    const { extensions } = await host({ probe: {} });
+    await probe.feed?.emit({ target: "mine", at: 1000, summary: "for one session" });
+    await probe.feed?.emit({ target: "muddled", at: 1001, summary: "for whom?" });
+    expect(delivered).toEqual([
+      {
+        type: "watch-event",
+        watch: expect.objectContaining({ target: "mine", route: "agent", identity: "id-9" }),
+        event: { source: "probe-feed", target: "mine", at: 1000, summary: "for one session" },
+      },
+    ]);
+    await extensions.stop();
+  });
+
   it("posts a deterministic watch with its buttons, and hands presses back", async () => {
     const { extensions } = await host({ probe: { route: "deterministic", chat: -100 } });
     await probe.feed?.emit({

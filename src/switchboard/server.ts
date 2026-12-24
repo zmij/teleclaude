@@ -6346,6 +6346,11 @@ export class SwitchboardServer {
    * is attached; anything else, or when it is gone, to the front desk.
    */
   notifyAttached(event: SessionEvent): void {
+    if (event.type === "watch-event" && event.watch.identity !== undefined) {
+      // A watch a session holds itself: to that session alone, held for it while away.
+      this.#toIdentity(event.watch.identity, event);
+      return;
+    }
     if (BROADCAST_EVENTS.has(event.type)) {
       const all = this.#attachments.attachedAll();
       for (const attached of all) {
@@ -7990,6 +7995,20 @@ export class SwitchboardServer {
       this.#hold(to.identity, { heldEvent: { ...delivered, held: true } });
     }
     return delivered;
+  }
+
+  /**
+   * An event for one session by its identity (an extension's watch it holds itself): written
+   * to it while attached, else held for it, whatever its offline rule says, so no other
+   * session gets what was meant for it.
+   */
+  #toIdentity(identity: string, event: SessionEvent): void {
+    const live = this.#attachedUnder(identity, "");
+    if (live !== undefined) {
+      this.#write(live.connection, { type: "event", event });
+    } else {
+      this.#hold(identity, { heldEvent: event });
+    }
   }
 
   /**
