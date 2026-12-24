@@ -21,6 +21,13 @@ import { CLOSE, WebSocketConnection } from "./websocket.js";
 /** A group's name: what the app's code chose (a room's), a-z, 0-9 and `-`. */
 export const GROUP_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
+/**
+ * What one delivery counts against the bytes-a-second budgets at the least:
+ * the load test found a delivery's cost is mostly per message, not per byte,
+ * below 64KiB (docs/design/app-rooms.md#as-built).
+ */
+export const MIN_DELIVERY_BYTES = 2048;
+
 /** How often sockets are pinged, and their people checked again (the event stream's interval). */
 export const RELAY_KEEPALIVE_MS = 25_000;
 
@@ -88,6 +95,11 @@ export interface RelayStats {
   tickets: number;
   messages: number;
   bytes: number;
+}
+
+/** A delivery's charge against the bytes-a-second budgets. */
+function deliveryCost(text: string): number {
+  return Math.max(MIN_DELIVERY_BYTES, Buffer.byteLength(text));
 }
 
 export class Relay {
@@ -302,7 +314,7 @@ export class Relay {
         (target.to === undefined || connection.user === target.to) &&
         (target.conn === undefined || connection.id === target.conn),
     );
-    if (!this.#spend(app, Buffer.byteLength(text) * targets.length)) {
+    if (!this.#spend(app, deliveryCost(text) * targets.length)) {
       throw new RelayError("rate_limited", "the relay is over its rate for this app");
     }
     this.#deliver(app, targets, text);
@@ -516,7 +528,7 @@ export class Relay {
       from: { user: connection.user, conn: connection.id },
       d: envelope.d,
     });
-    if (!this.#spend(connection.app, Buffer.byteLength(text) * targets.length)) {
+    if (!this.#spend(connection.app, deliveryCost(text) * targets.length)) {
       this.#refuse(connection, "rate_limited", group);
       return;
     }

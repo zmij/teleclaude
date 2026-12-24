@@ -258,22 +258,30 @@ export interface RelayLimits {
 }
 
 /**
- * The defaults, from the loopback load test (docs/design/app-rooms.md#as-built):
- * each with its headroom there.
+ * The defaults, from the loopback load test (docs/design/app-rooms.md#as-built,
+ * where each one's measurement and headroom are written down).
  */
 export const DEFAULT_RELAY_LIMITS: RelayLimits = {
+  // 4x the largest size of the test's matrix (4KiB); 16KiB and 64KiB were measured too.
   maxMessageBytes: 16 * 1024,
+  // 2x a realtime game's 30 a second (120 a second was measured); 2 seconds' worth of burst.
   rate: 60,
   burst: 120,
+  // Nothing was ever left unsent on loopback: 64 messages at the cap, ~8s of a 4KiB 30/s stream.
   sendBufferBytes: 1024 * 1024,
+  // A 32-page group at 30/s each (29k deliveries/s) was measured.
   connectionsPerGroup: 32,
+  // Structural, not load: a few tabs per person, a lobby page watching a few rooms.
   socketsPerPerson: 4,
   groupsPerSocket: 16,
+  // Joins took at most 17ms on loopback; the tunnel's and phones' connect time is unmeasured.
   ticketTtlMs: 30_000,
   admitTimeoutMs: 15_000,
   admissionsPerMinute: 60,
-  appBytesPerSecond: 4 * 1024 * 1024,
-  botBytesPerSecond: 16 * 1024 * 1024,
+  // The bot's: within the measured ~30k deliveries/s and 75MiB/s at about a third of a core
+  // (a delivery counts at least 2KiB); an app gets a quarter of it.
+  appBytesPerSecond: 16 * 1024 * 1024,
+  botBytesPerSecond: 64 * 1024 * 1024,
 };
 
 /** A BotFather Mini App short name. */
