@@ -302,8 +302,14 @@ owner's decision**, not the visitor's standing: an app whose owner allows models
 cause model runs, on the owner's account.
 
 This differs from what [#599](https://github.com/zmij/teleclaude/pull/599) built, where people with
-app-level access never reach a model (`ai_not_allowed`). Under this model that refusal is the
-default of an app whose owner hasn't allowed model use for guests, not a rule of the bot.
+app-level access never reach a model (`ai_not_allowed`). Under this model (decided) that refusal
+is the default of an app whose owner hasn't allowed model use for guests, not a rule of the bot:
+
+- an app is closed to models for app-only guests unless its manifest opens it (`models: guests`,
+  say), on its owner's account;
+- people with DM or group access keep model access as now;
+- an app published by someone other than the operator may open it only as far as its tenant's
+  template allows, as with `env`: an app's owner never spends a plan that isn't theirs.
 
 ## What this settles
 
@@ -370,12 +376,13 @@ The owner's answers so far (23 December 2026):
 13. **Tenants are created both by the operator and by self-service.** The bot's own administration
     and self-service are special kinds of tenants. New tenants come from templates (one or several),
     each with the plans its sessions may use.
+14. **Model use for an app's guests is the app owner's choice**, off by default, declared in the
+    manifest and charged to the owner, within what the tenant's template allows; #599's
+    `ai_not_allowed` becomes that default.
 
 ## Open questions
 
 1. **Ending a tenant:** how long its data is kept after it ends, and whether it can be exported
    first.
-2. **Guests of an app that allows models:** confirm that #599's `ai_not_allowed` becomes the app
-   owner's default rather than the bot's rule.
-3. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
+2. **Shared knowledge across tenants:** whether anything (a pretrained spam classifier, shared
    facts) may be learnt from several tenants' data, and on whose consent.
