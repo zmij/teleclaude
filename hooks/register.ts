@@ -93,6 +93,7 @@ import {
   roleStanding,
   toolVerdict,
 } from "./role-guidance";
+import { noAnswer, serverReplyOf } from "./server-call";
 import { type DoctorCheckView, formatDoctor, olderBuildHint, shortAge } from "./status-format";
 
 /**
@@ -7967,6 +7968,37 @@ async function registerServerTools($: EngineInterface): Promise<void> {
 }
 
 /**
+ * Runs one `teleclaude mcp call`: its output, or why it could not be waited on. A tool that makes
+ * a Telegram message (`sends`) waits as long as the switchboard's send takes: an album's upload
+ * takes what the files and the network need, and a call cut off by the clock reads as a failure
+ * the session retries into a duplicate. Its child is spawned, which has no timeout of its own (an
+ * interrupt still ends it); the send itself is bounded by the switchboard's Telegram client. The
+ * other tools keep `$.process.run` and its default timeout.
+ */
+async function runServerCall(
+  $: EngineInterface,
+  argv: string[],
+  stdin: string,
+  sends: boolean,
+): Promise<{ stdout: string } | { error: string }> {
+  try {
+    if (!sends) {
+      const run = await $.process.run(argv, { stdin });
+      return { stdout: String(run.stdout) };
+    }
+    let stdout = "";
+    for await (const chunk of $.process.spawn({ argv, input: stdin })) {
+      if (chunk.stream === "stdout") {
+        stdout += chunk.text;
+      }
+    }
+    return { stdout };
+  } catch (error) {
+    return { error: spawnError(error) };
+  }
+}
+
+/**
  * One call of a server tool: its input, with a helper agent's bot (and the chat of the message it
  * handles), passed to `teleclaude mcp call` as this session. The server fills in the latest chat
  * the mod keeps (keepLatestChat).
@@ -8054,19 +8086,14 @@ async function serverCall(
     ...(prepared?.by !== undefined ? [`--by=${prepared.by}`] : []),
     ...(prepared?.latest !== undefined ? [`--latest=${JSON.stringify(prepared.latest)}`] : []),
   );
-  let reply: {
-    ok?: boolean;
-    text?: string;
-    isError?: boolean;
-    message?: string;
-    metered?: { bot?: string; error?: string };
-  };
-  try {
-    const run = await $.process.run(argv, { stdin: JSON.stringify(input) });
-    reply = JSON.parse(String(run.stdout).trim().split("\n").pop() ?? "{}");
-  } catch (error) {
+  const sends = SERVER_TOOLS_METERED.has(name);
+  const ran = await runServerCall($, argv, JSON.stringify(input), sends);
+  const reply = "stdout" in ran ? serverReplyOf(ran.stdout) : undefined;
+  if (reply === undefined) {
     pool?.restore(meter);
-    return { deny: `teleclaude: ${spawnError(error)}` };
+    const why = "error" in ran ? ran.error : "it ended without one";
+    // Without Node nothing ran, so nothing was sent.
+    return { deny: noAnswer(name, why, sends && why !== NODE_MISSING) };
   }
   if (pool !== undefined) {
     const metered = reply.metered;
