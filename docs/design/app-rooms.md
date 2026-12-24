@@ -1,6 +1,9 @@
 # App rooms: exact membership and a page-to-page relay
 
-Status: a design for discussion (24 December 2026); nothing is built. It adds **rooms** to
+Status: designed 24 December 2026; steps 1 to 3 of the [order of work](#order-of-work) are built
+(the relay, rooms in the SDK, the load test on loopback and the limits set from it): see
+[As built](#as-built). The example game, relay events, the router, and the live tests through the
+tunnel and on phones are not done. It adds **rooms** to
 [Mini Apps](../apps.md): a set of people the app's code names, the pages they have open, and a
 WebSocket relay that carries messages between those pages. Rooms are a feature of the Mini App
 SDK (the page library and the server code's SDK); the switchboard adds one small, generic piece,
@@ -331,6 +334,126 @@ switchboard won't. The WebSocket relay is the fallback that fits behind the tunn
    tried on real phones.
 5. **Relay events for the app's code**, and the SDK's room events on them.
 6. **The relay through the tenants' router**, with its Mini Apps step.
+
+## As built
+
+Steps 1 to 3, as built (24 December 2026). The code: `src/switchboard/websocket.ts` (the
+WebSocket server), `src/switchboard/relay.ts` (the relay), `AppsHttp.upgrade` and the listener's
+`upgrade` event, the `relay` wire call (`AppsService`), `src/command-sdk/rooms.ts` (`tc.rooms`),
+`app.rooms` in the page library (`src/switchboard/app-sdk.ts`), the load test in `test/load/`
+(run with `node scripts/relay-load.mjs`). The user guide's section is
+[Rooms](../apps.md#rooms).
+
+### Where it differs from the design
+
+- **No `rooms: true` in the manifest.** The ready-made routes are one code route of the app's own
+  whose handler is `tc.rooms.serve()`: it answers the page library's `{op: "join", room}` and
+  `{op: "mine"}`. The page library asks a route named `rooms` unless told another. Declaring
+  SDK-run routes in the manifest would need a handler the switchboard runs from the SDK rather
+  than the app's files; one line of the app's own code does the same.
+- **`tc.rooms.join` answers a refusal itself** (403 `not_member`, 404 `no_room`, through
+  `tc.answer`) and resolves `undefined`, so `return tc.rooms.join(name)` is a whole join route.
+- **A message over the size cap closes the socket** (1009, from the frame's header, before its
+  payload is read), as RFC 6455 has it; the page library checks the size before sending and
+  reports `too_large` on `onState`, so only a page that bypasses it is closed. The relay sends no
+  `too_large` frame.
+- **More refusals and reasons**: errors `bad_ticket`, `bad_request`, `no_target` (a `to` or
+  `conn` not in the group), `too_many` (sockets per person, groups per socket), `full`
+  (connections per group); `closed` with `left` too. A socket's own close codes: 4001 (no valid
+  ticket first, or none in `admit-timeout`), 4003 (access lost, the app discarded or moved), 4008
+  (`slow`), 4009 (no pong), 1012 (restart), 1008 (too many sockets), 1009 (too large), and
+  1002/1003/1007 for protocol errors, binary frames and bad UTF-8.
+- **An eviction or a leave ends the group, not the socket**: it stays open for the page's other
+  groups or a new ticket. Access loss closes the whole socket.
+- **Frames**: `admitted` also carries the person and the limits the page library checks against;
+  `presence` carries the group's whole list (`connections`) and who `joined` or `left`.
+- **The signalling helper** is `room.direct(conn, {iceServers, timeoutMs})`: the smaller
+  connection id offers a data channel, offer, answer and ICE candidates go through the room
+  (hidden from `onMessage`), and when no channel opens within `timeoutMs` (5 seconds by default,
+  the app's to change: not measured) or the WebView has no `RTCPeerConnection`, it answers the
+  relay instead, behind the same `{kind, send, onMessage, close}`.
+- **Expiry**: a room has none unless `expires` is given; there is no app-wide default or maximum.
+- **The bytes budgets count each delivery as at least 2KiB**, because the load test found the
+  relay's cost is per message, not per byte, below 64KiB (below).
+- **Observability**: admissions are logged (`apps.relay_ticket`, `apps.relay_admitted`: the app and
+  group, never contents) and counted (`teleclaude.relay.messages`, `.bytes`, `.admissions`,
+  `.refusals` by reason, `.closures` by reason, the `.connections` gauge). The relay's calls have
+  no spans of their own yet.
+- **The upgrade needs an `Origin`**: the app's own, or `null` for a sandboxed app. Browsers always
+  send one; a client that sends none is refused.
+
+### The load test
+
+On loopback, on the development machine (Intel Core i7-12700H, 20 threads, Linux 7.0, Node.js 24):
+the relay and its WebSocket server in a process of their own on a plain `node:http` listener (the
+same code the webhook listener hands its upgrades to; admission through a code route is not part
+of it), and the pages as Node.js's own `WebSocket` client in another process. Groups of two pages,
+each sending 30 messages a second to the other, spread over the second; 3 seconds of warm-up, then
+20 seconds measured. The relay's caps were raised out of the way. Latency is from the send to the
+other page's `onmessage`, both in the client process. CPU is the relay process's, as a share of one
+core. The event-loop delay is past the 10ms timer of `monitorEventLoopDelay`. Nothing was lost in
+any of these runs, and no socket ever held unsent bytes (sampled every 20ms).
+
+| Groups | Size | Deliveries/s | Latency p50 / p95 / p99 / max (ms) | CPU | RSS (idle 58MiB) | Loop delay p99 | Join p50 / max |
+| -----: | ---: | -----------: | ---------------------------------- | --: | ---------------: | -------------: | -------------- |
+|      1 |  64B |           59 | 1.04 / 1.36 / 1.48 / 1.80          |  4% |            66MiB |          1.8ms | 5.8 / 5.8ms    |
+|      1 | 512B |           59 | 0.99 / 1.36 / 1.49 / 1.68          |  4% |            68MiB |          1.8ms | 3.7 / 3.7ms    |
+|      1 | 4KiB |           59 | 1.02 / 1.43 / 1.62 / 3.03          |  4% |            71MiB |          1.8ms | 3.0 / 3.0ms    |
+|      5 |  64B |          296 | 0.76 / 1.11 / 1.27 / 2.40          |  6% |            69MiB |          1.8ms | 1.2 / 3.2ms    |
+|      5 | 512B |          297 | 0.71 / 1.09 / 1.35 / 2.12          |  6% |            71MiB |          1.8ms | 1.3 / 2.9ms    |
+|      5 | 4KiB |          297 | 0.83 / 1.26 / 1.61 / 2.27          |  7% |            72MiB |          1.9ms | 1.0 / 2.9ms    |
+|     20 |  64B |         1187 | 0.83 / 1.44 / 1.85 / 2.90          | 10% |            71MiB |          1.8ms | 0.6 / 3.0ms    |
+|     20 | 512B |         1188 | 0.85 / 1.41 / 1.65 / 2.24          | 10% |            71MiB |          1.8ms | 0.6 / 3.1ms    |
+|     20 | 4KiB |         1206 | 0.21 / 0.28 / 0.35 / 1.05          |  6% |            72MiB |          1.1ms | 0.6 / 3.0ms    |
+|     50 |  64B |         2969 | 0.97 / 2.16 / 2.59 / 6.70          | 14% |            74MiB |          1.8ms | 0.6 / 2.9ms    |
+|     50 | 512B |         2972 | 0.86 / 2.07 / 2.59 / 4.06          | 15% |            76MiB |          1.8ms | 0.5 / 2.8ms    |
+|     50 | 4KiB |         2975 | 0.86 / 2.13 / 2.90 / 4.61          | 23% |            82MiB |          1.7ms | 0.5 / 2.8ms    |
+
+Past the plan, to find the headroom (15 seconds measured each):
+
+| Run                              | Deliveries/s | Latency p50 / p99 (ms) |  CPU |    RSS | Loop delay p99 |
+| -------------------------------- | -----------: | ---------------------- | ---: | -----: | -------------: |
+| 50 groups, 512B, 120/s each way  |       12 030 | 0.35 / 1.15            |  32% |  77MiB |          1.2ms |
+| 50 groups, 4KiB, 120/s each way  |       12 007 | 0.30 / 0.80            |  27% |  81MiB |          1.1ms |
+| 200 groups, 512B, 30/s           |       12 005 | 0.37 / 1.03            |  32% |  77MiB |          1.2ms |
+| 20 groups, 16KiB, 30/s           |         1187 | 1.08 / 3.16            |  24% |  82MiB |          1.8ms |
+| 20 groups, 64KiB, 30/s (75MiB/s) |         1186 | 1.50 / 3.87            |  35% | 160MiB |          1.6ms |
+| 20 groups, 256KiB, 30/s          |         1106 | 296 / 5931 (lost 133)  | 118% | 183MiB |          300ms |
+| 1 group of 8 pages, 512B, 30/s   |         1663 | 0.98 / 1.80            |   9% |  71MiB |          1.8ms |
+| 1 group of 32 pages, 512B, 30/s  |       29 363 | 6.49 / 9.96            |  32% |  75MiB |          6.1ms |
+| 1 group of 32 pages, 4KiB, 30/s  |       29 363 | 6.40 / 9.55            |  32% | 108MiB |          6.4ms |
+
+At 256KiB the client process saturated as well (108% CPU), so that row is the end of the
+measurement rather than the relay's limit. The latency falls as the load rises (a busier core
+sleeps less), so the light rows' ~1ms is mostly wake-up time. A delivery's cost is close to per
+message up to 64KiB: 29k deliveries a second cost the same at 512B and 4KiB (15 and 115MiB/s).
+
+With the defaults below (`--caps=defaults`), 50 groups of 4KiB at 30/s went through with nothing
+refused (12MiB/s, under one app's 16MiB/s), and at 60/s the app's budget held it at 16.2MiB/s,
+refusing the rest with `rate_limited`.
+
+### The limits set from it
+
+| Limit (`apps.relay`)                                               |   Default | Why                                                                                                                                                                                      |
+| ------------------------------------------------------------------ | --------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max-message`                                                      |     16KiB | 4x the largest size of the plan (4KiB); 16KiB and 64KiB were measured with low latency. Game state that needs more is past what JSON at 30/s is for.                                     |
+| `rate`, `burst`                                                    |   60, 120 | 2x a realtime game's 30/s; 120/s per page was measured at 50 groups (12k deliveries/s, a third of a core). The burst is 2 seconds' worth, for a page catching up after a stall.          |
+| `send-buffer`                                                      |      1MiB | Nothing was ever left unsent on loopback; this is 64 messages at the size cap, or about 8 seconds of a 4KiB 30/s stream, before a page is closed as `slow`.                              |
+| `connections-per-group`                                            |        32 | A 32-page group at 30/s each (29k deliveries/s, p99 10ms) was measured; the bytes budgets bound such a group well before it.                                                             |
+| `bot-bytes-per-second`                                             |     64MiB | Within the measured ~30k deliveries/s (small messages, counted at 2KiB each) and 75MiB/s (64KiB messages), each at about a third of a core: the switchboard's other work keeps the rest. |
+| `app-bytes-per-second`                                             |     16MiB | A quarter of the bot's, so one app can't starve the others; the plan's whole top row (50 duels of 4KiB) fits in it.                                                                      |
+| `ticket-ttl`, `admit-timeout`                                      |  30s, 15s | Joins took at most 17ms on loopback; the tunnel's and phones' connect times are **not measured**, so these are generous until the live test.                                             |
+| `sockets-per-person`, `groups-per-socket`, `admissions-per-minute` | 4, 16, 60 | Not load limits: a few tabs per person, a lobby page watching a few rooms, a join a second.                                                                                              |
+
+### Not measured here
+
+- **The tunnel**: its added latency, whether WebSocket upgrades pass through it, and its connect
+  time (which the ticket's lifetime should be set from). Nothing here went through a tunnel.
+- **Real phones** on mobile networks, inside Telegram on iOS and Android: network changes,
+  WebViews' WebSocket and WebRTC, how a game feels. The WebRTC helper (`direct`) has not run in a
+  browser at all; its relay fallback is what the tests cover.
+- **Other traffic meanwhile**: the load test ran the relay alone, not beside Telegram polling and
+  other apps' requests in one switchboard.
 
 ## Decisions
 

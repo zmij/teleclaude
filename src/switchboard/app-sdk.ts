@@ -403,6 +403,336 @@ export async function connect(options = {}) {
       },
     },
   };
+  // Rooms (docs/apps.md#rooms): one WebSocket to the relay (_tc/relay) for
+  // every room the page joined. A room's ticket comes from the app's rooms
+  // route; the socket reconnects by itself and rejoins through that route.
+  const relayUrl = () => {
+    const url = new URL(mount + "_tc/relay", location.href);
+    url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
+    return url.href;
+  };
+  const relay = { ws: undefined, opening: undefined, rooms: new Map(), queue: Promise.resolve(), pending: undefined, backoff: 1000, limits: undefined };
+  const RTC_KEY = "_tc_rtc";
+  const byteLength = (text) => new TextEncoder().encode(text).length;
+  const relayOpen = () => {
+    if (relay.ws && relay.ws.readyState === 1) return Promise.resolve(relay.ws);
+    if (relay.opening) return relay.opening;
+    relay.opening = new Promise((resolve, reject) => {
+      const ws = new WebSocket(relayUrl());
+      ws.onopen = () => {
+        relay.ws = ws;
+        relay.opening = undefined;
+        relay.backoff = 1000;
+        resolve(ws);
+      };
+      ws.onerror = () => {};
+      ws.onclose = (event) => {
+        if (relay.opening && relay.ws !== ws) {
+          relay.opening = undefined;
+          reject(new AppError("unavailable", 0, "the relay refused the connection"));
+          return;
+        }
+        relayClosed(ws, event.code, event.reason);
+      };
+      ws.onmessage = (event) => {
+        let message;
+        try { message = JSON.parse(event.data); } catch (_error) { return; }
+        relayMessage(message);
+      };
+    });
+    return relay.opening;
+  };
+  const relayMessage = (message) => {
+    const room = message.group !== undefined ? relay.rooms.get(message.group) : undefined;
+    const pending = relay.pending;
+    if (message.t === "admitted") {
+      if (message.limits) relay.limits = message.limits;
+      if (pending && pending.group === message.group) {
+        relay.pending = undefined;
+        pending.resolve(message);
+      }
+      return;
+    }
+    if (message.t === "error") {
+      if (pending && ["bad_ticket", "too_many", "full", "not_admitted", "bad_request"].includes(message.code) && (message.group === undefined || message.group === pending.group)) {
+        relay.pending = undefined;
+        pending.reject(new AppError(message.code, 0, message.code));
+        return;
+      }
+      if (room) room._state("error", { code: message.code });
+      else for (const each of relay.rooms.values()) each._state("error", { code: message.code });
+      return;
+    }
+    if (!room) return;
+    if (message.t === "msg") room._message(message);
+    else if (message.t === "presence") room._presence(message.connections);
+    else if (message.t === "closed") room._closed(message.reason);
+  };
+  // The socket went: every room still wanted rejoins (after a back-off), but
+  // for the reasons that end it (the app gone, access lost).
+  const relayClosed = (ws, code, reason) => {
+    if (relay.ws !== ws) return;
+    relay.ws = undefined;
+    if (relay.pending) {
+      relay.pending.reject(new AppError("unavailable", 0, "the relay connection closed"));
+      relay.pending = undefined;
+    }
+    const final = code === 4003;
+    for (const room of [...relay.rooms.values()]) {
+      if (final) room._closed(reason || "access");
+      else room._state("reconnecting", { reason: reason || "dropped" });
+    }
+    if (!final && relay.rooms.size > 0) {
+      const wait = relay.backoff;
+      relay.backoff = Math.min(relay.backoff * 2, 30000);
+      setTimeout(() => {
+        for (const room of [...relay.rooms.values()]) room._rejoin();
+      }, wait);
+    }
+  };
+  // One admission at a time on the socket: its answer is the next admitted (or refusal).
+  const relayAdmit = (group, ticket) => {
+    const run = relay.queue.then(async () => {
+      const ws = await relayOpen();
+      return new Promise((resolve, reject) => {
+        relay.pending = { group, resolve, reject };
+        ws.send(JSON.stringify({ t: "admit", ticket }));
+      });
+    });
+    relay.queue = run.catch(() => {});
+    return run;
+  };
+  const openRoom = (name, joinOptions) => {
+    const messageListeners = new Set();
+    const presenceListeners = new Set();
+    const stateListeners = new Set();
+    const rtcListeners = new Set();
+    const call = (listeners, ...args) => {
+      for (const listener of [...listeners]) {
+        try { listener(...args); } catch (_error) { /* a listener's own failure */ }
+      }
+    };
+    const ask = () => app.api.call(joinOptions.route || "rooms", joinOptions.body || { op: "join", room: name });
+    let wanted = true;
+    let rejoining = false;
+    const room = {
+      name,
+      self: undefined,
+      members: [],
+      meta: undefined,
+      connected: [],
+      state: "connecting",
+      send(data, target = {}) {
+        if (room.state !== "open" || !relay.ws) {
+          room._state("error", { code: "not_connected" });
+          return false;
+        }
+        const envelope = { t: "send", group: name, d: data === undefined ? null : data };
+        if (target.to !== undefined) envelope.to = target.to;
+        if (target.conn !== undefined) envelope.conn = target.conn;
+        const text = JSON.stringify(envelope);
+        if (relay.limits && byteLength(text) > relay.limits.maxMessageBytes) {
+          room._state("error", { code: "too_large" });
+          return false;
+        }
+        relay.ws.send(text);
+        return true;
+      },
+      onMessage(callback) {
+        messageListeners.add(callback);
+        return () => messageListeners.delete(callback);
+      },
+      onPresence(callback) {
+        presenceListeners.add(callback);
+        return () => presenceListeners.delete(callback);
+      },
+      onState(callback) {
+        stateListeners.add(callback);
+        return () => stateListeners.delete(callback);
+      },
+      close() {
+        if (!wanted) return;
+        wanted = false;
+        relay.rooms.delete(name);
+        if (relay.ws && relay.ws.readyState === 1) relay.ws.send(JSON.stringify({ t: "leave", group: name }));
+        room._state("closed", { reason: "left" });
+        if (relay.rooms.size === 0 && relay.ws) relay.ws.close(1000, "done");
+      },
+      // A direct WebRTC connection to one of the room's connections, signalled
+      // through the room; falls back to the relay when it doesn't connect in time.
+      direct(peer, directOptions = {}) {
+        return direct(room, peer, directOptions, rtcListeners);
+      },
+      _message(message) {
+        const data = message.d;
+        if (data && typeof data === "object" && data[RTC_KEY] !== undefined && message.from && message.from.conn) {
+          call(rtcListeners, data[RTC_KEY], message.from);
+          return;
+        }
+        call(messageListeners, data, message.from);
+      },
+      _presence(connections) {
+        room.connected = peopleOf(connections);
+        call(presenceListeners, room.connected);
+      },
+      _state(state, detail) {
+        if (state !== "error") room.state = state;
+        call(stateListeners, state, detail || {});
+      },
+      _closed(reason) {
+        if (reason === "slow" || reason === "restart") {
+          // Not an end: the room rejoins and resyncs.
+          room._state("reconnecting", { reason });
+          setTimeout(() => room._rejoin(), 1000);
+          return;
+        }
+        wanted = false;
+        relay.rooms.delete(name);
+        room._state("closed", { reason });
+      },
+      async _rejoin() {
+        if (!wanted || rejoining) return;
+        rejoining = true;
+        try {
+          await admit(await ask());
+          room._state("rejoined");
+        } catch (error) {
+          if (error && ["not_member", "no_room", "forbidden", "unauthorized", "not_found", "gone"].includes(error.code)) {
+            room._closed(error.code);
+          } else {
+            room._state("reconnecting", { reason: "retry" });
+            setTimeout(() => room._rejoin(), relay.backoff);
+            relay.backoff = Math.min(relay.backoff * 2, 30000);
+          }
+        } finally {
+          rejoining = false;
+        }
+      },
+    };
+    const admit = async (answer) => {
+      if (!answer || typeof answer.ticket !== "string") throw new AppError("server", 0, "the rooms route gave no ticket");
+      room.members = answer.members || [];
+      room.meta = answer.meta;
+      relay.rooms.set(name, room);
+      const admitted = await relayAdmit(name, answer.ticket);
+      room.self = { user: admitted.user, conn: admitted.conn };
+      room.connected = peopleOf(admitted.connections);
+      room.state = "open";
+      call(presenceListeners, room.connected);
+    };
+    return { room, ask, admit };
+  };
+  const peopleOf = (connections) => {
+    const people = new Map();
+    for (const connection of connections || []) {
+      const seen = people.get(connection.user);
+      if (seen) {
+        seen.conns.push(connection.conn);
+        seen.since = Math.min(seen.since, connection.since);
+      } else {
+        people.set(connection.user, { user: connection.user, conns: [connection.conn], since: connection.since });
+      }
+    }
+    return [...people.values()];
+  };
+  // WebRTC through the room's signalling, with the relay as the fallback: the
+  // smaller connection id offers; both sides agree on the same transport.
+  const direct = (room, peer, directOptions, rtcListeners) =>
+    new Promise((resolve) => {
+      const viaRelay = () => {
+        const listeners = new Set();
+        const stop = room.onMessage((data, from) => {
+          if (from && from.conn === peer) for (const listener of [...listeners]) listener(data);
+        });
+        return {
+          kind: "relay",
+          send: (data) => room.send(data, { conn: peer }),
+          onMessage(callback) { listeners.add(callback); return () => listeners.delete(callback); },
+          close() { stop(); listeners.clear(); },
+        };
+      };
+      const Peer = globalThis.RTCPeerConnection;
+      if (!Peer || !room.self) {
+        resolve(viaRelay());
+        return;
+      }
+      const pc = new Peer({ iceServers: directOptions.iceServers || [] });
+      const offering = room.self.conn < peer;
+      let settled = false;
+      const signal = (payload) => room.send({ [RTC_KEY]: payload }, { conn: peer });
+      const listener = (payload, from) => {
+        if (from.conn !== peer) return;
+        (async () => {
+          if (payload.description) {
+            await pc.setRemoteDescription(payload.description);
+            if (payload.description.type === "offer") {
+              await pc.setLocalDescription(await pc.createAnswer());
+              signal({ description: pc.localDescription });
+            }
+          } else if (payload.candidate) {
+            await pc.addIceCandidate(payload.candidate);
+          }
+        })().catch(() => {});
+      };
+      rtcListeners.add(listener);
+      const finish = (transport) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        rtcListeners.delete(listener);
+        if (transport.kind === "relay") {
+          try { pc.close(); } catch (_error) { /* closed already */ }
+        }
+        resolve(transport);
+      };
+      const timer = setTimeout(() => finish(viaRelay()), directOptions.timeoutMs || 5000);
+      pc.onicecandidate = (event) => {
+        if (event.candidate) signal({ candidate: event.candidate });
+      };
+      const useChannel = (channel) => {
+        channel.onopen = () => {
+          const listeners = new Set();
+          channel.onmessage = (event) => {
+            let data;
+            try { data = JSON.parse(event.data); } catch (_error) { return; }
+            for (const each of [...listeners]) each(data);
+          };
+          finish({
+            kind: "webrtc",
+            send: (data) => { channel.send(JSON.stringify(data)); return true; },
+            onMessage(callback) { listeners.add(callback); return () => listeners.delete(callback); },
+            close() { listeners.clear(); try { pc.close(); } catch (_error) { /* closed already */ } },
+          });
+        };
+      };
+      if (offering) {
+        useChannel(pc.createDataChannel("tc"));
+        pc.createOffer()
+          .then((offer) => pc.setLocalDescription(offer))
+          .then(() => signal({ description: pc.localDescription }))
+          .catch(() => finish(viaRelay()));
+      } else {
+        pc.ondatachannel = (event) => useChannel(event.channel);
+      }
+    });
+  app.rooms = {
+    async join(name, joinOptions = {}) {
+      const existing = relay.rooms.get(name);
+      if (existing) return existing;
+      const { room, ask, admit } = openRoom(name, joinOptions);
+      try {
+        await admit(await ask());
+      } catch (error) {
+        relay.rooms.delete(name);
+        throw error;
+      }
+      return room;
+    },
+    async mine(mineOptions = {}) {
+      const answer = await app.api.call(mineOptions.route || "rooms", { op: "mine" });
+      return (answer && answer.rooms) || [];
+    },
+  };
   if (options.reload === "auto" || options.onVersion) {
     // A new version arrives as a "version" event on the "_version" channel;
     // while the stream is down, _tc/version is asked every 3 s instead.
@@ -549,6 +879,79 @@ export interface TeleclaudeApp extends AppContext {
     theme(): Record<string, string>;
     onTheme(callback: () => void): () => void;
   };
+  /**
+   * Rooms (docs/apps.md#rooms): pages of the people the app's server code
+   * put in a room, talking through the switchboard's relay (one WebSocket
+   * for all the page's rooms). join asks the app's rooms route (default
+   * "rooms", a code route that answers with tc.rooms.serve()) for a ticket;
+   * refusals reject with an AppError (not_member, no_room, ...).
+   */
+  rooms: {
+    join(name: string, options?: { route?: string; body?: unknown }): Promise<AppRoom>;
+    /** The rooms this person is in (after a reload, say). */
+    mine(options?: { route?: string }): Promise<RoomInfo[]>;
+  };
+}
+
+/** A person's open pages in a room. */
+export interface RoomPresence {
+  user: number;
+  conns: string[];
+  since: number;
+}
+
+export interface RoomInfo {
+  name: string;
+  members: number[];
+  meta: unknown;
+  expires: number | null;
+  connected: RoomPresence[];
+}
+
+/** Who sent a room's message: a page (its person and connection), or the app's server code. */
+export type RoomSender = { user: number; conn: string } | { app: true };
+
+/**
+ * open; reconnecting (dropped, slow, a restart: it rejoins by itself); rejoined (resync
+ * your state); closed (detail.reason: left, evicted, access, not_member, no_room, ...);
+ * error (detail.code: rate_limited, too_large, not_connected, no_target, ...: nothing was sent).
+ */
+export type RoomState = "open" | "reconnecting" | "rejoined" | "closed" | "error";
+
+/** A transport to one connection of a room: WebRTC when it connected, the relay otherwise. */
+export interface DirectChannel {
+  readonly kind: "webrtc" | "relay";
+  send(data: unknown): boolean;
+  onMessage(callback: (data: unknown) => void): () => void;
+  close(): void;
+}
+
+export interface AppRoom {
+  readonly name: string;
+  readonly self: { user: number; conn: string };
+  readonly members: number[];
+  readonly meta: unknown;
+  /** Who is connected now, from the relay. */
+  readonly connected: RoomPresence[];
+  readonly state: "connecting" | "open" | "reconnecting" | "rejoined" | "closed";
+  /**
+   * Any JSON value, to everyone else in the room, one person's pages (to) or
+   * one connection (conn). Never throws: false, with an "error" state, when
+   * it can't go (too large, not connected).
+   */
+  send(data: unknown, target?: { to?: number; conn?: string }): boolean;
+  /** What others sent: another person's input, so validate it and show it as text. */
+  onMessage(callback: (data: unknown, from: RoomSender) => void): () => void;
+  onPresence(callback: (connected: RoomPresence[]) => void): () => void;
+  onState(callback: (state: RoomState, detail: { reason?: string; code?: string }) => void): () => void;
+  /** Leaves the room (it stays, for the app's code to close). */
+  close(): void;
+  /**
+   * A direct WebRTC data channel to one of the room's connections, signalled
+   * through the room, with STUN servers of the app's choosing; the relay when it
+   * doesn't connect within timeoutMs (default 5000) or the WebView has no WebRTC.
+   */
+  direct(conn: string, options?: { iceServers?: RTCIceServer[]; timeoutMs?: number }): Promise<DirectChannel>;
 }
 
 export interface ImageGenerateOptions {

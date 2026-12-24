@@ -105,6 +105,8 @@ interface InlineSlot {
 export interface AppRunContext {
   /** An event to the app's open pages (`app_push`'s arguments); throws why not. */
   push(args: Record<string, unknown>): Promise<unknown>;
+  /** The app rooms' relay (`op`: admit, evict, connections, send; docs/design/app-rooms.md); throws why not. */
+  relay(args: Record<string, unknown>): Promise<unknown>;
   /**
    * The path of the app's own kept model result's file (`index` 0-based), for `media`;
    * undefined when there is none: another app's, unknown, no longer kept, or out of range.
@@ -140,10 +142,10 @@ interface AppSlot {
  * person is in a chat with it, so nothing that needs one (prompts, dialogues,
  * callback buttons); nothing of the bot's beyond that.
  */
-const APP_RUN_CALLS: readonly string[] = ["answer", "appPush", "send", "media", "log"];
+const APP_RUN_CALLS: readonly string[] = ["answer", "appPush", "relay", "send", "media", "log"];
 
 /** The calls only app-request runs make. */
-const APP_ONLY_CALLS: readonly string[] = ["answer", "appPush"];
+const APP_ONLY_CALLS: readonly string[] = ["answer", "appPush", "relay"];
 
 /** The name an app's server code runs under: its folder (and database) and logs (never a command's or a job's). */
 export function appRunName(app: string): string {
@@ -1246,7 +1248,7 @@ export class CodeCommands {
       const slot = target.app;
       if (!APP_RUN_CALLS.includes(call) || slot === undefined) {
         throw new CallError(
-          `${call} is not for an app's server code: it may answer, push its app's events (appPush), send, media and log`,
+          `${call} is not for an app's server code: it may answer, push its app's events (appPush), use its relay (relay), send, media and log`,
         );
       }
       return this.#appCall(name, target, slot, call, args);
@@ -1441,6 +1443,8 @@ export class CodeCommands {
       }
       case "appPush":
         return this.#appContext(() => slot.context.push(args));
+      case "relay":
+        return this.#appContext(() => slot.context.relay(args));
       case "log": {
         const text = requireText(args.text, "text", 2000);
         this.#deps.events.info("commands.log", text, { command: name });

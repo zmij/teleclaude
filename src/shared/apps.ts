@@ -227,7 +227,62 @@ export interface AppsConfig {
   permanent: PermanentAppConfig[];
   /** One-shot upload and secret links (`links:`, docs/one-shot-links.md); defaults when absent. */
   links?: OneShotLinksConfig;
+  /** The app rooms' relay's limits (`relay:`, docs/configuration.md); defaults when absent. */
+  relay?: RelayLimits;
 }
+
+/** The relay's limits (`apps.relay` in the config; docs/configuration.md). */
+export interface RelayLimits {
+  /** A page's message (the whole envelope, `d` included), in bytes. */
+  maxMessageBytes: number;
+  /** Messages a second per connection (a token bucket), and its burst. */
+  rate: number;
+  burst: number;
+  /** A connection's unsent bytes before it is closed as `slow`. */
+  sendBufferBytes: number;
+  /** Connections in one group. */
+  connectionsPerGroup: number;
+  /** Sockets one person has open to one app. */
+  socketsPerPerson: number;
+  /** Groups one socket is admitted to. */
+  groupsPerSocket: number;
+  /** How long a ticket is good for. */
+  ticketTtlMs: number;
+  /** How long a new socket has to send its first ticket. */
+  admitTimeoutMs: number;
+  /** Tickets one person may be given per app per minute. */
+  admissionsPerMinute: number;
+  /** Bytes a second the relay delivers for one app, and for the whole bot. */
+  appBytesPerSecond: number;
+  botBytesPerSecond: number;
+}
+
+/**
+ * The defaults, from the loopback load test (docs/design/app-rooms.md#as-built,
+ * where each one's measurement and headroom are written down).
+ */
+export const DEFAULT_RELAY_LIMITS: RelayLimits = {
+  // 4x the largest size of the test's matrix (4KiB); 16KiB and 64KiB were measured too.
+  maxMessageBytes: 16 * 1024,
+  // 2x a realtime game's 30 a second (120 a second was measured); 2 seconds' worth of burst.
+  rate: 60,
+  burst: 120,
+  // Nothing was ever left unsent on loopback: 64 messages at the cap, ~8s of a 4KiB 30/s stream.
+  sendBufferBytes: 1024 * 1024,
+  // A 32-page group at 30/s each (29k deliveries/s) was measured.
+  connectionsPerGroup: 32,
+  // Structural, not load: a few tabs per person, a lobby page watching a few rooms.
+  socketsPerPerson: 4,
+  groupsPerSocket: 16,
+  // Joins took at most 17ms on loopback; the tunnel's and phones' connect time is unmeasured.
+  ticketTtlMs: 30_000,
+  admitTimeoutMs: 15_000,
+  admissionsPerMinute: 60,
+  // The bot's: within the measured ~30k deliveries/s and 75MiB/s at about a third of a core
+  // (a delivery counts at least 2KiB); an app gets a quarter of it.
+  appBytesPerSecond: 16 * 1024 * 1024,
+  botBytesPerSecond: 64 * 1024 * 1024,
+};
 
 /** A BotFather Mini App short name. */
 export const DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
@@ -1481,7 +1536,9 @@ export function appCsp(
     `img-src ${list(own, "data:", ...csp.img)}`,
     `font-src ${list(own, ...csp.font)}`,
     `media-src ${list(own, ...csp.media)}`,
-    `connect-src ${list(own, ...csp.connect)}`,
+    // The rooms' relay (docs/design/app-rooms.md#the-socket): 'self' doesn't cover wss: in
+    // every WebView, and a sandboxed page's opaque origin matches nothing.
+    `connect-src ${list(own, `${publicUrl.replace(/^http/, "ws")}${mount}${TC_SEGMENT}/relay`, ...csp.connect)}`,
     ...(csp.frame.length > 0 ? [`frame-src ${csp.frame.join(" ")}`] : []),
     "form-action 'none'",
     "base-uri 'none'",

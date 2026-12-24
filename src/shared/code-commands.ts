@@ -354,6 +354,7 @@ export const WIRE_CALLS = [
   "timer",
   "answer",
   "appPush",
+  "relay",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];
 

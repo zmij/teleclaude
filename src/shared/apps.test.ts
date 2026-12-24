@@ -619,7 +619,9 @@ describe("appCsp", () => {
     expect(csp).toContain(
       "script-src https://h.test/tlc/apps/demo/ https://h.test/tlc/_tc/sdk/ https://telegram.org/js/telegram-web-app.js 'unsafe-inline'",
     );
-    expect(csp).toContain("connect-src https://h.test/tlc/apps/demo/;");
+    expect(csp).toContain(
+      "connect-src https://h.test/tlc/apps/demo/ wss://h.test/tlc/apps/demo/_tc/relay;",
+    );
     expect(csp).toContain(
       "img-src https://h.test/tlc/apps/demo/ data: https://avatars.example.com",
     );

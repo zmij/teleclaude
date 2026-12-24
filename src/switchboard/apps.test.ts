@@ -18,6 +18,7 @@ import {
   type AppSpec,
   type AppsConfig,
   DAY_MS,
+  DEFAULT_RELAY_LIMITS,
   parseAppsAction,
 } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
@@ -376,7 +377,7 @@ describe("publishing", () => {
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
     expect(page.headers.get("referrer-policy")).toBe("no-referrer");
     expect(page.headers.get("content-security-policy")).toContain(
-      `connect-src ${PUBLIC_URL}/apps/demo/;`,
+      `connect-src ${PUBLIC_URL}/apps/demo/ wss://apps.example.test/tlc/apps/demo/_tc/relay;`,
     );
     const js = await fetch(`${h.base}/tlc/apps/demo/app.js`, { headers: { cookie } });
     expect(js.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
@@ -3650,8 +3651,31 @@ ${body}`;
       permanent: [
         { id: "board", mount: "/board/", dir: "/srv/board", title: "Board", access: "public" },
       ],
+      relay: DEFAULT_RELAY_LIMITS,
     });
     expect(alpha?.commands.get("board")).toEqual({ description: "Open the board", app: "board" });
+  });
+
+  it("takes the rooms' relay limits over the defaults, and refuses bad ones", () => {
+    const relay = (body: string) =>
+      parseConfig(
+        bot(`${listener}    apps: { public-url: https://wip.example.test/tlc, relay: ${body} }`),
+      ).bots.get("alpha_bot")?.apps?.relay;
+    expect(
+      relay("{ max-message: 8KiB, rate: 40, burst: 80, send-buffer: 512KiB, ticket-ttl: 45s }"),
+    ).toEqual({
+      ...DEFAULT_RELAY_LIMITS,
+      maxMessageBytes: 8 * 1024,
+      rate: 40,
+      burst: 80,
+      sendBufferBytes: 512 * 1024,
+      ticketTtlMs: 45_000,
+    });
+    expect(() => relay("{ rate: 0 }")).toThrow(/relay\.rate must be a whole number/);
+    expect(() => relay("{ max-message: lots }")).toThrow(/relay\.max-message must be a size/);
+    expect(() => relay("{ max-message: 1MiB, send-buffer: 4KiB }")).toThrow(
+      /send-buffer must be at least max-message/,
+    );
   });
 
   it("ignores storage-bytes with a warning: apps keep their own data", () => {

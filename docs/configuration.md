@@ -782,6 +782,19 @@ telegram:
         upload-max-size: 2GiB # optional: the largest file a link takes (a session may ask for less); default 2GiB, at most 20GiB
         keep-uploads: 14d # optional: uploaded files are deleted this long after they came; default 14d
         secret-folders: [~/.config/myapp] # optional: folders a secret link (secret_link) may write into besides the bot's secrets folder; absolute or ~/; default none
+      relay: # optional: the app rooms' relay (docs/apps.md#rooms); the defaults come from a load test (docs/design/app-rooms.md#as-built)
+        max-message: 16KiB # optional: a page's message, the whole envelope; larger closes the socket (1009)
+        rate: 60 # optional: messages a second per page; over it, rate_limited and nothing relayed
+        burst: 120 # optional: the rate's burst
+        send-buffer: 1MiB # optional: what a page's socket may hold unsent before it is closed as slow (at least max-message)
+        connections-per-group: 32 # optional: pages in one room
+        sockets-per-person: 4 # optional: relay sockets per person per app
+        groups-per-socket: 16 # optional: rooms one socket joins
+        ticket-ttl: 30s # optional: how long a join ticket is good for
+        admit-timeout: 15s # optional: how long a new socket has to send its ticket
+        admissions-per-minute: 60 # optional: tickets per person per app a minute
+        app-bytes-per-second: 16MiB # optional: what the relay delivers for one app (a delivery counts at least 2KiB)
+        bot-bytes-per-second: 64MiB # optional: and for the whole bot
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), any, public or {users, dm, group, app, chats}
         # optional on a permanent app, to serve a folder (an example clone, say) without editing it

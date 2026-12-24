@@ -34,6 +34,7 @@ link; and an app can run **sandboxed**, out of the other apps' reach. The design
 - [Routes](#routes)
 - [Model routes](#model-routes)
 - [Live events](#live-events)
+- [Rooms](#rooms)
 - [Bot commands that open an app](#bot-commands-that-open-an-app)
 - [Permanent apps](#permanent-apps)
 - [Lifetime](#lifetime)
@@ -1012,6 +1013,8 @@ which the owner reads with `/teleclaude logs`; the page gets only the status.
   `"access": "members"` ([Routes](#routes)), or check `tc.invocation.user.standing` in the code.
 - `tc.app.push(channel, type, data, {user, access})`: an event to the app's open pages, as
   `app_push` sends it ([Live events](#live-events)).
+- `tc.rooms` and `tc.app.relay`: rooms of the app's people, and the relay their pages talk
+  through ([Rooms](#rooms)).
 - `tc.send(text, {chat, thread, format, buttons, silent, reply})` and `tc.media(files, {chat, thread,
   caption, …})`: a message or files (by absolute path, or `{ result, index }` of the app's own
   [images](#images) results; `kind: "document"` sends any file as a document) to the chat the app was opened from (the default, when its link or Telegram said
@@ -1022,8 +1025,9 @@ which the owner reads with `/teleclaude logs`; the page gets only the status.
 
 Anything else a code command may call (the owner's chat, dialogues, timers, pushes to models,
 stickers) is refused. The wire protocol is the code commands'
-([The wire protocol](commands.md#the-wire-protocol)), with the calls `answer` (`{status, body}`)
-and `appPush` (`{channel, type, data, user, access}`); the database needs no call (a program in
+([The wire protocol](commands.md#the-wire-protocol)), with the calls `answer` (`{status, body}`),
+`appPush` (`{channel, type, data, user, access}`) and `relay` (`{op, group, user, conn, data}`,
+[Rooms](#rooms)); the database needs no call (a program in
 another language opens `data.sqlite` in its `stateDir` itself).
 
 **Trust.** The program runs as you, with your rights on the machine, like a code command; no
@@ -1128,6 +1132,124 @@ case. The event's `type` is `source.<name>` (`source.github`), its data `{source
 summary, url?, fields?, data?}`, as the source emitted it. A source the bot doesn't have is
 accepted: its events never come. A public app can't follow (its visitors are unidentified). The
 events carry what people outside wrote: show them as text.
+
+## Rooms
+
+**Rooms** bring an app's people together: the app's [server code](#server-code) opens a room
+naming its members, and their pages talk to each other through the switchboard's **relay**, a
+WebSocket, at a realtime game's rate (30 small messages a second each way is the case it is built
+and measured for). Nobody but the members gets in: a crowd can't pile into a two-player game. The
+design is in [design/app-rooms.md](design/app-rooms.md).
+
+The room is the app's: its name, members, `meta` and expiry are kept in the app's own database
+([Your app's data](#your-apps-data), tables `tc_rooms` and `tc_room_members`). The switchboard
+holds no room. It only carries messages between pages the app's code admitted to the same
+**group** (the room's name), one admission at a time, with a ticket.
+
+**On the server.** A code route that answers with `tc.rooms.serve()` is the route the page
+library joins through (named `rooms` by default); the app's other routes create rooms and name
+their members:
+
+```json
+{
+  "title": "Duel",
+  "routes": {
+    "rooms": { "handler": { "type": "code", "run": "server/rooms.mjs" } },
+    "challenge": { "handler": { "type": "code", "run": "server/challenge.mjs" } }
+  }
+}
+```
+
+```js
+// server/challenge.mjs: the person challenges someone, and a room for the two opens.
+const { run } = await import(process.env.TELECLAUDE_SDK);
+await run({
+  appRequest: async (tc) => {
+    const me = tc.invocation.user.id;
+    const name = `duel-${Math.random().toString(36).slice(2, 8)}`;
+    tc.rooms.create(name, { members: [me, tc.invocation.app.body.opponent], expires: "2h" });
+    return { room: name };
+  },
+});
+```
+
+```js
+// server/rooms.mjs: the page library's join (and mine) route.
+const { run } = await import(process.env.TELECLAUDE_SDK);
+await run({ appRequest: (tc) => tc.rooms.serve() });
+```
+
+`tc.rooms`, in an app's server code:
+
+- `create(name, {members, meta, expires})`: opens a room (refused when the name is taken). A name
+  is 1-64 of a-z, 0-9 and `-`. `members` are Telegram user ids; `expires` a duration (`30m`,
+  `2h`, `7d`) or milliseconds, none for a room that stays until it is closed. The SDK drops
+  expired rooms the next time it runs, and closes their pages' connections.
+- `add(name, users)`, `remove(name, users)`: members; a removed member's pages are evicted at once.
+- `get(name)`, `list()`, `mine(user?)`: rooms with `connected`, who has a page in the room right
+  now (`{user, conns, since}`), from the relay: a lobby says who is where.
+- `update(name, {meta, expires})`.
+- `send(name, data, {to, conn})`: a message to the room's pages as the app (`from: {app: true}`),
+  a referee's verdict say; to everyone, one person's pages (`to`) or one connection (`conn`).
+- `close(name)`: drops the room; its pages are evicted.
+- `join(name)`: answers a member with a ticket (`{room, members, meta, ticket, expiresAt}`), and
+  anyone else with the refusal (403 `not_member`, 404 `no_room`) itself, so a route may simply
+  `return tc.rooms.join(name)`. `serve()` does the same for the page library's `{op: "join",
+  room}`, and answers `{op: "mine"}` with the person's rooms.
+
+Members aren't checked against the app's `access`: the switchboard checks that, when it admits a
+page and at every keep-alive. Underneath, `tc.app.relay` has the plain calls: `admit({group})` (a
+ticket for the run's own person and app session, never anyone else's), `evict({group, user})`,
+`connections({group})` and `send({group, data, to, conn})`, on the wire as the call `relay` with
+an `op`.
+
+**On the page.**
+
+```js
+import { connect } from "/tlc/_tc/sdk/teleclaude.js";
+
+const app = await connect({ reload: "auto" });
+const duel = await app.rooms.join(room); // asks the rooms route, opens (or reuses) the socket
+duel.self; // { user, conn }
+duel.members; // from the rooms route
+duel.connected; // [{ user, conns, since }]: who is here now
+duel.onMessage((data, from) => {}); // from: { user, conn }, or { app: true } for the server code
+duel.onPresence((connected) => {});
+duel.onState((state, detail) => {}); // open, reconnecting, rejoined, closed (detail.reason), error (detail.code)
+duel.send({ move: "e4" }); // to everyone else; { to: user } or { conn } for one person or page
+duel.close(); // leave (the room stays)
+const mine = await app.rooms.mine(); // after a reload: the rooms this person is in
+```
+
+- One WebSocket at `<mount>_tc/relay` carries all of a page's rooms. It signs in with the ticket
+  as its first message (never in the address); it reconnects by itself (1 to 30 seconds) and
+  rejoins through the rooms route, then says `rejoined`: read the game's state again, since
+  messages in flight are lost. `join(name, {route, body})` names another route, or sends another
+  body to it.
+- Delivery is ordered and lossless while the socket lasts. A page that can't keep up is closed
+  (`slow`) and rejoins: it never silently misses messages.
+- `send` never throws: it returns false, and `onState` hears `error` with `too_large` (over the
+  size limit, checked before it goes), `rate_limited`, `no_target` or `not_connected`.
+- A room ends for the page with `closed` and a reason: `left`, `evicted` (removed, or the room
+  closed), `access` (the person lost access, or the app was discarded), `not_member`, `no_room`.
+  A republish leaves open rooms alone; a page that reloads rejoins through the new version.
+- `duel.direct(conn, {iceServers, timeoutMs})` tries a direct WebRTC data channel to one of the
+  room's pages, signalled through the room, with STUN servers of the app's choosing; when it
+  doesn't connect within `timeoutMs` (5 seconds by default), or the WebView has no WebRTC, it
+  answers the relay instead. Either way it is `{kind, send, onMessage, close}`, `kind` saying
+  which. The switchboard runs no TURN server.
+
+What other pages send is another person's input: validate it and show it as text, never as HTML.
+The switchboard never logs, stores or shows a model what a room carries; it counts messages and
+bytes.
+
+**Limits** (the bot's `apps.relay`, [configuration](configuration.md); the defaults, set from a load
+test on loopback, are in [the design](design/app-rooms.md#as-built)): a message at most 16KiB
+(the whole envelope); 60 messages a second per page, in bursts of 120; 1MiB unsent per page before
+it is closed as `slow`; 32 pages in a room, 4 sockets per person per app, 16 rooms per socket; 60
+admissions a minute per person; and what the relay delivers, 16MiB a second per app and 64MiB a
+second per bot (each delivery counts at least 2KiB). A page over a rate gets `rate_limited` and
+nothing is relayed.
 
 ## Bot commands that open an app
 
@@ -1271,6 +1393,8 @@ const diff = await app.api.call("diff");
   [GitHub sign-in](#github-sign-in).
 - `images.generate(options)` makes pictures, for apps that declare `"images": true`; see
   [Images](#images).
+- `rooms.join(name, {route, body})` and `rooms.mine()`: the rooms the app's server code put the
+  person in, over the relay; see [Rooms](#rooms).
 
 Every request carries `X-Teleclaude: 1`; requests other than `GET` without it, or from another
 origin, are refused. In a [sandboxed app](#sandboxed-apps) the library also takes the bearer token

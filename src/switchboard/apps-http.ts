@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import type { Duplex } from "node:stream";
 import type {
   AppContext,
   AppPageDefinition,
@@ -32,6 +33,7 @@ import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { AppLaunchChat, AppRecord } from "./app-store.js";
 import { bearerOf } from "./app-tokens.js";
 import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
+import { checkHandshake, handshakeResponse, refuseUpgrade } from "./websocket.js";
 
 /**
  * Serves the apps on the webhook listener, under its base path:
@@ -47,6 +49,8 @@ import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.j
  *   started);
  * - `<mount>...`: the app's files, and `<mount>_tc/{whoami,version,logout,api/<route>,
  *   requests/<id>, events}` (events: the live stream, #157);
+ * - `<mount>_tc/relay`: the app rooms' relay, a WebSocket (docs/design/app-rooms.md),
+ *   taken from the listener's `upgrade` event (`upgrade` below);
  * - for sandboxed apps (#160), `<mount>_tc/s/<capability>/...`: the app's
  *   files for one session, and `<mount>_tc/token`: a fresh bearer token. Their
  *   pages run in an opaque origin, so the API takes `Authorization: Bearer`
@@ -150,6 +154,37 @@ export class AppsHttp {
       return true;
     }
     return false;
+  }
+
+  /**
+   * A WebSocket upgrade under the base path: `<mount>_tc/relay`, the app rooms'
+   * relay (docs/design/app-rooms.md#the-socket). The path and the app are
+   * checked as for any `_tc/` request, and the Origin (the app's own, or
+   * `null` for a sandboxed app) against cross-site hijacking; the socket then
+   * signs in with a ticket as its first message, never in the URL. False
+   * when the path isn't the relay's (the listener answers 404).
+   */
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, sub: string): boolean {
+    const app = this.#apps
+      .live()
+      .find((candidate) => sub === `${candidate.mount}${TC_SEGMENT}/relay`);
+    if (app === undefined) {
+      return false;
+    }
+    const origin = req.headers.origin;
+    const sandbox = app.spec.isolation === "sandbox";
+    if (!(origin === this.#origin || (sandbox && origin === "null"))) {
+      refuseUpgrade(socket, 403, "a foreign Origin");
+      return true;
+    }
+    const check = checkHandshake(req.method, req.headers);
+    if (!check.ok) {
+      refuseUpgrade(socket, check.status, check.message, check.headers);
+      return true;
+    }
+    socket.write(handshakeResponse(check.key));
+    this.#apps.relay.accept(socket, head, app.id);
+    return true;
   }
 
   async #global(req: IncomingMessage, res: ServerResponse, rest: string): Promise<void> {
@@ -944,6 +979,7 @@ export class AppsHttp {
       ...(Object.keys(query).length > 0 && { query }),
       ...(body !== undefined && { body }),
       userId: person.userId,
+      ...(person.hash !== undefined && { session: person.hash }),
       access: person.access as OpenerAccess,
       ...(person.standing !== undefined && { standing: person.standing }),
       ...(person.param !== undefined && { param: person.param }),

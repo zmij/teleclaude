@@ -109,6 +109,10 @@ import type {
 } from "../shared/code-commands.js";
 import type { TimerOutcome, TimerView } from "../shared/timers.js";
 import { type Kv, kvOf, openDatabase } from "./data.js";
+import { type Rooms, roomsOf } from "./rooms.js";
+
+export type { Room, RoomJoin, RoomOptions, RoomPresence, Rooms, RoomView } from "./rooms.js";
+export { RoomError } from "./rooms.js";
 
 export type {
   AppRequestInvocation,
@@ -451,7 +455,38 @@ export interface Client {
       data?: unknown,
       options?: { user?: number; access?: "app" | "owner" | number[] },
     ): Promise<unknown>;
+    /**
+     * The app rooms' relay (docs/apps.md#rooms): the switchboard carries
+     * messages between pages admitted to the same group. `tc.rooms` is built
+     * on it; these are the plain calls.
+     */
+    relay: {
+      /** A single-use ticket for the run's own person and app session to join a group; the page sends it on its socket. */
+      admit(options: { group: string; user?: number }): Promise<{
+        ticket: string;
+        expiresAt: number;
+        group: string;
+      }>;
+      /** Closes a person's connections to a group (or all of its), with `evicted`. */
+      evict(options: { group: string; user?: number }): Promise<{ evicted: number }>;
+      /** The app's connections (in a group, or all): who is connected, for a lobby. */
+      connections(options?: { group?: string }): Promise<{
+        connections: { group: string; user: number; conn: string; since: number }[];
+      }>;
+      /** A message to a group's pages as the app (`from: {app: true}`): all, one person's (`to`), or one connection. */
+      send(options: {
+        group: string;
+        data: unknown;
+        to?: number;
+        conn?: string;
+      }): Promise<{ delivered: number }>;
+    };
   };
+  /**
+   * Rooms (docs/apps.md#rooms): who is in which, kept in the app's own
+   * database, joined through the relay. An app's server code only.
+   */
+  rooms: Rooms;
   /** Any call by name, for what the helpers above do not cover. */
   call(name: string, args?: Record<string, unknown>): Promise<unknown>;
   /**
@@ -564,7 +599,17 @@ export function connect(
             ...(options.user !== undefined && { user: options.user }),
             ...(options.access !== undefined && { access: options.access }),
           }),
+        relay: relayOf(call),
       },
+      rooms: roomsOf({
+        db,
+        user: () => invocation.user?.id,
+        body: () => (invocation as { app?: { body?: unknown } }).app?.body,
+        relay: (op, args) => call("relay", { op, ...args }),
+        answer: async (body, status) => {
+          await call("answer", { body, status });
+        },
+      }),
       send: (text, options = {}) => call("send", { text, ...options }) as Promise<Sent>,
       reply: (text, options = {}) =>
         call("send", { text, ...options, reply: true }) as Promise<Sent>,
@@ -671,6 +716,23 @@ export function connect(
       },
     };
   }
+}
+
+/** `tc.app.relay`: the relay calls on the wire (`relay` with an `op`). */
+function relayOf(
+  call: (name: string, args?: Record<string, unknown>) => Promise<unknown>,
+): Client["app"]["relay"] {
+  const relay = (op: string, options: Record<string, unknown>) => {
+    const { to, ...rest } = options;
+    return call("relay", { op, ...rest, ...(to !== undefined && { user: to }) });
+  };
+  return {
+    admit: (options) => relay("admit", options) as ReturnType<Client["app"]["relay"]["admit"]>,
+    evict: (options) => relay("evict", options) as ReturnType<Client["app"]["relay"]["evict"]>,
+    connections: (options = {}) =>
+      relay("connections", options) as ReturnType<Client["app"]["relay"]["connections"]>,
+    send: (options) => relay("send", options) as ReturnType<Client["app"]["relay"]["send"]>,
+  };
 }
 
 /** What `reloadConfig` came to. */
