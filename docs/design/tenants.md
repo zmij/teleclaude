@@ -36,15 +36,15 @@ tenants (below).
           │ dispatch table · per-tenant update queues · scope check    │
           │ send limiter · Mini App front · ledger                     │
           └───────▲───────────────────▲────────────────────▲───────────┘
-                  │ Bot API calls with the tenant's key, getUpdates included
-                  │ (HTTPS, or HTTP through an SSH tunnel)
+                  │ Bot API calls with the tenant's key; updates by getUpdates,
+                  │ or pushed to the tenant's webhook (HTTPS, or an SSH tunnel)
           administration        self-service          tenant A, tenant B, …
            switchboard          switchboard           switchboards
 ```
 
-**Tenants dial in.** Every connection is opened by a tenant's switchboard to the router, never the
-other way, so a tenant behind NAT or on a laptop works, and the router needs no address book of its
-tenants.
+**Tenants dial in by default.** A tenant that takes its updates by long poll opens every connection
+to the router itself, so a tenant behind NAT or on a laptop works. A tenant reachable from the
+router may take them by webhook instead ([Updates in](#updates-in)).
 
 ## A bot is configured to have tenants
 
@@ -63,15 +63,18 @@ switchboard has the router's address there, and **its key where the token would 
 is `<api-root>/bot<key>/<method>`, every file `<api-root>/file/bot<key>/<path>`. The key is kept as
 the token is (a `Secret`, never logged or shown).
 
-**Its updates come the way they do today**: the long poll, `getUpdates`, now answered by the router
-from the tenant's own queue (below). So a tenant's switchboard needs no new code to receive
-anything, and needs no address of its own.
+**Its updates come one of two ways**, chosen per switchboard with `telegram.updates`:
 
-**A Telegram webhook** is an option for a switchboard (or a router) that is reachable from the
-internet: `telegram.updates: webhook`, with Telegram pushing to the switchboard's webhook listener
-(the one that already takes GitHub's) at `<public-url>/telegram`, a secret checked in Telegram's
-header, `setWebhook` at start and `deleteWebhook` when switched back. The long poll stays the
-default, because most machines aren't reachable from the internet.
+- **`poll`** (the default): the long poll, `getUpdates`, as today. A tenant's switchboard needs no
+  address of its own.
+- **`webhook`**: the switchboard's webhook listener (the one that already takes GitHub's) at
+  `<public-url>/telegram`, a secret checked in Telegram's header, `setWebhook` at start and
+  `deleteWebhook` when switched back. For a single-tenant bot that needs a public address; for a
+  tenant, an address the router can reach.
+
+Both are the Bot API's own, so the same code serves a single-tenant bot talking to Telegram and a
+tenant talking to the router; the router answers each the way Telegram would ([Updates
+in](#updates-in)).
 
 ## Transport
 
@@ -81,7 +84,12 @@ tenant, is one of:
 - **HTTPS** to a public endpoint of the router (its own certificate, or behind the tunnel the bot's
   apps already use); or
 - **an SSH tunnel**: the tenant's machine forwards a local port to the router's loopback listener
-  over SSH, as sessions on other hosts already reach a switchboard through `teleclaude relay`.
+  over SSH, as sessions on other hosts already reach a switchboard through `teleclaude relay`. A
+  tenant taking webhooks through a tunnel forwards the other way too (`ssh -R`), so the router
+  reaches its listener on the router's loopback.
+
+A tenant's sessions need not run where its switchboard does: a switchboard in the cloud with its
+sessions on other machines reaches them the way any switchboard reaches sessions on other hosts.
 
 gRPC over HTTPS was considered: it would mean a second protocol beside the Bot API's, while the Bot
 API's own shape lets the switchboard's Telegram code stay as it is. HTTP in that shape is the
@@ -131,15 +139,45 @@ private chat, and is dropped (and counted) otherwise.
 
 ### Updates in
 
-The router takes Telegram's updates by its long poll, or by webhook when it is reachable from the
-internet. Each update is placed (after the guard and the spam filter, below) and appended to **its
-tenant's queue**. A tenant's switchboard takes them with `getUpdates` on its key, exactly as it would
-from Telegram: the router answers with the queued updates (or waits, for a long poll), and an
-`offset` confirms what was taken, as Telegram's does. A tenant that's offline finds its updates
-waiting when it comes back, as a bot does with Telegram's queue; how long and how many the router
-keeps for an offline tenant is to be measured.
+Two choices, made independently, give four shapes:
 
-Updates are never shared or copied between queues. Order within a tenant's queue is Telegram's.
+| Router from Telegram | Router to a tenant | Fits                                                     |
+| -------------------- | ------------------ | -------------------------------------------------------- |
+| long poll            | long poll          | nothing public anywhere; the default                     |
+| webhook              | long poll          | the router is public, the tenants needn't be             |
+| webhook              | webhook            | every hop pushes; the shape that scales out (below)      |
+| long poll            | webhook            | tenants reachable from the router, the router not public |
+
+**The router from Telegram**: its own long poll, or a Telegram webhook when it has a public address,
+as for a single-tenant switchboard.
+
+**The router to a tenant** is the tenant's choice, made the Bot API's way, so tenants on one router
+mix freely:
+
+- **Long poll**: each update is placed (after the guard and the spam filter, below) and appended to
+  **the tenant's queue**. The tenant's switchboard takes it with `getUpdates` on its key, as it would
+  from Telegram: the router answers with the queued updates (or waits), and an `offset` confirms
+  what was taken. An offline tenant finds its updates waiting when it comes back; how long and how
+  many the router keeps is to be measured.
+- **Webhook**: the tenant calls `setWebhook` on its key with its own URL and secret; the router
+  records them for that tenant (it never passes a tenant's `setWebhook` to Telegram) and posts each
+  placed update there, with the secret in Telegram's header. A post that fails is retried from the
+  tenant's queue, as Telegram retries its own; `deleteWebhook` returns the tenant to the long poll,
+  and `getWebhookInfo` reports the tenant's own state.
+
+Updates are never shared or copied between tenants. Order within a tenant's updates is Telegram's.
+
+### Scaling out
+
+One router serves a bot; more than one is possible only when **every tenant takes webhooks and is
+reachable from every instance**, since a long-poll tenant's queue and its connection live on one
+instance. Then the instances also need:
+
+- Telegram's updates by **webhook** behind a load balancer (a bot's `getUpdates` can't be split);
+- the **send limiter** shared, or Telegram's limits divided between them;
+- the **dispatch table** shared, including what calls teach it (polls sent in groups).
+
+None of it is built now; one router comes first, and a second only when measurements ask for it.
 
 ### Calls out
 
@@ -149,7 +187,7 @@ The router answers `<root>/bot<key>/<method>`:
 2. **check the scope**: the chat or person the call names belongs to the tenant, and the method is
    allowed at the key's level. Bot-wide methods (`setMyName`, `setMyDescription`,
    `setMyShortDescription`, profile photos, `setMyCommands` without a chat or person scope,
-   `setMyDefaultAdministratorRights`, `setWebhook`, `deleteWebhook`, `logOut`, `close`, guest-mode
+   `setMyDefaultAdministratorRights`, `logOut`, `close`, guest-mode
    and business settings) are the administration tenant's only. A call outside the tenant gets
    `403` in Telegram's error shape, so the switchboard's error handling applies as it is;
 3. **the send limiter**: one per bot, with Telegram's limits per chat and overall; tenants share it
@@ -157,7 +195,9 @@ The router answers `<root>/bot<key>/<method>`:
 4. make the call with the real token, and return Telegram's answer as it is;
 5. note what the answer teaches the table (a poll sent in a group).
 
-`getUpdates` is the one method answered from the router's own queue rather than passed on.
+`getUpdates`, `setWebhook`, `deleteWebhook` and `getWebhookInfo` on a tenant's key are answered by
+the router for that tenant rather than passed on; on the administration key, `setWebhook` and
+`deleteWebhook` still change the bot's own.
 
 Files: `/file/bot<key>/<path>` is fetched by the router with the token and streamed through; a
 path is the tenant's if it came from a `getFile` the tenant made.
@@ -211,10 +251,11 @@ Across tenants:
 
 ## Order of work
 
-1. **`telegram.api-root` and the key**, and the optional **Telegram webhook** for a switchboard
+1. **`telegram.api-root` and the key**, and **`telegram.updates: webhook`** for a switchboard
    reachable from the internet.
-2. **The router, with the administration tenant only**: keys, `getUpdates` from a queue, calls out
-   with the scope check and the limiter, files; run in place of a bot's switchboard and compared.
+2. **The router, with the administration tenant only**: keys, `getUpdates` from a queue and
+   webhooks to tenants, calls out with the scope check and the limiter, files; run in place of a
+   bot's switchboard and compared.
 3. **Tenants**: templates, creating and ending, the routing keys, the topic per tenant.
 4. **Mini Apps through the router.**
 5. **Metering across tenants**: roll-ups and the ledger.
@@ -235,6 +276,10 @@ From the owner's review (24 December 2026):
    its machines itself. The router doesn't supervise tenants' processes at all.
 6. **A tenant is a regular switchboard in the regular folders.**
 7. **A bot is configured to have tenants**; it doesn't grow them.
+8. **Four shapes, mixed per tenant:** the router takes Telegram's updates by long poll or webhook,
+   and gives each tenant its own by long poll or webhook, each tenant choosing.
+9. **Scaling the router out** needs every tenant on webhooks and reachable from every instance.
+10. **A switchboard in the cloud with its sessions elsewhere** is a supported deployment.
 
 ## Open questions
 
