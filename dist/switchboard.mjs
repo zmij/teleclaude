@@ -29630,11 +29630,11 @@ function checkEnvNames(value) {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ENV_NAMES || !value.every((name) => typeof name === "string" && ENV_NAME.test(name))) {
     return `must be a list of 1-${MAX_ENV_NAMES} environment variable names (letters, digits and _, not starting with a digit)`;
   }
-  const refused = value.filter(
+  const refused2 = value.filter(
     (name) => name === "NODE_OPTIONS" || name.startsWith("TELECLAUDE_")
   );
-  if (refused.length > 0) {
-    return `can't pass ${refused.join(", ")}: NODE_OPTIONS loads code, and TELECLAUDE_* are the run's own`;
+  if (refused2.length > 0) {
+    return `can't pass ${refused2.join(", ")}: NODE_OPTIONS loads code, and TELECLAUDE_* are the run's own`;
   }
   if (new Set(value).size !== value.length) {
     return "names a variable twice";
@@ -29681,7 +29681,8 @@ var WIRE_CALLS = [
   "reloadConfig",
   "timer",
   "answer",
-  "appPush"
+  "appPush",
+  "relay"
 ];
 var PUSH_TARGETS = ["triage", "delegate", "agent"];
 var CODE_BUTTON_PREFIX = "cmd:";
@@ -30204,6 +30205,28 @@ function isModelHandler(handler) {
   return MODEL_ROUTE_TYPES.includes(handler.type);
 }
 __name(isModelHandler, "isModelHandler");
+var DEFAULT_RELAY_LIMITS = {
+  // 4x the largest size of the test's matrix (4KiB); 16KiB and 64KiB were measured too.
+  maxMessageBytes: 16 * 1024,
+  // 2x a realtime game's 30 a second (120 a second was measured); 2 seconds' worth of burst.
+  rate: 60,
+  burst: 120,
+  // Nothing was ever left unsent on loopback: 64 messages at the cap, ~8s of a 4KiB 30/s stream.
+  sendBufferBytes: 1024 * 1024,
+  // A 32-page group at 30/s each (29k deliveries/s) was measured.
+  connectionsPerGroup: 32,
+  // Structural, not load: a few tabs per person, a lobby page watching a few rooms.
+  socketsPerPerson: 4,
+  groupsPerSocket: 16,
+  // Joins took at most 17ms on loopback; the tunnel's and phones' connect time is unmeasured.
+  ticketTtlMs: 3e4,
+  admitTimeoutMs: 15e3,
+  admissionsPerMinute: 60,
+  // The bot's: within the measured ~30k deliveries/s and 75MiB/s at about a third of a core
+  // (a delivery counts at least 2KiB); an app gets a quarter of it.
+  appBytesPerSecond: 16 * 1024 * 1024,
+  botBytesPerSecond: 64 * 1024 * 1024
+};
 var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
 var DIRECT_LINK_MAIN = "main-app";
 function isDirectLink(value) {
@@ -31179,7 +31202,9 @@ function appCsp(publicUrl, mount, csp, isolation = "path") {
     `img-src ${list3(own, "data:", ...csp.img)}`,
     `font-src ${list3(own, ...csp.font)}`,
     `media-src ${list3(own, ...csp.media)}`,
-    `connect-src ${list3(own, ...csp.connect)}`,
+    // The rooms' relay (docs/design/app-rooms.md#the-socket): 'self' doesn't cover wss: in
+    // every WebView, and a sandboxed page's opaque origin matches nothing.
+    `connect-src ${list3(own, `${publicUrl.replace(/^http/, "ws")}${mount}${TC_SEGMENT}/relay`, ...csp.connect)}`,
     ...csp.frame.length > 0 ? [`frame-src ${csp.frame.join(" ")}`] : [],
     "form-action 'none'",
     "base-uri 'none'",
@@ -33586,6 +33611,7 @@ __name(isEntityError, "isEntityError");
 
 // src/shared/inline.ts
 var INLINE_APPS_OFFERS = ["open", "share", "both"];
+var INLINE_ANY_TYPES = ["static", "command", "apps"];
 var DEFAULT_INLINE_CACHE_MS = 3e4;
 var MAX_INLINE_RESULTS = 50;
 var MAX_INLINE_CACHE_MS = 36e5;
@@ -33711,6 +33737,11 @@ function parseHandler(keyword, value, where) {
     ...typeof description === "string" && { description },
     access: parseAccess2(map2.access, `${where}.access`)
   };
+  if (common.access === "any" && !INLINE_ANY_TYPES.includes(type)) {
+    throw new Error(
+      `${where}.access: any is only for ${INLINE_ANY_TYPES.join(", ")} handlers (answered without a session or a model), not ${type}`
+    );
+  }
   switch (type) {
     case "static": {
       if (!Array.isArray(map2.results) || map2.results.length === 0) {
@@ -33792,13 +33823,13 @@ function parseAccess2(value, where) {
   if (value === void 0 || value === "access") {
     return "access";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "any") {
+    return value;
   }
   if (Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
     return { users: [...new Set(value)] };
   }
-  throw new Error(`${where} must be owner, access, or a list of Telegram user ids`);
+  throw new Error(`${where} must be owner, access, any, or a list of Telegram user ids`);
 }
 __name(parseAccess2, "parseAccess");
 function parseCache(value, where) {
@@ -36105,6 +36136,24 @@ var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
 var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
+function commandUsableIn(where, chatType, fallback = "all") {
+  const usable = where ?? fallback;
+  return usable === "all" || usable === (chatType === "private" ? "private" : "groups");
+}
+__name(commandUsableIn, "commandUsableIn");
+function parseCommandWhere(value, at) {
+  const kinds = Array.isArray(value) ? value : [value];
+  if (kinds.length === 0 || !kinds.every((kind) => kind === "private" || kind === "groups" || kind === "all")) {
+    throw new ConfigError(
+      `${at} must be private, groups, all, or a list of them (such as [private, groups])`
+    );
+  }
+  if (kinds.includes("all") || kinds.includes("private") && kinds.includes("groups")) {
+    return "all";
+  }
+  return kinds[0];
+}
+__name(parseCommandWhere, "parseCommandWhere");
 var JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 var COMMAND_NAME2 = /^[a-z0-9_]{1,32}$/;
 var RESERVED_COMMANDS = [
@@ -36550,9 +36599,18 @@ function parseConfigBody(text9, source, managed, options) {
         const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
         const jobs = bot.jobs === void 0 || bot.jobs === null ? void 0 : parseJobs(bot.jobs, `${where}.jobs`, baseOf("jobs"));
         for (const handler of inline2?.handlers.values() ?? []) {
-          if (handler.type === "command" && commands.get(handler.command)?.code === void 0) {
+          if (handler.type !== "command") {
+            continue;
+          }
+          const code6 = commands.get(handler.command)?.code;
+          if (code6 === void 0) {
             throw new ConfigError(
               `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`
+            );
+          }
+          if (handler.access === "any" && code6.access !== "any") {
+            throw new ConfigError(
+              `${where}.inline.handlers.${handler.keyword}: access any needs ${where}.commands.${handler.command}.access: any too`
             );
           }
         }
@@ -36571,8 +36629,9 @@ function parseConfigBody(text9, source, managed, options) {
             inline2.handlers.set(command.inline, {
               keyword: command.inline,
               description: command.description,
-              // The command's own access (handler.access) is checked when it runs.
-              access: "access",
+              // The command's own access (handler.access) is checked when it
+              // runs; a command open to anyone is open to anyone inline too.
+              access: command.code?.access === "any" ? "any" : "access",
               type: "command",
               command: name2
             });
@@ -36779,7 +36838,9 @@ function parseCommandEntries(value, where, options = {}) {
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline", "dialog"],
+        "access",
+        "where",
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -36790,10 +36851,34 @@ function parseCommandEntries(value, where, options = {}) {
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code6 === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
-      throw new ConfigError(
-        `${at}: access, limits, inline and dialog are for commands with a handler`
-      );
+    if (code6 === void 0 && (map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+      throw new ConfigError(`${at}: limits, inline and dialog are for commands with a handler`);
+    }
+    const anyone = code6 !== void 0 ? code6.access === "any" : map2.access === "any";
+    if (code6 === void 0 && map2.access !== void 0) {
+      if (map2.access !== "any") {
+        throw new ConfigError(
+          `${at}.access: a command without a handler takes only access: any (access, owner and lists of ids are for commands with a handler)`
+        );
+      }
+      if (map2.response === void 0 && map2.photo === void 0 && map2.app === void 0) {
+        throw new ConfigError(
+          `${at}.access: any is only for commands answered without a session or a model (response, photo, app or a handler); a session answers this one`
+        );
+      }
+    } else if (code6 !== void 0 && options.wire === true && map2.access !== void 0) {
+      if (map2.access !== "any" || !anyone) {
+        throw new ConfigError(`${at}.access must be any, as its handler's, or left out`);
+      }
+    }
+    let usableIn;
+    if (map2.where !== void 0) {
+      if (code6 === void 0 && map2.response === void 0 && map2.photo === void 0 && map2.app === void 0) {
+        throw new ConfigError(
+          `${at}.where is for commands the switchboard answers (response, photo, app or a handler); a session answers this one`
+        );
+      }
+      usableIn = parseCommandWhere(map2.where, `${at}.where`);
     }
     const inlineKeyword = map2.inline === true ? name : map2.inline;
     if (inlineKeyword !== void 0 && (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))) {
@@ -36832,6 +36917,8 @@ function parseCommandEntries(value, where, options = {}) {
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
       ...code6 !== void 0 && { code: code6 },
+      ...anyone && { access: "any" },
+      ...usableIn !== void 0 && { where: usableIn },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -36877,13 +36964,13 @@ function checkCodeAccess(value, at) {
   if (value === void 0 || value === "access") {
     return "access";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "any") {
+    return value;
   }
   if (Array.isArray(value) && value.length > 0 && value.length <= 200 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
     return value;
   }
-  throw new ConfigError(`${at} must be access, owner or a list of Telegram user ids`);
+  throw new ConfigError(`${at} must be access, owner, any or a list of Telegram user ids`);
 }
 __name(checkCodeAccess, "checkCodeAccess");
 function parseCodeCommand(map2, at, baseDir) {
@@ -38626,9 +38713,9 @@ function parseRepoWatch(repo, map2, where, baseDir) {
     if (typeof button.app !== "string") {
       throw new ConfigError(`${at}.app must be the id of the app whose GitHub sign-in approves`);
     }
-    const refused = checkAppId(button.app);
-    if (refused !== void 0) {
-      throw new ConfigError(`${at}.app: ${refused}`);
+    const refused2 = checkAppId(button.app);
+    if (refused2 !== void 0) {
+      throw new ConfigError(`${at}.app: ${refused2}`);
     }
     if (spec.route !== "deterministic") {
       throw new ConfigError(
@@ -38771,8 +38858,74 @@ var APPS_KEYS = [
   "unused-after",
   "direct-link",
   "permanent",
-  "links"
+  "links",
+  "relay"
 ];
+var RELAY_KEYS = [
+  "max-message",
+  "rate",
+  "burst",
+  "send-buffer",
+  "connections-per-group",
+  "sockets-per-person",
+  "groups-per-socket",
+  "ticket-ttl",
+  "admit-timeout",
+  "admissions-per-minute",
+  "app-bytes-per-second",
+  "bot-bytes-per-second"
+];
+function parseRelayLimits(value, where) {
+  const limits = { ...DEFAULT_RELAY_LIMITS };
+  if (value === void 0 || value === null) {
+    return limits;
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, RELAY_KEYS, where);
+  const size = /* @__PURE__ */ __name((key, max) => {
+    if (map2[key] === void 0) {
+      return void 0;
+    }
+    const bytes2 = parseBytes(map2[key]);
+    if (bytes2 === void 0 || bytes2 < 1 || bytes2 > max) {
+      throw new ConfigError(`${where}.${key} must be a size such as 16KiB (at most ${max} bytes)`);
+    }
+    return bytes2;
+  }, "size");
+  const count5 = /* @__PURE__ */ __name((key, max) => {
+    const raw = map2[key];
+    if (raw === void 0) {
+      return void 0;
+    }
+    if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 1 || raw > max) {
+      throw new ConfigError(`${where}.${key} must be a whole number from 1 to ${max}`);
+    }
+    return raw;
+  }, "count");
+  const time = /* @__PURE__ */ __name((key) => map2[key] === void 0 ? void 0 : parseShortDuration(map2[key], `${where}.${key}`), "time");
+  const set = /* @__PURE__ */ __name((key, read) => {
+    if (read !== void 0) {
+      limits[key] = read;
+    }
+  }, "set");
+  set("maxMessageBytes", size("max-message", 1024 * 1024));
+  set("rate", count5("rate", 1e4));
+  set("burst", count5("burst", 1e5));
+  set("sendBufferBytes", size("send-buffer", 64 * 1024 * 1024));
+  set("connectionsPerGroup", count5("connections-per-group", 1e4));
+  set("socketsPerPerson", count5("sockets-per-person", 1e3));
+  set("groupsPerSocket", count5("groups-per-socket", 1e3));
+  set("ticketTtlMs", time("ticket-ttl"));
+  set("admitTimeoutMs", time("admit-timeout"));
+  set("admissionsPerMinute", count5("admissions-per-minute", 1e5));
+  set("appBytesPerSecond", size("app-bytes-per-second", 1024 * 1024 * 1024));
+  set("botBytesPerSecond", size("bot-bytes-per-second", 1024 * 1024 * 1024));
+  if (limits.burst < 1 || limits.sendBufferBytes < limits.maxMessageBytes) {
+    throw new ConfigError(`${where}.send-buffer must be at least max-message`);
+  }
+  return limits;
+}
+__name(parseRelayLimits, "parseRelayLimits");
 var LINKS_KEYS = ["upload-max-size", "keep-uploads", "secret-folders"];
 function parseLinksConfig(value, where) {
   if (value === void 0 || value === null) {
@@ -38920,7 +39073,8 @@ function parseApps2(value, where, baseDir) {
     unusedAfterMs,
     ...typeof directLink === "string" && { directLink },
     permanent,
-    ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) }
+    ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) },
+    relay: parseRelayLimits(map2.relay, `${where}.relay`)
   };
 }
 __name(parseApps2, "parseApps");
@@ -47809,10 +47963,15 @@ function route(message, bot, access2, responses = /* @__PURE__ */ new Map()) {
   const addressed = candidate !== void 0 && (chat.type === "private" || candidate.explicit || toBot || Object.hasOwn(BOT_COMMANDS, candidate.name) || responses.has(candidate.name)) ? candidate : void 0;
   if (addressed !== void 0 && !Object.hasOwn(BOT_COMMANDS, addressed.name)) {
     const allowedHere = from.id === access2.ownerId || (chat.type === "private" ? access2.dmUsers.has(from.id) : access2.groupUsers.has(from.id));
-    if (!allowedHere) {
+    const configured = responses.get(addressed.name);
+    const answered = configured !== void 0 && configured.extension === void 0 && (configured.code !== void 0 || configured.app !== void 0 || configured.response !== void 0 || configured.photo !== void 0);
+    const openToAnyone = answered && configured?.access === "any" && commandUsableIn(configured.where, chat.type, "private");
+    if (!allowedHere && !openToAnyone) {
       return chat.type === "private" ? { action: "refuse" } : { action: "ignore", reason: "not-allowed" };
     }
-    const configured = responses.get(addressed.name);
+    if (answered && !commandUsableIn(configured?.where, chat.type)) {
+      return chat.type === "private" || addressed.explicit || toBot ? { action: "respond", text: `/${addressed.name} isn't available here.` } : { action: "ignore", reason: "not-here" };
+    }
     if (configured?.app !== void 0) {
       return { action: "respond", app: configured.app };
     }
@@ -49984,7 +50143,7 @@ function bearerOf(header) {
 __name(bearerOf, "bearerOf");
 
 // src/switchboard/apps-http.ts
-import { randomBytes as randomBytes11 } from "node:crypto";
+import { randomBytes as randomBytes12 } from "node:crypto";
 import { readFile as readFile6 } from "node:fs/promises";
 import path15 from "node:path";
 
@@ -50584,6 +50743,336 @@ export async function connect(options = {}) {
       },
     },
   };
+  // Rooms (docs/apps.md#rooms): one WebSocket to the relay (_tc/relay) for
+  // every room the page joined. A room's ticket comes from the app's rooms
+  // route; the socket reconnects by itself and rejoins through that route.
+  const relayUrl = () => {
+    const url = new URL(mount + "_tc/relay", location.href);
+    url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
+    return url.href;
+  };
+  const relay = { ws: undefined, opening: undefined, rooms: new Map(), queue: Promise.resolve(), pending: undefined, backoff: 1000, limits: undefined };
+  const RTC_KEY = "_tc_rtc";
+  const byteLength = (text) => new TextEncoder().encode(text).length;
+  const relayOpen = () => {
+    if (relay.ws && relay.ws.readyState === 1) return Promise.resolve(relay.ws);
+    if (relay.opening) return relay.opening;
+    relay.opening = new Promise((resolve, reject) => {
+      const ws = new WebSocket(relayUrl());
+      ws.onopen = () => {
+        relay.ws = ws;
+        relay.opening = undefined;
+        relay.backoff = 1000;
+        resolve(ws);
+      };
+      ws.onerror = () => {};
+      ws.onclose = (event) => {
+        if (relay.opening && relay.ws !== ws) {
+          relay.opening = undefined;
+          reject(new AppError("unavailable", 0, "the relay refused the connection"));
+          return;
+        }
+        relayClosed(ws, event.code, event.reason);
+      };
+      ws.onmessage = (event) => {
+        let message;
+        try { message = JSON.parse(event.data); } catch (_error) { return; }
+        relayMessage(message);
+      };
+    });
+    return relay.opening;
+  };
+  const relayMessage = (message) => {
+    const room = message.group !== undefined ? relay.rooms.get(message.group) : undefined;
+    const pending = relay.pending;
+    if (message.t === "admitted") {
+      if (message.limits) relay.limits = message.limits;
+      if (pending && pending.group === message.group) {
+        relay.pending = undefined;
+        pending.resolve(message);
+      }
+      return;
+    }
+    if (message.t === "error") {
+      if (pending && ["bad_ticket", "too_many", "full", "not_admitted", "bad_request"].includes(message.code) && (message.group === undefined || message.group === pending.group)) {
+        relay.pending = undefined;
+        pending.reject(new AppError(message.code, 0, message.code));
+        return;
+      }
+      if (room) room._state("error", { code: message.code });
+      else for (const each of relay.rooms.values()) each._state("error", { code: message.code });
+      return;
+    }
+    if (!room) return;
+    if (message.t === "msg") room._message(message);
+    else if (message.t === "presence") room._presence(message.connections);
+    else if (message.t === "closed") room._closed(message.reason);
+  };
+  // The socket went: every room still wanted rejoins (after a back-off), but
+  // for the reasons that end it (the app gone, access lost).
+  const relayClosed = (ws, code, reason) => {
+    if (relay.ws !== ws) return;
+    relay.ws = undefined;
+    if (relay.pending) {
+      relay.pending.reject(new AppError("unavailable", 0, "the relay connection closed"));
+      relay.pending = undefined;
+    }
+    const final = code === 4003;
+    for (const room of [...relay.rooms.values()]) {
+      if (final) room._closed(reason || "access");
+      else room._state("reconnecting", { reason: reason || "dropped" });
+    }
+    if (!final && relay.rooms.size > 0) {
+      const wait = relay.backoff;
+      relay.backoff = Math.min(relay.backoff * 2, 30000);
+      setTimeout(() => {
+        for (const room of [...relay.rooms.values()]) room._rejoin();
+      }, wait);
+    }
+  };
+  // One admission at a time on the socket: its answer is the next admitted (or refusal).
+  const relayAdmit = (group, ticket) => {
+    const run = relay.queue.then(async () => {
+      const ws = await relayOpen();
+      return new Promise((resolve, reject) => {
+        relay.pending = { group, resolve, reject };
+        ws.send(JSON.stringify({ t: "admit", ticket }));
+      });
+    });
+    relay.queue = run.catch(() => {});
+    return run;
+  };
+  const openRoom = (name, joinOptions) => {
+    const messageListeners = new Set();
+    const presenceListeners = new Set();
+    const stateListeners = new Set();
+    const rtcListeners = new Set();
+    const call = (listeners, ...args) => {
+      for (const listener of [...listeners]) {
+        try { listener(...args); } catch (_error) { /* a listener's own failure */ }
+      }
+    };
+    const ask = () => app.api.call(joinOptions.route || "rooms", joinOptions.body || { op: "join", room: name });
+    let wanted = true;
+    let rejoining = false;
+    const room = {
+      name,
+      self: undefined,
+      members: [],
+      meta: undefined,
+      connected: [],
+      state: "connecting",
+      send(data, target = {}) {
+        if (room.state !== "open" || !relay.ws) {
+          room._state("error", { code: "not_connected" });
+          return false;
+        }
+        const envelope = { t: "send", group: name, d: data === undefined ? null : data };
+        if (target.to !== undefined) envelope.to = target.to;
+        if (target.conn !== undefined) envelope.conn = target.conn;
+        const text = JSON.stringify(envelope);
+        if (relay.limits && byteLength(text) > relay.limits.maxMessageBytes) {
+          room._state("error", { code: "too_large" });
+          return false;
+        }
+        relay.ws.send(text);
+        return true;
+      },
+      onMessage(callback) {
+        messageListeners.add(callback);
+        return () => messageListeners.delete(callback);
+      },
+      onPresence(callback) {
+        presenceListeners.add(callback);
+        return () => presenceListeners.delete(callback);
+      },
+      onState(callback) {
+        stateListeners.add(callback);
+        return () => stateListeners.delete(callback);
+      },
+      close() {
+        if (!wanted) return;
+        wanted = false;
+        relay.rooms.delete(name);
+        if (relay.ws && relay.ws.readyState === 1) relay.ws.send(JSON.stringify({ t: "leave", group: name }));
+        room._state("closed", { reason: "left" });
+        if (relay.rooms.size === 0 && relay.ws) relay.ws.close(1000, "done");
+      },
+      // A direct WebRTC connection to one of the room's connections, signalled
+      // through the room; falls back to the relay when it doesn't connect in time.
+      direct(peer, directOptions = {}) {
+        return direct(room, peer, directOptions, rtcListeners);
+      },
+      _message(message) {
+        const data = message.d;
+        if (data && typeof data === "object" && data[RTC_KEY] !== undefined && message.from && message.from.conn) {
+          call(rtcListeners, data[RTC_KEY], message.from);
+          return;
+        }
+        call(messageListeners, data, message.from);
+      },
+      _presence(connections) {
+        room.connected = peopleOf(connections);
+        call(presenceListeners, room.connected);
+      },
+      _state(state, detail) {
+        if (state !== "error") room.state = state;
+        call(stateListeners, state, detail || {});
+      },
+      _closed(reason) {
+        if (reason === "slow" || reason === "restart") {
+          // Not an end: the room rejoins and resyncs.
+          room._state("reconnecting", { reason });
+          setTimeout(() => room._rejoin(), 1000);
+          return;
+        }
+        wanted = false;
+        relay.rooms.delete(name);
+        room._state("closed", { reason });
+      },
+      async _rejoin() {
+        if (!wanted || rejoining) return;
+        rejoining = true;
+        try {
+          await admit(await ask());
+          room._state("rejoined");
+        } catch (error) {
+          if (error && ["not_member", "no_room", "forbidden", "unauthorized", "not_found", "gone"].includes(error.code)) {
+            room._closed(error.code);
+          } else {
+            room._state("reconnecting", { reason: "retry" });
+            setTimeout(() => room._rejoin(), relay.backoff);
+            relay.backoff = Math.min(relay.backoff * 2, 30000);
+          }
+        } finally {
+          rejoining = false;
+        }
+      },
+    };
+    const admit = async (answer) => {
+      if (!answer || typeof answer.ticket !== "string") throw new AppError("server", 0, "the rooms route gave no ticket");
+      room.members = answer.members || [];
+      room.meta = answer.meta;
+      relay.rooms.set(name, room);
+      const admitted = await relayAdmit(name, answer.ticket);
+      room.self = { user: admitted.user, conn: admitted.conn };
+      room.connected = peopleOf(admitted.connections);
+      room.state = "open";
+      call(presenceListeners, room.connected);
+    };
+    return { room, ask, admit };
+  };
+  const peopleOf = (connections) => {
+    const people = new Map();
+    for (const connection of connections || []) {
+      const seen = people.get(connection.user);
+      if (seen) {
+        seen.conns.push(connection.conn);
+        seen.since = Math.min(seen.since, connection.since);
+      } else {
+        people.set(connection.user, { user: connection.user, conns: [connection.conn], since: connection.since });
+      }
+    }
+    return [...people.values()];
+  };
+  // WebRTC through the room's signalling, with the relay as the fallback: the
+  // smaller connection id offers; both sides agree on the same transport.
+  const direct = (room, peer, directOptions, rtcListeners) =>
+    new Promise((resolve) => {
+      const viaRelay = () => {
+        const listeners = new Set();
+        const stop = room.onMessage((data, from) => {
+          if (from && from.conn === peer) for (const listener of [...listeners]) listener(data);
+        });
+        return {
+          kind: "relay",
+          send: (data) => room.send(data, { conn: peer }),
+          onMessage(callback) { listeners.add(callback); return () => listeners.delete(callback); },
+          close() { stop(); listeners.clear(); },
+        };
+      };
+      const Peer = globalThis.RTCPeerConnection;
+      if (!Peer || !room.self) {
+        resolve(viaRelay());
+        return;
+      }
+      const pc = new Peer({ iceServers: directOptions.iceServers || [] });
+      const offering = room.self.conn < peer;
+      let settled = false;
+      const signal = (payload) => room.send({ [RTC_KEY]: payload }, { conn: peer });
+      const listener = (payload, from) => {
+        if (from.conn !== peer) return;
+        (async () => {
+          if (payload.description) {
+            await pc.setRemoteDescription(payload.description);
+            if (payload.description.type === "offer") {
+              await pc.setLocalDescription(await pc.createAnswer());
+              signal({ description: pc.localDescription });
+            }
+          } else if (payload.candidate) {
+            await pc.addIceCandidate(payload.candidate);
+          }
+        })().catch(() => {});
+      };
+      rtcListeners.add(listener);
+      const finish = (transport) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        rtcListeners.delete(listener);
+        if (transport.kind === "relay") {
+          try { pc.close(); } catch (_error) { /* closed already */ }
+        }
+        resolve(transport);
+      };
+      const timer = setTimeout(() => finish(viaRelay()), directOptions.timeoutMs || 5000);
+      pc.onicecandidate = (event) => {
+        if (event.candidate) signal({ candidate: event.candidate });
+      };
+      const useChannel = (channel) => {
+        channel.onopen = () => {
+          const listeners = new Set();
+          channel.onmessage = (event) => {
+            let data;
+            try { data = JSON.parse(event.data); } catch (_error) { return; }
+            for (const each of [...listeners]) each(data);
+          };
+          finish({
+            kind: "webrtc",
+            send: (data) => { channel.send(JSON.stringify(data)); return true; },
+            onMessage(callback) { listeners.add(callback); return () => listeners.delete(callback); },
+            close() { listeners.clear(); try { pc.close(); } catch (_error) { /* closed already */ } },
+          });
+        };
+      };
+      if (offering) {
+        useChannel(pc.createDataChannel("tc"));
+        pc.createOffer()
+          .then((offer) => pc.setLocalDescription(offer))
+          .then(() => signal({ description: pc.localDescription }))
+          .catch(() => finish(viaRelay()));
+      } else {
+        pc.ondatachannel = (event) => useChannel(event.channel);
+      }
+    });
+  app.rooms = {
+    async join(name, joinOptions = {}) {
+      const existing = relay.rooms.get(name);
+      if (existing) return existing;
+      const { room, ask, admit } = openRoom(name, joinOptions);
+      try {
+        await admit(await ask());
+      } catch (error) {
+        relay.rooms.delete(name);
+        throw error;
+      }
+      return room;
+    },
+    async mine(mineOptions = {}) {
+      const answer = await app.api.call(mineOptions.route || "rooms", { op: "mine" });
+      return (answer && answer.rooms) || [];
+    },
+  };
   if (options.reload === "auto" || options.onVersion) {
     // A new version arrives as a "version" event on the "_version" channel;
     // while the stream is down, _tc/version is asked every 3 s instead.
@@ -50729,6 +51218,79 @@ export interface TeleclaudeApp extends AppContext {
     theme(): Record<string, string>;
     onTheme(callback: () => void): () => void;
   };
+  /**
+   * Rooms (docs/apps.md#rooms): pages of the people the app's server code
+   * put in a room, talking through the switchboard's relay (one WebSocket
+   * for all the page's rooms). join asks the app's rooms route (default
+   * "rooms", a code route that answers with tc.rooms.serve()) for a ticket;
+   * refusals reject with an AppError (not_member, no_room, ...).
+   */
+  rooms: {
+    join(name: string, options?: { route?: string; body?: unknown }): Promise<AppRoom>;
+    /** The rooms this person is in (after a reload, say). */
+    mine(options?: { route?: string }): Promise<RoomInfo[]>;
+  };
+}
+
+/** A person's open pages in a room. */
+export interface RoomPresence {
+  user: number;
+  conns: string[];
+  since: number;
+}
+
+export interface RoomInfo {
+  name: string;
+  members: number[];
+  meta: unknown;
+  expires: number | null;
+  connected: RoomPresence[];
+}
+
+/** Who sent a room's message: a page (its person and connection), or the app's server code. */
+export type RoomSender = { user: number; conn: string } | { app: true };
+
+/**
+ * open; reconnecting (dropped, slow, a restart: it rejoins by itself); rejoined (resync
+ * your state); closed (detail.reason: left, evicted, access, not_member, no_room, ...);
+ * error (detail.code: rate_limited, too_large, not_connected, no_target, ...: nothing was sent).
+ */
+export type RoomState = "open" | "reconnecting" | "rejoined" | "closed" | "error";
+
+/** A transport to one connection of a room: WebRTC when it connected, the relay otherwise. */
+export interface DirectChannel {
+  readonly kind: "webrtc" | "relay";
+  send(data: unknown): boolean;
+  onMessage(callback: (data: unknown) => void): () => void;
+  close(): void;
+}
+
+export interface AppRoom {
+  readonly name: string;
+  readonly self: { user: number; conn: string };
+  readonly members: number[];
+  readonly meta: unknown;
+  /** Who is connected now, from the relay. */
+  readonly connected: RoomPresence[];
+  readonly state: "connecting" | "open" | "reconnecting" | "rejoined" | "closed";
+  /**
+   * Any JSON value, to everyone else in the room, one person's pages (to) or
+   * one connection (conn). Never throws: false, with an "error" state, when
+   * it can't go (too large, not connected).
+   */
+  send(data: unknown, target?: { to?: number; conn?: string }): boolean;
+  /** What others sent: another person's input, so validate it and show it as text. */
+  onMessage(callback: (data: unknown, from: RoomSender) => void): () => void;
+  onPresence(callback: (connected: RoomPresence[]) => void): () => void;
+  onState(callback: (state: RoomState, detail: { reason?: string; code?: string }) => void): () => void;
+  /** Leaves the room (it stays, for the app's code to close). */
+  close(): void;
+  /**
+   * A direct WebRTC data channel to one of the room's connections, signalled
+   * through the room, with STUN servers of the app's choosing; the relay when it
+   * doesn't connect within timeoutMs (default 5000) or the WebView has no WebRTC.
+   */
+  direct(conn: string, options?: { iceServers?: RTCIceServer[]; timeoutMs?: number }): Promise<DirectChannel>;
 }
 
 export interface ImageGenerateOptions {
@@ -50795,7 +51357,7 @@ export declare function connect(options?: {
 `;
 
 // src/switchboard/apps-service.ts
-import { createHash as createHash5, randomBytes as randomBytes10 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes11 } from "node:crypto";
 import { readdir as readdir2, rename as rename2, rm as rm4 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
 import path14 from "node:path";
@@ -51435,6 +51997,1027 @@ function splitChatToken(param) {
 }
 __name(splitChatToken, "splitChatToken");
 
+// src/switchboard/relay.ts
+import { randomBytes as randomBytes10 } from "node:crypto";
+
+// src/switchboard/websocket.ts
+import { createHash as createHash5 } from "node:crypto";
+var WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+var OPCODE = {
+  continuation: 0,
+  text: 1,
+  binary: 2,
+  close: 8,
+  ping: 9,
+  pong: 10
+};
+var CLOSE = {
+  normal: 1e3,
+  goingAway: 1001,
+  protocol: 1002,
+  unsupported: 1003,
+  badData: 1007,
+  policy: 1008,
+  tooBig: 1009,
+  serverError: 1011,
+  restart: 1012,
+  /** The relay's: no valid ticket in time. */
+  unauthorized: 4001,
+  /** The relay's: the person may no longer open the app, or the app is gone. */
+  access: 4003,
+  /** The relay's: the receiver didn't keep up (its unsent buffer passed the cap). */
+  slow: 4008,
+  /** The relay's: no pong to a keep-alive ping. */
+  timeout: 4009
+};
+function acceptKey(key) {
+  return createHash5("sha1").update(`${key}${WS_GUID}`).digest("base64");
+}
+__name(acceptKey, "acceptKey");
+function lists(value, token) {
+  const text9 = Array.isArray(value) ? value.join(",") : value ?? "";
+  return text9.split(",").map((part2) => part2.trim().toLowerCase()).includes(token);
+}
+__name(lists, "lists");
+function checkHandshake(method, headers) {
+  if (method !== "GET") {
+    return { ok: false, status: 405, message: "GET only" };
+  }
+  if (!lists(headers.upgrade, "websocket") || !lists(headers.connection, "upgrade")) {
+    return { ok: false, status: 400, message: "not a WebSocket upgrade" };
+  }
+  if (headers["sec-websocket-version"] !== "13") {
+    return {
+      ok: false,
+      status: 426,
+      message: "WebSocket version 13 only",
+      headers: { "sec-websocket-version": "13" }
+    };
+  }
+  const key = headers["sec-websocket-key"];
+  if (typeof key !== "string" || !/^[A-Za-z0-9+/]{22}==$/.test(key) || Buffer.from(key, "base64").length !== 16) {
+    return { ok: false, status: 400, message: "bad Sec-WebSocket-Key" };
+  }
+  return { ok: true, key };
+}
+__name(checkHandshake, "checkHandshake");
+function handshakeResponse(key) {
+  return `HTTP/1.1 101 Switching Protocols\r
+Upgrade: websocket\r
+Connection: Upgrade\r
+Sec-WebSocket-Accept: ${acceptKey(key)}\r
+\r
+`;
+}
+__name(handshakeResponse, "handshakeResponse");
+function refuseUpgrade(socket, status, message, headers = {}) {
+  const reason = STATUS_TEXT[status] ?? "Error";
+  const extra = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r
+`).join("");
+  const body = `${message}
+`;
+  socket.end(
+    `HTTP/1.1 ${status} ${reason}\r
+Content-Type: text/plain; charset=utf-8\r
+Content-Length: ${Buffer.byteLength(body)}\r
+Connection: close\r
+${extra}\r
+${body}`
+  );
+}
+__name(refuseUpgrade, "refuseUpgrade");
+var STATUS_TEXT = {
+  400: "Bad Request",
+  403: "Forbidden",
+  404: "Not Found",
+  405: "Method Not Allowed",
+  426: "Upgrade Required",
+  429: "Too Many Requests",
+  503: "Service Unavailable"
+};
+var DECODER = new TextDecoder("utf-8", { fatal: true });
+function validCloseCode(code6) {
+  return code6 >= 1e3 && code6 <= 1003 || code6 >= 1007 && code6 <= 1014 || code6 >= 3e3 && code6 <= 4999;
+}
+__name(validCloseCode, "validCloseCode");
+var FrameParser = class {
+  static {
+    __name(this, "FrameParser");
+  }
+  #maxMessageBytes;
+  #chunks = [];
+  #buffered = 0;
+  /** The fragments of a message in progress (text only). */
+  #fragments;
+  #fragmentBytes = 0;
+  #failed = false;
+  constructor(options) {
+    this.#maxMessageBytes = options.maxMessageBytes;
+  }
+  /** Bytes held while a frame is incomplete. */
+  get buffered() {
+    return this.#buffered;
+  }
+  push(chunk2) {
+    if (this.#failed) {
+      return [];
+    }
+    if (chunk2.length > 0) {
+      this.#chunks.push(chunk2);
+      this.#buffered += chunk2.length;
+    }
+    const events = [];
+    for (; ; ) {
+      const event = this.#next();
+      if (event === void 0) {
+        return events;
+      }
+      if (event !== null) {
+        events.push(event);
+        if (event.type === "error") {
+          this.#failed = true;
+          this.#chunks = [];
+          this.#buffered = 0;
+          return events;
+        }
+      }
+    }
+  }
+  /** The first `n` buffered bytes, without taking them (undefined when fewer). */
+  #peek(n) {
+    if (this.#buffered < n) {
+      return void 0;
+    }
+    if (n === 0) {
+      return Buffer.alloc(0);
+    }
+    const first = this.#chunks[0];
+    if (first.length >= n) {
+      return first.subarray(0, n);
+    }
+    const joined = Buffer.concat(this.#chunks);
+    this.#chunks = [joined];
+    return joined.subarray(0, n);
+  }
+  /** Takes `n` bytes off the front. */
+  #take(n) {
+    const joined = this.#peek(n);
+    const out = Buffer.from(joined);
+    let left = n;
+    while (left > 0) {
+      const first = this.#chunks[0];
+      if (first.length <= left) {
+        this.#chunks.shift();
+        left -= first.length;
+      } else {
+        this.#chunks[0] = first.subarray(left);
+        left = 0;
+      }
+    }
+    this.#buffered -= n;
+    return out;
+  }
+  /** One frame: an event, null (a frame that completed nothing yet), undefined (need more bytes). */
+  #next() {
+    const head9 = this.#peek(2);
+    if (head9 === void 0) {
+      return void 0;
+    }
+    const b0 = head9[0];
+    const b1 = head9[1];
+    const fin = (b0 & 128) !== 0;
+    const opcode = b0 & 15;
+    if ((b0 & 112) !== 0) {
+      return { type: "error", code: CLOSE.protocol, reason: "reserved bits set (no extensions)" };
+    }
+    if ((b1 & 128) === 0) {
+      return { type: "error", code: CLOSE.protocol, reason: "client frames must be masked" };
+    }
+    const control = opcode >= 8;
+    if (![
+      OPCODE.continuation,
+      OPCODE.text,
+      OPCODE.binary,
+      OPCODE.close,
+      OPCODE.ping,
+      OPCODE.pong
+    ].includes(opcode)) {
+      return { type: "error", code: CLOSE.protocol, reason: `unknown opcode ${opcode}` };
+    }
+    let length = b1 & 127;
+    let headerBytes = 2;
+    if (length === 126) {
+      const ext = this.#peek(4);
+      if (ext === void 0) {
+        return void 0;
+      }
+      length = ext.readUInt16BE(2);
+      headerBytes = 4;
+      if (length < 126) {
+        return { type: "error", code: CLOSE.protocol, reason: "length not in its shortest form" };
+      }
+    } else if (length === 127) {
+      const ext = this.#peek(10);
+      if (ext === void 0) {
+        return void 0;
+      }
+      const high = ext.readUInt32BE(2);
+      const low = ext.readUInt32BE(6);
+      if (high >= 2147483648) {
+        return { type: "error", code: CLOSE.protocol, reason: "the length's top bit is set" };
+      }
+      length = high > 0 ? Number.MAX_SAFE_INTEGER : low;
+      headerBytes = 10;
+      if (length < 65536) {
+        return { type: "error", code: CLOSE.protocol, reason: "length not in its shortest form" };
+      }
+    }
+    if (control && (!fin || length > 125)) {
+      return {
+        type: "error",
+        code: CLOSE.protocol,
+        reason: "control frames are short and never fragmented"
+      };
+    }
+    if (!control) {
+      if (opcode === OPCODE.continuation && this.#fragments === void 0) {
+        return { type: "error", code: CLOSE.protocol, reason: "continuation without a message" };
+      }
+      if (opcode !== OPCODE.continuation && this.#fragments !== void 0) {
+        return {
+          type: "error",
+          code: CLOSE.protocol,
+          reason: "a new message inside a fragmented one"
+        };
+      }
+      if (opcode === OPCODE.binary) {
+        return { type: "error", code: CLOSE.unsupported, reason: "text (JSON) messages only" };
+      }
+      if (this.#fragmentBytes + length > this.#maxMessageBytes) {
+        return { type: "error", code: CLOSE.tooBig, reason: "message too large" };
+      }
+    }
+    const total = headerBytes + 4 + length;
+    if (this.#buffered < total) {
+      return void 0;
+    }
+    this.#take(headerBytes);
+    const mask = this.#take(4);
+    const payload = this.#take(length);
+    for (let i = 0; i < payload.length; i++) {
+      payload[i] = payload[i] ^ mask[i & 3];
+    }
+    switch (opcode) {
+      case OPCODE.ping:
+        return { type: "ping", payload };
+      case OPCODE.pong:
+        return { type: "pong", payload };
+      case OPCODE.close: {
+        if (payload.length === 0) {
+          return { type: "close", reason: "" };
+        }
+        if (payload.length === 1) {
+          return {
+            type: "error",
+            code: CLOSE.protocol,
+            reason: "a close frame's code is two bytes"
+          };
+        }
+        const code6 = payload.readUInt16BE(0);
+        if (!validCloseCode(code6)) {
+          return {
+            type: "error",
+            code: CLOSE.protocol,
+            reason: `close code ${code6} is not allowed`
+          };
+        }
+        try {
+          return { type: "close", code: code6, reason: DECODER.decode(payload.subarray(2)) };
+        } catch {
+          return { type: "error", code: CLOSE.badData, reason: "a close reason that isn't UTF-8" };
+        }
+      }
+      default: {
+        if (!fin) {
+          this.#fragments ??= [];
+          this.#fragments.push(payload);
+          this.#fragmentBytes += length;
+          return null;
+        }
+        const whole = this.#fragments === void 0 ? payload : Buffer.concat([...this.#fragments, payload]);
+        this.#fragments = void 0;
+        this.#fragmentBytes = 0;
+        try {
+          return { type: "text", text: DECODER.decode(whole) };
+        } catch {
+          return { type: "error", code: CLOSE.badData, reason: "text that isn't UTF-8" };
+        }
+      }
+    }
+  }
+};
+function encodeFrame(opcode, payload) {
+  const length = payload.length;
+  let header;
+  if (length < 126) {
+    header = Buffer.from([128 | opcode, length]);
+  } else if (length < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 128 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(length, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 128 | opcode;
+    header[1] = 127;
+    header.writeUInt32BE(Math.floor(length / 2 ** 32), 2);
+    header.writeUInt32BE(length >>> 0, 6);
+  }
+  return Buffer.concat([header, payload]);
+}
+__name(encodeFrame, "encodeFrame");
+function closePayload(code6, reason) {
+  let text9 = Buffer.from(reason, "utf8");
+  if (text9.length > 123) {
+    text9 = Buffer.from(reason.slice(0, 60), "utf8").subarray(0, 123);
+  }
+  const out = Buffer.alloc(2 + text9.length);
+  out.writeUInt16BE(code6, 0);
+  text9.copy(out, 2);
+  return out;
+}
+__name(closePayload, "closePayload");
+var WebSocketConnection = class {
+  static {
+    __name(this, "WebSocketConnection");
+  }
+  #socket;
+  #options;
+  #parser;
+  #state = "open";
+  #closeTimer;
+  #closed = { code: CLOSE.goingAway, reason: "" };
+  /** Pings sent with no pong since. */
+  pendingPings = 0;
+  constructor(socket, head9, options) {
+    this.#socket = socket;
+    this.#options = options;
+    this.#parser = new FrameParser({ maxMessageBytes: options.maxMessageBytes });
+    socket.on("data", (chunk2) => this.#receive(chunk2));
+    socket.on("error", () => {
+    });
+    socket.on("close", () => this.#gone());
+    socket.on("end", () => {
+      if (this.#state === "open") {
+        this.#closed = { code: 1006, reason: "dropped" };
+      }
+      socket.end();
+    });
+    if (head9.length > 0) {
+      this.#receive(head9);
+    }
+  }
+  get open() {
+    return this.#state === "open";
+  }
+  /** Bytes written to the socket that it hasn't sent yet. */
+  get buffered() {
+    return this.#socket.writableLength;
+  }
+  /**
+   * Sends one text message. "slow" when the socket's unsent bytes are past the
+   * cap after it (the caller closes it: no silent gaps); "closed" when it is gone.
+   */
+  send(text9) {
+    if (this.#state !== "open") {
+      return "closed";
+    }
+    this.#socket.write(encodeFrame(OPCODE.text, Buffer.from(text9, "utf8")));
+    return this.#socket.writableLength > this.#options.maxBufferedBytes ? "slow" : "sent";
+  }
+  ping() {
+    if (this.#state === "open") {
+      this.pendingPings += 1;
+      this.#socket.write(encodeFrame(OPCODE.ping, Buffer.alloc(0)));
+    }
+  }
+  /** Starts the closing handshake; the socket is dropped if the peer doesn't answer in time. */
+  close(code6, reason) {
+    if (this.#state !== "open") {
+      return;
+    }
+    this.#state = "closing";
+    this.#closed = { code: code6, reason };
+    this.#socket.write(encodeFrame(OPCODE.close, closePayload(code6, reason)));
+    this.#closeTimer = setTimeout(() => this.#socket.destroy(), this.#options.closeWaitMs ?? 2e3);
+    this.#closeTimer.unref?.();
+  }
+  /** Drops the socket at once (a peer that stopped reading, or a shutdown). */
+  terminate(code6, reason) {
+    if (this.#state === "open") {
+      this.#closed = { code: code6, reason };
+    }
+    this.#state = "closing";
+    this.#socket.destroy();
+  }
+  #receive(chunk2) {
+    for (const event of this.#parser.push(chunk2)) {
+      if (this.#state === "closed") {
+        return;
+      }
+      switch (event.type) {
+        case "text":
+          if (this.#state === "open") {
+            this.#options.onText(event.text);
+          }
+          break;
+        case "ping":
+          if (this.#state === "open") {
+            this.#socket.write(encodeFrame(OPCODE.pong, event.payload));
+          }
+          break;
+        case "pong":
+          this.pendingPings = 0;
+          break;
+        case "close":
+          if (this.#state === "open") {
+            this.#closed = { code: event.code ?? 1005, reason: event.reason };
+            this.#socket.write(
+              encodeFrame(
+                OPCODE.close,
+                event.code === void 0 ? Buffer.alloc(0) : closePayload(event.code, "")
+              )
+            );
+          }
+          this.#state = "closing";
+          this.#socket.end();
+          break;
+        case "error":
+          this.close(event.code, event.reason);
+          this.#socket.end();
+          break;
+      }
+    }
+  }
+  #gone() {
+    if (this.#state === "closed") {
+      return;
+    }
+    this.#state = "closed";
+    clearTimeout(this.#closeTimer);
+    this.#options.onClose(this.#closed.code, this.#closed.reason);
+  }
+};
+
+// src/switchboard/relay.ts
+var GROUP_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+var MIN_DELIVERY_BYTES = 2048;
+var RELAY_KEEPALIVE_MS = 25e3;
+var RelayError = class extends Error {
+  constructor(code6, message) {
+    super(message);
+    this.code = code6;
+  }
+  code;
+  static {
+    __name(this, "RelayError");
+  }
+  name = "RelayError";
+};
+function deliveryCost(text9) {
+  return Math.max(MIN_DELIVERY_BYTES, Buffer.byteLength(text9));
+}
+__name(deliveryCost, "deliveryCost");
+var Relay = class {
+  static {
+    __name(this, "Relay");
+  }
+  #deps;
+  #now;
+  #tickets = /* @__PURE__ */ new Map();
+  #connections = /* @__PURE__ */ new Map();
+  /** Connections by app and group (`app\0group`). */
+  #groups = /* @__PURE__ */ new Map();
+  #admissions = /* @__PURE__ */ new Map();
+  #appBytes = /* @__PURE__ */ new Map();
+  #botBytes;
+  #timer;
+  #closed = false;
+  #messages = 0;
+  #bytes = 0;
+  #metrics;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.#botBytes = { tokens: deps.limits().botBytesPerSecond, at: this.#now() };
+    const r = deps.metrics;
+    this.#metrics = r === void 0 ? void 0 : {
+      messages: r.counter({
+        name: "teleclaude.relay.messages",
+        description: "Messages the app rooms' relay delivered, by app",
+        unit: "{message}"
+      }),
+      bytes: r.counter({
+        name: "teleclaude.relay.bytes",
+        description: "Bytes the app rooms' relay delivered, by app",
+        unit: "By"
+      }),
+      admissions: r.counter({
+        name: "teleclaude.relay.admissions",
+        description: "Connections admitted to a group, by app",
+        unit: "{admission}"
+      }),
+      refusals: r.counter({
+        name: "teleclaude.relay.refusals",
+        description: "Pages' messages the relay refused, by app and reason",
+        unit: "{message}"
+      }),
+      closures: r.counter({
+        name: "teleclaude.relay.closures",
+        description: "Relay sockets closed, by reason",
+        unit: "{socket}"
+      })
+    };
+    r?.gauge(
+      {
+        name: "teleclaude.relay.connections",
+        description: "Open relay sockets",
+        unit: "{socket}"
+      },
+      () => this.#connections.size
+    );
+    this.#timer = setInterval(() => this.#keepAlive(), deps.keepAliveMs ?? RELAY_KEEPALIVE_MS);
+    this.#timer.unref?.();
+  }
+  get #limits() {
+    return this.#deps.limits();
+  }
+  stats() {
+    return {
+      connections: this.#connections.size,
+      groups: this.#groups.size,
+      tickets: this.#tickets.size,
+      messages: this.#messages,
+      bytes: this.#bytes
+    };
+  }
+  /**
+   * A ticket for a person's session to join a group of an app: random, single
+   * use, good for `ticketTtlMs`. The caller has checked that the person may
+   * open the app; the relay holds the ticket in memory only.
+   */
+  admit(ticket) {
+    if (this.#closed) {
+      throw new RelayError("unavailable", "the relay is shutting down");
+    }
+    if (!GROUP_NAME.test(ticket.group)) {
+      throw new RelayError(
+        "bad_request",
+        "a group is 1-64 of a-z, 0-9 and -, starting with a letter or digit"
+      );
+    }
+    const now = this.#now();
+    const key = `${ticket.app}\0${ticket.user}`;
+    const seen = this.#admissions.get(key);
+    if (seen === void 0 || now - seen.start >= 6e4) {
+      if (this.#admissions.size > 1e4) {
+        this.#admissions.clear();
+      }
+      this.#admissions.set(key, { count: 1, start: now });
+    } else if (++seen.count > this.#limits.admissionsPerMinute) {
+      this.#refused(ticket.app, "admissions");
+      throw new RelayError("rate_limited", "too many admissions for this person: try again later");
+    }
+    if (this.#tickets.size > 1e3) {
+      for (const [id2, held] of this.#tickets) {
+        if (held.expiresAt <= now) {
+          this.#tickets.delete(id2);
+        }
+      }
+    }
+    const id = randomBytes10(24).toString("base64url");
+    const expiresAt = now + this.#limits.ticketTtlMs;
+    this.#tickets.set(id, { ...ticket, expiresAt });
+    return { ticket: id, expiresAt };
+  }
+  /** Takes an upgraded socket of an app; it signs in with its first message (a ticket). */
+  accept(socket, head9, app) {
+    const id = `c${randomBytes10(6).toString("base64url")}`;
+    const now = this.#now();
+    const connection = {
+      id,
+      app,
+      groups: /* @__PURE__ */ new Map(),
+      tokens: this.#limits.burst,
+      refilledAt: now,
+      toldAt: 0,
+      // Set just below: the socket's events need the connection.
+      ws: void 0
+    };
+    connection.ws = new WebSocketConnection(socket, head9, {
+      maxMessageBytes: this.#limits.maxMessageBytes,
+      maxBufferedBytes: this.#limits.sendBufferBytes,
+      onText: /* @__PURE__ */ __name((text9) => this.#receive(connection, text9), "onText"),
+      onClose: /* @__PURE__ */ __name((code6, reason) => this.#gone(connection, code6, reason), "onClose")
+    });
+    this.#connections.set(id, connection);
+    connection.admitTimer = setTimeout(() => {
+      if (connection.user === void 0) {
+        this.#close(connection, CLOSE.unauthorized, "no ticket");
+      }
+    }, this.#limits.admitTimeoutMs);
+    connection.admitTimer.unref?.();
+    if (this.#closed) {
+      this.#close(connection, CLOSE.restart, "restart");
+    }
+  }
+  /** Closes a person's connections to a group (or all the group's), with `evicted`. */
+  evict(app, group, user) {
+    let count5 = 0;
+    for (const connection of [...this.#groups.get(`${app}\0${group}`) ?? []]) {
+      if (user === void 0 || connection.user === user) {
+        this.#leave(connection, group, "evicted");
+        count5 += 1;
+      }
+    }
+    return count5;
+  }
+  /** An app's connections (in one group, or all), for a lobby. */
+  connections(app, group) {
+    const out = [];
+    for (const [key, members] of this.#groups) {
+      const [owner, name] = key.split("\0");
+      if (owner !== app || group !== void 0 && name !== group) {
+        continue;
+      }
+      for (const connection of members) {
+        out.push({
+          group: name,
+          user: connection.user,
+          conn: connection.id,
+          since: connection.groups.get(name)
+        });
+      }
+    }
+    return out;
+  }
+  /** A message from the app's own code (`from: {app: true}`): to the group, one person, or one connection. */
+  sendAsApp(app, group, data, target = {}) {
+    const members = this.#groups.get(`${app}\0${group}`);
+    if (members === void 0) {
+      return 0;
+    }
+    const text9 = JSON.stringify({ t: "msg", group, from: { app: true }, d: data ?? null });
+    if (Buffer.byteLength(text9) > this.#limits.maxMessageBytes) {
+      throw new RelayError(
+        "too_large",
+        `the message is over ${this.#limits.maxMessageBytes} bytes`
+      );
+    }
+    const targets = [...members].filter(
+      (connection) => (target.to === void 0 || connection.user === target.to) && (target.conn === void 0 || connection.id === target.conn)
+    );
+    if (!this.#spend(app, deliveryCost(text9) * targets.length)) {
+      throw new RelayError("rate_limited", "the relay is over its rate for this app");
+    }
+    this.#deliver(app, targets, text9);
+    return targets.length;
+  }
+  /** Closes an app's sockets (discarded, moved): `access`. */
+  closeApp(app) {
+    for (const connection of [...this.#connections.values()]) {
+      if (connection.app === app) {
+        this.#closeAll(connection, "access", CLOSE.access);
+      }
+    }
+  }
+  /** Checks the people of an app's sockets (or all) again; those who lost access are closed. */
+  async recheck(app) {
+    const checks = /* @__PURE__ */ new Map();
+    await Promise.all(
+      [...this.#connections.values()].filter((connection) => app === void 0 || connection.app === app).map(async (connection) => {
+        if (connection.session === void 0) {
+          return;
+        }
+        const key = `${connection.app}\0${connection.session}`;
+        let check = checks.get(key);
+        if (check === void 0) {
+          check = this.#deps.alive(connection.app, connection.session).catch(() => false);
+          checks.set(key, check);
+        }
+        if (!await check) {
+          this.#closeAll(connection, "access", CLOSE.access);
+        }
+      })
+    );
+  }
+  /** The switchboard stops: every socket closes with `restart`, and nothing more is taken. */
+  close() {
+    this.#closed = true;
+    clearInterval(this.#timer);
+    for (const connection of [...this.#connections.values()]) {
+      this.#closeAll(connection, "restart", CLOSE.restart);
+    }
+    this.#tickets.clear();
+  }
+  #keepAlive() {
+    for (const connection of [...this.#connections.values()]) {
+      if (connection.ws.pendingPings > 0) {
+        this.#count("closures", { reason: "timeout" });
+        connection.ws.terminate(CLOSE.timeout, "no pong");
+        continue;
+      }
+      connection.ws.ping();
+    }
+    void this.recheck();
+  }
+  #receive(connection, text9) {
+    if (!this.#take(connection)) {
+      this.#refused(connection.app, "rate_limited");
+      const now = this.#now();
+      if (now - connection.toldAt >= 1e3) {
+        connection.toldAt = now;
+        this.#reply(connection, { t: "error", code: "rate_limited" });
+      }
+      return;
+    }
+    let envelope;
+    try {
+      const parsed = JSON.parse(text9);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("not an object");
+      }
+      envelope = parsed;
+    } catch {
+      this.#refuse(connection, "bad_request", void 0, connection.user === void 0);
+      return;
+    }
+    if (connection.user === void 0 && envelope.t !== "admit") {
+      this.#refuse(connection, "not_admitted", void 0, true);
+      return;
+    }
+    switch (envelope.t) {
+      case "admit":
+        this.#admitSocket(connection, envelope.ticket);
+        return;
+      case "leave": {
+        const group = typeof envelope.group === "string" ? envelope.group : "";
+        if (!connection.groups.has(group)) {
+          this.#refuse(connection, "not_admitted", group);
+          return;
+        }
+        this.#leave(connection, group, "left");
+        return;
+      }
+      case "send":
+        this.#send(connection, envelope);
+        return;
+      default:
+        this.#refuse(connection, "bad_request");
+    }
+  }
+  #admitSocket(connection, raw) {
+    const first = connection.user === void 0;
+    const ticket = typeof raw === "string" ? this.#tickets.get(raw) : void 0;
+    if (typeof raw === "string") {
+      this.#tickets.delete(raw);
+    }
+    const now = this.#now();
+    if (ticket === void 0 || ticket.expiresAt <= now || ticket.app !== connection.app || !first && (ticket.user !== connection.user || ticket.session !== connection.session)) {
+      this.#refuse(connection, "bad_ticket", void 0, first);
+      return;
+    }
+    if (first) {
+      const open11 = [...this.#connections.values()].filter(
+        (other) => other.app === connection.app && other.user === ticket.user
+      ).length;
+      if (open11 >= this.#limits.socketsPerPerson) {
+        this.#refused(connection.app, "too_many");
+        this.#reply(connection, { t: "error", code: "too_many" });
+        this.#close(connection, CLOSE.policy, "too many sockets");
+        return;
+      }
+      connection.user = ticket.user;
+      connection.session = ticket.session;
+      clearTimeout(connection.admitTimer);
+    }
+    const key = `${connection.app}\0${ticket.group}`;
+    let members = this.#groups.get(key);
+    if (!connection.groups.has(ticket.group)) {
+      if (connection.groups.size >= this.#limits.groupsPerSocket) {
+        this.#refuse(connection, "too_many", ticket.group);
+        return;
+      }
+      if ((members?.size ?? 0) >= this.#limits.connectionsPerGroup) {
+        this.#refuse(connection, "full", ticket.group);
+        return;
+      }
+      if (members === void 0) {
+        members = /* @__PURE__ */ new Set();
+        this.#groups.set(key, members);
+      }
+      members.add(connection);
+      connection.groups.set(ticket.group, now);
+      this.#count("admissions", { app: connection.app });
+      this.#deps.events.info("apps.relay_admitted", "a page joined a relay group", {
+        app: connection.app,
+        group: ticket.group,
+        connections: members.size
+      });
+    }
+    const peers = this.#peers(members, ticket.group);
+    this.#reply(connection, {
+      t: "admitted",
+      group: ticket.group,
+      conn: connection.id,
+      user: connection.user,
+      connections: peers,
+      limits: {
+        maxMessageBytes: this.#limits.maxMessageBytes,
+        rate: this.#limits.rate,
+        burst: this.#limits.burst
+      }
+    });
+    this.#presence(connection.app, ticket.group, connection, { joined: connection });
+  }
+  #send(connection, envelope) {
+    const group = typeof envelope.group === "string" ? envelope.group : "";
+    if (!connection.groups.has(group)) {
+      this.#refuse(connection, "not_admitted", group);
+      return;
+    }
+    const to = envelope.to;
+    const conn = envelope.conn;
+    if (to !== void 0 && (typeof to !== "number" || !Number.isSafeInteger(to)) || conn !== void 0 && typeof conn !== "string" || !("d" in envelope)) {
+      this.#refuse(connection, "bad_request", group);
+      return;
+    }
+    const members = this.#groups.get(`${connection.app}\0${group}`);
+    const targets = [...members].filter(
+      (other) => other !== connection && (to === void 0 || other.user === to) && (conn === void 0 || other.id === conn)
+    );
+    if ((to !== void 0 || conn !== void 0) && targets.length === 0) {
+      this.#refuse(connection, "no_target", group);
+      return;
+    }
+    const text9 = JSON.stringify({
+      t: "msg",
+      group,
+      from: { user: connection.user, conn: connection.id },
+      d: envelope.d
+    });
+    if (!this.#spend(connection.app, deliveryCost(text9) * targets.length)) {
+      this.#refuse(connection, "rate_limited", group);
+      return;
+    }
+    this.#deliver(connection.app, targets, text9);
+  }
+  #deliver(app, targets, text9) {
+    const bytes2 = Buffer.byteLength(text9);
+    for (const target of targets) {
+      const sent = target.ws.send(text9);
+      if (sent === "closed") {
+        continue;
+      }
+      this.#messages += 1;
+      this.#bytes += bytes2;
+      if (sent === "slow") {
+        this.#closeAll(target, "slow", CLOSE.slow);
+      }
+    }
+    this.#count("messages", { app }, targets.length);
+    this.#count("bytes", { app }, bytes2 * targets.length);
+  }
+  /** Takes a message from a connection's bucket; false when it is over its rate. */
+  #take(connection) {
+    const now = this.#now();
+    const { rate, burst } = this.#limits;
+    connection.tokens = Math.min(
+      burst,
+      connection.tokens + (now - connection.refilledAt) / 1e3 * rate
+    );
+    connection.refilledAt = now;
+    if (connection.tokens < 1) {
+      return false;
+    }
+    connection.tokens -= 1;
+    return true;
+  }
+  /** Spends delivery bytes from the app's and the bot's buckets (a second's worth each). */
+  #spend(app, bytes2) {
+    const now = this.#now();
+    const refill = /* @__PURE__ */ __name((bucket, perSecond) => {
+      bucket.tokens = Math.min(perSecond, bucket.tokens + (now - bucket.at) / 1e3 * perSecond);
+      bucket.at = now;
+    }, "refill");
+    let appBucket = this.#appBytes.get(app);
+    if (appBucket === void 0) {
+      appBucket = { tokens: this.#limits.appBytesPerSecond, at: now };
+      this.#appBytes.set(app, appBucket);
+    }
+    refill(appBucket, this.#limits.appBytesPerSecond);
+    refill(this.#botBytes, this.#limits.botBytesPerSecond);
+    if (appBucket.tokens < bytes2 || this.#botBytes.tokens < bytes2) {
+      return false;
+    }
+    appBucket.tokens -= bytes2;
+    this.#botBytes.tokens -= bytes2;
+    return true;
+  }
+  #leave(connection, group, reason) {
+    if (!connection.groups.delete(group)) {
+      return;
+    }
+    const key = `${connection.app}\0${group}`;
+    const members = this.#groups.get(key);
+    members?.delete(connection);
+    if (members !== void 0 && members.size === 0) {
+      this.#groups.delete(key);
+    }
+    this.#reply(connection, { t: "closed", group, reason });
+    this.#presence(connection.app, group, void 0, { left: connection });
+  }
+  /** Closes a connection's groups with a reason, then the socket. */
+  #closeAll(connection, reason, code6) {
+    for (const group of [...connection.groups.keys()]) {
+      this.#leave(connection, group, reason);
+    }
+    this.#close(connection, code6, reason);
+  }
+  #close(connection, code6, reason) {
+    if (connection.ws.open) {
+      this.#count("closures", { reason });
+    }
+    connection.ws.close(code6, reason);
+  }
+  /** The socket is gone: its groups hear it left. */
+  #gone(connection, code6, _reason) {
+    clearTimeout(connection.admitTimer);
+    this.#connections.delete(connection.id);
+    for (const group of [...connection.groups.keys()]) {
+      connection.groups.delete(group);
+      const key = `${connection.app}\0${group}`;
+      const members = this.#groups.get(key);
+      members?.delete(connection);
+      if (members !== void 0 && members.size === 0) {
+        this.#groups.delete(key);
+      }
+      this.#presence(connection.app, group, void 0, { left: connection });
+    }
+    if (code6 === 1006) {
+      this.#count("closures", { reason: "dropped" });
+    }
+  }
+  #peers(members, group) {
+    return [...members].map((member) => ({
+      user: member.user,
+      conn: member.id,
+      since: member.groups.get(group)
+    }));
+  }
+  /** Tells a group's other connections who is in it now. */
+  #presence(app, group, except, change) {
+    const members = this.#groups.get(`${app}\0${group}`);
+    if (members === void 0) {
+      return;
+    }
+    const who2 = change.joined ?? change.left;
+    const text9 = JSON.stringify({
+      t: "presence",
+      group,
+      connections: this.#peers(members, group),
+      ...change.joined !== void 0 && { joined: { user: who2?.user, conn: who2?.id } },
+      ...change.left !== void 0 && { left: { user: who2?.user, conn: who2?.id } }
+    });
+    for (const member of [...members]) {
+      if (member !== except && member.ws.send(text9) === "slow") {
+        this.#closeAll(member, "slow", CLOSE.slow);
+      }
+    }
+  }
+  #reply(connection, message) {
+    if (connection.ws.send(JSON.stringify(message)) === "slow") {
+      this.#closeAll(connection, "slow", CLOSE.slow);
+    }
+  }
+  /** Refuses a page's message: an error frame, and on a socket not signed in yet, the end of it. */
+  #refuse(connection, code6, group, fatal = false) {
+    this.#refused(connection.app, code6);
+    this.#reply(connection, { t: "error", code: code6, ...group !== void 0 && { group } });
+    if (fatal) {
+      this.#close(connection, CLOSE.unauthorized, code6);
+    }
+  }
+  #refused(app, reason) {
+    this.#count("refusals", { app, reason });
+  }
+  #count(name, attributes, value = 1) {
+    if (value > 0) {
+      this.#metrics?.[name].add(value, attributes);
+    }
+  }
+};
+
 // src/switchboard/apps-service.ts
 var DISCARDED_KEPT_MS = 7 * DAY_MS;
 var SWEEP_INTERVAL_MS = 10 * 60 * 1e3;
@@ -51448,11 +53031,11 @@ var AppsError = class extends Error {
   name = "AppsError";
 };
 function hashToken(token) {
-  return createHash5("sha256").update(token).digest("hex");
+  return createHash6("sha256").update(token).digest("hex");
 }
 __name(hashToken, "hashToken");
 function newToken() {
-  return randomBytes10(32).toString("base64url");
+  return randomBytes11(32).toString("base64url");
 }
 __name(newToken, "newToken");
 var AppsService = class {
@@ -51476,6 +53059,8 @@ var AppsService = class {
   requests;
   /** Open pages' event streams and the events they get (#157). */
   channels;
+  /** The app rooms' relay: pages' WebSockets and their groups (docs/design/app-rooms.md). */
+  relay;
   /** Named channels' access, per app, as the session set it (kept until the switchboard restarts). */
   #tokenKey;
   constructor(deps) {
@@ -51485,6 +53070,20 @@ var AppsService = class {
     this.channels = new AppEvents({
       now: /* @__PURE__ */ __name(() => this.#now(), "now"),
       ...deps.heartbeatMs !== void 0 && { heartbeatMs: deps.heartbeatMs }
+    });
+    this.relay = new Relay({
+      limits: /* @__PURE__ */ __name(() => this.#deps.config.relay ?? DEFAULT_RELAY_LIMITS, "limits"),
+      events: deps.events,
+      now: /* @__PURE__ */ __name(() => this.#now(), "now"),
+      ...deps.relayKeepAliveMs !== void 0 && { keepAliveMs: deps.relayKeepAliveMs },
+      ...deps.metrics !== void 0 && { metrics: deps.metrics },
+      alive: /* @__PURE__ */ __name(async (appId, session) => {
+        const app = this.#apps.get(appId);
+        if (app === void 0 || app.discardedAt !== void 0) {
+          return false;
+        }
+        return await this.identifyHash(app, session) !== void 0;
+      }, "alive")
     });
     this.requests = new AppRequests({
       notify: /* @__PURE__ */ __name((event) => deps.notifySession?.(event) ?? false, "notify"),
@@ -51551,11 +53150,17 @@ var AppsService = class {
   stop() {
     this.requests.stop();
     this.channels.stop();
+    this.relay.close();
     clearInterval(this.#sweepTimer);
     for (const timer of this.#timers) {
       clearTimeout(timer);
     }
     this.#timers.clear();
+  }
+  /** Ends an app's event streams and relay sockets (discarded, moved, removed). */
+  #closeApp(app) {
+    this.channels.closeApp(app);
+    this.relay.closeApp(app);
   }
   /** Apps that are served. */
   live() {
@@ -51750,6 +53355,8 @@ var AppsService = class {
         chat,
         thread
       ), "maySend"),
+      // Its own app's relay only (docs/design/app-rooms.md): the app's id is put over anything.
+      relay: /* @__PURE__ */ __name(async (args) => this.#relayCall(app, request, args), "relay"),
       // Its own app's results only, and only while they are kept.
       resultFile: /* @__PURE__ */ __name((result, index) => this.#deps.files?.pathOf(app.id, result, index), "resultFile"),
       ...openedFrom !== void 0 && { openedFrom },
@@ -51801,6 +53408,79 @@ var AppsService = class {
       context
     );
   }
+  /**
+   * A relay call of an app's server code (`tc.app.relay`): `admit` a ticket
+   * for the run's own person and session, `evict`, `connections`, `send`.
+   * Always its own app's.
+   */
+  async #relayCall(app, request, args) {
+    const group = args.group;
+    const needGroup = /* @__PURE__ */ __name(() => {
+      if (typeof group !== "string") {
+        throw new AppsError("group must be a group's name (a-z, 0-9 and -)");
+      }
+      return group;
+    }, "needGroup");
+    const user = args.user;
+    if (user !== void 0 && (typeof user !== "number" || !Number.isSafeInteger(user))) {
+      throw new AppsError("user must be a Telegram user id");
+    }
+    try {
+      switch (args.op) {
+        case "admit": {
+          if (user !== void 0 && user !== request.userId) {
+            throw new AppsError("a ticket is for the run's own person (tc.invocation.user) only");
+          }
+          if (request.session === void 0) {
+            throw new AppsError("this request has no app session to bind a ticket to");
+          }
+          if (await this.openerAccess(app.spec.access, request.userId) === void 0) {
+            throw new AppsError(`${request.userId} may not open ${app.id}`);
+          }
+          const name = needGroup();
+          const issued = this.relay.admit({
+            app: app.id,
+            user: request.userId,
+            session: request.session,
+            group: name
+          });
+          this.#deps.events.info("apps.relay_ticket", "an app's code admitted a page to a group", {
+            app: app.id,
+            group: name
+          });
+          return { ...issued, group: name };
+        }
+        case "evict":
+          return { evicted: this.relay.evict(app.id, needGroup(), user) };
+        case "connections":
+          return {
+            connections: this.relay.connections(
+              app.id,
+              group === void 0 ? void 0 : needGroup()
+            )
+          };
+        case "send": {
+          const conn = args.conn;
+          if (conn !== void 0 && typeof conn !== "string") {
+            throw new AppsError("conn must be a connection's id");
+          }
+          return {
+            delivered: this.relay.sendAsApp(app.id, needGroup(), args.data, {
+              ...user !== void 0 && { to: user },
+              ...conn !== void 0 && { conn }
+            })
+          };
+        }
+        default:
+          throw new AppsError("op must be admit, evict, connections or send");
+      }
+    } catch (error2) {
+      if (error2 instanceof RelayError) {
+        throw new AppsError(`${error2.code}: ${error2.message}`);
+      }
+      throw error2;
+    }
+  }
   /** The session (or a helper) sends an event to an app's open pages. */
   async #push(action) {
     const app = this.#apps.get(action.app);
@@ -51851,6 +53531,7 @@ var AppsService = class {
       data: { version: app.version }
     });
     void this.channels.recheck(app.id);
+    void this.relay.recheck(app.id);
   }
   info(app) {
     const bytes2 = Object.values(app.files).reduce((sum, file) => sum + file.size, 0);
@@ -52081,7 +53762,7 @@ var AppsService = class {
       this.#dropLater(path14.join(appDir, String(existing.version)));
     }
     if (moved) {
-      this.channels.closeApp(spec.id);
+      this.#closeApp(spec.id);
     } else {
       this.#announceVersion(record4);
     }
@@ -52157,7 +53838,7 @@ var AppsService = class {
     this.#deps.store.discard(app.id, now, reason);
     const { command: _command, ...rest } = app;
     this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
-    this.channels.closeApp(app.id);
+    this.#closeApp(app.id);
     await rm4(path14.join(this.#deps.dir, app.id), { recursive: true, force: true });
     if (app.command !== void 0) {
       this.#deps.onCommandsChange();
@@ -52183,7 +53864,7 @@ var AppsService = class {
         if (app.kind === "config" && !declared.has(app.id)) {
           this.#deps.store.remove(app.id);
           this.#apps.delete(app.id);
-          this.channels.closeApp(app.id);
+          this.#closeApp(app.id);
           await rm4(path14.join(this.#deps.dir, app.id), { recursive: true, force: true });
         }
       }
@@ -52299,7 +53980,7 @@ var AppsService = class {
     if (current !== void 0) {
       this.#dropLater(path14.join(appDir, String(current.version)));
       if (current.mount !== config.mount) {
-        this.channels.closeApp(config.id);
+        this.#closeApp(config.id);
       } else {
         this.#announceVersion(record4);
       }
@@ -52598,7 +54279,7 @@ var AppsService = class {
       await reply("That app isn't available right now.");
       return;
     }
-    if (await this.openerAccess(app.spec.access, from.userId) === void 0) {
+    if (from.anyOnly === true && app.spec.access !== "any" || await this.openerAccess(app.spec.access, from.userId) === void 0) {
       this.#deps.events.info("apps.command_refused", "an app command was refused", {
         app: app.id,
         user_id: from.userId
@@ -53174,6 +54855,34 @@ var AppsHttp = class {
     }
     return false;
   }
+  /**
+   * A WebSocket upgrade under the base path: `<mount>_tc/relay`, the app rooms'
+   * relay (docs/design/app-rooms.md#the-socket). The path and the app are
+   * checked as for any `_tc/` request, and the Origin (the app's own, or
+   * `null` for a sandboxed app) against cross-site hijacking; the socket then
+   * signs in with a ticket as its first message, never in the URL. False
+   * when the path isn't the relay's (the listener answers 404).
+   */
+  upgrade(req, socket, head9, sub) {
+    const app = this.#apps.live().find((candidate) => sub === `${candidate.mount}${TC_SEGMENT}/relay`);
+    if (app === void 0) {
+      return false;
+    }
+    const origin = req.headers.origin;
+    const sandbox = app.spec.isolation === "sandbox";
+    if (!(origin === this.#origin || sandbox && origin === "null")) {
+      refuseUpgrade(socket, 403, "a foreign Origin");
+      return true;
+    }
+    const check = checkHandshake(req.method, req.headers);
+    if (!check.ok) {
+      refuseUpgrade(socket, check.status, check.message, check.headers);
+      return true;
+    }
+    socket.write(handshakeResponse(check.key));
+    this.#apps.relay.accept(socket, head9, app.id);
+    return true;
+  }
   async #global(req, res, rest) {
     const method = req.method ?? "GET";
     if (rest === "sdk/teleclaude.js" || rest === "sdk/teleclaude.d.ts") {
@@ -53232,7 +54941,7 @@ var AppsHttp = class {
         page(res, 404, "Mini App launches are not set up for this bot.");
         return;
       }
-      const nonce = randomBytes11(16).toString("base64");
+      const nonce = randomBytes12(16).toString("base64");
       const script = `<script nonce="${nonce}">(function(){var tg=window.Telegram&&window.Telegram.WebApp;if(tg){try{tg.ready();}catch(e){}}var p=document.getElementById("m"),l=document.getElementById("l");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}var data=decodeURIComponent(m[1]);function go(app){p.textContent="Opening\u2026";l.textContent="";fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(app?{initData:data,app:app}:{initData:data})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}else if(r.ok&&b&&Array.isArray(b.choose)){choose(b.choose);}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});}function choose(apps){if(!apps.length){p.textContent="Nothing to open here yet.";return;}p.textContent="Open an app:";apps.forEach(function(a){var b=document.createElement("button");b.textContent=a.title;b.onclick=function(){go(a.id);};var i=document.createElement("li");i.appendChild(b);l.appendChild(i);});}go();})();</script>`;
       const inset = /* @__PURE__ */ __name((side, fallback) => `calc(var(--tg-safe-area-inset-${side},${fallback}) + var(--tg-content-safe-area-inset-${side},0px) + 1em)`, "inset");
       const style = `body{margin:0;font:16px system-ui,sans-serif;padding:${inset("top", "env(safe-area-inset-top,0px)")} ${inset("right", "0px")} ${inset("bottom", "env(safe-area-inset-bottom,0px)")} ${inset("left", "0px")};background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#000)}ul{list-style:none;margin:0;padding:0}button{display:block;width:100%;margin:.4em 0;padding:.8em;font:inherit;border:0;border-radius:8px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}`;
@@ -53341,7 +55050,7 @@ var AppsHttp = class {
     const { app, token } = outcome;
     const sandbox = app.spec.isolation === "sandbox";
     const target = sandbox ? `${this.#apps.sandboxPage(app, hashToken(token))}#tc_token=${this.#apps.bearer(app, hashToken(token)).token}` : `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes11(16).toString("base64");
+    const nonce = randomBytes12(16).toString("base64");
     const body = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p>Opening ${escapeHtml(app.title)}\u2026 <a href="${escapeHtml(target)}">Continue</a></p><script nonce="${nonce}">location.replace(${JSON.stringify(target)});</script>`;
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
@@ -53432,7 +55141,7 @@ var AppsHttp = class {
    */
   #launchPage(res, app, headers) {
     const target = `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes11(16).toString("base64");
+    const nonce = randomBytes12(16).toString("base64");
     const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
     const script = this.#apps.launches ? `<script nonce="${nonce}">(function(){var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};var tried=Number(sessionStorage.getItem(k)||0);if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}p.textContent="Opening "+${JSON.stringify(app.title)}+"\u2026";fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));if(b.page){location.replace(b.page+(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token));}else{location.reload();}}else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});}).catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>` : "";
     const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
@@ -53803,7 +55512,7 @@ var AppsHttp = class {
       body = read.value;
     }
     const query = Object.fromEntries(queryOf(req));
-    const request = `r${randomBytes11(12).toString("base64url")}`;
+    const request = `r${randomBytes12(12).toString("base64url")}`;
     const outcome = await this.#apps.runCode(app, name, route2, {
       request,
       method: route2.method,
@@ -53811,6 +55520,7 @@ var AppsHttp = class {
       ...Object.keys(query).length > 0 && { query },
       ...body !== void 0 && { body },
       userId: person2.userId,
+      ...person2.hash !== void 0 && { session: person2.hash },
       access: person2.access,
       ...person2.standing !== void 0 && { standing: person2.standing },
       ...person2.param !== void 0 && { param: person2.param },
@@ -57797,15 +59507,77 @@ __name(cleanForm, "cleanForm");
 
 // src/switchboard/code-commands.ts
 import { spawn as spawn2 } from "node:child_process";
-import { randomBytes as randomBytes12 } from "node:crypto";
+import { randomBytes as randomBytes13 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path16 from "node:path";
-var APP_RUN_CALLS = ["answer", "appPush", "send", "media", "log"];
-var APP_ONLY_CALLS = ["answer", "appPush"];
+var APP_RUN_CALLS = ["answer", "appPush", "relay", "send", "media", "log"];
+var APP_ONLY_CALLS = ["answer", "appPush", "relay"];
 function appRunName(app) {
   return `app-${app}`;
 }
 __name(appRunName, "appRunName");
+var RATE_SWEEP_MS = 6e4;
+var RateWindows = class {
+  static {
+    __name(this, "RateWindows");
+  }
+  #entries = /* @__PURE__ */ new Map();
+  get size() {
+    return this.#entries.size;
+  }
+  /** The times within the window now (and the entry dropped when there are none). */
+  count(key, windowMs, now) {
+    const entry = this.#entries.get(key);
+    if (entry === void 0) {
+      return 0;
+    }
+    entry.at = entry.at.filter((at) => now - at < windowMs);
+    entry.windowMs = windowMs;
+    if (entry.at.length === 0) {
+      this.#entries.delete(key);
+    }
+    return entry.at.length;
+  }
+  note(key, windowMs, now) {
+    const entry = this.#entries.get(key);
+    if (entry === void 0) {
+      this.#entries.set(key, { at: [now], windowMs });
+    } else {
+      entry.at.push(now);
+      entry.windowMs = windowMs;
+    }
+  }
+  sweep(now) {
+    for (const [key, entry] of this.#entries) {
+      if (entry.at.every((at) => now - at >= entry.windowMs)) {
+        this.#entries.delete(key);
+      }
+    }
+  }
+};
+function reachesSession(invocation) {
+  const access2 = invocation.user.access;
+  if (access2 === "owner") {
+    return true;
+  }
+  const chat = invocation.chat;
+  if (chat === void 0) {
+    return false;
+  }
+  return chat.type === "private" ? access2 === "dm" || access2 === "both" : access2 === "group" || access2 === "both";
+}
+__name(reachesSession, "reachesSession");
+var PERSON_RUN_KINDS = /* @__PURE__ */ new Set([
+  "command",
+  "button",
+  "dialog-message",
+  "inline",
+  "inline-chosen"
+]);
+function openTo(spec, kind, access2) {
+  return access2 !== "none" || spec.access === "any" || !PERSON_RUN_KINDS.has(kind);
+}
+__name(openTo, "openTo");
 var INLINE_RUN_CALLS = ["log", "stickers", "send", "inline"];
 var PICK_RUN_CALLS = ["log", "send", "pick"];
 var JOB_RUN_CALLS = [
@@ -57890,7 +59662,7 @@ var CodeCommands = class {
   #running = 0;
   #children = /* @__PURE__ */ new Set();
   /** Recent run times per command and person, for the rate limit. */
-  #recent = /* @__PURE__ */ new Map();
+  #recent = new RateWindows();
   #pushes = /* @__PURE__ */ new Map();
   /** Runs showing a chat action, so it is stopped when they end. */
   #showing = /* @__PURE__ */ new WeakSet();
@@ -57899,20 +59671,37 @@ var CodeCommands = class {
   /** Recent topics created per command, for TOPIC_CREATE_LIMIT. */
   #topicsMade = /* @__PURE__ */ new Map();
   /** Recent inline runs per command and person, for INLINE_RUNS_PER_MINUTE. */
-  #recentInline = /* @__PURE__ */ new Map();
+  #recentInline = new RateWindows();
   /** Each person's inline run still to answer, per command: a newer query cancels it. */
   #unanswered = /* @__PURE__ */ new Map();
+  /** Drops people's rate entries whose window passed, so memory follows active people only. */
+  #sweeper;
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.#sweeper = setInterval(() => this.sweepRates(), RATE_SWEEP_MS);
+    this.#sweeper.unref();
   }
   /** Runs that are going now. */
   get running() {
     return this.#running;
   }
-  /** Whether the person may run the command, by its access (the chat's usual access was checked already). */
+  /** People's rate entries kept now (per command and person, runs and inline runs). */
+  get rateEntries() {
+    return this.#recent.size + this.#recentInline.size;
+  }
+  /** Drops the rate entries whose every time is past its window (also every RATE_SWEEP_MS). */
+  sweepRates() {
+    const now = this.#now();
+    this.#recent.sweep(now);
+    this.#recentInline.sweep(now);
+  }
+  /**
+   * Whether the person may run the command, by its access (the chat's usual
+   * access was checked already, or the command is open to anyone: `any`).
+   */
   allows(spec, userId) {
-    if (userId === this.#deps.ownerId || spec.access === "access") {
+    if (userId === this.#deps.ownerId || spec.access === "access" || spec.access === "any") {
       return true;
     }
     return spec.access !== "owner" && spec.access.includes(userId);
@@ -57924,25 +59713,21 @@ var CodeCommands = class {
    * command's access and rate: it tidies up what the person's runs left.
    */
   async run(name, spec, call, target, options = {}) {
-    if (options.system !== true && !this.allows(spec, call.user.id)) {
+    if (options.system !== true && (!this.allows(spec, call.user.id) || !openTo(spec, call.kind, call.user.access))) {
       return { ok: false, refused: `/${name} is not for you.` };
     }
     const key = `${name} ${call.user.id}`;
     const now = this.#now();
-    const recent = (this.#recent.get(key) ?? []).filter(
-      (at) => now - at < spec.limits.rate.windowMs
-    );
-    if (options.system !== true && recent.length >= spec.limits.rate.count) {
-      this.#recent.set(key, recent);
+    const windowMs = spec.limits.rate.windowMs;
+    if (options.system !== true && this.#recent.count(key, windowMs, now) >= spec.limits.rate.count) {
       return { ok: false, refused: `/${name} was used too often; try again in a moment.` };
     }
     if (this.#running >= MAX_CODE_RUNS) {
       return { ok: false, refused: "Too much is running right now; try again in a moment." };
     }
     if (options.system !== true) {
-      recent.push(now);
+      this.#recent.note(key, windowMs, now);
     }
-    this.#recent.set(key, recent);
     const stateDir = path16.join(this.#deps.stateRoot, name);
     mkdirSync2(stateDir, { recursive: true, mode: 448 });
     const invocation = { v: 1, command: name, stateDir, ...call };
@@ -57967,21 +59752,18 @@ var CodeCommands = class {
    */
   inline(name, spec, call, deadlineMs = INLINE_DEADLINE_MS) {
     const userId = call.user.id;
-    if (!this.allows(spec, userId)) {
+    if (!this.allows(spec, userId) || !openTo(spec, "inline", call.user.access)) {
       return Promise.reject(new Error(`/${name} is not for this person`));
     }
     const key = `${name} ${userId}`;
     const now = this.#now();
-    const recent = (this.#recentInline.get(key) ?? []).filter((at) => now - at < 6e4);
-    if (recent.length >= INLINE_RUNS_PER_MINUTE) {
-      this.#recentInline.set(key, recent);
+    if (this.#recentInline.count(key, 6e4, now) >= INLINE_RUNS_PER_MINUTE) {
       return Promise.reject(new Error("too many inline queries; refused"));
     }
     if (this.#running >= MAX_CODE_RUNS) {
       return Promise.reject(new Error("too much is running"));
     }
-    recent.push(now);
-    this.#recentInline.set(key, recent);
+    this.#recentInline.note(key, 6e4, now);
     this.#unanswered.get(key)?.();
     const stateDir = path16.join(this.#deps.stateRoot, name);
     mkdirSync2(stateDir, { recursive: true, mode: 448 });
@@ -58305,7 +60087,7 @@ var CodeCommands = class {
       throw new Error("data must be JSON of at most 128 KiB");
     }
     this.#prunePushes();
-    const id = `c${randomBytes12(12).toString("base64url")}`;
+    const id = `c${randomBytes13(12).toString("base64url")}`;
     const timeoutMs = request.timeoutMs;
     const deadline2 = timeoutMs === void 0 ? void 0 : this.#now() + timeoutMs;
     const chat = { id: this.#deps.ownerId, type: "private" };
@@ -58366,6 +60148,7 @@ var CodeCommands = class {
   }
   /** Stops every run (the switchboard stops). */
   stop() {
+    clearInterval(this.#sweeper);
     for (const child of this.#children) {
       child.kill("SIGKILL");
     }
@@ -58583,7 +60366,7 @@ var CodeCommands = class {
       const slot = target.app;
       if (!APP_RUN_CALLS.includes(call) || slot === void 0) {
         throw new CallError(
-          `${call} is not for an app's server code: it may answer, push its app's events (appPush), send, media and log`
+          `${call} is not for an app's server code: it may answer, push its app's events (appPush), use its relay (relay), send, media and log`
         );
       }
       return this.#appCall(name, target, slot, call, args);
@@ -58755,6 +60538,8 @@ var CodeCommands = class {
       }
       case "appPush":
         return this.#appContext(() => slot.context.push(args));
+      case "relay":
+        return this.#appContext(() => slot.context.relay(args));
       case "log": {
         const text9 = requireText(args.text, "text", 2e3);
         this.#deps.events.info("commands.log", text9, { command: name });
@@ -59135,6 +60920,11 @@ var CodeCommands = class {
     return {};
   }
   async #push(name, invocation, target, args, timeLeft) {
+    if (!reachesSession(invocation)) {
+      throw new CallError(
+        "push is not for runs by people whose messages here don't reach a session: they never reach a model"
+      );
+    }
     const to = args.to;
     if (typeof to !== "string" || !PUSH_TARGETS.includes(to)) {
       throw new CallError(`to must be one of ${PUSH_TARGETS.join(", ")}`);
@@ -59155,7 +60945,7 @@ var CodeCommands = class {
       throw new CallError("too little of the run's time is left to wait for an answer");
     }
     this.#prunePushes();
-    const request = `c${randomBytes12(12).toString("base64url")}`;
+    const request = `c${randomBytes13(12).toString("base64url")}`;
     const deadline2 = this.#now() + (wait ? left - 1e3 : PUSH_ANSWER_TTL_MS);
     const pending3 = { command: name, target, wait, deadline: deadline2 };
     const answer2 = new Promise((resolve2) => {
@@ -60920,7 +62710,7 @@ function describeScope(scope2) {
 __name(describeScope, "describeScope");
 
 // src/switchboard/config-reload.ts
-import { createHash as createHash6 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 var ConfigReloadError = class extends Error {
   static {
     __name(this, "ConfigReloadError");
@@ -61043,7 +62833,7 @@ function sameValue(a, b) {
 __name(sameValue, "sameValue");
 function canonical(value) {
   if (value instanceof Secret) {
-    return { secret: createHash6("sha256").update(value.reveal()).digest("hex") };
+    return { secret: createHash7("sha256").update(value.reveal()).digest("hex") };
   }
   if (value instanceof Map) {
     return { map: [...value].map(([key, entry]) => [canonical(key), canonical(entry)]) };
@@ -64234,14 +66024,14 @@ function dmTopicPort(port, threads) {
 __name(dmTopicPort, "dmTopicPort");
 
 // src/switchboard/drops.ts
-import { randomBytes as randomBytes15 } from "node:crypto";
+import { randomBytes as randomBytes16 } from "node:crypto";
 import { createWriteStream as createWriteStream2 } from "node:fs";
 import { chmod as chmod2, lstat as lstat5, mkdir as mkdir4, open as open5, readdir as readdir3, realpath, rename as rename4, rm as rm6, stat as stat5 } from "node:fs/promises";
 import path17 from "node:path";
 import { pipeline as pipeline2 } from "node:stream/promises";
 
 // src/switchboard/drop-pages.ts
-import { randomBytes as randomBytes13 } from "node:crypto";
+import { randomBytes as randomBytes14 } from "node:crypto";
 var STYLE = `
 :root{--bg:#f2f2f7;--card:#fff;--text:#1c1c1e;--muted:#6e6e73;--line:#d1d1d6;--accent:#2a8bf2;--accent-soft:rgba(42,139,242,.1);--ok:#34c759;--bad:#ff3b30;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--text:#f2f2f7;--muted:#98989f;--line:#3a3a3c;--accent:#4ea1ff;--accent-soft:rgba(78,161,255,.14)}}
@@ -64484,7 +66274,7 @@ function pageHeaders(nonce) {
 }
 __name(pageHeaders, "pageHeaders");
 function shell(title2, body, attributes = "", script) {
-  const nonce = script === void 0 ? void 0 : randomBytes13(16).toString("base64");
+  const nonce = script === void 0 ? void 0 : randomBytes14(16).toString("base64");
   return {
     status: 200,
     contentType: "text/html; charset=utf-8",
@@ -64744,7 +66534,7 @@ function limitBody(source, cap, declared, onChunk) {
 __name(limitBody, "limitBody");
 
 // src/switchboard/one-shot-links.ts
-import { createHash as createHash7, randomBytes as randomBytes14 } from "node:crypto";
+import { createHash as createHash8, randomBytes as randomBytes15 } from "node:crypto";
 var ONE_SHOT_LINKS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS one_shot_links (
     token_hash  TEXT    PRIMARY KEY,
@@ -64767,7 +66557,7 @@ var ONE_SHOT_LINKS_SENT_STEP = `
   ALTER TABLE one_shot_links ADD COLUMN sent_ephemeral_id INTEGER;
 `;
 function hashLinkToken(token) {
-  return createHash7("sha256").update(token).digest("hex");
+  return createHash8("sha256").update(token).digest("hex");
 }
 __name(hashLinkToken, "hashLinkToken");
 function shortHash(token) {
@@ -64775,7 +66565,7 @@ function shortHash(token) {
 }
 __name(shortHash, "shortHash");
 function newLinkToken() {
-  return randomBytes14(32).toString("base64url");
+  return randomBytes15(32).toString("base64url");
 }
 __name(newLinkToken, "newLinkToken");
 var LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -65631,7 +67421,7 @@ var Drops = class {
 async function writeOnce(target, value) {
   const temp = path17.join(
     path17.dirname(target),
-    `.${path17.basename(target)}.${randomBytes15(6).toString("hex")}.tmp`
+    `.${path17.basename(target)}.${randomBytes16(6).toString("hex")}.tmp`
   );
   const handle2 = await open5(temp, "wx", 384);
   try {
@@ -67806,7 +69596,7 @@ import { readFileSync as readFileSync4 } from "node:fs";
 
 // src/shared/config-edit.ts
 var import_yaml5 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes16 } from "node:crypto";
+import { randomBytes as randomBytes17 } from "node:crypto";
 import { chmod as chmod3, open as open6, readFile as readFile7, rename as rename5, rm as rm7, stat as stat7 } from "node:fs/promises";
 import path19 from "node:path";
 var ConfigEditError = class extends Error {
@@ -67821,7 +69611,7 @@ __name(backupStamp, "backupStamp");
 async function replaceFile(file, text9, mode) {
   const temp = path19.join(
     path19.dirname(file),
-    `.${path19.basename(file)}.${randomBytes16(6).toString("hex")}.tmp`
+    `.${path19.basename(file)}.${randomBytes17(6).toString("hex")}.tmp`
   );
   const handle2 = await open6(temp, "wx", 384);
   try {
@@ -69912,7 +71702,7 @@ function checkPermissionRequest(request) {
 __name(checkPermissionRequest, "checkPermissionRequest");
 
 // src/switchboard/fan-out.ts
-import { randomBytes as randomBytes17 } from "node:crypto";
+import { randomBytes as randomBytes18 } from "node:crypto";
 function parseFanOut(text9) {
   const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text9);
   if (match === null) {
@@ -70000,7 +71790,7 @@ function recipientsLine(result, definedRoles) {
 }
 __name(recipientsLine, "recipientsLine");
 function newFanOutId() {
-  return `fo-${randomBytes17(6).toString("hex")}`;
+  return `fo-${randomBytes18(6).toString("hex")}`;
 }
 __name(newFanOutId, "newFanOutId");
 var FanOuts = class {
@@ -70023,10 +71813,10 @@ var FanOuts = class {
 };
 
 // src/switchboard/grants.ts
-import { randomBytes as randomBytes19 } from "node:crypto";
+import { randomBytes as randomBytes20 } from "node:crypto";
 
 // src/switchboard/permission-relay.ts
-import { randomBytes as randomBytes18 } from "node:crypto";
+import { randomBytes as randomBytes19 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -70145,7 +71935,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes18(6).toString("base64url");
+    const nonce = randomBytes19(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -70574,7 +72364,7 @@ var GrantGate = class {
   }
   async #ask(call, grantFor, forText, subject) {
     const id = this.#nextId++;
-    const nonce = randomBytes19(6).toString("base64url");
+    const nonce = randomBytes20(6).toString("base64url");
     const timeoutMs = call.timeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
     const lines = {
       head: `${shorten2(call.ask.what, 64)} for ${forText}`,
@@ -71468,6 +73258,7 @@ var InlineService = class {
   #chosen = /* @__PURE__ */ new Map();
   #people = /* @__PURE__ */ new Set();
   #strangers = 0;
+  #strangersServed = 0;
   /** Each person's latest query (a counter), so discovery skips a query typed over. */
   #latest = /* @__PURE__ */ new Map();
   /** The triage model's picks, per person and query (undefined: none of the keywords). */
@@ -71496,7 +73287,11 @@ var InlineService = class {
     if (computed.outcome === "no-access") {
       this.#strangers++;
     } else {
-      this.#people.add(update.from.id);
+      if (computed.stranger === true) {
+        this.#strangersServed++;
+      } else {
+        this.#people.add(update.from.id);
+      }
       this.#answered.set(computed.handler, (this.#answered.get(computed.handler) ?? 0) + 1);
     }
     try {
@@ -71515,6 +73310,7 @@ var InlineService = class {
     const attributes = {
       handler: computed.handler,
       user_id: update.from.id,
+      ...computed.stranger === true && { stranger: true },
       chat_type: update.chatType,
       outcome: computed.outcome,
       results: computed.answer.results.length,
@@ -71531,27 +73327,26 @@ var InlineService = class {
   }
   /** The answer to one query; exported for tests. */
   async compute(userId, query, offset, isBot = false, context) {
-    const person2 = isBot ? "none" : this.#person(userId);
-    if (person2 === "none") {
-      return {
-        answer: { results: [], cacheTime: STRANGER_CACHE_SECONDS },
-        handler: EMPTY,
-        outcome: "no-access",
-        cache: false
-      };
+    const person2 = isBot ? "bot" : this.#person(userId);
+    if (person2 === "bot" || person2 === "none" && !this.#openToAnyone()) {
+      return refused();
     }
+    const stranger = person2 === "none";
     const normalized = query.trim().replace(/\s+/g, " ");
     const key = `${userId}\0${normalized}\0${offset}`;
     const now = this.#now();
-    const sequence = (this.#latest.get(userId) ?? 0) + 1;
-    this.#latest.set(userId, sequence);
+    const sequence = stranger ? 0 : (this.#latest.get(userId) ?? 0) + 1;
+    if (!stranger) {
+      this.#latest.set(userId, sequence);
+    }
     const cached = this.#cache.get(key);
     if (cached !== void 0 && cached.until > now) {
       return {
         answer: cached.answer,
         handler: cached.handler,
         outcome: cached.outcome,
-        cache: true
+        cache: true,
+        ...stranger && { stranger: true }
       };
     }
     const computed = await this.#compute(
@@ -71562,6 +73357,12 @@ var InlineService = class {
       context ?? { from: { id: userId, isBot } },
       sequence
     );
+    if (stranger && (computed.handler === EMPTY || computed.handler === MENU && computed.answer.results.length === 0)) {
+      return refused();
+    }
+    if (stranger) {
+      computed.stranger = true;
+    }
     if (computed.cache && computed.answer.cacheTime > 0) {
       if (this.#cache.size >= MAX_CACHED) {
         this.#evict(now);
@@ -71599,6 +73400,7 @@ var InlineService = class {
         answered: Object.fromEntries(this.#answered),
         chosen: Object.fromEntries(this.#chosen),
         strangers: this.#strangers,
+        strangersServed: this.#strangersServed,
         people: this.#people.size
       }
     };
@@ -71619,7 +73421,7 @@ var InlineService = class {
     let handler = config.handlers.get(word);
     let argument = query.slice(word.length).trim();
     let settled = true;
-    if (handler === void 0 && query !== "" && config.discovery === "triage" && this.#d.discover !== void 0) {
+    if (handler === void 0 && query !== "" && person2 !== "none" && config.discovery === "triage" && this.#d.discover !== void 0) {
       const found = await this.#discover(userId, person2, query, sequence);
       if (found === "superseded") {
         return {
@@ -71644,7 +73446,7 @@ var InlineService = class {
       return settled ? empty() : { answer: { results: [], cacheTime: 0 }, handler: EMPTY, outcome: "empty", cache: false };
     }
     try {
-      const answer2 = await this.#run(handler, userId, argument, offset, cacheTime, context);
+      const answer2 = await this.#run(handler, userId, person2, argument, offset, cacheTime, context);
       return {
         answer: settled ? answer2 : { ...answer2, cacheTime: 0 },
         handler: handler.keyword,
@@ -71668,7 +73470,7 @@ var InlineService = class {
       };
     }
   }
-  async #run(handler, userId, argument, offset, cacheTime, context) {
+  async #run(handler, userId, person2, argument, offset, cacheTime, context) {
     switch (handler.type) {
       case "command": {
         const run4 = this.#d.command;
@@ -71717,7 +73519,9 @@ var InlineService = class {
         if (apps2 === void 0) {
           return { results: [], cacheTime };
         }
-        const openable = await apps2.openable(userId);
+        const openable = (await apps2.openable(userId)).filter(
+          (app) => person2 !== "none" || app.anyone === true
+        );
         if (openable.length === 0) {
           return { results: [], cacheTime };
         }
@@ -71873,8 +73677,20 @@ var InlineService = class {
         return "none";
     }
   }
+  /** Whether any handler is open to anyone (`access: any`). */
+  #openToAnyone() {
+    for (const handler of this.#d.config.handlers.values()) {
+      if (handler.access === "any") {
+        return true;
+      }
+    }
+    return false;
+  }
   #allows(handler, userId, person2) {
-    if (person2 === "owner") {
+    if (person2 === "bot") {
+      return false;
+    }
+    if (person2 === "owner" || handler.access === "any") {
       return true;
     }
     if (person2 === "none" || handler.access === "owner") {
@@ -71907,7 +73723,7 @@ var InlineService = class {
     if (config?.type !== "command" || this.#d.chosen === void 0) {
       return;
     }
-    const person2 = update.from.isBot ? "none" : this.#person(update.from.id);
+    const person2 = update.from.isBot ? "bot" : this.#person(update.from.id);
     if (!this.#allows(config, update.from.id, person2)) {
       return;
     }
@@ -71937,6 +73753,15 @@ var InlineService = class {
     return (this.#d.now ?? Date.now)();
   }
 };
+function refused() {
+  return {
+    answer: { results: [], cacheTime: STRANGER_CACHE_SECONDS },
+    handler: EMPTY,
+    outcome: "no-access",
+    cache: false
+  };
+}
+__name(refused, "refused");
 function delay(ms) {
   return new Promise((resolve2) => setTimeout(resolve2, ms).unref());
 }
@@ -72659,7 +74484,7 @@ __name(manageBotForm, "manageBotForm");
 
 // src/shared/managed-config.ts
 var import_yaml7 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes20 } from "node:crypto";
+import { randomBytes as randomBytes21 } from "node:crypto";
 import { chmod as chmod4, mkdir as mkdir5, open as open7, readFile as readFile8, rename as rename6, rm as rm8 } from "node:fs/promises";
 import path21 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
@@ -72699,7 +74524,7 @@ __name(readMaps, "readMaps");
 async function writePrivate(file, text9) {
   const dir = path21.dirname(file);
   await mkdir5(dir, { recursive: true, mode: 448 });
-  const temp = path21.join(dir, `.${path21.basename(file)}.${randomBytes20(6).toString("hex")}.tmp`);
+  const temp = path21.join(dir, `.${path21.basename(file)}.${randomBytes21(6).toString("hex")}.tmp`);
   const handle2 = await open7(temp, "wx", 384);
   try {
     await handle2.writeFile(text9, "utf8");
@@ -73886,7 +75711,7 @@ function noticeSilent(kind, quietNotices) {
 __name(noticeSilent, "noticeSilent");
 
 // src/switchboard/owner-requests.ts
-import { randomBytes as randomBytes21 } from "node:crypto";
+import { randomBytes as randomBytes22 } from "node:crypto";
 var DECIDED_KEPT_MS2 = 60 * 60 * 1e3;
 var MAX_PENDING2 = 200;
 var OWNER_TEXT_MAX = 3500;
@@ -73918,7 +75743,7 @@ var OwnerRequests = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes21(6).toString("base64url");
+    const nonce = randomBytes22(6).toString("base64url");
     const who2 = ask.creator === void 0 ? `sandbox ${ask.profile} (${ask.label})` : `${ask.creator.name}'s sandbox (${ask.profile}, ${ask.label})`;
     const text9 = `\u{1F64B} ${who2} asks:
 
@@ -75622,7 +77447,7 @@ __name(deliverOne, "deliverOne");
 
 // src/switchboard/runtime-settings.ts
 var import_yaml8 = __toESM(require_dist(), 1);
-import { createHash as createHash8 } from "node:crypto";
+import { createHash as createHash9 } from "node:crypto";
 import { readFileSync as readFileSync6 } from "node:fs";
 import { readFile as readFile9 } from "node:fs/promises";
 var KEYS4 = {
@@ -75949,7 +77774,7 @@ var RuntimeSettings = class {
   }
 };
 function fingerprint(overrides) {
-  return createHash8("sha256").update(JSON.stringify(overrides)).digest("hex").slice(0, 16);
+  return createHash9("sha256").update(JSON.stringify(overrides)).digest("hex").slice(0, 16);
 }
 __name(fingerprint, "fingerprint");
 function verify(bot, overrides) {
@@ -77258,7 +79083,7 @@ function secretaryCommand(secretary, args, configured) {
 __name(secretaryCommand, "secretaryCommand");
 
 // src/switchboard/secretary-drafts.ts
-import { randomBytes as randomBytes22 } from "node:crypto";
+import { randomBytes as randomBytes23 } from "node:crypto";
 var DRAFT_LIFETIME_MS = 24 * 60 * 60 * 1e3;
 var MAX_TEXT4 = 4096;
 var SecretaryDrafts = class {
@@ -77416,7 +79241,7 @@ ${foot}`;
       );
     }
     const id = this.#nextId++;
-    const nonce = randomBytes22(6).toString("base64url");
+    const nonce = randomBytes23(6).toString("base64url");
     const buttons = [
       ...reason === void 0 ? [{ text: "\u{1F4E4} Send", callback_data: `sd:${id}:${nonce}:s` }] : [],
       { text: "\u270F\uFE0F Edit", callback_data: `sd:${id}:${nonce}:e` }
@@ -79007,7 +80832,7 @@ function splitKeepingEntities(formatted, max) {
 __name(splitKeepingEntities, "splitKeepingEntities");
 
 // src/switchboard/hand-offs.ts
-import { randomBytes as randomBytes23 } from "node:crypto";
+import { randomBytes as randomBytes24 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import {
   chmod as chmod5,
@@ -79068,7 +80893,7 @@ var HandOffs = class {
     }
     const folder = this.#locate();
     const base = await this.#base(folder);
-    const id = randomBytes23(16).toString("hex");
+    const id = randomBytes24(16).toString("hex");
     const dir = path23.join(base, id);
     await mkdir6(dir, { mode: folder.gid === void 0 ? 448 : 488 });
     try {
@@ -79313,7 +81138,7 @@ async function readRecord(dir) {
 __name(readRecord, "readRecord");
 
 // src/switchboard/model-dispatch.ts
-import { randomBytes as randomBytes24 } from "node:crypto";
+import { randomBytes as randomBytes25 } from "node:crypto";
 var CALL_ENDED = "the call was ended before it finished";
 var RUNNER_GONE = "the runner making it went away";
 var ModelDispatch = class {
@@ -79380,7 +81205,7 @@ var ModelDispatch = class {
       plan: chosen2.capability.plan
     };
     const who2 = { model, runner: chosen2.runner, plan: chosen2.capability.plan, source };
-    const call = `mc-${randomBytes24(12).toString("hex")}`;
+    const call = `mc-${randomBytes25(12).toString("hex")}`;
     let inputs = [];
     try {
       inputs = await Promise.all(
@@ -79601,11 +81426,11 @@ function factKey(user, capability) {
 __name(factKey, "factKey");
 
 // src/switchboard/multicast.ts
-import { randomBytes as randomBytes25 } from "node:crypto";
+import { randomBytes as randomBytes26 } from "node:crypto";
 var MULTICAST_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var MAX_MULTICASTS = 1e3;
 function newMulticastId() {
-  return `mc-${randomBytes25(6).toString("hex")}`;
+  return `mc-${randomBytes26(6).toString("hex")}`;
 }
 __name(newMulticastId, "newMulticastId");
 function roleTargetLabel(roles2) {
@@ -80885,7 +82710,7 @@ var Timers = class {
 };
 
 // src/switchboard/transfers.ts
-import { randomBytes as randomBytes26 } from "node:crypto";
+import { randomBytes as randomBytes27 } from "node:crypto";
 import { appendFile as appendFile2, mkdir as mkdir7, mkdtemp, open as open9, readFile as readFile11, rm as rm11, stat as stat12, writeFile as writeFile4 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path26 from "node:path";
@@ -80918,7 +82743,7 @@ var Transfers = class {
     let id = chunk2.upload;
     let transfer;
     if (id === void 0) {
-      id = randomBytes26(16).toString("hex");
+      id = randomBytes27(16).toString("hex");
       const extension = path26.extname(chunk2.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
       transfer = this.#add(id, connection, path26.join(await this.dir(), `${id}${safe}`), true);
@@ -80954,7 +82779,7 @@ var Transfers = class {
   }
   /** Registers a downloaded file (in {@link dir}) for fetching; returns its id. */
   async downloaded(connection, file) {
-    const id = randomBytes26(16).toString("hex");
+    const id = randomBytes27(16).toString("hex");
     const { size } = await stat12(file);
     if (size > MAX_DOWNLOAD_BYTES) {
       await rm11(file, { force: true });
@@ -80971,7 +82796,7 @@ var Transfers = class {
   async offer(connection, bytes2, name) {
     const extension = path26.extname(name).slice(0, 16);
     const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
-    const file = path26.join(await this.dir(), `${randomBytes26(16).toString("hex")}${safe}`);
+    const file = path26.join(await this.dir(), `${randomBytes27(16).toString("hex")}${safe}`);
     await writeFile4(file, bytes2, { mode: 384, flag: "wx" });
     return await this.downloaded(connection, file);
   }
@@ -88534,9 +90359,9 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "not-attached", "only a runner answers model calls");
           return;
         }
-        const refused = await this.#modelCalls.result({ connection, sessionId }, request);
-        if (refused !== void 0) {
-          this.#respond(connection, id, "bad-request", refused);
+        const refused2 = await this.#modelCalls.result({ connection, sessionId }, request);
+        if (refused2 !== void 0) {
+          this.#respond(connection, id, "bad-request", refused2);
           return;
         }
         this.#write(connection, { type: "response", id, ok: true });
@@ -91659,9 +93484,9 @@ var SwitchboardServer = class {
       return this.#doTimer(timer, fire, spec.do, by);
     }
     let route2 = spec.route;
-    const refused = route2 === void 0 ? void 0 : this.#timerRouteProblem(by, route2);
-    if (refused !== void 0) {
-      this.#log(`timer ${timer.id}: its route is refused now (${refused}); it goes to its setter`);
+    const refused2 = route2 === void 0 ? void 0 : this.#timerRouteProblem(by, route2);
+    if (refused2 !== void 0) {
+      this.#log(`timer ${timer.id}: its route is refused now (${refused2}); it goes to its setter`);
       route2 = void 0;
     }
     if (route2 === void 0 && by.kind === "code") {
@@ -91670,11 +93495,11 @@ var SwitchboardServer = class {
         this.#log(`timer ${timer.id}: this switchboard runs no programs; dropped`);
         return void 0;
       }
-      return run4(timer, fire, refused);
+      return run4(timer, fire, refused2);
     }
     const event = {
       ...this.#timerEventOf(timer, fire),
-      ...refused !== void 0 && { refused }
+      ...refused2 !== void 0 && { refused: refused2 }
     };
     if (route2?.kind === "role") {
       return this.#deliverToRole(event, route2.role);
@@ -93316,7 +95141,7 @@ var SwitchboardServer = class {
    * goes by (whatever its case) is refused.
    */
   renameSession(identity, raw, options = {}) {
-    const refused = /* @__PURE__ */ __name((code6, reason) => {
+    const refused2 = /* @__PURE__ */ __name((code6, reason) => {
       if (options.topicTitle !== void 0) {
         this.#retitle(identity, options.topicTitle);
       }
@@ -93326,17 +95151,17 @@ var SwitchboardServer = class {
     try {
       name = cleanSessionName(raw);
     } catch (error2) {
-      return refused("bad-request", error2.message);
+      return refused2("bad-request", error2.message);
     }
     const holder = [...this.#identities.values()].find(
       (other) => other.id !== identity && other.name.toLowerCase() === name.toLowerCase()
     );
     if (holder !== void 0) {
-      return refused("name-taken", `another attached session goes by ${holder.name}`);
+      return refused2("name-taken", `another attached session goes by ${holder.name}`);
     }
     const store = this.#options.sessions;
     if (store?.renameIdentity === void 0) {
-      return refused("rename-failed", "this switchboard keeps no session names");
+      return refused2("rename-failed", "this switchboard keeps no session names");
     }
     const previous = this.#currentName(identity);
     if (previous === name) {
@@ -93347,11 +95172,11 @@ var SwitchboardServer = class {
     }
     try {
       if (!store.renameIdentity(identity, name)) {
-        return refused("not-attached", "no session has that identity");
+        return refused2("not-attached", "no session has that identity");
       }
     } catch (error2) {
       this.#log(`renaming session ${identity} failed: ${error2.message}`);
-      return refused("rename-failed", "could not record the name");
+      return refused2("rename-failed", "could not record the name");
     }
     let session;
     for (const [sessionId, known2] of this.#identities) {
@@ -95973,7 +97798,7 @@ var StatusBoard = class {
 };
 
 // src/switchboard/stickers.ts
-import { createHash as createHash9, randomBytes as randomBytes27 } from "node:crypto";
+import { createHash as createHash10, randomBytes as randomBytes28 } from "node:crypto";
 import { lstat as lstat9, mkdtemp as mkdtemp3, readFile as readFile12, rm as rm13, stat as stat15, writeFile as writeFile6 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
 import path28 from "node:path";
@@ -96284,7 +98109,7 @@ var StickerService = class {
     }
     if (as === "photo") {
       const fileId = await this.#photoFileIdOf(source.path, stash.via());
-      const id = randomBytes27(9).toString("base64url");
+      const id = randomBytes28(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -96301,7 +98126,7 @@ var StickerService = class {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
-      const id = randomBytes27(9).toString("base64url");
+      const id = randomBytes28(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -96411,7 +98236,7 @@ var StickerService = class {
         height = png.height;
         extension = "png";
       }
-      const name = `sticker-${createHash9("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
+      const name = `sticker-${createHash10("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
       const destination = path28.join(dir, name);
       if ((await lstat9(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
@@ -101020,7 +102845,7 @@ var MessageStore = class _MessageStore {
    * App buttons go out as `appButton` says for this chat; without it they are
    * refused (apps aren't set up).
    */
-  createButtons(chatId3, rows, once, at = Date.now(), who2 = "access", appButton) {
+  createButtons(chatId3, rows, once, at = Date.now(), who2 = "access", appButton, starter) {
     const targets = /* @__PURE__ */ new Map();
     for (const button of rows.flat()) {
       if ("app" in button && !targets.has(button.app)) {
@@ -101052,7 +102877,7 @@ var MessageStore = class _MessageStore {
           toast,
           reply,
           once ? 1 : 0,
-          buttonWho === "owner" ? "owner" : null,
+          buttonWho === "owner" ? "owner" : starter !== void 0 && kind === "callback" ? `user:${starter}` : null,
           at
         );
         const id = Number(result.lastInsertRowid);
@@ -101119,6 +102944,7 @@ var MessageStore = class _MessageStore {
       ...row.private_reply !== null && { privateReply: row.private_reply },
       once: row.once === 1,
       ownerOnly: row.who === "owner",
+      ...row.who?.startsWith("user:") === true && { starter: Number(row.who.slice(5)) },
       removed: row.removed_at !== null,
       ...row.kind === "app" && row.label !== null && { app: row.label },
       ...row.kind === "approve" && row.label !== null && parseApproveLabel(row.label) !== void 0 && {
@@ -101233,7 +103059,7 @@ var MessageStore = class _MessageStore {
     return Number(result.changes) > 0;
   }
   /** Records a press of a callback button. */
-  recordPress(button, user, allowed, at = Date.now(), refused) {
+  recordPress(button, user, allowed, at = Date.now(), refused2) {
     this.#db.prepare(
       `INSERT INTO button_presses (button_id, chat_id, message_id, user_id, user_name, username, allowed, refused, at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -101245,7 +103071,7 @@ var MessageStore = class _MessageStore {
       user.name ?? null,
       user.username ?? null,
       allowed ? 1 : 0,
-      refused ?? null,
+      refused2 ?? null,
       at
     );
   }
@@ -102982,10 +104808,10 @@ function tagDelivery(match, addressed, forwardedFrom) {
 __name(tagDelivery, "tagDelivery");
 
 // src/switchboard/telegram-webhook.ts
-import { randomBytes as randomBytes28, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { randomBytes as randomBytes29, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 var SECRET_HEADER = "x-telegram-bot-api-secret-token";
 function newWebhookSecret() {
-  return new Secret(randomBytes28(32).toString("base64url"));
+  return new Secret(randomBytes29(32).toString("base64url"));
 }
 __name(newWebhookSecret, "newWebhookSecret");
 function telegramWebhookUrl(publicUrl) {
@@ -104224,6 +106050,16 @@ var WebhookServer = class {
     });
     server.requestTimeout = 0;
     server.headersTimeout = 15e3;
+    server.on("upgrade", (req, socket, head9) => {
+      socket.on("error", () => {
+      });
+      const base = this.#deps.config.basePath;
+      const path34 = (req.url ?? "/").split("?")[0] ?? "/";
+      const taken = path34.startsWith(base) && this.#deps.upgrade?.(req, socket, head9, path34.slice(base.length));
+      if (taken !== true) {
+        socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      }
+    });
     this.#server = server;
     await new Promise((resolve2) => {
       server.once("error", (error2) => {
@@ -105179,7 +107015,7 @@ function runnerMenu(base, runner) {
 __name(runnerMenu, "runnerMenu");
 async function publishMenus(telegram, bot, commands, log2, runner = { offered: false, session: [] }) {
   const sorted = [...commands].sort(([a], [b]) => a === "start" ? -1 : b === "start" ? 1 : 0);
-  const configured = /* @__PURE__ */ __name((inGroups, owner = false) => sorted.filter(([, spec]) => owner || spec.ownerOnly !== true).map(([command, { description, ephemeral }]) => ({
+  const configured = /* @__PURE__ */ __name((inGroups, owner = false) => sorted.filter(([, spec]) => owner || spec.ownerOnly !== true).filter(([, spec]) => commandUsableIn(spec.where, inGroups ? "group" : "private")).map(([command, { description, ephemeral }]) => ({
     command,
     description,
     ...inGroups && ephemeral === true && { ephemeral: true }
@@ -105960,7 +107796,7 @@ async function startSwitchboard(deps) {
     const service = apps2;
     return service === void 0 ? void 0 : (appId) => service.appButton(appId, chatId3, threadId);
   }, "appButtonsIn");
-  const withButtons2 = /* @__PURE__ */ __name(async (chatId3, options, ephemeral, send, threadId) => {
+  const withButtons2 = /* @__PURE__ */ __name(async (chatId3, options, ephemeral, send, threadId, starter) => {
     if (options?.buttons === void 0) {
       return send(void 0);
     }
@@ -105970,7 +107806,8 @@ async function startSwitchboard(deps) {
       options.once === true,
       Date.now(),
       options.who,
-      appButtonsIn(chatId3, threadId)
+      appButtonsIn(chatId3, threadId),
+      starter
     );
     let messageIds;
     try {
@@ -107344,7 +109181,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           ...threadId !== void 0 && { threadId },
           ...message.ephemeral_message_id !== void 0 && {
             replyToEphemeral: message.ephemeral_message_id
-          }
+          },
+          // Someone without access came in by the command's `access: any`: only an app open to anyone.
+          ...store.accessOf(message.from.id, bot.ownerId) === "none" && { anyOnly: true }
         },
         (text9) => answerIn(message, text9)
       );
@@ -107764,6 +109603,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     return { found, released: true };
   }, "screenMark");
   const tagWatches = /* @__PURE__ */ __name(() => server.tagWatches, "tagWatches");
+  const openToAnyone = /* @__PURE__ */ __name((name, chatType) => {
+    const command = commands().get(name);
+    return command?.code?.access === "any" && commandUsableIn(command.where, chatType, "private");
+  }, "openToAnyone");
   const allowedIn = /* @__PURE__ */ __name((chatType, userId) => {
     const access2 = store.access(bot.ownerId);
     return userId === bot.ownerId || (chatType === "private" ? access2.dmUsers : access2.groupUsers).has(userId);
@@ -108662,7 +110505,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       await onLegacyApprovePress(press, message, button, answer2);
       return;
     }
-    const allowed = isAllowed(press.from.id);
+    const pressedCode = parseCodeButtonLabel(button.label);
+    const ownRun = pressedCode !== void 0 && openToAnyone(pressedCode.command, message.chat.id > 0 ? "private" : "group") && (button.starter === press.from.id || message.chat.id === press.from.id);
+    const allowed = isAllowed(press.from.id) || ownRun;
     if (!allowed) {
       await answer2(BUTTON_NOT_ALLOWED);
       store.recordPress(button, pressUser(press.from), false);
@@ -109911,6 +111756,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       // Apps' server code runs as code commands do (docs/apps.md#server-code).
       code: { appRequest: /* @__PURE__ */ __name((spec, call, context) => codeCommands.appRequest(spec, call, context), "appRequest") },
       tracer: telemetry.tracer,
+      metrics: telemetry.registry,
       dir: deps.appsDir ?? path33.join(dataDir(), "apps", bot.fileKey),
       files: new AppFiles(
         store.appFiles,
@@ -110147,7 +111993,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           open11.push({
             id: app.id,
             title: app.title,
-            ...link !== void 0 && { link }
+            ...link !== void 0 && { link },
+            anyone: app.spec.access === "any"
           });
         }
         return open11;
@@ -110837,7 +112684,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             () => {
             }
           ),
-          threadId
+          threadId,
+          target.userId
         );
         recordSent({
           chatId: target.chatId,
@@ -110883,7 +112731,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             () => {
             }
           ),
-          target.threadId
+          target.threadId,
+          target.userId
         );
         recordSent({
           chatId: target.chatId,
@@ -111121,7 +112970,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, "runDialogMessage");
   const dialogSpec = /* @__PURE__ */ __name((open11, message, userId) => {
     const spec = commands().get(open11.command)?.code;
-    if (spec === void 0 || !allowedIn(message.chat.type, userId) || !codeCommands.allows(spec, userId)) {
+    if (spec === void 0 || !(allowedIn(message.chat.type, userId) || openToAnyone(open11.command, message.chat.type)) || !codeCommands.allows(spec, userId)) {
       dialogs.close(open11.id, "refused");
       return void 0;
     }
@@ -111316,7 +113165,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       appHolds: /* @__PURE__ */ __name((sub) => apps2.live().some((app) => sub.startsWith(app.mount)), "appHolds")
     },
     ...appsHttp !== void 0 && {
-      apps: /* @__PURE__ */ __name((req, res, sub) => appsHttp.handle(req, res, sub), "apps")
+      apps: /* @__PURE__ */ __name((req, res, sub) => appsHttp.handle(req, res, sub), "apps"),
+      upgrade: /* @__PURE__ */ __name((req, socket, head9, sub) => appsHttp.upgrade(req, socket, head9, sub), "upgrade")
     },
     now
   });
@@ -111657,7 +113507,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     events: events.child("jobs"),
     changed: /* @__PURE__ */ __name(() => jobClock.rescheduled(), "changed")
   });
-  const runCodeTimer = /* @__PURE__ */ __name(async (timer, fire, refused) => {
+  const runCodeTimer = /* @__PURE__ */ __name(async (timer, fire, refused2) => {
     const by = timer.spec.by;
     if (by.kind !== "code") {
       return;
@@ -111701,7 +113551,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
             ...fire.next !== void 0 && { next: iso3(fire.next) }
           }
         },
-        ...refused !== void 0 && { refused }
+        ...refused2 !== void 0 && { refused: refused2 }
       },
       chatTypeOf(by.chatId)
     );

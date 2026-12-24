@@ -67,17 +67,36 @@ version refuses the whole file.
 
 A query names the person, never the chat, so access is by person:
 
-| Who                                      | Gets                                                                |
-| ---------------------------------------- | ------------------------------------------------------------------- |
-| you (the owner)                          | every handler                                                       |
-| people with **DM** access (`dm`, `both`) | the handlers whose `access` lets them in                            |
-| people with **group-only** access        | nothing, unless `group-users: true` (then as DM access)             |
-| everyone else, and bots                  | an empty answer, cached 300 s; nothing hints that the bot does more |
+| Who                                      | Gets                                                                                                                                                                                   |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| you (the owner)                          | every handler                                                                                                                                                                          |
+| people with **DM** access (`dm`, `both`) | the handlers whose `access` lets them in                                                                                                                                               |
+| people with **group-only** access        | as everyone else, unless `group-users: true` (then as DM access)                                                                                                                       |
+| everyone else                            | the handlers with `access: any`, by keyword, `default` or `menu`, never by triage; otherwise an empty answer, cached 300 s. With no such handler, nothing hints that the bot does more |
+| bots                                     | an empty answer, cached 300 s                                                                                                                                                          |
 
-A handler's `access` is `access` (default: everyone above), `owner`, or a list of user ids, which
-narrows it further (a listed person still needs access to the bot).
+A handler's `access` is `access` (default: everyone above), `owner`, a list of user ids, which
+narrows it further (a listed person still needs access to the bot), or `any`, which opens it to
+anyone with a Telegram account.
 
-Answers are always **personal**: Telegram never shows one person's results to another.
+`any` is only for handlers answered without a session or a model: `static`, `command` (whose
+command must have `access: any` too) and `apps`; any other type with it is refused when the config
+loads. An `apps` handler offers people without access only the apps whose own `access` is `any`. A
+command declared with `access: any` and `inline:` answers its keyword for anyone. See
+[A public bot](#a-public-bot).
+
+Answers are always **personal**: Telegram never shows one person's results to another. Answers to
+people without access by an `any` handler are cached as anyone's (`cache`, or the command's
+`cacheTime`).
+
+### A public bot
+
+With `access: any`, a bot answers anyone's `@your_bot` queries: a games bot's dice, its rules, its
+apps. What strangers can reach is exactly those handlers; a `command` handler runs your code for
+every query they type (as data: the person's id and name, the query), within the usual limits (60
+inline runs a minute per person and command, the bot's 8 runs at once). No session and no model
+ever sees their queries. The rest of a public bot, commands and Mini Apps, is in
+[Commands: A public bot](commands.md#a-public-bot).
 
 ## Handlers
 
@@ -139,7 +158,8 @@ inline: # optional for this: feedback, placeholder, sticker-stash, …
 
 or as a handler, `handlers: { kitty: { type: command, command: cat } }` (the two are the same;
 a keyword can't be both). Who may use it: the handler's `access` (people with inline access, as
-above), then the command's own `access`.
+above), then the command's own `access`. A handler open to anyone needs a command open to anyone;
+a command keyword (`inline:` on the command) takes the command's `any`.
 
 Each query runs the handler with `kind: "inline"`; it answers with `tc.inline.answer(results)`
 (see [the SDK](commands.md#answering-inline)):
@@ -187,10 +207,13 @@ stays empty and typing feels like a mention. The placeholder hints at the keywor
 
 - The query is untrusted text typed by someone; it never reaches the session's model. A
   `command` handler's code gets it, as data, like a command's arguments; with
-  `discovery: triage`, the triage model gets a query whose first word is no keyword, as data.
+  `discovery: triage`, the triage model gets a query whose first word is no keyword, as data
+  (never one from someone without access).
 - Logs at the default level carry the handler, the person's id, the chat type, the outcome and the
-  time taken, never the query; at `debug` its first 32 characters. Queries from people without
-  access are only counted.
+  time taken, never the query; at `debug` its first 32 characters. An answer to someone without
+  access by an `any` handler is logged the same way, marked `stranger`; their refused queries are
+  only counted.
 - Nothing is stored per query. `/inline` lists the keywords; the `inline` tool's `status` shows the
   handlers and counts since the switchboard started: answers and chosen results per handler (chosen only with
-  `feedback`), how many people queried, and how many queries came from people without access.
+  `feedback`), how many people with access queried, and how many queries from people without
+  access were refused (answered empty) and how many were answered by `any` handlers.

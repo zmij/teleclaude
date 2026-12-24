@@ -13889,13 +13889,35 @@ function parseRate(value) {
   const windowMs = unit.startsWith("s") ? 1e3 : unit.startsWith("h") ? 36e5 : 6e4;
   return { count: Number(match[1]), windowMs };
 }
-var MODEL_ROUTE_TYPES, DIRECT_LINK_NAME, DIRECT_LINK_MAIN, DEFAULT_MAX_APPS, DEFAULT_MAX_APP_BYTES, DAY_MS, DEFAULT_UNUSED_AFTER_MS, MAX_APP_DEPTH, DEFAULT_ROUTE_BODY, MAX_ROUTE_BODY, MAX_ANSWER_BYTES, ASYNC_ANSWER_TTL_MS, EVENT_BUFFER_TTL_MS, EVENT_BUFFER_BYTES, MAX_PUSH_BYTES, TICKET_TTL_MS, SESSION_MAX_MS, BEARER_TTL_MS, TC_SEGMENT, RESERVED_MOUNTS, MOUNT_SEGMENT, APP_ID, FILE_SEGMENT, CONTENT_TYPES, CORE_HANDLER_TYPES;
+var MODEL_ROUTE_TYPES, DEFAULT_RELAY_LIMITS, DIRECT_LINK_NAME, DIRECT_LINK_MAIN, DEFAULT_MAX_APPS, DEFAULT_MAX_APP_BYTES, DAY_MS, DEFAULT_UNUSED_AFTER_MS, MAX_APP_DEPTH, DEFAULT_ROUTE_BODY, MAX_ROUTE_BODY, MAX_ANSWER_BYTES, ASYNC_ANSWER_TTL_MS, EVENT_BUFFER_TTL_MS, EVENT_BUFFER_BYTES, MAX_PUSH_BYTES, TICKET_TTL_MS, SESSION_MAX_MS, BEARER_TTL_MS, TC_SEGMENT, RESERVED_MOUNTS, MOUNT_SEGMENT, APP_ID, FILE_SEGMENT, CONTENT_TYPES, CORE_HANDLER_TYPES;
 var init_apps = __esm({
   "src/shared/apps.ts"() {
     "use strict";
     init_code_commands();
     init_routes();
     MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
+    DEFAULT_RELAY_LIMITS = {
+      // 4x the largest size of the test's matrix (4KiB); 16KiB and 64KiB were measured too.
+      maxMessageBytes: 16 * 1024,
+      // 2x a realtime game's 30 a second (120 a second was measured); 2 seconds' worth of burst.
+      rate: 60,
+      burst: 120,
+      // Nothing was ever left unsent on loopback: 64 messages at the cap, ~8s of a 4KiB 30/s stream.
+      sendBufferBytes: 1024 * 1024,
+      // A 32-page group at 30/s each (29k deliveries/s) was measured.
+      connectionsPerGroup: 32,
+      // Structural, not load: a few tabs per person, a lobby page watching a few rooms.
+      socketsPerPerson: 4,
+      groupsPerSocket: 16,
+      // Joins took at most 17ms on loopback; the tunnel's and phones' connect time is unmeasured.
+      ticketTtlMs: 3e4,
+      admitTimeoutMs: 15e3,
+      admissionsPerMinute: 60,
+      // The bot's: within the measured ~30k deliveries/s and 75MiB/s at about a third of a core
+      // (a delivery counts at least 2KiB); an app gets a quarter of it.
+      appBytesPerSecond: 16 * 1024 * 1024,
+      botBytesPerSecond: 64 * 1024 * 1024
+    };
     DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
     DIRECT_LINK_MAIN = "main-app";
     __name(isDirectLink, "isDirectLink");
@@ -14651,6 +14673,11 @@ function parseHandler(keyword, value, where) {
     ...typeof description === "string" && { description },
     access: parseAccess2(map2.access, `${where}.access`)
   };
+  if (common.access === "any" && !INLINE_ANY_TYPES.includes(type)) {
+    throw new Error(
+      `${where}.access: any is only for ${INLINE_ANY_TYPES.join(", ")} handlers (answered without a session or a model), not ${type}`
+    );
+  }
   switch (type) {
     case "static": {
       if (!Array.isArray(map2.results) || map2.results.length === 0) {
@@ -14730,13 +14757,13 @@ function parseAccess2(value, where) {
   if (value === void 0 || value === "access") {
     return "access";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "any") {
+    return value;
   }
   if (Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
     return { users: [...new Set(value)] };
   }
-  throw new Error(`${where} must be owner, access, or a list of Telegram user ids`);
+  throw new Error(`${where} must be owner, access, any, or a list of Telegram user ids`);
 }
 function parseCache(value, where) {
   const match = typeof value === "string" ? /^\s*(\d+)\s*([sm])\s*$/i.exec(value) : null;
@@ -14783,13 +14810,14 @@ function expectMap(value, where) {
 function rejectUnknown(map2, keys, where) {
   checkUnknownKeys(map2, keys, where, (message) => new Error(message));
 }
-var INLINE_APPS_OFFERS, DEFAULT_INLINE_CACHE_MS, MAX_INLINE_RESULTS, MAX_INLINE_CACHE_MS, INLINE_FEEDBACK_VALUES, INLINE_KEYWORD, MAX_PLACEHOLDER, MAX_TITLE, MAX_MESSAGE, KEYS2, COMMON_KEYS, TYPE_KEYS, RESULT_KEYS, LATER_TYPES;
+var INLINE_APPS_OFFERS, INLINE_ANY_TYPES, DEFAULT_INLINE_CACHE_MS, MAX_INLINE_RESULTS, MAX_INLINE_CACHE_MS, INLINE_FEEDBACK_VALUES, INLINE_KEYWORD, MAX_PLACEHOLDER, MAX_TITLE, MAX_MESSAGE, KEYS2, COMMON_KEYS, TYPE_KEYS, RESULT_KEYS, LATER_TYPES;
 var init_inline = __esm({
   "src/shared/inline.ts"() {
     "use strict";
     init_format();
     init_unknown_keys();
     INLINE_APPS_OFFERS = ["open", "share", "both"];
+    INLINE_ANY_TYPES = ["static", "command", "apps"];
     DEFAULT_INLINE_CACHE_MS = 3e4;
     MAX_INLINE_RESULTS = 50;
     MAX_INLINE_CACHE_MS = 36e5;
@@ -16019,6 +16047,18 @@ function parseDmTopics(value, where) {
   }
   throw new ConfigError(`${where}: dm-topics must be true, false or a map (status: false)`);
 }
+function parseCommandWhere(value, at) {
+  const kinds = Array.isArray(value) ? value : [value];
+  if (kinds.length === 0 || !kinds.every((kind) => kind === "private" || kind === "groups" || kind === "all")) {
+    throw new ConfigError(
+      `${at} must be private, groups, all, or a list of them (such as [private, groups])`
+    );
+  }
+  if (kinds.includes("all") || kinds.includes("private") && kinds.includes("groups")) {
+    return "all";
+  }
+  return kinds[0];
+}
 function parseBotCustody(value, where) {
   if (value === void 0 || value === null) {
     return void 0;
@@ -16402,9 +16442,18 @@ function parseConfigBody(text3, source, managed, options) {
         const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
         const jobs = bot.jobs === void 0 || bot.jobs === null ? void 0 : parseJobs(bot.jobs, `${where}.jobs`, baseOf("jobs"));
         for (const handler of inline2?.handlers.values() ?? []) {
-          if (handler.type === "command" && commands.get(handler.command)?.code === void 0) {
+          if (handler.type !== "command") {
+            continue;
+          }
+          const code = commands.get(handler.command)?.code;
+          if (code === void 0) {
             throw new ConfigError(
               `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`
+            );
+          }
+          if (handler.access === "any" && code.access !== "any") {
+            throw new ConfigError(
+              `${where}.inline.handlers.${handler.keyword}: access any needs ${where}.commands.${handler.command}.access: any too`
             );
           }
         }
@@ -16423,8 +16472,9 @@ function parseConfigBody(text3, source, managed, options) {
             inline2.handlers.set(command2.inline, {
               keyword: command2.inline,
               description: command2.description,
-              // The command's own access (handler.access) is checked when it runs.
-              access: "access",
+              // The command's own access (handler.access) is checked when it
+              // runs; a command open to anyone is open to anyone inline too.
+              access: command2.code?.access === "any" ? "any" : "access",
               type: "command",
               command: name2
             });
@@ -16623,7 +16673,9 @@ function parseCommandEntries(value, where, options = {}) {
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline", "dialog"],
+        "access",
+        "where",
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -16634,10 +16686,34 @@ function parseCommandEntries(value, where, options = {}) {
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
-      throw new ConfigError(
-        `${at}: access, limits, inline and dialog are for commands with a handler`
-      );
+    if (code === void 0 && (map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+      throw new ConfigError(`${at}: limits, inline and dialog are for commands with a handler`);
+    }
+    const anyone = code !== void 0 ? code.access === "any" : map2.access === "any";
+    if (code === void 0 && map2.access !== void 0) {
+      if (map2.access !== "any") {
+        throw new ConfigError(
+          `${at}.access: a command without a handler takes only access: any (access, owner and lists of ids are for commands with a handler)`
+        );
+      }
+      if (map2.response === void 0 && map2.photo === void 0 && map2.app === void 0) {
+        throw new ConfigError(
+          `${at}.access: any is only for commands answered without a session or a model (response, photo, app or a handler); a session answers this one`
+        );
+      }
+    } else if (code !== void 0 && options.wire === true && map2.access !== void 0) {
+      if (map2.access !== "any" || !anyone) {
+        throw new ConfigError(`${at}.access must be any, as its handler's, or left out`);
+      }
+    }
+    let usableIn;
+    if (map2.where !== void 0) {
+      if (code === void 0 && map2.response === void 0 && map2.photo === void 0 && map2.app === void 0) {
+        throw new ConfigError(
+          `${at}.where is for commands the switchboard answers (response, photo, app or a handler); a session answers this one`
+        );
+      }
+      usableIn = parseCommandWhere(map2.where, `${at}.where`);
     }
     const inlineKeyword = map2.inline === true ? name : map2.inline;
     if (inlineKeyword !== void 0 && (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))) {
@@ -16676,6 +16752,8 @@ function parseCommandEntries(value, where, options = {}) {
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
       ...code !== void 0 && { code },
+      ...anyone && { access: "any" },
+      ...usableIn !== void 0 && { where: usableIn },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -16718,13 +16796,13 @@ function checkCodeAccess(value, at) {
   if (value === void 0 || value === "access") {
     return "access";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "any") {
+    return value;
   }
   if (Array.isArray(value) && value.length > 0 && value.length <= 200 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
     return value;
   }
-  throw new ConfigError(`${at} must be access, owner or a list of Telegram user ids`);
+  throw new ConfigError(`${at} must be access, owner, any or a list of Telegram user ids`);
 }
 function parseCodeCommand(map2, at, baseDir) {
   const handler = expectMap2(map2.handler, `${at}.handler`);
@@ -18466,6 +18544,56 @@ function parseTelegramSettings(value, where) {
   }
   return { updates };
 }
+function parseRelayLimits(value, where) {
+  const limits = { ...DEFAULT_RELAY_LIMITS };
+  if (value === void 0 || value === null) {
+    return limits;
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, RELAY_KEYS, where);
+  const size = /* @__PURE__ */ __name((key, max) => {
+    if (map2[key] === void 0) {
+      return void 0;
+    }
+    const bytes = parseBytes(map2[key]);
+    if (bytes === void 0 || bytes < 1 || bytes > max) {
+      throw new ConfigError(`${where}.${key} must be a size such as 16KiB (at most ${max} bytes)`);
+    }
+    return bytes;
+  }, "size");
+  const count = /* @__PURE__ */ __name((key, max) => {
+    const raw = map2[key];
+    if (raw === void 0) {
+      return void 0;
+    }
+    if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 1 || raw > max) {
+      throw new ConfigError(`${where}.${key} must be a whole number from 1 to ${max}`);
+    }
+    return raw;
+  }, "count");
+  const time = /* @__PURE__ */ __name((key) => map2[key] === void 0 ? void 0 : parseShortDuration(map2[key], `${where}.${key}`), "time");
+  const set = /* @__PURE__ */ __name((key, read) => {
+    if (read !== void 0) {
+      limits[key] = read;
+    }
+  }, "set");
+  set("maxMessageBytes", size("max-message", 1024 * 1024));
+  set("rate", count("rate", 1e4));
+  set("burst", count("burst", 1e5));
+  set("sendBufferBytes", size("send-buffer", 64 * 1024 * 1024));
+  set("connectionsPerGroup", count("connections-per-group", 1e4));
+  set("socketsPerPerson", count("sockets-per-person", 1e3));
+  set("groupsPerSocket", count("groups-per-socket", 1e3));
+  set("ticketTtlMs", time("ticket-ttl"));
+  set("admitTimeoutMs", time("admit-timeout"));
+  set("admissionsPerMinute", count("admissions-per-minute", 1e5));
+  set("appBytesPerSecond", size("app-bytes-per-second", 1024 * 1024 * 1024));
+  set("botBytesPerSecond", size("bot-bytes-per-second", 1024 * 1024 * 1024));
+  if (limits.burst < 1 || limits.sendBufferBytes < limits.maxMessageBytes) {
+    throw new ConfigError(`${where}.send-buffer must be at least max-message`);
+  }
+  return limits;
+}
 function parseLinksConfig(value, where) {
   if (value === void 0 || value === null) {
     return {};
@@ -18607,7 +18735,8 @@ function parseApps2(value, where, baseDir) {
     unusedAfterMs,
     ...typeof directLink === "string" && { directLink },
     permanent,
-    ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) }
+    ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) },
+    relay: parseRelayLimits(map2.relay, `${where}.relay`)
   };
 }
 function checkWebhookListeners(bots, source) {
@@ -19225,7 +19354,7 @@ function checkRouteRoles(bot, where) {
     );
   }
 }
-var import_yaml4, BOT_NAME2, ENVIRONMENT_SECTIONS, TOKEN, DAY_MS3, DEFAULT_STALE_AFTER_MS, DEFAULT_RETENTION_MS, DURATION_UNITS, ConfigError, Secret, STRANGER_ROUTES, DEFAULT_STRANGERS, DEFAULT_STATUS_MESSAGE, DEFAULT_DELIVER_EDITS, DEFAULT_PEER_LIMITS, ALERT_KINDS, DEFAULT_ALERTS, DEFAULT_PERMISSION_RELAY_TIMEOUT_MS, PINS_FROM, DEFAULT_USAGE_RETENTION_MS, DEFAULT_KEEP_REACTION, CONFIRM_POLICIES, DEFAULT_TELEMETRY, LOG_LEVELS, DEFAULT_TRANSCRIBE_VENV, DEFAULT_TRANSCRIBE_MODEL, DEFAULT_TRANSCRIBE_MAX_DURATION_MS, DEFAULT_TRANSCRIBE_TIMEOUT_MS, JOB_NAME, COMMAND_NAME, RESERVED_COMMANDS, DEFAULT_START_DESCRIPTION, DELEGATE_MODES, OLD_DELEGATE_MODES, DEFAULT_TRIAGE_HISTORY, PHOTO_EXTENSIONS, MAX_PHOTO_BYTES, OS_NAME, MAX_SHARED_SOCKET, DEFAULT_FACTS, EXTENSION_SECTION_NAME, SHORT_UNITS, TAG_KEYS, TAG_FILE_KEYS, OLD_TAG_TARGETS, DMS_LEVEL_KEYS, BOOST_RULE_KEYS, BOOST_THANKS_KEYS, WELCOME_RULE_KEYS, WELCOME_ANSWER_KEYS, GUARD_RULE_KEYS, GUARD_ANSWER_KEYS, WATCH_KEYS, GITHUB_WATCH_KEYS, REPO_WATCH_KEYS, REPO_NAME, TOPIC_WATCH_KEYS, TOPIC_WATCH_FILE_KEYS, EVENT_ROUTE_KEYS, ROUTE_DEFINITION_KEYS, WEBHOOKS_KEYS, GITHUB_WEBHOOK_KEYS, APPS_KEYS, LINKS_KEYS, PERMANENT_APP_KEYS, PERMANENT_OWN_FIELDS, MANAGED_KEYS, BEHAVIOUR_KEYS, RENAMED_KEYS, RUNNER_PROGRESS, RELEASE_MODES, DEFAULT_RUNNER_STALL, ROLE_GITHUB_APP, TOOL_RULE, SECRET_BOT_KEYS;
+var import_yaml4, BOT_NAME2, ENVIRONMENT_SECTIONS, TOKEN, DAY_MS3, DEFAULT_STALE_AFTER_MS, DEFAULT_RETENTION_MS, DURATION_UNITS, ConfigError, Secret, STRANGER_ROUTES, DEFAULT_STRANGERS, DEFAULT_STATUS_MESSAGE, DEFAULT_DELIVER_EDITS, DEFAULT_PEER_LIMITS, ALERT_KINDS, DEFAULT_ALERTS, DEFAULT_PERMISSION_RELAY_TIMEOUT_MS, PINS_FROM, DEFAULT_USAGE_RETENTION_MS, DEFAULT_KEEP_REACTION, CONFIRM_POLICIES, DEFAULT_TELEMETRY, LOG_LEVELS, DEFAULT_TRANSCRIBE_VENV, DEFAULT_TRANSCRIBE_MODEL, DEFAULT_TRANSCRIBE_MAX_DURATION_MS, DEFAULT_TRANSCRIBE_TIMEOUT_MS, JOB_NAME, COMMAND_NAME, RESERVED_COMMANDS, DEFAULT_START_DESCRIPTION, DELEGATE_MODES, OLD_DELEGATE_MODES, DEFAULT_TRIAGE_HISTORY, PHOTO_EXTENSIONS, MAX_PHOTO_BYTES, OS_NAME, MAX_SHARED_SOCKET, DEFAULT_FACTS, EXTENSION_SECTION_NAME, SHORT_UNITS, TAG_KEYS, TAG_FILE_KEYS, OLD_TAG_TARGETS, DMS_LEVEL_KEYS, BOOST_RULE_KEYS, BOOST_THANKS_KEYS, WELCOME_RULE_KEYS, WELCOME_ANSWER_KEYS, GUARD_RULE_KEYS, GUARD_ANSWER_KEYS, WATCH_KEYS, GITHUB_WATCH_KEYS, REPO_WATCH_KEYS, REPO_NAME, TOPIC_WATCH_KEYS, TOPIC_WATCH_FILE_KEYS, EVENT_ROUTE_KEYS, ROUTE_DEFINITION_KEYS, WEBHOOKS_KEYS, GITHUB_WEBHOOK_KEYS, APPS_KEYS, RELAY_KEYS, LINKS_KEYS, PERMANENT_APP_KEYS, PERMANENT_OWN_FIELDS, MANAGED_KEYS, BEHAVIOUR_KEYS, RENAMED_KEYS, RUNNER_PROGRESS, RELEASE_MODES, DEFAULT_RUNNER_STALL, ROLE_GITHUB_APP, TOOL_RULE, SECRET_BOT_KEYS;
 var init_config = __esm({
   "src/shared/config.ts"() {
     "use strict";
@@ -19363,6 +19492,7 @@ var init_config = __esm({
     DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
     DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
     DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
+    __name(parseCommandWhere, "parseCommandWhere");
     JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
     COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
     RESERVED_COMMANDS = [
@@ -19561,8 +19691,24 @@ var init_config = __esm({
       "unused-after",
       "direct-link",
       "permanent",
-      "links"
+      "links",
+      "relay"
     ];
+    RELAY_KEYS = [
+      "max-message",
+      "rate",
+      "burst",
+      "send-buffer",
+      "connections-per-group",
+      "sockets-per-person",
+      "groups-per-socket",
+      "ticket-ttl",
+      "admit-timeout",
+      "admissions-per-minute",
+      "app-bytes-per-second",
+      "bot-bytes-per-second"
+    ];
+    __name(parseRelayLimits, "parseRelayLimits");
     LINKS_KEYS = ["upload-max-size", "keep-uploads", "secret-folders"];
     __name(parseLinksConfig, "parseLinksConfig");
     PERMANENT_APP_KEYS = ["mount", "dir", "title", "access", "manifest", "files"];

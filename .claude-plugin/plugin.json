@@ -1,6 +1,6 @@
 {
   "name": "teleclaude",
-  "version": "0.1.282",
+  "version": "0.1.283",
   "description": "Talk to a running Claude Code session from Telegram through a per-bot switchboard.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/zmij/teleclaude",

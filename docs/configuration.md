@@ -782,6 +782,19 @@ telegram:
         upload-max-size: 2GiB # optional: the largest file a link takes (a session may ask for less); default 2GiB, at most 20GiB
         keep-uploads: 14d # optional: uploaded files are deleted this long after they came; default 14d
         secret-folders: [~/.config/myapp] # optional: folders a secret link (secret_link) may write into besides the bot's secrets folder; absolute or ~/; default none
+      relay: # optional: the app rooms' relay (docs/apps.md#rooms); the defaults come from a load test (docs/design/app-rooms.md#as-built)
+        max-message: 16KiB # optional: a page's message, the whole envelope; larger closes the socket (1009)
+        rate: 60 # optional: messages a second per page; over it, rate_limited and nothing relayed
+        burst: 120 # optional: the rate's burst
+        send-buffer: 1MiB # optional: what a page's socket may hold unsent before it is closed as slow (at least max-message)
+        connections-per-group: 32 # optional: pages in one room
+        sockets-per-person: 4 # optional: relay sockets per person per app
+        groups-per-socket: 16 # optional: rooms one socket joins
+        ticket-ttl: 30s # optional: how long a join ticket is good for
+        admit-timeout: 15s # optional: how long a new socket has to send its ticket
+        admissions-per-minute: 60 # optional: tickets per person per app a minute
+        app-bytes-per-second: 16MiB # optional: what the relay delivers for one app (a delivery counts at least 2KiB)
+        bot-bytes-per-second: 64MiB # optional: and for the whole bot
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), any, public or {users, dm, group, app, chats}
         # optional on a permanent app, to serve a folder (an example clone, say) without editing it
@@ -947,6 +960,7 @@ telegram:
         app: { type: apps, offer: both } # open (the button above the results) | share (link cards) | both; needs apps:
         cat: { type: stickers, pack: cats, limit: 20 } # a sticker set the bot made, by its short name
         roll: { type: command, command: dice } # a command handled by code answers (or inline: on the command)
+        rules: { type: static, access: any, results: [{ title: Rules, text: "…" }] } # access (each handler): access (default), owner, a list of user ids, or any: anyone, for static, command and apps handlers; see docs/inline.md#a-public-bot
       default: none # optional: the handler for queries matching no keyword; default none (empty answer)
       sticker-stash: owner # optional: where code commands' stashed stickers and photos are posted (and deleted at once) for file ids: owner (the owner's chat, default) or a chat id
 ```
@@ -1004,6 +1018,7 @@ telegram:
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
+      rules: { description: "The rules", response: "Be nice.", access: any } # access: any: also people without access, where the command may be used (default private chats; response, photo, app and handler commands only)
       hello: { description: "Get a greeting" } # no response: goes to the session
       plan: { description: "Plan a feature", session: design } # to the session named design (default the front desk)
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
@@ -1013,7 +1028,8 @@ telegram:
         handler: { type: code, dir: ~/bots/dice, run: main.mjs } # .mjs/.js/.cjs run with Node; else executable
         # handler may also have args: [--fast] and env: [DICE_SIDES] (names of the switchboard's
         # variables the program gets; docs/commands.md#its-environment)
-        access: access # optional: access (default), owner, or a list of user ids
+        access: access # optional: access (default), owner, a list of user ids, or any: anyone where it may be used; see docs/commands.md#a-public-bot
+        where: all # optional: private, groups or all ([private, groups]): the chats it may be used in, and whose menus list it; default as the chat's rules allow (for people without access to an any command: private)
         limits: { rate: 6/min, timeout: 30s } # optional; defaults 10/min, 60s
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
         dialog: restart # optional: restart (default) or concurrent; see docs/commands.md#dialogues

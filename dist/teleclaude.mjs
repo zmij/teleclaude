@@ -23555,6 +23555,28 @@ __name(looseRouteDefinition, "looseRouteDefinition");
 
 // src/shared/apps.ts
 var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
+var DEFAULT_RELAY_LIMITS = {
+  // 4x the largest size of the test's matrix (4KiB); 16KiB and 64KiB were measured too.
+  maxMessageBytes: 16 * 1024,
+  // 2x a realtime game's 30 a second (120 a second was measured); 2 seconds' worth of burst.
+  rate: 60,
+  burst: 120,
+  // Nothing was ever left unsent on loopback: 64 messages at the cap, ~8s of a 4KiB 30/s stream.
+  sendBufferBytes: 1024 * 1024,
+  // A 32-page group at 30/s each (29k deliveries/s) was measured.
+  connectionsPerGroup: 32,
+  // Structural, not load: a few tabs per person, a lobby page watching a few rooms.
+  socketsPerPerson: 4,
+  groupsPerSocket: 16,
+  // Joins took at most 17ms on loopback; the tunnel's and phones' connect time is unmeasured.
+  ticketTtlMs: 3e4,
+  admitTimeoutMs: 15e3,
+  admissionsPerMinute: 60,
+  // The bot's: within the measured ~30k deliveries/s and 75MiB/s at about a third of a core
+  // (a delivery counts at least 2KiB); an app gets a quarter of it.
+  appBytesPerSecond: 16 * 1024 * 1024,
+  botBytesPerSecond: 64 * 1024 * 1024
+};
 var DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
 var DIRECT_LINK_MAIN = "main-app";
 function isDirectLink(value) {
@@ -25294,6 +25316,7 @@ __name(decodeAll, "decodeAll");
 
 // src/shared/inline.ts
 var INLINE_APPS_OFFERS = ["open", "share", "both"];
+var INLINE_ANY_TYPES = ["static", "command", "apps"];
 var DEFAULT_INLINE_CACHE_MS = 3e4;
 var MAX_INLINE_RESULTS = 50;
 var MAX_INLINE_CACHE_MS = 36e5;
@@ -25419,6 +25442,11 @@ function parseHandler(keyword, value, where) {
     ...typeof description === "string" && { description },
     access: parseAccess2(map2.access, `${where}.access`)
   };
+  if (common.access === "any" && !INLINE_ANY_TYPES.includes(type)) {
+    throw new Error(
+      `${where}.access: any is only for ${INLINE_ANY_TYPES.join(", ")} handlers (answered without a session or a model), not ${type}`
+    );
+  }
   switch (type) {
     case "static": {
       if (!Array.isArray(map2.results) || map2.results.length === 0) {
@@ -25500,13 +25528,13 @@ function parseAccess2(value, where) {
   if (value === void 0 || value === "access") {
     return "access";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "any") {
+    return value;
   }
   if (Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
     return { users: [...new Set(value)] };
   }
-  throw new Error(`${where} must be owner, access, or a list of Telegram user ids`);
+  throw new Error(`${where} must be owner, access, any, or a list of Telegram user ids`);
 }
 __name(parseAccess2, "parseAccess");
 function parseCache(value, where) {
@@ -26889,6 +26917,19 @@ var DEFAULT_TRANSCRIBE_VENV = "~/.local/share/teleclaude/whisper";
 var DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 var DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1e3;
 var DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1e3;
+function parseCommandWhere(value, at) {
+  const kinds = Array.isArray(value) ? value : [value];
+  if (kinds.length === 0 || !kinds.every((kind) => kind === "private" || kind === "groups" || kind === "all")) {
+    throw new ConfigError(
+      `${at} must be private, groups, all, or a list of them (such as [private, groups])`
+    );
+  }
+  if (kinds.includes("all") || kinds.includes("private") && kinds.includes("groups")) {
+    return "all";
+  }
+  return kinds[0];
+}
+__name(parseCommandWhere, "parseCommandWhere");
 var JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 var COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
 var RESERVED_COMMANDS = [
@@ -27345,9 +27386,18 @@ function parseConfigBody(text6, source, managed, options) {
         const commands = parseCommands(bot.commands, `${where}.commands`, baseOf("commands"));
         const jobs = bot.jobs === void 0 || bot.jobs === null ? void 0 : parseJobs(bot.jobs, `${where}.jobs`, baseOf("jobs"));
         for (const handler of inline2?.handlers.values() ?? []) {
-          if (handler.type === "command" && commands.get(handler.command)?.code === void 0) {
+          if (handler.type !== "command") {
+            continue;
+          }
+          const code = commands.get(handler.command)?.code;
+          if (code === void 0) {
             throw new ConfigError(
               `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`
+            );
+          }
+          if (handler.access === "any" && code.access !== "any") {
+            throw new ConfigError(
+              `${where}.inline.handlers.${handler.keyword}: access any needs ${where}.commands.${handler.command}.access: any too`
             );
           }
         }
@@ -27366,8 +27416,9 @@ function parseConfigBody(text6, source, managed, options) {
             inline2.handlers.set(command3.inline, {
               keyword: command3.inline,
               description: command3.description,
-              // The command's own access (handler.access) is checked when it runs.
-              access: "access",
+              // The command's own access (handler.access) is checked when it
+              // runs; a command open to anyone is open to anyone inline too.
+              access: command3.code?.access === "any" ? "any" : "access",
               type: "command",
               command: name2
             });
@@ -27614,7 +27665,9 @@ function parseCommandEntries(value, where, options = {}) {
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...options.wire === true ? ["code"] : ["handler", "access", "limits", "inline", "dialog"],
+        "access",
+        "where",
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -27625,10 +27678,34 @@ function parseCommandEntries(value, where, options = {}) {
         `${at}: a command with a handler has no response or photo (and /start has none)`
       );
     }
-    if (code === void 0 && (map2.access !== void 0 || map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
-      throw new ConfigError(
-        `${at}: access, limits, inline and dialog are for commands with a handler`
-      );
+    if (code === void 0 && (map2.limits !== void 0 || map2.inline !== void 0 || map2.dialog !== void 0)) {
+      throw new ConfigError(`${at}: limits, inline and dialog are for commands with a handler`);
+    }
+    const anyone = code !== void 0 ? code.access === "any" : map2.access === "any";
+    if (code === void 0 && map2.access !== void 0) {
+      if (map2.access !== "any") {
+        throw new ConfigError(
+          `${at}.access: a command without a handler takes only access: any (access, owner and lists of ids are for commands with a handler)`
+        );
+      }
+      if (map2.response === void 0 && map2.photo === void 0 && map2.app === void 0) {
+        throw new ConfigError(
+          `${at}.access: any is only for commands answered without a session or a model (response, photo, app or a handler); a session answers this one`
+        );
+      }
+    } else if (code !== void 0 && options.wire === true && map2.access !== void 0) {
+      if (map2.access !== "any" || !anyone) {
+        throw new ConfigError(`${at}.access must be any, as its handler's, or left out`);
+      }
+    }
+    let usableIn;
+    if (map2.where !== void 0) {
+      if (code === void 0 && map2.response === void 0 && map2.photo === void 0 && map2.app === void 0) {
+        throw new ConfigError(
+          `${at}.where is for commands the switchboard answers (response, photo, app or a handler); a session answers this one`
+        );
+      }
+      usableIn = parseCommandWhere(map2.where, `${at}.where`);
     }
     const inlineKeyword = map2.inline === true ? name : map2.inline;
     if (inlineKeyword !== void 0 && (typeof inlineKeyword !== "string" || !INLINE_KEYWORD.test(inlineKeyword))) {
@@ -27667,6 +27744,8 @@ function parseCommandEntries(value, where, options = {}) {
       ...map2.ephemeral === true && { ephemeral: true },
       ...typeof map2.app === "string" && { app: map2.app },
       ...code !== void 0 && { code },
+      ...anyone && { access: "any" },
+      ...usableIn !== void 0 && { where: usableIn },
       ...typeof inlineKeyword === "string" && { inline: inlineKeyword },
       ...session !== void 0 && { session },
       ...role !== void 0 && { role }
@@ -27712,13 +27791,13 @@ function checkCodeAccess(value, at) {
   if (value === void 0 || value === "access") {
     return "access";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "any") {
+    return value;
   }
   if (Array.isArray(value) && value.length > 0 && value.length <= 200 && value.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
     return value;
   }
-  throw new ConfigError(`${at} must be access, owner or a list of Telegram user ids`);
+  throw new ConfigError(`${at} must be access, owner, any or a list of Telegram user ids`);
 }
 __name(checkCodeAccess, "checkCodeAccess");
 function parseCodeCommand(map2, at, baseDir) {
@@ -29646,8 +29725,74 @@ var APPS_KEYS = [
   "unused-after",
   "direct-link",
   "permanent",
-  "links"
+  "links",
+  "relay"
 ];
+var RELAY_KEYS = [
+  "max-message",
+  "rate",
+  "burst",
+  "send-buffer",
+  "connections-per-group",
+  "sockets-per-person",
+  "groups-per-socket",
+  "ticket-ttl",
+  "admit-timeout",
+  "admissions-per-minute",
+  "app-bytes-per-second",
+  "bot-bytes-per-second"
+];
+function parseRelayLimits(value, where) {
+  const limits = { ...DEFAULT_RELAY_LIMITS };
+  if (value === void 0 || value === null) {
+    return limits;
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, RELAY_KEYS, where);
+  const size = /* @__PURE__ */ __name((key, max) => {
+    if (map2[key] === void 0) {
+      return void 0;
+    }
+    const bytes = parseBytes(map2[key]);
+    if (bytes === void 0 || bytes < 1 || bytes > max) {
+      throw new ConfigError(`${where}.${key} must be a size such as 16KiB (at most ${max} bytes)`);
+    }
+    return bytes;
+  }, "size");
+  const count3 = /* @__PURE__ */ __name((key, max) => {
+    const raw = map2[key];
+    if (raw === void 0) {
+      return void 0;
+    }
+    if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 1 || raw > max) {
+      throw new ConfigError(`${where}.${key} must be a whole number from 1 to ${max}`);
+    }
+    return raw;
+  }, "count");
+  const time = /* @__PURE__ */ __name((key) => map2[key] === void 0 ? void 0 : parseShortDuration(map2[key], `${where}.${key}`), "time");
+  const set = /* @__PURE__ */ __name((key, read) => {
+    if (read !== void 0) {
+      limits[key] = read;
+    }
+  }, "set");
+  set("maxMessageBytes", size("max-message", 1024 * 1024));
+  set("rate", count3("rate", 1e4));
+  set("burst", count3("burst", 1e5));
+  set("sendBufferBytes", size("send-buffer", 64 * 1024 * 1024));
+  set("connectionsPerGroup", count3("connections-per-group", 1e4));
+  set("socketsPerPerson", count3("sockets-per-person", 1e3));
+  set("groupsPerSocket", count3("groups-per-socket", 1e3));
+  set("ticketTtlMs", time("ticket-ttl"));
+  set("admitTimeoutMs", time("admit-timeout"));
+  set("admissionsPerMinute", count3("admissions-per-minute", 1e5));
+  set("appBytesPerSecond", size("app-bytes-per-second", 1024 * 1024 * 1024));
+  set("botBytesPerSecond", size("bot-bytes-per-second", 1024 * 1024 * 1024));
+  if (limits.burst < 1 || limits.sendBufferBytes < limits.maxMessageBytes) {
+    throw new ConfigError(`${where}.send-buffer must be at least max-message`);
+  }
+  return limits;
+}
+__name(parseRelayLimits, "parseRelayLimits");
 var LINKS_KEYS = ["upload-max-size", "keep-uploads", "secret-folders"];
 function parseLinksConfig(value, where) {
   if (value === void 0 || value === null) {
@@ -29795,7 +29940,8 @@ function parseApps2(value, where, baseDir) {
     unusedAfterMs,
     ...typeof directLink === "string" && { directLink },
     permanent,
-    ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) }
+    ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) },
+    relay: parseRelayLimits(map2.relay, `${where}.relay`)
   };
 }
 __name(parseApps2, "parseApps");
@@ -40078,7 +40224,7 @@ function formatInline(inline2) {
       );
     }
     lines.push(
-      `Since start-up: ${counts.people} people with access queried; ${counts.strangers} queries from people without inline access got empty answers.`
+      `Since start-up: ${counts.people} people with access queried; ${counts.strangers} queries from people without inline access got empty answers` + (counts.strangersServed !== void 0 && counts.strangersServed > 0 ? `; ${counts.strangersServed} were answered by handlers open to anyone.` : ".")
     );
   }
   return lines.join("\n");

@@ -7606,6 +7606,28 @@ var ROUTE_SPEC_KEYS = [
 
 // src/shared/apps.ts
 var MODEL_ROUTE_TYPES = ["triage", "delegate", "agent"];
+var DEFAULT_RELAY_LIMITS = {
+  // 4x the largest size of the test's matrix (4KiB); 16KiB and 64KiB were measured too.
+  maxMessageBytes: 16 * 1024,
+  // 2x a realtime game's 30 a second (120 a second was measured); 2 seconds' worth of burst.
+  rate: 60,
+  burst: 120,
+  // Nothing was ever left unsent on loopback: 64 messages at the cap, ~8s of a 4KiB 30/s stream.
+  sendBufferBytes: 1024 * 1024,
+  // A 32-page group at 30/s each (29k deliveries/s) was measured.
+  connectionsPerGroup: 32,
+  // Structural, not load: a few tabs per person, a lobby page watching a few rooms.
+  socketsPerPerson: 4,
+  groupsPerSocket: 16,
+  // Joins took at most 17ms on loopback; the tunnel's and phones' connect time is unmeasured.
+  ticketTtlMs: 3e4,
+  admitTimeoutMs: 15e3,
+  admissionsPerMinute: 60,
+  // The bot's: within the measured ~30k deliveries/s and 75MiB/s at about a third of a core
+  // (a delivery counts at least 2KiB); an app gets a quarter of it.
+  appBytesPerSecond: 16 * 1024 * 1024,
+  botBytesPerSecond: 64 * 1024 * 1024
+};
 var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;

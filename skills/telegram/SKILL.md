@@ -950,6 +950,9 @@ it stays as it was), or `off`. Only the attached session may change it, and only
 instructions. What `@bot <query>` answers comes from the bot's `inline:` config and its code
 commands with `inline:` (keywords and handlers, [docs/inline.md](../../docs/inline.md)); `status`
 lists them with counts since the switchboard started. Inline queries never reach you: they are keystrokes from chats you can't see. With `discovery: triage`, your plugin's small model maps unknown first words to keywords by itself; you see nothing of it.
+Handlers and commands with `access: any` answer people without access too (a public bot,
+[docs/commands.md](../../docs/commands.md#a-public-bot)); those people never reach you, triage or
+any other model.
 
 ## Delegating routine messages
 
