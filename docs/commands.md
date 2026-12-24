@@ -108,7 +108,8 @@ What never is, whatever the config says:
 - **Sessions.** Their messages, and commands a session answers, are refused as today (the
   `strangers:` refusal, the access request to you). `access: any` on a command a session answers,
   on an inline `stickers` handler or on anything not listed above is refused when the config loads.
-- **Models.** A run for someone without access may not `push` (it fails with a reason); Mini
+- **Models.** A run for someone without access may not `push` (it fails with a reason), nor may
+  one for anyone whose message in that chat wouldn't reach a session; Mini
   Apps' model routes answer them `ai_not_allowed` ([No AI](apps.md#no-ai-for-app-level-people));
   inline `discovery: triage` never runs for them, and `default` and `menu` answer them only with
   handlers open to anyone.
@@ -426,8 +427,10 @@ answer work. Their limits and the stash are in [Inline mode](inline.md#code-comm
   came before the run's time ran out. Without it, it returns `{request}` at once and a text answer
   is sent to the chat for you; answers are taken for 10 minutes.
 - A push fails at once when no session is attached: the helpers run in it.
-- A run for someone without access (`user.access` `none`, [A public bot](#a-public-bot)) may not
-  push: no model answers them.
+- A run may push only for someone whose message in the run's chat would reach a session by the
+  usual rules: you anywhere, people with DM access in private chats, people with group access in
+  groups. Anyone else (no access at all, in [a public bot](#a-public-bot); group-only access in a
+  private chat; DM-only access in a group) gets a failed call: no model answers them.
 
 ### Stickers
 

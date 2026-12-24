@@ -4282,7 +4282,7 @@ lines.on("line", async (line) => {
         await vi.waitFor(
           () =>
             expect(telegram.sent.at(-1)?.text).toMatch(
-              /^named push is not for runs by people without access/,
+              /^named push is not for runs by people whose messages here don't reach a session/,
             ),
           { timeout: 10_000 },
         );
