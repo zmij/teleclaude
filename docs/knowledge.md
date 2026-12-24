@@ -319,14 +319,14 @@ the way tag and topic watches tell a session about messages.
 - **A watch is a standing query**, the shape `concern_find` takes: `text`, `kinds`, `references`
   and `parties`, in one project. It needs text, references or parties; kinds only rank a match
   higher, as in discovery, so kinds alone would never match.
-- **Held by a session**, with `concern_watch` (`action: add` with a `name`, `list`, `remove`; at
-  most 20 each). Its `project` is the session's current one unless it names another. The watches
+- **Held by a session**, with `concern_watch` (`action: add` with a `name`, `list`, `remove`). Its `project` is the session's current one unless it names another. The watches
   are kept in the extension's own database under the session's identity, so they last as long
   as the identity, across restarts and reattaches, as its tag and topic watches do. Sandbox
   sessions can't hold any.
 - **Held by a role**, in the config: `watches:` under a project, each with its `role`. Whoever
-  holds the role gets the events, by the role's dispatch, as any watch routed to a role. A role
-  the bot doesn't define is warned of in the log, and its watch sends nothing.
+  holds the role gets the events, by the role's dispatch, as any watch routed to a role, except
+  sandbox sessions: they never get a concern watch's event, and with only sandboxed holders
+  attached it stays kept for the role. A role the bot doesn't define is warned of in the log, and its watch sends nothing.
 
 ```yaml
 projects:
@@ -359,7 +359,9 @@ projects:
   one a session holding the role is on or published (as far as its calls of the knowledge tools
   showed its roles), or a message to the role carried.
 - **One event per batch per holder**, as the `concerns` event source (`source="concerns"`,
-  `kind="concerns-event"`), with at most 20 concerns (the rest counted). Each concern comes with
+  `kind="concerns-event"`), with every concern that matched; an event that would be too long for
+  the switchboard's connection (about 10,000 characters, its share of a backlog of queued
+  events) comes as several, numbered `part` of `parts`, none left out. Each concern comes with
   which of the holder's watches it matched, what fired it, its kind, text, references and parties,
   its evidence as `concern_find` gives it (the shared references, the shared words, the kind),
   and where it lives: the chat, the topic or thread and the latest message ids, or the sessions of

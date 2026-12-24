@@ -10,10 +10,11 @@ import type {
   HelperAnswer,
   SourceEvent,
 } from "../../src/extension-sdk/index.js";
+import { MAX_WATCHED_EVENT_LENGTH } from "../../src/shared/watch.js";
 import { DEFAULT_WATCH_MIN_SCORE, parseKnowledgeSection } from "./config.js";
 import { Registry } from "./core/registry.js";
 import { Knowledge } from "./knowledge.js";
-import { WatchStore } from "./watches.js";
+import { splitEvent, WatchStore } from "./watches.js";
 
 const OWNER = 100;
 const CHAT = -1001;
@@ -191,7 +192,11 @@ describe("concern watches", () => {
     });
     // A session without the owner's rights sees people by name only, as in discovery.
     expect(matches[0]?.parties).toEqual([{ kind: "person", name: "Ann" }]);
-    expect(h.knowledge.watches?.watchFor("session:w")).toEqual({ route: "agent", identity: "w" });
+    expect(h.knowledge.watches?.watchFor("session:w")).toEqual({
+      route: "agent",
+      identity: "w",
+      noSandbox: true,
+    });
     // Logged with the watch, the holder and the concerns' ids, never their text.
     const fired = h.logs.find((entry) => entry.event === "knowledge.watch_fired");
     expect(fired?.fields).toMatchObject({
@@ -304,7 +309,11 @@ describe("concern watches", () => {
       caller("x"),
     );
     expect(h.events.map((event) => event.target)).toEqual(["role:dev"]);
-    expect(h.knowledge.watches?.watchFor("role:dev")).toEqual({ route: "agent", role: "dev" });
+    expect(h.knowledge.watches?.watchFor("role:dev")).toEqual({
+      route: "agent",
+      role: "dev",
+      noSandbox: true,
+    });
     // A role the bot doesn't define: nothing goes, and it is warned of once.
     expect(h.knowledge.watches?.watchFor("role:nobody")).toBeUndefined();
     expect(h.logs.some((entry) => entry.event === "knowledge.watch_role_undefined")).toBe(true);
@@ -474,5 +483,46 @@ describe("config", () => {
     expect(at({ projects: { default: { "exclude-categories": [{ action: "flag" }] } } })).toThrow(
       /exclude-categories must be a list/,
     );
+  });
+});
+
+describe("a holder's matches as events", () => {
+  const build = (matches: Record<string, unknown>[], part?: { index: number; of: number }) => ({
+    target: "role:dev",
+    at: 1,
+    summary: `matched${part === undefined ? "" : ` ${part.index}/${part.of}`}`,
+    data: { matches, ...(part !== undefined && { part: part.index, parts: part.of }) },
+  });
+  const match = (id: number) => ({ id, text: "x".repeat(290), references: ["y".repeat(400)] });
+  const length = (event: SourceEvent) => JSON.stringify({ source: "concerns", ...event }).length;
+
+  it("sends them all in one event while it keeps within the IPC line's share", () => {
+    const events = splitEvent([match(1), match(2)], build);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.data).not.toHaveProperty("part");
+  });
+
+  it("splits them, in order, never dropping one, each event within the share", () => {
+    const matches = Array.from({ length: 100 }, (_, i) => match(i));
+    const events = splitEvent(matches, build);
+    expect(events.length).toBeGreaterThan(1);
+    // A backlog of queued events (at most 100) shares one IPC line (at most 1 MiB).
+    expect(MAX_WATCHED_EVENT_LENGTH).toBe(Math.floor((1024 * 1024) / 101));
+    for (const [index, event] of events.entries()) {
+      expect(length(event)).toBeLessThanOrEqual(MAX_WATCHED_EVENT_LENGTH);
+      expect(event.data).toMatchObject({ part: index + 1, parts: events.length });
+    }
+    const ids = events.flatMap((event) =>
+      ((event.data?.matches ?? []) as { id: number }[]).map((one) => one.id),
+    );
+    expect(ids).toEqual(matches.map((one) => one.id));
+  });
+
+  it("sends a match too long by itself alone", () => {
+    const huge = { id: 0, text: "z".repeat(MAX_WATCHED_EVENT_LENGTH) };
+    const events = splitEvent([match(1), huge, match(2)], build);
+    expect(events.map((event) => ((event.data?.matches ?? []) as unknown[]).length)).toEqual([
+      1, 1, 1,
+    ]);
   });
 });

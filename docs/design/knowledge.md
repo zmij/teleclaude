@@ -360,7 +360,7 @@ extensions:
    - the query's matching is in the generic core (`extensions/knowledge/core/watch.ts`); the
      holders, the events and the storage in `extensions/knowledge/watches.ts`. Session watches
      are tables of the extension's own database (`knowledge.sqlite`), keyed by the session's
-     identity, at most 20 a session; roles' are `watches:` under a project, a map by name;
+     identity, with no cap (none was measured); roles' are `watches:` under a project, a map by name;
    - **matching:** a shared reference matches on its own (a repository's too); so does a text
      with **every word** of the watch's text, which the design didn't say: bm25 counts a word that
      half the registry has as nothing, so a full match on a common word would otherwise never
@@ -380,14 +380,23 @@ extensions:
      routing: queued with no session attached, marked as data). The extensions' SDK gained
      `SourceWatch.identity`: a session-held watch's events go to that session alone, held for it
      while it is away whatever its offline rule, never to another session. A role's go by its
-     dispatch. One event per batch per holder, at most 20 concerns (the rest counted), each with
-     its watches, trigger, concern, evidence, conversation (chat, thread, the latest 10 message
-     ids; or the sessions) and parties;
+     dispatch. One event per batch per holder with every match, each with its watches, trigger,
+     concern, evidence, conversation (chat, thread, the latest 10 message ids; or the sessions)
+     and parties. Nothing is cut: an event longer than `MAX_WATCHED_EVENT_LENGTH`
+     (`src/shared/watch.ts`) as JSON is split into several, numbered `part` of `parts`. That
+     length isn't a new limit but the existing ones' share: an IPC line holds at most
+     `DEFAULT_MAX_LINE_LENGTH` (1 MiB, `src/shared/ndjson.ts`; a longer one breaks the
+     connection), and events queued past `stale-after` reach the session as one `watch-backlog`
+     of up to `MAX_QUEUED_WATCH_EVENTS` (100) on one line, so an event keeps within 1/101 of it
+     (about 10,400 characters; a concern's fields are bounded, so a match alone fits);
    - **visibility:** a session watch remembers whether its holder had the owner's rights; people's
      ids only then. A role's events show none (the holder isn't known when it fires), and a
      secretary chat is named without the other side's id for sessions without the owner's
-     rights. Sandbox sessions can't hold a watch; a role watch whose role a sandbox session holds
-     reaches it, as the role's other work does;
+     rights. Sandbox sessions get no watch events: they can't hold a watch, and a role watch's
+     event skips the role's sandboxed holders (with only those attached it stays kept for the
+     role, as with no holder). The SDK gained `SourceWatch.noSandbox` for it: the switchboard
+     leaves sandbox sessions out of the role's dispatch and of kept work handed out, and drops
+     such an event (logged) on any other way to a sandbox;
    - **flagged categories:** `exclude-categories` entries may be `{category, action: flag}`
      (`refuse` the default); one owner notice per batch through the bot's own message, naming
      the project, the conversation, each category with its count and the message ids;
