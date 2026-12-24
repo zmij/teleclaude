@@ -27,6 +27,10 @@ export interface RoutedWatch extends RouteSpec<Route> {
   /** The deterministic post. */
   text: string;
   format?: TextFormat;
+  /** A session by its identity: its events go to it alone (an extension's session-held watch). */
+  identity?: string;
+  /** No sandbox session gets its events. */
+  noSandbox?: boolean;
 }
 
 /** What a source tells the router about its events. */
@@ -151,6 +155,8 @@ export class EventRouter {
         ...(watch.chat !== undefined && { chatId: watch.chat }),
         ...(watch.topic !== undefined && { threadId: watch.topic }),
         ...routeNames(watch),
+        ...(watch.identity !== undefined && { identity: watch.identity }),
+        ...(watch.noSandbox === true && { noSandbox: true }),
       },
       event,
     };

@@ -1,7 +1,15 @@
 import { type ConfigPlace, MUTE_MAX_MS, MUTE_MIN_MS } from "../../src/extension-sdk/index.js";
 import { formatDuration, parseDuration, parseShortDuration } from "../../src/shared/config.js";
 import { type ExcludeFilter, parseExclude } from "../../src/shared/exclude.js";
-import { KIND_NAME, MAX_TEXT } from "./core/model.js";
+import { ROLE_NAME } from "../../src/shared/roles.js";
+import { ConcernError, KIND_NAME, MAX_TEXT } from "./core/model.js";
+import {
+  checkWatchQuery,
+  DEFAULT_TRIGGERS,
+  WATCH_TRIGGERS,
+  type WatchQuery,
+  type WatchTrigger,
+} from "./core/watch.js";
 
 /**
  * The knowledge extension's config section (docs/knowledge.md#configuration):
@@ -13,6 +21,7 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *     debounce: 1m
  *     idle-after: 7d
  *     transcribe-live: true # voice notes transcribed as they come (when transcription is set up)
+ *     watch-min-score: 0.75 # what a concern watch's text match needs (provisional)
  *     spam: # bot-wide (docs/design/spam-filter.md#where-the-opt-in-lives)
  *       routing: true # screen strangers' messages on every path that hands them to a model
  *     exclude: # never extracted, live or by a backfill (src/shared/exclude.ts)
@@ -23,7 +32,11 @@ import { KIND_NAME, MAX_TEXT } from "./core/model.js";
  *       default:
  *         collect: [addressed, watch, agent] # secretary: the owner's secretary-mode chats
  *         max-kinds: 16
- *         exclude-categories: ["one-time codes and passwords"] # the model's judgement: refused
+ *         exclude-categories: # the model's judgement: refused, or refused and flagged to the owner
+ *           - "one-time codes and passwords"
+ *           - { category: "travel plans", action: flag }
+ *         watches: # concern watches held by roles (docs/knowledge.md#concern-watches)
+ *           releases: { role: dev, text: "release process", kinds: [decision], on: [new, ended] }
  *         kinds:
  *           decision: { description: "A design choice made", lifetime: until-superseded }
  *           date: { description: "A meeting or deadline", lifetime: judged, max-age: 90d }
@@ -96,10 +109,75 @@ export interface ProjectConfig {
    */
   excludeCategories: readonly string[];
   /**
+   * The excluded categories marked `action: flag` (lower-cased): a concern in
+   * one is refused all the same, and the owner gets a notice naming the
+   * project, the category and the conversation, never the concern's text.
+   */
+  flagCategories: ReadonlySet<string>;
+  /** Concern watches held by roles (`watches:`), by name. */
+  watches: ReadonlyMap<string, RoleWatchConfig>;
+  /**
    * Screening for spam (docs/design/spam-filter.md#config): the messages the project collects
    * are screened as they arrive. Absent: not screened.
    */
   spam?: SpamConfig;
+}
+
+/** A concern watch a role holds (docs/design/knowledge.md#concern-watches). */
+export interface RoleWatchConfig {
+  name: string;
+  /** Whoever holds the role gets its events. */
+  role: string;
+  query: WatchQuery;
+  on: ReadonlySet<WatchTrigger>;
+}
+
+/** A watch's name: what its holder calls it (lower-case words joined by - or _). */
+export const WATCH_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/** Parses a watch's `on:` (default `new` and `superseded`). */
+export function parseTriggers(value: unknown, where: string): ReadonlySet<WatchTrigger> {
+  if (value === undefined) {
+    return new Set(DEFAULT_TRIGGERS);
+  }
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    !value.every((entry) => (WATCH_TRIGGERS as readonly unknown[]).includes(entry))
+  ) {
+    throw new Error(`${where} must be a list of ${WATCH_TRIGGERS.join(", ")}`);
+  }
+  return new Set(value as WatchTrigger[]);
+}
+
+const WATCH_KEYS = ["role", "text", "kinds", "references", "parties", "on"];
+
+function parseRoleWatch(name: string, value: unknown, where: string): RoleWatchConfig {
+  if (!WATCH_NAME.test(name)) {
+    throw new Error(`${where}: ${name} is not a watch's name (a-z, 0-9, - and _)`);
+  }
+  if (!isMap(value)) {
+    throw new Error(`${where}.${name} must be a map with role and a query`);
+  }
+  checkKeys(value, WATCH_KEYS, `${where}.${name}`);
+  if (typeof value.role !== "string" || !ROLE_NAME.test(value.role)) {
+    throw new Error(`${where}.${name}.role must be a role's name`);
+  }
+  let query: WatchQuery;
+  try {
+    query = checkWatchQuery(value);
+  } catch (error) {
+    if (error instanceof ConcernError) {
+      throw new Error(`${where}.${name}: ${error.message}`);
+    }
+    throw error;
+  }
+  return {
+    name,
+    role: value.role,
+    query,
+    on: parseTriggers(value.on, `${where}.${name}.on`),
+  };
 }
 
 /** A project's `spam:` (docs/design/spam-filter.md#config), as far as it is built. */
@@ -528,6 +606,11 @@ export interface KnowledgeConfig {
   transcribeLive: boolean;
   /** Bot-wide spam settings: the strangers' screen (`spam.routing`). */
   spam?: BotSpamConfig;
+  /**
+   * The score a concern watch's text match needs (docs/knowledge.md#concern-watches); a
+   * shared reference matches on its own. Provisional, for dogfooding to set.
+   */
+  watchMinScore: number;
 }
 
 export const DEFAULT_PROJECT = "default";
@@ -541,6 +624,18 @@ export const DEFAULT_COLLECT: readonly CollectPolicy[] = ["addressed", "watch", 
  */
 export const DEFAULT_DEBOUNCE_MS = 60_000;
 export const DEFAULT_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Provisional (docs/design/knowledge.md#concern-watches: set from dogfooding,
+ * not guessed). Measured on representative concerns with discovery's score
+ * (match.ts; `core/watch.test.ts`): a text that shares every word of a
+ * watch's text scores about 0.8 to 1.15 (and matches without the minimum, see
+ * `watchMatch`), one that shares half of a two-word text about 0.5 to 0.65
+ * (0.7 to 0.85 when the kind is the same), and one that shares only a short
+ * common word about 0.5 (only a stemmed form: no shared word, never a match).
+ * 0.75 keeps the partial matches out, but for those of the same kind on rare
+ * words, which fall on both sides of it.
+ */
+export const DEFAULT_WATCH_MIN_SCORE = 0.75;
 
 const SECTION_KEYS = [
   "model",
@@ -550,8 +645,17 @@ const SECTION_KEYS = [
   "exclude",
   "projects",
   "spam",
+  "watch-min-score",
 ];
-const PROJECT_KEYS = ["chats", "collect", "max-kinds", "kinds", "exclude-categories", "spam"];
+const PROJECT_KEYS = [
+  "chats",
+  "collect",
+  "max-kinds",
+  "kinds",
+  "exclude-categories",
+  "spam",
+  "watches",
+];
 const KIND_KEYS = ["description", "lifetime", "max-age"];
 const PROJECT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 const MAX_DESCRIPTION = MAX_TEXT;
@@ -698,19 +802,17 @@ function parseProject(name: string, value: unknown, where: string): ProjectConfi
       `${where}.${name} has ${kinds.size} kinds, more than its max-kinds (${maxKinds}): retire one first`,
     );
   }
-  const categories = map["exclude-categories"] ?? [];
-  if (
-    !Array.isArray(categories) ||
-    !categories.every(
-      (category) =>
-        typeof category === "string" &&
-        category.trim() !== "" &&
-        category.length <= MAX_DESCRIPTION,
-    )
-  ) {
-    throw new Error(
-      `${where}.${name}.exclude-categories must be a list of texts of 1 to ${MAX_DESCRIPTION} characters`,
-    );
+  const { categories, flagged } = parseCategories(
+    map["exclude-categories"],
+    `${where}.${name}.exclude-categories`,
+  );
+  const watchesValue = map.watches ?? {};
+  if (!isMap(watchesValue)) {
+    throw new Error(`${where}.${name}.watches must be a map of watch names`);
+  }
+  const watches = new Map<string, RoleWatchConfig>();
+  for (const [watch, entry] of Object.entries(watchesValue)) {
+    watches.set(watch, parseRoleWatch(watch, entry, `${where}.${name}.watches`));
   }
   return {
     name,
@@ -718,11 +820,49 @@ function parseProject(name: string, value: unknown, where: string): ProjectConfi
     collect: new Set(collect as CollectPolicy[]),
     maxKinds,
     kinds,
-    excludeCategories: (categories as string[]).map((category) =>
-      category.replace(/\s+/g, " ").trim(),
-    ),
+    excludeCategories: categories,
+    flagCategories: flagged,
+    watches,
     ...spamOf(map.spam, `${where}.${name}.spam`),
   };
+}
+
+/**
+ * `exclude-categories`: each a text (refused), or `{category, action}` with
+ * action `refuse` or `flag` (refused, and the owner told).
+ */
+function parseCategories(
+  value: unknown,
+  where: string,
+): { categories: string[]; flagged: Set<string> } {
+  const list = value ?? [];
+  const bad = `${where} must be a list of texts of 1 to ${MAX_DESCRIPTION} characters, or of {category, action: flag}`;
+  if (!Array.isArray(list)) {
+    throw new Error(bad);
+  }
+  const categories: string[] = [];
+  const flagged = new Set<string>();
+  for (const entry of list) {
+    let text: unknown = entry;
+    let flag = false;
+    if (isMap(entry)) {
+      checkKeys(entry, ["category", "action"], where);
+      if (entry.action !== undefined && entry.action !== "refuse" && entry.action !== "flag") {
+        throw new Error(`${where}: a category's action must be refuse or flag`);
+      }
+      text = entry.category;
+      flag = entry.action === "flag";
+    }
+    if (typeof text !== "string" || text.trim() === "" || text.length > MAX_DESCRIPTION) {
+      throw new Error(bad);
+    }
+    const category = text.replace(/\s+/g, " ").trim();
+    categories.push(category);
+    if (flag) {
+      flagged.add(category.toLowerCase());
+    }
+  }
+  return { categories, flagged };
 }
 
 function spamOf(value: unknown, where: string): { spam?: SpamConfig } {
@@ -782,12 +922,22 @@ export function parseKnowledgeSection(section: unknown, place: ConfigPlace): Kno
   }
   const exclude = parseExclude(value.exclude, `${where}.exclude`);
   const spam = parseBotSpam(value.spam, `${where}.spam`);
+  const watchMinScore = value["watch-min-score"] ?? DEFAULT_WATCH_MIN_SCORE;
+  if (
+    typeof watchMinScore !== "number" ||
+    !Number.isFinite(watchMinScore) ||
+    watchMinScore <= 0 ||
+    watchMinScore > 5
+  ) {
+    throw new Error(`${where}.watch-min-score must be a number above 0, up to 5`);
+  }
   return {
     model,
     debounceMs,
     idleMs,
     projects,
     transcribeLive,
+    watchMinScore,
     ...(exclude !== undefined && { exclude }),
     ...(spam !== undefined && { spam }),
   };

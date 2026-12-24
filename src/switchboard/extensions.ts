@@ -1558,12 +1558,16 @@ export class ExtensionHost {
       name: sourceName,
       watchFor: (target, item) => {
         const watch = definition.watchFor(target, fromItem(item));
-        if (watch?.session !== undefined && watch.role !== undefined) {
-          // A route names a session or a role, never both: refused, never guessed.
-          this.#deps.events.warn("extension.bad_watch", "a watch names both session and role", {
-            extension,
-            source: sourceName,
-          });
+        const named = [watch?.session, watch?.role, watch?.identity].filter(
+          (name) => name !== undefined,
+        ).length;
+        if (named > 1 || (watch?.identity !== undefined && watch.route !== "agent")) {
+          // A route names a session, a role or an identity, one at most: refused, never guessed.
+          this.#deps.events.warn(
+            "extension.bad_watch",
+            "a watch names more than one of session, role and identity, or an identity off the agent route",
+            { extension, source: sourceName },
+          );
           return undefined;
         }
         return watch === undefined ? undefined : routed(watch, target);

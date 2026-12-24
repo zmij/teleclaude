@@ -33,15 +33,19 @@ export default defineExtension<ProbeConfig>({
     probe.feed = sdk.events.source({
       name: "probe-feed",
       watchFor: (target) =>
-        target === "watched"
-          ? config.route === "deterministic"
-            ? {
-                route: "deterministic",
-                ...(config.chat !== undefined && { chat: config.chat }),
-                text: "{summary} ({color}{shade})",
-              }
-            : { route: "agent" }
-          : undefined,
+        target === "mine"
+          ? { route: "agent", identity: "id-9" } // a watch one session holds itself
+          : target === "muddled"
+            ? { route: "agent", identity: "id-9", role: "dev" } // refused: both
+            : target === "watched"
+              ? config.route === "deterministic"
+                ? {
+                    route: "deterministic",
+                    ...(config.chat !== undefined && { chat: config.chat }),
+                    text: "{summary} ({color}{shade})",
+                  }
+                : { route: "agent" }
+              : undefined,
       values: (event) => ({
         shade: typeof event.data?.shade === "string" ? `, ${event.data.shade}` : "",
       }),
