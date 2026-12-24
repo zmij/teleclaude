@@ -126,6 +126,10 @@ What never is, whatever the config says:
   without access in any group the bot is in; everything else they write there is ignored, as
   before.
 
+A public bot needs no session, but it needs its switchboard running: once started, it stays up
+with no session attached, and [run as a service](running-as-a-service.md#a-bot-without-sessions)
+(`teleclaude service install --switchboard --bot <bot>`) it is also back after a reboot.
+
 How it works for them:
 
 - A run gets them as `tc.invocation.user`, with `access: none`: their id and name are data, as

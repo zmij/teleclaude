@@ -58,11 +58,12 @@ and the weekday given, either one matching is enough, as in cron.
 
 ## Keeping the switchboard up
 
-The switchboard usually exits once no session has been connected for a while (15 minutes). With
-jobs configured it stays up, so they run with no session attached.
+Once started, the switchboard stays up with no session attached, so jobs run whether or not one
+is connected.
 
 It doesn't start by itself after a reboot, though: the first session that connects starts it. To
-have jobs back after one, run a session [as a service](running-as-a-service.md), which starts at
+have jobs back after one, run the bot's switchboard [as a service](running-as-a-service.md#a-bot-without-sessions)
+(`teleclaude service install --switchboard --bot <bot>`), or a session as one; either starts at
 login (on Linux also at boot, with lingering on).
 
 ## What a job may do

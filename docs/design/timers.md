@@ -48,7 +48,7 @@ passed, and goes on from the next minute after now. Both are marked `late` (fire
 after they were due). The alternatives were firing nothing (a promise silently broken) or every
 missed occurrence (a burst of stale work); one late fire lets the session decide.
 
-The switchboard stays up while it keeps timers, as it does for jobs (its idle exit is skipped).
+The switchboard stays up with no session attached (it has no idle exit), so timers fire without one.
 The clock logs under its component, `jobs`: `timers.loaded` and `timer.fired` beside `job.*`, and
 `Timers` logs `timer.set` and `timer.cancelled` there too.
 
