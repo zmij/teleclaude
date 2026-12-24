@@ -251,15 +251,23 @@ Across tenants:
 
 ## Order of work
 
-1. **`telegram.api-root` and the key**, and **`telegram.updates: webhook`** for a switchboard
-   reachable from the internet.
-2. **The router, with the administration tenant only**: keys, `getUpdates` from a queue and
-   webhooks to tenants, calls out with the scope check and the limiter, files; run in place of a
-   bot's switchboard and compared.
-3. **Tenants**: templates, creating and ending, the routing keys, the topic per tenant.
-4. **Mini Apps through the router.**
-5. **Metering across tenants**: roll-ups and the ledger.
-6. **Self-service**, then the guard and the spam filter.
+1. **Webhooks in the switchboard**: `telegram.updates: webhook`, taking Telegram's updates at the
+   switchboard's webhook listener and subscribing to them (`setWebhook` at start, `deleteWebhook`
+   when switched back).
+2. **A tenant**: a switchboard with `telegram.api-root` and its key in place of the token, so the
+   router has something to fan out to.
+3. **The router, with the administration tenant and one tenant**: keys, updates to tenants by long
+   poll and by webhook, calls out with the scope check and the limiter, files.
+4. **Routing tenants on the test bot**, all on one machine: the router and a few tenants, compared
+   with the bot's single switchboard.
+5. **Tenants proper**: templates, creating and ending, the routing keys, the topic per tenant.
+6. **Mini Apps through the router.**
+7. **Metering across tenants**: roll-ups and the ledger.
+8. **Self-service**, then the guard and the spam filter.
+
+The network transport between a switchboard and sessions or runners on other hosts (replacing the
+SSH relay) is [#607](https://github.com/zmij/teleclaude/issues/607); the router and tenants may
+come to use it too.
 
 ## Decisions
 
@@ -279,7 +287,10 @@ From the owner's review (24 December 2026):
 8. **Four shapes, mixed per tenant:** the router takes Telegram's updates by long poll or webhook,
    and gives each tenant its own by long poll or webhook, each tenant choosing.
 9. **Scaling the router out** needs every tenant on webhooks and reachable from every instance.
-10. **A switchboard in the cloud with its sessions elsewhere** is a supported deployment.
+10. **A switchboard in the cloud with its sessions elsewhere** is a supported deployment; its
+    network transport is [#607](https://github.com/zmij/teleclaude/issues/607).
+11. **Order:** webhooks first, then a tenant, then the router to fan out to it, then a local trial
+    on the test bot.
 
 ## Open questions
 
