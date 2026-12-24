@@ -351,21 +351,31 @@ The same listener can take the bot's own updates from Telegram, instead of the l
 ```yaml
 telegram:
   my_bot:
-    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc }
-    apps: { public-url: https://example.com/tlc } # what the tunnel serves the base path as
+    webhooks:
+      listen: 127.0.0.1:8470
+      base-path: /tlc
+      public-url: https://example.com/tlc # what the tunnel serves the base path as
     telegram:
       updates: webhook # poll (the default) or webhook
 ```
 
-- **Where:** Telegram delivers to `<apps.public-url>/webhooks/telegram`, so it needs the listener
-  (`webhooks:`) and the public URL your tunnel serves it as (`apps.public-url`); the config is
-  refused without either. Telegram delivers only to https on ports 443, 80, 88 or 8443.
+- **Where:** Telegram delivers to `<webhooks.public-url>/webhooks/telegram`, so it needs the
+  listener and the public URL your tunnel serves its base path as (`webhooks.public-url`, its own
+  key: Mini Apps keep `apps.public-url`, which may be the same URL); the config is refused without
+  it. Telegram delivers only to https on ports 443, 80, 88 or 8443.
 - **Subscribing:** when the switchboard starts (once its listener is up), it calls `setWebhook` with
   that URL, the update types it would poll for, and a new random secret. Telegram sends the secret
   in the `X-Telegram-Bot-Api-Secret-Token` header of every delivery; a request without it is
   refused (401) and never handled. The secret lives only in the running switchboard: never in a
-  file, a log, status or an error. A delivery is answered at once and handled after, in the order
-  Telegram sends them (one at a time), as polled updates are; one delivered twice is handled once.
+  file, a log, status or an error. A delivery is answered once it is written down (below) and
+  handled after, in the order Telegram sends them (one at a time), as polled updates are; one
+  delivered twice is handled once.
+- **The update log:** each delivery is appended to `<bot>.updates.ndjson` next to the bot's
+  database (mode 0600: it holds messages' contents, which are never logged) and synced to disk
+  before Telegram gets its answer; one that can't be written is not answered, and Telegram
+  delivers it again. Once handled it is marked done, and the file is emptied whenever nothing in
+  it is left undone. A switchboard that stopped or crashed between answering and handling hands
+  over what is undone first at its next start (in either mode). A line torn by a crash is skipped.
 - **Stopping and restarting:** a stopping switchboard leaves the webhook set, so what comes while it
   is down waits at Telegram (which keeps retrying, for up to a day) and arrives once the next start
   subscribes again. Deliveries refused meanwhile (the listener down, or the old secret) are retried

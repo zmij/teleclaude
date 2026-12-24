@@ -13,8 +13,9 @@ import type { WebhookUpdate } from "./telegram.js";
  *
  * Every request must carry the secret the switchboard gave setWebhook, in
  * `X-Telegram-Bot-Api-Secret-Token`; anything else is refused before its body
- * is looked at. A taken update is answered at once and handled in turn (the
- * port queues it), so a slow handler never holds Telegram's request.
+ * is looked at. A taken update is written to the update log (update-log.ts),
+ * answered, and handled in turn (the port queues it), so a slow handler never
+ * holds Telegram's request and a stop before it is handled doesn't lose it.
  */
 
 /** The header Telegram puts the subscription's secret in. */

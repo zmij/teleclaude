@@ -589,15 +589,19 @@ export interface TelegramPort {
   /**
    * How `startPolling` takes updates from its next start: the long poll (the
    * default), or by webhook (it subscribes with setWebhook, and updates come
-   * through `webhookUpdate`).
+   * through `handleUpdate`; `polling` says whether Telegram took the
+   * subscription).
    */
   setUpdatesSource(source: UpdatesSource): void;
   /**
-   * An update the webhook listener took (its secret checked), handled in
-   * turn as the long poll's are. False when the switchboard isn't taking
-   * webhooks now (not subscribed yet, or stopped): Telegram is to retry.
+   * An update from outside the long poll (a webhook delivery, its secret
+   * checked, or one replayed from the update log), handled in turn, one at a
+   * time, through the same handlers. Resolves true once handled (a handler's
+   * failure is logged, as for polled ones), false when the bot couldn't be
+   * readied (getMe failed): it isn't handled. Undefined when no updates are
+   * taken (not started, or stopped). An update id seen lately is handled once.
    */
-  webhookUpdate(update: WebhookUpdate): boolean;
+  handleUpdate(update: WebhookUpdate): Promise<boolean> | undefined;
   /**
    * Starts taking updates in the background (the long poll, or the webhook
    * subscription: setUpdatesSource); `onEnd` runs once when it stops.
@@ -671,6 +675,8 @@ export class Telegram implements TelegramPort {
   #source: UpdatesSource = { kind: "poll" };
   /** The webhook subscription, while taking updates by webhook. */
   #webhook: WebhookRun | undefined;
+  /** Updates handed over from outside the long poll, while a bot runs. */
+  #handed: HandedUpdates | undefined;
 
   readonly #environment: BotEnvironment;
 
@@ -1224,28 +1230,41 @@ export class Telegram implements TelegramPort {
     this.#source = source;
   }
 
-  webhookUpdate(update: WebhookUpdate): boolean {
-    const run = this.#webhook;
-    if (run === undefined || !run.subscribed) {
-      return false;
+  handleUpdate(update: WebhookUpdate): Promise<boolean> | undefined {
+    const handed = this.#handed;
+    if (handed === undefined) {
+      return undefined;
     }
     // Telegram delivers again what it didn't see answered: each update is handled once.
-    if (run.seen.has(update.update_id)) {
-      return true;
+    const id = update.update_id;
+    if (handed.seen.has(id)) {
+      return Promise.resolve(true);
     }
-    run.seen.add(update.update_id);
-    if (run.seen.size > WEBHOOK_SEEN_IDS) {
-      const oldest = run.seen.values().next().value as number;
-      run.seen.delete(oldest);
+    handed.seen.add(id);
+    if (handed.seen.size > SEEN_UPDATE_IDS) {
+      const oldest = handed.seen.values().next().value as number;
+      handed.seen.delete(oldest);
     }
+    const bot = handed.bot;
     // One at a time and in order, as the long poll hands them over.
-    run.queue = run.queue
-      .then(() => run.bot.handleUpdate(update as unknown as Parameters<Bot["handleUpdate"]>[0]))
-      .catch((error: unknown) => {
+    const handled = handed.queue.then(async () => {
+      try {
+        // handleUpdate needs the bot's own identity; fetched once (bot.start does the same).
+        await bot.init();
+      } catch {
+        handed.seen.delete(id);
+        return false;
+      }
+      try {
+        await bot.handleUpdate(update as unknown as Parameters<Bot["handleUpdate"]>[0]);
+      } catch (error) {
         const cause = error instanceof BotError ? error.error : error;
         this.#log(`handling an update failed: ${describeError(cause)}`);
-      });
-    return true;
+      }
+      return true;
+    });
+    handed.queue = handled.then(() => undefined);
+    return handled;
   }
 
   startPolling(
@@ -1483,6 +1502,7 @@ export class Telegram implements TelegramPort {
     }
     bot.catch((error) => this.#log(`handling an update failed: ${describeError(error.error)}`));
     this.#bot = bot;
+    this.#handed = { bot, queue: Promise.resolve(), seen: new Set() };
     // Reaction and chat_member updates are never sent unless asked for by name.
     const allowedUpdates: AllowedUpdates = [
       "message",
@@ -1528,6 +1548,9 @@ export class Telegram implements TelegramPort {
         if (this.#bot === bot) {
           this.#bot = undefined;
         }
+        if (this.#handed?.bot === bot) {
+          this.#handed = undefined;
+        }
         onEnd(end);
       });
   }
@@ -1544,16 +1567,9 @@ export class Telegram implements TelegramPort {
     allowedUpdates: AllowedUpdates,
     onEnd: (end: PollingEnd) => void,
   ): void {
-    const run: WebhookRun = {
-      bot,
-      subscribed: false,
-      queue: Promise.resolve(),
-      seen: new Set(),
-      onEnd,
-    };
+    const run: WebhookRun = { bot, subscribed: false, onEnd };
     this.#webhook = run;
     (async () => {
-      // handleUpdate needs the bot's own identity, as bot.start fetches it.
       await bot.init();
       await bot.api.setWebhook(source.url, {
         // Kept in the Secret until this call: never logged, never in an error.
@@ -1576,6 +1592,9 @@ export class Telegram implements TelegramPort {
         if (this.#bot === bot) {
           this.#bot = undefined;
         }
+        if (this.#handed?.bot === bot) {
+          this.#handed = undefined;
+        }
         onEnd(classifyPollingError(error));
       },
     );
@@ -1595,31 +1614,44 @@ export class Telegram implements TelegramPort {
       if (this.#bot === run.bot) {
         this.#bot = undefined;
       }
-      await run.queue;
+      await this.#endHanded();
       run.onEnd({ kind: "stopped" });
       return;
     }
     const bot = this.#bot;
     this.#bot = undefined;
     await bot?.stop();
+    await this.#endHanded();
+  }
+
+  /** Stops taking updates from outside the poll, once those in hand are handled. */
+  async #endHanded(): Promise<void> {
+    const handed = this.#handed;
+    this.#handed = undefined;
+    await handed?.queue;
   }
 }
 
 /** The update types the switchboard asks Telegram for. */
 type AllowedUpdates = NonNullable<NonNullable<Parameters<Bot["start"]>[0]>["allowed_updates"]>;
 
-/** How many update ids a webhook subscription remembers, to handle a redelivery once. */
-const WEBHOOK_SEEN_IDS = 1000;
+/** How many update ids handed over are remembered, to handle a redelivery once. */
+const SEEN_UPDATE_IDS = 1000;
 
-/** A webhook subscription: its bot, whether Telegram took it, and the updates in hand. */
+/** A webhook subscription: its bot, and whether Telegram took it. */
 interface WebhookRun {
   bot: Bot;
   subscribed: boolean;
-  /** The updates taken, handled one after another. */
+  onEnd: (end: PollingEnd) => void;
+}
+
+/** Updates handed over from outside the long poll (handleUpdate), for one running bot. */
+interface HandedUpdates {
+  bot: Bot;
+  /** The updates in hand, handled one after another. */
   queue: Promise<void>;
   /** Update ids seen lately, oldest first. */
   seen: Set<number>;
-  onEnd: (end: PollingEnd) => void;
 }
 
 /** Whether Telegram refused a message because its thread no longer exists. */

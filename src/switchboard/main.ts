@@ -32,9 +32,10 @@ import {
 import { Logger, type LogSink, parseLevel, textSink } from "../shared/telemetry/logger.js";
 import { startSwitchboard } from "./app.js";
 import { acquireLock, socketIsServing } from "./lock.js";
-import { MessageStore, storePath } from "./store.js";
+import { dataDir, MessageStore, storePath } from "./store.js";
 import { describeError, Telegram } from "./telegram.js";
 import { SwitchboardTelemetry } from "./telemetry.js";
+import { updateLogPath } from "./update-log.js";
 
 const DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
 
@@ -245,6 +246,8 @@ async function main(): Promise<number> {
       telemetry: metrics,
       store,
       socketPath: paths.socket,
+      // Read in either mode, for what a webhook run left undone.
+      updateLogFile: updateLogPath(dataDir(), bot.fileKey),
       idleTimeoutMs: idleTimeoutS * 1000,
       onIdle: () => {
         if (bot.share !== undefined) {

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -597,16 +597,24 @@ class FakeTelegram implements TelegramPort {
     this.updatesSource = source;
   }
 
-  webhookUpdate(update: WebhookUpdate) {
+  /** Updates handed over are never handled (a switchboard stopped before it got to them). */
+  holdUpdates = false;
+
+  handleUpdate(update: WebhookUpdate) {
     if (!this.polling) {
-      return false;
+      return undefined;
     }
     this.webhookUpdates.push(update);
-    const message = update.message as TgMessage | undefined;
-    if (message !== undefined) {
-      void this.#onMessage?.(message);
+    if (this.holdUpdates) {
+      return new Promise<boolean>(() => {});
     }
-    return true;
+    const message = update.message as TgMessage | undefined;
+    return (async () => {
+      if (message !== undefined) {
+        await this.#onMessage?.(message);
+      }
+      return true;
+    })();
   }
 }
 
@@ -14468,22 +14476,30 @@ lines.on("line", async (line) => {
       );
     });
 
+    /** A bot taking its updates by webhook at the listener's own public URL. */
+    const webhookBot = (port: number): BotConfig => ({
+      ...appsBot,
+      webhooks: {
+        host: "127.0.0.1",
+        port,
+        basePath: "/tlc",
+        publicUrl: "https://hooks.example.test/tlc",
+      },
+      telegram: { updates: "webhook" },
+    });
+
     it("takes Telegram's updates by webhook: subscribes after the listener, checks the secret", async () => {
       const port = await freePort();
       await switchboard.stop();
       const startsBefore = telegram.starts;
       telegram.apiResults.set("getWebhookInfo", {
-        url: "https://apps.example.test/tlc/webhooks/telegram",
+        url: "https://hooks.example.test/tlc/webhooks/telegram",
         pending_update_count: 2,
         last_error_date: Math.floor(Date.now() / 1000) - 30,
         last_error_message: "Connection refused",
       });
       switchboard = await startSwitchboard({
-        bot: {
-          ...appsBot,
-          webhooks: { host: "127.0.0.1", port, basePath: "/tlc" },
-          telegram: { updates: "webhook" },
-        },
+        bot: webhookBot(port),
         telegram,
         store,
         socketPath,
@@ -14491,13 +14507,15 @@ lines.on("line", async (line) => {
         onIdle: () => {},
         log: () => {},
         appsDir: path.join(dir, "apps"),
+        updateLogFile: path.join(dir, "bot.updates.ndjson"),
       });
       expect(telegram.starts).toBe(startsBefore + 1);
       const source = telegram.updatesSource;
       if (source.kind !== "webhook") {
         throw new Error("not subscribed by webhook");
       }
-      expect(source.url).toBe("https://apps.example.test/tlc/webhooks/telegram");
+      // The listener's own public URL, not the apps'.
+      expect(source.url).toBe("https://hooks.example.test/tlc/webhooks/telegram");
       const secret = source.secret.reveal();
       expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
       const events = await attachedSession("s1");
@@ -14525,6 +14543,10 @@ lines.on("line", async (line) => {
       await vi.waitFor(() =>
         expect(events.at(-1)).toMatchObject({ type: "message", text: "hello by webhook" }),
       );
+      // Handled, so the update log is empty again.
+      await vi.waitFor(async () =>
+        expect(await readFile(path.join(dir, "bot.updates.ndjson"), "utf8")).toBe(""),
+      );
 
       // Status shows the mode and Telegram's view, never the secret.
       const status = await request({ type: "status", sessionId: "s1" });
@@ -14537,6 +14559,59 @@ lines.on("line", async (line) => {
       // Stopped: Telegram is told to retry later.
       telegram.polling = false;
       expect((await post({ "x-telegram-bot-api-secret-token": secret })).status).toBe(503);
+    });
+
+    it("writes deliveries down before answering, and replays what a stop left unhandled", async () => {
+      const port = await freePort();
+      const logFile = path.join(dir, "bot.updates.ndjson");
+      const start = () =>
+        startSwitchboard({
+          bot: webhookBot(port),
+          telegram,
+          store,
+          socketPath,
+          idleTimeoutMs: 60_000,
+          onIdle: () => {},
+          log: () => {},
+          appsDir: path.join(dir, "apps"),
+          updateLogFile: logFile,
+        });
+      await switchboard.stop();
+      switchboard = await start();
+      const source = telegram.updatesSource;
+      if (source.kind !== "webhook") {
+        throw new Error("not subscribed by webhook");
+      }
+      const update = {
+        update_id: 777,
+        message: { ...dm(OWNER, "taken, never handled"), date: Math.floor(Date.now() / 1000) },
+      };
+      // The switchboard goes down before it handles the update it answered.
+      telegram.holdUpdates = true;
+      const answer = await fetch(`http://127.0.0.1:${port}/tlc/webhooks/telegram`, {
+        method: "POST",
+        body: JSON.stringify(update),
+        headers: { "x-telegram-bot-api-secret-token": source.secret.reveal() },
+      });
+      expect(answer.status).toBe(200);
+      const written = await readFile(logFile, "utf8");
+      expect(written).toContain('"update_id":777');
+      expect((await stat(logFile)).mode & 0o777).toBe(0o600);
+      telegram.polling = false;
+      await switchboard.stop();
+
+      // The next start hands it over before anything new, and then the log is empty.
+      telegram.holdUpdates = false;
+      telegram.webhookUpdates.length = 0;
+      switchboard = await start();
+      expect(telegram.webhookUpdates.map((u) => u.update_id)).toEqual([777]);
+      await vi.waitFor(async () => expect(await readFile(logFile, "utf8")).toBe(""));
+
+      // Handled updates are not replayed again.
+      await switchboard.stop();
+      telegram.webhookUpdates.length = 0;
+      switchboard = await start();
+      expect(telegram.webhookUpdates).toEqual([]);
     });
 
     it("takes an expired one-shot link's button off on the hourly sweep", async () => {

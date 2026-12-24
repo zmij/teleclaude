@@ -482,8 +482,8 @@ export interface BotConfig {
   apps?: AppsConfig;
   /**
    * The bot's Telegram connection (`telegram:`): how its updates come in
-   * (`updates`: the long poll, or webhooks on the listener at the apps'
-   * public URL). Left out: the long poll.
+   * (`updates`: the long poll, or webhooks on the listener at its public
+   * URL, `webhooks.public-url`). Left out: the long poll.
    */
   telegram?: TelegramSettings;
   /**
@@ -1714,12 +1714,9 @@ function parseConfigBody(
           bot.telegram === undefined || bot.telegram === null
             ? undefined
             : parseTelegramSettings(bot.telegram, `${where}.telegram`);
-        if (
-          telegramSettings?.updates === "webhook" &&
-          (webhooks === undefined || apps === undefined)
-        ) {
+        if (telegramSettings?.updates === "webhook" && webhooks?.publicUrl === undefined) {
           throw new ConfigError(
-            `${where}.telegram.updates: webhook takes Telegram's updates on the webhook listener at the public URL: configure webhooks: and apps.public-url for this bot too`,
+            `${where}.telegram.updates: webhook takes Telegram's updates on the webhook listener: configure webhooks: with its public-url for this bot too`,
           );
         }
         const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
@@ -4629,13 +4626,27 @@ function eventRouteBase(
   return base;
 }
 
-const WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
+const WEBHOOKS_KEYS = ["listen", "base-path", "public", "public-url", "github"];
 const GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
+
+/** A public URL: what a tunnel serves the listener's base path as (https, no trailing slash). */
+function parsePublicUrl(value: unknown, where: string): string {
+  if (
+    typeof value !== "string" ||
+    !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(value.trim())
+  ) {
+    throw new ConfigError(
+      `${where} must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`,
+    );
+  }
+  return value.trim();
+}
 
 /**
  * `webhooks:` (private config file only): `listen` (host:port, default
  * 127.0.0.1:8470), `base-path` (a prefix such as /tlc, default none),
- * `public: true` to allow a non-loopback address, and the secret GitHub
+ * `public: true` to allow a non-loopback address, `public-url` (what a
+ * tunnel serves the base path as: Telegram's updates by webhook), and the secret GitHub
  * signs deliveries with: `github.secret`, or `github.secret-file`, a file
  * holding it (read when the listener starts; refused if group or others can
  * read it).
@@ -4668,6 +4679,10 @@ function parseWebhooks(value: unknown, where: string): WebhooksConfig {
   ) {
     throw new ConfigError(`${where}.base-path must be a path such as /tlc (no trailing slash)`);
   }
+  const publicUrl =
+    map["public-url"] === undefined || map["public-url"] === null
+      ? undefined
+      : parsePublicUrl(map["public-url"], `${where}.public-url`);
   let github: WebhooksConfig["github"];
   if (map.github !== undefined && map.github !== null) {
     const entry = expectMap(map.github, `${where}.github`);
@@ -4692,7 +4707,13 @@ function parseWebhooks(value: unknown, where: string): WebhooksConfig {
       github = { secret: new Secret(secret.trim()) };
     }
   }
-  return { host, port, basePath, ...(github !== undefined && { github }) };
+  return {
+    host,
+    port,
+    basePath,
+    ...(publicUrl !== undefined && { publicUrl }),
+    ...(github !== undefined && { github }),
+  };
 }
 
 /** How a bot's switchboard takes Telegram's updates (`telegram.updates`). */
@@ -4816,15 +4837,7 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
   const map = expectMap(value, where);
   dropStorageBytes(map, where);
   rejectUnknownKeys(map, APPS_KEYS, where);
-  const publicUrl = map["public-url"];
-  if (
-    typeof publicUrl !== "string" ||
-    !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())
-  ) {
-    throw new ConfigError(
-      `${where}.public-url must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`,
-    );
-  }
+  const publicUrl = parsePublicUrl(map["public-url"], `${where}.public-url`);
   const maxApps = map["max-apps"] ?? DEFAULT_MAX_APPS;
   if (
     typeof maxApps !== "number" ||
@@ -4914,7 +4927,7 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
     }
   }
   return {
-    publicUrl: publicUrl.trim(),
+    publicUrl,
     maxApps,
     maxAppBytes,
     unusedAfterMs,

@@ -745,6 +745,7 @@ telegram:
     webhooks: # optional, config.yaml only (never a settings file); one bot per machine; see docs/watch.md#webhooks
       listen: 127.0.0.1:8470 # optional: default 127.0.0.1:8470; loopback only unless public: true
       base-path: /tlc # optional: a prefix for every route; GitHub delivers to <base-path>/webhooks/github, and each of the bot's Apps to its own <base-path>/webhooks/github/<app name>
+      public-url: https://example.com/tlc # optional: what your tunnel serves the base path as (https, no trailing slash); needed for telegram.updates: webhook (Mini Apps keep their own apps.public-url)
       github:
         secret-file: ~/.config/teleclaude/secrets/github-webhook # the webhook secret of the shared path (chmod 600), or secret: "…" inline; an App's own path takes its webhook-secret-file instead
 ```
@@ -755,15 +756,17 @@ telegram:
 telegram:
   my_bot:
     telegram: # optional: the bot's connection to Telegram
-      updates: webhook # optional: poll (the long poll, the default) or webhook (Telegram delivers to the listener; needs webhooks: and apps.public-url); see docs/watch.md#telegrams-updates-by-webhook
+      updates: webhook # optional: poll (the long poll, the default) or webhook (Telegram delivers to the listener; needs webhooks.public-url); see docs/watch.md#telegrams-updates-by-webhook
 ```
 
 - `telegram.updates`: how the switchboard takes the bot's updates. `poll` (the default) long-polls
   Telegram, as always. `webhook` has Telegram deliver them to the webhook listener at
-  `<apps.public-url>/webhooks/telegram`: the switchboard subscribes when it starts, with a secret it
-  makes for that start, and refuses every request without it. The config is refused when
-  `webhooks:` or `apps.public-url` is missing. Back to `poll`, the switchboard removes the webhook
-  before it polls (what Telegram holds stays pending). A change takes a restart.
+  `<webhooks.public-url>/webhooks/telegram`: the switchboard subscribes when it starts, with a
+  secret it makes for that start, and refuses every request without it. Each delivery is written
+  to an update log (`<bot>.updates.ndjson` next to the bot's database, mode 0600) before it is
+  answered, and one a stop left unhandled is handled at the next start. The config is refused
+  without `webhooks.public-url`. Back to `poll`, the switchboard removes the webhook before it
+  polls (what Telegram holds stays pending). A change takes a restart.
 
 ### Mini Apps and GitHub routes
 

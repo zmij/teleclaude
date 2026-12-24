@@ -17,6 +17,11 @@ export interface WebhooksConfig {
   port: number;
   /** A path prefix every route sits under ("" for none), e.g. /tlc. */
   basePath: string;
+  /**
+   * What a tunnel serves the base path as (https, no trailing slash), where
+   * Telegram delivers the bot's updates with `telegram.updates: webhook`.
+   */
+  publicUrl?: string;
   /** GitHub's deliveries: the secret inline, or the file holding it (read when the listener starts). */
   github?: { secret: Secret; secretFile?: undefined } | { secretFile: string; secret?: undefined };
 }

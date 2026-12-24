@@ -210,9 +210,12 @@ describe("Telegram taking updates by webhook", () => {
       },
       (end) => ends.push(end),
     );
-    // Not subscribed yet: Telegram is to retry.
-    expect(telegram.webhookUpdate(dmUpdate(1, "early"))).toBe(false);
+    // Not subscribed yet (deliveries wait for that), but a replayed update is taken.
+    expect(telegram.polling).toBe(false);
+    const replayed = telegram.handleUpdate(dmUpdate(5, "replayed"));
+    expect(replayed).toBeDefined();
     await vi.waitFor(() => expect(telegram.polling).toBe(true));
+    expect(await replayed).toBe(true);
     const setWebhook = api.calls.find((call) => call.method === "setWebhook");
     expect(setWebhook?.body).toMatchObject({ url, secret_token: SECRET, max_connections: 1 });
     expect(setWebhook?.body.allowed_updates).toEqual(
@@ -221,15 +224,17 @@ describe("Telegram taking updates by webhook", () => {
     expect(api.calls.some((call) => call.method === "getUpdates")).toBe(false);
     expect(api.calls.some((call) => call.method === "deleteWebhook")).toBe(false);
 
-    expect(telegram.webhookUpdate(dmUpdate(10, "first"))).toBe(true);
-    expect(telegram.webhookUpdate(dmUpdate(11, "second"))).toBe(true);
+    const first = telegram.handleUpdate(dmUpdate(10, "first"));
+    const second = telegram.handleUpdate(dmUpdate(11, "second"));
     // Delivered again (Telegram didn't see the answer): handled once.
-    expect(telegram.webhookUpdate(dmUpdate(10, "first"))).toBe(true);
+    expect(await telegram.handleUpdate(dmUpdate(10, "first"))).toBe(true);
     // The first holds the second back: one at a time, in order.
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(seen).toEqual([]);
+    expect(seen).toEqual(["replayed"]);
     release();
-    await vi.waitFor(() => expect(seen).toEqual(["first", "second"]));
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(seen).toEqual(["replayed", "first", "second"]);
     expect(telegram.activity.lastUpdateAt).toBeDefined();
 
     // Stopping leaves the subscription at Telegram (no deleteWebhook) and ends the run.
@@ -237,7 +242,7 @@ describe("Telegram taking updates by webhook", () => {
     expect(telegram.polling).toBe(false);
     expect(ends).toEqual([{ kind: "stopped" }]);
     expect(api.calls.some((call) => call.method === "deleteWebhook")).toBe(false);
-    expect(telegram.webhookUpdate(dmUpdate(12, "late"))).toBe(false);
+    expect(telegram.handleUpdate(dmUpdate(12, "late"))).toBeUndefined();
     // The secret is never logged.
     expect(lines.join("\n")).not.toContain(SECRET);
   });
@@ -274,8 +279,10 @@ describe("Telegram taking updates by webhook", () => {
     expect(methods.indexOf("deleteWebhook")).toBeLessThan(methods.indexOf("getUpdates"));
     const deleted = api.calls.find((call) => call.method === "deleteWebhook");
     expect(deleted?.body.drop_pending_updates).not.toBe(true);
-    expect(telegram.webhookUpdate(dmUpdate(1, "x"))).toBe(false);
+    // A replayed update is taken while polling too.
+    expect(await telegram.handleUpdate(dmUpdate(1, "x"))).toBe(true);
     await telegram.stopPolling();
+    expect(telegram.handleUpdate(dmUpdate(2, "y"))).toBeUndefined();
     await vi.waitFor(() => expect(ends).toEqual([{ kind: "stopped" }]));
   });
 });
