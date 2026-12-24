@@ -293,6 +293,116 @@ describe("CodeCommands", () => {
     });
   });
 
+  it("runs a command open to anyone for people without access, with no push to a model", async () => {
+    const STRANGER = 999;
+    const stranger = {
+      kind: "command" as const,
+      args: "",
+      chat: { id: STRANGER, type: "private" },
+      user: { id: STRANGER, access: "none" },
+    };
+    const there = {
+      chatId: STRANGER,
+      threadId: undefined,
+      userId: STRANGER,
+      replyToEphemeral: undefined,
+    };
+    const body = `
+      const got = await call("push", { to: "triage", task: "x" });
+      await call("send", { text: got.ok ? "pushed" : got.error });
+    `;
+    const open = await spec(body, { access: "any" });
+    expect(await commands.run("game", open, stranger, there)).toMatchObject({ ok: true });
+    expect(sent[0]?.text).toMatch(
+      /push is not for runs by people whose messages here don't reach a session/,
+    );
+    expect(pushed).toEqual([]);
+    // A command not open to anyone refuses them, whatever let the call through.
+    const closed = await spec(body);
+    expect(await commands.run("closed", closed, stranger, there)).toEqual({
+      ok: false,
+      refused: "/closed is not for you.",
+    });
+    await expect(
+      commands.inline("closed", closed, {
+        user: { id: STRANGER, access: "none" },
+        inline: { query: "", offset: "" },
+      }),
+    ).rejects.toThrow(/not for this person/);
+    // Their rate is the command's, as anyone's.
+    open.limits.rate = { count: 1, windowMs: 60_000 };
+    expect(await commands.run("game2", open, stranger, there)).toMatchObject({ ok: true });
+    expect(await commands.run("game2", open, stranger, there)).toMatchObject({ ok: false });
+  });
+
+  it("pushes only for people whose messages in the run's chat reach a session", async () => {
+    const body = `
+      const got = await call("push", { to: "triage", task: "x" });
+      await call("send", { text: got.ok ? "pushed" : "refused" });
+    `;
+    const command = await spec(body, { access: "any" });
+    const runAs = async (access: string, chatType: "private" | "group") => {
+      const chatId = chatType === "private" ? FRIEND : CHAT;
+      await commands.run(
+        "ask",
+        command,
+        {
+          kind: "command",
+          args: "",
+          chat: { id: chatId, type: chatType },
+          user: { id: FRIEND, access },
+        },
+        { chatId, threadId: undefined, userId: FRIEND, replyToEphemeral: undefined },
+      );
+      return sent.at(-1)?.text;
+    };
+    // Group-only access: their private messages reach no session, so no push there.
+    expect(await runAs("group", "private")).toBe("refused");
+    expect(await runAs("group", "group")).toBe("pushed");
+    // DM-only access: the other way round.
+    expect(await runAs("dm", "private")).toBe("pushed");
+    expect(await runAs("dm", "group")).toBe("refused");
+    expect(await runAs("both", "private")).toBe("pushed");
+    expect(await runAs("none", "private")).toBe("refused");
+    expect(await runAs("owner", "private")).toBe("pushed");
+    expect(pushed).toHaveLength(4);
+  });
+
+  it("forgets a person's rate entries once their window passed", async () => {
+    const command = await spec(`await call("log", { text: "ran" });`, { access: "any" });
+    command.limits.rate = { count: 5, windowMs: 60_000 };
+    const STRANGER = 999;
+    const stranger = {
+      kind: "command" as const,
+      args: "",
+      chat: { id: STRANGER, type: "private" },
+      user: { id: STRANGER, access: "none" },
+    };
+    const there = {
+      chatId: STRANGER,
+      threadId: undefined,
+      userId: STRANGER,
+      replyToEphemeral: undefined,
+    };
+    await commands.run("game", command, stranger, there);
+    await commands.run("game", command, call(), target());
+    expect(commands.rateEntries).toBe(2);
+    // Within the window: kept.
+    now += 30_000;
+    commands.sweepRates();
+    expect(commands.rateEntries).toBe(2);
+    // The friend runs again; the stranger's window passes and the sweep drops them.
+    await commands.run("game", command, call(), target());
+    now += 31_000;
+    commands.sweepRates();
+    expect(commands.rateEntries).toBe(1);
+    // A later run starts a fresh entry; the friend's, past its window, goes at the sweep.
+    now += 60_000;
+    await commands.run("game", command, stranger, there);
+    commands.sweepRates();
+    expect(commands.rateEntries).toBe(1);
+  });
+
   it("limits how often one person runs a command", async () => {
     const command = await spec(`await call("log", { text: "ran" });`);
     command.limits.rate = { count: 2, windowMs: 60_000 };

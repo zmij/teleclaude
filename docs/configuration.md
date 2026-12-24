@@ -960,6 +960,7 @@ telegram:
         app: { type: apps, offer: both } # open (the button above the results) | share (link cards) | both; needs apps:
         cat: { type: stickers, pack: cats, limit: 20 } # a sticker set the bot made, by its short name
         roll: { type: command, command: dice } # a command handled by code answers (or inline: on the command)
+        rules: { type: static, access: any, results: [{ title: Rules, text: "…" }] } # access (each handler): access (default), owner, a list of user ids, or any: anyone, for static, command and apps handlers; see docs/inline.md#a-public-bot
       default: none # optional: the handler for queries matching no keyword; default none (empty answer)
       sticker-stash: owner # optional: where code commands' stashed stickers and photos are posted (and deleted at once) for file ids: owner (the owner's chat, default) or a chat id
 ```
@@ -1017,6 +1018,7 @@ telegram:
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
+      rules: { description: "The rules", response: "Be nice.", access: any } # access: any: also people without access, where the command may be used (default private chats; response, photo, app and handler commands only)
       hello: { description: "Get a greeting" } # no response: goes to the session
       plan: { description: "Plan a feature", session: design } # to the session named design (default the front desk)
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
@@ -1026,7 +1028,8 @@ telegram:
         handler: { type: code, dir: ~/bots/dice, run: main.mjs } # .mjs/.js/.cjs run with Node; else executable
         # handler may also have args: [--fast] and env: [DICE_SIDES] (names of the switchboard's
         # variables the program gets; docs/commands.md#its-environment)
-        access: access # optional: access (default), owner, or a list of user ids
+        access: access # optional: access (default), owner, a list of user ids, or any: anyone where it may be used; see docs/commands.md#a-public-bot
+        where: all # optional: private, groups or all ([private, groups]): the chats it may be used in, and whose menus list it; default as the chat's rules allow (for people without access to an any command: private)
         limits: { rate: 6/min, timeout: 30s } # optional; defaults 10/min, 60s
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
         dialog: restart # optional: restart (default) or concurrent; see docs/commands.md#dialogues

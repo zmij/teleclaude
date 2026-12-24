@@ -158,6 +158,91 @@ export interface InlineRunCall {
   inline: InlineInvocation;
 }
 
+/** How often people's rate entries whose window passed are dropped. */
+const RATE_SWEEP_MS = 60_000;
+
+/**
+ * Recent times per key (a command and a person), each within its window. An
+ * entry goes once all its times are past the window: on its next check, or at
+ * the next sweep, so a public bot's many strangers are not kept.
+ */
+class RateWindows {
+  readonly #entries = new Map<string, { at: number[]; windowMs: number }>();
+
+  get size(): number {
+    return this.#entries.size;
+  }
+
+  /** The times within the window now (and the entry dropped when there are none). */
+  count(key: string, windowMs: number, now: number): number {
+    const entry = this.#entries.get(key);
+    if (entry === undefined) {
+      return 0;
+    }
+    entry.at = entry.at.filter((at) => now - at < windowMs);
+    entry.windowMs = windowMs;
+    if (entry.at.length === 0) {
+      this.#entries.delete(key);
+    }
+    return entry.at.length;
+  }
+
+  note(key: string, windowMs: number, now: number): void {
+    const entry = this.#entries.get(key);
+    if (entry === undefined) {
+      this.#entries.set(key, { at: [now], windowMs });
+    } else {
+      entry.at.push(now);
+      entry.windowMs = windowMs;
+    }
+  }
+
+  sweep(now: number): void {
+    for (const [key, entry] of this.#entries) {
+      if (entry.at.every((at) => now - at >= entry.windowMs)) {
+        this.#entries.delete(key);
+      }
+    }
+  }
+}
+
+/**
+ * Whether the run's person's message in its chat would reach a session by the
+ * usual rules: the owner anywhere, DM access in private chats, group access in
+ * groups. Only then may the run hand a task to a model.
+ */
+function reachesSession(invocation: Invocation): boolean {
+  const access = invocation.user.access;
+  if (access === "owner") {
+    return true;
+  }
+  const chat = invocation.chat;
+  if (chat === undefined) {
+    return false;
+  }
+  return chat.type === "private"
+    ? access === "dm" || access === "both"
+    : access === "group" || access === "both";
+}
+
+/** The kinds of run a person starts (by a command, a press, a dialogue's message or a query). */
+const PERSON_RUN_KINDS: ReadonlySet<string> = new Set([
+  "command",
+  "button",
+  "dialog-message",
+  "inline",
+  "inline-chosen",
+]);
+
+/**
+ * Whether a run a person starts is open to them: someone without access to
+ * the bot only runs a command open to anyone (`access: any`). The callers
+ * check the chat's rules; this keeps a stranger's run out whatever they missed.
+ */
+function openTo(spec: CodeCommandSpec, kind: string, access: string): boolean {
+  return access !== "none" || spec.access === "any" || !PERSON_RUN_KINDS.has(kind);
+}
+
 /** The calls an inline run may make: none that write to a chat (a query names none). */
 const INLINE_RUN_CALLS: readonly string[] = ["log", "stickers", "send", "inline"];
 
@@ -426,7 +511,7 @@ export class CodeCommands {
   #running = 0;
   readonly #children = new Set<ChildProcessWithoutNullStreams>();
   /** Recent run times per command and person, for the rate limit. */
-  readonly #recent = new Map<string, number[]>();
+  readonly #recent = new RateWindows();
   readonly #pushes = new Map<string, PendingPush>();
   /** Runs showing a chat action, so it is stopped when they end. */
   readonly #showing = new WeakSet<RunTarget>();
@@ -435,13 +520,17 @@ export class CodeCommands {
   /** Recent topics created per command, for TOPIC_CREATE_LIMIT. */
   readonly #topicsMade = new Map<string, number[]>();
   /** Recent inline runs per command and person, for INLINE_RUNS_PER_MINUTE. */
-  readonly #recentInline = new Map<string, number[]>();
+  readonly #recentInline = new RateWindows();
   /** Each person's inline run still to answer, per command: a newer query cancels it. */
   readonly #unanswered = new Map<string, () => void>();
+  /** Drops people's rate entries whose window passed, so memory follows active people only. */
+  readonly #sweeper: NodeJS.Timeout;
 
   constructor(deps: CodeCommandsDeps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.#sweeper = setInterval(() => this.sweepRates(), RATE_SWEEP_MS);
+    this.#sweeper.unref();
   }
 
   /** Runs that are going now. */
@@ -449,9 +538,24 @@ export class CodeCommands {
     return this.#running;
   }
 
-  /** Whether the person may run the command, by its access (the chat's usual access was checked already). */
+  /** People's rate entries kept now (per command and person, runs and inline runs). */
+  get rateEntries(): number {
+    return this.#recent.size + this.#recentInline.size;
+  }
+
+  /** Drops the rate entries whose every time is past its window (also every RATE_SWEEP_MS). */
+  sweepRates(): void {
+    const now = this.#now();
+    this.#recent.sweep(now);
+    this.#recentInline.sweep(now);
+  }
+
+  /**
+   * Whether the person may run the command, by its access (the chat's usual
+   * access was checked already, or the command is open to anyone: `any`).
+   */
   allows(spec: CodeCommandSpec, userId: number): boolean {
-    if (userId === this.#deps.ownerId || spec.access === "access") {
+    if (userId === this.#deps.ownerId || spec.access === "access" || spec.access === "any") {
       return true;
     }
     return spec.access !== "owner" && spec.access.includes(userId);
@@ -470,25 +574,27 @@ export class CodeCommands {
     target: Omit<RunTarget, "by">,
     options: { system?: boolean; by?: string } = {},
   ): Promise<RunOutcome> {
-    if (options.system !== true && !this.allows(spec, call.user.id)) {
+    if (
+      options.system !== true &&
+      (!this.allows(spec, call.user.id) || !openTo(spec, call.kind, call.user.access))
+    ) {
       return { ok: false, refused: `/${name} is not for you.` };
     }
     const key = `${name} ${call.user.id}`;
     const now = this.#now();
-    const recent = (this.#recent.get(key) ?? []).filter(
-      (at) => now - at < spec.limits.rate.windowMs,
-    );
-    if (options.system !== true && recent.length >= spec.limits.rate.count) {
-      this.#recent.set(key, recent);
+    const windowMs = spec.limits.rate.windowMs;
+    if (
+      options.system !== true &&
+      this.#recent.count(key, windowMs, now) >= spec.limits.rate.count
+    ) {
       return { ok: false, refused: `/${name} was used too often; try again in a moment.` };
     }
     if (this.#running >= MAX_CODE_RUNS) {
       return { ok: false, refused: "Too much is running right now; try again in a moment." };
     }
     if (options.system !== true) {
-      recent.push(now);
+      this.#recent.note(key, windowMs, now);
     }
-    this.#recent.set(key, recent);
     const stateDir = path.join(this.#deps.stateRoot, name);
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
     const invocation: Invocation = { v: 1, command: name, stateDir, ...call };
@@ -519,21 +625,18 @@ export class CodeCommands {
     deadlineMs = INLINE_DEADLINE_MS,
   ): Promise<InlineRunAnswer> {
     const userId = call.user.id;
-    if (!this.allows(spec, userId)) {
+    if (!this.allows(spec, userId) || !openTo(spec, "inline", call.user.access)) {
       return Promise.reject(new Error(`/${name} is not for this person`));
     }
     const key = `${name} ${userId}`;
     const now = this.#now();
-    const recent = (this.#recentInline.get(key) ?? []).filter((at) => now - at < 60_000);
-    if (recent.length >= INLINE_RUNS_PER_MINUTE) {
-      this.#recentInline.set(key, recent);
+    if (this.#recentInline.count(key, 60_000, now) >= INLINE_RUNS_PER_MINUTE) {
       return Promise.reject(new Error("too many inline queries; refused"));
     }
     if (this.#running >= MAX_CODE_RUNS) {
       return Promise.reject(new Error("too much is running"));
     }
-    recent.push(now);
-    this.#recentInline.set(key, recent);
+    this.#recentInline.note(key, 60_000, now);
     this.#unanswered.get(key)?.();
     const stateDir = path.join(this.#deps.stateRoot, name);
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -964,6 +1067,7 @@ export class CodeCommands {
 
   /** Stops every run (the switchboard stops). */
   stop(): void {
+    clearInterval(this.#sweeper);
     for (const child of this.#children) {
       child.kill("SIGKILL");
     }
@@ -1902,6 +2006,13 @@ export class CodeCommands {
     args: Record<string, unknown>,
     timeLeft: () => number,
   ): Promise<unknown> {
+    if (!reachesSession(invocation)) {
+      // A run for someone whose message here would reach no session (a command
+      // open to anyone; group-only access in a private chat): no AI for them.
+      throw new CallError(
+        "push is not for runs by people whose messages here don't reach a session: they never reach a model",
+      );
+    }
     const to = args.to;
     if (typeof to !== "string" || !(PUSH_TARGETS as readonly string[]).includes(to)) {
       throw new CallError(`to must be one of ${PUSH_TARGETS.join(", ")}`);

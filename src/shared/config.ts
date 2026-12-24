@@ -1058,6 +1058,40 @@ export const DEFAULT_TRANSCRIBE_MODEL = "large-v3-turbo";
 const DEFAULT_TRANSCRIBE_MAX_DURATION_MS = 10 * 60 * 1000;
 const DEFAULT_TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1000;
 
+/** The kinds of chat a command may be used in: private chats, groups (and supergroups), or both. */
+export type CommandWhere = "private" | "groups" | "all";
+
+/**
+ * Whether a command may be used in this kind of chat: by its `where`, else
+ * by `fallback` (`all` for people with access, `private` for people reaching
+ * an `any` command without it).
+ */
+export function commandUsableIn(
+  where: CommandWhere | undefined,
+  chatType: string,
+  fallback: CommandWhere = "all",
+): boolean {
+  const usable = where ?? fallback;
+  return usable === "all" || usable === (chatType === "private" ? "private" : "groups");
+}
+
+/** Parses `where:`: private, groups, all, or a list of private and groups. */
+function parseCommandWhere(value: unknown, at: string): CommandWhere {
+  const kinds = Array.isArray(value) ? value : [value];
+  if (
+    kinds.length === 0 ||
+    !kinds.every((kind) => kind === "private" || kind === "groups" || kind === "all")
+  ) {
+    throw new ConfigError(
+      `${at} must be private, groups, all, or a list of them (such as [private, groups])`,
+    );
+  }
+  if (kinds.includes("all") || (kinds.includes("private") && kinds.includes("groups"))) {
+    return "all";
+  }
+  return kinds[0] as CommandWhere;
+}
+
 /** A Telegram command of the bot (not a Claude Code command). */
 export interface CommandConfig {
   /** Shown in Telegram's command menu. */
@@ -1086,6 +1120,20 @@ export interface CommandConfig {
   ownerOnly?: boolean;
   /** Handled by a program the switchboard runs for each call (#165); see docs/commands.md. */
   code?: CodeCommandSpec;
+  /**
+   * `any`: anyone may run it where it may be used (`where`, default private
+   * chats), people without access too (docs/commands.md#a-public-bot). Only
+   * for commands answered without a session or a model: `response`, `photo`,
+   * `app` (then only if the app is open to anyone) and code (`code.access` is
+   * `any` as well).
+   */
+  access?: "any";
+  /**
+   * The kinds of chat it may be used in (`where:`), for commands the
+   * switchboard answers; unset: wherever the chat's rules let people in
+   * (for people without access to an `any` command: private chats).
+   */
+  where?: CommandWhere;
   /**
    * The inline keyword the command answers under (`@bot <keyword> ...`): its
    * handler then also runs for inline queries and posted results
@@ -1826,9 +1874,20 @@ function parseConfigBody(
             ? undefined
             : parseJobs(bot.jobs, `${where}.jobs`, baseOf("jobs"));
         for (const handler of inline?.handlers.values() ?? []) {
-          if (handler.type === "command" && commands.get(handler.command)?.code === undefined) {
+          if (handler.type !== "command") {
+            continue;
+          }
+          const code = commands.get(handler.command)?.code;
+          if (code === undefined) {
             throw new ConfigError(
               `${where}.inline.handlers.${handler.keyword}: ${handler.command} is not a command handled by code in ${where}.commands`,
+            );
+          }
+          // The command's own access applies after the handler's: open to
+          // anyone inline only when the command is too.
+          if (handler.access === "any" && code.access !== "any") {
+            throw new ConfigError(
+              `${where}.inline.handlers.${handler.keyword}: access any needs ${where}.commands.${handler.command}.access: any too`,
             );
           }
         }
@@ -1849,8 +1908,9 @@ function parseConfigBody(
             inline.handlers.set(command.inline, {
               keyword: command.inline,
               description: command.description,
-              // The command's own access (handler.access) is checked when it runs.
-              access: "access",
+              // The command's own access (handler.access) is checked when it
+              // runs; a command open to anyone is open to anyone inline too.
+              access: command.code?.access === "any" ? "any" : "access",
               type: "command",
               command: name,
             });
@@ -2171,7 +2231,9 @@ export function parseCommandEntries(
         "session",
         "role",
         // A session's commands arrive parsed already (the project file was read by ctl).
-        ...(options.wire === true ? ["code"] : ["handler", "access", "limits", "inline", "dialog"]),
+        "access",
+        "where",
+        ...(options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"]),
         ...(options.apps === true ? ["app"] : []),
       ],
       at,
@@ -2194,14 +2256,41 @@ export function parseCommandEntries(
     }
     if (
       code === undefined &&
-      (map.access !== undefined ||
-        map.limits !== undefined ||
-        map.inline !== undefined ||
-        map.dialog !== undefined)
+      (map.limits !== undefined || map.inline !== undefined || map.dialog !== undefined)
     ) {
-      throw new ConfigError(
-        `${at}: access, limits, inline and dialog are for commands with a handler`,
-      );
+      throw new ConfigError(`${at}: limits, inline and dialog are for commands with a handler`);
+    }
+    // Open to anyone: only what is answered without a session or a model.
+    const anyone = code !== undefined ? code.access === "any" : map.access === "any";
+    if (code === undefined && map.access !== undefined) {
+      if (map.access !== "any") {
+        throw new ConfigError(
+          `${at}.access: a command without a handler takes only access: any (access, owner and lists of ids are for commands with a handler)`,
+        );
+      }
+      if (map.response === undefined && map.photo === undefined && map.app === undefined) {
+        throw new ConfigError(
+          `${at}.access: any is only for commands answered without a session or a model (response, photo, app or a handler); a session answers this one`,
+        );
+      }
+    } else if (code !== undefined && options.wire === true && map.access !== undefined) {
+      if (map.access !== "any" || !anyone) {
+        throw new ConfigError(`${at}.access must be any, as its handler's, or left out`);
+      }
+    }
+    let usableIn: CommandWhere | undefined;
+    if (map.where !== undefined) {
+      if (
+        code === undefined &&
+        map.response === undefined &&
+        map.photo === undefined &&
+        map.app === undefined
+      ) {
+        throw new ConfigError(
+          `${at}.where is for commands the switchboard answers (response, photo, app or a handler); a session answers this one`,
+        );
+      }
+      usableIn = parseCommandWhere(map.where, `${at}.where`);
     }
     const inlineKeyword = map.inline === true ? name : map.inline;
     if (
@@ -2248,6 +2337,8 @@ export function parseCommandEntries(
       ...(map.ephemeral === true && { ephemeral: true }),
       ...(typeof map.app === "string" && { app: map.app }),
       ...(code !== undefined && { code }),
+      ...(anyone && { access: "any" as const }),
+      ...(usableIn !== undefined && { where: usableIn }),
       ...(typeof inlineKeyword === "string" && { inline: inlineKeyword }),
       ...(session !== undefined && { session }),
       ...(role !== undefined && { role }),
@@ -2303,8 +2394,8 @@ function checkCodeAccess(value: unknown, at: string): CodeCommandAccess {
   if (value === undefined || value === "access") {
     return "access";
   }
-  if (value === "owner") {
-    return "owner";
+  if (value === "owner" || value === "any") {
+    return value;
   }
   if (
     Array.isArray(value) &&
@@ -2314,7 +2405,7 @@ function checkCodeAccess(value: unknown, at: string): CodeCommandAccess {
   ) {
     return value as number[];
   }
-  throw new ConfigError(`${at} must be access, owner or a list of Telegram user ids`);
+  throw new ConfigError(`${at} must be access, owner, any or a list of Telegram user ids`);
 }
 
 /**

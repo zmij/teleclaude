@@ -1666,6 +1666,8 @@ export class AppsService {
       chatId: number;
       threadId?: number;
       replyToEphemeral?: number;
+      /** Only an app open to anyone (`access: any`): the person has no access to the bot. */
+      anyOnly?: boolean;
     },
     reply: (text: string) => Promise<void>,
   ): Promise<void> {
@@ -1674,7 +1676,10 @@ export class AppsService {
       await reply("That app isn't available right now.");
       return;
     }
-    if ((await this.openerAccess(app.spec.access, from.userId)) === undefined) {
+    if (
+      (from.anyOnly === true && app.spec.access !== "any") ||
+      (await this.openerAccess(app.spec.access, from.userId)) === undefined
+    ) {
       this.#deps.events.info("apps.command_refused", "an app command was refused", {
         app: app.id,
         user_id: from.userId,

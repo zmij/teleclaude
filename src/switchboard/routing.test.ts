@@ -340,6 +340,82 @@ describe("route: bot commands", () => {
     });
   });
 
+  it("answers commands open to anyone for strangers, in private chats only", () => {
+    const commands = new Map<
+      string,
+      { response?: string; code?: unknown; app?: string; access?: string }
+    >([
+      ["start", { response: "Hi!", access: "any" }],
+      ["roll", { code: {}, access: "any" }],
+      ["play", { app: "dice", access: "any" }],
+      ["hello", {}],
+      // Open to anyone, but a session would answer it: never taken (the config refuses it anyway).
+      ["ask", { access: "any" }],
+    ]);
+    const asStranger = (text: string) => route(command(dm(STRANGER), text), bot, access, commands);
+    expect(asStranger("/start")).toEqual({ action: "respond", text: "Hi!" });
+    expect(asStranger("/roll 2d6")).toEqual({ action: "respond", code: "roll", args: "2d6" });
+    expect(asStranger("/play")).toEqual({ action: "respond", app: "dice" });
+    expect(asStranger("/hello")).toEqual({ action: "refuse" });
+    expect(asStranger("/ask why")).toEqual({ action: "refuse" });
+    // Their plain messages are refused as ever.
+    expect(route(dm(STRANGER, "hi"), bot, access, commands)).toEqual({ action: "refuse" });
+    // Groups: as before, only people with group access.
+    expect(route(command(group(STRANGER, ""), "/roll"), bot, access, commands)).toEqual({
+      action: "ignore",
+      reason: "not-allowed",
+    });
+    expect(route(command(group(FRIEND, ""), "/roll"), bot, access, commands)).toEqual({
+      action: "respond",
+      code: "roll",
+      args: "",
+    });
+  });
+
+  it("keeps commands to the kinds of chat they declare (where:)", () => {
+    const commands = new Map<
+      string,
+      { response?: string; code?: unknown; access?: string; where?: "private" | "groups" | "all" }
+    >([
+      ["dm", { response: "dm only", where: "private" }],
+      ["grp", { response: "groups only", where: "groups" }],
+      ["plain", { response: "as today" }],
+      ["game", { code: {}, access: "any", where: "all" }],
+      ["solo", { code: {}, access: "any" }],
+    ]);
+    const at = (from: number, text: string, inGroup: boolean) =>
+      route(command(inGroup ? group(from, "") : dm(from), text), bot, access, commands);
+    // Defaults unchanged: a command without where works wherever the chat's rules let people in.
+    expect(at(FRIEND, "/plain", true)).toEqual({ action: "respond", text: "as today" });
+    expect(at(PEN_PAL, "/plain", false)).toEqual({ action: "respond", text: "as today" });
+    expect(at(OWNER, "/solo", true)).toEqual({ action: "respond", code: "solo", args: "" });
+    // Declared kinds only: people with access are told where clearly asked, else ignored.
+    expect(at(OWNER, "/dm", false)).toEqual({ action: "respond", text: "dm only" });
+    expect(at(OWNER, "/grp", false)).toEqual({
+      action: "respond",
+      text: "/grp isn't available here.",
+    });
+    expect(at(FRIEND, "/dm", true)).toEqual({ action: "ignore", reason: "not-here" });
+    expect(at(FRIEND, "/dm@test_bot", true)).toEqual({
+      action: "respond",
+      text: "/dm isn't available here.",
+    });
+    expect(at(FRIEND, "/grp", true)).toEqual({ action: "respond", text: "groups only" });
+    // Open to anyone in groups only when it says so; strangers elsewhere as ever.
+    expect(at(STRANGER, "/game 2d6", true)).toEqual({
+      action: "respond",
+      code: "game",
+      args: "2d6",
+    });
+    expect(at(STRANGER, "/game", false)).toEqual({ action: "respond", code: "game", args: "" });
+    expect(at(STRANGER, "/solo", true)).toEqual({ action: "ignore", reason: "not-allowed" });
+    expect(at(STRANGER, "/solo", false)).toEqual({ action: "respond", code: "solo", args: "" });
+    expect(at(STRANGER, "/plain", true)).toEqual({ action: "ignore", reason: "not-allowed" });
+    expect(route(group(STRANGER, "hello @test_bot"), bot, access, commands)).toMatchObject({
+      action: "ignore",
+    });
+  });
+
   it("takes bare group commands only when it declares them, explicit ones always", () => {
     const commands = new Map<string, { response?: string }>([["hello", {}]]);
     const inGroup = (from: number, text: string) => command(group(from, ""), text);

@@ -4121,8 +4121,9 @@ lines.on("line", async (line) => {
       let handlerDir: string;
 
       async function restartWithCat(
-        access: "access" | "owner" = "access",
+        access: "access" | "owner" | "any" = "access",
         inline?: ReturnType<typeof parseInlineConfig>,
+        where?: "private" | "groups" | "all",
       ) {
         handlerDir = path.join(dir, "cat");
         await mkdir(handlerDir, { recursive: true });
@@ -4137,6 +4138,8 @@ lines.on("line", async (line) => {
                 "cat",
                 {
                   description: "A cat",
+                  ...(access === "any" && { access: "any" as const }),
+                  ...(where !== undefined && { where }),
                   ...(inline !== undefined && { inline: "cat" }),
                   code: {
                     handler: { type: "code", dir: handlerDir, run: "cat.mjs", args: [] },
@@ -4240,6 +4243,162 @@ lines.on("line", async (line) => {
         expect(events.filter((event) => event.type !== "attached")).toEqual([]);
       });
 
+      it("runs a command open to anyone for a stranger in private: their presses, no session, no AI", async () => {
+        await restartWithCat("any");
+        const events = await attachedSession("a");
+        await telegram.receive(cmd(dm(STRANGER, ""), "/cat fluffy"));
+        await vi.waitFor(
+          () =>
+            expect(telegram.sent.at(-1)).toMatchObject({ chatId: STRANGER, text: "meow fluffy" }),
+          { timeout: 10_000 },
+        );
+        const messageId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+        const data =
+          telegram.keyboards
+            .get(messageId)
+            ?.inline_keyboard.flat()
+            .find((button) => button.text === "More")?.callback_data ?? "";
+        // Someone else without access can't press it (not that they could see it).
+        await telegram.press({
+          id: "cb-other",
+          from: { id: PEN_PAL + 100, first_name: "other" },
+          message: { message_id: messageId, chat: { id: STRANGER } },
+          data,
+        });
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-other",
+          text: "Only people allowed to use this bot can press these buttons.",
+        });
+        await telegram.press({
+          id: "cb-own",
+          from: { id: STRANGER, first_name: "stranger" },
+          message: { message_id: messageId, chat: { id: STRANGER } },
+          data,
+        });
+        await vi.waitFor(
+          () => expect(telegram.sent.at(-1)?.text).toBe(`pressed more by ${STRANGER}`),
+          { timeout: 10_000 },
+        );
+        // Its push to a model is refused for them.
+        await telegram.receive(cmd(dm(STRANGER, ""), "/cat ask"));
+        await vi.waitFor(
+          () =>
+            expect(telegram.sent.at(-1)?.text).toMatch(
+              /^named push is not for runs by people whose messages here don't reach a session/,
+            ),
+          { timeout: 10_000 },
+        );
+        // Anything else they write is refused as ever; in a group the command isn't theirs.
+        await telegram.receive(dm(STRANGER, "hello"));
+        await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toBe(REFUSAL));
+        const sentBefore = telegram.sent.length;
+        await telegram.receive(cmd(inGroup(STRANGER, "", false), "/cat@test_bot"));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(telegram.sent.slice(sentBefore).some((one) => one.text.startsWith("meow"))).toBe(
+          false,
+        );
+        expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+      });
+
+      it("runs a command open to anyone in groups when it says where: the starter's presses only", async () => {
+        await restartWithCat("any", undefined, "all");
+        const events = await attachedSession("a");
+        await telegram.receive(cmd(inGroup(STRANGER, "", false), "/cat fluffy"));
+        await vi.waitFor(
+          () => expect(telegram.sent.at(-1)).toMatchObject({ chatId: GROUP, text: "meow fluffy" }),
+          { timeout: 10_000 },
+        );
+        const messageId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+        const data =
+          telegram.keyboards
+            .get(messageId)
+            ?.inline_keyboard.flat()
+            .find((button) => button.text === "More")?.callback_data ?? "";
+        // Another person without access in the group: not their run.
+        await telegram.press({
+          id: "cb-other",
+          from: { id: PEN_PAL + 100, first_name: "other" },
+          message: { message_id: messageId, chat: { id: GROUP } },
+          data,
+        });
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-other",
+          text: "Only people allowed to use this bot can press these buttons.",
+        });
+        await telegram.press({
+          id: "cb-starter",
+          from: { id: STRANGER, first_name: "stranger" },
+          message: { message_id: messageId, chat: { id: GROUP } },
+          data,
+        });
+        await vi.waitFor(
+          () => expect(telegram.sent.at(-1)?.text).toBe(`pressed more by ${STRANGER}`),
+          { timeout: 10_000 },
+        );
+        expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+      });
+
+      it("keeps a command out of the chats it isn't declared for, and out of their menus", async () => {
+        await restartWithCat("access", undefined, "private");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === "all_private_chats").at(-1)?.commands,
+        ).toContain("cat");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === "all_group_chats").at(-1)?.commands,
+        ).not.toContain("cat");
+        const sentBefore = telegram.sent.length;
+        await telegram.receive(cmd(inGroup(FRIEND, "", false), "/cat"));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(telegram.sent.slice(sentBefore)).toEqual([]);
+        await telegram.receive(cmd(inGroup(FRIEND, "", false), "/cat@test_bot"));
+        await vi.waitFor(() =>
+          expect(telegram.sent.at(-1)).toMatchObject({
+            chatId: GROUP,
+            text: "/cat isn't available here.",
+          }),
+        );
+
+        await restartWithCat("access", undefined, "groups");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === "all_private_chats").at(-1)?.commands,
+        ).not.toContain("cat");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === "all_group_chats").at(-1)?.commands,
+        ).toContain("cat");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === `chat:${OWNER}`).at(-1)?.commands,
+        ).not.toContain("cat");
+      });
+
+      it("answers a stranger's inline query by a handler open to anyone", async () => {
+        await restartWithCat(
+          "any",
+          parseInlineConfig(
+            { handlers: { cat: { type: "command", command: "cat", access: "any" } } },
+            "inline",
+          ),
+        );
+        await telegram.inline({
+          kind: "query",
+          id: "q-s",
+          from: { id: STRANGER, isBot: false },
+          query: "cat fluffy",
+          offset: "",
+          chatType: "private",
+        });
+        await vi.waitFor(
+          () =>
+            expect(
+              telegram.apiCalls.find((call) => call.method === "answerInlineQuery")?.params,
+            ).toMatchObject({
+              inline_query_id: "q-s",
+              results: [{ id: "cat:m1", input_message_content: { message_text: "meow fluffy" } }],
+              is_personal: true,
+            }),
+          { timeout: 10_000 },
+        );
+      });
+
       it("refuses a person the command is not for", async () => {
         await restartWithCat("owner");
         await telegram.receive(cmd(dm(PEN_PAL, ""), "/cat"));
@@ -4329,7 +4488,7 @@ lines.on("line", async (line) => {
 });
 `;
 
-      const codeSpec = (handlerDir: string, access: "access" | "owner" = "access") => ({
+      const codeSpec = (handlerDir: string, access: "access" | "owner" | "any" = "access") => ({
         handler: { type: "code" as const, dir: handlerDir, run: "ask.mjs", args: [] },
         access,
         limits: {
@@ -4338,7 +4497,7 @@ lines.on("line", async (line) => {
         },
       });
 
-      async function restartWithAsk(access: "access" | "owner" = "access") {
+      async function restartWithAsk(access: "access" | "owner" | "any" = "access") {
         const handlerDir = path.join(dir, "ask");
         await mkdir(handlerDir, { recursive: true });
         await writeFile(path.join(handlerDir, "ask.mjs"), script);
@@ -4348,7 +4507,14 @@ lines.on("line", async (line) => {
             ...bot,
             commands: new Map([
               ...bot.commands,
-              ["ask", { description: "Ask", code: codeSpec(handlerDir, access) }],
+              [
+                "ask",
+                {
+                  description: "Ask",
+                  ...(access === "any" && { access: "any" as const }),
+                  code: codeSpec(handlerDir, access),
+                },
+              ],
               ["ask2", { description: "Ask again", code: codeSpec(handlerDir) }],
               [
                 "multi",
@@ -4415,6 +4581,21 @@ lines.on("line", async (line) => {
         await vi.waitFor(() => expect(messagesTo(events)).toHaveLength(2));
         expect(messagesTo(events)[1]).toMatchObject({ text: "back to you" });
         expect(telegram.sent.some((one) => one.text.includes("ended"))).toBe(false);
+      });
+
+      it("takes a stranger's answers to a dialogue of a command open to anyone", async () => {
+        await restartWithAsk("any");
+        const events = await attachedSession("a");
+        await telegram.receive(cmd(dm(STRANGER, ""), "/ask"));
+        await sentText("ask: name?");
+        await telegram.receive(dm(STRANGER, "Whiskers"));
+        await sentText("got Whiskers step 1 prompt true");
+        await telegram.receive(dm(STRANGER, "done"));
+        await sentText("got done step 2 prompt true");
+        // The dialogue over, they are refused as ever.
+        await telegram.receive(dm(STRANGER, "more"));
+        await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toBe(REFUSAL));
+        expect(messagesTo(events)).toEqual([]);
       });
 
       it("lets commands through, and /cancel ends it with an end run", async () => {

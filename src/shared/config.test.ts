@@ -155,6 +155,30 @@ describe("parseConfig", () => {
       expect(() => parseConfig(env("[A, A]"))).toThrow(/twice/);
     });
 
+    it("opens a command handler to anyone only with its command, and a command's keyword with it", () => {
+      const open = parseConfig(
+        bot(
+          `${cat("        access: any\n")}    inline:\n      handlers:\n        game: { type: command, command: cat, access: any }\n`,
+        ),
+      ).bots.get("a");
+      expect(open?.inline?.handlers.get("game")?.access).toBe("any");
+      expect(open?.commands.get("cat")).toMatchObject({ access: "any", code: { access: "any" } });
+      expect(() =>
+        parseConfig(
+          bot(
+            `${cat("")}    inline:\n      handlers:\n        game: { type: command, command: cat, access: any }\n`,
+          ),
+        ),
+      ).toThrow(/access any needs .*commands\.cat\.access: any too/);
+      // A command open to anyone answers its own keyword for anyone; others as before.
+      const keyword = (access: string) =>
+        parseConfig(bot(cat(`        inline: true\n${access}`)))
+          .bots.get("a")
+          ?.inline?.handlers.get("cat")?.access;
+      expect(keyword("        access: any\n")).toBe("any");
+      expect(keyword("")).toBe("access");
+    });
+
     it("ignores the old sticker-stash: upload with a warning", () => {
       const config = parseConfig(
         bot(`${cat("        inline: true\n")}    inline:\n      sticker-stash: upload\n`),

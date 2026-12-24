@@ -2175,6 +2175,35 @@ describe("app commands", () => {
     expect(replies.at(-1)).toBe("That app isn't available right now.");
   });
 
+  it("sends someone without access a link only to an app open to anyone", async () => {
+    await publish(await folder("listed", { "index.html": "x" }), {
+      access: { users: [STRANGER] },
+      command: { name: "listed", description: "Listed" },
+    });
+    await publish(await folder("open", { "index.html": "x" }), {
+      access: "any",
+      command: { name: "open", description: "Open" },
+    });
+    const replies: string[] = [];
+    const reply = async (text: string) => {
+      replies.push(text);
+    };
+    // Listed by the app, but they came in by a command open to anyone: not this one.
+    await h.service.answerCommand(
+      "listed",
+      { userId: STRANGER, chatId: STRANGER, anyOnly: true },
+      reply,
+    );
+    expect(replies).toEqual(["Sorry, you can't open that app."]);
+    expect(h.links).toHaveLength(0);
+    await h.service.answerCommand(
+      "open",
+      { userId: STRANGER, chatId: STRANGER, anyOnly: true },
+      reply,
+    );
+    expect(h.links[0]).toMatchObject({ userId: STRANGER });
+  });
+
   it("explains when the link can't be sent", async () => {
     await h.service.stop();
     const failing = new AppsService({

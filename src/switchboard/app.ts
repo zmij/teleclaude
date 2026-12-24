@@ -35,6 +35,7 @@ import {
   botFileKey,
   type CommandConfig,
   ConfigError,
+  commandUsableIn,
   configuredTargets,
   DEFAULT_PEER_LIMITS,
   DEFAULT_STRANGERS,
@@ -496,10 +497,12 @@ async function publishMenus(
   // teleclaude's commands and configured ones marked so are ephemeral: only
   // their sender and the bot see them, and the answer.
   const sorted = [...commands].sort(([a], [b]) => (a === "start" ? -1 : b === "start" ? 1 : 0));
-  // Commands only the owner may run go in the owner's own menu alone.
+  // Commands only the owner may run go in the owner's own menu alone; each
+  // command in the menus of the kinds of chat it may be used in (`where`).
   const configured = (inGroups: boolean, owner = false): MenuCommand[] =>
     sorted
       .filter(([, spec]) => owner || spec.ownerOnly !== true)
+      .filter(([, spec]) => commandUsableIn(spec.where, inGroups ? "group" : "private"))
       .map(([command, { description, ephemeral }]) => ({
         command,
         description,
@@ -1698,7 +1701,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    * Runs a send with buttons under its message, when there are any: stores
    * them first (Telegram only sees their ids), ties them to the last message
    * sent, and forgets them when the send fails. `threadId` is the topic it
-   * goes to, for app buttons' links.
+   * goes to, for app buttons' links. `starter`: the person a code command's
+   * run is for, kept with its buttons.
    */
   const withButtons = async (
     chatId: number,
@@ -1706,6 +1710,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     ephemeral: boolean,
     send: (keyboard: InlineKeyboard | undefined) => Promise<number[]>,
     threadId?: number,
+    starter?: number,
   ): Promise<number[]> => {
     if (options?.buttons === undefined) {
       return send(undefined);
@@ -1717,6 +1722,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       Date.now(),
       options.who,
       appButtonsIn(chatId, threadId),
+      starter,
     );
     let messageIds: number[];
     try {
@@ -3546,6 +3552,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           ...(message.ephemeral_message_id !== undefined && {
             replyToEphemeral: message.ephemeral_message_id,
           }),
+          // Someone without access came in by the command's `access: any`: only an app open to anyone.
+          ...(store.accessOf(message.from.id, bot.ownerId) === "none" && { anyOnly: true }),
         },
         (text) => answerIn(message, text),
       );
@@ -4155,6 +4163,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
 
   /** The hashtags the bot watches: the config's, with the attached session's changes. */
   const tagWatches = (): readonly TagWatch[] => server.tagWatches;
+
+  /**
+   * Whether a code command open to anyone (`access: any`) takes people
+   * without access in this kind of chat: where its `where` says, else private
+   * chats with the bot only.
+   */
+  const openToAnyone = (name: string, chatType: string): boolean => {
+    const command = commands().get(name);
+    return command?.code?.access === "any" && commandUsableIn(command.where, chatType, "private");
+  };
 
   /** Whether a user has access to the bot in this kind of chat (the owner everywhere). */
   const allowedIn = (chatType: string, userId: number): boolean => {
@@ -5367,7 +5385,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await onLegacyApprovePress(press, message, button, answer);
       return;
     }
-    const allowed = isAllowed(press.from.id);
+    // A button of a code command open to anyone, under a message of the
+    // presser's own run (or in their own private chat with the bot, where
+    // nobody else is): theirs to press, whatever their access.
+    const pressedCode = parseCodeButtonLabel(button.label);
+    const ownRun =
+      pressedCode !== undefined &&
+      openToAnyone(pressedCode.command, message.chat.id > 0 ? "private" : "group") &&
+      (button.starter === press.from.id || message.chat.id === press.from.id);
+    const allowed = isAllowed(press.from.id) || ownRun;
     if (!allowed) {
       await answer(BUTTON_NOT_ALLOWED);
       store.recordPress(button, pressUser(press.from), false);
@@ -7114,6 +7140,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
                         id: app.id,
                         title: app.title,
                         ...(link !== undefined && { link }),
+                        anyone: app.spec.access === "any",
                       });
                     }
                     return open;
@@ -7889,6 +7916,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
               () => {},
             ),
           threadId,
+          target.userId,
         );
         recordSent({
           chatId: target.chatId,
@@ -7939,6 +7967,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
               () => {},
             ),
           target.threadId,
+          target.userId,
         );
         recordSent({
           chatId: target.chatId,
@@ -8219,7 +8248,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
 
   /**
    * The command of an open dialog, when the person may still run it
-   * (the chat's rules, then its access); else the dialog ends (refused).
+   * (the chat's rules, then its access; a command open to anyone takes
+   * anyone where it may be used); else the dialog ends (refused).
    */
   const dialogSpec = (
     open: Dialog,
@@ -8229,7 +8259,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     const spec = commands().get(open.command)?.code;
     if (
       spec === undefined ||
-      !allowedIn(message.chat.type, userId) ||
+      !(allowedIn(message.chat.type, userId) || openToAnyone(open.command, message.chat.type)) ||
       !codeCommands.allows(spec, userId)
     ) {
       dialogs.close(open.id, "refused");

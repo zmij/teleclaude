@@ -56,6 +56,8 @@ function setup(
     chosen?: InlineDeps["chosen"];
     discover?: InlineDeps["discover"];
     sleep?: InlineDeps["sleep"];
+    /** The apps anyone may open, whatever the apps handler's own filtering. */
+    openable?: (userId: number) => InlineApp[];
   } = {},
 ) {
   let clock = 1_000_000;
@@ -73,7 +75,12 @@ function setup(
     apps: () => ({
       launches: options.launches ?? true,
       launcherUrl: () => "https://example.test/tlc/_tc/launch",
-      openable: async (userId) => (userId === OWNER || userId === PAL ? (options.apps ?? []) : []),
+      openable: async (userId) =>
+        options.openable !== undefined
+          ? options.openable(userId)
+          : userId === OWNER || userId === PAL
+            ? (options.apps ?? [])
+            : [],
     }),
     stickerSet: async (pack) => {
       setLoads.push(pack);
@@ -359,6 +366,7 @@ describe("InlineService", () => {
       answered: { link: 1, "(empty)": 1 },
       chosen: { link: 1, "(menu)": 1 },
       strangers: 0,
+      strangersServed: 0,
       people: 2,
     });
     expect(summary.handlers[1]).toEqual({ keyword: "secret", type: "static", access: "owner" });
@@ -625,6 +633,149 @@ describe("InlineService", () => {
       t.tick(61_000);
       await t.query(PAL, "four");
       expect(asked).toBe(4);
+    });
+  });
+
+  describe("handlers open to anyone (access: any)", () => {
+    const PUBLIC = {
+      cache: "30s",
+      handlers: {
+        rules: {
+          type: "static",
+          access: "any",
+          results: [{ title: "Rules", text: "Be nice" }],
+        },
+        game: { type: "command", command: "game", access: "any" },
+        link: { type: "static", results: [{ title: "Private", text: "for people with access" }] },
+        app: { type: "apps", access: "any" },
+      },
+    };
+    const game: InlineDeps["command"] = async () => ({
+      results: [{ type: "article", id: "r1", title: "Roll" }],
+      cacheTime: 10,
+    });
+
+    it("answers a stranger by keyword, personal and cached as configured, counted apart", async () => {
+      const asked: InlineCommandQuery[] = [];
+      const t = setup(PUBLIC, {
+        command: async (handler, query) => {
+          asked.push(query);
+          return game(handler, query);
+        },
+      });
+      await t.query(STRANGER, "rules");
+      expect(t.answers[0]?.answer).toMatchObject({ cacheTime: 30 });
+      expect(ids(t.answers[0]?.answer)).toEqual(["rules:0"]);
+      await t.query(STRANGER, "game dice");
+      expect(ids(t.answers[1]?.answer)).toEqual(["game:r1"]);
+      expect(asked[0]).toMatchObject({ from: { id: STRANGER }, argument: "dice" });
+      // A handler not open to anyone: the stranger's usual empty answer.
+      await t.query(STRANGER, "link");
+      expect(t.answers[2]?.answer).toEqual({ results: [], cacheTime: STRANGER_CACHE_SECONDS });
+      expect(t.service.summary().counts).toMatchObject({
+        strangers: 1,
+        strangersServed: 2,
+        people: 0,
+        answered: { rules: 1, game: 1 },
+      });
+      expect(t.records.map((r) => r.attributes.stranger)).toEqual([true, true]);
+      // Group-only people without group-users are strangers here too.
+      await t.query(FRIEND, "rules");
+      expect(ids(t.answers[3]?.answer)).toEqual(["rules:0"]);
+    });
+
+    it("answers a stranger's unknown word by default and the empty query by menu only when open to anyone", async () => {
+      const open = setup({ ...PUBLIC, default: "game", menu: true }, { command: game });
+      await open.query(STRANGER, "what is this");
+      expect(ids(open.answers[0]?.answer)).toEqual(["game:r1"]);
+      await open.query(STRANGER, "");
+      // The menu lists only what is open to them.
+      expect(open.answers[1]?.answer.results.map((r) => r.title)).toEqual(["rules", "game", "app"]);
+      await open.query(PAL, "");
+      expect(open.answers[2]?.answer.results.map((r) => r.title)).toEqual([
+        "rules",
+        "game",
+        "link",
+        "app",
+      ]);
+
+      const byKeyword = setup({ ...PUBLIC, menu: "rules" });
+      await byKeyword.query(STRANGER, "");
+      expect(ids(byKeyword.answers[0]?.answer)).toEqual(["rules:0"]);
+
+      const closed = setup({ ...PUBLIC, default: "link", menu: "link" });
+      await closed.query(STRANGER, "what is this");
+      await closed.query(STRANGER, "");
+      expect(closed.answers.map((a) => a.answer)).toEqual([
+        { results: [], cacheTime: STRANGER_CACHE_SECONDS },
+        { results: [], cacheTime: STRANGER_CACHE_SECONDS },
+      ]);
+      // Someone with access gets that handler by menu as before.
+      await closed.query(PAL, "");
+      expect(ids(closed.answers[2]?.answer)).toEqual(["link:0"]);
+    });
+
+    it("never runs triage for a stranger", async () => {
+      let asked = 0;
+      const t = setup(
+        { ...PUBLIC, discovery: "triage" },
+        {
+          command: game,
+          discover: async () => {
+            asked++;
+            return "game";
+          },
+        },
+      );
+      await t.query(STRANGER, "roll something");
+      expect(asked).toBe(0);
+      expect(t.answers[0]?.answer).toEqual({ results: [], cacheTime: STRANGER_CACHE_SECONDS });
+      await t.query(PAL, "roll something");
+      expect(asked).toBe(1);
+      expect(ids(t.answers[1]?.answer)).toEqual(["game:r1"]);
+    });
+
+    it("offers a stranger only the apps open to anyone", async () => {
+      const apps: InlineApp[] = [
+        { id: "dice", title: "Dice", link: "https://t.me/tcldbot?startapp=dice", anyone: true },
+        { id: "board", title: "Board", link: "https://t.me/tcldbot?startapp=board" },
+      ];
+      const t = setup(PUBLIC, { openable: () => apps });
+      await t.query(STRANGER, "app");
+      expect(ids(t.answers[0]?.answer)).toEqual(["app:dice"]);
+      expect(t.answers[0]?.answer.button).toMatchObject({ text: "Open apps" });
+      await t.query(PAL, "app");
+      expect(ids(t.answers[1]?.answer)).toEqual(["app:dice", "app:board"]);
+
+      const none = setup(PUBLIC, { openable: () => apps.filter((app) => app.anyone !== true) });
+      await none.query(STRANGER, "app");
+      expect(none.answers[0]?.answer).toEqual({ results: [], cacheTime: 30 });
+    });
+
+    it("still answers bots nothing, and runs a stranger's posted result only for an open handler", async () => {
+      const chosen: InlineCommandChosen[] = [];
+      const t = setup(PUBLIC, { command: game, chosen: (_handler, c) => chosen.push(c) });
+      await t.service.onUpdate({
+        kind: "query",
+        id: "q",
+        from: { id: STRANGER, isBot: true },
+        query: "rules",
+        offset: "",
+      });
+      expect(t.answers[0]?.answer).toEqual({ results: [], cacheTime: STRANGER_CACHE_SECONDS });
+      await t.service.onUpdate({
+        kind: "chosen",
+        query: "game",
+        resultId: "game:r1",
+        from: { id: STRANGER, isBot: false },
+      });
+      await t.service.onUpdate({
+        kind: "chosen",
+        query: "game",
+        resultId: "game:r1",
+        from: { id: STRANGER, isBot: true },
+      });
+      expect(chosen).toHaveLength(1);
     });
   });
 });

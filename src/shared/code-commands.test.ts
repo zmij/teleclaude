@@ -33,7 +33,7 @@ describe("commands handled by code in the config", () => {
     expect(parse({ handler })?.inline).toBeUndefined();
     expect(() => parse({ handler, inline: "Kitty!" })).toThrow(/inline must be true/);
     expect(() => parse({ response: "x", inline: true })).toThrow(
-      /access, limits, inline and dialog are for commands with a handler/,
+      /limits, inline and dialog are for commands with a handler/,
     );
   });
 
@@ -79,6 +79,70 @@ describe("commands handled by code in the config", () => {
       access: [42],
       limits: { rate: { count: 2, windowMs: 60_000 }, timeoutMs: 120_000 },
     });
+  });
+
+  it("opens commands answered without a session or a model to anyone, and no others", () => {
+    const handler = { type: "code", dir, run: "cat.mjs" };
+    expect(parse({ handler, access: "any" })).toMatchObject({
+      access: "any",
+      code: { access: "any" },
+    });
+    expect(parse({ response: "Hi", access: "any" })?.access).toBe("any");
+    expect(parse({ response: "Hi" })?.access).toBeUndefined();
+    expect(parse({ handler })?.access).toBeUndefined();
+    const app = parseCommandEntries(
+      { play: { description: "Play", app: "dice", access: "any" } },
+      "commands",
+      { apps: true },
+    ).get("play");
+    expect(app?.access).toBe("any");
+    // A session answers it: refused.
+    expect(() => parse({ access: "any" })).toThrow(/a session answers this one/);
+    expect(() => parse({ response: "Hi", access: "owner" })).toThrow(/takes only access: any/);
+    expect(() =>
+      parseCommandEntries({ start: { description: "Hi", access: "any" } }, "commands"),
+    ).toThrow(/a session answers this one/);
+    expect(
+      parseCommandEntries(
+        { start: { description: "Hi", response: "Hi!", access: "any" } },
+        "commands",
+      ).get("start")?.access,
+    ).toBe("any");
+    // On the wire, as ctl sends a project's commands.
+    const wired = parse({ handler, access: "any" });
+    const again = parseCommandEntries({ cat: JSON.parse(JSON.stringify(wired)) }, "commands", {
+      wire: true,
+    }).get("cat");
+    expect(again).toMatchObject({ access: "any", code: { access: "any" } });
+    expect(
+      parseCommandEntries(
+        { hi: { description: "Hi", response: "Hi", access: "any" } },
+        "commands",
+        {
+          wire: true,
+        },
+      ).get("hi")?.access,
+    ).toBe("any");
+  });
+
+  it("reads where a command may be used, for commands the switchboard answers", () => {
+    const handler = { type: "code", dir, run: "cat.mjs" };
+    expect(parse({ handler })?.where).toBeUndefined();
+    expect(parse({ handler, where: "private" })?.where).toBe("private");
+    expect(parse({ handler, where: ["groups"] })?.where).toBe("groups");
+    expect(parse({ handler, where: ["private", "groups"] })?.where).toBe("all");
+    expect(parse({ response: "Hi", where: "all" })?.where).toBe("all");
+    expect(() => parse({ handler, where: "channels" })).toThrow(
+      /where must be private, groups, all, or a list/,
+    );
+    expect(() => parse({ handler, where: [] })).toThrow(/where must be/);
+    expect(() => parse({ where: "private" })).toThrow(/a session answers this one/);
+    const again = parseCommandEntries(
+      { cat: JSON.parse(JSON.stringify(parse({ handler, where: "groups" }))) },
+      "commands",
+      { wire: true },
+    ).get("cat");
+    expect(again?.where).toBe("groups");
   });
 
   it("resolves a relative folder against the project file's folder only", () => {

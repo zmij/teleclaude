@@ -5,7 +5,9 @@
  *
  * - Access is by user (a query names no chat): the owner gets every handler,
  *   people with DM access the handlers open to them, people with group-only
- *   access nothing unless `group-users`, strangers an empty answer.
+ *   access nothing unless `group-users`, strangers only the handlers open to
+ *   anyone (`access: any`: no session, no model, never triage), else an empty
+ *   answer; bots nothing.
  * - Answers are always personal (`is_personal`) and cached here per user,
  *   query and offset for `cache`, the same time Telegram is told.
  * - The query is untrusted and never reaches the session; logs carry the
@@ -46,6 +48,8 @@ export interface InlineApp {
   title: string;
   /** Its direct link (t.me/<bot>?startapp=…); absent when none is set up. */
   link?: string;
+  /** Open to anyone (the app's `access: any`): the only apps offered to people without access. */
+  anyone?: boolean;
 }
 
 /** What the `apps` handler needs from the bot's Mini Apps. */
@@ -126,6 +130,8 @@ export interface InlineCounts {
   chosen: Record<string, number>;
   /** Queries from people without inline access, answered empty. */
   strangers: number;
+  /** Queries from people without access answered by a handler open to anyone (`access: any`). */
+  strangersServed: number;
   /** Different people with access who sent queries. */
   people: number;
 }
@@ -171,9 +177,12 @@ interface Computed {
   outcome: "answered" | "empty" | "no-access" | "failed";
   /** Kept in our cache (apps answers aren't: they follow publishes and access changes at once). */
   cache: boolean;
+  /** From someone without access, answered by a handler open to anyone. */
+  stranger?: true;
 }
 
-type Person = "owner" | "access" | "none";
+/** Who asks: the owner, someone with inline access, someone without (a stranger), or a bot. */
+type Person = "owner" | "access" | "none" | "bot";
 
 export class InlineService {
   readonly #d: InlineDeps;
@@ -186,6 +195,7 @@ export class InlineService {
   readonly #chosen = new Map<string, number>();
   readonly #people = new Set<number>();
   #strangers = 0;
+  #strangersServed = 0;
   /** Each person's latest query (a counter), so discovery skips a query typed over. */
   readonly #latest = new Map<number, number>();
   /** The triage model's picks, per person and query (undefined: none of the keywords). */
@@ -217,7 +227,12 @@ export class InlineService {
     if (computed.outcome === "no-access") {
       this.#strangers++;
     } else {
-      this.#people.add(update.from.id);
+      if (computed.stranger === true) {
+        // Not kept per person: a public bot's strangers are many.
+        this.#strangersServed++;
+      } else {
+        this.#people.add(update.from.id);
+      }
       this.#answered.set(computed.handler, (this.#answered.get(computed.handler) ?? 0) + 1);
     }
     try {
@@ -237,6 +252,7 @@ export class InlineService {
     const attributes = {
       handler: computed.handler,
       user_id: update.from.id,
+      ...(computed.stranger === true && { stranger: true }),
       chat_type: update.chatType,
       outcome: computed.outcome,
       results: computed.answer.results.length,
@@ -260,20 +276,20 @@ export class InlineService {
     isBot = false,
     context?: { from: InlineSender; chatType?: string },
   ): Promise<Computed> {
-    const person = isBot ? "none" : this.#person(userId);
-    if (person === "none") {
-      return {
-        answer: { results: [], cacheTime: STRANGER_CACHE_SECONDS },
-        handler: EMPTY,
-        outcome: "no-access",
-        cache: false,
-      };
+    const person: Person = isBot ? "bot" : this.#person(userId);
+    // Strangers get only handlers open to anyone; with none, nothing hints that the bot does more.
+    if (person === "bot" || (person === "none" && !this.#openToAnyone())) {
+      return refused();
     }
+    const stranger = person === "none";
     const normalized = query.trim().replace(/\s+/g, " ");
     const key = `${userId}\u0000${normalized}\u0000${offset}`;
     const now = this.#now();
-    const sequence = (this.#latest.get(userId) ?? 0) + 1;
-    this.#latest.set(userId, sequence);
+    // Only for discovery, which never runs for strangers: not kept for them.
+    const sequence = stranger ? 0 : (this.#latest.get(userId) ?? 0) + 1;
+    if (!stranger) {
+      this.#latest.set(userId, sequence);
+    }
     const cached = this.#cache.get(key);
     if (cached !== undefined && cached.until > now) {
       return {
@@ -281,6 +297,7 @@ export class InlineService {
         handler: cached.handler,
         outcome: cached.outcome,
         cache: true,
+        ...(stranger && { stranger: true as const }),
       };
     }
     const computed = await this.#compute(
@@ -291,6 +308,17 @@ export class InlineService {
       context ?? { from: { id: userId, isBot } },
       sequence,
     );
+    if (
+      stranger &&
+      (computed.handler === EMPTY ||
+        (computed.handler === MENU && computed.answer.results.length === 0))
+    ) {
+      // Nothing open to them matched: the same answer as a stranger's anywhere.
+      return refused();
+    }
+    if (stranger) {
+      computed.stranger = true;
+    }
     if (computed.cache && computed.answer.cacheTime > 0) {
       if (this.#cache.size >= MAX_CACHED) {
         this.#evict(now);
@@ -333,6 +361,7 @@ export class InlineService {
         answered: Object.fromEntries(this.#answered),
         chosen: Object.fromEntries(this.#chosen),
         strangers: this.#strangers,
+        strangersServed: this.#strangersServed,
         people: this.#people.size,
       },
     };
@@ -365,9 +394,11 @@ export class InlineService {
     // Not kept when discovery did not settle it (typed over, over the rate, no
     // answer): the same query may find its keyword next time.
     let settled = true;
+    // Never for strangers: the triage model is a model.
     if (
       handler === undefined &&
       query !== "" &&
+      person !== "none" &&
       config.discovery === "triage" &&
       this.#d.discover !== undefined
     ) {
@@ -399,7 +430,7 @@ export class InlineService {
         : { answer: { results: [], cacheTime: 0 }, handler: EMPTY, outcome: "empty", cache: false };
     }
     try {
-      const answer = await this.#run(handler, userId, argument, offset, cacheTime, context);
+      const answer = await this.#run(handler, userId, person, argument, offset, cacheTime, context);
       return {
         answer: settled ? answer : { ...answer, cacheTime: 0 },
         handler: handler.keyword,
@@ -427,6 +458,7 @@ export class InlineService {
   async #run(
     handler: InlineHandler,
     userId: number,
+    person: Person,
     argument: string,
     offset: string,
     cacheTime: number,
@@ -486,7 +518,10 @@ export class InlineService {
         if (apps === undefined) {
           return { results: [], cacheTime };
         }
-        const openable = await apps.openable(userId);
+        // Someone without access is offered only the apps open to anyone.
+        const openable = (await apps.openable(userId)).filter(
+          (app) => person !== "none" || app.anyone === true,
+        );
         if (openable.length === 0) {
           return { results: [], cacheTime };
         }
@@ -670,8 +705,21 @@ export class InlineService {
     }
   }
 
+  /** Whether any handler is open to anyone (`access: any`). */
+  #openToAnyone(): boolean {
+    for (const handler of this.#d.config.handlers.values()) {
+      if (handler.access === "any") {
+        return true;
+      }
+    }
+    return false;
+  }
+
   #allows(handler: InlineHandler, userId: number, person: Person): boolean {
-    if (person === "owner") {
+    if (person === "bot") {
+      return false;
+    }
+    if (person === "owner" || handler.access === "any") {
       return true;
     }
     if (person === "none" || handler.access === "owner") {
@@ -707,7 +755,7 @@ export class InlineService {
       return;
     }
     // Only for someone the handler is still open to (access may have changed since).
-    const person = update.from.isBot ? "none" : this.#person(update.from.id);
+    const person: Person = update.from.isBot ? "bot" : this.#person(update.from.id);
     if (!this.#allows(config, update.from.id, person)) {
       return;
     }
@@ -739,6 +787,16 @@ export class InlineService {
   #now(): number {
     return (this.#d.now ?? Date.now)();
   }
+}
+
+/** A stranger's answer when nothing open to anyone matched: empty, cached long. */
+function refused(): Computed {
+  return {
+    answer: { results: [], cacheTime: STRANGER_CACHE_SECONDS },
+    handler: EMPTY,
+    outcome: "no-access",
+    cache: false,
+  };
 }
 
 function delay(ms: number): Promise<void> {
