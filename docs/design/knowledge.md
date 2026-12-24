@@ -174,8 +174,8 @@ Embeddings alone can't write a concern, so they are never the extractor; at most
   owner's words and with none built in, whose concerns are never kept. The extractor is given
   the list and tags each concern with the ones it falls under. The checker refuses a tagged
   concern, and the refusal is logged with its category, never its content. Unlike the excludes,
-  this is the model's judgement. Flagging a category to the owner instead of refusing it belongs
-  to concern watches, which aren't designed yet.
+  this is the model's judgement. A category can be flagged to the owner instead of only refused
+  ([Concern watches](#concern-watches)).
 - **References are checked** before they are stored: canonicalised, and refused when malformed.
   The model's output is data, like its input.
 - **Metered** as the extension's work, so `/usage` shows what knowledge costs.
@@ -230,6 +230,44 @@ reaching the other session is `session_send`, as now.
   concern's details; viewing only. With filter words it prints the same list as text (the latest
   seen first, or by kind). The party listing is one pass over the live concerns by the
   `(project, state, last_seen)` index, each concern's parties by their key.
+
+## Concern watches
+
+Discovery answers when asked; a **concern watch** tells its holder when a matching concern
+appears, the way tag and topic watches tell a session about messages. Status: a design for
+discussion (24 December 2026); the owner agreed to the shape below.
+
+- **A watch is a standing query**, the shape `concern_find` takes: kinds, text, references,
+  parties, a project. It is held by a session (it lasts as long as the session's identity, like its
+  tag and topic watches) or by a role in the bot's config (whoever holds the role gets it).
+- **It fires** when the registry takes a concern that matches it: a new one, one that supersedes
+  another, or one that ends (opt-in per watch: `on: [new, superseded, ended]`, default `new` and
+  `superseded`). Matching is discovery's: an exact or hierarchical reference matches on its own
+  (`src/switchboard/inline.ts`, issue 607, a directory); text and kind match only above a
+  minimum score, set from dogfooding, not guessed. A concern the holder's own conversation
+  produced, or the holder published itself, doesn't fire its own watch.
+- **The event** carries the concern, its evidence (as `concern_find` gives it), its conversation
+  (chat, topic or thread, the messages it came from, or the sessions for messages between
+  sessions) and its parties, marked as data like every other piece of Telegram content. The
+  extractor already works in debounced batches; one batch's matches for one holder go as one
+  event, never one per concern.
+- **A watch never contacts anyone and never moves a conversation**: what to do about a match
+  (read the history, `session_send` the session that has it, tell the owner) is the holder's.
+- **Who may watch** what they could find: a watch sees what `concern_find` would show its holder,
+  no more (sandbox sessions none). People's ids are shown as in discovery.
+- **Excluded categories flagged:** a category in `exclude-categories` may be marked
+  `{ category: "...", action: flag }` instead of refused. A flagged concern is still never stored;
+  the owner gets a note naming the project, the category and the conversation (chat, topic,
+  message ids), never the concern's text. The note goes through the bot's notices to the owner,
+  not through a session, so no model reads what the category kept out.
+- **Managing them:** a tool for sessions (`concern_watch`: add with a name, list, remove), and
+  `watches:` under a project in the extension's config for roles. They show in `/concerns` (a
+  page of watches: holder, query, last fired) and in status (count per project, events sent).
+- **Cost:** matching runs in the extension on each batch the registry takes, against the
+  project's watches, lexically; no model call. A watch that matches too often is the holder's to
+  narrow; the counts in status show which.
+- **Metered and logged** as the extension's work: a watch firing is logged with the watch, the
+  holder and the concern's id, never its text.
 
 ## Where this leads
 
@@ -316,7 +354,9 @@ extensions:
    Decide whether descriptions or aliases on a concern are needed.
 3. **External sources:** issue trackers through extensions' event sources, and outside states as
    lifetimes.
-4. **Conversations:** keys for conversations in the switchboard, routing by concerns, and the
+4. **Concern watches** ([Concern watches](#concern-watches)): the tool, roles' watches in the
+   config, matching on each batch, the events, flagged categories, `/concerns` and status.
+5. **Conversations:** keys for conversations in the switchboard, routing by concerns, and the
    policy for how a session handles several (shared context, a subagent per conversation, or a
    session per conversation).
 
