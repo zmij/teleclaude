@@ -57,6 +57,39 @@ describe("evaluateHealth", () => {
     ]);
   });
 
+  it("by webhook: checks the subscription instead of the heartbeat", () => {
+    const now = 1_000_000;
+    const webhook = (state: NonNullable<HealthInput["webhook"]>, polling = true) =>
+      evaluateHealth(base({ polling, activity: { recentErrors: 0 }, webhook: state }));
+    const ok = webhook({ subscribed: true, pending: 3 });
+    expect(ok.status).toBe("ok");
+    expect(ok.checks.map((c) => c.name)).toEqual([
+      "updates",
+      "webhook",
+      "telegram-errors",
+      "store",
+    ]);
+    expect(ok.checks[1]?.detail).toBe("3 update(s) waiting at Telegram");
+    expect(webhook({ subscribed: true, pending: 0 }, false).status).toBe("down");
+    expect(webhook({ subscribed: false, pending: 0 }).status).toBe("down");
+    expect(webhook({ error: "timed out" }).status).toBe("degraded");
+    const failed = webhook({
+      subscribed: true,
+      pending: 9,
+      lastError: { at: now - 60_000, message: "Connection refused" },
+    });
+    expect(failed.status).toBe("degraded");
+    expect(failed.checks[1]?.detail).toMatch(/a delivery failed .* ago: Connection refused/);
+    // An old failure doesn't count.
+    expect(
+      webhook({
+        subscribed: true,
+        pending: 0,
+        lastError: { at: now - ERROR_WINDOW_MS - 1, message: "Connection refused" },
+      }).status,
+    ).toBe("ok");
+  });
+
   it("is down when not polling or the store does not answer", () => {
     expect(evaluateHealth(base({ polling: false })).status).toBe("down");
     expect(evaluateHealth(base({ storeOk: false })).status).toBe("down");

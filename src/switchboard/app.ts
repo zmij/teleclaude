@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -279,7 +280,14 @@ import {
   type PollingEnd,
   type ReactionUpdate,
   type TelegramPort,
+  type WebhookUpdate,
 } from "./telegram.js";
+import {
+  newWebhookSecret,
+  parseWebhookInfo,
+  telegramWebhookRoute,
+  telegramWebhookUrl,
+} from "./telegram-webhook.js";
 import { SwitchboardTelemetry } from "./telemetry.js";
 import type { TimerRecord } from "./timer-store.js";
 import { Timers, timerView } from "./timers.js";
@@ -288,6 +296,7 @@ import { type CommandRunner, TranscribeError, Transcriber } from "./transcriber.
 import { Transcription } from "./transcription.js";
 import { TypingIndicator } from "./typing.js";
 import { OncePerKind, UNRECOGNISED_WINDOW_MS, unrecognisedMessage } from "./unrecognised.js";
+import { UpdateLog, updateLogPath } from "./update-log.js";
 import { labelRunners, labelUsers, userNamer } from "./usage-store.js";
 import {
   defaultRequestText,
@@ -761,6 +770,12 @@ export interface SwitchboardDeps {
   extensionDataDir?: string;
   /** Where app snapshots are kept (tests use a temp dir; default the data dir's apps/<bot>). */
   appsDir?: string;
+  /**
+   * The update log of webhook deliveries (update-log.ts; default the data dir's
+   * <bot>.updates.ndjson). Given, it is also read when polling, for what a
+   * webhook run left undone.
+   */
+  updateLogFile?: string;
   /** Where model tools' results for apps are kept (default: the data dir's apps-files/<bot>). */
   appsFilesDir?: string;
   /** Where files that come through upload links land (default: the data dir's uploads/<bot>). */
@@ -6902,6 +6917,105 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   const appsHttp = apps === undefined ? undefined : new AppsHttp(apps);
   // The listener's own routes (http-routes.ts): the one-shot links' pages, on the apps' public URL.
   const httpRoutes = new HttpRoutes();
+  // Telegram's updates by webhook (telegram.updates: webhook): delivered to the listener at its
+  // public URL, with a secret made for this start; the config made sure the URL is there.
+  const webhookUrl = bot.webhooks?.publicUrl;
+  const updatesByWebhook =
+    bot.telegram?.updates === "webhook" && webhookUrl !== undefined
+      ? { url: telegramWebhookUrl(webhookUrl), secret: newWebhookSecret() }
+      : undefined;
+  // Deliveries are written down before they are answered, and replayed at start when a stop
+  // came before they were handled (update-log.ts). Polling, a log left by a webhook run is read.
+  const updateLogFile =
+    deps.updateLogFile ??
+    (updatesByWebhook !== undefined ? updateLogPath(dataDir(), bot.fileKey) : undefined);
+  const openedLog =
+    updateLogFile !== undefined && (updatesByWebhook !== undefined || existsSync(updateLogFile))
+      ? UpdateLog.open(updateLogFile, {
+          warn: (text) => events.warn("telegram.update_log", text),
+        })
+      : undefined;
+  const updateLog = openedLog?.log;
+  /** Hands an update over, and marks it done in the log once handled. */
+  const handOver = (log: UpdateLog, update: WebhookUpdate): boolean => {
+    const handled = telegram.handleUpdate(update);
+    if (handled === undefined) {
+      return false;
+    }
+    void handled.then((ok) => {
+      if (ok) {
+        log.done(update.update_id);
+      }
+    });
+    return true;
+  };
+  /** What a run before this one took and didn't handle: handed over first, in order. */
+  const replayUpdates = (): void => {
+    const undone = openedLog?.undone ?? [];
+    if (updateLog === undefined || undone.length === 0) {
+      return;
+    }
+    events.info("telegram.updates_replayed", "updates taken before the last stop are handled now", {
+      count: undone.length,
+    });
+    for (const update of undone) {
+      handOver(updateLog, update);
+    }
+  };
+  if (updatesByWebhook !== undefined && updateLog !== undefined) {
+    const log = updateLog;
+    telegram.setUpdatesSource({ kind: "webhook", ...updatesByWebhook });
+    httpRoutes.register(
+      "core",
+      telegramWebhookRoute({
+        secret: updatesByWebhook.secret,
+        take: (update) => {
+          if (!telegram.polling) {
+            return false;
+          }
+          if (log.holds(update.update_id)) {
+            // Delivered again before it was handled: it is in hand already.
+            return true;
+          }
+          try {
+            log.take(update);
+          } catch (error) {
+            // Not written down, so not answered: Telegram delivers it again.
+            events.warn("telegram.update_log_failed", "a delivery could not be written down", {
+              error: (error as Error).message,
+            });
+            return false;
+          }
+          // Written down: answered even if not handed over now; the next start replays it.
+          handOver(log, update);
+          return true;
+        },
+        refused: (why) =>
+          events.warn(
+            "telegram.webhook_refused",
+            why === "secret"
+              ? "a request to the Telegram webhook without its secret was refused"
+              : "a request to the Telegram webhook held no update",
+            { why },
+          ),
+      }),
+    );
+  }
+  /** The webhook subscription as Telegram has it (getWebhookInfo), for status and health. */
+  const webhookState = async (): Promise<StatusResult["webhook"]> => {
+    if (updatesByWebhook === undefined) {
+      return undefined;
+    }
+    try {
+      const info = parseWebhookInfo(
+        await telegram.callApi("getWebhookInfo", {}),
+        updatesByWebhook.url,
+      );
+      return info ?? { error: "Telegram's answer was not webhook info" };
+    } catch (error) {
+      return { error: (error as Error).message };
+    }
+  };
   /**
    * The envoy logins the owner runs from `/envoy` (docs/envoy.md#logging-in-from-the-bot), by id:
    * their account, and the dialogue's ears for their steps and their page's answer.
@@ -8875,6 +8989,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       ...(activity?.lastPollOkAt !== undefined && { lastPollOkAt: activity.lastPollOkAt }),
       ...(activity?.lastError !== undefined && { lastError: activity.lastError }),
       ...(activity !== undefined && { recentErrors: activity.recentErrors }),
+      ...(updatesByWebhook !== undefined && {
+        updates: "webhook" as const,
+        webhook: (await webhookState()) ?? { error: "not subscribed" },
+      }),
       transcriptionQueue: transcriber.queued,
       openPolls: polls.list(true).length,
       pendingConfirmations: store.admin.pendingActions().length,
@@ -8903,6 +9021,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       startedAt,
       polling: telegram.polling,
       activity: telegram.activity ?? { recentErrors: 0 },
+      ...(updatesByWebhook !== undefined && {
+        webhook: (await webhookState()) ?? { error: "not subscribed" },
+      }),
       storeOk: store.ping(),
       ...(transcriptionState !== undefined && { transcription: transcriptionState }),
       ...(Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }),
@@ -9863,7 +9984,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   polls.restore();
   // Dialogs that expired while the switchboard was down get their end runs now.
   dialogs.sweep();
-  startPolling();
+  if (updatesByWebhook === undefined) {
+    startPolling();
+    replayUpdates();
+  }
   // A watched group whose messages the bot can't read (privacy mode on, not an administrator):
   // the owner is told once, until something changes.
   server.allWatchReport().catch((error: unknown) => {
@@ -9904,6 +10028,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     });
   }
   await webhooks?.start();
+  if (updatesByWebhook !== undefined) {
+    // Subscribed once the listener is up, so Telegram's first deliveries find it; what the
+    // last run left undone goes first.
+    startPolling();
+    replayUpdates();
+  }
   statusBoard?.start(`Switchboard started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   // Restarts asked for with a notice (restart-notes.ts): reported back now that extensions run.
   deliverRestartNotes({
@@ -9981,6 +10111,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
+      updateLog?.close();
       await server.close();
       // A hand-over under way ends while the store is still open; what it has
       // not handed over stays queued for the next switchboard.

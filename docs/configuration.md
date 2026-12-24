@@ -745,9 +745,28 @@ telegram:
     webhooks: # optional, config.yaml only (never a settings file); one bot per machine; see docs/watch.md#webhooks
       listen: 127.0.0.1:8470 # optional: default 127.0.0.1:8470; loopback only unless public: true
       base-path: /tlc # optional: a prefix for every route; GitHub delivers to <base-path>/webhooks/github, and each of the bot's Apps to its own <base-path>/webhooks/github/<app name>
+      public-url: https://example.com/tlc # optional: what your tunnel serves the base path as (https, no trailing slash); needed for telegram.updates: webhook (Mini Apps keep their own apps.public-url)
       github:
         secret-file: ~/.config/teleclaude/secrets/github-webhook # the webhook secret of the shared path (chmod 600), or secret: "…" inline; an App's own path takes its webhook-secret-file instead
 ```
+
+### Telegram's updates by webhook
+
+```yaml
+telegram:
+  my_bot:
+    telegram: # optional: the bot's connection to Telegram
+      updates: webhook # optional: poll (the long poll, the default) or webhook (Telegram delivers to the listener; needs webhooks.public-url); see docs/watch.md#telegrams-updates-by-webhook
+```
+
+- `telegram.updates`: how the switchboard takes the bot's updates. `poll` (the default) long-polls
+  Telegram, as always. `webhook` has Telegram deliver them to the webhook listener at
+  `<webhooks.public-url>/webhooks/telegram`: the switchboard subscribes when it starts, with a
+  secret it makes for that start, and refuses every request without it. Each delivery is written
+  to an update log (`<bot>.updates.ndjson` next to the bot's database, mode 0600) before it is
+  answered, and one a stop left unhandled is handled at the next start. The config is refused
+  without `webhooks.public-url`. Back to `poll`, the switchboard removes the webhook before it
+  polls (what Telegram holds stays pending). A change takes a restart.
 
 ### Mini Apps and GitHub routes
 
@@ -853,6 +872,7 @@ telegram:
         debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
         idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
         transcribe-live: false # optional: true transcribes the voice and video notes collected live, one at a time, before they are read (needs transcribe:; does nothing without it); see docs/knowledge.md#voice-notes; default false
+        watch-min-score: 0.75 # optional: the score a concern watch's partial text match needs (a shared reference, or every word of the watch's text, matches without it); above 0, up to 5; provisional; default 0.75
         spam: # optional: the bot-wide spam settings (docs/knowledge.md#strangers-messages)
           routing: true # optional: screen strangers' messages on every path that hands them to a model outside knowledge (tag and topic watches, dms: helpers, the front desk, routed secretary chats), and offer 🚫 Spam on access requests; needs no project; true for the defaults below; default off
           # routing: # the long form
@@ -868,7 +888,17 @@ telegram:
           default: # every chat no other project names; takes no chats
             collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent, secretary (the owner's secretary-mode chats: never part of all, one project at most); default [addressed, watch, agent]
             max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
-            exclude-categories: ["one-time codes and passwords"] # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
+            exclude-categories: # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
+              - "one-time codes and passwords" # refused
+              - { category: "travel plans", action: flag } # optional action: refuse (the default) or flag (refused, and you get a notice naming the project, the category and the conversation, never the text)
+            watches: # optional: concern watches held by roles (docs/knowledge.md#concern-watches); default none
+              releases: # the watch's name (a-z, 0-9, - and _)
+                role: dev # required: whoever holds the role gets the events; a role the bot defines
+                text: "release process" # text, references or parties: at least one
+                kinds: [decision] # optional: rank these kinds higher, never a filter
+                references: [{ kind: directory, uri: scripts }] # optional: a shared reference matches on its own
+                parties: [{ kind: session, id: "<identity>" }] # optional: only concerns with one of these parties
+                on: [new, superseded] # optional: any of new, superseded, ended; default [new, superseded]
             kinds: # the vocabulary: none built in; adopted proposals are written here
               decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d; max-age (optional, not with an age): also ended once not seen this long, such as 90d; default none
           family:

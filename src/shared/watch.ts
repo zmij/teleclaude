@@ -1,4 +1,5 @@
 import type { TextFormat } from "./format.js";
+import { DEFAULT_MAX_LINE_LENGTH } from "./ndjson.js";
 import type { HelperRoute, Route, RouteSpec } from "./routes.js";
 import type { TopicWatch } from "./topic-watch.js";
 
@@ -108,6 +109,13 @@ export interface WatchSessionEvent {
     session?: string;
     /** The role whose holders it goes to (`role:`), when no `session:` pins one. */
     role?: string;
+    /**
+     * A session by its identity (an extension's watch the session holds): it
+     * goes to that session alone, held for it while it is away.
+     */
+    identity?: string;
+    /** No sandbox session gets it, whatever the route (the knowledge extension's watches). */
+    noSandbox?: boolean;
   };
   event: WatchedEvent;
 }
@@ -229,6 +237,18 @@ export const DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
  * beyond it the oldest are dropped (and counted).
  */
 export const MAX_QUEUED_WATCH_EVENTS = 100;
+
+/**
+ * The longest an event source's event may be as JSON (UTF-16 code units, the
+ * IPC decoder's measure), for a source that splits what it sends: events
+ * queued past stale-after reach the session as one `watch-backlog`, up to
+ * {@link MAX_QUEUED_WATCH_EVENTS} of them on one IPC line of at most
+ * {@link DEFAULT_MAX_LINE_LENGTH}; one share more is left for that line's own
+ * fields. Not a cut: a source keeps within it by sending several events.
+ */
+export const MAX_WATCHED_EVENT_LENGTH = Math.floor(
+  DEFAULT_MAX_LINE_LENGTH / (MAX_QUEUED_WATCH_EVENTS + 1),
+);
 
 /**
  * Queued events older than the bot's stale-after when a session attaches: one

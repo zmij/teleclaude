@@ -1312,6 +1312,17 @@ export interface SourceWatch {
   /** The session it goes to, by name; or a role's holders. Never both. */
   session?: string;
   role?: string;
+  /**
+   * A session by its identity (a watch the session holds itself): the event
+   * goes to that session only, and is held for it while it is away (never to
+   * another session). Never with `session` or `role`; the route is `agent`.
+   */
+  identity?: string;
+  /**
+   * No sandbox session gets its events, whatever the route: a role's dispatch
+   * leaves its sandboxed holders out, and nothing reaches one by another way.
+   */
+  noSandbox?: boolean;
   /** Where a deterministic post goes, and where helpers may post. */
   chat?: number;
   topic?: number;

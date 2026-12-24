@@ -45,6 +45,25 @@ describe("changedKeys", () => {
     expect([...changedKeys(before, otherToken)]).toEqual(["token"]);
   });
 
+  it("takes a change of telegram.updates as one that needs a restart", async () => {
+    const before = botOf("");
+    const after = { ...before, telegram: { updates: "webhook" as const } };
+    expect([...changedKeys(before, after)]).toEqual(["telegram"]);
+    let next = before;
+    const subject = new ConfigReloader({
+      current: before,
+      load: async () => next,
+      parts: [],
+      log: () => {},
+    });
+    next = after;
+    expect(await subject.reload()).toEqual({
+      unchanged: false,
+      applied: [],
+      restart: ["telegram"],
+    });
+  });
+
   it("names keys as the config writes them", () => {
     expect(configKeyName("quietNotices")).toBe("quiet-notices");
     expect(configKeyName("extensions")).toBe("extensions");

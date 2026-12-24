@@ -1,6 +1,6 @@
 # Knowledge: concerns and their discovery: design
 
-Status: step 1 built ([Steps](#steps); how to use it: [Knowledge](../knowledge.md)). The decisions
+Status: steps 1 and 4 built ([Steps](#steps); how to use it: [Knowledge](../knowledge.md)). The decisions
 marked as the owner's are binding; the rest is a proposal to be tested by dogfooding. Builds on [Extensions](extensions.md), [Watches](../watch.md),
 [Tags](../tags.md), [Roles](roles.md) and [Multi-session](multi-session.md). The words **bot
 config**, **switchboard**, **runner** and the others are used as defined in the
@@ -174,8 +174,8 @@ Embeddings alone can't write a concern, so they are never the extractor; at most
   owner's words and with none built in, whose concerns are never kept. The extractor is given
   the list and tags each concern with the ones it falls under. The checker refuses a tagged
   concern, and the refusal is logged with its category, never its content. Unlike the excludes,
-  this is the model's judgement. Flagging a category to the owner instead of refusing it belongs
-  to concern watches, which aren't designed yet.
+  this is the model's judgement. A category can be flagged to the owner instead of only refused
+  ([Concern watches](#concern-watches)).
 - **References are checked** before they are stored: canonicalised, and refused when malformed.
   The model's output is data, like its input.
 - **Metered** as the extension's work, so `/usage` shows what knowledge costs.
@@ -230,6 +230,44 @@ reaching the other session is `session_send`, as now.
   concern's details; viewing only. With filter words it prints the same list as text (the latest
   seen first, or by kind). The party listing is one pass over the live concerns by the
   `(project, state, last_seen)` index, each concern's parties by their key.
+
+## Concern watches
+
+Discovery answers when asked; a **concern watch** tells its holder when a matching concern
+appears, the way tag and topic watches tell a session about messages. Status: built (step 4,
+[Steps](#steps)); the owner agreed to the shape below on 24 December 2026.
+
+- **A watch is a standing query**, the shape `concern_find` takes: kinds, text, references,
+  parties, a project. It is held by a session (it lasts as long as the session's identity, like its
+  tag and topic watches) or by a role in the bot's config (whoever holds the role gets it).
+- **It fires** when the registry takes a concern that matches it: a new one, one that supersedes
+  another, or one that ends (opt-in per watch: `on: [new, superseded, ended]`, default `new` and
+  `superseded`). Matching is discovery's: an exact or hierarchical reference matches on its own
+  (`src/switchboard/inline.ts`, issue 607, a directory); text and kind match only above a
+  minimum score, set from dogfooding, not guessed. A concern the holder's own conversation
+  produced, or the holder published itself, doesn't fire its own watch.
+- **The event** carries the concern, its evidence (as `concern_find` gives it), its conversation
+  (chat, topic or thread, the messages it came from, or the sessions for messages between
+  sessions) and its parties, marked as data like every other piece of Telegram content. The
+  extractor already works in debounced batches; one batch's matches for one holder go as one
+  event, never one per concern.
+- **A watch never contacts anyone and never moves a conversation**: what to do about a match
+  (read the history, `session_send` the session that has it, tell the owner) is the holder's.
+- **Who may watch** what they could find: a watch sees what `concern_find` would show its holder,
+  no more (sandbox sessions none). People's ids are shown as in discovery.
+- **Excluded categories flagged:** a category in `exclude-categories` may be marked
+  `{ category: "...", action: flag }` instead of refused. A flagged concern is still never stored;
+  the owner gets a note naming the project, the category and the conversation (chat, topic,
+  message ids), never the concern's text. The note goes through the bot's notices to the owner,
+  not through a session, so no model reads what the category kept out.
+- **Managing them:** a tool for sessions (`concern_watch`: add with a name, list, remove), and
+  `watches:` under a project in the extension's config for roles. They show in `/concerns` (a
+  page of watches: holder, query, last fired) and in status (count per project, events sent).
+- **Cost:** matching runs in the extension on each batch the registry takes, against the
+  project's watches, lexically; no model call. A watch that matches too often is the holder's to
+  narrow; the counts in status show which.
+- **Metered and logged** as the extension's work: a watch firing is logged with the watch, the
+  holder and the concern's id, never its text.
 
 ## Where this leads
 
@@ -316,7 +354,57 @@ extensions:
    Decide whether descriptions or aliases on a concern are needed.
 3. **External sources:** issue trackers through extensions' event sources, and outside states as
    lifetimes.
-4. **Conversations:** keys for conversations in the switchboard, routing by concerns, and the
+4. **Concern watches** ([Concern watches](#concern-watches)) (built): the tool, roles' watches in
+   the config, matching on each batch, the events, flagged categories, `/concerns` and status. As
+   built:
+   - the query's matching is in the generic core (`extensions/knowledge/core/watch.ts`); the
+     holders, the events and the storage in `extensions/knowledge/watches.ts`. Session watches
+     are tables of the extension's own database (`knowledge.sqlite`), keyed by the session's
+     identity, with no cap (none was measured); roles' are `watches:` under a project, a map by name;
+   - **matching:** a shared reference matches on its own (a repository's too); so does a text
+     with **every word** of the watch's text, which the design didn't say: bm25 counts a word that
+     half the registry has as nothing, so a full match on a common word would otherwise never
+     fire. A partial text match needs `watch-min-score`, **0.75, provisional**: measured on
+     representative concerns, full matches score 0.8 to 1.15, half of a two-word text 0.5 to 0.65
+     (0.7 to 0.85 of the same kind), a short common word alone about 0.5. Dogfooding sets it.
+     Kinds rank, never filter, as in discovery, so a watch needs text, references or parties;
+     `parties` filter (one of them), and alone take all they are in;
+   - **what fires:** the extractor's live batches, `concern_publish` and `session_send`'s
+     `concerns`; not a backfill (years of history would flood the holders), and not the ends
+     that time, idleness or a closed topic make (`ended` covers the extractor's and the
+     sessions' ends);
+   - **not its own:** a session's: it is on the conversation (or an observed party), or it
+     published or gave the concern. A role's: the role is an observed party, or a session that
+     holds it (as its calls of the knowledge tools showed its roles) is on it or published it;
+   - **the event** goes through the extension's event source `concerns` (the core's watch
+     routing: queued with no session attached, marked as data). The extensions' SDK gained
+     `SourceWatch.identity`: a session-held watch's events go to that session alone, held for it
+     while it is away whatever its offline rule, never to another session. A role's go by its
+     dispatch. One event per batch per holder with every match, each with its watches, trigger,
+     concern, evidence, conversation (chat, thread, the latest 10 message ids; or the sessions)
+     and parties. Nothing is cut: an event longer than `MAX_WATCHED_EVENT_LENGTH`
+     (`src/shared/watch.ts`) as JSON is split into several, numbered `part` of `parts`. That
+     length isn't a new limit but the existing ones' share: an IPC line holds at most
+     `DEFAULT_MAX_LINE_LENGTH` (1 MiB, `src/shared/ndjson.ts`; a longer one breaks the
+     connection), and events queued past `stale-after` reach the session as one `watch-backlog`
+     of up to `MAX_QUEUED_WATCH_EVENTS` (100) on one line, so an event keeps within 1/101 of it
+     (about 10,400 characters; a concern's fields are bounded, so a match alone fits);
+   - **visibility:** a session watch remembers whether its holder had the owner's rights; people's
+     ids only then. A role's events show none (the holder isn't known when it fires), and a
+     secretary chat is named without the other side's id for sessions without the owner's
+     rights. Sandbox sessions get no watch events: they can't hold a watch, and a role watch's
+     event skips the role's sandboxed holders (with only those attached it stays kept for the
+     role, as with no holder). The SDK gained `SourceWatch.noSandbox` for it: the switchboard
+     leaves sandbox sessions out of the role's dispatch and of kept work handed out, and drops
+     such an event (logged) on any other way to a sandbox;
+   - **flagged categories:** `exclude-categories` entries may be `{category, action: flag}`
+     (`refuse` the default); one owner notice per batch through the bot's own message, naming
+     the project, the conversation, each category with its count and the message ids;
+   - `/concerns watches [project]` prints the page as text; the dialogue has **👁 Watches**;
+     status shows the watches per project (role and session) and the events sent since the
+     switchboard started; each firing is logged (`knowledge.watch_fired`: project, watch,
+     holder, concern ids, triggers) and counted (`teleclaude.knowledge.watch.events` by holder).
+5. **Conversations:** keys for conversations in the switchboard, routing by concerns, and the
    policy for how a session handles several (shared context, a subagent per conversation, or a
    session per conversation).
 

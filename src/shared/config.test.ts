@@ -2820,3 +2820,67 @@ telegram:
     expect(warningsFor(config).join("\n")).toContain('facts: ignored unknown key "often"');
   });
 });
+
+describe("telegram.updates (updates by webhook)", () => {
+  const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const bot = (body: string): string => `
+telegram:
+  alpha_bot:
+    api-key: "${TOKEN}"
+    owner-id: 1001
+${body}`;
+  const listener = "    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc }\n";
+  const reachable =
+    "    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc, public-url: https://hooks.example.test/tlc }\n";
+  const apps = "    apps: { public-url: https://wip.example.test/tlc }\n";
+  const refusal = (body: string): string => {
+    try {
+      const config = parseConfig(bot(body));
+      return `${config.invalidBots?.get("alpha_bot") ?? ""}${warningsFor(config).join("\n")}`;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  it("polls unless told otherwise", () => {
+    expect(parseConfig(bot("")).bots.get("alpha_bot")?.telegram).toBeUndefined();
+    expect(
+      parseConfig(bot("    telegram: { updates: poll }")).bots.get("alpha_bot")?.telegram,
+    ).toEqual({ updates: "poll" });
+    expect(parseConfig(bot("    telegram: {}")).bots.get("alpha_bot")?.telegram).toEqual({
+      updates: "poll",
+    });
+  });
+
+  it("takes webhook with the listener's own public URL, no apps needed", () => {
+    const config = parseConfig(bot(`${reachable}    telegram: { updates: webhook }`));
+    const alpha = config.bots.get("alpha_bot");
+    expect(alpha?.telegram).toEqual({ updates: "webhook" });
+    expect(alpha?.webhooks?.publicUrl).toBe("https://hooks.example.test/tlc");
+    expect(alpha?.apps).toBeUndefined();
+  });
+
+  it("leaves apps.public-url to the apps", () => {
+    const config = parseConfig(bot(`${reachable}${apps}`));
+    const alpha = config.bots.get("alpha_bot");
+    expect(alpha?.apps?.publicUrl).toBe("https://wip.example.test/tlc");
+    expect(alpha?.webhooks?.publicUrl).toBe("https://hooks.example.test/tlc");
+  });
+
+  it("refuses webhook without the listener's public URL, a bad URL, and unknown values", () => {
+    expect(refusal("    telegram: { updates: webhook }")).toMatch(
+      /telegram\.updates: webhook .*configure webhooks: with its public-url/,
+    );
+    // The apps' URL is not the listener's.
+    expect(refusal(`${listener}${apps}    telegram: { updates: webhook }`)).toMatch(
+      /webhooks: with its public-url/,
+    );
+    expect(
+      refusal("    webhooks: { listen: 127.0.0.1:8470, public-url: http://hooks.example.test }\n"),
+    ).toMatch(/webhooks\.public-url must be the https URL/);
+    expect(refusal("    telegram: { updates: push }")).toMatch(
+      /telegram\.updates must be poll .* or webhook/,
+    );
+    expect(refusal("    telegram: { api-root: https://x.test }")).toMatch(/api-root/);
+  });
+});
