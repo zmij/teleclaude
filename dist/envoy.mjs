@@ -15589,10 +15589,11 @@ function githubRequestsPerHour(config) {
   );
   return perPoll * (36e5 / config.intervalMs);
 }
-var GITHUB_EVENTS, DEFAULT_GITHUB_EVENTS, DEFAULT_WATCH_INTERVAL_MS, MIN_WATCH_INTERVAL_MS, GITHUB_ANONYMOUS_LIMIT_PER_HOUR, DEFAULT_GITHUB_BUDGET_PER_HOUR, WATCH_PLACEHOLDERS, DEFAULT_WATCH_TEXT;
+var GITHUB_EVENTS, DEFAULT_GITHUB_EVENTS, DEFAULT_WATCH_INTERVAL_MS, MIN_WATCH_INTERVAL_MS, GITHUB_ANONYMOUS_LIMIT_PER_HOUR, DEFAULT_GITHUB_BUDGET_PER_HOUR, MAX_QUEUED_WATCH_EVENTS, MAX_WATCHED_EVENT_LENGTH, WATCH_PLACEHOLDERS, DEFAULT_WATCH_TEXT;
 var init_watch = __esm({
   "src/shared/watch.ts"() {
     "use strict";
+    init_ndjson();
     GITHUB_EVENTS = [
       "issue-opened",
       "issue-closed",
@@ -15611,6 +15612,10 @@ var init_watch = __esm({
     MIN_WATCH_INTERVAL_MS = 60 * 1e3;
     GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
     DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
+    MAX_QUEUED_WATCH_EVENTS = 100;
+    MAX_WATCHED_EVENT_LENGTH = Math.floor(
+      DEFAULT_MAX_LINE_LENGTH / (MAX_QUEUED_WATCH_EVENTS + 1)
+    );
     __name(isPolled, "isPolled");
     __name(watchesReleases, "watchesReleases");
     __name(watchesItems, "watchesItems");

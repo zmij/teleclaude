@@ -35306,6 +35306,9 @@ var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
 var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
 var DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
 var MAX_QUEUED_WATCH_EVENTS = 100;
+var MAX_WATCHED_EVENT_LENGTH = Math.floor(
+  DEFAULT_MAX_LINE_LENGTH / (MAX_QUEUED_WATCH_EVENTS + 1)
+);
 function isPolled(watch) {
   return watch.source !== "webhook";
 }
@@ -67577,7 +67580,9 @@ var EventRouter = class {
         ...definition?.model !== void 0 && { model: definition.model },
         ...watch.chat !== void 0 && { chatId: watch.chat },
         ...watch.topic !== void 0 && { threadId: watch.topic },
-        ...routeNames(watch)
+        ...routeNames(watch),
+        ...watch.identity !== void 0 && { identity: watch.identity },
+        ...watch.noSandbox === true && { noSandbox: true }
       },
       event
     };
@@ -69092,11 +69097,15 @@ var ExtensionHost = class {
       name: sourceName,
       watchFor: /* @__PURE__ */ __name((target, item) => {
         const watch = definition.watchFor(target, fromItem(item));
-        if (watch?.session !== void 0 && watch.role !== void 0) {
-          this.#deps.events.warn("extension.bad_watch", "a watch names both session and role", {
-            extension,
-            source: sourceName
-          });
+        const named3 = [watch?.session, watch?.role, watch?.identity].filter(
+          (name) => name !== void 0
+        ).length;
+        if (named3 > 1 || watch?.identity !== void 0 && watch.route !== "agent") {
+          this.#deps.events.warn(
+            "extension.bad_watch",
+            "a watch names more than one of session, role and identity, or an identity off the agent route",
+            { extension, source: sourceName }
+          );
           return void 0;
         }
         return watch === void 0 ? void 0 : routed(watch, target);
@@ -81548,6 +81557,15 @@ var BROADCAST_EVENTS = /* @__PURE__ */ new Set([
   "polling-resumed",
   "degraded"
 ]);
+function keepsOffSandbox(text9) {
+  try {
+    const item = JSON.parse(text9);
+    return item.heldEvent?.type === "watch-event" && item.heldEvent.watch.noSandbox === true;
+  } catch {
+    return false;
+  }
+}
+__name(keepsOffSandbox, "keepsOffSandbox");
 function appKey(appId) {
   return `app:${appId}`;
 }
@@ -83640,9 +83658,9 @@ var SwitchboardServer = class {
    * `fanOut`: `all` gives every holder a copy (messages and watch events; a
    * request that needs one answer goes to the first holder only).
    */
-  #routeTarget(names, fanOut, chosen2) {
+  #routeTarget(names, fanOut, chosen2, noSandbox = false) {
     if (names?.role !== void 0 && names.session === void 0) {
-      return this.#roleTarget(names.role, fanOut, chosen2);
+      return this.#roleTarget(names.role, fanOut, chosen2, noSandbox);
     }
     return this.#namedTarget(names?.session);
   }
@@ -83652,7 +83670,7 @@ var SwitchboardServer = class {
    * desk role is the front desk. A bot with one session ignores roles: the
    * lone session takes it. `chosen`: the session a `pick` role's chooser named.
    */
-  #roleTarget(role, fanOut, chosen2) {
+  #roleTarget(role, fanOut, chosen2, noSandbox = false) {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
     if (all.length === 1 && lone !== void 0 && !this.#roleMatters(lone) && this.#sandboxOf(lone.sessionId) === void 0 && // The owner's own chats go to a secretary role holder only, lone or not.
@@ -83661,9 +83679,14 @@ var SwitchboardServer = class {
     }
     if (role === FRONT_DESK_ROLE) {
       const front = this.#attachments.attached;
+      if (noSandbox && front !== void 0 && this.#sandboxOf(front.sessionId) !== void 0) {
+        return { name: role, role };
+      }
       return front === void 0 ? void 0 : { ...this.#sessionTarget(front), role };
     }
-    const holders = this.#roleHolders(role);
+    const holders = this.#roleHolders(role).filter(
+      (holder) => !noSandbox || this.#sandboxOf(holder.session.sessionId) === void 0
+    );
     if (holders.length === 0) {
       const standIn = this.#roleEverHeld(role) || this.#roleOfflineRule(role) !== "hold" || role === this.#options.secretary?.role() ? void 0 : this.#roleStandIn(role);
       return standIn === void 0 ? { name: role, role } : { ...this.#sessionTarget(standIn), role };
@@ -84041,16 +84064,37 @@ var SwitchboardServer = class {
       if (role === FRONT_DESK_ROLE || this.#keptCount(role) === 0) {
         continue;
       }
-      const target = this.#roleTarget(role, true);
-      if (target?.session === void 0) {
+      const all = this.#takeHeld(roleHeldKey(role));
+      const offSandbox = all.filter((text9) => keepsOffSandbox(text9));
+      const held = all.filter((text9) => !keepsOffSandbox(text9));
+      const batches = [
+        { items: held, target: held.length === 0 ? void 0 : this.#roleTarget(role, true) },
+        {
+          items: offSandbox,
+          target: offSandbox.length === 0 ? void 0 : this.#roleTarget(role, true, void 0, true)
+        }
+      ];
+      let delivered = 0;
+      for (const { items, target } of batches) {
+        if (items.length === 0) {
+          continue;
+        }
+        if (target?.session === void 0) {
+          for (const text9 of items) {
+            this.#holdText(roleHeldKey(role), text9);
+          }
+          continue;
+        }
+        for (const session of [target.session, ...target.also ?? []]) {
+          this.#deliverHeldItems(items, session, `role ${role}`, void 0, role);
+        }
+        delivered += items.length;
+      }
+      if (delivered === 0) {
         continue;
       }
-      const held = this.#takeHeld(roleHeldKey(role));
       this.#offlineTold.delete(roleHeldKey(role));
-      for (const session of [target.session, ...target.also ?? []]) {
-        this.#deliverHeldItems(held, session, `role ${role}`, void 0, role);
-      }
-      this.#log(`role ${role}: ${held.length} kept message(s) delivered`);
+      this.#log(`role ${role}: ${delivered} kept message(s) delivered`);
     }
   }
   /** Whether some attached session ever held a role: in memory, else the store's record. */
@@ -84494,6 +84538,16 @@ var SwitchboardServer = class {
       }
       if ("heldEvent" in parsed) {
         let event = parsed.heldEvent;
+        if (event.type === "watch-event" && event.watch.noSandbox === true && this.#sandboxOf(session.sessionId) !== void 0) {
+          if (role !== void 0) {
+            this.#holdText(roleHeldKey(role), text9);
+          } else {
+            this.#log(
+              `a ${event.watch.source} watch event held for ${from} was kept from a sandbox`
+            );
+          }
+          continue;
+        }
         if (event.type === "session-message") {
           const original = event;
           const given = this.#filesFor(session.sessionId, original);
@@ -85579,6 +85633,10 @@ var SwitchboardServer = class {
    * is attached; anything else, or when it is gone, to the front desk.
    */
   notifyAttached(event) {
+    if (event.type === "watch-event" && event.watch.identity !== void 0) {
+      this.#toIdentity(event.watch.identity, event);
+      return;
+    }
     if (BROADCAST_EVENTS.has(event.type)) {
       const all = this.#attachments.attachedAll();
       for (const attached of all) {
@@ -85591,7 +85649,12 @@ var SwitchboardServer = class {
     }
     const key = this.#originOf(event);
     let origin = key === void 0 ? void 0 : this.#madeByTarget(key);
-    let target = this.#routeTarget(routedNamesOf(event), FAN_OUT_EVENTS.has(event.type));
+    let target = this.#routeTarget(
+      routedNamesOf(event),
+      FAN_OUT_EVENTS.has(event.type),
+      void 0,
+      event.type === "watch-event" && event.watch.noSandbox === true
+    );
     if (event.type === "widget-query" && origin?.session === void 0) {
       origin = void 0;
     }
@@ -87005,6 +87068,19 @@ var SwitchboardServer = class {
       this.#hold(to.identity, { heldEvent: { ...delivered, held: true } });
     }
     return delivered;
+  }
+  /**
+   * An event for one session by its identity (an extension's watch it holds itself): written
+   * to it while attached, else held for it, whatever its offline rule says, so no other
+   * session gets what was meant for it.
+   */
+  #toIdentity(identity, event) {
+    const live = this.#attachedUnder(identity, "");
+    if (live !== void 0) {
+      this.#write(live.connection, { type: "event", event });
+    } else {
+      this.#hold(identity, { heldEvent: event });
+    }
   }
   /**
    * Makes one model call on a capable runner (docs/design/model-tools.md#picking-runners): the
@@ -93827,6 +93903,15 @@ var SwitchboardServer = class {
     this.#write(connection, response);
   }
   #write(connection, message) {
+    if (message.type === "event" && message.event.type === "watch-event" && message.event.watch.noSandbox === true) {
+      const sessionId = this.#sessionOfConnection(connection);
+      if (sessionId !== void 0 && this.#sandboxOf(sessionId) !== void 0) {
+        this.#log(
+          `a ${message.event.watch.source} watch event was kept from sandbox session ${sessionId}`
+        );
+        return;
+      }
+    }
     if (message.type === "event") {
       const trace = this.#options.telemetry?.tracer.currentContext();
       if (trace !== void 0 && message.traceparent === void 0) {

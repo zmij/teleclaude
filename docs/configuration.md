@@ -859,6 +859,7 @@ telegram:
         debounce: 1m # optional: a conversation is extracted once quiet this long (90s, 2m, 1h); default 1m
         idle-after: 7d # optional: an until-closed concern ends when its conversation is idle this long; default 7d
         transcribe-live: false # optional: true transcribes the voice and video notes collected live, one at a time, before they are read (needs transcribe:; does nothing without it); see docs/knowledge.md#voice-notes; default false
+        watch-min-score: 0.75 # optional: the score a concern watch's partial text match needs (a shared reference, or every word of the watch's text, matches without it); above 0, up to 5; provisional; default 0.75
         spam: # optional: the bot-wide spam settings (docs/knowledge.md#strangers-messages)
           routing: true # optional: screen strangers' messages on every path that hands them to a model outside knowledge (tag and topic watches, dms: helpers, the front desk, routed secretary chats), and offer 🚫 Spam on access requests; needs no project; true for the defaults below; default off
           # routing: # the long form
@@ -874,7 +875,17 @@ telegram:
           default: # every chat no other project names; takes no chats
             collect: [addressed, watch, agent] # optional: any of all, addressed, watch, agent, secretary (the owner's secretary-mode chats: never part of all, one project at most); default [addressed, watch, agent]
             max-kinds: 16 # optional: the vocabulary's cap (1-64); nothing is proposed past it; default 16
-            exclude-categories: ["one-time codes and passwords"] # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
+            exclude-categories: # optional: content categories, in your words, whose concerns are refused (the model's judgement); none built in; default none
+              - "one-time codes and passwords" # refused
+              - { category: "travel plans", action: flag } # optional action: refuse (the default) or flag (refused, and you get a notice naming the project, the category and the conversation, never the text)
+            watches: # optional: concern watches held by roles (docs/knowledge.md#concern-watches); default none
+              releases: # the watch's name (a-z, 0-9, - and _)
+                role: dev # required: whoever holds the role gets the events; a role the bot defines
+                text: "release process" # text, references or parties: at least one
+                kinds: [decision] # optional: rank these kinds higher, never a filter
+                references: [{ kind: directory, uri: scripts }] # optional: a shared reference matches on its own
+                parties: [{ kind: session, id: "<identity>" }] # optional: only concerns with one of these parties
+                on: [new, superseded] # optional: any of new, superseded, ended; default [new, superseded]
             kinds: # the vocabulary: none built in; adopted proposals are written here
               decision: { description: "A design choice made", lifetime: until-superseded } # lifetime: judged (default), until-superseded, until-closed, or an age such as 30d; max-age (optional, not with an age): also ended once not seen this long, such as 90d; default none
           family:

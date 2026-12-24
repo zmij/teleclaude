@@ -7946,6 +7946,9 @@ function defineExtension(definition) {
 }
 __name(defineExtension, "defineExtension");
 
+// src/shared/ndjson.ts
+var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
+
 // src/shared/watch.ts
 var GITHUB_EVENTS = [
   "issue-opened",
@@ -7977,6 +7980,10 @@ var DEFAULT_WATCH_INTERVAL_MS = 5 * 60 * 1e3;
 var MIN_WATCH_INTERVAL_MS = 60 * 1e3;
 var GITHUB_ANONYMOUS_LIMIT_PER_HOUR = 60;
 var DEFAULT_GITHUB_BUDGET_PER_HOUR = 50;
+var MAX_QUEUED_WATCH_EVENTS = 100;
+var MAX_WATCHED_EVENT_LENGTH = Math.floor(
+  DEFAULT_MAX_LINE_LENGTH / (MAX_QUEUED_WATCH_EVENTS + 1)
+);
 function isPolled(watch) {
   return watch.source !== "webhook";
 }
@@ -9540,9 +9547,6 @@ function parseEntry(entry, at, helpers) {
   }
 }
 __name(parseEntry, "parseEntry");
-
-// src/shared/ndjson.ts
-var DEFAULT_MAX_LINE_LENGTH = 1024 * 1024;
 
 // src/shared/telemetry/otlp.ts
 var SEVERITY = { debug: 5, info: 9, warn: 13, error: 17 };
