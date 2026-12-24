@@ -83,8 +83,11 @@ export interface InlineConfig {
   groupUsers: boolean;
   /** How long an answer is cached, by us and by Telegram (ms). */
   cacheMs: number;
-  /** Answer the empty query with the keyword menu (default no). */
-  menu: boolean;
+  /**
+   * The empty query: `true` the keyword menu, `false` an empty answer (the
+   * default), or a handler's keyword, run with an empty argument as if typed.
+   */
+  menu: boolean | string;
   /** `triage`: the triage model maps a query whose first word is no keyword to one (default `keywords`). */
   discovery: InlineDiscovery;
   /** Handlers by keyword (lower case), in config order. */
@@ -153,7 +156,10 @@ export function parseInlineConfig(
     throw new Error(`${where}.feedback must be one of ${INLINE_FEEDBACK_VALUES.join(", ")}`);
   }
   const groupUsers = flag(map["group-users"], `${where}.group-users`);
-  const menu = flag(map.menu, `${where}.menu`);
+  const menu = map.menu ?? false;
+  if (typeof menu !== "boolean" && (typeof menu !== "string" || !INLINE_KEYWORD.test(menu))) {
+    throw new Error(`${where}.menu must be true, false or the keyword of a handler`);
+  }
   const cacheMs =
     map.cache === undefined ? DEFAULT_INLINE_CACHE_MS : parseCache(map.cache, `${where}.cache`);
   if (map.discovery !== undefined && map.discovery !== "keywords" && map.discovery !== "triage") {
@@ -172,6 +178,11 @@ export function parseInlineConfig(
   }
   if (handlers.size === 0 && options.allowEmpty !== true) {
     throw new Error(`${where}.handlers must name at least one handler`);
+  }
+  // With allowEmpty, handlers may still come from commands' inline keywords:
+  // the caller checks the menu's keyword once they are in (checkInlineMenu).
+  if (options.allowEmpty !== true) {
+    checkInlineMenu({ menu, handlers }, where);
   }
   const fallback = map.default;
   if (fallback !== undefined && fallback !== "none") {
@@ -203,6 +214,18 @@ export function parseInlineConfig(
     ...(typeof fallback === "string" && fallback !== "none" && { default: fallback }),
     stickerStash,
   };
+}
+
+/** Refuses a `menu:` keyword that names no handler. */
+export function checkInlineMenu(
+  config: Pick<InlineConfig, "menu" | "handlers">,
+  where: string,
+): void {
+  if (typeof config.menu === "string" && !config.handlers.has(config.menu)) {
+    throw new Error(
+      `${where}.menu: ${config.menu} is not the keyword of a handler (menu must be true, false or a handler's keyword)`,
+    );
+  }
 }
 
 function parseHandler(keyword: string, value: unknown, where: string): InlineHandler {

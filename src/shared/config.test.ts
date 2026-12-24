@@ -123,6 +123,16 @@ describe("parseConfig", () => {
       expect(merged?.handlers.get("kitty")).toMatchObject({ type: "command", command: "cat" });
     });
 
+    it("takes a handler's keyword, a command's too, for the empty query", () => {
+      const named = parseConfig(
+        bot(`${cat("        inline: kitty\n")}    inline:\n      menu: kitty\n`),
+      ).bots.get("a")?.inline;
+      expect(named?.menu).toBe("kitty");
+      expect(() =>
+        parseConfig(bot(`${cat("        inline: kitty\n")}    inline:\n      menu: dog\n`)),
+      ).toThrow(/inline\.menu: dog is not the keyword of a handler/);
+    });
+
     it("takes a handler's env: names, and refuses bad ones", () => {
       const env = (list: string) =>
         bot(

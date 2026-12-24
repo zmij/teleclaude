@@ -201,6 +201,46 @@ describe("InlineService", () => {
     });
   });
 
+  it("answers the empty query with the handler menu: names, as if its keyword was typed", async () => {
+    const t = setup({ ...CONFIG, menu: "link", default: "app" });
+    await t.query(PAL, "");
+    await t.query(PAL, "  ");
+    expect(ids(t.answers[0]?.answer)).toEqual(["link:0", "link:1"]);
+    expect(t.answers[1]?.answer).toEqual(t.answers[0]?.answer);
+    expect(t.service.summary()).toMatchObject({
+      menu: "link",
+      counts: { answered: { link: 2 } },
+    });
+    expect(t.records[0]?.attributes).toMatchObject({ handler: "link", outcome: "answered" });
+    // default: still only answers queries whose first word is no keyword.
+    await t.query(PAL, "docs");
+    expect(t.service.summary().counts.answered).toEqual({ link: 2, app: 1 });
+    // A chosen result counts for the handler, not the menu.
+    await t.service.onUpdate({
+      kind: "chosen",
+      resultId: "link:1",
+      query: "",
+      from: { id: PAL, isBot: false },
+    });
+    expect(t.service.summary().counts.chosen).toEqual({ link: 1 });
+  });
+
+  it("answers the empty query empty when the person may not use the handler menu: names", async () => {
+    const t = setup({ ...CONFIG, menu: "secret" });
+    await t.query(PAL, "");
+    await t.query(OWNER, "");
+    await t.query(STRANGER, "");
+    expect(t.answers.map((a) => a.answer)).toEqual([
+      { results: [], cacheTime: 30 },
+      expect.objectContaining({ results: [expect.objectContaining({ id: "secret:0" })] }),
+      { results: [], cacheTime: STRANGER_CACHE_SECONDS },
+    ]);
+    expect(t.service.summary().counts).toMatchObject({
+      answered: { "(empty)": 1, secret: 1 },
+      strangers: 1,
+    });
+  });
+
   it("caches answers per person, query and offset", async () => {
     const t = setup();
     await t.query(PAL, "cat");
@@ -405,6 +445,33 @@ describe("InlineService", () => {
       });
       await t.query(PAL, "cat");
       expect(t.answers[0]?.answer).toEqual({ results: [], cacheTime: 0 });
+    });
+
+    it("runs the command with an empty argument for the empty query when menu: names it", async () => {
+      const asked: InlineCommandQuery[] = [];
+      const posted: InlineCommandChosen[] = [];
+      const t = setup(
+        { ...RAW, menu: "cat" },
+        {
+          command: async (_handler, query) => {
+            asked.push(query);
+            return { results: [{ type: "sticker", id: "s1", sticker_file_id: "F" }], cacheTime: 0 };
+          },
+          chosen: (_handler, chosen) => posted.push(chosen),
+        },
+      );
+      await t.query(PAL, "");
+      expect(asked).toEqual([
+        { from: { id: PAL, isBot: false }, argument: "", offset: "", chatType: "private" },
+      ]);
+      expect(ids(t.answers[0]?.answer)).toEqual(["cat:s1"]);
+      await t.service.onUpdate({
+        kind: "chosen",
+        resultId: "cat:s1",
+        query: "",
+        from: { id: PAL, isBot: false },
+      });
+      expect(posted).toEqual([{ from: { id: PAL, isBot: false }, result: "s1", argument: "" }]);
     });
 
     it("hands a posted result to the command, with its own id", async () => {

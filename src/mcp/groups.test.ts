@@ -51,6 +51,30 @@ describe("inline", () => {
       bot: "b",
     });
   });
+
+  it("names the handler the empty query runs", async () => {
+    const h = context(
+      { bot: "b", chatId: 1 },
+      {
+        ok: true,
+        inline: {
+          username: "b",
+          on: true,
+          configured: {
+            handlers: [{ keyword: "w", type: "wiki", access: "all" }],
+            counts: { answered: {}, chosen: {}, people: 0, strangers: 0 },
+            cacheSeconds: 30,
+            menu: "w",
+            groupUsers: false,
+          },
+        },
+      },
+    );
+    const result = await inlineTool(h.context).call({ action: "status" });
+    expect(result.text?.split("\n")[1]).toBe(
+      "Handlers (cache 30s, the empty query runs w, group-only people out, default none):",
+    );
+  });
 });
 
 describe("all_watch", () => {

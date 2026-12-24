@@ -3495,7 +3495,8 @@ export interface InlineState {
 export interface InlineConfigured {
   handlers: { keyword: string; type: string; access: string; description?: string }[];
   default?: string;
-  menu: boolean;
+  /** true: the keyword menu; a keyword: that handler answers the empty query. */
+  menu: boolean | string;
   /** `triage`: the triage model maps unknown first words to keywords. */
   discovery?: "keywords" | "triage";
   groupUsers: boolean;
