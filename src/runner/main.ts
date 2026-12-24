@@ -42,6 +42,7 @@ import {
   DEFAULT_FACTS,
   DEFAULT_RUNNER_STALL,
   defaultConfigPath,
+  invalidBotError,
   loadConfig,
   parseConfig,
   type RunnerStall,
@@ -56,8 +57,9 @@ import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
 import type { ModelFacts } from "../shared/model-calls.js";
-import { runtimeDir } from "../shared/paths.js";
+import { botPaths, runtimeDir } from "../shared/paths.js";
 import { type ExtensionAnswer, RUNNER_LINK_KEY } from "../shared/protocol.js";
+import { restartSwitchboard } from "../shared/restart.js";
 import { sandboxSocketPath } from "../shared/sandboxes.js";
 import type { SettingsReport } from "../shared/settings.js";
 import { DEFAULT_RELAY_COMMAND, groupId, ownGroups } from "../shared/share.js";
@@ -212,6 +214,7 @@ import {
   type SupervisorDeps,
   supervise,
 } from "./supervisor.js";
+import { runSwitchboard } from "./switchboard.js";
 import {
   runnerTracer,
   sandboxTracer,
@@ -2438,6 +2441,9 @@ async function commandTracing(
     case "envoy":
       // The envoy's bundle writes its own spans (`cli` for its commands, `envoy` for the envoy).
       return undefined;
+    case "switchboard":
+      // The switchboard writes its own telemetry.
+      return undefined;
     case "mcp": {
       if (parsed.mcp.action === "list") {
         return undefined;
@@ -2657,6 +2663,10 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
     case "envoy":
       // Its environment passes on the span it was started for, if any (TRACEPARENT).
       return runEnvoyCommand(parsed.args);
+    case "switchboard":
+      // grammY's fetch loads node's deprecated punycode: no warning in the service's log.
+      process.noDeprecation = true;
+      return runSwitchboard(parsed.bot);
     case "migrate":
       return migrate(parsed.migrate, migrateDeps());
     case "join": {
@@ -2781,6 +2791,41 @@ function serviceDeps(): ServiceDeps {
     },
     ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo }),
     setUpCodex: (dryRun) => setUpCodex(proxyDeps(), dryRun),
+    switchboardBot: async (name) => {
+      const config = await loadConfig(defaultConfigPath());
+      const invalid = invalidBotError(config, name);
+      if (invalid !== undefined) {
+        throw invalid;
+      }
+      const bot = config.bots.get(name);
+      if (bot === undefined) {
+        throw new Error(
+          `no bot "${name}" is configured; configured: ${[...config.bots.keys()].join(", ")}`,
+        );
+      }
+      if (bot.remote !== undefined) {
+        throw new Error(`${name} is a remote bot: its switchboard is its owner's to run`);
+      }
+      return { name: bot.name, fileKey: bot.fileKey };
+    },
+    handOver: async (name) => {
+      const config = await loadConfig(defaultConfigPath());
+      const bot = config.bots.get(name);
+      if (bot === undefined) {
+        return `no bot ${name}: nothing to hand over`;
+      }
+      try {
+        const outcome = await restartSwitchboard(botPaths(bot.fileKey), {
+          sessionId: "ctl",
+          reason: "handing over to its service",
+        });
+        return outcome.stopped === "not-running"
+          ? `no switchboard of ${name} was running`
+          : `the switchboard of ${name} that was running stopped (${outcome.stopped}); the service takes over`;
+      } catch (error) {
+        return `the running switchboard of ${name} did not stop (${(error as Error).message}); the service takes over once it exits`;
+      }
+    },
     out: (text) => process.stdout.write(text),
     err: (line) => process.stderr.write(`${line}\n`),
   };

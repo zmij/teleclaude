@@ -197,8 +197,6 @@ describe("switchboard IPC: timers", () => {
       },
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => allowed.has(chatId),
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessions: store.sessions,
       handOffsDir: path.join(dir, "hand-offs"),
       timers,

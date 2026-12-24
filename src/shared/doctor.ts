@@ -464,6 +464,15 @@ async function checkStartupLog(file: string, now: number): Promise<DoctorCheck> 
  */
 function checkScope(bot: BotConfig, status: StatusResult, deps: DoctorDeps): DoctorCheck {
   const name = "switchboard scope";
+  if (status.service === true) {
+    return {
+      name,
+      status: "pass",
+      bot: bot.name,
+      detail:
+        "runs as its service (teleclaude service install --switchboard): up with or without sessions",
+    };
+  }
   if (status.scope !== undefined) {
     return { name, status: "pass", bot: bot.name, detail: `runs in ${status.scope}` };
   }

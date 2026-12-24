@@ -13,6 +13,31 @@
  */
 import path from "node:path";
 import { isTransientDir, LAUNCHER_MARKER, launcherPath } from "../shared/cli-launcher.js";
+import {
+  launchdLabel,
+  launchdPlistPath,
+  PLIST_MARKER_KEY,
+  SERVICE_MARKER,
+  SWITCHBOARD_SERVICE_PREFIX,
+  switchboardServiceName,
+  systemdUnitName,
+  systemdUnitPath,
+  UNIT_MARKER_KEY,
+} from "../shared/switchboard-service.js";
+
+export {
+  launchdLabel,
+  launchdPlistPath,
+  PLIST_MARKER_KEY,
+  SERVICE_MARKER,
+  switchboardServiceName,
+  systemdUnitName,
+  systemdUnitPath,
+  UNIT_MARKER_KEY,
+};
+
+/** The Codex proxy's service (docs/codex.md): no session's service may take its name. */
+export const PROXY_SERVICE_NAME = "proxy";
 
 export const SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"] as const;
 export type ServiceAction = (typeof SERVICE_ACTIONS)[number];
@@ -31,6 +56,11 @@ export interface ServiceArgs {
   path?: string;
   /** --remote-control: run `claude remote-control` instead of the runner. */
   remoteControl: boolean;
+  /**
+   * --switchboard: the bot's switchboard (`--bot`) instead of a session: installed as
+   * `switchboard-<bot>`, and named so by status, restart and uninstall.
+   */
+  switchboard?: boolean;
   /** --dry-run: print the file and the commands, change nothing. */
   dryRun: boolean;
   /**
@@ -41,21 +71,6 @@ export interface ServiceArgs {
   /** After `--`: claude's arguments (the runner passes them on after its own `--`). */
   extraArgs: string[];
 }
-
-/** The Codex proxy's service (docs/codex.md): no session's service may take its name. */
-export const PROXY_SERVICE_NAME = "proxy";
-
-/** The line that marks a unit or plist as written here: only such a file is replaced or removed. */
-export const SERVICE_MARKER = "written by teleclaude service install";
-
-/**
- * The plist key that marks a launchd agent as ours. Unlike the comment, it survives
- * an edit with PlistBuddy, plutil or Xcode (launchd ignores keys it doesn't know).
- */
-export const PLIST_MARKER_KEY = "TeleclaudeService";
-
-/** The same for a systemd unit: an X- key in [Unit], which systemd allows and keeps. */
-export const UNIT_MARKER_KEY = "X-Teleclaude-Service";
 
 /** What the service runs, and how. */
 export interface ServiceSpec {
@@ -72,6 +87,18 @@ export interface ServiceSpec {
    * claude itself and exits only when stopped or broken) or `on-failure`.
    */
   restart: "always" | "on-failure";
+  /**
+   * systemd: `Restart=always` too (the runner's units keep on-failure, which their
+   * tests settled on). A switchboard's: it exits 0 when asked to restart.
+   */
+  systemdRestartAlways?: boolean;
+  /** Seconds before the service manager starts it again (default 15). */
+  restartSec?: number;
+  /**
+   * systemd: SIGTERM to the main process only (`KillMode=mixed`), which passes it on to
+   * its child, so the child isn't signalled twice; the rest get SIGKILL after the timeout.
+   */
+  killMainOnly?: boolean;
   /** macOS: the log files. */
   logs?: { out: string; err: string };
 }
@@ -91,22 +118,6 @@ export function serviceNameOf(folder: string): string {
     .replace(/^[^A-Za-z0-9]+/, "")
     .slice(0, 64);
   return cleaned === "" ? "session" : cleaned;
-}
-
-export function systemdUnitName(name: string): string {
-  return `teleclaude-${name}.service`;
-}
-
-export function systemdUnitPath(home: string, name: string): string {
-  return path.join(home, ".config", "systemd", "user", systemdUnitName(name));
-}
-
-export function launchdLabel(name: string): string {
-  return `com.teleclaude.${name}`;
-}
-
-export function launchdPlistPath(home: string, name: string): string {
-  return path.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
 }
 
 export function launchdLogs(home: string, name: string): { out: string; err: string } {
@@ -166,9 +177,11 @@ export function systemdUnit(spec: ServiceSpec): string {
     ...spec.env.map(([key, value]) => systemdEnvironment(key, value)),
     `ExecStart=${spec.command.map(systemdWord).join(" ")}`,
     // The runner exits by itself only when stopped (0) or broken; either way
-    // on-failure is what the tested units use, and `always` would fight `stop`.
-    "Restart=on-failure",
-    "RestartSec=15",
+    // on-failure is what the tested units use. A switchboard exits 0 when asked to
+    // restart (a newer build's handover, /teleclaude restart): always.
+    `Restart=${spec.systemdRestartAlways === true ? "always" : "on-failure"}`,
+    `RestartSec=${spec.restartSec ?? 15}`,
+    ...(spec.killMainOnly === true ? ["KillMode=mixed"] : []),
     "",
     "[Install]",
     "WantedBy=default.target",
@@ -216,7 +229,7 @@ export function launchdPlist(spec: ServiceSpec): string {
       ? ["  <true/>"]
       : ["  <dict>", "    <key>SuccessfulExit</key>", "    <false/>", "  </dict>"]),
     "  <key>ThrottleInterval</key>",
-    "  <integer>15</integer>",
+    `  <integer>${spec.restartSec ?? 15}</integer>`,
   ];
   if (spec.logs !== undefined) {
     lines.push(
@@ -381,6 +394,16 @@ export interface ServiceDeps {
    * could not be installed (a failed sign-in is only a warning).
    */
   setUpCodex: (dryRun: boolean) => Promise<boolean>;
+  /**
+   * The configured bot a switchboard service is for: its canonical name and file key
+   * (`test.mybot` on the test server); throws when there is no such local bot.
+   */
+  switchboardBot?: (name: string) => Promise<{ name: string; fileKey: string }>;
+  /**
+   * Asks the bot's running switchboard, if one answers, to shut down so its service takes
+   * over (a graceful restart request); what happened, for the output.
+   */
+  handOver?: (bot: string) => Promise<string>;
   out: (text: string) => void;
   err: (line: string) => void;
 }
@@ -400,13 +423,23 @@ export async function service(args: ServiceArgs, deps: ServiceDeps): Promise<num
   }
   switch (args.action) {
     case "install":
-      return install(args, manager, deps);
+      return args.switchboard === true
+        ? installSwitchboard(args, manager, deps)
+        : install(args, manager, deps);
     case "list":
       return list(manager, deps);
     case "status":
     case "restart":
     case "uninstall": {
-      const name = args.name as string;
+      let name = args.name as string;
+      if (args.switchboard === true) {
+        const bot = await switchboardBotOf(args, deps);
+        if (!bot.ok) {
+          deps.err(`teleclaude service ${args.action}: ${bot.message}`);
+          return 2;
+        }
+        name = switchboardServiceName(bot.fileKey);
+      }
       const file = serviceFile(manager, deps.home, name);
       const text = await deps.readFile(file);
       if (text === undefined) {
@@ -426,6 +459,114 @@ export async function service(args: ServiceArgs, deps: ServiceDeps): Promise<num
       return uninstall(name, file, manager, deps, args.dryRun);
     }
   }
+}
+
+/** The bot `--switchboard --bot` names, as the config has it. */
+async function switchboardBotOf(
+  args: ServiceArgs,
+  deps: ServiceDeps,
+): Promise<{ ok: true; name: string; fileKey: string } | { ok: false; message: string }> {
+  if (args.bot === undefined) {
+    return { ok: false, message: "--switchboard needs --bot <bot>" };
+  }
+  if (deps.switchboardBot === undefined) {
+    return { ok: false, message: "the bots' config can't be read here" };
+  }
+  try {
+    return { ok: true, ...(await deps.switchboardBot(args.bot)) };
+  } catch (error) {
+    return { ok: false, message: (error as Error).message };
+  }
+}
+
+/** Seconds before a switchboard's service is started again after it exits. */
+export const SWITCHBOARD_RESTART_SEC = 5;
+
+/**
+ * Installs the bot's switchboard as a service (`--switchboard --bot <bot>`): it runs
+ * `teleclaude switchboard --bot <bot>` through the launcher, which follows plugin updates,
+ * at boot or login and whether or not a session is attached, and is started again when it
+ * exits (a restart request exits 0). A switchboard already running for the bot is asked to
+ * hand over, so the service's takes over at once.
+ */
+async function installSwitchboard(
+  args: ServiceArgs,
+  manager: Manager,
+  deps: ServiceDeps,
+): Promise<number> {
+  const bot = await switchboardBotOf(args, deps);
+  if (!bot.ok) {
+    deps.err(`teleclaude service install: ${bot.message}`);
+    return 2;
+  }
+  const teleclaude = await deps.teleclaudeCommand();
+  if (!teleclaude.ok) {
+    deps.err(`teleclaude service install: ${teleclaude.message}`);
+    return 2;
+  }
+  const name = switchboardServiceName(bot.fileKey);
+  if (!validServiceName(name)) {
+    deps.err(`teleclaude service install: "${name}" can't be a service name`);
+    return 2;
+  }
+  const spec: ServiceSpec = {
+    name,
+    description: `teleclaude: the switchboard of ${bot.name}`,
+    workingDir: deps.home,
+    command: [...teleclaude.argv, "switchboard", "--bot", bot.name],
+    env: [
+      ["PATH", await pathFor(args, deps)],
+      ["TELECLAUDE_SERVICE", manager],
+    ],
+    restart: "always",
+    systemdRestartAlways: true,
+    restartSec: SWITCHBOARD_RESTART_SEC,
+    killMainOnly: true,
+  };
+  if (manager === "launchd") {
+    spec.logs = launchdLogs(deps.home, name);
+  }
+  const handOver = async () => {
+    if (args.dryRun) {
+      deps.out(`would ask a switchboard of ${bot.name} that runs now to hand over\n`);
+      return;
+    }
+    if (deps.handOver !== undefined) {
+      deps.out(`${await deps.handOver(bot.name)}\n`);
+    }
+  };
+  if (!(await writeService(spec, manager, deps, args.dryRun, handOver))) {
+    return 1;
+  }
+  if (args.dryRun) {
+    return 0;
+  }
+  deps.out(
+    `the switchboard of ${bot.name} runs as this service: it starts at ${manager === "systemd" ? "boot (with linger) or login" : "login"} and is started again when it exits; sessions start it through the service\n`,
+  );
+  return 0;
+}
+
+/** The service's PATH: --path as given, else made small (see servicePath). */
+async function pathFor(args: ServiceArgs, deps: ServiceDeps): Promise<string> {
+  if (args.path !== undefined) {
+    return args.path;
+  }
+  const nodeDir = await deps.nodeDir();
+  const claude = await deps.claudePath();
+  const existing = new Set<string>();
+  for (const dir of servicePathCandidates(deps.home, deps.platform)) {
+    if (await deps.exists(dir)) {
+      existing.add(dir);
+    }
+  }
+  return servicePath({
+    home: deps.home,
+    platform: deps.platform,
+    nodeDir,
+    claudeDir: claude === undefined ? undefined : path.dirname(claude),
+    exists: (dir) => existing.has(dir),
+  });
 }
 
 /** XML text's entities, as a plist writes them. */
@@ -498,24 +639,7 @@ async function buildSpec(
 ): Promise<
   { ok: true; spec: ServiceSpec; codexInConfig: boolean } | { ok: false; message: string }
 > {
-  let pathValue = args.path;
-  if (pathValue === undefined) {
-    const nodeDir = await deps.nodeDir();
-    const claude = await deps.claudePath();
-    const existing = new Set<string>();
-    for (const dir of servicePathCandidates(deps.home, deps.platform)) {
-      if (await deps.exists(dir)) {
-        existing.add(dir);
-      }
-    }
-    pathValue = servicePath({
-      home: deps.home,
-      platform: deps.platform,
-      nodeDir,
-      claudeDir: claude === undefined ? undefined : path.dirname(claude),
-      exists: (dir) => existing.has(dir),
-    });
-  }
+  const pathValue = await pathFor(args, deps);
   // TELECLAUDE_SERVICE: the session's `service` fact (docs/design/session-metadata.md).
   const env: [string, string][] = [
     ["PATH", pathValue],
@@ -579,6 +703,12 @@ async function buildSpec(
     return {
       ok: false,
       message: `"${name}" can't be a service name: letters, digits, ".", "_" and "-", starting with a letter or digit`,
+    };
+  }
+  if (name.startsWith(SWITCHBOARD_SERVICE_PREFIX)) {
+    return {
+      ok: false,
+      message: `"${name}": names starting with ${SWITCHBOARD_SERVICE_PREFIX} are switchboards' (--switchboard); give the session another --name`,
     };
   }
   if (name === PROXY_SERVICE_NAME) {
@@ -671,6 +801,8 @@ export async function writeService(
   manager: Manager,
   deps: ServiceDeps,
   dryRun: boolean,
+  /** Runs once the service is enabled, before it is (re)started. */
+  beforeStart?: () => Promise<void>,
 ): Promise<boolean> {
   const file = serviceFile(manager, deps.home, spec.name);
   const existing = await deps.readFile(file);
@@ -689,8 +821,8 @@ export async function writeService(
   }
   const ok =
     manager === "systemd"
-      ? await installSystemd(spec, deps, dryRun)
-      : await installLaunchd(spec, file, deps, dryRun);
+      ? await installSystemd(spec, deps, dryRun, beforeStart)
+      : await installLaunchd(spec, file, deps, dryRun, beforeStart);
   if (!ok) {
     return false;
   }
@@ -719,9 +851,13 @@ async function installSystemd(
   spec: ServiceSpec,
   deps: ServiceDeps,
   dryRun: boolean,
+  beforeStart?: () => Promise<void>,
 ): Promise<boolean> {
   const unit = systemdUnitName(spec.name);
   for (const args of [["daemon-reload"], ["enable", unit], ["restart", unit]]) {
+    if (args[0] === "restart") {
+      await beforeStart?.();
+    }
     const result = await step(deps, dryRun, "systemctl", ["--user", ...args]);
     if (result.code !== 0) {
       return false;
@@ -747,6 +883,7 @@ async function installLaunchd(
   file: string,
   deps: ServiceDeps,
   dryRun: boolean,
+  beforeStart?: () => Promise<void>,
 ): Promise<boolean> {
   const domain = `gui/${deps.uid}`;
   const target = `${domain}/${launchdLabel(spec.name)}`;
@@ -759,6 +896,7 @@ async function installLaunchd(
     // Loaded: unload it, so the new plist is read; bootout stops it gracefully (SIGTERM).
     await step(deps, dryRun, "launchctl", ["bootout", target]);
   }
+  await beforeStart?.();
   // bootout returns before launchd has let go of the label; bootstrap fails (5) until then.
   let result: RunResult = { code: 1, stdout: "", stderr: "" };
   for (let attempt = 0; attempt < BOOTSTRAP_TRIES; attempt++) {
@@ -919,6 +1057,9 @@ async function uninstall(
   } else {
     await deps.removeFile(file);
     deps.out(`removed ${file}\n`);
+  }
+  if (name.startsWith(SWITCHBOARD_SERVICE_PREFIX)) {
+    deps.out("the switchboard is stopped; sessions start it again when they need it\n");
   }
   if (manager === "systemd") {
     await step(deps, dryRun, "systemctl", ["--user", "daemon-reload"]);

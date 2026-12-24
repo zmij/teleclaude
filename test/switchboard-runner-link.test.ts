@@ -42,8 +42,6 @@ describe("a runner's own link", () => {
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
     });
     await server.listen(socketPath);
   });

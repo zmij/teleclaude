@@ -148,8 +148,6 @@ describe("switchboard: the group watch (fan-out step 5)", () => {
       messenger,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || chatId < 0,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       roles: ROLES,
       ownMessages,
       sessions: store.sessions,

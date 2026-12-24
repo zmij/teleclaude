@@ -49,8 +49,6 @@ describe("a session on another host, through teleclaude relay", () => {
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       onShutdown: () => {},
       sessions: store.sessions,
       transfersDir: dir,

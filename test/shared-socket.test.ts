@@ -84,8 +84,6 @@ describe("a shared socket", () => {
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       onShutdown: () => {},
       sessions: store.sessions,
       sessionMessages: store.sessionMessages,
@@ -201,8 +199,6 @@ describe("a shared socket", () => {
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: () => true,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
     });
     await expect(
       other.listenShared({ socket: sharedSocket, group: "g" }, { groupId: async () => gid, uid }),
@@ -1021,8 +1017,6 @@ describe("opening the shared socket again", () => {
       messenger: new Quiet(),
       ownerChatId: OWNER_CHAT,
       canSendTo: () => true,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
     });
   });
 

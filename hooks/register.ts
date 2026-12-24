@@ -1143,6 +1143,8 @@ interface CtlResult {
     permissionRelay?: boolean;
     /** The systemd scope the switchboard runs in, if any. */
     scope?: string;
+    /** The switchboard runs as its service (teleclaude service install --switchboard). */
+    service?: true;
     /** The shared socket for sessions of other OS users (#225, step 12), if the bot shares it. */
     sharedSocket?: string;
     /** Why the configured shared socket is not open (the switchboard keeps trying). */

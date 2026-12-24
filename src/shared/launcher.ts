@@ -38,6 +38,12 @@ export interface LaunchOptions<C> {
    * `systemd-run --user --scope`); if systemd-run fails, start it directly.
    */
   scopeUnit?: string;
+  /**
+   * Start the switchboard through its service instead (`systemctl --user start <unit>`,
+   * `launchctl kickstart <target>`; see switchboard-service.ts): when that command
+   * succeeds, wait for the service's switchboard; when it fails, start one as above.
+   */
+  serviceStart?: readonly string[];
   spawn?: SpawnFn;
   /** What is started, in messages (default "the switchboard"). */
   what?: string;
@@ -92,10 +98,17 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
 
   let scoped = options.scopeUnit !== undefined;
   // Where this start's output begins in the log, to read systemd-run's own.
-  const logStart = scoped ? await logSize(options.logPath) : 0;
-  let current = await start(
-    scoped ? scopeCommand(options.scopeUnit as string, options.command) : options.command,
-  );
+  let logStart = 0;
+  const startOwn = async () => {
+    logStart = scoped ? await logSize(options.logPath) : 0;
+    return start(
+      scoped ? scopeCommand(options.scopeUnit as string, options.command) : options.command,
+    );
+  };
+  let viaService = options.serviceStart !== undefined && options.serviceStart.length > 0;
+  let current = viaService
+    ? await start(options.serviceStart as readonly string[])
+    : await startOwn();
   const fallBack = async (why: string) => {
     scoped = false;
     await note(`could not start ${what} in ${options.scopeUnit} (${why}); starting it directly`);
@@ -112,6 +125,14 @@ export async function connectOrStart<C>(options: LaunchOptions<C>): Promise<C> {
       // Keep waiting below.
     }
     const exited = current.exited;
+    if (viaService && exited !== undefined && exited.code !== 0) {
+      viaService = false;
+      await note(
+        `could not start ${what} through its service (${exited.spawnError ?? `${(options.serviceStart as readonly string[])[0]} exited with code ${exited.code}`}); starting it directly`,
+      );
+      current = await startOwn();
+      continue;
+    }
     if (exited !== undefined && exited.code !== 0 && !existing) {
       if (scoped && exited.spawnError !== undefined) {
         await fallBack(exited.spawnError);

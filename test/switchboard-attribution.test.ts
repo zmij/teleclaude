@@ -127,8 +127,6 @@ describe("switchboard: attribution of sessions' posts (docs/design/fan-out.md, s
       messenger,
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => chatId === OWNER_CHAT || chatId === OTHER_PERSON,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       sessionTopics,
       ownMessages,
       sessions: store.sessions,

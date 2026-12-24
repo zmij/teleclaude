@@ -45,8 +45,6 @@ describe("an envoy's link", () => {
       messenger,
       ownerChatId: OWNER,
       canSendTo: (chatId) => chatId === OWNER,
-      idleTimeoutMs: 60_000,
-      onIdle: () => {},
       envoyAccount: async () => account,
       envoyLogin: (name, login, step) => steps.push({ account: name, login, step }),
       envoyLinkClosed: (name, why) =>
