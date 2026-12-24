@@ -178,10 +178,12 @@ forgotten on upgrade: a command stashes them again (`op: "list"` comes back empt
 
 ## Mentions in groups
 
-With inline mode on, typing `@your_bot ` in a group switches the input into inline mode, but
-sending the text as typed still sends an ordinary message with a mention. With `default: none`,
-`@your_bot please look at this` matches no keyword and gets an empty answer, so the results panel
-stays empty and typing feels like a mention. The placeholder hints at the keywords.
+With inline mode on, any message that starts with `@your_bot ` switches the input into inline
+mode, in every chat; Telegram has no way to turn that off per chat, and an inline query tells the
+bot only the chat's type, not which chat it is. Sending the text as typed still sends an ordinary
+message with a mention, but the input stays in inline mode while it is typed, whatever the bot
+answers (an empty answer included). To mention the bot without it, start the message with a space
+(` @your_bot …`), put the mention later in the text, or reply to one of the bot's messages.
 
 ## Privacy and logs
 
