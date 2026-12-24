@@ -1,4 +1,4 @@
-import type { HealthCheck, HealthReport, HealthStatus } from "../shared/protocol.js";
+import type { HealthCheck, HealthReport, HealthStatus, WebhookState } from "../shared/protocol.js";
 
 /**
  * The switchboard's view of its own health: what it last heard from Telegram,
@@ -84,6 +84,11 @@ export interface HealthInput {
   startedAt: number;
   polling: boolean;
   activity: ActivitySnapshot;
+  /**
+   * By webhook (`telegram.updates: webhook`): the subscription as Telegram
+   * reports it, or why it couldn't be read. There is no heartbeat then.
+   */
+  webhook?: WebhookState | { error: string };
   /** Whether the store answered a trivial query. */
   storeOk: boolean;
   /** The transcription state, as status reports it. */
@@ -100,13 +105,40 @@ export function evaluateHealth(input: HealthInput): HealthReport {
   const add = (name: string, status: HealthStatus, detail: string) =>
     checks.push({ name, status, detail });
 
-  add(
-    "polling",
-    input.polling ? "ok" : "down",
-    input.polling ? "receiving Telegram updates" : "not polling Telegram",
-  );
+  if (input.webhook !== undefined) {
+    add(
+      "updates",
+      input.polling ? "ok" : "down",
+      input.polling
+        ? "receiving Telegram updates by webhook"
+        : "not subscribed to Telegram's updates (webhook)",
+    );
+    const webhook = input.webhook;
+    if ("error" in webhook) {
+      add("webhook", "degraded", `Telegram's webhook info could not be read: ${webhook.error}`);
+    } else if (!webhook.subscribed) {
+      add("webhook", "down", "Telegram delivers the bot's updates elsewhere, or nowhere");
+    } else {
+      const pending = `${webhook.pending} update(s) waiting at Telegram`;
+      const failed =
+        webhook.lastError !== undefined && input.now - webhook.lastError.at <= ERROR_WINDOW_MS;
+      add(
+        "webhook",
+        failed ? "degraded" : "ok",
+        failed && webhook.lastError !== undefined
+          ? `a delivery failed ${ago(input.now - webhook.lastError.at)} ago: ${webhook.lastError.message}; ${pending}`
+          : pending,
+      );
+    }
+  } else {
+    add(
+      "polling",
+      input.polling ? "ok" : "down",
+      input.polling ? "receiving Telegram updates" : "not polling Telegram",
+    );
+  }
 
-  if (input.polling) {
+  if (input.polling && input.webhook === undefined) {
     const since = input.activity.lastPollOkAt ?? input.startedAt;
     const age = input.now - since;
     add(

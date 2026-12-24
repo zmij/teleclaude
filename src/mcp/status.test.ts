@@ -39,6 +39,34 @@ describe("formatStatus", () => {
     expect(text).toContain("Permission relay: on for this bot");
   });
 
+  it("says when updates come by webhook, with Telegram's view of it", () => {
+    const status = {
+      polling: true,
+      attached: false,
+      updates: "webhook",
+      webhook: {
+        subscribed: true,
+        pending: 2,
+        lastError: { at: NOW - 60_000, message: "Connection refused" },
+      },
+    } as StatusResult;
+    const text = formatStatus({ bot: "b", running: true, status }, undefined, NOW);
+    expect(text).toContain("Telegram bot b: switchboard running, updates by webhook on.");
+    expect(text).toContain(
+      "Webhook: subscribed, 2 update(s) waiting at Telegram; the last failed delivery 60s ago: Connection refused.",
+    );
+    const elsewhere = formatStatus(
+      {
+        bot: "b",
+        running: true,
+        status: { ...status, webhook: { subscribed: false, pending: 0 } },
+      },
+      undefined,
+      NOW,
+    );
+    expect(elsewhere).toContain("Webhook: Telegram delivers the bot's updates elsewhere");
+  });
+
   it("names the connected session when it is another", () => {
     const status = { polling: false, attached: false, attachedLabel: "other" } as StatusResult;
     const text = formatStatus({ bot: "b", running: true, status }, undefined, NOW);

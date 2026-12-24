@@ -17,6 +17,11 @@ export interface WebhooksConfig {
   port: number;
   /** A path prefix every route sits under ("" for none), e.g. /tlc. */
   basePath: string;
+  /**
+   * What a tunnel serves the base path as (https, no trailing slash), where
+   * Telegram delivers the bot's updates with `telegram.updates: webhook`.
+   */
+  publicUrl?: string;
   /** GitHub's deliveries: the secret inline, or the file holding it (read when the listener starts). */
   github?: { secret: Secret; secretFile?: undefined } | { secretFile: string; secret?: undefined };
 }
@@ -26,6 +31,11 @@ export const LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
 
 /** The path GitHub delivers to, under the base path. */
 export const GITHUB_WEBHOOK_PATH = "/webhooks/github";
+/**
+ * The path Telegram delivers the bot's updates to, under the base path, when
+ * the bot takes them by webhook (`telegram.updates: webhook`).
+ */
+export const TELEGRAM_WEBHOOK_PATH = "/webhooks/telegram";
 /** A plain health check, under the base path: answers ok (for checking a tunnel). */
 export const HEALTH_PATH = "/health";
 
