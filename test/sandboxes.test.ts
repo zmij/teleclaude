@@ -794,6 +794,38 @@ describe("sandbox links", () => {
       await vi.waitFor(() => expect(messages(bob.events)).toHaveLength(1));
     });
 
+    it("never takes a watch's events that keep off sandboxes, by role or by identity", async () => {
+      await withRoles();
+      const front = await attach(ownerSocket, "front");
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      expect(alice.reply.roles?.held).toEqual(["dev"]);
+      const watchEvents = (events: SessionEvent[]) =>
+        events.filter((event) => event.type === "watch-event");
+      const concern = (summary: string, names: { role?: string; identity?: string }) =>
+        ({
+          type: "watch-event",
+          watch: { source: "concerns", target: "t", route: "agent", noSandbox: true, ...names },
+          event: { source: "concerns", target: "t", at: 1, summary },
+        }) as SessionEvent;
+      // The role's only holder is a sandbox: the work waits for another holder.
+      server.notifyAttached(concern("for dev", { role: "dev" }));
+      // By its identity: dropped at the sandbox's door.
+      server.notifyAttached(concern("for alice", { identity: alice.reply.identity?.id ?? "" }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(watchEvents(alice.events)).toHaveLength(0);
+      expect(watchEvents(front.events)).toHaveLength(0);
+      const dev = await attach(ownerSocket, "dev-1", { roles: ["dev"] });
+      await vi.waitFor(() => expect(JSON.stringify(watchEvents(dev.events))).toContain("for dev"));
+      expect(watchEvents(alice.events)).toHaveLength(0);
+      // Other watch events still reach a sandbox holding the role.
+      await dev.connection.request({ type: "detach", sessionId: "dev-1" });
+      server.notifyAttached({
+        ...concern("open", { role: "dev" }),
+        watch: { source: "github", target: "t", route: "agent", role: "dev" },
+      } as SessionEvent);
+      await vi.waitFor(() => expect(watchEvents(alice.events)).toHaveLength(1));
+    });
+
     it("never stands in for a role it does not hold", async () => {
       await withRoles();
       const front = await attach(ownerSocket, "front");

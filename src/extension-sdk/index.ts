@@ -1318,6 +1318,11 @@ export interface SourceWatch {
    * another session). Never with `session` or `role`; the route is `agent`.
    */
   identity?: string;
+  /**
+   * No sandbox session gets its events, whatever the route: a role's dispatch
+   * leaves its sandboxed holders out, and nothing reaches one by another way.
+   */
+  noSandbox?: boolean;
   /** Where a deterministic post goes, and where helpers may post. */
   chat?: number;
   topic?: number;

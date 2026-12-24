@@ -1367,6 +1367,16 @@ const BROADCAST_EVENTS: ReadonlySet<SessionEvent["type"]> = new Set([
 ]);
 
 /** The origin-routing key of an app a session published. */
+/** Whether a held item (its stored JSON) is a watch's event that no sandbox session may get. */
+function keepsOffSandbox(text: string): boolean {
+  try {
+    const item = JSON.parse(text) as { heldEvent?: RoutedEvent };
+    return item.heldEvent?.type === "watch-event" && item.heldEvent.watch.noSandbox === true;
+  } catch {
+    return false;
+  }
+}
+
 function appKey(appId: string): string {
   return `app:${appId}`;
 }
@@ -4031,9 +4041,11 @@ export class SwitchboardServer {
     names: RouteNames | undefined,
     fanOut: boolean,
     chosen?: string,
+    /** Work no sandbox session may take (a watch's `noSandbox`): its holders are left out. */
+    noSandbox = false,
   ): RouteTarget<Registration> | undefined {
     if (names?.role !== undefined && names.session === undefined) {
-      return this.#roleTarget(names.role, fanOut, chosen);
+      return this.#roleTarget(names.role, fanOut, chosen, noSandbox);
     }
     return this.#namedTarget(names?.session);
   }
@@ -4048,6 +4060,7 @@ export class SwitchboardServer {
     role: string,
     fanOut: boolean,
     chosen?: string,
+    noSandbox = false,
   ): RouteTarget<Registration> | undefined {
     const all = this.#attachments.attachedAll();
     const [lone] = all;
@@ -4066,9 +4079,14 @@ export class SwitchboardServer {
     }
     if (role === FRONT_DESK_ROLE) {
       const front = this.#attachments.attached;
+      if (noSandbox && front !== undefined && this.#sandboxOf(front.sessionId) !== undefined) {
+        return { name: role, role };
+      }
       return front === undefined ? undefined : { ...this.#sessionTarget(front), role };
     }
-    const holders = this.#roleHolders(role);
+    const holders = this.#roleHolders(role).filter(
+      (holder) => !noSandbox || this.#sandboxOf(holder.session.sessionId) === undefined,
+    );
     if (holders.length === 0) {
       // Nobody holds it: a role nobody ever held has a stand-in take its work
       // (#261, answer 3); one that had holders keeps it (its offline rule).
@@ -4526,16 +4544,39 @@ export class SwitchboardServer {
       if (role === FRONT_DESK_ROLE || this.#keptCount(role) === 0) {
         continue;
       }
-      const target = this.#roleTarget(role, true);
-      if (target?.session === undefined) {
+      const all = this.#takeHeld(roleHeldKey(role));
+      // A watch's events that keep off sandboxes go to a holder outside one.
+      const offSandbox = all.filter((text) => keepsOffSandbox(text));
+      const held = all.filter((text) => !keepsOffSandbox(text));
+      const batches = [
+        { items: held, target: held.length === 0 ? undefined : this.#roleTarget(role, true) },
+        {
+          items: offSandbox,
+          target:
+            offSandbox.length === 0 ? undefined : this.#roleTarget(role, true, undefined, true),
+        },
+      ];
+      let delivered = 0;
+      for (const { items, target } of batches) {
+        if (items.length === 0) {
+          continue;
+        }
+        if (target?.session === undefined) {
+          for (const text of items) {
+            this.#holdText(roleHeldKey(role), text);
+          }
+          continue;
+        }
+        for (const session of [target.session, ...(target.also ?? [])]) {
+          this.#deliverHeldItems(items, session, `role ${role}`, undefined, role);
+        }
+        delivered += items.length;
+      }
+      if (delivered === 0) {
         continue;
       }
-      const held = this.#takeHeld(roleHeldKey(role));
       this.#offlineTold.delete(roleHeldKey(role));
-      for (const session of [target.session, ...(target.also ?? [])]) {
-        this.#deliverHeldItems(held, session, `role ${role}`, undefined, role);
-      }
-      this.#log(`role ${role}: ${held.length} kept message(s) delivered`);
+      this.#log(`role ${role}: ${delivered} kept message(s) delivered`);
     }
   }
 
@@ -5033,6 +5074,21 @@ export class SwitchboardServer {
       }
       if ("heldEvent" in parsed) {
         let event = parsed.heldEvent;
+        if (
+          event.type === "watch-event" &&
+          event.watch.noSandbox === true &&
+          this.#sandboxOf(session.sessionId) !== undefined
+        ) {
+          // Never a sandbox's: a role's stays kept for a holder outside one.
+          if (role !== undefined) {
+            this.#holdText(roleHeldKey(role), text);
+          } else {
+            this.#log(
+              `a ${event.watch.source} watch event held for ${from} was kept from a sandbox`,
+            );
+          }
+          continue;
+        }
         if (event.type === "session-message") {
           // Its files, if any, only for a session that can receive them; the sender is told.
           const original = event;
@@ -6363,7 +6419,12 @@ export class SwitchboardServer {
     }
     const key = this.#originOf(event);
     let origin = key === undefined ? undefined : this.#madeByTarget(key);
-    let target = this.#routeTarget(routedNamesOf(event), FAN_OUT_EVENTS.has(event.type));
+    let target = this.#routeTarget(
+      routedNamesOf(event),
+      FAN_OUT_EVENTS.has(event.type),
+      undefined,
+      event.type === "watch-event" && event.watch.noSandbox === true,
+    );
     if (event.type === "widget-query" && origin?.session === undefined) {
       // A widget's request waits only moments: with its origin away, the
       // front desk answers it rather than nobody.
@@ -15750,6 +15811,21 @@ export class SwitchboardServer {
   }
 
   #write(connection: ConnectionId, message: ServerMessage): void {
+    if (
+      message.type === "event" &&
+      message.event.type === "watch-event" &&
+      message.event.watch.noSandbox === true
+    ) {
+      // A watch whose events no sandbox session may see (the knowledge extension's): whatever
+      // route led here (a role's dispatch, a pick, held work handed over), it stops at one.
+      const sessionId = this.#sessionOfConnection(connection);
+      if (sessionId !== undefined && this.#sandboxOf(sessionId) !== undefined) {
+        this.#log(
+          `a ${message.event.watch.source} watch event was kept from sandbox session ${sessionId}`,
+        );
+        return;
+      }
+    }
     if (message.type === "event") {
       // The span it was written in (an update's, a request's): the receiver's span of its work
       // is that span's child (docs/observability.md#traces).
