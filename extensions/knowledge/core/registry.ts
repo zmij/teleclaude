@@ -614,6 +614,24 @@ export class Registry {
     return matches.slice(0, options.limit ?? 20);
   }
 
+  /**
+   * The full-text rank (FTS5's bm25, lower is better) of one concern's text
+   * for a query's texts, as {@link find} gives its candidates; undefined when
+   * the text doesn't match.
+   */
+  textRank(id: number, texts: readonly string[]): number | undefined {
+    const fts = ftsQuery(texts);
+    if (fts === undefined) {
+      return undefined;
+    }
+    const row = this.#db
+      .prepare(
+        "SELECT bm25(concern_text) AS rank FROM concern_text WHERE concern_text MATCH ? AND rowid = ?",
+      )
+      .get(fts, id) as { rank: number } | undefined;
+    return row?.rank;
+  }
+
   /** Ends the live concerns of these kinds in a conversation (it closed). */
   endConversation(
     project: string,

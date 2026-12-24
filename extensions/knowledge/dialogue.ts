@@ -30,7 +30,8 @@ import type { ConcernRecord, PartyFilter, Registry } from "./core/registry.js";
  * it), the list (the latest seen first, paged, with filters by kind, age and
  * party that combine), the kinds, the parties (with their counts of live
  * concerns, the most recent first), a concern's details, and a screening
- * project's Spam page (the spam filter's counts). Concern texts,
+ * project's Spam page (the spam filter's counts), and the project's concern
+ * watches (holder, query, last fired). Concern texts,
  * party names and references were written from people's messages: they are
  * escaped wherever they show, and no message's text is shown.
  */
@@ -70,6 +71,11 @@ export interface ConcernsDialogueDeps {
    * none when the project doesn't screen.
    */
   spamPage?: (project: string) => string | undefined;
+  /**
+   * A project's concern watches, as plain text (docs/knowledge.md#concern-watches): holder,
+   * query, last fired. None: watches aren't kept.
+   */
+  watchesPage?: (project: string) => string;
   now: () => number;
   log: ExtensionLog;
 }
@@ -249,14 +255,24 @@ export function concernsDialogue(
           { text: "↻ Refresh", run: () => {} },
           { text: "✖️ Close", run: (c: FormContext<ConcernsState>) => c.cancel() },
         ],
-        deps.spamPage?.(project) === undefined
-          ? []
-          : [
-              {
-                text: "🛡 Spam",
-                run: (c: FormContext<ConcernsState>) => c.open({ id: "spam" }),
-              },
-            ],
+        [
+          ...(deps.watchesPage === undefined
+            ? []
+            : [
+                {
+                  text: "👁 Watches",
+                  run: (c: FormContext<ConcernsState>) => c.open({ id: "watches" }),
+                },
+              ]),
+          ...(deps.spamPage?.(project) === undefined
+            ? []
+            : [
+                {
+                  text: "🛡 Spam",
+                  run: (c: FormContext<ConcernsState>) => c.open({ id: "spam" }),
+                },
+              ]),
+        ],
       ];
       return { html, rows: rows.filter((row) => row.length > 0), back: false };
     },
@@ -269,6 +285,22 @@ export function concernsDialogue(
           page === undefined
             ? `${head("Spam")}\n\n<i>Project ${esc(project)} doesn't screen for spam.</i>`
             : esc(page),
+        rows: [[{ text: "↻ Refresh", run: () => {} }]],
+      };
+    },
+
+    watches: (_ref, ctx) => {
+      const project = ctx.state.project as string;
+      const page = deps.watchesPage?.(project);
+      return {
+        html:
+          page === undefined
+            ? `${head("Watches")}
+
+<i>Concern watches aren't kept here.</i>`
+            : `${head("Watches")}
+
+${esc(page)}`,
         rows: [[{ text: "↻ Refresh", run: () => {} }]],
       };
     },

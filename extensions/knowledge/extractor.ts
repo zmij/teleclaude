@@ -161,8 +161,11 @@ export interface Extraction {
   propose: Proposal[];
   /** What was refused, in a few words each (for the log: never people's text). */
   refused: string[];
-  /** The excluded category that refused each concern refused for one. */
-  excluded: string[];
+  /**
+   * Each concern refused for an excluded category: the category, and the
+   * refs of the messages it was drawn from (never its text).
+   */
+  excluded: { category: string; from: string[] }[];
   /** The spam labels that passed, one per labelled message at most. */
   spam: ModelSpamLabel[];
   /** Spam label entries refused (a ref not asked for, a label or reason not on the lists). */
@@ -321,7 +324,7 @@ export function checkExtraction(
   const concernOf = (entry: unknown): Concern | undefined => {
     const category = excludedBy(entry);
     if (category !== undefined) {
-      result.excluded.push(category);
+      result.excluded.push({ category, from: from((entry ?? {}) as Record<string, unknown>) });
       return undefined;
     }
     try {

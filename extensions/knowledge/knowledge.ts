@@ -64,6 +64,7 @@ import {
   storedSessionMessageId,
 } from "./sessions.js";
 import type { LabelledMessage, SpamLabels } from "./spam-labels.js";
+import { ConcernWatches, type WatchChange, type WatchStore } from "./watches.js";
 
 /**
  * The knowledge extension at work (docs/knowledge.md): it notes what the bot
@@ -141,6 +142,15 @@ export interface KnowledgeDeps {
    * (a host without forms): `/concerns` answers with the text list instead.
    */
   openDialogue?: (params: { chatId: number; threadId?: number; project?: string }) => Promise<void>;
+  /**
+   * Concern watches (docs/knowledge.md#concern-watches): the sessions' watches
+   * and the firing counts. None: no watches (and none fire).
+   */
+  watchStore?: WatchStore;
+  /** The bot's roles as the config defines them now (for roles' watches). */
+  roles?: () => readonly string[];
+  /** Counts a watch event sent, for metrics. */
+  watchCount?: (holder: "session" | "role") => void;
   now: () => number;
   setTimer: (ms: number, run: () => void) => { cancel(): void };
   log: ExtensionLog;
@@ -285,11 +295,14 @@ export class Knowledge {
   readonly #chatUsernames = new Map<number, string>();
   /** The owner's `/concerns backfill`: the stored history read back. */
   readonly backfill: Backfill;
+  /** Concern watches, when the host keeps them (`watchStore`). */
+  readonly watches: ConcernWatches | undefined;
   readonly #stats = {
     batches: 0,
     failed: 0,
     refused: 0,
     excluded: 0,
+    flagged: 0,
     lastError: undefined as string | undefined,
   };
   /** Live voice notes waiting for their transcript, in order; one is transcribed at a time. */
@@ -308,14 +321,19 @@ export class Knowledge {
         projectOfChat: (chatId) => this.projectOfChat(chatId),
         projectOfSession: (identity) => this.#projectOfSession(identity),
         given: (project, conversation, message) =>
-          this.#given(project, conversation, {
-            from: message.from,
-            to: message.to,
-            ...(message.roles !== undefined && { roles: message.roles }),
-            concerns: message.concerns,
-            id: storedSessionMessageId(message),
-            at: message.at,
-          }),
+          this.#given(
+            project,
+            conversation,
+            {
+              from: message.from,
+              to: message.to,
+              ...(message.roles !== undefined && { roles: message.roles }),
+              concerns: message.concerns,
+              id: storedSessionMessageId(message),
+              at: message.at,
+            },
+            true,
+          ),
         vocabularySize: (project) => this.vocabulary(project).size,
         conversationOf: chatConversation,
         extract: (project, conversation, messages) =>
@@ -344,6 +362,24 @@ export class Knowledge {
     if (this.#config.transcribeLive) {
       void this.#checkTranscription();
     }
+    this.watches =
+      deps.watchStore === undefined
+        ? undefined
+        : new ConcernWatches({
+            registry: deps.registry,
+            store: deps.watchStore,
+            config: () => this.#config,
+            projectFor: (input, caller) => this.#projectFor(input, caller),
+            sessionsOn: (project, conversation) => [
+              ...(this.#sessionsOn.get(`${project}|${conversation}`)?.keys() ?? []),
+            ],
+            roles: deps.roles ?? (() => []),
+            partyName: (party, owner) => this.partyName(party, owner),
+            where: (record) => this.where(record),
+            ...(deps.watchCount !== undefined && { count: deps.watchCount }),
+            now: deps.now,
+            log: deps.log,
+          });
   }
 
   /** A text the extension is about to send itself (a spam flag's): not a conversation's to read. */
@@ -838,6 +874,8 @@ export class Knowledge {
       id: string;
       at: number;
     },
+    /** Read back by a backfill: no watch fires. */
+    history = false,
   ): void {
     if (message.concerns === undefined || message.concerns.length === 0) {
       return;
@@ -845,6 +883,7 @@ export class Knowledge {
     const parties = sessionMessageParties(message.from, message.to, message.roles);
     const vocabulary = this.vocabulary(project);
     let refused = 0;
+    const changes: WatchChange[] = [];
     for (const entry of message.concerns) {
       try {
         const concern = checkConcern(entry);
@@ -852,16 +891,22 @@ export class Knowledge {
           refused += 1;
           continue;
         }
-        this.#register(project, conversation, concern, {
+        const { record, isNew } = this.#register(project, conversation, concern, {
           origin: "given",
           session: message.from.identity,
           parties,
           messages: [message.id],
           at: message.at,
         });
+        if (isNew) {
+          changes.push({ trigger: "new", record });
+        }
       } catch {
         refused += 1;
       }
+    }
+    if (!history) {
+      void this.watches?.fire(project, changes);
     }
     if (refused > 0) {
       this.#deps.log.info("knowledge.given_refused", "concerns a session gave were refused", {
@@ -871,7 +916,10 @@ export class Knowledge {
     }
   }
 
-  /** Adds a concern, or notes it seen again when the same one is live in the project. */
+  /**
+   * Adds a concern, or notes it seen again when the same one is live in the
+   * conversation; `isNew` when it was added.
+   */
   #register(
     project: string,
     conversation: string,
@@ -883,16 +931,16 @@ export class Knowledge {
       messages: readonly string[];
       at: number;
     },
-  ): ConcernRecord {
+  ): { record: ConcernRecord; isNew: boolean } {
     const registry = this.#deps.registry;
     const same = registry
       .live(project, { conversation, kind: concern.kind, limit: 200 })
       .find((record) => record.concern.text.toLowerCase() === concern.text.toLowerCase());
     if (same !== undefined) {
       registry.touch(same.id, { at: how.at, messages: how.messages, parties: how.parties });
-      return registry.get(same.id) as ConcernRecord;
+      return { record: registry.get(same.id) as ConcernRecord, isNew: false };
     }
-    return registry.add({
+    const record = registry.add({
       project,
       conversation,
       ...(how.session !== undefined && { session: how.session }),
@@ -902,6 +950,7 @@ export class Knowledge {
       messages: how.messages,
       at: how.at,
     });
+    return { record, isNew: true };
   }
 
   // ---- Live voice notes -----------------------------------------------------
@@ -1282,11 +1331,12 @@ export class Knowledge {
       };
     };
     let changed = 0;
+    const changes: WatchChange[] = [];
     registry.transaction(() => {
       registry.active(project, conversation, now);
       for (const added of extraction.add) {
         const { messages: ids, parties, first, last } = of(added.from);
-        const record = this.#register(project, conversation, added.concern, {
+        const { record, isNew } = this.#register(project, conversation, added.concern, {
           origin: "extracted",
           parties,
           messages: ids,
@@ -1295,11 +1345,14 @@ export class Knowledge {
         if (last !== first) {
           registry.touch(record.id, { at: last });
         }
+        if (isNew) {
+          changes.push({ trigger: "new", record });
+        }
         changed += 1;
       }
       for (const entry of extraction.supersede) {
         const { messages: ids, parties, last } = of(entry.from);
-        registry.supersede(entry.id, {
+        const record = registry.supersede(entry.id, {
           project,
           conversation,
           origin: "extracted",
@@ -1308,16 +1361,28 @@ export class Knowledge {
           messages: ids,
           at: last,
         });
+        if (record !== undefined) {
+          changes.push({ trigger: "superseded", record, supersedes: entry.id });
+        }
         changed += 1;
       }
       for (const entry of extraction.end) {
-        registry.end(entry.id, entry.reason, now);
+        if (registry.end(entry.id, entry.reason, now)) {
+          const record = registry.get(entry.id);
+          if (record !== undefined) {
+            changes.push({ trigger: "ended", record });
+          }
+        }
       }
       const { messages: ids, parties } = of(batch.map((entry) => entry.ref));
       for (const id of extraction.seen) {
         registry.touch(id, { at: now, messages: ids, parties });
       }
     });
+    // Watches fire on what the registry takes live, not on history read back.
+    if (!history) {
+      await this.watches?.fire(project, changes);
+    }
     if (extraction.excluded.length > 0) {
       // The owner's categories, never the concerns' content.
       this.#stats.excluded += extraction.excluded.length;
@@ -1327,9 +1392,19 @@ export class Knowledge {
         {
           project,
           refused: extraction.excluded.length,
-          categories: [...new Set(extraction.excluded)].join(", "),
+          categories: [...new Set(extraction.excluded.map((entry) => entry.category))].join(", "),
         },
       );
+      const flagged = extraction.excluded.filter((entry) =>
+        config.flagCategories.has(entry.category.toLowerCase()),
+      );
+      if (flagged.length > 0) {
+        await this.#flag(
+          project,
+          conversation,
+          flagged.map((entry) => ({ category: entry.category, messages: of(entry.from).messages })),
+        );
+      }
     }
     this.#stats.refused += extraction.refused.length;
     if (extraction.refused.length > 0) {
@@ -1392,6 +1467,9 @@ export class Knowledge {
       where: (record) => this.where(record),
       sweep: (project) => this.#sweep(project),
       spamPage: (project) => this.#deps.spam?.labels.page(project),
+      ...(this.watches !== undefined && {
+        watchesPage: (project: string) => this.watches?.page(project) ?? "",
+      }),
       now: this.#deps.now,
       log: this.#deps.log,
     });
@@ -1624,14 +1702,19 @@ export class Knowledge {
   }
 
   where(record: ConcernRecord): string {
-    const chat = /^chat:(-?\d+):(\d+)$/.exec(record.conversation);
+    return this.whereConversation(record.conversation);
+  }
+
+  /** Where a conversation is, in words (the owner's view). */
+  whereConversation(conversation: string): string {
+    const chat = /^chat:(-?\d+):(\d+)$/.exec(conversation);
     if (chat !== null) {
       return chat[2] === "0" ? `chat ${chat[1]}` : `chat ${chat[1]}, thread ${chat[2]}`;
     }
-    if (record.conversation.startsWith("agent:")) {
+    if (conversation.startsWith("agent:")) {
       return "messages between sessions";
     }
-    const secretary = /^secretary:(-?\d+)$/.exec(record.conversation);
+    const secretary = /^secretary:(-?\d+)$/.exec(conversation);
     if (secretary !== null) {
       const known = this.#deps.storage.get(`secretary-chat:${secretary[1]}`) as
         | { bot?: boolean; name?: string }
@@ -1644,7 +1727,60 @@ export class Knowledge {
             : secretary[1];
       return `the owner's private chat with ${other} (secretary mode)`;
     }
-    return record.conversation;
+    return conversation;
+  }
+
+  /**
+   * Concerns refused for a flagged category (`exclude-categories` with
+   * `action: flag`): the owner gets a notice naming the project, the
+   * category and the conversation with its message ids, never the concern's
+   * text, from the bot itself (no session, so no model reads it).
+   */
+  async #flag(
+    project: string,
+    conversation: string,
+    flagged: readonly { category: string; messages: readonly string[] }[],
+  ): Promise<void> {
+    this.#stats.flagged += flagged.length;
+    const byCategory = new Map<string, Set<string>>();
+    for (const entry of flagged) {
+      const messages = byCategory.get(entry.category) ?? new Set<string>();
+      for (const id of entry.messages) {
+        messages.add(id);
+      }
+      byCategory.set(entry.category, messages);
+    }
+    const lines = [
+      "🧠 Knowledge: concerns in a flagged category were not kept.",
+      `Project: ${project}`,
+      `Where: ${this.whereConversation(conversation)}`,
+    ];
+    for (const [category, messages] of byCategory) {
+      const count = flagged.filter((entry) => entry.category === category).length;
+      // The message ids as the registry names them, shortened to the chat's own where it can be.
+      const ids = [...messages].map(
+        (id) => /^(?:secretary:)?-?\d+:(\d+)$/.exec(id)?.[1] ?? id.replace(/^session:/, ""),
+      );
+      lines.push(
+        `Category "${category}": ${count} concern(s)${ids.length === 0 ? "" : `, from message(s) ${ids.join(", ")}`}`,
+      );
+      this.#deps.log.info("knowledge.category_flagged", "a flagged category refused concerns", {
+        project,
+        category,
+        conversation,
+        refused: count,
+      });
+    }
+    const text = lines.join("\n");
+    this.#own(text);
+    try {
+      await this.#deps.owner(text);
+    } catch (error) {
+      this.#deps.log.warn("knowledge.flag_failed", "the owner's flagged-category notice failed", {
+        project,
+        error: (error as Error).message,
+      });
+    }
   }
 
   #describe(record: ConcernRecord, owner: boolean, match?: Match): string {
@@ -1722,6 +1858,7 @@ export class Knowledge {
     if (caller.sandbox === true) {
       return { text: "sandbox sessions have no access to the bot's knowledge", error: true };
     }
+    this.watches?.noteCaller(caller);
     const value = (input ?? {}) as Record<string, unknown>;
     const project = this.#projectFor(value, caller);
     if (typeof project === "string") {
@@ -1853,6 +1990,7 @@ export class Knowledge {
     if (caller.identity === "") {
       return { text: "only a session publishes concerns", error: true };
     }
+    this.watches?.noteCaller(caller);
     const value = (input ?? {}) as Record<string, unknown>;
     const project = this.#projectFor(value, caller);
     if (typeof project === "string") {
@@ -1886,6 +2024,10 @@ export class Knowledge {
           ? value.reason.replace(/\s+/g, " ").trim().slice(0, 200)
           : `ended by session ${caller.name ?? caller.identity}`;
       registry.end(record.id, reason, now);
+      const ended = registry.get(record.id);
+      if (ended !== undefined) {
+        await this.watches?.fire(project.name, [{ trigger: "ended", record: ended }], caller);
+      }
       return { text: `Ended #${record.id}: ${reason}.`, data: { id: record.id, state: "ended" } };
     }
     if (action !== "add" && action !== "correct") {
@@ -1936,18 +2078,26 @@ export class Knowledge {
       if (added === undefined) {
         return { text: `concern #${record.id} could not be corrected`, error: true };
       }
+      await this.watches?.fire(
+        project.name,
+        [{ trigger: "superseded", record: added, supersedes: record.id }],
+        caller,
+      );
       return {
         text: `Corrected #${record.id}: it is superseded by #${added.id}.`,
         data: { id: added.id, supersedes: record.id },
       };
     }
-    const added = this.#register(project.name, conversation, concern, {
+    const { record: added, isNew } = this.#register(project.name, conversation, concern, {
       origin: "published",
       session: caller.identity,
       parties,
       messages: [],
       at: now,
     });
+    if (isNew) {
+      await this.watches?.fire(project.name, [{ trigger: "new", record: added }], caller);
+    }
     return {
       text: `Published #${added.id} in project ${project.name} (${this.where(added)}).`,
       data: { id: added.id, project: project.name, conversation: added.conversation },
@@ -1967,6 +2117,23 @@ export class Knowledge {
         this.#own(answer); // the host sends it: not a conversation's to read
       }
       return answer;
+    }
+    if (words[0]?.toLowerCase() === "watches") {
+      // The watches of a project (the chat's, or the one named), as text.
+      const named = words[1];
+      const project =
+        named !== undefined && this.#config.projects.has(named)
+          ? named
+          : this.projectOfChat(run.chatId)?.name;
+      if (this.watches === undefined || project === undefined) {
+        return "Concern watches aren't kept here.";
+      }
+      const text = this.watches.page(project);
+      this.#own(text);
+      await this.#deps.send(run.chatId, text, {
+        ...(run.threadId !== undefined && { threadId: run.threadId }),
+      });
+      return undefined;
     }
     if (words[0]?.toLowerCase() === "spam") {
       const labels = this.#deps.spam?.labels;
@@ -2106,8 +2273,12 @@ export class Knowledge {
     const lines = [
       `projects: ${[...this.#config.projects.keys()].join(", ")}; model ${this.#config.model}`,
       `concerns: ${counts.live} live, ${counts.superseded} superseded, ${counts.ended} ended`,
-      `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused${this.#stats.excluded > 0 ? `, ${this.#stats.excluded} concern(s) in excluded categories` : ""}; ${this.waiting} conversation(s) waiting`,
+      `extraction: ${this.#stats.batches} batch(es), ${this.#stats.failed} failed, ${this.#stats.refused} part(s) refused${this.#stats.excluded > 0 ? `, ${this.#stats.excluded} concern(s) in excluded categories${this.#stats.flagged > 0 ? ` (${this.#stats.flagged} flagged to the owner)` : ""}` : ""}; ${this.waiting} conversation(s) waiting`,
     ];
+    const watches = this.watches?.statusLine();
+    if (watches !== undefined) {
+      lines.push(watches);
+    }
     const notes = this.#notesStatus();
     if (notes !== undefined) {
       lines.push(notes);
