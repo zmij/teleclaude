@@ -1005,7 +1005,7 @@ telegram:
     commands: # optional: Telegram commands for the bot's menu (not Claude Code commands)
       start: { description: "Say hello", response: "Hi! I pass messages on to a busy developer." }
       about: { description: "What this is", response: "Our bot.", photo: ~/pics/banner.png } # with a picture
-      rules: { description: "The rules", response: "Be nice.", access: any } # access: any: also people without access, in a private chat (response, photo, app and handler commands only)
+      rules: { description: "The rules", response: "Be nice.", access: any } # access: any: also people without access, where the command may be used (default private chats; response, photo, app and handler commands only)
       hello: { description: "Get a greeting" } # no response: goes to the session
       plan: { description: "Plan a feature", session: design } # to the session named design (default the front desk)
       secret: { description: "Ask privately", ephemeral: true } # in groups: only sender and bot see it
@@ -1015,7 +1015,8 @@ telegram:
         handler: { type: code, dir: ~/bots/dice, run: main.mjs } # .mjs/.js/.cjs run with Node; else executable
         # handler may also have args: [--fast] and env: [DICE_SIDES] (names of the switchboard's
         # variables the program gets; docs/commands.md#its-environment)
-        access: access # optional: access (default), owner, a list of user ids, or any: anyone in a private chat with the bot; see docs/commands.md#a-public-bot
+        access: access # optional: access (default), owner, a list of user ids, or any: anyone where it may be used; see docs/commands.md#a-public-bot
+        where: all # optional: private, groups or all ([private, groups]): the chats it may be used in, and whose menus list it; default as the chat's rules allow (for people without access to an any command: private)
         limits: { rate: 6/min, timeout: 30s } # optional; defaults 10/min, 60s
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
         dialog: restart # optional: restart (default) or concurrent; see docs/commands.md#dialogues

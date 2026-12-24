@@ -4123,6 +4123,7 @@ lines.on("line", async (line) => {
       async function restartWithCat(
         access: "access" | "owner" | "any" = "access",
         inline?: ReturnType<typeof parseInlineConfig>,
+        where?: "private" | "groups" | "all",
       ) {
         handlerDir = path.join(dir, "cat");
         await mkdir(handlerDir, { recursive: true });
@@ -4138,6 +4139,7 @@ lines.on("line", async (line) => {
                 {
                   description: "A cat",
                   ...(access === "any" && { access: "any" as const }),
+                  ...(where !== undefined && { where }),
                   ...(inline !== undefined && { inline: "cat" }),
                   code: {
                     handler: { type: "code", dir: handlerDir, run: "cat.mjs", args: [] },
@@ -4296,6 +4298,76 @@ lines.on("line", async (line) => {
           false,
         );
         expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+      });
+
+      it("runs a command open to anyone in groups when it says where: the starter's presses only", async () => {
+        await restartWithCat("any", undefined, "all");
+        const events = await attachedSession("a");
+        await telegram.receive(cmd(inGroup(STRANGER, "", false), "/cat fluffy"));
+        await vi.waitFor(
+          () => expect(telegram.sent.at(-1)).toMatchObject({ chatId: GROUP, text: "meow fluffy" }),
+          { timeout: 10_000 },
+        );
+        const messageId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+        const data =
+          telegram.keyboards
+            .get(messageId)
+            ?.inline_keyboard.flat()
+            .find((button) => button.text === "More")?.callback_data ?? "";
+        // Another person without access in the group: not their run.
+        await telegram.press({
+          id: "cb-other",
+          from: { id: PEN_PAL + 100, first_name: "other" },
+          message: { message_id: messageId, chat: { id: GROUP } },
+          data,
+        });
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-other",
+          text: "Only people allowed to use this bot can press these buttons.",
+        });
+        await telegram.press({
+          id: "cb-starter",
+          from: { id: STRANGER, first_name: "stranger" },
+          message: { message_id: messageId, chat: { id: GROUP } },
+          data,
+        });
+        await vi.waitFor(
+          () => expect(telegram.sent.at(-1)?.text).toBe(`pressed more by ${STRANGER}`),
+          { timeout: 10_000 },
+        );
+        expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+      });
+
+      it("keeps a command out of the chats it isn't declared for, and out of their menus", async () => {
+        await restartWithCat("access", undefined, "private");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === "all_private_chats").at(-1)?.commands,
+        ).toContain("cat");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === "all_group_chats").at(-1)?.commands,
+        ).not.toContain("cat");
+        const sentBefore = telegram.sent.length;
+        await telegram.receive(cmd(inGroup(FRIEND, "", false), "/cat"));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(telegram.sent.slice(sentBefore)).toEqual([]);
+        await telegram.receive(cmd(inGroup(FRIEND, "", false), "/cat@test_bot"));
+        await vi.waitFor(() =>
+          expect(telegram.sent.at(-1)).toMatchObject({
+            chatId: GROUP,
+            text: "/cat isn't available here.",
+          }),
+        );
+
+        await restartWithCat("access", undefined, "groups");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === "all_private_chats").at(-1)?.commands,
+        ).not.toContain("cat");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === "all_group_chats").at(-1)?.commands,
+        ).toContain("cat");
+        expect(
+          telegram.menus.filter((menu) => menu.scope === `chat:${OWNER}`).at(-1)?.commands,
+        ).not.toContain("cat");
       });
 
       it("answers a stranger's inline query by a handler open to anyone", async () => {

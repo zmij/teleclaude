@@ -315,6 +315,11 @@ export interface StoredButton {
   once: boolean;
   /** Only the bot's owner's presses count (`who: owner`). */
   ownerOnly: boolean;
+  /**
+   * The person whose code command run sent it: someone without access may
+   * press the buttons of their own run of a command open to anyone.
+   */
+  starter?: number;
   removed: boolean;
   /**
    * An app button pressed where it couldn't open the Mini App directly (a
@@ -1979,6 +1984,7 @@ export class MessageStore {
     at = Date.now(),
     who: ButtonWho = "access",
     appButton?: (appId: string) => AppButtonTarget,
+    starter?: number,
   ): { keyboard: InlineKeyboard; ids: number[] } {
     // Resolved before anything is stored, so a refused app leaves no rows behind.
     const targets = new Map<string, AppButtonTarget>();
@@ -2023,7 +2029,11 @@ export class MessageStore {
           toast,
           reply,
           once ? 1 : 0,
-          buttonWho === "owner" ? "owner" : null,
+          buttonWho === "owner"
+            ? "owner"
+            : starter !== undefined && kind === "callback"
+              ? `user:${starter}`
+              : null,
           at,
         );
         const id = Number(result.lastInsertRowid);
@@ -2120,6 +2130,7 @@ export class MessageStore {
       ...(row.private_reply !== null && { privateReply: row.private_reply }),
       once: row.once === 1,
       ownerOnly: row.who === "owner",
+      ...(row.who?.startsWith("user:") === true && { starter: Number(row.who.slice(5)) }),
       removed: row.removed_at !== null,
       ...(row.kind === "app" && row.label !== null && { app: row.label }),
       ...(row.kind === "approve" &&

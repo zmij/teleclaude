@@ -27,7 +27,7 @@
  * module reads; grammY's types are structurally compatible.
  */
 
-import type { ReservedCommand } from "../shared/config.js";
+import { type CommandWhere, commandUsableIn, type ReservedCommand } from "../shared/config.js";
 import { mediaOf, type TgMedia } from "./media.js";
 
 export interface TgUser {
@@ -212,6 +212,8 @@ export type IgnoreReason =
   | "forwarded"
   /** A message the bot learned of only because it was pinned (from a pin service message or getChat). */
   | "pinned"
+  /** A command not declared for this kind of chat (`where:`), not clearly asked of the bot. */
+  | "not-here"
   /** A service message: someone boosted the group. Stored as a boost event, never acted on. */
   | "boost";
 
@@ -376,8 +378,10 @@ export function route(
       app?: string | undefined;
       code?: unknown;
       extension?: string | undefined;
-      /** `any`: open to anyone in a private chat with the bot (answered without a session or a model). */
+      /** `any`: open to anyone where it may be used (answered without a session or a model). */
       access?: string | undefined;
+      /** The kinds of chat it may be used in; unset: as the chat's rules allow (`any`: private). */
+      where?: CommandWhere | undefined;
     }
   > = new Map(),
 ): Route {
@@ -426,20 +430,31 @@ export function route(
       from.id === access.ownerId ||
       (chat.type === "private" ? access.dmUsers.has(from.id) : access.groupUsers.has(from.id));
     const configured = responses.get(addressed.name);
-    // A command open to anyone (`access: any`, answered without a session or a
-    // model) takes people without access too, in a private chat with the bot only.
-    const openToAnyone =
-      chat.type === "private" &&
-      configured?.access === "any" &&
+    const answered =
+      configured !== undefined &&
       configured.extension === undefined &&
       (configured.code !== undefined ||
         configured.app !== undefined ||
         configured.response !== undefined ||
         configured.photo !== undefined);
+    // A command open to anyone (`access: any`, answered without a session or a
+    // model) takes people without access too, where it may be used: by its
+    // `where`, else private chats with the bot only.
+    const openToAnyone =
+      answered &&
+      configured?.access === "any" &&
+      commandUsableIn(configured.where, chat.type, "private");
     if (!allowedHere && !openToAnyone) {
       return chat.type === "private"
         ? { action: "refuse" }
         : { action: "ignore", reason: "not-allowed" };
+    }
+    if (answered && !commandUsableIn(configured?.where, chat.type)) {
+      // Not declared for this kind of chat: said where it was clearly asked
+      // for (a private chat, /name@bot, an ephemeral message to the bot).
+      return chat.type === "private" || addressed.explicit || toBot
+        ? { action: "respond", text: `/${addressed.name} isn't available here.` }
+        : { action: "ignore", reason: "not-here" };
     }
     if (configured?.app !== undefined) {
       return { action: "respond", app: configured.app };

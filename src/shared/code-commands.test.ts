@@ -125,6 +125,26 @@ describe("commands handled by code in the config", () => {
     ).toBe("any");
   });
 
+  it("reads where a command may be used, for commands the switchboard answers", () => {
+    const handler = { type: "code", dir, run: "cat.mjs" };
+    expect(parse({ handler })?.where).toBeUndefined();
+    expect(parse({ handler, where: "private" })?.where).toBe("private");
+    expect(parse({ handler, where: ["groups"] })?.where).toBe("groups");
+    expect(parse({ handler, where: ["private", "groups"] })?.where).toBe("all");
+    expect(parse({ response: "Hi", where: "all" })?.where).toBe("all");
+    expect(() => parse({ handler, where: "channels" })).toThrow(
+      /where must be private, groups, all, or a list/,
+    );
+    expect(() => parse({ handler, where: [] })).toThrow(/where must be/);
+    expect(() => parse({ where: "private" })).toThrow(/a session answers this one/);
+    const again = parseCommandEntries(
+      { cat: JSON.parse(JSON.stringify(parse({ handler, where: "groups" }))) },
+      "commands",
+      { wire: true },
+    ).get("cat");
+    expect(again?.where).toBe("groups");
+  });
+
   it("resolves a relative folder against the project file's folder only", () => {
     expect(
       parse({ handler: { type: "code", dir: ".", run: "cat.mjs" } }, dir)?.code?.handler.dir,

@@ -372,6 +372,50 @@ describe("route: bot commands", () => {
     });
   });
 
+  it("keeps commands to the kinds of chat they declare (where:)", () => {
+    const commands = new Map<
+      string,
+      { response?: string; code?: unknown; access?: string; where?: "private" | "groups" | "all" }
+    >([
+      ["dm", { response: "dm only", where: "private" }],
+      ["grp", { response: "groups only", where: "groups" }],
+      ["plain", { response: "as today" }],
+      ["game", { code: {}, access: "any", where: "all" }],
+      ["solo", { code: {}, access: "any" }],
+    ]);
+    const at = (from: number, text: string, inGroup: boolean) =>
+      route(command(inGroup ? group(from, "") : dm(from), text), bot, access, commands);
+    // Defaults unchanged: a command without where works wherever the chat's rules let people in.
+    expect(at(FRIEND, "/plain", true)).toEqual({ action: "respond", text: "as today" });
+    expect(at(PEN_PAL, "/plain", false)).toEqual({ action: "respond", text: "as today" });
+    expect(at(OWNER, "/solo", true)).toEqual({ action: "respond", code: "solo", args: "" });
+    // Declared kinds only: people with access are told where clearly asked, else ignored.
+    expect(at(OWNER, "/dm", false)).toEqual({ action: "respond", text: "dm only" });
+    expect(at(OWNER, "/grp", false)).toEqual({
+      action: "respond",
+      text: "/grp isn't available here.",
+    });
+    expect(at(FRIEND, "/dm", true)).toEqual({ action: "ignore", reason: "not-here" });
+    expect(at(FRIEND, "/dm@test_bot", true)).toEqual({
+      action: "respond",
+      text: "/dm isn't available here.",
+    });
+    expect(at(FRIEND, "/grp", true)).toEqual({ action: "respond", text: "groups only" });
+    // Open to anyone in groups only when it says so; strangers elsewhere as ever.
+    expect(at(STRANGER, "/game 2d6", true)).toEqual({
+      action: "respond",
+      code: "game",
+      args: "2d6",
+    });
+    expect(at(STRANGER, "/game", false)).toEqual({ action: "respond", code: "game", args: "" });
+    expect(at(STRANGER, "/solo", true)).toEqual({ action: "ignore", reason: "not-allowed" });
+    expect(at(STRANGER, "/solo", false)).toEqual({ action: "respond", code: "solo", args: "" });
+    expect(at(STRANGER, "/plain", true)).toEqual({ action: "ignore", reason: "not-allowed" });
+    expect(route(group(STRANGER, "hello @test_bot"), bot, access, commands)).toMatchObject({
+      action: "ignore",
+    });
+  });
+
   it("takes bare group commands only when it declares them, explicit ones always", () => {
     const commands = new Map<string, { response?: string }>([["hello", {}]]);
     const inGroup = (from: number, text: string) => command(group(from, ""), text);

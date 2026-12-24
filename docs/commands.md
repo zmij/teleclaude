@@ -28,6 +28,7 @@ commands:
     limits: { rate: 6/min, timeout: 30s } # optional
     inline: true # optional: also answer @your_bot dice (or a keyword), see Answering inline
     dialog: restart # optional: restart (default) or concurrent, see Dialogues
+    where: all # optional: private, groups, or all ([private, groups]); default where the chat's rules let people in
 ```
 
 Or in a project's [project file](delegation.md#the-project-file) (`.claude/teleclaude.md`), where
@@ -52,8 +53,8 @@ commands:
   come from the switchboard's environment when the program runs.
 - `access` narrows who may run it. The chat's usual rules apply first: only people with access to
   the chat reach any command. `owner` leaves only you; a list of ids leaves those people and you.
-  `any` is the one value that widens it: anyone may run it in a private chat with the bot (see
-  [A public bot](#a-public-bot)).
+  `any` is the one value that widens it: anyone may run it where it may be used (`where`, by
+  default private chats with the bot; see [A public bot](#a-public-bot)).
   `limits`, `inline` and `dialog` are read only on a command with a `handler`; other commands
   (`response`, `photo`, `app`, or one a session answers) follow the chat's usual rules alone, but
   `response`, `photo` and `app` commands may take `access: any`.
@@ -62,6 +63,13 @@ commands:
   - `timeout`: how long a run may take, from `1s` to `10m` (default `60s`). After that the program
     gets SIGTERM, and SIGKILL 2 s later. (`storage-bytes` is no longer used: a program keeps its
     own data, see [Its own data](#its-own-data); a config that still has it loads, with a warning.)
+- `where`: the kinds of chat it may be used in: `private`, `groups` (groups and supergroups), or
+  both (`all`, or the list `[private, groups]`). For any command the switchboard answers
+  (`handler`, `response`, `photo`, `app`; refused on one a session answers). Without it, a command
+  works wherever the chat's rules let people in, as before. Elsewhere it is not run: in a private
+  chat, or a group when it names the bot (`/name@your_bot`), people with access are told it
+  isn't available there; otherwise it is ignored, and people without access get the usual
+  refusal. Its menu entry follows it: the private chats' menu, the groups' menu, or both.
 - `dialog`: what a second `dialog.start` does where the command already has one open
   for the same person, chat and topic: `restart` (the default) replaces it silently, `concurrent`
   opens another beside it. See [Dialogues](#dialogues).
@@ -85,6 +93,7 @@ commands:
     description: "Roll the dice"
     handler: { type: code, dir: ~/bots/dice, run: main.mjs }
     access: any
+    where: all # in private chats and in every group the bot is in; default private only
     inline: true # @your_bot roll answers anyone too
   play: { description: "Play", app: dice, access: any } # only if the app's own access is any
 inline:
@@ -95,13 +104,13 @@ inline:
 
 What may be open to anyone:
 
-| What                                                | Where                                                                         |
-| --------------------------------------------------- | ----------------------------------------------------------------------------- |
-| commands with a `response` or `photo`               | private chats with the bot                                                    |
-| commands handled by code (`handler`)                | private chats with the bot; with their buttons and dialogues, and inline      |
-| `app` commands                                      | private chats, when the app's own `access` is `any`; else refused as anyone's |
-| inline handlers: `static`, `command`, `apps`        | anywhere `@your_bot` is typed ([Inline mode](inline.md#who-gets-results))     |
-| [Mini Apps](apps.md#who-may-open-an-app) with `any` | as before: anyone Telegram signs in                                           |
+| What                                                | Where                                                                     |
+| --------------------------------------------------- | ------------------------------------------------------------------------- |
+| commands with a `response` or `photo`               | where `where` says; by default private chats with the bot                 |
+| commands handled by code (`handler`)                | the same; with their buttons and dialogues, and inline                    |
+| `app` commands                                      | the same, when the app's own `access` is `any`; else refused as anyone's  |
+| inline handlers: `static`, `command`, `apps`        | anywhere `@your_bot` is typed ([Inline mode](inline.md#who-gets-results)) |
+| [Mini Apps](apps.md#who-may-open-an-app) with `any` | as before: anyone Telegram signs in                                       |
 
 What never is, whatever the config says:
 
@@ -113,17 +122,21 @@ What never is, whatever the config says:
   Apps' model routes answer them `ai_not_allowed` ([No AI](apps.md#no-ai-for-app-level-people));
   inline `discovery: triage` never runs for them, and `default` and `menu` answer them only with
   handlers open to anyone.
-- **Groups**, for now: in a group only people with group access reach a command, `any` or not.
+- **Anything else in groups.** An `any` command with `where: groups` or `all` answers people
+  without access in any group the bot is in; everything else they write there is ignored, as
+  before.
 
 How it works for them:
 
 - A run gets them as `tc.invocation.user`, with `access: none`: their id and name are data, as
   anyone's. Their message is stored like any other, but never reaches a session, the knowledge
   extension or a helper.
-- **Buttons** a run sends in their private chat are theirs to press: a press there by that person
-  runs the command again. Nobody else is in that chat.
-- **Dialogues** take their plain text in their private chat while one is open, as anyone's; when it
-  ends, they are refused as before.
+- **Buttons** a run sends for them are theirs to press: a press by that person runs the command
+  again. Nobody else without access may press them (in a group, people with access still may).
+  Buttons a run puts on a message by editing it, or on an ephemeral one, are theirs in their
+  private chat only.
+- **Dialogues** take their plain text where the dialogue is open (their private chat, or a group
+  the command may be used in), as anyone's; when it ends, they are refused as before.
 - The limits are the usual ones, per person: the command's `rate` (inline queries: 60 a minute per
   person and command), the bot's 8 runs at once, and `owner.send`'s 20 an hour per command. Your
   handler's code runs for anyone who asks: guard what it spends ([Rate
