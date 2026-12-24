@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import type { EndpointDefinition } from "../extension-sdk/index.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { HEALTH_PATH, MAX_WEBHOOK_BODY_BYTES, type WebhooksConfig } from "../shared/webhooks.js";
@@ -33,6 +34,12 @@ export interface WebhookServerDeps {
    * the base; resolves false when it isn't theirs (answered 404).
    */
   apps?: (req: IncomingMessage, res: ServerResponse, path: string) => Promise<boolean>;
+  /**
+   * A WebSocket upgrade at a path under the base path (the app rooms' relay,
+   * docs/design/app-rooms.md): true when it took the socket; refused with 404
+   * otherwise.
+   */
+  upgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer, path: string) => boolean;
   /** An extension's endpoint at a path under the base path (docs/design/extensions.md). */
   endpoint?: (path: string) => EndpointDefinition | undefined;
   /** The core's routes (http-routes.ts), asked first. */
@@ -71,6 +78,18 @@ export class WebhookServer {
     // longer than 30 s, so it is held to a stall timeout instead.
     server.requestTimeout = 0;
     server.headersTimeout = 15_000;
+    server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      socket.on("error", () => {
+        // A peer that went away: the socket's owner hears "close".
+      });
+      const base = this.#deps.config.basePath;
+      const path = (req.url ?? "/").split("?")[0] ?? "/";
+      const taken =
+        path.startsWith(base) && this.#deps.upgrade?.(req, socket, head, path.slice(base.length));
+      if (taken !== true) {
+        socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      }
+    });
     this.#server = server;
     await new Promise<void>((resolve) => {
       server.once("error", (error) => {

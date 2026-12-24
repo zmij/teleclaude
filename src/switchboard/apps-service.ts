@@ -14,6 +14,7 @@ import {
   BEARER_TTL_MS,
   checkMount,
   DAY_MS,
+  DEFAULT_RELAY_LIMITS,
   DEFAULT_UNUSED_AFTER_MS,
   DIRECT_LINK_MAIN,
   defaultMount,
@@ -37,6 +38,7 @@ import {
 import type { CodeCommandSpec } from "../shared/code-commands.js";
 import type { SenderAccess, Standing } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
+import type { MetricsRegistry } from "../shared/telemetry/metrics.js";
 import type { Attributes } from "../shared/telemetry/otlp.js";
 import type { Tracer } from "../shared/telemetry/traces.js";
 import { AppEvents, type EventAudience } from "./app-events.js";
@@ -69,6 +71,7 @@ import {
   startParamOf,
   withChatToken,
 } from "./init-data.js";
+import { Relay, RelayError } from "./relay.js";
 import type { AppButtonTarget } from "./store.js";
 
 /**
@@ -199,6 +202,10 @@ export interface AppsDeps {
   code?: Pick<CodeCommands, "appRequest">;
   /** The routes' server spans (docs/observability.md#traces); none: no spans. */
   tracer?: Tracer;
+  /** The relay's counters (docs/design/app-rooms.md#access-and-trust); none: not counted. */
+  metrics?: MetricsRegistry;
+  /** How often relay sockets are pinged and their people checked (tests shorten it). */
+  relayKeepAliveMs?: number;
 }
 
 /** A request to a code route, as the HTTP side checked it. */
@@ -210,6 +217,8 @@ export interface CodeRequest {
   body?: unknown;
   /** The verified person (an entry link's session, or Telegram's signed launch data). */
   userId: number;
+  /** Their app session's hash: what a relay ticket is bound to (docs/design/app-rooms.md). */
+  session?: string;
   access: OpenerAccess;
   /** Their standing with the bot (docs/apps.md#standing); without it, worked out here. */
   standing?: Standing;
@@ -260,6 +269,8 @@ export class AppsService {
   readonly requests: AppRequests;
   /** Open pages' event streams and the events they get (#157). */
   readonly channels: AppEvents;
+  /** The app rooms' relay: pages' WebSockets and their groups (docs/design/app-rooms.md). */
+  readonly relay: Relay;
   /** Named channels' access, per app, as the session set it (kept until the switchboard restarts). */
 
   readonly #tokenKey: Buffer;
@@ -271,6 +282,20 @@ export class AppsService {
     this.channels = new AppEvents({
       now: () => this.#now(),
       ...(deps.heartbeatMs !== undefined && { heartbeatMs: deps.heartbeatMs }),
+    });
+    this.relay = new Relay({
+      limits: () => this.#deps.config.relay ?? DEFAULT_RELAY_LIMITS,
+      events: deps.events,
+      now: () => this.#now(),
+      ...(deps.relayKeepAliveMs !== undefined && { keepAliveMs: deps.relayKeepAliveMs }),
+      ...(deps.metrics !== undefined && { metrics: deps.metrics }),
+      alive: async (appId, session) => {
+        const app = this.#apps.get(appId);
+        if (app === undefined || app.discardedAt !== undefined) {
+          return false;
+        }
+        return (await this.identifyHash(app, session)) !== undefined;
+      },
     });
     this.requests = new AppRequests({
       notify: (event) => deps.notifySession?.(event) ?? false,
@@ -349,11 +374,18 @@ export class AppsService {
   stop(): void {
     this.requests.stop();
     this.channels.stop();
+    this.relay.close();
     clearInterval(this.#sweepTimer);
     for (const timer of this.#timers) {
       clearTimeout(timer);
     }
     this.#timers.clear();
+  }
+
+  /** Ends an app's event streams and relay sockets (discarded, moved, removed). */
+  #closeApp(app: string): void {
+    this.channels.closeApp(app);
+    this.relay.closeApp(app);
   }
 
   /** Apps that are served. */
@@ -587,6 +619,8 @@ export class AppsService {
           chat,
           thread,
         ),
+      // Its own app's relay only (docs/design/app-rooms.md): the app's id is put over anything.
+      relay: async (args) => this.#relayCall(app, request, args),
       // Its own app's results only, and only while they are kept.
       resultFile: (result, index) => this.#deps.files?.pathOf(app.id, result, index),
       ...(openedFrom !== undefined && { openedFrom }),
@@ -638,6 +672,85 @@ export class AppsService {
       },
       context,
     );
+  }
+
+  /**
+   * A relay call of an app's server code (`tc.app.relay`): `admit` a ticket
+   * for the run's own person and session, `evict`, `connections`, `send`.
+   * Always its own app's.
+   */
+  async #relayCall(
+    app: AppRecord,
+    request: CodeRequest,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const group = args.group;
+    const needGroup = (): string => {
+      if (typeof group !== "string") {
+        throw new AppsError("group must be a group's name (a-z, 0-9 and -)");
+      }
+      return group;
+    };
+    const user = args.user;
+    if (user !== undefined && (typeof user !== "number" || !Number.isSafeInteger(user))) {
+      throw new AppsError("user must be a Telegram user id");
+    }
+    try {
+      switch (args.op) {
+        case "admit": {
+          // Only the run's own person, never one the page names.
+          if (user !== undefined && user !== request.userId) {
+            throw new AppsError("a ticket is for the run's own person (tc.invocation.user) only");
+          }
+          if (request.session === undefined) {
+            throw new AppsError("this request has no app session to bind a ticket to");
+          }
+          if ((await this.openerAccess(app.spec.access, request.userId)) === undefined) {
+            throw new AppsError(`${request.userId} may not open ${app.id}`);
+          }
+          const name = needGroup();
+          const issued = this.relay.admit({
+            app: app.id,
+            user: request.userId,
+            session: request.session,
+            group: name,
+          });
+          this.#deps.events.info("apps.relay_ticket", "an app's code admitted a page to a group", {
+            app: app.id,
+            group: name,
+          });
+          return { ...issued, group: name };
+        }
+        case "evict":
+          return { evicted: this.relay.evict(app.id, needGroup(), user as number | undefined) };
+        case "connections":
+          return {
+            connections: this.relay.connections(
+              app.id,
+              group === undefined ? undefined : needGroup(),
+            ),
+          };
+        case "send": {
+          const conn = args.conn;
+          if (conn !== undefined && typeof conn !== "string") {
+            throw new AppsError("conn must be a connection's id");
+          }
+          return {
+            delivered: this.relay.sendAsApp(app.id, needGroup(), args.data, {
+              ...(user !== undefined && { to: user as number }),
+              ...(conn !== undefined && { conn: conn as string }),
+            }),
+          };
+        }
+        default:
+          throw new AppsError("op must be admit, evict, connections or send");
+      }
+    } catch (error) {
+      if (error instanceof RelayError) {
+        throw new AppsError(`${error.code}: ${error.message}`);
+      }
+      throw error;
+    }
   }
 
   /** The session (or a helper) sends an event to an app's open pages. */
@@ -696,6 +809,7 @@ export class AppsService {
       data: { version: app.version },
     });
     void this.channels.recheck(app.id);
+    void this.relay.recheck(app.id);
   }
 
   info(app: AppRecord): AppInfo {
@@ -971,7 +1085,7 @@ export class AppsService {
       this.#dropLater(path.join(appDir, String(existing.version)));
     }
     if (moved) {
-      this.channels.closeApp(spec.id);
+      this.#closeApp(spec.id);
     } else {
       this.#announceVersion(record);
     }
@@ -1055,7 +1169,7 @@ export class AppsService {
     this.#deps.store.discard(app.id, now, reason);
     const { command: _command, ...rest } = app;
     this.#apps.set(app.id, { ...rest, discardedAt: now, discardReason: reason });
-    this.channels.closeApp(app.id);
+    this.#closeApp(app.id);
     await rm(path.join(this.#deps.dir, app.id), { recursive: true, force: true });
     if (app.command !== undefined) {
       this.#deps.onCommandsChange();
@@ -1085,7 +1199,7 @@ export class AppsService {
         if (app.kind === "config" && !declared.has(app.id)) {
           this.#deps.store.remove(app.id);
           this.#apps.delete(app.id);
-          this.channels.closeApp(app.id);
+          this.#closeApp(app.id);
           await rm(path.join(this.#deps.dir, app.id), { recursive: true, force: true });
         }
       }
@@ -1210,7 +1324,7 @@ export class AppsService {
     if (current !== undefined) {
       this.#dropLater(path.join(appDir, String(current.version)));
       if (current.mount !== config.mount) {
-        this.channels.closeApp(config.id);
+        this.#closeApp(config.id);
       } else {
         this.#announceVersion(record);
       }

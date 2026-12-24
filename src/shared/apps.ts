@@ -227,7 +227,54 @@ export interface AppsConfig {
   permanent: PermanentAppConfig[];
   /** One-shot upload and secret links (`links:`, docs/one-shot-links.md); defaults when absent. */
   links?: OneShotLinksConfig;
+  /** The app rooms' relay's limits (`relay:`, docs/configuration.md); defaults when absent. */
+  relay?: RelayLimits;
 }
+
+/** The relay's limits (`apps.relay` in the config; docs/configuration.md). */
+export interface RelayLimits {
+  /** A page's message (the whole envelope, `d` included), in bytes. */
+  maxMessageBytes: number;
+  /** Messages a second per connection (a token bucket), and its burst. */
+  rate: number;
+  burst: number;
+  /** A connection's unsent bytes before it is closed as `slow`. */
+  sendBufferBytes: number;
+  /** Connections in one group. */
+  connectionsPerGroup: number;
+  /** Sockets one person has open to one app. */
+  socketsPerPerson: number;
+  /** Groups one socket is admitted to. */
+  groupsPerSocket: number;
+  /** How long a ticket is good for. */
+  ticketTtlMs: number;
+  /** How long a new socket has to send its first ticket. */
+  admitTimeoutMs: number;
+  /** Tickets one person may be given per app per minute. */
+  admissionsPerMinute: number;
+  /** Bytes a second the relay delivers for one app, and for the whole bot. */
+  appBytesPerSecond: number;
+  botBytesPerSecond: number;
+}
+
+/**
+ * The defaults, from the loopback load test (docs/design/app-rooms.md#as-built):
+ * each with its headroom there.
+ */
+export const DEFAULT_RELAY_LIMITS: RelayLimits = {
+  maxMessageBytes: 16 * 1024,
+  rate: 60,
+  burst: 120,
+  sendBufferBytes: 1024 * 1024,
+  connectionsPerGroup: 32,
+  socketsPerPerson: 4,
+  groupsPerSocket: 16,
+  ticketTtlMs: 30_000,
+  admitTimeoutMs: 15_000,
+  admissionsPerMinute: 60,
+  appBytesPerSecond: 4 * 1024 * 1024,
+  botBytesPerSecond: 16 * 1024 * 1024,
+};
 
 /** A BotFather Mini App short name. */
 export const DIRECT_LINK_NAME = /^[A-Za-z0-9_]{3,30}$/;
@@ -1481,7 +1528,9 @@ export function appCsp(
     `img-src ${list(own, "data:", ...csp.img)}`,
     `font-src ${list(own, ...csp.font)}`,
     `media-src ${list(own, ...csp.media)}`,
-    `connect-src ${list(own, ...csp.connect)}`,
+    // The rooms' relay (docs/design/app-rooms.md#the-socket): 'self' doesn't cover wss: in
+    // every WebView, and a sandboxed page's opaque origin matches nothing.
+    `connect-src ${list(own, `${publicUrl.replace(/^http/, "ws")}${mount}${TC_SEGMENT}/relay`, ...csp.connect)}`,
     ...(csp.frame.length > 0 ? [`frame-src ${csp.frame.join(" ")}`] : []),
     "form-action 'none'",
     "base-uri 'none'",

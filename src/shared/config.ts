@@ -12,6 +12,7 @@ import {
   checkMount,
   DEFAULT_MAX_APP_BYTES,
   DEFAULT_MAX_APPS,
+  DEFAULT_RELAY_LIMITS,
   DEFAULT_UNUSED_AFTER_MS,
   isDirectLink,
   mountsOverlap,
@@ -19,6 +20,7 @@ import {
   parseAccess,
   parseBytes,
   parseRate,
+  type RelayLimits,
 } from "./apps.js";
 import {
   BOOST_PLACEHOLDERS,
@@ -4683,7 +4685,80 @@ const APPS_KEYS = [
   "direct-link",
   "permanent",
   "links",
+  "relay",
 ];
+const RELAY_KEYS = [
+  "max-message",
+  "rate",
+  "burst",
+  "send-buffer",
+  "connections-per-group",
+  "sockets-per-person",
+  "groups-per-socket",
+  "ticket-ttl",
+  "admit-timeout",
+  "admissions-per-minute",
+  "app-bytes-per-second",
+  "bot-bytes-per-second",
+];
+
+/**
+ * `apps.relay:`: the app rooms' relay's limits (docs/configuration.md,
+ * docs/design/app-rooms.md#limits); each key not given keeps its default,
+ * measured by the load test.
+ */
+function parseRelayLimits(value: unknown, where: string): RelayLimits {
+  const limits: RelayLimits = { ...DEFAULT_RELAY_LIMITS };
+  if (value === undefined || value === null) {
+    return limits;
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, RELAY_KEYS, where);
+  const size = (key: string, max: number): number | undefined => {
+    if (map[key] === undefined) {
+      return undefined;
+    }
+    const bytes = parseBytes(map[key]);
+    if (bytes === undefined || bytes < 1 || bytes > max) {
+      throw new ConfigError(`${where}.${key} must be a size such as 16KiB (at most ${max} bytes)`);
+    }
+    return bytes;
+  };
+  const count = (key: string, max: number): number | undefined => {
+    const raw = map[key];
+    if (raw === undefined) {
+      return undefined;
+    }
+    if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 1 || raw > max) {
+      throw new ConfigError(`${where}.${key} must be a whole number from 1 to ${max}`);
+    }
+    return raw;
+  };
+  const time = (key: string): number | undefined =>
+    map[key] === undefined ? undefined : parseShortDuration(map[key], `${where}.${key}`);
+  const set = <K extends keyof RelayLimits>(key: K, read: number | undefined): void => {
+    if (read !== undefined) {
+      limits[key] = read;
+    }
+  };
+  set("maxMessageBytes", size("max-message", 1024 * 1024));
+  set("rate", count("rate", 10_000));
+  set("burst", count("burst", 100_000));
+  set("sendBufferBytes", size("send-buffer", 64 * 1024 * 1024));
+  set("connectionsPerGroup", count("connections-per-group", 10_000));
+  set("socketsPerPerson", count("sockets-per-person", 1000));
+  set("groupsPerSocket", count("groups-per-socket", 1000));
+  set("ticketTtlMs", time("ticket-ttl"));
+  set("admitTimeoutMs", time("admit-timeout"));
+  set("admissionsPerMinute", count("admissions-per-minute", 100_000));
+  set("appBytesPerSecond", size("app-bytes-per-second", 1024 * 1024 * 1024));
+  set("botBytesPerSecond", size("bot-bytes-per-second", 1024 * 1024 * 1024));
+  if (limits.burst < 1 || limits.sendBufferBytes < limits.maxMessageBytes) {
+    throw new ConfigError(`${where}.send-buffer must be at least max-message`);
+  }
+  return limits;
+}
+
 const LINKS_KEYS = ["upload-max-size", "keep-uploads", "secret-folders"];
 
 /** `apps.links:`: the one-shot upload (and secret) links' settings (docs/one-shot-links.md). */
@@ -4881,6 +4956,7 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
     permanent,
     ...(map.links !== undefined &&
       map.links !== null && { links: parseLinksConfig(map.links, `${where}.links`) }),
+    relay: parseRelayLimits(map.relay, `${where}.relay`),
   };
 }
 

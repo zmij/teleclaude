@@ -6809,6 +6809,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       // Apps' server code runs as code commands do (docs/apps.md#server-code).
       code: { appRequest: (spec, call, context) => codeCommands.appRequest(spec, call, context) },
       tracer: telemetry.tracer,
+      metrics: telemetry.registry,
       dir: deps.appsDir ?? path.join(dataDir(), "apps", bot.fileKey),
       files: new AppFiles(
         store.appFiles,
@@ -8376,6 +8377,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           }),
           ...(appsHttp !== undefined && {
             apps: (req, res, sub) => appsHttp.handle(req, res, sub),
+            upgrade: (req, socket, head, sub) => appsHttp.upgrade(req, socket, head, sub),
           }),
           now,
         });
