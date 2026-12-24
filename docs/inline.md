@@ -29,7 +29,7 @@ inline:
   feedback: 1 # share of chosen results Telegram reports back: 1, 10, 100, 1000; 0 = off
   group-users: false # people with group-only access may use inline mode
   cache: 30s # how long an answer is kept per person and query, here and by Telegram (0s-60m)
-  menu: false # answer the empty query (just "@your_bot ") with the keywords
+  menu: false # the empty query (just "@your_bot "): true lists the keywords; a keyword runs that handler
   discovery: keywords # or triage: a small model maps a query whose first word is no keyword to one
   handlers:
     link:
@@ -50,6 +50,12 @@ inline:
   default: none # or a keyword: the handler for queries whose first word is no keyword
   sticker-stash: owner # or a chat id: where code commands' stashed stickers and photos are posted for file ids
 ```
+
+The empty query, just `@your_bot ` with nothing typed, gets an empty answer by default. `menu: true`
+answers it with the keywords the person may use, each a button that types it; `menu: <keyword>`
+runs that handler with an empty argument, exactly as if the person had typed the keyword, so
+results show up at once (`menu: cat` shows the stickers). Its access applies as usual: someone it
+isn't open to gets the empty answer. `default` never answers the empty query.
 
 `placeholder` and `feedback`, when given, are applied when the switchboard starts and win over what
 `/inline on <placeholder>` set; `/inline on|off` stays the switch.

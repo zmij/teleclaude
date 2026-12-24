@@ -10791,7 +10791,7 @@ var require_composer2 = __commonJS({
     exports.Composer = exports.BotError = void 0;
     exports.run = run5;
     var context_js_1 = require_context();
-    var BotError = class extends Error {
+    var BotError2 = class extends Error {
       static {
         __name(this, "BotError");
       }
@@ -10804,7 +10804,7 @@ var require_composer2 = __commonJS({
           this.stack = error.stack;
       }
     };
-    exports.BotError = BotError;
+    exports.BotError = BotError2;
     function generateBotErrorMessage(error) {
       let msg;
       if (error instanceof Error) {
@@ -11538,7 +11538,7 @@ var require_composer2 = __commonJS({
             await bound(ctx, cont);
           } catch (err) {
             nextCalled = false;
-            await errorHandler(new BotError(err, ctx), cont);
+            await errorHandler(new BotError2(err, ctx), cont);
           }
           if (nextCalled)
             await next();
@@ -25336,7 +25336,10 @@ function parseInlineConfig(value, where, options = {}) {
     throw new Error(`${where}.feedback must be one of ${INLINE_FEEDBACK_VALUES.join(", ")}`);
   }
   const groupUsers = flag(map2["group-users"], `${where}.group-users`);
-  const menu = flag(map2.menu, `${where}.menu`);
+  const menu = map2.menu ?? false;
+  if (typeof menu !== "boolean" && (typeof menu !== "string" || !INLINE_KEYWORD.test(menu))) {
+    throw new Error(`${where}.menu must be true, false or the keyword of a handler`);
+  }
   const cacheMs = map2.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map2.cache, `${where}.cache`);
   if (map2.discovery !== void 0 && map2.discovery !== "keywords" && map2.discovery !== "triage") {
     throw new Error(`${where}.discovery must be keywords or triage`);
@@ -25354,6 +25357,9 @@ function parseInlineConfig(value, where, options = {}) {
   }
   if (handlers.size === 0 && options.allowEmpty !== true) {
     throw new Error(`${where}.handlers must name at least one handler`);
+  }
+  if (options.allowEmpty !== true) {
+    checkInlineMenu({ menu, handlers }, where);
   }
   const fallback = map2.default;
   if (fallback !== void 0 && fallback !== "none") {
@@ -25386,6 +25392,14 @@ function parseInlineConfig(value, where, options = {}) {
   };
 }
 __name(parseInlineConfig, "parseInlineConfig");
+function checkInlineMenu(config, where) {
+  if (typeof config.menu === "string" && !config.handlers.has(config.menu)) {
+    throw new Error(
+      `${where}.menu: ${config.menu} is not the keyword of a handler (menu must be true, false or a handler's keyword)`
+    );
+  }
+}
+__name(checkInlineMenu, "checkInlineMenu");
 function parseHandler(keyword, value, where) {
   const map2 = expectMap(value, where);
   const type = map2.type;
@@ -27183,6 +27197,7 @@ function parseConfigBody(text6, source, managed, options) {
             "watch",
             "webhooks",
             "apps",
+            "telegram",
             "github",
             "inline",
             "jobs",
@@ -27249,6 +27264,12 @@ function parseConfigBody(text6, source, managed, options) {
         if (apps2 !== void 0 && webhooks === void 0) {
           throw new ConfigError(
             `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`
+          );
+        }
+        const telegramSettings = bot.telegram === void 0 || bot.telegram === null ? void 0 : parseTelegramSettings(bot.telegram, `${where}.telegram`);
+        if (telegramSettings?.updates === "webhook" && webhooks?.publicUrl === void 0) {
+          throw new ConfigError(
+            `${where}.telegram.updates: webhook takes Telegram's updates on the webhook listener: configure webhooks: with its public-url for this bot too`
           );
         }
         const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
@@ -27353,6 +27374,13 @@ function parseConfigBody(text6, source, managed, options) {
             `${where}.inline.handlers must name at least one handler (or a command its inline keyword)`
           );
         }
+        if (inline2 !== void 0) {
+          try {
+            checkInlineMenu(inline2, `${where}.inline`);
+          } catch (cause) {
+            throw new ConfigError(cause.message);
+          }
+        }
         const appCommand = [...commands].find(([, command3]) => command3.app !== void 0);
         if (appCommand !== void 0 && apps2 === void 0) {
           throw new ConfigError(
@@ -27435,6 +27463,7 @@ function parseConfigBody(text6, source, managed, options) {
           ...watch !== void 0 && { watch },
           ...webhooks !== void 0 && { webhooks },
           ...apps2 !== void 0 && { apps: apps2 },
+          ...telegramSettings !== void 0 && { telegram: telegramSettings },
           ...(() => {
             const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
             return all === void 0 ? {} : { extensions: all };
@@ -29525,8 +29554,17 @@ function eventRouteBase(entry, own) {
   return base;
 }
 __name(eventRouteBase, "eventRouteBase");
-var WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
+var WEBHOOKS_KEYS = ["listen", "base-path", "public", "public-url", "github"];
 var GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
+function parsePublicUrl(value, where) {
+  if (typeof value !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(value.trim())) {
+    throw new ConfigError(
+      `${where} must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`
+    );
+  }
+  return value.trim();
+}
+__name(parsePublicUrl, "parsePublicUrl");
 function parseWebhooks(value, where) {
   const map2 = expectMap2(value, where);
   rejectUnknownKeys(map2, WEBHOOKS_KEYS, where);
@@ -29552,6 +29590,7 @@ function parseWebhooks(value, where) {
   if (typeof basePath !== "string" || basePath !== "" && !/^(\/[A-Za-z0-9._~-]+)+$/.test(basePath)) {
     throw new ConfigError(`${where}.base-path must be a path such as /tlc (no trailing slash)`);
   }
+  const publicUrl = map2["public-url"] === void 0 || map2["public-url"] === null ? void 0 : parsePublicUrl(map2["public-url"], `${where}.public-url`);
   let github;
   if (map2.github !== void 0 && map2.github !== null) {
     const entry = expectMap2(map2.github, `${where}.github`);
@@ -29575,9 +29614,27 @@ function parseWebhooks(value, where) {
       github = { secret: new Secret(secret.trim()) };
     }
   }
-  return { host, port, basePath, ...github !== void 0 && { github } };
+  return {
+    host,
+    port,
+    basePath,
+    ...publicUrl !== void 0 && { publicUrl },
+    ...github !== void 0 && { github }
+  };
 }
 __name(parseWebhooks, "parseWebhooks");
+function parseTelegramSettings(value, where) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["updates"], where);
+  const updates = map2.updates ?? "poll";
+  if (updates !== "poll" && updates !== "webhook") {
+    throw new ConfigError(
+      `${where}.updates must be poll (the long poll, the default) or webhook (Telegram delivers to the webhook listener)`
+    );
+  }
+  return { updates };
+}
+__name(parseTelegramSettings, "parseTelegramSettings");
 var APPS_KEYS = [
   "public-url",
   "max-apps",
@@ -29660,12 +29717,7 @@ function parseApps2(value, where, baseDir) {
   const map2 = expectMap2(value, where);
   dropStorageBytes(map2, where);
   rejectUnknownKeys(map2, APPS_KEYS, where);
-  const publicUrl = map2["public-url"];
-  if (typeof publicUrl !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())) {
-    throw new ConfigError(
-      `${where}.public-url must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`
-    );
-  }
+  const publicUrl = parsePublicUrl(map2["public-url"], `${where}.public-url`);
   const maxApps = map2["max-apps"] ?? DEFAULT_MAX_APPS;
   if (typeof maxApps !== "number" || !Number.isSafeInteger(maxApps) || maxApps < 1 || maxApps > 500) {
     throw new ConfigError(`${where}.max-apps must be a number from 1 to 500`);
@@ -29733,7 +29785,7 @@ function parseApps2(value, where, baseDir) {
     }
   }
   return {
-    publicUrl: publicUrl.trim(),
+    publicUrl,
     maxApps,
     maxAppBytes,
     unusedAfterMs,
@@ -40010,8 +40062,9 @@ function formatInline(inline2) {
     lines.push("No inline: config, so queries are not answered.");
   } else {
     const counts = configured.counts;
+    const emptyQuery = typeof configured.menu === "string" ? `the empty query runs ${configured.menu}` : `menu ${configured.menu ? "on" : "off"}`;
     lines.push(
-      `Handlers (cache ${configured.cacheSeconds}s, menu ${configured.menu ? "on" : "off"}, group-only people ${configured.groupUsers ? "in" : "out"}, default ${configured.default ?? "none"}${configured.discovery === "triage" ? ", unknown words mapped by triage" : ""}):`
+      `Handlers (cache ${configured.cacheSeconds}s, ${emptyQuery}, group-only people ${configured.groupUsers ? "in" : "out"}, default ${configured.default ?? "none"}${configured.discovery === "triage" ? ", unknown words mapped by triage" : ""}):`
     );
     for (const handler of configured.handlers) {
       const answered2 = counts.answered[handler.keyword] ?? 0;
@@ -41272,9 +41325,11 @@ Config: ${result.configWarnings.join("; ")}.` : "";
   }
   const status3 = result.status;
   const build = status3?.version === void 0 ? "" : ` teleclaude ${status3.version}${status3.source !== void 0 ? ` (${status3.source})` : ""}` + (status3.startedAt !== void 0 ? `, up ${shortAge(now - status3.startedAt)}` : "") + ".";
-  const lines = [
-    `Telegram bot ${result.bot}: switchboard running, polling ${status3?.polling ? "on" : "stopped"}.${build}`
-  ];
+  const taking = status3?.updates === "webhook" ? `updates by webhook ${status3.polling ? "on" : "stopped"}` : `polling ${status3?.polling ? "on" : "stopped"}`;
+  const lines = [`Telegram bot ${result.bot}: switchboard running, ${taking}.${build}`];
+  if (status3?.webhook !== void 0) {
+    lines.push(webhookLine(status3.webhook, now));
+  }
   if (status3?.environment === "test") {
     lines.push("This bot is on Telegram's test server.");
   }
@@ -41396,6 +41451,17 @@ ${status3.extensions.map((line) => `  ${line}`).join("\n")}`);
   return lines.join("\n") + ignored;
 }
 __name(formatStatus, "formatStatus");
+function webhookLine(webhook, now) {
+  if ("error" in webhook) {
+    return `Webhook: Telegram's webhook info could not be read (${webhook.error}).`;
+  }
+  if (!webhook.subscribed) {
+    return "Webhook: Telegram delivers the bot's updates elsewhere, or nowhere; restarting the switchboard subscribes again.";
+  }
+  const failed9 = webhook.lastError === void 0 ? "" : `; the last failed delivery ${shortAge(now - webhook.lastError.at)} ago: ${webhook.lastError.message}`;
+  return `Webhook: subscribed, ${webhook.pending} update(s) waiting at Telegram${failed9}.`;
+}
+__name(webhookLine, "webhookLine");
 function statusTool(context) {
   return {
     name: "status",

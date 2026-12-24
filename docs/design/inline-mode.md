@@ -169,7 +169,9 @@ to learn a keyword; the placeholder (`cat · app · link …`) teaches the same 
 
 **Decision: no menu by default.** The empty query gets an empty answer, like an unknown keyword;
 the placeholder is the hint. `menu: true` turns the menu above on for bots where it helps (many
-keywords, people new to them).
+keywords, people new to them). `menu: <keyword>` instead runs that handler for the empty query, with
+an empty argument, as if its keyword was typed: for bots with one main handler, whose results then
+show up without typing anything.
 
 **Discovery is deterministic.** Which handler answers is a fixed mapping from the first word to a
 handler; no model is involved by default (`discovery: keywords`). The one option is

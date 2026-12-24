@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path33) {
-      const ctrl = callVisitor(key, node, visitor, path33);
+    function visit_(key, node, visitor, path34) {
+      const ctrl = callVisitor(key, node, visitor, path34);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path33, ctrl);
-        return visit_(key, ctrl, visitor, path33);
+        replaceNode(key, path34, ctrl);
+        return visit_(key, ctrl, visitor, path34);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path33 = Object.freeze(path33.concat(node));
+          path34 = Object.freeze(path34.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path33);
+            const ci = visit_(i, node.items[i], visitor, path34);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path33 = Object.freeze(path33.concat(node));
-          const ck = visit_("key", node.key, visitor, path33);
+          path34 = Object.freeze(path34.concat(node));
+          const ck = visit_("key", node.key, visitor, path34);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path33);
+          const cv = visit_("value", node.value, visitor, path34);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path33) {
-      const ctrl = await callVisitor(key, node, visitor, path33);
+    async function visitAsync_(key, node, visitor, path34) {
+      const ctrl = await callVisitor(key, node, visitor, path34);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path33, ctrl);
-        return visitAsync_(key, ctrl, visitor, path33);
+        replaceNode(key, path34, ctrl);
+        return visitAsync_(key, ctrl, visitor, path34);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path33 = Object.freeze(path33.concat(node));
+          path34 = Object.freeze(path34.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path33);
+            const ci = await visitAsync_(i, node.items[i], visitor, path34);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path33 = Object.freeze(path33.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path33);
+          path34 = Object.freeze(path34.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path34);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path33);
+          const cv = await visitAsync_("value", node.value, visitor, path34);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path33) {
+    function callVisitor(key, node, visitor, path34) {
       if (typeof visitor === "function")
-        return visitor(key, node, path33);
+        return visitor(key, node, path34);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path33);
+        return visitor.Map?.(key, node, path34);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path33);
+        return visitor.Seq?.(key, node, path34);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path33);
+        return visitor.Pair?.(key, node, path34);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path33);
+        return visitor.Scalar?.(key, node, path34);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path33);
+        return visitor.Alias?.(key, node, path34);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path33, node) {
-      const parent = path33[path33.length - 1];
+    function replaceNode(key, path34, node) {
+      const parent = path34[path34.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path33, value) {
+    function collectionFromPath(schema, path34, value) {
       let v = value;
-      for (let i = path33.length - 1; i >= 0; --i) {
-        const k = path33[i];
+      for (let i = path34.length - 1; i >= 0; --i) {
+        const k = path34[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path33) => path33 == null || typeof path33 === "object" && !!path33[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path34) => path34 == null || typeof path34 === "object" && !!path34[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection2 = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path33, value) {
-        if (isEmptyPath(path33))
+      addIn(path34, value) {
+        if (isEmptyPath(path34))
           this.add(value);
         else {
-          const [key, ...rest] = path33;
+          const [key, ...rest] = path34;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path33) {
-        const [key, ...rest] = path33;
+      deleteIn(path34) {
+        const [key, ...rest] = path34;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path33, keepScalar) {
-        const [key, ...rest] = path33;
+      getIn(path34, keepScalar) {
+        const [key, ...rest] = path34;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path33) {
-        const [key, ...rest] = path33;
+      hasIn(path34) {
+        const [key, ...rest] = path34;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path33, value) {
-        const [key, ...rest] = path33;
+      setIn(path34, value) {
+        const [key, ...rest] = path34;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path33, value) {
+      addIn(path34, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path33, value);
+          this.contents.addIn(path34, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path33) {
-        if (Collection2.isEmptyPath(path33)) {
+      deleteIn(path34) {
+        if (Collection2.isEmptyPath(path34)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path33) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path34) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path33, keepScalar) {
-        if (Collection2.isEmptyPath(path33))
+      getIn(path34, keepScalar) {
+        if (Collection2.isEmptyPath(path34))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path33, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path34, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path33) {
-        if (Collection2.isEmptyPath(path33))
+      hasIn(path34) {
+        if (Collection2.isEmptyPath(path34))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path33) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path34) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path33, value) {
-        if (Collection2.isEmptyPath(path33)) {
+      setIn(path34, value) {
+        if (Collection2.isEmptyPath(path34)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path33), value);
+          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path34), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path33, value);
+          this.contents.setIn(path34, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path33) => {
+    visit.itemAtPath = (cst, path34) => {
       let item = cst;
-      for (const [field2, index] of path33) {
+      for (const [field2, index] of path34) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path33) => {
-      const parent = visit.itemAtPath(cst, path33.slice(0, -1));
-      const field2 = path33[path33.length - 1][0];
+    visit.parentCollection = (cst, path34) => {
+      const parent = visit.itemAtPath(cst, path34.slice(0, -1));
+      const field2 = path34[path34.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path33, item, visitor) {
-      let ctrl = visitor(item, path33);
+    function _visit(path34, item, visitor) {
+      let ctrl = visitor(item, path34);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path33.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path34.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path33);
+            ctrl = ctrl(item, path34);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path33) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path34) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -9102,10 +9102,10 @@ var require_segments = __commonJS({
       const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
       const nodes = buildNodes(segs);
       const graph = buildGraph(nodes, version);
-      const path33 = dijkstra.find_path(graph.map, "start", "end");
+      const path34 = dijkstra.find_path(graph.map, "start", "end");
       const optimizedSegs = [];
-      for (let i = 1; i < path33.length - 1; i++) {
-        optimizedSegs.push(graph.table[path33[i]].node);
+      for (let i = 1; i < path34.length - 1; i++) {
+        optimizedSegs.push(graph.table[path34[i]].node);
       }
       return exports.fromArray(mergeSegments(optimizedSegs));
     }, "fromString");
@@ -11624,7 +11624,7 @@ var require_png2 = __commonJS({
       });
       png.pack();
     }, "renderToBuffer");
-    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path33, qrData, options, cb) {
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path34, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -11635,7 +11635,7 @@ var require_png2 = __commonJS({
         called = true;
         cb.apply(null, args);
       }, "done");
-      const stream = fs.createWriteStream(path33);
+      const stream = fs.createWriteStream(path34);
       stream.on("error", done);
       stream.on("close", done);
       exports.renderToFileStream(stream, qrData, options);
@@ -11698,14 +11698,14 @@ var require_utf8 = __commonJS({
       }
       return output;
     };
-    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path33, qrData, options, cb) {
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path34, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
       }
       const fs = __require("fs");
       const utf8 = exports.render(qrData, options);
-      fs.writeFile(path33, utf8, cb);
+      fs.writeFile(path34, utf8, cb);
     }, "renderToFile");
   }
 });
@@ -11828,7 +11828,7 @@ var require_svg_tag = __commonJS({
     }
     __name(svgCmd, "svgCmd");
     function qrToPath(data, size, margin) {
-      let path33 = "";
+      let path34 = "";
       let moveBy = 0;
       let newRow = false;
       let lineLength = 0;
@@ -11839,19 +11839,19 @@ var require_svg_tag = __commonJS({
         if (data[i]) {
           lineLength++;
           if (!(i > 0 && col > 0 && data[i - 1])) {
-            path33 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            path34 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
             moveBy = 0;
             newRow = false;
           }
           if (!(col + 1 < size && data[i + 1])) {
-            path33 += svgCmd("h", lineLength);
+            path34 += svgCmd("h", lineLength);
             lineLength = 0;
           }
         } else {
           moveBy++;
         }
       }
-      return path33;
+      return path34;
     }
     __name(qrToPath, "qrToPath");
     exports.render = /* @__PURE__ */ __name(function render2(qrData, options, cb) {
@@ -11860,10 +11860,10 @@ var require_svg_tag = __commonJS({
       const data = qrData.modules.data;
       const qrcodesize = size + opts.margin * 2;
       const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
-      const path33 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const path34 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
       const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
       const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
-      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path33 + "</svg>\n";
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path34 + "</svg>\n";
       if (typeof cb === "function") {
         cb(null, svgTag);
       }
@@ -11877,7 +11877,7 @@ var require_svg = __commonJS({
   "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
-    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path33, qrData, options, cb) {
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path34, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -11885,7 +11885,7 @@ var require_svg = __commonJS({
       const fs = __require("fs");
       const svgTag = exports.render(qrData, options);
       const xmlStr = '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svgTag;
-      fs.writeFile(path33, xmlStr, cb);
+      fs.writeFile(path34, xmlStr, cb);
     }, "renderToFile");
   }
 });
@@ -12047,8 +12047,8 @@ var require_server = __commonJS({
       };
     }
     __name(checkParams, "checkParams");
-    function getTypeFromFilename(path33) {
-      return path33.slice((path33.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
+    function getTypeFromFilename(path34) {
+      return path34.slice((path34.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
     }
     __name(getTypeFromFilename, "getTypeFromFilename");
     function getRendererFromType(type) {
@@ -12116,17 +12116,17 @@ var require_server = __commonJS({
       const renderer = getRendererFromType(params.opts.type);
       return render2(renderer.renderToBuffer, text9, params);
     }, "toBuffer");
-    exports.toFile = /* @__PURE__ */ __name(function toFile(path33, text9, opts, cb) {
-      if (typeof path33 !== "string" || !(typeof text9 === "string" || typeof text9 === "object")) {
+    exports.toFile = /* @__PURE__ */ __name(function toFile(path34, text9, opts, cb) {
+      if (typeof path34 !== "string" || !(typeof text9 === "string" || typeof text9 === "object")) {
         throw new Error("Invalid argument");
       }
       if (arguments.length < 3 && !canPromise()) {
         throw new Error("Too few arguments provided");
       }
       const params = checkParams(text9, opts, cb);
-      const type = params.opts.type || getTypeFromFilename(path33);
+      const type = params.opts.type || getTypeFromFilename(path34);
       const renderer = getRendererFromType(type);
-      const renderToFile = renderer.renderToFile.bind(null, path33);
+      const renderToFile = renderer.renderToFile.bind(null, path34);
       return render2(renderToFile, text9, params);
     }, "toFile");
     exports.toFileStream = /* @__PURE__ */ __name(function toFileStream(stream, text9, opts) {
@@ -13770,9 +13770,9 @@ var require_decoder = __commonJS({
       }
       __name(clampTo8bit, "clampTo8bit");
       constructor.prototype = {
-        load: /* @__PURE__ */ __name(function load(path33) {
+        load: /* @__PURE__ */ __name(function load(path34) {
           var xhr = new XMLHttpRequest();
-          xhr.open("GET", path33, true);
+          xhr.open("GET", path34, true);
           xhr.responseType = "arraybuffer";
           xhr.onload = (function() {
             var data = new Uint8Array(xhr.response || xhr.mozResponseArrayBuffer);
@@ -17595,7 +17595,7 @@ var require_composer2 = __commonJS({
     exports.Composer = exports.BotError = void 0;
     exports.run = run4;
     var context_js_1 = require_context();
-    var BotError = class extends Error {
+    var BotError2 = class extends Error {
       static {
         __name(this, "BotError");
       }
@@ -17608,7 +17608,7 @@ var require_composer2 = __commonJS({
           this.stack = error2.stack;
       }
     };
-    exports.BotError = BotError;
+    exports.BotError = BotError2;
     function generateBotErrorMessage(error2) {
       let msg;
       if (error2 instanceof Error) {
@@ -18342,7 +18342,7 @@ var require_composer2 = __commonJS({
             await bound(ctx, cont);
           } catch (err) {
             nextCalled = false;
-            await errorHandler(new BotError(err, ctx), cont);
+            await errorHandler(new BotError2(err, ctx), cont);
           }
           if (nextCalled)
             await next();
@@ -20614,14 +20614,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path33 = url.path;
-      if (path33.length === 0) {
+      const path34 = url.path;
+      if (path34.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path33.length === 1 && isNormalizedWindowsDriveLetter(path33[0])) {
+      if (url.scheme === "file" && path34.length === 1 && isNormalizedWindowsDriveLetter(path34[0])) {
         return;
       }
-      path33.pop();
+      path34.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -29044,8 +29044,8 @@ var require_frameworks = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.adapters = void 0;
-    var SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
-    var SECRET_HEADER_LOWERCASE = SECRET_HEADER.toLowerCase();
+    var SECRET_HEADER2 = "X-Telegram-Bot-Api-Secret-Token";
+    var SECRET_HEADER_LOWERCASE = SECRET_HEADER2.toLowerCase();
     var WRONG_TOKEN_ERROR = "secret token is wrong";
     var ok = /* @__PURE__ */ __name(() => new Response(null, { status: 200 }), "ok");
     var okJson = /* @__PURE__ */ __name((json2) => new Response(json2, {
@@ -29063,7 +29063,7 @@ var require_frameworks = __commonJS({
           var _a2;
           return JSON.parse((_a2 = event.body) !== null && _a2 !== void 0 ? _a2 : "{}");
         },
-        header: (_a = event.headers[SECRET_HEADER]) !== null && _a !== void 0 ? _a : event.headers[SECRET_HEADER_LOWERCASE],
+        header: (_a = event.headers[SECRET_HEADER2]) !== null && _a !== void 0 ? _a : event.headers[SECRET_HEADER_LOWERCASE],
         end: /* @__PURE__ */ __name(() => callback(null, { statusCode: 200 }), "end"),
         respond: /* @__PURE__ */ __name((json2) => callback(null, {
           statusCode: 200,
@@ -29081,7 +29081,7 @@ var require_frameworks = __commonJS({
           var _a2;
           return JSON.parse((_a2 = event.body) !== null && _a2 !== void 0 ? _a2 : "{}");
         },
-        header: (_a = event.headers[SECRET_HEADER]) !== null && _a !== void 0 ? _a : event.headers[SECRET_HEADER_LOWERCASE],
+        header: (_a = event.headers[SECRET_HEADER2]) !== null && _a !== void 0 ? _a : event.headers[SECRET_HEADER_LOWERCASE],
         end: /* @__PURE__ */ __name(() => resolveResponse({ statusCode: 200 }), "end"),
         respond: /* @__PURE__ */ __name((json2) => resolveResponse({
           statusCode: 200,
@@ -29135,7 +29135,7 @@ var require_frameworks = __commonJS({
         get update() {
           return request.json();
         },
-        header: request.headers.get(SECRET_HEADER) || void 0,
+        header: request.headers.get(SECRET_HEADER2) || void 0,
         end: /* @__PURE__ */ __name(() => resolveResponse({ status: 204 }), "end"),
         respond: /* @__PURE__ */ __name((json2) => resolveResponse({
           status: 200,
@@ -29152,7 +29152,7 @@ var require_frameworks = __commonJS({
         get update() {
           return request.json();
         },
-        header: request.headers.get(SECRET_HEADER) || void 0,
+        header: request.headers.get(SECRET_HEADER2) || void 0,
         end: /* @__PURE__ */ __name(() => {
           resolveResponse(ok());
         }, "end"),
@@ -29174,7 +29174,7 @@ var require_frameworks = __commonJS({
         get update() {
           return event.request.json();
         },
-        header: event.request.headers.get(SECRET_HEADER) || void 0,
+        header: event.request.headers.get(SECRET_HEADER2) || void 0,
         end: /* @__PURE__ */ __name(() => {
           resolveResponse(ok());
         }, "end"),
@@ -29192,7 +29192,7 @@ var require_frameworks = __commonJS({
         get update() {
           return request.json();
         },
-        header: request.headers.get(SECRET_HEADER) || void 0,
+        header: request.headers.get(SECRET_HEADER2) || void 0,
         end: /* @__PURE__ */ __name(() => {
           resolveResponse(ok());
         }, "end"),
@@ -29209,7 +29209,7 @@ var require_frameworks = __commonJS({
       get update() {
         return req.body;
       },
-      header: req.header(SECRET_HEADER),
+      header: req.header(SECRET_HEADER2),
       end: /* @__PURE__ */ __name(() => res.end(), "end"),
       respond: /* @__PURE__ */ __name((json2) => {
         res.set("Content-Type", "application/json");
@@ -29234,7 +29234,7 @@ var require_frameworks = __commonJS({
         get update() {
           return c.req.json();
         },
-        header: c.req.header(SECRET_HEADER),
+        header: c.req.header(SECRET_HEADER2),
         end: /* @__PURE__ */ __name(() => {
           resolveResponse(c.body(""));
         }, "end"),
@@ -29275,7 +29275,7 @@ var require_frameworks = __commonJS({
       get update() {
         return ctx.request.body;
       },
-      header: ctx.get(SECRET_HEADER) || void 0,
+      header: ctx.get(SECRET_HEADER2) || void 0,
       end: /* @__PURE__ */ __name(() => {
         ctx.body = "";
       }, "end"),
@@ -29305,7 +29305,7 @@ var require_frameworks = __commonJS({
       get update() {
         return rev.body;
       },
-      header: rev.headers.get(SECRET_HEADER) || void 0,
+      header: rev.headers.get(SECRET_HEADER2) || void 0,
       end: /* @__PURE__ */ __name(() => rev.response.sendStatus(200), "end"),
       respond: /* @__PURE__ */ __name((json2) => {
         var _a, _b;
@@ -29318,7 +29318,7 @@ var require_frameworks = __commonJS({
       get update() {
         return ctx.request.body.json();
       },
-      header: ctx.request.headers.get(SECRET_HEADER) || void 0,
+      header: ctx.request.headers.get(SECRET_HEADER2) || void 0,
       end: /* @__PURE__ */ __name(() => {
         ctx.response.status = 200;
       }, "end"),
@@ -29334,7 +29334,7 @@ var require_frameworks = __commonJS({
       get update() {
         return requestEvent.request.json();
       },
-      header: requestEvent.request.headers.get(SECRET_HEADER) || void 0,
+      header: requestEvent.request.headers.get(SECRET_HEADER2) || void 0,
       end: /* @__PURE__ */ __name(() => requestEvent.respondWith(ok()), "end"),
       respond: /* @__PURE__ */ __name((json2) => requestEvent.respondWith(okJson(json2)), "respond"),
       unauthorized: /* @__PURE__ */ __name(() => requestEvent.respondWith(unauthorized()), "unauthorized")
@@ -29345,7 +29345,7 @@ var require_frameworks = __commonJS({
         get update() {
           return req.json();
         },
-        header: req.headers.get(SECRET_HEADER) || void 0,
+        header: req.headers.get(SECRET_HEADER2) || void 0,
         end: /* @__PURE__ */ __name(() => {
           if (resolveResponse)
             resolveResponse(ok());
@@ -29367,7 +29367,7 @@ var require_frameworks = __commonJS({
         get update() {
           return request.json();
         },
-        header: request.headers.get(SECRET_HEADER) || void 0,
+        header: request.headers.get(SECRET_HEADER2) || void 0,
         end: /* @__PURE__ */ __name(() => {
           if (resolveResponse)
             resolveResponse(ok());
@@ -29389,7 +29389,7 @@ var require_frameworks = __commonJS({
         get update() {
           return req.json();
         },
-        header: (_a = req.headers.get(SECRET_HEADER)) !== null && _a !== void 0 ? _a : void 0,
+        header: (_a = req.headers.get(SECRET_HEADER2)) !== null && _a !== void 0 ? _a : void 0,
         end: /* @__PURE__ */ __name(() => res.end(null), "end"),
         respond: /* @__PURE__ */ __name((json2) => res.send(200, json2, { "content-type": "application/json" }), "respond"),
         unauthorized: /* @__PURE__ */ __name(() => res.send(401, WRONG_TOKEN_ERROR), "unauthorized")
@@ -29609,7 +29609,7 @@ var require_mod2 = __commonJS({
 });
 
 // src/switchboard/main.ts
-import { readFileSync as readFileSync8, statSync as statSync3 } from "node:fs";
+import { readFileSync as readFileSync9, statSync as statSync3 } from "node:fs";
 import { rm as rm17 } from "node:fs/promises";
 import { hostname as hostname2 } from "node:os";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
@@ -33628,7 +33628,10 @@ function parseInlineConfig(value, where, options = {}) {
     throw new Error(`${where}.feedback must be one of ${INLINE_FEEDBACK_VALUES.join(", ")}`);
   }
   const groupUsers = flag(map2["group-users"], `${where}.group-users`);
-  const menu = flag(map2.menu, `${where}.menu`);
+  const menu = map2.menu ?? false;
+  if (typeof menu !== "boolean" && (typeof menu !== "string" || !INLINE_KEYWORD.test(menu))) {
+    throw new Error(`${where}.menu must be true, false or the keyword of a handler`);
+  }
   const cacheMs = map2.cache === void 0 ? DEFAULT_INLINE_CACHE_MS : parseCache(map2.cache, `${where}.cache`);
   if (map2.discovery !== void 0 && map2.discovery !== "keywords" && map2.discovery !== "triage") {
     throw new Error(`${where}.discovery must be keywords or triage`);
@@ -33646,6 +33649,9 @@ function parseInlineConfig(value, where, options = {}) {
   }
   if (handlers.size === 0 && options.allowEmpty !== true) {
     throw new Error(`${where}.handlers must name at least one handler`);
+  }
+  if (options.allowEmpty !== true) {
+    checkInlineMenu({ menu, handlers }, where);
   }
   const fallback = map2.default;
   if (fallback !== void 0 && fallback !== "none") {
@@ -33678,6 +33684,14 @@ function parseInlineConfig(value, where, options = {}) {
   };
 }
 __name(parseInlineConfig, "parseInlineConfig");
+function checkInlineMenu(config, where) {
+  if (typeof config.menu === "string" && !config.handlers.has(config.menu)) {
+    throw new Error(
+      `${where}.menu: ${config.menu} is not the keyword of a handler (menu must be true, false or a handler's keyword)`
+    );
+  }
+}
+__name(checkInlineMenu, "checkInlineMenu");
 function parseHandler(keyword, value, where) {
   const map2 = expectMap(value, where);
   const type = map2.type;
@@ -35330,6 +35344,7 @@ var DEFAULT_WATCH_TEXT = "{icon} {repo}#{number} {kind} {action}: {title} ({auth
 
 // src/shared/webhooks.ts
 var LOOPBACK_HOSTS = ["127.0.0.1", "::1", "localhost"];
+var TELEGRAM_WEBHOOK_PATH = "/webhooks/telegram";
 var HEALTH_PATH = "/health";
 var MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
@@ -35528,8 +35543,8 @@ function parseWidgetAction(value) {
   const record4 = value;
   switch (record4.kind) {
     case "create": {
-      const path33 = record4.layoutPath;
-      if (typeof path33 !== "string" || !path33.startsWith("/") || path33.length > 4096) {
+      const path34 = record4.layoutPath;
+      if (typeof path34 !== "string" || !path34.startsWith("/") || path34.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record4, "width");
@@ -35560,7 +35575,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record4, "threadId");
       return {
         kind: "create",
-        layoutPath: path33,
+        layoutPath: path34,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -36388,6 +36403,7 @@ function parseConfigBody(text9, source, managed, options) {
             "watch",
             "webhooks",
             "apps",
+            "telegram",
             "github",
             "inline",
             "jobs",
@@ -36454,6 +36470,12 @@ function parseConfigBody(text9, source, managed, options) {
         if (apps2 !== void 0 && webhooks === void 0) {
           throw new ConfigError(
             `${where}.apps: apps are served on the webhook listener; configure webhooks: for this bot too`
+          );
+        }
+        const telegramSettings = bot.telegram === void 0 || bot.telegram === null ? void 0 : parseTelegramSettings(bot.telegram, `${where}.telegram`);
+        if (telegramSettings?.updates === "webhook" && webhooks?.publicUrl === void 0) {
+          throw new ConfigError(
+            `${where}.telegram.updates: webhook takes Telegram's updates on the webhook listener: configure webhooks: with its public-url for this bot too`
           );
         }
         const webhookRepo = watch?.github?.repos.find((repo) => !isPolled(repo));
@@ -36558,6 +36580,13 @@ function parseConfigBody(text9, source, managed, options) {
             `${where}.inline.handlers must name at least one handler (or a command its inline keyword)`
           );
         }
+        if (inline2 !== void 0) {
+          try {
+            checkInlineMenu(inline2, `${where}.inline`);
+          } catch (cause) {
+            throw new ConfigError(cause.message);
+          }
+        }
         const appCommand = [...commands].find(([, command]) => command.app !== void 0);
         if (appCommand !== void 0 && apps2 === void 0) {
           throw new ConfigError(
@@ -36640,6 +36669,7 @@ function parseConfigBody(text9, source, managed, options) {
           ...watch !== void 0 && { watch },
           ...webhooks !== void 0 && { webhooks },
           ...apps2 !== void 0 && { apps: apps2 },
+          ...telegramSettings !== void 0 && { telegram: telegramSettings },
           ...(() => {
             const all = withGithubSection(extensions, watch, webhooks, githubAccess, where);
             return all === void 0 ? {} : { extensions: all };
@@ -38650,8 +38680,17 @@ function eventRouteBase(entry, own) {
   return base;
 }
 __name(eventRouteBase, "eventRouteBase");
-var WEBHOOKS_KEYS = ["listen", "base-path", "public", "github"];
+var WEBHOOKS_KEYS = ["listen", "base-path", "public", "public-url", "github"];
 var GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
+function parsePublicUrl(value, where) {
+  if (typeof value !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(value.trim())) {
+    throw new ConfigError(
+      `${where} must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`
+    );
+  }
+  return value.trim();
+}
+__name(parsePublicUrl, "parsePublicUrl");
 function parseWebhooks(value, where) {
   const map2 = expectMap2(value, where);
   rejectUnknownKeys(map2, WEBHOOKS_KEYS, where);
@@ -38677,6 +38716,7 @@ function parseWebhooks(value, where) {
   if (typeof basePath !== "string" || basePath !== "" && !/^(\/[A-Za-z0-9._~-]+)+$/.test(basePath)) {
     throw new ConfigError(`${where}.base-path must be a path such as /tlc (no trailing slash)`);
   }
+  const publicUrl = map2["public-url"] === void 0 || map2["public-url"] === null ? void 0 : parsePublicUrl(map2["public-url"], `${where}.public-url`);
   let github;
   if (map2.github !== void 0 && map2.github !== null) {
     const entry = expectMap2(map2.github, `${where}.github`);
@@ -38700,9 +38740,27 @@ function parseWebhooks(value, where) {
       github = { secret: new Secret(secret.trim()) };
     }
   }
-  return { host, port, basePath, ...github !== void 0 && { github } };
+  return {
+    host,
+    port,
+    basePath,
+    ...publicUrl !== void 0 && { publicUrl },
+    ...github !== void 0 && { github }
+  };
 }
 __name(parseWebhooks, "parseWebhooks");
+function parseTelegramSettings(value, where) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["updates"], where);
+  const updates = map2.updates ?? "poll";
+  if (updates !== "poll" && updates !== "webhook") {
+    throw new ConfigError(
+      `${where}.updates must be poll (the long poll, the default) or webhook (Telegram delivers to the webhook listener)`
+    );
+  }
+  return { updates };
+}
+__name(parseTelegramSettings, "parseTelegramSettings");
 var APPS_KEYS = [
   "public-url",
   "max-apps",
@@ -38785,12 +38843,7 @@ function parseApps2(value, where, baseDir) {
   const map2 = expectMap2(value, where);
   dropStorageBytes(map2, where);
   rejectUnknownKeys(map2, APPS_KEYS, where);
-  const publicUrl = map2["public-url"];
-  if (typeof publicUrl !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~-]+)*$/.test(publicUrl.trim())) {
-    throw new ConfigError(
-      `${where}.public-url must be the https URL the tunnel serves the base path as, such as https://example.com/tlc (no trailing slash)`
-    );
-  }
+  const publicUrl = parsePublicUrl(map2["public-url"], `${where}.public-url`);
   const maxApps = map2["max-apps"] ?? DEFAULT_MAX_APPS;
   if (typeof maxApps !== "number" || !Number.isSafeInteger(maxApps) || maxApps < 1 || maxApps > 500) {
     throw new ConfigError(`${where}.max-apps must be a number from 1 to 500`);
@@ -38858,7 +38911,7 @@ function parseApps2(value, where, baseDir) {
     }
   }
   return {
-    publicUrl: publicUrl.trim(),
+    publicUrl,
     maxApps,
     maxAppBytes,
     unusedAfterMs,
@@ -40148,11 +40201,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text9("description", 0, 255) };
     case "set-photo": {
-      const path33 = text9("path", 1, 4096);
-      if (!path33.startsWith("/")) {
+      const path34 = text9("path", 1, 4096);
+      if (!path34.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path33 };
+      return { kind: "set-photo", path: path34 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -41565,8 +41618,8 @@ function lifetimeOf(value) {
   return value;
 }
 __name(lifetimeOf, "lifetimeOf");
-function plainAbsolute(path33) {
-  return path33.startsWith("/") && path33.length <= 4096 && !path33.includes("\0") && !path33.split("/").includes("..");
+function plainAbsolute(path34) {
+  return path34.startsWith("/") && path34.length <= 4096 && !path34.includes("\0") && !path34.split("/").includes("..");
 }
 __name(plainAbsolute, "plainAbsolute");
 function parseSpawnSpec(value) {
@@ -41576,11 +41629,11 @@ function parseSpawnSpec(value) {
   if (where.kind === "same" || where.kind === "root") {
     folder = { kind: where.kind };
   } else if (where.kind === "path") {
-    const { path: path33 } = where;
-    if (typeof path33 !== "string" || !plainAbsolute(path33)) {
+    const { path: path34 } = where;
+    if (typeof path34 !== "string" || !plainAbsolute(path34)) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
-    folder = { kind: "path", path: path33 };
+    folder = { kind: "path", path: path34 };
   } else if (where.kind === "extension") {
     const { extension } = where;
     if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -41934,13 +41987,13 @@ function parseChoicePage(value, limit) {
     const item = record2(value2, "items[]");
     const detail = text6(item.detail, "items[].detail", MAX_CHOICE_TEXT, true);
     const unavailable = text6(item.unavailable, "items[].unavailable", MAX_CHOICE_TEXT, true);
-    const path33 = item.path === void 0 ? void 0 : absolute(item.path, "items[].path");
+    const path34 = item.path === void 0 ? void 0 : absolute(item.path, "items[].path");
     return {
       id: required(item.id, "items[].id", 4096),
       label: required(item.label, "items[].label", MAX_CHOICE_LABEL),
       ...detail !== void 0 && { detail },
       ...unavailable !== void 0 && { unavailable },
-      ...path33 !== void 0 && { path: path33 }
+      ...path34 !== void 0 && { path: path34 }
     };
   });
   return {
@@ -42232,11 +42285,11 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map2 = object(value, "source");
   if (map2.path !== void 0) {
-    const path33 = text7(map2, "path", MAX_PATH, true);
-    if (!path33.startsWith("/")) {
+    const path34 = text7(map2, "path", MAX_PATH, true);
+    if (!path34.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
-    return { path: path33 };
+    return { path: path34 };
   }
   const messageId = optionalInteger(map2, "messageId");
   if (messageId === void 0 || messageId <= 0) {
@@ -46381,9 +46434,10 @@ __name(parseLevel, "parseLevel");
 
 // src/switchboard/app.ts
 var import_qrcode = __toESM(require_lib(), 1);
+import { existsSync as existsSync6 } from "node:fs";
 import { mkdtemp as mkdtemp5, readFile as readFile16, rm as rm16, stat as stat20 } from "node:fs/promises";
 import { homedir as homedir5, tmpdir as tmpdir6 } from "node:os";
-import path32 from "node:path";
+import path33 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
@@ -47612,8 +47666,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path33) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path33)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path34) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path34)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 __name(kindForPath, "kindForPath");
@@ -57006,9 +57060,9 @@ __name(kebab, "kebab");
 function configMentions(config, id) {
   const found = [];
   const seen = /* @__PURE__ */ new Set();
-  const walk2 = /* @__PURE__ */ __name((value, path33) => {
+  const walk2 = /* @__PURE__ */ __name((value, path34) => {
     if (value === id || typeof value === "string" && value.trim() === String(id)) {
-      found.push(path33 || "(top)");
+      found.push(path34 || "(top)");
       return;
     }
     if (value === null || typeof value !== "object" || seen.has(value)) {
@@ -57017,27 +57071,27 @@ function configMentions(config, id) {
     seen.add(value);
     if (Array.isArray(value)) {
       for (const [index, item] of value.entries()) {
-        walk2(item, `${path33}[${index}]`);
+        walk2(item, `${path34}[${index}]`);
       }
     } else if (value instanceof Map) {
       for (const [key, item] of value) {
         if (key === id) {
-          found.push(`${path33}[${String(key)}]`);
+          found.push(`${path34}[${String(key)}]`);
         }
-        walk2(item, path33 === "" ? String(key) : `${path33}.${String(key)}`);
+        walk2(item, path34 === "" ? String(key) : `${path34}.${String(key)}`);
       }
     } else if (value instanceof Set) {
       if (value.has(id)) {
-        found.push(path33);
+        found.push(path34);
       }
       for (const item of value) {
         if (item !== null && typeof item === "object") {
-          walk2(item, `${path33}[]`);
+          walk2(item, `${path34}[]`);
         }
       }
     } else if (Object.getPrototypeOf(value) === Object.prototype) {
       for (const [key, item] of Object.entries(value)) {
-        walk2(item, path33 === "" ? kebab(key) : `${path33}.${kebab(key)}`);
+        walk2(item, path34 === "" ? kebab(key) : `${path34}.${kebab(key)}`);
       }
     }
   }, "walk");
@@ -59730,12 +59784,34 @@ var RANK = { ok: 0, degraded: 1, down: 2 };
 function evaluateHealth(input) {
   const checks = [];
   const add = /* @__PURE__ */ __name((name, status2, detail) => checks.push({ name, status: status2, detail }), "add");
-  add(
-    "polling",
-    input.polling ? "ok" : "down",
-    input.polling ? "receiving Telegram updates" : "not polling Telegram"
-  );
-  if (input.polling) {
+  if (input.webhook !== void 0) {
+    add(
+      "updates",
+      input.polling ? "ok" : "down",
+      input.polling ? "receiving Telegram updates by webhook" : "not subscribed to Telegram's updates (webhook)"
+    );
+    const webhook = input.webhook;
+    if ("error" in webhook) {
+      add("webhook", "degraded", `Telegram's webhook info could not be read: ${webhook.error}`);
+    } else if (!webhook.subscribed) {
+      add("webhook", "down", "Telegram delivers the bot's updates elsewhere, or nowhere");
+    } else {
+      const pending3 = `${webhook.pending} update(s) waiting at Telegram`;
+      const failed2 = webhook.lastError !== void 0 && input.now - webhook.lastError.at <= ERROR_WINDOW_MS;
+      add(
+        "webhook",
+        failed2 ? "degraded" : "ok",
+        failed2 && webhook.lastError !== void 0 ? `a delivery failed ${ago2(input.now - webhook.lastError.at)} ago: ${webhook.lastError.message}; ${pending3}` : pending3
+      );
+    }
+  } else {
+    add(
+      "polling",
+      input.polling ? "ok" : "down",
+      input.polling ? "receiving Telegram updates" : "not polling Telegram"
+    );
+  }
+  if (input.polling && input.webhook === void 0) {
     const since = input.activity.lastPollOkAt ?? input.startedAt;
     const age = input.now - since;
     add(
@@ -62766,6 +62842,11 @@ var Telegram = class {
   #fetch;
   #telemetry;
   #bot;
+  #source = { kind: "poll" };
+  /** The webhook subscription, while taking updates by webhook. */
+  #webhook;
+  /** Updates handed over from outside the long poll, while a bot runs. */
+  #handed;
   #environment;
   constructor(token, log2, options = {}) {
     this.#token = token;
@@ -63186,8 +63267,8 @@ var Telegram = class {
   async callApiWithFiles(method, params) {
     return this.callApi(method, withInputFiles(params));
   }
-  async setChatPhoto(chatId3, path33) {
-    await this.#api.setChatPhoto(chatId3, new import_grammy.InputFile(path33));
+  async setChatPhoto(chatId3, path34) {
+    await this.#api.setChatPhoto(chatId3, new import_grammy.InputFile(path34));
   }
   async setCommands(commands, scope2) {
     const list3 = commands.map(({ command, description, ephemeral }) => ({
@@ -63198,10 +63279,49 @@ var Telegram = class {
     await this.#api.setMyCommands(list3, scope2 === void 0 ? {} : { scope: scope2 });
   }
   get polling() {
+    if (this.#webhook !== void 0) {
+      return this.#webhook.subscribed;
+    }
     return this.#bot?.isRunning() ?? false;
   }
+  setUpdatesSource(source) {
+    this.#source = source;
+  }
+  handleUpdate(update) {
+    const handed = this.#handed;
+    if (handed === void 0) {
+      return void 0;
+    }
+    const id = update.update_id;
+    if (handed.seen.has(id)) {
+      return Promise.resolve(true);
+    }
+    handed.seen.add(id);
+    if (handed.seen.size > SEEN_UPDATE_IDS) {
+      const oldest = handed.seen.values().next().value;
+      handed.seen.delete(oldest);
+    }
+    const bot = handed.bot;
+    const handled = handed.queue.then(async () => {
+      try {
+        await bot.init();
+      } catch {
+        handed.seen.delete(id);
+        return false;
+      }
+      try {
+        await bot.handleUpdate(update);
+      } catch (error2) {
+        const cause = error2 instanceof import_grammy.BotError ? error2.error : error2;
+        this.#log(`handling an update failed: ${describeError(cause)}`);
+      }
+      return true;
+    });
+    handed.queue = handled.then(() => void 0);
+    return handled;
+  }
   startPolling(onMessage, onEnd, onPoll, onReaction, onCallback, onMembership, onWidgetQuery, onManagedBot, onBoost, onUnrecognised, onInline, onGenerationStopped, onEdited, onBusiness) {
-    if (this.#bot !== void 0) {
+    if (this.#bot !== void 0 || this.#webhook !== void 0) {
       throw new Error("already polling");
     }
     const bot = new import_grammy.Bot(
@@ -63378,50 +63498,122 @@ var Telegram = class {
     }
     bot.catch((error2) => this.#log(`handling an update failed: ${describeError(error2.error)}`));
     this.#bot = bot;
-    bot.start({
-      allowed_updates: [
-        "message",
-        "poll",
-        "poll_answer",
-        "message_reaction",
-        "message_reaction_count",
-        "callback_query",
-        // Membership: the bot's own status, others' (admins only, by name), join requests.
-        "my_chat_member",
-        "chat_member",
-        "chat_join_request",
-        // Requests from widgets (Bot API 10.4); grammY's update list predates it.
-        "widget_query",
-        // Bots this bot manages: created, new token, new owner (Bot API 9.6).
-        "managed_bot",
-        // Group boosts (administrators only, by name).
-        "chat_boost",
-        "removed_chat_boost",
-        // Stop presses under the bot's drafts (Bot API 10.3).
-        "stopped_message_generation",
-        // Inline mode, only when configured (inline:), so a bot without it gets none.
-        ...onInline === void 0 ? [] : ["inline_query", "chosen_inline_result"],
-        // Edits, only when asked for (a code command's dialog takes edits of its answers).
-        ...onEdited === void 0 ? [] : ["edited_message"],
-        // Secretary mode: business connections and the connected accounts' messages.
-        ...onBusiness === void 0 ? [] : BUSINESS_UPDATE_TYPES
-      ]
-    }).then(
+    this.#handed = { bot, queue: Promise.resolve(), seen: /* @__PURE__ */ new Set() };
+    const allowedUpdates = [
+      "message",
+      "poll",
+      "poll_answer",
+      "message_reaction",
+      "message_reaction_count",
+      "callback_query",
+      // Membership: the bot's own status, others' (admins only, by name), join requests.
+      "my_chat_member",
+      "chat_member",
+      "chat_join_request",
+      // Requests from widgets (Bot API 10.4); grammY's update list predates it.
+      "widget_query",
+      // Bots this bot manages: created, new token, new owner (Bot API 9.6).
+      "managed_bot",
+      // Group boosts (administrators only, by name).
+      "chat_boost",
+      "removed_chat_boost",
+      // Stop presses under the bot's drafts (Bot API 10.3).
+      "stopped_message_generation",
+      // Inline mode, only when configured (inline:), so a bot without it gets none.
+      ...onInline === void 0 ? [] : ["inline_query", "chosen_inline_result"],
+      // Edits, only when asked for (a code command's dialog takes edits of its answers).
+      ...onEdited === void 0 ? [] : ["edited_message"],
+      // Secretary mode: business connections and the connected accounts' messages.
+      ...onBusiness === void 0 ? [] : BUSINESS_UPDATE_TYPES
+    ];
+    const source = this.#source;
+    if (source.kind === "webhook") {
+      this.#subscribe(bot, source, allowedUpdates, onEnd);
+      return;
+    }
+    bot.start({ allowed_updates: allowedUpdates }).then(
       () => ({ kind: "stopped" }),
       (error2) => classifyPollingError(error2)
     ).then((end) => {
       if (this.#bot === bot) {
         this.#bot = void 0;
       }
+      if (this.#handed?.bot === bot) {
+        this.#handed = void 0;
+      }
       onEnd(end);
     });
   }
+  /**
+   * Subscribes to updates by webhook: setWebhook with the URL, the secret and
+   * the same update types the long poll asks for. One update at a time is
+   * delivered (max_connections 1), so they are handled in order, as polled
+   * ones are. What Telegram holds already stays pending and comes in.
+   */
+  #subscribe(bot, source, allowedUpdates, onEnd) {
+    const run4 = { bot, subscribed: false, onEnd };
+    this.#webhook = run4;
+    (async () => {
+      await bot.init();
+      await bot.api.setWebhook(source.url, {
+        // Kept in the Secret until this call: never logged, never in an error.
+        secret_token: source.secret.reveal(),
+        allowed_updates: allowedUpdates,
+        max_connections: 1
+      });
+    })().then(
+      () => {
+        if (this.#webhook === run4) {
+          run4.subscribed = true;
+          this.#log("taking updates by webhook");
+        }
+      },
+      (error2) => {
+        if (this.#webhook !== run4) {
+          return;
+        }
+        this.#webhook = void 0;
+        if (this.#bot === bot) {
+          this.#bot = void 0;
+        }
+        if (this.#handed?.bot === bot) {
+          this.#handed = void 0;
+        }
+        onEnd(classifyPollingError(error2));
+      }
+    );
+  }
+  /**
+   * Stops taking updates. By webhook, the subscription is left set at
+   * Telegram: what comes while the switchboard is down waits there (Telegram
+   * retries) until the next start subscribes again. Updates already taken
+   * are handled before this resolves.
+   */
   async stopPolling() {
+    const run4 = this.#webhook;
+    if (run4 !== void 0) {
+      this.#webhook = void 0;
+      run4.subscribed = false;
+      if (this.#bot === run4.bot) {
+        this.#bot = void 0;
+      }
+      await this.#endHanded();
+      run4.onEnd({ kind: "stopped" });
+      return;
+    }
     const bot = this.#bot;
     this.#bot = void 0;
     await bot?.stop();
+    await this.#endHanded();
+  }
+  /** Stops taking updates from outside the poll, once those in hand are handled. */
+  async #endHanded() {
+    const handed = this.#handed;
+    this.#handed = void 0;
+    await handed?.queue;
   }
 };
+var SEEN_UPDATE_IDS = 1e3;
 function isMissingThread(error2) {
   return error2 instanceof import_grammy.GrammyError && error2.error_code === 400 && /thread not found|topic.*(closed|deleted|not found)/i.test(error2.description);
 }
@@ -64445,18 +64637,21 @@ __name(sizeText, "sizeText");
 // src/switchboard/http-routes.ts
 import { Transform as Transform2 } from "node:stream";
 var CORE_PREFIX = "/_tc/";
-function routeProblem(path33, owner) {
-  if (!path33.startsWith("/") || path33.includes("..") || path33.includes("//") || path33.length > 200) {
-    return `a route's path starts with / and has no empty or .. segments (${path33})`;
+function routeProblem(path34, owner) {
+  if (!path34.startsWith("/") || path34.includes("..") || path34.includes("//") || path34.length > 200) {
+    return `a route's path starts with / and has no empty or .. segments (${path34})`;
   }
-  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(path33)) {
-    return `a route's path is made of A-Z, a-z, 0-9, ., _, ~ and - segments (${path33})`;
+  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(path34)) {
+    return `a route's path is made of A-Z, a-z, 0-9, ., _, ~ and - segments (${path34})`;
   }
   if (owner === "core") {
     return void 0;
   }
-  if (path33 === HEALTH_PATH || path33 === "/_tc" || path33.startsWith(CORE_PREFIX)) {
-    return `${path33} is teleclaude's own (/health and /_tc/ are reserved)`;
+  if (path34 === HEALTH_PATH || path34 === "/_tc" || path34.startsWith(CORE_PREFIX)) {
+    return `${path34} is teleclaude's own (/health and /_tc/ are reserved)`;
+  }
+  if (path34 === TELEGRAM_WEBHOOK_PATH) {
+    return `${path34} is teleclaude's own: Telegram delivers the bot's updates there`;
   }
   return void 0;
 }
@@ -64486,8 +64681,8 @@ var HttpRoutes = class {
     this.#routes.set(definition.path, { owner, definition });
   }
   /** Removes a route (an extension turned off). */
-  remove(path33) {
-    this.#routes.delete(path33);
+  remove(path34) {
+    this.#routes.delete(path34);
   }
   /** The route at a path under the base path: exact, else one segment under one that takes them. */
   match(subPath) {
@@ -71408,14 +71603,14 @@ var InlineService = class {
       outcome: "empty",
       cache: true
     }), "empty");
-    if (query === "") {
+    if (query === "" && typeof config.menu !== "string") {
       return config.menu ? this.#menu(userId, person2, cacheTime) : empty();
     }
-    const word = query.split(" ")[0].toLowerCase();
+    const word = query === "" ? config.menu : query.split(" ")[0].toLowerCase();
     let handler = config.handlers.get(word);
     let argument = query.slice(word.length).trim();
     let settled = true;
-    if (handler === void 0 && config.discovery === "triage" && this.#d.discover !== void 0) {
+    if (handler === void 0 && query !== "" && config.discovery === "triage" && this.#d.discover !== void 0) {
       const found = await this.#discover(userId, person2, query, sequence);
       if (found === "superseded") {
         return {
@@ -71432,7 +71627,7 @@ var InlineService = class {
         argument = query;
       }
     }
-    if (handler === void 0 && config.default !== void 0) {
+    if (handler === void 0 && query !== "" && config.default !== void 0) {
       handler = config.handlers.get(config.default);
       argument = query;
     }
@@ -94318,7 +94513,7 @@ function spawnForm(deps) {
     state.facts.set(key, found);
     return found;
   }, "factsOf");
-  const resolve2 = /* @__PURE__ */ __name(async (link, kind, option, input, edit, path33) => {
+  const resolve2 = /* @__PURE__ */ __name(async (link, kind, option, input, edit, path34) => {
     let resolved;
     try {
       resolved = await deps.queries.resolve(link, {
@@ -94342,7 +94537,7 @@ function spawnForm(deps) {
       input,
       ...edit !== void 0 && { edit },
       resolved,
-      ...path33 !== void 0 && { path: path33 }
+      ...path34 !== void 0 && { path: path34 }
     };
   }, "resolve");
   const suggestions = /* @__PURE__ */ __name((state) => {
@@ -102701,6 +102896,84 @@ function tagDelivery(match, addressed, forwardedFrom) {
 }
 __name(tagDelivery, "tagDelivery");
 
+// src/switchboard/telegram-webhook.ts
+import { randomBytes as randomBytes28, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+var SECRET_HEADER = "x-telegram-bot-api-secret-token";
+function newWebhookSecret() {
+  return new Secret(randomBytes28(32).toString("base64url"));
+}
+__name(newWebhookSecret, "newWebhookSecret");
+function telegramWebhookUrl(publicUrl) {
+  return `${publicUrl}${TELEGRAM_WEBHOOK_PATH}`;
+}
+__name(telegramWebhookUrl, "telegramWebhookUrl");
+function secretMatches(secret, header) {
+  if (header === void 0) {
+    return false;
+  }
+  const expected = Buffer.from(secret.reveal());
+  const given = Buffer.from(header);
+  return given.length === expected.length && timingSafeEqual3(given, expected);
+}
+__name(secretMatches, "secretMatches");
+function parseWebhookUpdate(body) {
+  let parsed;
+  try {
+    parsed = JSON.parse(body.toString("utf8"));
+  } catch {
+    return void 0;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return void 0;
+  }
+  const id = parsed.update_id;
+  return typeof id === "number" && Number.isSafeInteger(id) && id >= 0 ? parsed : void 0;
+}
+__name(parseWebhookUpdate, "parseWebhookUpdate");
+var MAX_UPDATE_BYTES = 1024 * 1024;
+function telegramWebhookRoute(deps) {
+  const answer2 = /* @__PURE__ */ __name((status, body) => ({ status, body: `${body}
+` }), "answer");
+  return {
+    path: TELEGRAM_WEBHOOK_PATH,
+    methods: ["POST"],
+    maxBodyBytes: MAX_UPDATE_BYTES,
+    handle: /* @__PURE__ */ __name(async (request) => {
+      if (!secretMatches(deps.secret, request.headers[SECRET_HEADER])) {
+        deps.refused?.("secret");
+        return answer2(401, "unauthorized");
+      }
+      const update = parseWebhookUpdate(request.body);
+      if (update === void 0) {
+        deps.refused?.("body");
+        return answer2(400, "not an update");
+      }
+      return deps.take(update) ? answer2(200, "ok") : answer2(503, "not taking updates now");
+    }, "handle")
+  };
+}
+__name(telegramWebhookRoute, "telegramWebhookRoute");
+function parseWebhookInfo(raw, url) {
+  if (raw === null || typeof raw !== "object") {
+    return void 0;
+  }
+  const info2 = raw;
+  if (typeof info2.url !== "string" || typeof info2.pending_update_count !== "number") {
+    return void 0;
+  }
+  return {
+    subscribed: info2.url === url,
+    pending: info2.pending_update_count,
+    ...typeof info2.last_error_date === "number" && {
+      lastError: {
+        at: info2.last_error_date * 1e3,
+        message: typeof info2.last_error_message === "string" ? info2.last_error_message.slice(0, 300) : "unknown"
+      }
+    }
+  };
+}
+__name(parseWebhookInfo, "parseWebhookInfo");
+
 // src/switchboard/topic-watch.ts
 var TOPIC_SOURCE = "topic";
 function matchTopic(watch, allowed, stranger) {
@@ -102920,8 +103193,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path33, pid) {
-    this.#path = path33;
+  constructor(path34, pid) {
+    this.#path = path34;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -103522,6 +103795,174 @@ function keyOf3(chatId3, threadId) {
 }
 __name(keyOf3, "keyOf");
 
+// src/switchboard/update-log.ts
+import {
+  closeSync as closeSync2,
+  fdatasyncSync,
+  fstatSync,
+  ftruncateSync,
+  mkdirSync as mkdirSync6,
+  openSync as openSync2,
+  readFileSync as readFileSync8,
+  renameSync as renameSync3,
+  rmSync as rmSync3,
+  writeSync
+} from "node:fs";
+import path32 from "node:path";
+var COMPACT_BYTES = 4 * 1024 * 1024;
+var UpdateLog = class _UpdateLog {
+  static {
+    __name(this, "UpdateLog");
+  }
+  #file;
+  #sync;
+  #warn;
+  #fd;
+  /** Updates taken and not done yet, by id, in the order taken. */
+  #undone = /* @__PURE__ */ new Map();
+  #bytes;
+  /**
+   * Opens (or creates) the log, and returns it with the updates a previous
+   * run took and didn't finish, oldest first, for replaying.
+   */
+  static open(file, options = {}) {
+    mkdirSync6(path32.dirname(file), { recursive: true, mode: 448 });
+    const log2 = new _UpdateLog(file, options);
+    const undone = [...log2.#undone.values()];
+    return { log: log2, undone };
+  }
+  constructor(file, options) {
+    this.#file = file;
+    this.#sync = options.sync ?? true;
+    this.#warn = options.warn ?? (() => {
+    });
+    let text9 = "";
+    try {
+      text9 = readFileSync8(file, "utf8");
+    } catch (error2) {
+      if (error2.code !== "ENOENT") {
+        throw error2;
+      }
+    }
+    let skipped2 = 0;
+    for (const line of text9.split("\n")) {
+      if (line === "") {
+        continue;
+      }
+      const entry = readLine(line);
+      if (entry === void 0) {
+        skipped2++;
+      } else if ("u" in entry) {
+        this.#undone.set(entry.u.update_id, entry.u);
+      } else {
+        this.#undone.delete(entry.d);
+      }
+    }
+    if (skipped2 > 0) {
+      this.#warn(`skipped ${skipped2} unreadable line(s) of the update log (torn by a crash?)`);
+    }
+    this.#fd = this.#rewrite();
+    this.#bytes = fstatSync(this.#fd).size;
+  }
+  /** How many updates are taken and not done. */
+  get undone() {
+    return this.#undone.size;
+  }
+  /** Whether an update is taken and not done yet (Telegram delivering it again). */
+  holds(updateId) {
+    return this.#undone.has(updateId);
+  }
+  /**
+   * Writes an update down (synced, unless the log was opened without);
+   * throws when it can't be, and then the update must not be answered.
+   */
+  take(update) {
+    this.#write(`${JSON.stringify({ u: update })}
+`);
+    if (this.#sync) {
+      fdatasyncSync(this.#fd);
+    }
+    this.#undone.set(update.update_id, update);
+  }
+  /** Marks an update handled; empties or compacts the file when it can. */
+  done(updateId) {
+    if (!this.#undone.delete(updateId)) {
+      return;
+    }
+    try {
+      if (this.#undone.size === 0) {
+        ftruncateSync(this.#fd, 0);
+        this.#bytes = 0;
+        return;
+      }
+      this.#write(`${JSON.stringify({ d: updateId })}
+`);
+      if (this.#bytes > COMPACT_BYTES) {
+        const old = this.#fd;
+        this.#fd = this.#rewrite();
+        closeSync2(old);
+        this.#bytes = fstatSync(this.#fd).size;
+      }
+    } catch (error2) {
+      this.#warn(`marking an update done in the update log failed: ${error2.message}`);
+    }
+  }
+  close() {
+    closeSync2(this.#fd);
+  }
+  #write(line) {
+    const bytes2 = Buffer.from(line);
+    let at = 0;
+    while (at < bytes2.length) {
+      at += writeSync(this.#fd, bytes2, at);
+    }
+    this.#bytes += bytes2.length;
+  }
+  /** Writes only the undone updates to a new file put in place, and opens it for appending. */
+  #rewrite() {
+    const temporary = `${this.#file}.new`;
+    rmSync3(temporary, { force: true });
+    const fd = openSync2(temporary, "w", 384);
+    try {
+      const lines = [...this.#undone.values()].map((u) => `${JSON.stringify({ u })}
+`).join("");
+      if (lines !== "") {
+        writeSync(fd, lines);
+      }
+      fdatasyncSync(fd);
+    } finally {
+      closeSync2(fd);
+    }
+    renameSync3(temporary, this.#file);
+    return openSync2(this.#file, "a", 384);
+  }
+};
+function readLine(line) {
+  let parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return void 0;
+  }
+  if (parsed === null || typeof parsed !== "object") {
+    return void 0;
+  }
+  const entry = parsed;
+  if (typeof entry.d === "number" && Number.isSafeInteger(entry.d)) {
+    return { d: entry.d };
+  }
+  const update = entry.u;
+  if (update !== null && typeof update === "object" && typeof update.update_id === "number" && Number.isSafeInteger(update.update_id)) {
+    return { u: update };
+  }
+  return void 0;
+}
+__name(readLine, "readLine");
+function updateLogPath(dir, fileKey) {
+  return path32.join(dir, `${fileKey}.updates.ndjson`);
+}
+__name(updateLogPath, "updateLogPath");
+
 // src/switchboard/user-requests.ts
 import { randomInt } from "node:crypto";
 var REMOVE_KEYBOARD = { remove_keyboard: true };
@@ -103746,14 +104187,14 @@ var WebhookServer = class {
   }
   async #handle(req, res) {
     const base = this.#deps.config.basePath;
-    const path33 = (req.url ?? "/").split("?")[0] ?? "/";
-    if (path33 === `${base}${HEALTH_PATH}`) {
+    const path34 = (req.url ?? "/").split("?")[0] ?? "/";
+    if (path34 === `${base}${HEALTH_PATH}`) {
       answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
       return;
     }
     const apps2 = this.#deps.apps;
-    const sub = path33.slice(base.length);
-    const route2 = path33.startsWith(base) ? this.#deps.routes?.match(sub) : void 0;
+    const sub = path34.slice(base.length);
+    const route2 = path34.startsWith(base) ? this.#deps.routes?.match(sub) : void 0;
     if (route2 !== void 0) {
       if (route2.body === "stream") {
         await this.#stream(req, res, route2, sub);
@@ -103762,13 +104203,13 @@ var WebhookServer = class {
       }
       return;
     }
-    const held = path33.startsWith(base) && this.#deps.appHolds?.(sub) === true;
-    const endpoint = path33.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : void 0;
+    const held = path34.startsWith(base) && this.#deps.appHolds?.(sub) === true;
+    const endpoint = path34.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : void 0;
     if (endpoint !== void 0) {
       await this.#endpoint(req, res, endpoint, sub);
       return;
     }
-    if (apps2 !== void 0 && path33.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps2(req, res, sub)) {
+    if (apps2 !== void 0 && path34.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps2(req, res, sub)) {
       return;
     }
     answer(res, 404, "not found");
@@ -104534,22 +104975,22 @@ var WidgetService = class {
     }
   }
 };
-async function readLayout(path33) {
+async function readLayout(path34) {
   let info2;
   try {
-    info2 = await stat19(path33);
+    info2 = await stat19(path34);
   } catch (error2) {
-    throw new WidgetError(`cannot read the layout ${path33}: ${error2.message}`);
+    throw new WidgetError(`cannot read the layout ${path34}: ${error2.message}`);
   }
   if (!info2.isFile()) {
-    throw new WidgetError(`${path33} is not a file`);
+    throw new WidgetError(`${path34} is not a file`);
   }
   if (info2.size > WIDGET_LIMITS.html) {
     throw new WidgetError(
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile15(path33);
+  const bytes2 = await readFile15(path34);
   const text9 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text9;
 }
@@ -105926,7 +106367,7 @@ async function startSwitchboard(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe4 = `[photo ${path32.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe4 = `[photo ${path33.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId3, photo, key, { caption, threadId, ephemeral });
@@ -107812,20 +108253,20 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const via = forTag ? "watch" : decision.action === "forward" || decision.action === "collect" ? "addressed" : "other";
     const observed = message.chat.type === "channel" || isEphemeral(message) ? void 0 : observedMessage(message, via, threadId);
     const dmRouted = message.chat.type === "private" && message.from !== void 0 && message.from.id !== bot.ownerId && decision.action === "forward" && decision.command === void 0 ? dmRoute(bot.dms, message.from.id)?.route : void 0;
-    const handOver = stale ? void 0 : forTag ? forTopic ? "topic-watches" : "tags" : decision.action === "forward" && dmRouted !== "deterministic" ? dmRouted === "triage" || dmRouted === "delegate" ? "helpers" : "addressed" : void 0;
+    const handOver2 = stale ? void 0 : forTag ? forTopic ? "topic-watches" : "tags" : decision.action === "forward" && dmRouted !== "deterministic" ? dmRouted === "triage" || dmRouted === "delegate" ? "helpers" : "addressed" : void 0;
     const screened = observed === void 0 ? void 0 : screenMessage(message, observed, {
       stranger,
       access: message.from !== void 0 && (message.from.is_bot === true ? store.isPeer(message.from.id) : message.from.id === bot.ownerId || access2.dmUsers.has(message.from.id) || access2.groupUsers.has(message.from.id)),
-      ...handOver !== void 0 && { handOver }
+      ...handOver2 !== void 0 && { handOver: handOver2 }
     });
     const mark4 = markOf(screened);
     const row = store.record(message, recorded, void 0, tags, mark4);
-    const holdBack = /* @__PURE__ */ __name((path33, delivery2, names2) => {
+    const holdBack = /* @__PURE__ */ __name((path34, delivery2, names2) => {
       if (screened?.drop === true) {
         events.info("screen.dropped", "a message marked spam is dropped before the model", {
           chat_id: message.chat.id,
           message_id: message.message_id,
-          path: path33
+          path: path34
         });
         return true;
       }
@@ -107834,7 +108275,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
       const held = {
         kind: "message",
-        path: path33,
+        path: path34,
         delivery: delivery2,
         ...names2 !== void 0 && { names: names2 }
       };
@@ -107842,7 +108283,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       events.info("screen.held", "a message marked spam is held from the model", {
         chat_id: message.chat.id,
         message_id: message.message_id,
-        path: path33
+        path: path34
       });
       return true;
     }, "holdBack");
@@ -107952,7 +108393,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     const names = routeNames(
       decision.command === void 0 ? void 0 : commands().get(decision.command.name)
     );
-    if (holdBack(handOver ?? "addressed", delivery, names)) {
+    if (holdBack(handOver2 ?? "addressed", delivery, names)) {
       return;
     }
     const delivered = await server.deliverMessage(delivery, names);
@@ -108827,7 +109268,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         keys: ["sandboxes"],
         apply: /* @__PURE__ */ __name(async (next, current) => {
           const sockets = /* @__PURE__ */ __name((config) => [...config.sandboxes?.profiles.values() ?? []].map(
-            (profile) => `${profile.name} ${sandboxSocketPath(bot.fileKey, profile, path32.dirname(deps.socketPath))}`
+            (profile) => `${profile.name} ${sandboxSocketPath(bot.fileKey, profile, path33.dirname(deps.socketPath))}`
           ).sort().join("\n"), "sockets");
           if (current.sandboxes === void 0 || next.sandboxes === void 0 || sockets(current) !== sockets(next)) {
             return {
@@ -108968,11 +109409,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     // The bundled extensions, and those the owner's config loads from folders of their own.
     load: withExtensionPaths(
       bot.extensionPaths,
-      deps.loadExtension ?? bundledLoader(path32.dirname(fileURLToPath3(import.meta.url)))
+      deps.loadExtension ?? bundledLoader(path33.dirname(fileURLToPath3(import.meta.url)))
     ),
     bundled: withPathManifests(
       bot.extensionPaths,
-      deps.bundledExtensions ?? bundledManifests(path32.dirname(fileURLToPath3(import.meta.url)))
+      deps.bundledExtensions ?? bundledManifests(path33.dirname(fileURLToPath3(import.meta.url)))
     ),
     apps: /* @__PURE__ */ __name(() => apps2 === void 0 ? void 0 : {
       push: /* @__PURE__ */ __name((appId, event) => {
@@ -109174,9 +109615,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       // A claimed document (a key the owner hands over): read through a private
       // temporary folder, never into the store's media folder.
       download: /* @__PURE__ */ __name(async (fileId) => {
-        const dir = await mkdtemp5(path32.join(tmpdir6(), "teleclaude-claim-"));
+        const dir = await mkdtemp5(path33.join(tmpdir6(), "teleclaude-claim-"));
         try {
-          const file = path32.join(dir, "document");
+          const file = path33.join(dir, "document");
           await telegram.downloadFile(fileId, file);
           return await readFile16(file);
         } finally {
@@ -109385,10 +109826,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       // Apps' server code runs as code commands do (docs/apps.md#server-code).
       code: { appRequest: /* @__PURE__ */ __name((spec, call, context) => codeCommands.appRequest(spec, call, context), "appRequest") },
       tracer: telemetry.tracer,
-      dir: deps.appsDir ?? path32.join(dataDir(), "apps", bot.fileKey),
+      dir: deps.appsDir ?? path33.join(dataDir(), "apps", bot.fileKey),
       files: new AppFiles(
         store.appFiles,
-        deps.appsFilesDir ?? path32.join(dataDir(), "apps-files", bot.fileKey)
+        deps.appsFilesDir ?? path33.join(dataDir(), "apps-files", bot.fileKey)
       ),
       store: store.apps,
       ownerId: bot.ownerId,
@@ -109461,13 +109902,91 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }
   const appsHttp = apps2 === void 0 ? void 0 : new AppsHttp(apps2);
   const httpRoutes = new HttpRoutes();
+  const webhookUrl = bot.webhooks?.publicUrl;
+  const updatesByWebhook = bot.telegram?.updates === "webhook" && webhookUrl !== void 0 ? { url: telegramWebhookUrl(webhookUrl), secret: newWebhookSecret() } : void 0;
+  const updateLogFile = deps.updateLogFile ?? (updatesByWebhook !== void 0 ? updateLogPath(dataDir(), bot.fileKey) : void 0);
+  const openedLog = updateLogFile !== void 0 && (updatesByWebhook !== void 0 || existsSync6(updateLogFile)) ? UpdateLog.open(updateLogFile, {
+    warn: /* @__PURE__ */ __name((text9) => events.warn("telegram.update_log", text9), "warn")
+  }) : void 0;
+  const updateLog = openedLog?.log;
+  const handOver = /* @__PURE__ */ __name((log3, update) => {
+    const handled = telegram.handleUpdate(update);
+    if (handled === void 0) {
+      return false;
+    }
+    void handled.then((ok) => {
+      if (ok) {
+        log3.done(update.update_id);
+      }
+    });
+    return true;
+  }, "handOver");
+  const replayUpdates = /* @__PURE__ */ __name(() => {
+    const undone = openedLog?.undone ?? [];
+    if (updateLog === void 0 || undone.length === 0) {
+      return;
+    }
+    events.info("telegram.updates_replayed", "updates taken before the last stop are handled now", {
+      count: undone.length
+    });
+    for (const update of undone) {
+      handOver(updateLog, update);
+    }
+  }, "replayUpdates");
+  if (updatesByWebhook !== void 0 && updateLog !== void 0) {
+    const log3 = updateLog;
+    telegram.setUpdatesSource({ kind: "webhook", ...updatesByWebhook });
+    httpRoutes.register(
+      "core",
+      telegramWebhookRoute({
+        secret: updatesByWebhook.secret,
+        take: /* @__PURE__ */ __name((update) => {
+          if (!telegram.polling) {
+            return false;
+          }
+          if (log3.holds(update.update_id)) {
+            return true;
+          }
+          try {
+            log3.take(update);
+          } catch (error2) {
+            events.warn("telegram.update_log_failed", "a delivery could not be written down", {
+              error: error2.message
+            });
+            return false;
+          }
+          handOver(log3, update);
+          return true;
+        }, "take"),
+        refused: /* @__PURE__ */ __name((why) => events.warn(
+          "telegram.webhook_refused",
+          why === "secret" ? "a request to the Telegram webhook without its secret was refused" : "a request to the Telegram webhook held no update",
+          { why }
+        ), "refused")
+      })
+    );
+  }
+  const webhookState = /* @__PURE__ */ __name(async () => {
+    if (updatesByWebhook === void 0) {
+      return void 0;
+    }
+    try {
+      const info2 = parseWebhookInfo(
+        await telegram.callApi("getWebhookInfo", {}),
+        updatesByWebhook.url
+      );
+      return info2 ?? { error: "Telegram's answer was not webhook info" };
+    } catch (error2) {
+      return { error: error2.message };
+    }
+  }, "webhookState");
   const envoyLogins = /* @__PURE__ */ new Map();
   const drops = apps2 === void 0 || bot.apps === void 0 ? void 0 : new Drops({
     store: store.oneShotLinks,
     publicUrl: bot.apps.publicUrl,
     ...bot.apps.links !== void 0 && { config: bot.apps.links },
-    uploadsDir: deps.uploadsDir ?? path32.join(dataDir(), "uploads", bot.fileKey),
-    secretsDir: deps.secretsDir ?? path32.join(dataDir(), "secrets", bot.fileKey),
+    uploadsDir: deps.uploadsDir ?? path33.join(dataDir(), "uploads", bot.fileKey),
+    secretsDir: deps.secretsDir ?? path33.join(dataDir(), "secrets", bot.fileKey),
     ownerId: bot.ownerId,
     // As an app whose access lists only this person would decide.
     mayUse: /* @__PURE__ */ __name(async (userId) => await apps2.openerAccess(
@@ -109847,9 +110366,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const envoyQrCaption = "Scan this in Telegram on another device logged in to your account: Settings \u2192 Devices \u2192 Link Desktop Device.";
   const envoyQr = {
     show: /* @__PURE__ */ __name((url, threadId) => envoyQrInTurn(async () => {
-      const dir = await mkdtemp5(path32.join(tmpdir6(), "teleclaude-qr-"));
+      const dir = await mkdtemp5(path33.join(tmpdir6(), "teleclaude-qr-"));
       try {
-        const file = path32.join(dir, "login.png");
+        const file = path33.join(dir, "login.png");
         await import_qrcode.default.toFile(file, url, { type: "png", width: 512, margin: 2 });
         if (envoyQrMessage === void 0) {
           const sent = await telegram.callApiWithFiles("sendPhoto", {
@@ -110191,7 +110710,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const codeCommands = new CodeCommands({
     dialogs,
     ownerId: bot.ownerId,
-    stateRoot: deps.commandsDir ?? path32.join(dataDir(), "commands", bot.fileKey),
+    stateRoot: deps.commandsDir ?? path33.join(dataDir(), "commands", bot.fileKey),
     ...deps.commandSdkPath !== void 0 && { sdkPath: deps.commandSdkPath },
     events: events.child("commands"),
     tracer: telemetry.tracer,
@@ -111154,6 +111673,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       ...activity?.lastPollOkAt !== void 0 && { lastPollOkAt: activity.lastPollOkAt },
       ...activity?.lastError !== void 0 && { lastError: activity.lastError },
       ...activity !== void 0 && { recentErrors: activity.recentErrors },
+      ...updatesByWebhook !== void 0 && {
+        updates: "webhook",
+        webhook: await webhookState() ?? { error: "not subscribed" }
+      },
       transcriptionQueue: transcriber.queued,
       openPolls: polls.list(true).length,
       pendingConfirmations: store.admin.pendingActions().length,
@@ -111181,6 +111704,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       startedAt,
       polling: telegram.polling,
       activity: telegram.activity ?? { recentErrors: 0 },
+      ...updatesByWebhook !== void 0 && {
+        webhook: await webhookState() ?? { error: "not subscribed" }
+      },
       storeOk: store.ping(),
       ...transcriptionState !== void 0 && { transcription: transcriptionState },
       ...Number.isFinite(p99) && p99 > 0 && { eventLoopDelayMs: p99 }
@@ -111387,7 +111913,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         mint: /* @__PURE__ */ __name((spec, identity2) => drops.mint(spec, identity2), "mint")
       }
     },
-    handOffsDir: deps.handOffsDir ?? path32.join(dataDir(), "hand-offs", bot.fileKey),
+    handOffsDir: deps.handOffsDir ?? path33.join(dataDir(), "hand-offs", bot.fileKey),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
     botSettings: /* @__PURE__ */ __name(() => ({
       ...bot.delegate !== void 0 && { delegate: bot.delegate },
@@ -112038,7 +112564,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   await server.listen(deps.socketPath);
   if (bot.sandboxes !== void 0) {
     for (const profile of bot.sandboxes.profiles.values()) {
-      const socket = sandboxSocketPath(bot.fileKey, profile, path32.dirname(deps.socketPath));
+      const socket = sandboxSocketPath(bot.fileKey, profile, path33.dirname(deps.socketPath));
       try {
         await server.listenSandbox(profile.name, socket);
         events.info("sandbox.listening", "a sandbox profile's links may connect", {
@@ -112070,7 +112596,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   await menus;
   polls.restore();
   dialogs.sweep();
-  startPolling();
+  if (updatesByWebhook === void 0) {
+    startPolling();
+    replayUpdates();
+  }
   server.allWatchReport().catch((error2) => {
     events.warn("all_watch.check_failed", "the group watch could not be checked", {
       error: error2.message
@@ -112104,6 +112633,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     });
   }
   await webhooks?.start();
+  if (updatesByWebhook !== void 0) {
+    startPolling();
+    replayUpdates();
+  }
   statusBoard?.start(`Switchboard started (teleclaude ${buildLabel(build)}).`, droppedAtStart);
   deliverRestartNotes({
     notes: store.restartNotes,
@@ -112171,6 +112704,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       await statusBoard?.close();
       await menus;
       await telegram.stopPolling();
+      updateLog?.close();
       await server.close();
       await Promise.all(queueFlush.running);
     }
@@ -112228,7 +112762,7 @@ var log = logger.line;
 function pluginVersion() {
   try {
     const manifest = fileURLToPath4(new URL("../.claude-plugin/plugin.json", import.meta.url));
-    const version = JSON.parse(readFileSync8(manifest, "utf8")).version;
+    const version = JSON.parse(readFileSync9(manifest, "utf8")).version;
     return typeof version === "string" ? version : "unknown";
   } catch {
     return "unknown";
@@ -112373,7 +112907,7 @@ async function main() {
     });
     let scope3;
     try {
-      scope3 = ownScope(readFileSync8("/proc/self/cgroup", "utf8"));
+      scope3 = ownScope(readFileSync9("/proc/self/cgroup", "utf8"));
     } catch {
       scope3 = void 0;
     }
@@ -112391,6 +112925,8 @@ async function main() {
       telemetry: metrics,
       store,
       socketPath: paths.socket,
+      // Read in either mode, for what a webhook run left undone.
+      updateLogFile: updateLogPath(dataDir(), bot.fileKey),
       idleTimeoutMs: idleTimeoutS * 1e3,
       onIdle: /* @__PURE__ */ __name(() => {
         if (bot.share !== void 0) {

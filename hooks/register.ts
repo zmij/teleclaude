@@ -979,7 +979,8 @@ interface CtlResult {
     configured?: {
       handlers: { keyword: string; type: string; access: string; description?: string }[];
       default?: string;
-      menu: boolean;
+      /** true: the keyword menu; a keyword: that handler answers the empty query. */
+      menu: boolean | string;
       discovery?: "keywords" | "triage";
       groupUsers: boolean;
       cacheSeconds: number;
