@@ -87,8 +87,10 @@ principals.
 
 - `direct`: their words are instructions to the session;
 - `converse`: their words reach the session as data; it answers within its policy;
-- `triage`: a small model answers them, and the session sees only what it escalates;
-- `delegate`: `direct` or `converse`, handled by a sub-agent.
+- `triage`: a small model answers them, and the session sees only what it escalates.
+
+Delegation is not a permission of its own: it is `direct` or `converse` work the session hands to a
+sub-agent.
 
 Capabilities such as images aren't among them: people don't call them; a session or a program uses
 them for someone, and the use is attributed to that person.
@@ -262,7 +264,7 @@ its data for a while before deleting it; how long is to be decided.
 A grant gives a **subject** (a person, a chat, a group) a **right** on an **object** (a session, a
 role, an app, a tenant):
 
-- `direct`, `converse`, `triage`, `delegate`: as a session's [incoming permissions](#a-sessions-principal);
+- `direct`, `converse`, `triage`: as a session's [incoming permissions](#a-sessions-principal);
 - `use`: apps and commands, no model.
 
 **Delegation by attenuation:** a principal grants at most what it holds, and only within its
@@ -351,7 +353,7 @@ Nothing is built until the model is agreed. Then, roughly:
 1. The accounting record on every model run (plan, attributed principal, tenant, app, session),
    in today's single-tenant switchboard: it changes no behaviour and every later step needs it.
 2. Pairing, grants and sessions' incoming permissions, in one tenant: scenario 1 on today's architecture.
-3. The router and a switchboard per tenant: scenario 3.
+3. The router and a switchboard per tenant: scenario 3 ([tenants](tenants.md)).
 
 ## Decisions
 
@@ -374,7 +376,8 @@ The owner's answers so far (23 December 2026):
 8. **Ownership is per plan.** A headless session's principal is its plan's owner; an interactive
    session's is the person paired in the user's configuration, per connected bot. The bot owner
    and a plan's owner may differ, and one custodian may hold plans of several owners.
-9. **Incoming permissions are `direct`, `converse`, `triage` and `delegate`**; capabilities are
+9. **Incoming permissions are `direct`, `converse` and `triage`** (delegation is `direct` or
+   `converse` work handled by a sub-agent, not a permission); capabilities are
    used by sessions and programs, not called by people. In scenario 2 the company is the plan
    owner and runs the sessions; employees are directors, and what they see is no disclosure issue.
 10. **Two kinds of tenancy**: personal (a tenant is one person) and group (a tenant is a group of
