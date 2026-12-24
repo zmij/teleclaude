@@ -735,7 +735,12 @@ export interface SwitchboardServerOptions {
     reason?: string;
   }) => Promise<GuardOutcome>;
   /** Mini Apps (`apps:`): runs the attached session's request. Throws to refuse, with every reason. */
-  apps?: (action: AppsAction) => Promise<AppsOutcome>;
+  /**
+   * `publisher.operator`: the session is the switchboard's own OS user's
+   * (a local principal, not a sandbox's nor another user's); only then may a
+   * published app name environment variables.
+   */
+  apps?: (action: AppsAction, publisher: { operator: boolean }) => Promise<AppsOutcome>;
   /**
    * Stickers: runs the attached session's request (as the owner); the chats it
    * reaches are checked here first. Throws to refuse, with the reason.
@@ -11252,7 +11257,14 @@ export class SwitchboardServer {
           return;
         }
         try {
-          const apps = await this.#runApps(connection, request.action, run);
+          // The operator's own: a session of the switchboard's OS user on its private socket,
+          // not a sandbox's, nor another OS user's (shared socket or a relay), trusted or not.
+          const local =
+            (this.#principals.get(connection) ?? { kind: "local" }).kind === "local" &&
+            this.#sandboxOf(sessionId) === undefined;
+          const apps = await this.#runApps(connection, request.action, (action) =>
+            run(action, { operator: local }),
+          );
           if (request.action.kind === "publish" && apps.app !== undefined) {
             // Its requests go to the session that published it (origin routing, #225).
             this.#noteCreated(sessionId, [appKey(apps.app.id)]);

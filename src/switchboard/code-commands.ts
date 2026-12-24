@@ -2,13 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import {
-  ANSWER_STATUSES,
-  MAX_ANSWER_BYTES,
-  STORAGE_OPS,
-  type StorageNamespace,
-  type StorageOp,
-} from "../shared/apps.js";
+import { ANSWER_STATUSES, MAX_ANSWER_BYTES } from "../shared/apps.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import {
   CHAT_ACTION_DEFAULT_MS,
@@ -19,8 +13,6 @@ import {
 } from "../shared/chat-actions.js";
 import {
   type AppRequestInvocation,
-  CODE_STORAGE_MAX_KEYS,
-  CODE_STORAGE_MAX_VALUE,
   type CodeCommandSpec,
   type CommandAnswer,
   type CommandRequestEvent,
@@ -53,8 +45,6 @@ import { formatText, TEXT_FORMATS, type TextFormat } from "../shared/format.js";
 import { MAX_INLINE_CACHE_MS } from "../shared/inline.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { type Tracer, traceContextOf } from "../shared/telemetry/traces.js";
-import { runStorage } from "./app-storage.js";
-import type { AppStore } from "./app-store.js";
 import type { TopicChoice } from "./command-topics.js";
 import type { Dialog, DialogKey, Dialogs } from "./dialogs.js";
 import { escapeHtml } from "./form-engine.js";
@@ -64,8 +54,9 @@ import type { CodeTimerSetter } from "./timer-store.js";
  * Runs bot commands handled by code (#165): one process per call (a
  * command, or a press of a button a run sent), with the call on its first
  * line of input and a JSON-lines conversation on its pipes after that. The
- * handler asks; the switchboard answers each call, scoped to the call's chat, the
- * command's storage, and pushes to the models. A run that takes too long is
+ * handler asks; the switchboard answers each call, scoped to the call's chat, and
+ * pushes to the models. The program's data is its own (a database in its state
+ * folder, opened by the SDK in its process): the switchboard never holds it. A run that takes too long is
  * stopped; a run that crashes never takes the switchboard with it.
  */
 
@@ -108,12 +99,10 @@ interface InlineSlot {
 
 /**
  * What an app's server code may reach (docs/apps.md#server-code), which the
- * apps' side builds for each run: its own app's storage and live events,
- * and the chats it may post to.
+ * apps' side builds for each run: its own app's live events, and the chats
+ * it may post to.
  */
 export interface AppRunContext {
-  /** A storage operation on the app's own storage (`apps` storage's arguments); throws why not. */
-  storage(args: Record<string, unknown>): Promise<unknown>;
   /** An event to the app's open pages (`app_push`'s arguments); throws why not. */
   push(args: Record<string, unknown>): Promise<unknown>;
   /**
@@ -147,23 +136,16 @@ interface AppSlot {
 
 /**
  * The calls an app's server code (kind app-request) may make: its answer, its
- * app's storage and live events, posts where the app may post, and logs. No
+ * app's live events, posts where the app may post, and logs. No
  * person is in a chat with it, so nothing that needs one (prompts, dialogues,
  * callback buttons); nothing of the bot's beyond that.
  */
-const APP_RUN_CALLS: readonly string[] = [
-  "answer",
-  "appStorage",
-  "appPush",
-  "send",
-  "media",
-  "log",
-];
+const APP_RUN_CALLS: readonly string[] = ["answer", "appPush", "send", "media", "log"];
 
 /** The calls only app-request runs make. */
-const APP_ONLY_CALLS: readonly string[] = ["answer", "appStorage", "appPush"];
+const APP_ONLY_CALLS: readonly string[] = ["answer", "appPush"];
 
-/** The name an app's server code runs under: its folder and logs (never a command's or a job's). */
+/** The name an app's server code runs under: its folder (and database) and logs (never a command's or a job's). */
 export function appRunName(app: string): string {
   return `app-${app}`;
 }
@@ -175,10 +157,10 @@ export interface InlineRunCall {
 }
 
 /** The calls an inline run may make: none that write to a chat (a query names none). */
-const INLINE_RUN_CALLS: readonly string[] = ["storage", "log", "stickers", "send", "inline"];
+const INLINE_RUN_CALLS: readonly string[] = ["log", "stickers", "send", "inline"];
 
-/** The calls a pick run may make: its answer, its storage, logs, and the owner's chat. */
-const PICK_RUN_CALLS: readonly string[] = ["storage", "log", "send", "pick"];
+/** The calls a pick run may make: its answer, logs, and the owner's chat. */
+const PICK_RUN_CALLS: readonly string[] = ["log", "send", "pick"];
 
 /**
  * The calls a job run (kind job, docs/jobs.md) may make: no person started it,
@@ -190,7 +172,6 @@ const JOB_RUN_CALLS: readonly string[] = [
   "react",
   "media",
   "delete",
-  "storage",
   "history",
   "stickers",
   "chatAction",
@@ -198,7 +179,7 @@ const JOB_RUN_CALLS: readonly string[] = [
   "timer",
 ];
 
-/** The name a job's program runs under: its folder, storage and logs (never a command's: those have no dash). */
+/** The name a job's program runs under: its folder (and database) and logs (never a command's: those have no dash). */
 export function jobRunName(job: string): string {
   return `job-${job}`;
 }
@@ -221,7 +202,7 @@ interface PickSlot {
   deliver(holder: string): void;
 }
 
-/** The name a `pick` role's chooser runs under: its folder, storage and logs (never a command's: those have no dash). */
+/** The name a `pick` role's chooser runs under: its folder (and database) and logs (never a command's: those have no dash). */
 export function pickRunName(role: string): string {
   return `pick-${role}`;
 }
@@ -330,9 +311,62 @@ export interface CodeCommandsHost {
   };
 }
 
+/**
+ * Variables every run gets from the switchboard's environment, when set: what a
+ * program needs to run normally, none of them a secret.
+ */
+const RUN_ENV_NAMES = [
+  // Finding the programs it runs (and `#!/usr/bin/env node`).
+  "PATH",
+  // os.homedir(), and tools that keep their settings there.
+  "HOME",
+  // os.userInfo() falls back on the passwd entry; some tools read these.
+  "USER",
+  "LOGNAME",
+  // os.tmpdir() (TMPDIR on Unix; TMP and TEMP elsewhere and in some tools).
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  // Locale: Intl's default, and the text encoding of tools it runs.
+  "LANG",
+  "LANGUAGE",
+  // The time zone of new Date() and Intl.
+  "TZ",
+  // What a terminal-aware tool it runs may assume (colours, width).
+  "TERM",
+];
+/** Prefixes of variables every run gets: the locale's categories (LC_ALL, LC_CTYPE, ...). */
+const RUN_ENV_PREFIXES = ["LC_"];
+
+/**
+ * A run's environment before the SDK's own variables: RUN_ENV_NAMES and
+ * RUN_ENV_PREFIXES, plus the names the program's declaration lists
+ * (`handler.env`, `env` on an app's code route), each taken from `source` (the
+ * switchboard's environment) when it is set there. Never NODE_OPTIONS: it would
+ * load code into the program (and `env:` can't name it).
+ */
+export function runEnvironment(
+  source: NodeJS.ProcessEnv,
+  declared: readonly string[] = [],
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === undefined || name === "NODE_OPTIONS") {
+      continue;
+    }
+    if (
+      RUN_ENV_NAMES.includes(name) ||
+      RUN_ENV_PREFIXES.some((prefix) => name.startsWith(prefix)) ||
+      declared.includes(name)
+    ) {
+      env[name] = value;
+    }
+  }
+  return env;
+}
+
 export interface CodeCommandsDeps {
   host: CodeCommandsHost;
-  storage: AppStore;
   ownerId: number;
   /** Each command's own folder is made under this one. */
   stateRoot: string;
@@ -344,6 +378,11 @@ export interface CodeCommandsDeps {
   /** Spans of the runs (docs/observability.md#traces); none: no spans. */
   tracer?: Tracer;
   now?: () => number;
+  /**
+   * The switchboard's environment, which a run's is picked from (runEnvironment):
+   * default process.env (tests swap it).
+   */
+  environment?: NodeJS.ProcessEnv;
   /** How processes are started (tests swap it). */
   spawn?: (
     command: string,
@@ -969,8 +1008,11 @@ export class CodeCommands {
       },
     });
     const context = span === undefined ? undefined : traceContextOf(span);
+    // Built from nothing (docs/design/program-isolation.md): what any Node.js program needs, the
+    // names the program's declaration lists, and the SDK's own; never the switchboard's whole
+    // environment, which may hold tokens and keys.
     const env: NodeJS.ProcessEnv = {
-      ...process.env,
+      ...runEnvironment(this.#deps.environment ?? process.env, spec.handler.env),
       TELECLAUDE_COMMAND: name,
       TELECLAUDE_STATE_DIR: invocation.stateDir,
       ...(this.#deps.sdkPath !== undefined && { TELECLAUDE_SDK: this.#deps.sdkPath }),
@@ -1126,6 +1168,15 @@ export class CodeCommands {
       write({ ok: false, error: "a call needs an id (a number or a text)" });
       return;
     }
+    if (message.call === "storage" || message.call === "appStorage") {
+      // The switchboard kept programs' data once; it holds none now.
+      write({
+        id,
+        ok: false,
+        error: `${message.call} is gone: a program keeps its own data in its state folder (the SDK's tc.db() and tc.kv(); docs/apps.md#your-apps-data)`,
+      });
+      return;
+    }
     if (
       typeof message.call !== "string" ||
       !(WIRE_CALLS as readonly string[]).includes(message.call)
@@ -1195,7 +1246,7 @@ export class CodeCommands {
       const slot = target.app;
       if (!APP_RUN_CALLS.includes(call) || slot === undefined) {
         throw new CallError(
-          `${call} is not for an app's server code: it may answer, use its app's storage and events (appStorage, appPush), send, media and log`,
+          `${call} is not for an app's server code: it may answer, push its app's events (appPush), send, media and log`,
         );
       }
       return this.#appCall(name, target, slot, call, args);
@@ -1205,8 +1256,8 @@ export class CodeCommands {
     }
     const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen";
     if (inlineRun) {
-      // A query names no chat: an inline run may answer it, keep its storage
-      // and stash, log, and tell the owner; nothing that writes to a chat.
+      // A query names no chat: an inline run may answer it, keep its stash,
+      // log, and tell the owner; nothing that writes to a chat.
       if (
         !INLINE_RUN_CALLS.includes(call) ||
         (call === "send" && args.to !== "owner") ||
@@ -1342,8 +1393,6 @@ export class CodeCommands {
         }
         return this.#deps.host.history(target, last);
       }
-      case "storage":
-        return this.#storage(name, spec, invocation, args);
       case "push":
         return this.#push(name, invocation, target, args, timeLeft);
       case "stickers":
@@ -1359,8 +1408,8 @@ export class CodeCommands {
   }
 
   /**
-   * A call of an app's server code: its answer to the page, its app's storage
-   * and live events (the apps' side checks them, for that app only), and
+   * A call of an app's server code: its answer to the page, its app's live
+   * events (the apps' side checks them, for that app only), and
    * posts to the chats the app may post to.
    */
   async #appCall(
@@ -1390,8 +1439,6 @@ export class CodeCommands {
         slot.deliver(status, body);
         return {};
       }
-      case "appStorage":
-        return this.#appContext(() => slot.context.storage(args));
       case "appPush":
         return this.#appContext(() => slot.context.push(args));
       case "log": {
@@ -1842,54 +1889,6 @@ export class CodeCommands {
     this.#showing.add(target);
     show(target, args.action, ms);
     return {};
-  }
-
-  #storage(
-    name: string,
-    spec: CodeCommandSpec,
-    invocation: Invocation,
-    args: Record<string, unknown>,
-  ): unknown {
-    const op = args.op;
-    if (typeof op !== "string" || !(STORAGE_OPS as readonly string[]).includes(op)) {
-      throw new CallError(`op must be one of ${STORAGE_OPS.join(", ")}`);
-    }
-    const scope = args.scope ?? "command";
-    if (scope !== "command" && scope !== "user") {
-      throw new CallError("scope must be command (shared by every run) or user (the caller's own)");
-    }
-    const namespace: StorageNamespace = {
-      scope: scope === "user" ? "user" : "app",
-      read: "access",
-      write: "access",
-      maxKeys: CODE_STORAGE_MAX_KEYS,
-      maxValue: CODE_STORAGE_MAX_VALUE,
-      notify: false,
-    };
-    const answer = runStorage(
-      this.#deps.storage,
-      {
-        // Commands' storage sits beside the apps', under a name no app id can have.
-        app: `cmd:${name}`,
-        ns: "data",
-        spec: namespace,
-        scopeKey: scope === "user" ? String(invocation.user.id) : "",
-        capBytes: spec.limits.storageBytes,
-        now: this.#now(),
-      },
-      {
-        op: op as StorageOp,
-        key: args.key,
-        value: args.value,
-        by: args.by,
-        prefix: args.prefix,
-        limit: args.limit,
-      },
-    );
-    if (!answer.ok) {
-      throw new CallError(`${answer.code}: ${answer.message}`);
-    }
-    return answer.result;
   }
 
   async #push(

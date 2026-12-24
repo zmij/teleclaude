@@ -70,21 +70,27 @@
  * A Mini App's server code (docs/apps.md#server-code) answers its app's
  * routes: each request runs it as kind `app-request`, with the verified
  * person and what the page sent; it answers with `tc.answer` (or returns the
- * answer), keeps its app's storage and posts where the app may post:
+ * answer), and posts where the app may post:
  *
  *   await run({
  *     appRequest: async (tc) => {
  *       const { body } = tc.invocation.app;          // the page's data
- *       await tc.app.storage.incr("plays", "count");
- *       return { ok: true };                         // 200 with this body
+ *       const plays = tc.kv("plays").incr("count");
+ *       return { ok: true, plays };                  // 200 with this body
  *     },
  *   });
+ *
+ * Every program keeps its own data in its own database, in its state folder
+ * (docs/apps.md#your-apps-data): `tc.db()` opens it (node:sqlite, any SQL)
+ * in this process, and `tc.kv(ns)` is a small key–value helper on top of it.
+ * The switchboard never holds or opens it.
  *
  * It speaks the wire protocol in docs/commands.md over the process's own
  * standard input and output, so a handler must not print anything else to
  * standard output: log with `tc.log` or to standard error.
  */
 import { createInterface } from "node:readline";
+import type { DatabaseSync } from "node:sqlite";
 import type { ChatAction } from "../shared/chat-actions.js";
 import type {
   AppRequestInvocation,
@@ -102,6 +108,7 @@ import type {
   TimerInvocation,
 } from "../shared/code-commands.js";
 import type { TimerOutcome, TimerView } from "../shared/timers.js";
+import { type Kv, kvOf, openDatabase } from "./data.js";
 
 export type {
   AppRequestInvocation,
@@ -112,6 +119,7 @@ export type {
   InlineInvocation,
   Invocation,
   InvocationKind,
+  Kv,
   PickHolder,
   PickInvocation,
   PickWork,
@@ -256,20 +264,6 @@ export interface Sent {
 
 export type StorageScope = "command" | "user";
 
-/**
- * Whose keys an app's storage operation is on: for a namespace of scope
- * `user`, the person's id (any person: the app sets its own bounds); for scope
- * `chat`, the chat's id and topic (`chat`, `thread`) or Telegram's
- * `chatInstance`, default the chat the app was opened from; for scope `app`,
- * none. A `list` without `user` (or `chat`) lists every person's (or chat's).
- */
-export interface AppStorageOptions {
-  user?: number;
-  chat?: number;
-  thread?: number;
-  chatInstance?: string;
-}
-
 /** Options for `dialog.start`. */
 export interface DialogStartOptions {
   /** Any JSON value up to 16 KB, kept with the dialog (`invocation.dialog.state`). */
@@ -326,6 +320,23 @@ export interface Client {
     task: string,
     options?: { data?: unknown; wait?: boolean; model?: string },
   ): Promise<{ request: string } & CommandAnswer>;
+  /**
+   * The program's own database (docs/apps.md#your-apps-data): `data.sqlite` in its state
+   * folder, opened in this process with node:sqlite (created when new; the same one on every
+   * call of a run, closed by close()). Full control: any tables, any SQL. Runs may overlap,
+   * so write in transactions where it matters.
+   */
+  db(): DatabaseSync;
+  /**
+   * A key–value namespace in the program's database (a `kv` table it makes when missing):
+   * get, set, delete, list, incr and append on JSON values, at once (not promises).
+   */
+  kv(ns?: string): Kv;
+  /**
+   * The older key–value helper, kept for programs written for it: the namespace `command`
+   * of `kv`, or with scope `user` the run's person's own (`user:<id>`). Its data
+   * lives in the program's database too.
+   */
   storage: {
     get(key: string, scope?: StorageScope): Promise<unknown>;
     set(key: string, value: unknown, scope?: StorageScope): Promise<unknown>;
@@ -361,7 +372,7 @@ export interface Client {
    * Inline runs (kind inline): `answer` answers the query, once, within
    * 2.5 s of the run's start. The run may go on working after it (until its
    * timeout), e.g. to refill a cache. Inline runs (and inline-chosen ones)
-   * name no chat: only storage, stickers' stash, log and owner.send work.
+   * name no chat: only their data, stickers' stash, log and owner.send work.
    */
   inline: {
     answer(results: InlineResult[], options?: InlineAnswerOptions): Promise<{ results: number }>;
@@ -369,7 +380,7 @@ export interface Client {
   /**
    * Pick runs (kind pick): names the holder (by its name, one of
    * `invocation.pick.holders`) that takes the role's work, once. Pick runs
-   * name no chat: only storage, log and owner.send work besides.
+   * name no chat: only their data, log and owner.send work besides.
    */
   pick(holder: string): Promise<void>;
   /**
@@ -426,27 +437,10 @@ export interface Client {
    */
   answer(body?: unknown, status?: number): Promise<void>;
   /**
-   * An app's server code only: its own app's storage (every namespace the
-   * manifest declares, every scope; not bound by the namespaces' read and
-   * write rights, which are the pages'), and events to its open pages.
+   * An app's server code only: events to its open pages. Its data is in its own
+   * database, as every program's (`db`, `kv`).
    */
   app: {
-    storage: {
-      get(ns: string, key: string, options?: AppStorageOptions): Promise<unknown>;
-      set(ns: string, key: string, value: unknown, options?: AppStorageOptions): Promise<unknown>;
-      delete(ns: string, key: string, options?: AppStorageOptions): Promise<unknown>;
-      list(
-        ns: string,
-        options?: AppStorageOptions & { prefix?: string; limit?: number },
-      ): Promise<unknown>;
-      incr(ns: string, key: string, by?: number, options?: AppStorageOptions): Promise<unknown>;
-      append(
-        ns: string,
-        key: string,
-        value: unknown,
-        options?: AppStorageOptions,
-      ): Promise<unknown>;
-    };
     /**
      * An event to the app's open pages, as `app_push`: on `app` (everyone),
      * `user` (one person's pages: `user`) or a named channel (`access` when new).
@@ -481,6 +475,8 @@ export function connect(
   >();
   let next = 1;
   let closed = false;
+  // The program's database, opened on its first use (db, kv, storage).
+  let database: DatabaseSync | undefined;
   // Every call not answered yet, so run() can wait for those the handler didn't await.
   const inFlight = new Set<Promise<unknown>>();
   return new Promise<Client>((resolveClient, rejectClient) => {
@@ -539,24 +535,19 @@ export function connect(
   }
 
   function makeClient(invocation: Invocation): Client {
-    const storage = (op: string, args: Record<string, unknown>, scope?: StorageScope) =>
-      call("storage", { op, ...args, ...(scope !== undefined && { scope }) });
-    const appStorage = (
-      op: string,
-      ns: string,
-      args: Record<string, unknown>,
-      options: AppStorageOptions = {},
-    ) =>
-      call("appStorage", {
-        op,
-        ns,
-        ...args,
-        ...(options.user !== undefined && { user: options.user }),
-        ...(options.chat !== undefined && { chat: options.chat }),
-        ...(options.thread !== undefined && { thread: options.thread }),
-        ...(options.chatInstance !== undefined && { chatInstance: options.chatInstance }),
-      });
+    const db = (): DatabaseSync => {
+      database ??= openDatabase(invocation.stateDir);
+      return database;
+    };
+    const kv = (ns = "default"): Kv => kvOf(db(), ns);
+    // The older helper's answers, as the switchboard gave them when it kept them.
+    const storage = async (
+      scope: StorageScope | undefined,
+      use: (store: Kv) => unknown,
+    ): Promise<unknown> => use(kv(scope === "user" ? `user:${invocation.user.id}` : "command"));
     return {
+      db,
+      kv,
       invocation,
       answer: async (body, status) => {
         await call("answer", {
@@ -565,23 +556,6 @@ export function connect(
         });
       },
       app: {
-        storage: {
-          get: (ns, key, options) => appStorage("get", ns, { key }, options),
-          set: (ns, key, value, options) => appStorage("set", ns, { key, value }, options),
-          delete: (ns, key, options) => appStorage("delete", ns, { key }, options),
-          list: (ns, options = {}) => {
-            const { prefix, limit, ...whose } = options;
-            return appStorage(
-              "list",
-              ns,
-              { ...(prefix !== undefined && { prefix }), ...(limit !== undefined && { limit }) },
-              whose,
-            );
-          },
-          incr: (ns, key, by, options) =>
-            appStorage("incr", ns, { key, ...(by !== undefined && { by }) }, options),
-          append: (ns, key, value, options) => appStorage("append", ns, { key, value }, options),
-        },
         push: (channel, type, data, options = {}) =>
           call("appPush", {
             channel,
@@ -609,15 +583,31 @@ export function connect(
       push: (to, task, options = {}) =>
         call("push", { to, task, ...options }) as Promise<{ request: string } & CommandAnswer>,
       storage: {
-        get: (key, scope) => storage("get", { key }, scope),
-        set: (key, value, scope) => storage("set", { key, value }, scope),
-        delete: (key, scope) => storage("delete", { key }, scope),
+        get: (key, scope) =>
+          storage(scope, (store) => {
+            const value = store.get(key);
+            if (value === undefined) {
+              throw new CallFailed(`not_found: no key ${key}`);
+            }
+            return { value, found: true };
+          }),
+        set: (key, value, scope) =>
+          storage(scope, (store) => {
+            store.set(key, value);
+            return {};
+          }),
+        delete: (key, scope) =>
+          storage(scope, (store) => {
+            store.delete(key);
+            return {};
+          }),
         list: (options = {}) => {
           const { scope, ...rest } = options;
-          return storage("list", rest, scope);
+          return storage(scope, (store) => ({ items: store.list(rest) }));
         },
-        incr: (key, by, scope) => storage("incr", { key, ...(by !== undefined && { by }) }, scope),
-        append: (key, value, scope) => storage("append", { key, value }, scope),
+        incr: (key, by, scope) => storage(scope, (store) => ({ value: store.incr(key, by) })),
+        append: (key, value, scope) =>
+          storage(scope, (store) => ({ length: store.append(key, value) })),
       },
       stickers: (action) => call("stickers", action),
       owner: {
@@ -672,6 +662,8 @@ export function connect(
       },
       close: () => {
         closed = true;
+        database?.close();
+        database = undefined;
         lines.close();
         if ("unref" in input && typeof input.unref === "function") {
           input.unref();

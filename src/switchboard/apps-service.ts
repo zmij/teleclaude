@@ -12,11 +12,8 @@ import {
   type AppsConfig,
   type AppsOutcome,
   BEARER_TTL_MS,
-  chatOfScopeKey,
-  chatScopeKey,
   checkMount,
   DAY_MS,
-  DEFAULT_STORAGE_BYTES,
   DEFAULT_UNUSED_AFTER_MS,
   DIRECT_LINK_MAIN,
   defaultMount,
@@ -34,7 +31,6 @@ import {
   parseAppsAction,
   SESSION_IDLE_MS,
   SESSION_MAX_MS,
-  STORAGE_WRITES,
   TC_SEGMENT,
   TICKET_TTL_MS,
 } from "../shared/apps.js";
@@ -46,7 +42,6 @@ import type { Tracer } from "../shared/telemetry/traces.js";
 import { AppEvents, type EventAudience } from "./app-events.js";
 import type { AppFiles } from "./app-files.js";
 import { AppRequests, answerResponse } from "./app-requests.js";
-import { runStorage, type StorageAnswer, type StorageRequest } from "./app-storage.js";
 import type { AppFile, AppLaunchChat, AppRecord, AppSession, AppStore } from "./app-store.js";
 import {
   type Bearer,
@@ -295,6 +290,14 @@ export class AppsService {
     for (const app of deps.store.all()) {
       this.#apps.set(app.id, app);
     }
+    // Apps published before they kept their own data may still declare the storage the
+    // switchboard no longer has: they load without it (docs/apps.md#your-apps-data).
+    for (const { app, ignored } of deps.store.legacyStorage()) {
+      deps.events.warn("apps.storage_ignored", "an app declares storage, which is ignored", {
+        app,
+        ignored: ignored.join(", "),
+      });
+    }
   }
 
   get config(): AppsConfig {
@@ -462,10 +465,20 @@ export class AppsService {
   }
 
   /** Runs a session's request. Throws AppsError with every reason it is refused. */
-  async run(action: AppsAction, by: string): Promise<AppsOutcome> {
+  /**
+   * `publisher.operator`: the call comes from a session of the switchboard's own
+   * OS user (not a sandbox's, nor another OS user's, local or remote). Only
+   * such a publish may name environment variables (a code route's `env`): the
+   * environment is the operator's to give. Default: not the operator's.
+   */
+  async run(
+    action: AppsAction,
+    by: string,
+    publisher: { operator: boolean } = { operator: false },
+  ): Promise<AppsOutcome> {
     switch (action.kind) {
       case "publish":
-        return this.#serial(() => this.#publish(action, by));
+        return this.#serial(() => this.#publish(action, by, publisher.operator));
       case "link":
         return this.link(action);
       case "menu":
@@ -484,8 +497,6 @@ export class AppsService {
         return { summary: this.#listSummary(), apps: this.live().map((app) => this.info(app)) };
       case "reload":
         return this.#serial(() => this.#reload(action.app));
-      case "storage":
-        return this.#storageBySession(action);
       case "push":
         return this.#push(action);
       case "answer":
@@ -529,8 +540,8 @@ export class AppsService {
 
   /**
    * Runs an app's server code for a request to a code route
-   * (docs/apps.md#server-code), in the app's published folder: it reaches its
-   * own app's storage (every namespace and scope) and live events, and posts
+   * (docs/apps.md#server-code), in the app's published folder: it keeps its
+   * data in its own database (docs/apps.md#your-apps-data), sends live events, and posts
    * where the app was opened from (when Telegram said) or where its manifest's
    * `send` lists. Undefined when this switchboard runs no server code.
    */
@@ -546,31 +557,23 @@ export class AppsService {
     }
     const by = `app ${app.id}/${route}`;
     const run: CodeCommandSpec = {
-      handler: { type: "code", dir: this.versionDir(app), run: spec.handler.run, args: [] },
+      handler: {
+        type: "code",
+        dir: this.versionDir(app),
+        run: spec.handler.run,
+        args: [],
+        ...(spec.handler.env !== undefined && { env: spec.handler.env }),
+      },
       access: "access",
       limits: {
         rate: spec.limits.rate,
         timeoutMs: spec.limits.timeoutMs,
-        storageBytes: this.storageCap(app),
       },
     };
     const openedFrom = request.launch?.chatId;
     const openedIn = request.launch?.threadId;
     const context: AppRunContext = {
       // Its own app's only: the app's id is put over anything the code names.
-      // A chat namespace's keys are the run's chat's unless the code names another.
-      storage: async (args) => {
-        const runChat =
-          typeof args.ns === "string" &&
-          app.spec.storage[args.ns]?.scope === "chat" &&
-          args.chat === undefined &&
-          args.chatInstance === undefined &&
-          args.op !== "list"
-            ? runChatArgs(request.launch)
-            : {};
-        const action = parseAppsAction({ ...args, ...runChat, kind: "storage", app: app.id });
-        return (await this.run(action as AppsAction, by)).storage;
-      },
       push: async (args) => {
         const action = parseAppsAction({ ...args, kind: "push", app: app.id });
         return (await this.run(action as AppsAction, by)).event;
@@ -637,63 +640,6 @@ export class AppsService {
     );
   }
 
-  /** The bytes an app's storage may hold: the config's cap, or the app's own lower one. */
-  storageCap(app: AppRecord): number {
-    const config = this.#deps.config.storageBytes ?? DEFAULT_STORAGE_BYTES;
-    return Math.min(config, app.spec.storageBytes ?? config);
-  }
-
-  /** Runs a storage operation on an app's namespace, for a scope (see runStorage). */
-  storage(
-    app: AppRecord,
-    ns: string,
-    scopeKey: string | undefined,
-    request: StorageRequest,
-  ): StorageAnswer {
-    const spec = app.spec.storage[ns];
-    if (spec === undefined) {
-      return { ok: false, status: 404, code: "not_found", message: `no storage namespace ${ns}` };
-    }
-    const answer = runStorage(
-      this.#deps.store,
-      { app: app.id, ns, spec, scopeKey, capBytes: this.storageCap(app), now: this.#now() },
-      request,
-    );
-    if (answer.ok && STORAGE_WRITES.includes(request.op)) {
-      this.#deps.events.debug("apps.storage_written", "an app's storage changed", {
-        app: app.id,
-        ns,
-        op: request.op,
-      });
-      if (spec.notify) {
-        // Open pages that may read the namespace (in user scope: that person's; in
-        // chat scope: those opened from that chat) hear of it.
-        const perUser = spec.scope === "user" && scopeKey !== undefined && scopeKey !== "";
-        const perChat = spec.scope === "chat" && scopeKey !== undefined;
-        this.channels.push(app.id, {
-          channel: perUser ? "user" : perChat ? "chat" : "app",
-          type: "storage",
-          data: {
-            ns,
-            op: request.op,
-            ...(request.key !== undefined && { key: request.key }),
-            ...((request.op === "set" || request.op === "append") && {
-              value: request.value ?? null,
-            }),
-            ...(request.op === "incr" && { value: answer.result.value }),
-            ...(request.op === "append" && { length: answer.result.length }),
-          },
-          audience: {
-            right: spec.read,
-            ...(perUser && { userId: Number(scopeKey) }),
-            ...(perChat && { chatKey: scopeKey }),
-          },
-        });
-      }
-    }
-    return answer;
-  }
-
   /** The session (or a helper) sends an event to an app's open pages. */
   async #push(action: Extract<AppsAction, { kind: "push" }>): Promise<AppsOutcome> {
     const app = this.#apps.get(action.app);
@@ -752,84 +698,8 @@ export class AppsService {
     void this.channels.recheck(app.id);
   }
 
-  /** The session reads or writes an app's storage, in any scope (the owner's agent). */
-  #storageBySession(action: Extract<AppsAction, { kind: "storage" }>): AppsOutcome {
-    const app = this.#apps.get(action.app);
-    if (app === undefined || app.discardedAt !== undefined) {
-      throw new AppsError(`there is no app ${action.app}`);
-    }
-    const spec = app.spec.storage[action.ns];
-    if (spec === undefined) {
-      const declared = Object.keys(app.spec.storage);
-      throw new AppsError(
-        `${app.id} has no storage namespace ${action.ns}` +
-          (declared.length > 0 ? ` (it has ${declared.join(", ")})` : ""),
-      );
-    }
-    const namesChat = action.chat !== undefined || action.chatInstance !== undefined;
-    let scopeKey: string | undefined = "";
-    if (spec.scope === "user") {
-      scopeKey = action.user === undefined ? undefined : String(action.user);
-      if (scopeKey === undefined && action.op !== "list") {
-        throw new AppsError(`${action.ns} is per person: give user, whose key it is`);
-      }
-      if (namesChat) {
-        throw new AppsError(`${action.ns} is per person: leave out chat`);
-      }
-    } else if (spec.scope === "chat") {
-      scopeKey = chatScopeKey({
-        ...(action.chat !== undefined && { chatId: action.chat }),
-        ...(action.thread !== undefined && { threadId: action.thread }),
-        ...(action.chatInstance !== undefined && { chatInstance: action.chatInstance }),
-      });
-      if (scopeKey === undefined && action.op !== "list") {
-        throw new AppsError(
-          `${action.ns} is per chat: give chat (and thread, for a topic), or chatInstance, whose key it is`,
-        );
-      }
-      if (action.user !== undefined) {
-        throw new AppsError(`${action.ns} is per chat: leave out user`);
-      }
-    } else if (action.user !== undefined || namesChat) {
-      throw new AppsError(
-        `${action.ns} is shared by the app: leave out ${action.user !== undefined ? "user" : "chat"}`,
-      );
-    }
-    const answer = this.storage(app, action.ns, scopeKey, {
-      op: action.op,
-      ...(action.key !== undefined && { key: action.key }),
-      ...(action.value !== undefined && { value: action.value }),
-      ...(action.by !== undefined && { by: action.by }),
-      ...(action.prefix !== undefined && { prefix: action.prefix }),
-      ...(action.limit !== undefined && { limit: action.limit }),
-    });
-    if (!answer.ok) {
-      if (answer.status === 404 && action.op === "get") {
-        return { summary: `${action.ns}/${action.key} is not set`, storage: { found: false } };
-      }
-      throw new AppsError(answer.message);
-    }
-    const whose =
-      scopeKey === undefined || scopeKey === ""
-        ? ""
-        : spec.scope === "chat"
-          ? ` (chat ${describeStorageChat(scopeKey)})`
-          : ` (user ${scopeKey})`;
-    const where = `${app.id} ${action.ns}${whose}`;
-    const summaries: Record<string, string> = {
-      get: `${where}: ${action.key}`,
-      set: `Set ${action.key} in ${where}`,
-      delete: `Deleted ${action.key} from ${where}`,
-      list: `${answer.result.items?.length ?? 0} key(s) in ${where}`,
-      incr: `${action.key} in ${where} is now ${String(answer.result.value)}`,
-      append: `Appended to ${action.key} in ${where}: ${answer.result.length} entries`,
-    };
-    return { summary: summaries[action.op] as string, storage: answer.result };
-  }
-
   info(app: AppRecord): AppInfo {
     const bytes = Object.values(app.files).reduce((sum, file) => sum + file.size, 0);
-    const storageBytes = this.#deps.store.storageBytes(app.id);
     const discardAt =
       app.kind === "config"
         ? undefined
@@ -847,7 +717,6 @@ export class AppsService {
       access: describeAccess(app.spec.access),
       files: Object.keys(app.files).length,
       bytes,
-      ...(storageBytes > 0 && { storageBytes }),
       ...(app.command !== undefined && { command: `/${app.command.name}` }),
       ...(app.createdBy !== undefined && { createdBy: app.createdBy }),
       updatedAt: app.updatedAt,
@@ -903,6 +772,7 @@ export class AppsService {
   async #publish(
     action: Extract<AppsAction, { kind: "publish" }>,
     by: string,
+    operator: boolean,
   ): Promise<AppsOutcome> {
     const { config } = this.#deps;
     const now = this.#now();
@@ -975,6 +845,15 @@ export class AppsService {
     );
     const errors = "errors" in parsed ? [...parsed.errors] : [];
     const spec = "errors" in parsed ? undefined : parsed;
+    const named = Object.entries(spec?.routes ?? {}).filter(
+      ([, route]) => route.handler.type === "code" && route.handler.env !== undefined,
+    );
+    if (!operator && named.length > 0) {
+      // An app's publisher never widens its code's reach past what the operator grants.
+      errors.push(
+        `code routes ${named.map(([name]) => name).join(", ")} name environment variables (env): the switchboard's environment is the operator's to give, so only a session of the switchboard's own OS user publishes an app with env`,
+      );
+    }
     const id = spec?.id ?? action.id;
     const existing = id === undefined ? undefined : this.#apps.get(id);
     if (existing?.kind === "config") {
@@ -2255,29 +2134,6 @@ export class AppsService {
       this.#apps.set(app.id, { ...rest, lastUsedAt: now });
     }
   }
-}
-
-/** A run's chat as a storage action's arguments: the chat (and topic), else its chat instance. */
-function runChatArgs(launch: AppLaunchChat | undefined): Record<string, unknown> {
-  if (launch?.chatId !== undefined) {
-    return {
-      chat: launch.chatId,
-      ...(launch.threadId !== undefined && { thread: launch.threadId }),
-    };
-  }
-  return launch?.chatInstance === undefined ? {} : { chatInstance: launch.chatInstance };
-}
-
-/** A chat namespace's scope key, for a summary: `-100123`, `-100123 topic 57` or `instance -42`. */
-function describeStorageChat(scopeKey: string): string {
-  const chat = chatOfScopeKey(scopeKey);
-  if (chat === undefined) {
-    return scopeKey;
-  }
-  if ("chatInstance" in chat) {
-    return `instance ${chat.chatInstance}`;
-  }
-  return chat.thread === undefined ? String(chat.chat) : `${chat.chat} topic ${chat.thread}`;
 }
 
 /** A chat's type as its id tells it: people's chats are positive, `-100…` ids supergroups. */

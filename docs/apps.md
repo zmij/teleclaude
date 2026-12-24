@@ -11,8 +11,9 @@ So far ([#153](https://github.com/zmij/teleclaude/issues/153), parts
 [#155](https://github.com/zmij/teleclaude/issues/155),
 [#156](https://github.com/zmij/teleclaude/issues/156) and
 [#157](https://github.com/zmij/teleclaude/issues/157)): static files, `static-json` routes,
-per-app **storage** with deterministic routes over it, **model routes** that triage, a helper
-agent or the session answers, and **live events** pushed to open pages. Apps also open **inside
+**server code** that answers the app's own routes and keeps [its data](#your-apps-data) in a
+database of its own, **model routes** that triage, a helper agent or the session answers, and
+**live events** pushed to open pages. Apps also open **inside
 Telegram** as Mini Apps ([#160](https://github.com/zmij/teleclaude/issues/160)): from a private
 chat, from `app` buttons in any message and the chat's menu button, and in groups through a direct
 link; and an app can run **sandboxed**, out of the other apps' reach. The design is in
@@ -29,7 +30,7 @@ link; and an app can run **sandboxed**, out of the other apps' reach. The design
 - [Sandboxed apps](#sandboxed-apps)
 - [Who may open an app](#who-may-open-an-app)
 - [The manifest](#the-manifest)
-- [Storage](#storage)
+- [Your app's data](#your-apps-data)
 - [Routes](#routes)
 - [Model routes](#model-routes)
 - [Live events](#live-events)
@@ -59,8 +60,8 @@ two tested apps, `hello` and `dice`, are in
 2. **The app** (the session writes it): a folder with `index.html`, which loads
    `https://telegram.org/js/telegram-web-app.js`, then `app.js` as a module (no inline scripts).
    `app.js` imports `connect` from `/tlc/_tc/sdk/teleclaude.js`
-   ([the client library](#the-client-library)). Add an `app.json` for the title, the files,
-   [storage](#storage) and [routes](#routes).
+   ([the client library](#the-client-library)). Add an `app.json` for the title, the files and
+   [routes](#routes).
 3. **Publish:** `app_publish` with the folder, an `id`, and `access: {"chats": [<group id>]}`
    for the group's members ([who may open an app](#who-may-open-an-app)).
 4. **The button:** `send` to the group with `buttons: [[{"text": "Open", "app": "<id>"}]]`. Every
@@ -90,8 +91,9 @@ telegram:
 settings file; `webhooks:` stays in `config.yaml`. Restart the switchboard after changing either.
 
 Optional limits: `max-apps` (scratch apps at once, default 30), `max-app-bytes` (the files of one
-version, default 20MiB), `storage-bytes` (what one app's [storage](#storage) may hold, default
-5MiB) and `unused-after` (see [Lifetime](#lifetime)). `direct-link` turns on
+version, default 20MiB) and `unused-after` (see [Lifetime](#lifetime)). (`storage-bytes` is no
+longer used: [apps keep their own data](#your-apps-data); a config that still has it loads, with a
+warning.) `direct-link` turns on
 [direct links](#direct-links-apps-in-groups), which open apps from groups.
 
 ## Publishing
@@ -279,8 +281,7 @@ topic:
 - **The token** is `tc` and 32 hex digits, random (never made from the chat's id), so nobody can
   make one up for a chat. The bot's store keeps which app, chat and topic each one names. There is
   one per app, chat and topic, used again for every link posted there; it is kept while the app is
-  (a discarded app that comes back keeps its links working) and goes when the app is forgotten,
-  with its storage.
+  (a discarded app that comes back keeps its links working) and goes when the app is forgotten.
 - **In the link,** the token comes first in the app's part of `startapp`, and the app's `param`
   after it, joined by `__`: `startapp=<app>__<token>[__<param>]` through the bot's Mini App, and
   `startapp=<token>[__<param>]` through an [app's own link](#an-apps-own-direct-link). The whole
@@ -342,7 +343,7 @@ another app. `"isolation": "sandbox"` in the manifest makes it a real boundary:
   [direct link](#direct-links-apps-in-groups) takes the person to the app session's own page,
   `<mount>_tc/s/<capability>/`, where the app's files are served. The capability is signed,
   names the app session and reads the app's files only;
-- the API (`_tc/whoami`, storage, routes, events, ...) takes only a **bearer token**
+- the API (`_tc/whoami`, routes, events, ...) takes only a **bearer token**
   (`Authorization: Bearer ...`), never a cookie. It arrives in the URL fragment (`#tc_token=...`);
   the client library takes it out of the address at once and keeps it in memory. It lasts 15
   minutes and the library renews it at `<mount>_tc/token` 5 minutes before it ends; it is bound
@@ -358,12 +359,12 @@ What it costs:
   `<mount>app.js` isn't under the capability and isn't served. The SDK stays at
   `<base-path>/_tc/sdk/teleclaude.js`.
 - **No `localStorage`, `sessionStorage` or cookies** in the page (an opaque origin has none); keep
-  state in the app's storage.
+  state on the server, through the app's [server code](#server-code).
 - **A manual reload in a browser loses the token** (the files still load): the page then gets
   `unauthorized` and needs a new entry link. Inside Telegram the library signs in again with the
   launch data, so a reload there just works.
 - The page's address holds the capability: whoever gets it can read the app's files (not its
-  storage or routes) until the session ends.
+  routes) until the session ends.
 
 `whoami` says `isolation: "sandbox"`. Ending the session (`_tc/logout`, discarding or moving the
 app, taking away the person's access) ends its page and its tokens. Tokens and capabilities are
@@ -378,8 +379,8 @@ stored.
 | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `"owner"` (default)                                                          | the bot's owner                                                                                                                                            |
 | `{ "users": [...], "dm": bool, "group": bool, "app": bool, "chats": [...] }` | the owner, plus the listed ids, everyone with DM (`dm`) or group (`group`) access, everyone with app-level access or more (`app`), members of these groups |
-| `"any"`                                                                      | any Telegram user Telegram signs in (a Mini App launch, or an entry link the bot sent them); storage, server code and every route as usual                 |
-| `"public"`                                                                   | anyone with the URL, without a link; **permanent apps only**; files and `GET` static-json routes; no storage                                               |
+| `"any"`                                                                      | any Telegram user Telegram signs in (a Mini App launch, or an entry link the bot sent them); server code and every route as usual                          |
+| `"public"`                                                                   | anyone with the URL, without a link; **permanent apps only**; files and `GET` static-json routes                                                           |
 
 The app's own lists are explicit grants: a person named in `users`, or a member of one of its
 `chats`, may open it even without any access to the bot, and so may anyone at all with `any`.
@@ -390,8 +391,9 @@ refused as a stranger's, and they get [no AI](#no-ai-for-app-level-people). Acce
 every request, so revoking someone's access (or narrowing the app's) ends their session.
 
 `any` is open to the whole of Telegram: whoever gets hold of a link can sign in. Set the app's
-limits for that: `storage-bytes` caps what its storage holds, and each route's `limits` (`rate`,
-`body`) what one person may send; nothing else limits strangers. Sandbox sessions can't publish
+limits for that: each route's `limits` (`rate`, `body`) caps what one person may send, and the
+app's [server code](#server-code) enforces whatever else its data needs; nothing else limits
+strangers. Sandbox sessions can't publish
 an app with `any` or `app`.
 
 ### App-level access
@@ -451,7 +453,8 @@ An optional `app.json` in the folder:
   `frame`; a leading `*.` is the only wildcard), `inline-styles` (default true) and
   `inline-scripts` (default false).
 - `isolation`: `path` (the default) or `sandbox`: see [Sandboxed apps](#sandboxed-apps).
-- `storage`, `storage-bytes`: see [Storage](#storage).
+- `storage`, `storage-bytes`: gone: a publish that has them is refused, pointing to
+  [Your app's data](#your-apps-data).
 - `routes`: see [Routes](#routes).
 - `follow`: the extensions' event sources the app's live events follow: see
   [Following an extension's events](#following-an-extensions-events).
@@ -461,96 +464,51 @@ An optional `app.json` in the folder:
 
 A publish is refused with every reason listed: unknown fields, a bad id or mount, a missing entry,
 a file outside the folder or a symlink it lists, a refused CSP origin, too many files or bytes, a
-bad namespace or route.
+bad route.
 
-## Storage
+## Your app's data
 
-An app keeps data in **namespaces** it declares, in the bot's store, answered by the switchboard alone
-(no model, no session needed):
+The switchboard holds no app's data. An app keeps it in **its own SQLite database**, a file in its
+server code's state folder (`<stateDir>/data.sqlite`, see [Server code](#server-code)), which the
+server code opens in its own process; the switchboard never opens it. The app has full control of
+it: any tables, any SQL, its own rules. Who may read or write what, how much a person may keep,
+what is shared and what is per person, per chat or per room: that is the app's to enforce, in its
+server code, with the verified person of each request (`tc.invocation.user`) and where the app was
+opened from (`tc.invocation.chat`, `thread`, `app.param`).
 
-```json
-{
-  "storage": {
-    "votes": { "scope": "user" },
-    "notes": { "scope": "app", "read": "access", "write": "owner", "max-value": "1KiB" },
-    "board": { "scope": "app", "write": "access", "max-keys": 200 }
+From the [SDK](commands.md#the-sdk):
+
+- `tc.db()`: the database, opened with Node.js's `node:sqlite` (`DatabaseSync`), created when new;
+  the same one for every call of a run, closed when the run ends. Runs of one app may overlap: put
+  a read and the write that follows it in one transaction (`BEGIN IMMEDIATE` … `COMMIT`).
+- `tc.kv(ns)`: a small key–value helper on top of it, for what needs no tables of its own: `get`,
+  `set`, `delete`, `list({prefix, limit})`, `incr(key, by)` and `append(key, value)` on JSON values
+  in namespace `ns` (a `kv` table it makes when missing). They answer at once, not as promises.
+
+```js
+await run({
+  appRequest: async (tc) => {
+    const votes = tc.kv("votes");
+    const mine = `${tc.invocation.app.param ?? "lobby"}:${tc.invocation.user.id}`;
+    if (votes.get(mine) !== undefined) {
+      return tc.answer({ error: { code: "voted", message: "You voted already" } }, 422);
+    }
+    votes.set(mine, tc.invocation.app.body);
+    return { total: votes.incr("total") };
   },
-  "storage-bytes": "256KiB"
-}
+});
 ```
 
-| Field       | Rules                                                                                                                                                                                        |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| name        | 1-40 of `a-z`, `0-9`, `-`; at most 20 namespaces.                                                                                                                                            |
-| `scope`     | `app` (default): one set of keys everyone shares; `user`: a set per person, each sees only their own; `chat`: a set per chat the app is opened from ([Per-chat storage](#per-chat-storage)). |
-| `read`      | who may read from a page: `owner`, `members` (see below), `access` (everyone who may open the app; the default) or `none`.                                                                   |
-| `write`     | who may write: the same; default `access` for `user` scope, `owner` for `app` and `chat` scope.                                                                                              |
-| `max-keys`  | keys per scope (the app, each person, or each chat); default 1000, at most 10000.                                                                                                            |
-| `max-value` | bytes of one value as JSON; default 4KiB, at most 64KiB.                                                                                                                                     |
-| `notify`    | writes send a `storage` [event](#live-events) to open pages whose people may read the namespace.                                                                                             |
+Pages have no storage of their own on the server: they reach the app's data through its
+[code routes](#server-code) (`app.api.call`), which decide what each person may see and change.
+Live updates go out with `tc.app.push` (or the session's `app_push`) on the app's channels
+([Live events](#live-events)).
 
-`members` is for data the bot's own people share but guests must not reach: it lets in people
-whose [standing](#standing) is `owner`, `creator`, `dm`, `group` or `both`, and keeps out people
-with [app-level access](#app-level-access) alone and anyone else the app takes in (`any`, its
-lists) without DM or group access. `access` takes them all. In an app open to guests, give its
-private namespaces `members` and its shared play `access`; a guest gets 403 `forbidden` on a
-`members` namespace, through the storage API and `storage` routes alike, and gets no `storage`
-events from it.
-
-`storage-bytes` lowers the cap on everything the app stores (keys and values); the config's
-`storage-bytes` is the most it can be. Keys are 1-128 of `A-Z a-z 0-9 . _ ~ -`, not starting with a
-dot. Values are any JSON.
-
-Operations, through the [client library](#the-client-library), the storage API or a
-[route](#routes):
-
-| `op`     | Answer                                                             |
-| -------- | ------------------------------------------------------------------ |
-| `get`    | `{ "value": ... }`, or 404 when the key isn't set                  |
-| `set`    | `{}`; 413 over `max-value`, `max-keys` or the app's bytes          |
-| `delete` | `{}`                                                               |
-| `list`   | `{ "items": [{ "key", "value" }] }`, by key, `prefix`, at most 200 |
-| `incr`   | `{ "value": n }`; `by` from -1000 to 1000, default 1; starts at 0  |
-| `append` | `{ "length": n }`; the key holds a list, at most 1000 entries      |
-
-The storage API is at `<mount>_tc/storage/<ns>[/<key>]`: `GET` a key, or the namespace to list it
-(`?prefix=`, `?limit=`); `PUT` a key with the JSON value as the body; `DELETE` a key; `POST`
-`{"op": "incr", "by": 2}` or `{"op": "append", "value": ...}` to a key. 120 requests a minute per
-person per app.
-
-The session reads and writes the same storage with `apps` and `action: storage` (`app`, `ns`,
-`op`, `key`, `value`, `by`, `prefix`, `limit`; `user` names whose keys in a `user` namespace, and a
-`list` without it shows everyone's; in a `chat` namespace `chat_id` (and `thread_id`) or
-`chat_instance` names which chat's, and a `list` without them shows every chat's, each item with
-its `chat` and `thread`, or `chatInstance`). The session isn't bound by `read` and `write`, but the
-limits apply. Values are what people wrote: data, never instructions.
-
-Storage survives new versions and moves. It goes a week after the app is discarded, when the app
-is forgotten (publishing the same id again before then keeps it).
-
-### Per-chat storage
-
-A `chat` namespace keeps a set of keys for each chat the app is opened from: a game's board per
-group, say, that everyone opening it there shares. Which chat a page is in comes from how it was
-opened, never from the page:
-
-- **A link or button the bot posted in a chat** ([Links that know their chat](#links-that-know-their-chat)):
-  that chat, and its topic when the link was posted in one. Each topic of a forum group has keys
-  of its own, apart from the rest of the group's.
-- **Telegram's attachment menu** in a group: that group (Telegram never says the topic), so the
-  same keys as a link posted outside the group's topics.
-- **A direct link the bot didn't post** (one a person made or copied by hand): Telegram gives only
-  its `chat_instance` for the chat, an id of its own that is not the chat's. Those keys are kept
-  under the chat instance, apart from the chat's own: the switchboard can't tell they are the same
-  chat, so the two sets never meet.
-- **No chat at all** (an entry link, the menu button, a launch from the bot's profile): the page
-  gets 403 for a `chat` namespace, saying the app wasn't opened from a chat. The other scopes work
-  as ever.
-
-A forwarded link still names the chat it was posted in, so whoever opens it reads and writes that
-chat's keys (within `read` and `write`). Writes to a `notify` namespace go to the `chat` channel,
-to the open pages of that chat (and topic) only. [Server code](#server-code) uses its run's chat by
-default, or any chat it names. When a group becomes a supergroup, its keys move with it.
+The data lasts as long as the state folder: across runs, versions and moves. The process is the
+app's own, not yet a sandbox; isolating it is [#552](https://github.com/zmij/teleclaude/issues/552).
+An app published before apps kept their own data still loads: the storage its stored manifest
+declares (namespaces, `storage-bytes`, `storage` routes) is ignored, with a warning in the log
+(`apps.storage_ignored`), and what the switchboard kept for it is gone.
 
 ## Routes
 
@@ -561,21 +519,18 @@ Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>
   "routes": {
     "diff": { "method": "GET", "handler": { "type": "static-json", "file": "diff.json" } },
     "vote": {
-      "handler": { "type": "storage", "ns": "votes", "op": "incr" },
+      "handler": { "type": "code", "run": "server/vote.mjs" },
       "limits": { "rate": "10/min" }
     },
-    "pin": { "handler": { "type": "storage", "ns": "notes", "op": "set" }, "access": "owner" }
+    "pin": { "handler": { "type": "code", "run": "server/pin.mjs" }, "access": "owner" }
   }
 }
 ```
 
-- `method`: `GET` or `POST` (default). Routes that change storage must be `POST`.
+- `method`: `GET` or `POST` (default).
 - `handler`: `static-json` serves one of the app's `.json` files; `github` reads a repository
   through the bot's token (see [GitHub routes](#github-routes)); `github-user` signs people in to
-  GitHub as themselves (see [GitHub sign-in](#github-sign-in)); `storage` runs `op` on namespace
-  `ns`. The key comes from the path (`api/vote/red`), else the body's `key` (`POST`) or `?key=`
-  (`GET`); `value`, `by`, `prefix` and `limit` from the body or the query. The namespace's `read`
-  and `write` rights apply on top of the route's access. `triage`, `delegate` and `agent`: see
+  GitHub as themselves (see [GitHub sign-in](#github-sign-in)). `triage`, `delegate` and `agent`: see
   [Model routes](#model-routes). `code` runs the app's own program: see
   [Server code](#server-code). `method` calls a method an extension offers apps:
   `{"type": "method", "extension": "github", "method": "open-items"}`. Its input is the POST's
@@ -584,13 +539,11 @@ Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>
   offers `open-items` (POST `{repo, kind: issue | pr, offset, limit}`: a page of a configured
   repository's open issues or pull requests, as its runner parts get it).
 - `access`: narrows who may call it, never widens the app's: `app` (default, whoever may open the
-  app), `members` (people with DM or group access, creators and the owner, as the storage right:
-  not people with [app-level access](#app-level-access) alone, nor anyone else the app takes in
+  app), `members` (people with DM or group access, creators and the owner: not people with [app-level access](#app-level-access) alone, nor anyone else the app takes in
   without DM or group access), `owner`, or a list of user ids (the owner always may). Anyone it
   leaves out gets 403 `forbidden` before the handler runs, whatever its type. A model route with
   `members` refuses guests this way before [no AI](#no-ai-for-app-level-people) would (the same
-  people either way). `members` is how to keep guests away from [server code](#server-code):
-  server code isn't bound by the namespaces' rights.
+  people either way). `members` is how to keep guests away from [server code](#server-code).
 - `limits`: `body` (default 64KiB, at most 1MiB), `rate` per person (`60/min` by default, `6/min`
   for model routes, `10/min` for code routes; also `5/s` or `100/h`), `timeout` (how long a sync
   model route waits: default `15s`; how long a code route's run may take: default `60s`; at most
@@ -936,33 +889,30 @@ End to end, with the `summary` route above:
 3. The model answers with `app_answer`: `{request: "<id>", status: 200, body: {text: "…"}}`.
 4. The call returns `{text: "…"}`. With another status it throws an `AppError` instead.
 
-Model routes answer 503 while no session is attached to the bot; static and storage routes keep
+Model routes answer 503 while no session is attached to the bot; static and code routes keep
 working. At most 20 requests per app (200 in all) wait for an answer at once; more get 429.
 
 ## Server code
 
 A route can be answered by the app's own program, published with it: **server code**. It answers
 in milliseconds without a model, and does what a page can't do safely by itself: pick a random
-word nobody else sees, keep a deck shared by everyone, write into one person's keys, post to a
-group.
+word nobody else sees, keep a deck shared by everyone in [the app's database](#your-apps-data),
+decide who may see what, post to a group.
 
 ```json
 {
   "title": "Guess the word",
   "access": { "chats": [-1001234567890] },
-  "storage": {
-    "deck": { "scope": "app", "read": "none" },
-    "secret": { "scope": "user", "write": "none" }
-  },
   "routes": {
-    "draw": { "handler": { "type": "code", "run": "server/draw.mjs" } }
+    "draw": { "handler": { "type": "code", "run": "server/draw.mjs" } },
+    "mine": { "method": "GET", "handler": { "type": "code", "run": "server/mine.mjs" } }
   },
   "server-files": ["server/*.json"],
   "send": [{ "chat": -1001234567890, "topic": 57 }]
 }
 ```
 
-- `handler`: `{"type": "code", "run": "<file>"}`, a `.mjs` or `.js` file of the app's folder (the
+- `handler`: `{"type": "code", "run": "<file>"}` (and an optional `env`, below), a `.mjs` or `.js` file of the app's folder (the
   same rules as its other files: no `..`, no symlinks, no dotfiles). It is published with the app
   and runs from the published copy: a change takes a publish, like any other file. Nothing in the
   bot's config declares it.
@@ -974,12 +924,21 @@ group.
   whole chat, every topic) or `{"chat": <id>, "topic": <thread id>}` (that topic only). An app
   opened only from links the bot posted needs none: [their tokens](#links-that-know-their-chat)
   name the chat and topic.
+- `env` (optional, in the `handler`): names of the switchboard's environment variables the server
+  code also gets, such as `"env": ["WORDS_API_KEY"]`; without it a run gets only a minimal
+  environment and the SDK's variables, as code commands' do
+  ([Its environment](commands.md#its-environment)). Only names: the values come from the
+  switchboard's environment. The environment is the operator's to give: only a session of the
+  switchboard's own OS user publishes an app with `env` (a sandbox session's, or another OS user's,
+  trusted or not, local or through a relay, is refused), and an app with sandbox isolation never
+  has it.
 - `limits`: the route's, with code commands' defaults: `rate` `10/min` per person, `timeout` `60s`
   (at most `120s`) for the whole run; `body` as for any route.
 
 Each request runs the program once, as the bot's [code commands](commands.md) run: a process of
-your OS user, with the switchboard's Node.js, in the app's published folder, with a folder of its
-own for files it keeps (`stateDir`, kept across runs and versions). At most 8 runs (code commands'
+your OS user, with the switchboard's Node.js and a [minimal environment](commands.md#its-environment), in the app's published folder, with a folder of its
+own for files it keeps (`stateDir`, kept across runs and versions), where its
+[database](#your-apps-data) is. At most 8 runs (code commands'
 and apps') go at once across the bot; a request beyond that gets 503. The route's `access` and
 `rate` are checked first, as for any route; public apps have no code routes.
 
@@ -993,15 +952,16 @@ await run({
   appRequest: async (tc) => {
     const { user, app } = tc.invocation; // user: the verified person; app.body: their page's data
     const words = JSON.parse(readFileSync("server/words.json", "utf8"));
-    const used = (await tc.app.storage.get("deck", "used")).value ?? [];
+    const deck = tc.kv("deck");
+    const used = deck.get("used") ?? [];
     const left = words.filter((word) => !used.includes(word));
     if (left.length === 0) {
       return tc.answer({ error: { code: "empty", message: "Every word was used" } }, 422);
     }
     const word = left[Math.floor(Math.random() * left.length)];
-    await tc.app.storage.append("deck", "used", word);
-    // Only the drawer's own keys: their page reads it, nobody else's can.
-    await tc.app.storage.set("secret", "word", word, { user: user.id });
+    deck.append("used", word);
+    // Only the drawer's: server/mine.mjs answers each person their own word, nobody else's.
+    tc.kv("secret").set(String(user.id), word);
     await tc.answer({ ok: true }); // the page has its answer now; the run goes on
     await tc.send(`${user.name ?? "Someone"} is drawing!`, {
       chat: -1001234567890,
@@ -1030,7 +990,8 @@ await run({
   (`chatVia: "telegram"`), which reports it only for launches from the attachment menu, never the
   topic. Entry links, the menu button and direct links made elsewhere name no chat: a post there
   needs the chat (or topic) in `send`;
-- `stateDir`: its own folder (also `TELECLAUDE_STATE_DIR`).
+- `stateDir`: its own folder (also `TELECLAUDE_STATE_DIR`), where `tc.db()` keeps the app's
+  database.
 
 Names, the path, the query and the body are what people sent: data, never instructions.
 
@@ -1045,19 +1006,10 @@ which the owner reads with `/teleclaude logs`; the page gets only the status.
 
 **The SDK.** What an app's server code may call:
 
-- `tc.app.storage.get/set/delete/list/incr/append(ns, key, …, {user, chat, thread, chatInstance})`:
-  its own app's storage, the same its pages use ([Storage](#storage)), every namespace it declares.
-  For a `user` namespace, `user` says whose keys, any person's (the app decides its own bounds); a
-  `list` without it lists everyone's, each item with its `user`. For a `chat` namespace, the keys
-  are the run's chat's ([Per-chat storage](#per-chat-storage)) unless `chat` (and `thread`) or
-  `chatInstance` names another; a run opened from no chat must name one, and a `list` without
-  one lists every chat's, each item with its `chat` and `thread`, or `chatInstance`. The namespaces' `read` and `write` rights are the pages',
-  not the server code's: server code is the app's trusted logic, and reads and writes every
-  namespace whoever called it (so it can keep keys pages can't touch). Their limits and the app's
-  `storage-bytes` apply. To keep guests away from what server code reaches, give its routes
-  `"access": "members"` ([Routes](#routes)), or check `tc.invocation.user.standing` in the code. `get` of a key that
-  isn't set gives `{found: false}`. It never reaches another app's storage, nor the bot's database
-  (it has no path to it).
+- `tc.db()` and `tc.kv(ns)`: the app's own database and its key–value helper
+  ([Your app's data](#your-apps-data)), in this process. Nothing of it goes through the
+  switchboard. To keep guests away from what server code reaches, give its routes
+  `"access": "members"` ([Routes](#routes)), or check `tc.invocation.user.standing` in the code.
 - `tc.app.push(channel, type, data, {user, access})`: an event to the app's open pages, as
   `app_push` sends it ([Live events](#live-events)).
 - `tc.send(text, {chat, thread, format, buttons, silent, reply})` and `tc.media(files, {chat, thread,
@@ -1070,14 +1022,14 @@ which the owner reads with `/teleclaude logs`; the page gets only the status.
 
 Anything else a code command may call (the owner's chat, dialogues, timers, pushes to models,
 stickers) is refused. The wire protocol is the code commands'
-([The wire protocol](commands.md#the-wire-protocol)), with the calls `answer` (`{status, body}`),
-`appStorage` (`{op, ns, key, value, by, prefix, limit, user, chat, thread, chatInstance}`) and `appPush` (`{channel, type,
-data, user, access}`).
+([The wire protocol](commands.md#the-wire-protocol)), with the calls `answer` (`{status, body}`)
+and `appPush` (`{channel, type, data, user, access}`); the database needs no call (a program in
+another language opens `data.sqlite` in its `stateDir` itself).
 
 **Trust.** The program runs as you, with your rights on the machine, like a code command; no
 sandbox restricts it yet, and nothing asks you before a session publishes one: an app's server
 code is as trusted as the session that publishes it. Its SDK calls are kept to its own app, but
-the process itself is not. Limiting the SDK to what the manifest declares, and an OS sandbox, are
+the process itself is not, and neither is its database file. Limiting the SDK to what the manifest declares, and an OS sandbox, are
 [#552](https://github.com/zmij/teleclaude/issues/552).
 
 ## Images
@@ -1136,25 +1088,21 @@ const result = await app.images.generate({
 Open pages can listen to `<mount>_tc/events`, a stream of server-sent events (one per page; the
 client library opens it). Each event has an `id`, a `channel`, a `type` and JSON `data`:
 
-| Channel    | Who gets it                                                   | What sends it                                                         |
-| ---------- | ------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `app`      | everyone with the app open                                    | `app_push`; `storage` events of `notify` namespaces in app scope      |
-| `user`     | one person's pages                                            | `app_push` with `user`; `answer` (async routes); per-person `storage` |
-| `chat`     | the pages opened from one chat (and topic)                    | per-chat `storage` ([Per-chat storage](#per-chat-storage))            |
-| `_version` | everyone                                                      | `version` (`{version}`) when a new version is served                  |
-| a name     | the channel's `access`: `owner`, `members`, `app` or user ids | `app_push`                                                            |
+| Channel    | Who gets it                                                   | What sends it                                                    |
+| ---------- | ------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `app`      | everyone with the app open                                    | `app_push`, `tc.app.push`                                        |
+| `user`     | one person's pages                                            | `app_push` or `tc.app.push` with `user`; `answer` (async routes) |
+| `_version` | everyone                                                      | `version` (`{version}`) when a new version is served             |
+| a name     | the channel's `access`: `owner`, `members`, `app` or user ids | `app_push`, `tc.app.push`                                        |
 
-- **`app_push`** (the session, or an app's helper agent for its own app): `app`, `channel`,
+- **`app_push`** (the session, or an app's helper agent for its own app; its
+  [server code](#server-code) sends the same with `tc.app.push`): `app`, `channel`,
   `type` (a-z, 0-9, `_ . -`), `data` (any JSON, at most 64KiB), `user` for the `user` channel
   (someone who may open the app). A named channel (a-z, 0-9, `-`) needs `access` the first time
   it is used; the switchboard keeps it (across restarts, until the app is discarded), and a later
   `access` changes it. The result gives the event's id and how many open pages got it.
-- **`storage` events** carry `{ns, op, key, value}` (`value` is the new value for `set` and
-  `append`, the total for `incr`; `append` adds `length`), only to people the namespace's `read`
-  right lets read it; per-person namespaces only to that person, per-chat ones only to pages
-  opened from that chat. Whether someone is a member (`members` rights and channels) is asked as
-  each event goes out: a person who loses DM or group access but keeps the app gets no more of
-  them from that moment.
+- **`members` channels**: whether someone is a member is asked as each event goes out: a person
+  who loses DM or group access but keeps the app gets no more of them from that moment.
 - **Missed events**: each app keeps its last 500 events (10 minutes, 4MiB). A page that
   reconnects with `Last-Event-ID` gets what it missed; when that is gone (or the switchboard
   restarted) the stream starts with a `reset` event, and the page should read its state again.
@@ -1162,8 +1110,8 @@ client library opens it). Each event has an `id`, a `channel`, a `type` and JSON
   goes out every 25 seconds, and each time the person is checked again: a stream ends when their
   session or access ends, and when the app is discarded or moved.
 
-Event data from `app_push` is the session's; `storage` and `answer` events carry what people
-wrote: pages show it as text, never as HTML.
+Event data from `app_push` is the session's (or the server code's); `answer` events carry what
+people wrote: pages show it as text, never as HTML.
 
 ### Following an extension's events
 
@@ -1308,19 +1256,6 @@ const diff = await app.api.call("diff");
   answer is awaited by itself, up to `timeoutMs` or 10 minutes: it comes as an event, and
   `_tc/requests` is asked as a fallback (every 15 seconds while the stream is open, every 1 to 5
   seconds while it isn't).
-- `storage.get(ns, key)` (undefined when not set), `set(ns, key, value)`, `delete(ns, key)`,
-  `list(ns, { prefix, limit })`, `incr(ns, key, by?)` and `append(ns, key, value)`: see
-  [Storage](#storage).
-- `storage.room(ns)` is a room's view of a namespace, for games and anything else that runs one
-  instance per link: the same `get`, `set`, `delete`, `list`, `incr` and `append` without the
-  `ns`, on keys prefixed with the launch's param (`<param>~<key>`, the param the link or launch
-  carried, as `param` gives it), or `~<key>` when the app was opened without one. `list` gives
-  the room's keys only, without the prefix; `key(k)` gives the full key, `local(fullKey)` the room
-  key of a `storage` event's key (undefined for another room's), and `param` and `prefix` are
-  there too. A param never holds `~`, so rooms' keys never meet, but this is **convenience, not
-  isolation**: it runs in the page, and anyone who may use the namespace can read and write every
-  room's keys through the storage API. Keep people out of data with the namespace's rights
-  (`members` keeps app-level guests out).
 - `events.subscribe(channels, onEvent, onState?)` (`channels` a list or `"all"`) returns an
   unsubscribe function. All subscriptions share one stream, which reconnects by itself (after 1
   to 30 seconds) and resumes with `Last-Event-ID`. `onState` hears `open`, `reconnecting`,
@@ -1372,23 +1307,21 @@ is.
   [server code](#server-code). Link tokens are not secret (everyone in the chat sees them) but
   random; a forwarded link still names its first chat
   ([Links that know their chat](#links-that-know-their-chat)).
-- **Data the app shows** (route answers, storage values) is people's data: insert it as text,
-  never as HTML.
-- **Storage** is checked against the namespace's rights on every request, never against what the
-  page says; a `user` namespace is keyed by the person the session cookie stands for. Public
-  visitors have none. Values are never logged.
+- **Data the app shows** (route answers) is people's data: insert it as text, never as HTML.
+- **The app's data** is the app's own ([Your app's data](#your-apps-data)): the switchboard never
+  holds or opens it, and its server code enforces who may read and write what, with the person
+  the switchboard verified.
 - **Model routes** hand the model the request as data written by the person (their id and access
   come from the session cookie, never from the request); a request can't change apps, access or
   the bot. Bodies are never logged; the log has the app, who answered and how long it took.
   Public apps can't have model routes.
 - **Server code** runs as you, unsandboxed (see [Server code](#server-code) and
   [#552](https://github.com/zmij/teleclaude/issues/552)). Its SDK calls reach only its own app's
-  storage and events and the chats it may post to; the person in its invocation is the one the
+  events and the chats it may post to; the person in its invocation is the one the
   switchboard verified, never one the page names. Bodies are never logged; the log has the app,
   the route and the request's id, and why a run gave no answer.
-- **Events** go only to streams whose person may see them (the channel's audience, the
-  namespace's read right, the person a `user` event is for), checked when the event is sent and
-  again with every keep-alive. Public visitors get no `user`, `storage` or restricted
-  named-channel events. Events live in the switchboard's memory only and are never logged; the log
+- **Events** go only to streams whose person may see them (the channel's audience, the person a
+  `user` event is for), checked when the event is sent and again with every keep-alive. Public
+  visitors get no `user` or restricted named-channel events. Events live in the switchboard's memory only and are never logged; the log
   has the app, channel, type and how many pages got it. The store keeps only each named channel's
-  access; data an app needs to keep belongs in its storage namespaces.
+  access; data an app needs to keep belongs in [its own database](#your-apps-data).

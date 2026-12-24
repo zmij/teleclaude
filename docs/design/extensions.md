@@ -294,7 +294,7 @@ A later step ([#419](https://github.com/zmij/teleclaude/issues/419)) added:
 
 ### Storage
 
-An extension gets **key/value storage** through the SDK, like a Mini App's. It never touches the
+An extension gets **key/value storage** through the SDK. It never touches the
 bot's store or its schema, and teleclaude's migrations stay teleclaude's. An extension whose data is
 more than key/value builds its own database, outside the main store. The GitHub extension keeps its
 sign-ins, approval audit and watch cursors that way: in key/value storage or a database of its own,

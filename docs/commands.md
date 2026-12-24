@@ -23,9 +23,9 @@ In the config, under a bot's `commands`:
 commands:
   dice:
     description: "Roll a die"
-    handler: { type: code, dir: ~/bots/dice, run: main.mjs } # args: [--fast] (optional)
+    handler: { type: code, dir: ~/bots/dice, run: main.mjs } # args: [--fast], env: [DICE_SIDES] (optional)
     access: access # optional: access (default), owner, or a list of Telegram user ids
-    limits: { rate: 6/min, timeout: 30s, storage-bytes: 1MiB } # optional
+    limits: { rate: 6/min, timeout: 30s } # optional
     inline: true # optional: also answer @your_bot dice (or a keyword), see Answering inline
     dialog: restart # optional: restart (default) or concurrent, see Dialogues
 ```
@@ -47,6 +47,9 @@ commands:
   Files ending in `.mjs`, `.js` or `.cjs` run with the switchboard's own Node.js. Any other file must
   be executable (a script with a `#!` line, or a binary). No shell is involved: `args` are passed
   as they are.
+- `handler.env`: names of the switchboard's environment variables the program also gets, such as
+  `[DICE_SIDES, GITHUB_TOKEN]`; see [Its environment](#its-environment). Only names: the values
+  come from the switchboard's environment when the program runs.
 - `access` narrows who may run it. The chat's usual rules apply first: only people with access to
   the chat reach any command. `owner` leaves only you; a list of ids leaves those people and you.
   `access`, `limits`, `inline` and `dialog` are read only on a command with a `handler`; other commands
@@ -54,8 +57,8 @@ commands:
 - `limits`:
   - `rate`: runs per person per command, such as `6/min` or `1/s` (default `10/min`);
   - `timeout`: how long a run may take, from `1s` to `10m` (default `60s`). After that the program
-    gets SIGTERM, and SIGKILL 2 s later;
-  - `storage-bytes`: the command's storage, up to `100MiB` (default `5MiB`).
+    gets SIGTERM, and SIGKILL 2 s later. (`storage-bytes` is no longer used: a program keeps its
+    own data, see [Its own data](#its-own-data); a config that still has it loads, with a warning.)
 - `dialog`: what a second `dialog.start` does where the command already has one open
   for the same person, chat and topic: `restart` (the default) replaces it silently, `concurrent`
   opens another beside it. See [Dialogues](#dialogues).
@@ -80,8 +83,8 @@ await run(async (tc) => {
     await tc.edit(tc.invocation.message, { text: `🎲 ${1 + Math.floor(Math.random() * 6)}` });
     return;
   }
-  const rolls = await tc.storage.incr("rolls");
-  await tc.reply(`🎲 ${1 + Math.floor(Math.random() * 6)} (roll ${rolls.value})`, {
+  const rolls = tc.kv("dice").incr("rolls");
+  await tc.reply(`🎲 ${1 + Math.floor(Math.random() * 6)} (roll ${rolls})`, {
     buttons: [[{ text: "Again", label: "again" }]],
   });
 });
@@ -114,11 +117,29 @@ of standard error go to the switchboard's log when a run fails.
 - `inline`, for inline runs: `query` (after the keyword), `offset` and `chatType` (kind
   `inline`), `result` and `inlineMessageId` (kind `inline-chosen`);
 - `timer`, for a timer run: the timer that fired (see [Timers](#timers));
-- `stateDir`: a folder of the command's own (mode 0700) for files such as caches. It is also in
-  `TELECLAUDE_STATE_DIR`, and the command's name in `TELECLAUDE_COMMAND`.
+- `stateDir`: a folder of the command's own (mode 0700) for files such as caches, and its
+  database ([Its own data](#its-own-data)). It is also in `TELECLAUDE_STATE_DIR`, and the
+  command's name in `TELECLAUDE_COMMAND`.
 
 Names, arguments, button text and a dialogue's messages are what people typed: treat them as
 data.
+
+### Its environment
+
+A run's environment is built from nothing, not copied from the switchboard's (which may hold
+tokens and keys). It has:
+
+- what any program needs to run normally, when the switchboard has them: `PATH`, `HOME`, `USER`,
+  `LOGNAME`, `TMPDIR`, `TMP`, `TEMP`, `LANG`, `LANGUAGE`, `LC_*`, `TZ` and `TERM`;
+- the SDK's own: `TELECLAUDE_SDK`, `TELECLAUDE_COMMAND`, `TELECLAUDE_STATE_DIR`, and `TRACEPARENT`
+  (with `TRACESTATE`) when the run is traced;
+- the variables the handler's `env` names, each taken from the switchboard's environment when it is
+  set there (a name that isn't set is left out).
+
+`env` takes 1 to 32 names (letters, digits and `_`, not starting with a digit). It can't name
+`NODE_OPTIONS` (which loads code into the program's Node.js; it is never passed) or `TELECLAUDE_*`
+(the run's own). Anything else a program used to read from the switchboard's environment (a
+proxy's `HTTPS_PROXY`, an API key) it now gets only by naming it in `env`.
 
 ### The SDK
 
@@ -137,12 +158,13 @@ Everything a run does stays in the chat (and thread) it was run in.
   code may also give `{result, index, kind?}` for its own app's model results
   ([Images](apps.md#images)).
 - `history(last)`: the chat's latest stored messages (up to 50), people's words included.
-- `storage.get/set/delete/list/incr/append(key, …, scope?)`: the command's own data. `scope`
-  `command` (the default) is shared by every run; `user` is the caller's own. Up to 10,000 keys
-  and 256 KiB a value, within `storage-bytes`. It lives in the bot's database. They return:
-  `get`: `{value, found}`; `set` and `delete`: `{}`; `list({prefix, limit, scope})`:
-  `{items: [{key, value}]}`; `incr`: `{value}` (the new count); `append`: `{length}`. `get` on a
-  key that is not set throws (`not_found`).
+- `db()` and `kv(ns)`: the program's own data, see [Its own data](#its-own-data).
+- `storage.get/set/delete/list/incr/append(key, …, scope?)`: the older key–value helper, kept for
+  programs written for it, now over the program's own database (`kv("command")`, or with `scope`
+  `user` the caller's own, `kv("user:<id>")`). They return promises: `get`: `{value, found}`;
+  `set` and `delete`: `{}`; `list({prefix, limit, scope})`: `{items: [{key, value}]}`; `incr`:
+  `{value}` (the new count); `append`: `{length}`. `get` on a key that is not set throws
+  (`not_found`).
 - `push(to, task, {data, wait, model})`: see below.
 - `stickers(action)`: sticker operations, once the switchboard has them (see below).
 - `chatAction(action, {durationMs})`: a status under the chat's title while the run works, one of
@@ -158,6 +180,34 @@ Everything a run does stays in the chat (and thread) it was run in.
   the owner reads with `/teleclaude logs`; it is not sent to Telegram. To tell the owner there,
   use `owner.send`.
 - `call(name, args)`: any call by name, for the wire protocol below.
+
+### Its own data
+
+A program keeps its data in **its own SQLite database**, `data.sqlite` in its state folder
+(`stateDir`). The SDK opens it in the program's own process; the switchboard never holds or opens
+it, and nothing of it goes over the pipes. The program has full control: any tables, any SQL, its
+own rules.
+
+- `tc.db()`: the database, as Node.js's `node:sqlite` `DatabaseSync`, created when new; the same
+  one for every call of a run, closed when the run ends. Runs may overlap (two people at once):
+  put a read and the write that depends on it in one transaction (`BEGIN IMMEDIATE` … `COMMIT`).
+- `tc.kv(ns)` (default `default`): a small key–value helper on top of it, in a `kv` table it makes
+  when missing: `get(key)` (undefined when not set), `set(key, value)` (any JSON), `delete(key)`
+  (whether there was one), `list({prefix, limit})` (`[{key, value}]`, by key), `incr(key, by)`
+  (the new value; a missing key starts at 0) and `append(key, value)` (the list's new length).
+  They answer at once, not as promises; `incr` and `append` are transactions of their own.
+
+```js
+const seen = tc.kv("seen");
+const times = seen.incr(String(tc.invocation.user.id));
+const db = tc.db();
+db.exec("CREATE TABLE IF NOT EXISTS rolls (user INTEGER, value INTEGER, at INTEGER)");
+db.prepare("INSERT INTO rolls VALUES (?, ?, ?)").run(tc.invocation.user.id, 4, Date.now());
+```
+
+The data lasts as long as the state folder: across runs, restarts and new releases. A Mini App's
+server code keeps its app's data the same way ([Your app's data](apps.md#your-apps-data)). A
+program in another language opens `data.sqlite` in its `stateDir` itself.
 
 A failed call rejects with `CallFailed` and the switchboard's reason; the run goes on.
 
@@ -264,9 +314,9 @@ await run({
   },
   inline: async (tc) => {
     // @your_bot cat …: answer within 2.5 s, once; then the run may go on.
-    const stash = await tc.storage.get("stash").catch(() => undefined); // not set yet: throws
+    const stash = tc.kv("cat").get("stash") ?? []; // undefined when not set yet
     await tc.inline.answer(
-      (stash?.value ?? []).slice(0, 6).map((id) => ({
+      stash.slice(0, 6).map((id) => ({
         type: "sticker",
         id,
         stash: id,
@@ -299,8 +349,8 @@ still gets every kind. `tc.inline.answer(results, {cacheTime, nextOffset})`:
 - `cacheTime`: seconds this answer may be reused for the same person and query (default 0);
 - `nextOffset`: the next page, which the next run gets as `invocation.inline.offset`.
 
-Inline runs name no chat: only storage, the sticker stash, `log`, `owner.send` and the answer
-work. Their limits and the stash are in [Inline mode](inline.md#code-commands-answering-inline).
+Inline runs name no chat: only their own data, the sticker stash, `log`, `owner.send` and the
+answer work. Their limits and the stash are in [Inline mode](inline.md#code-commands-answering-inline).
 
 ### Handing tasks to a model
 
@@ -439,7 +489,7 @@ roles:
     pick:
       route: deterministic
       handler: { type: code, dir: ~/bots/pick-reviewer, run: pick.mjs }
-      limits: { timeout: 5s } # optional: timeout (default 10s) and storage-bytes; no rate
+      limits: { timeout: 5s } # optional: timeout (default 10s); no rate
 ```
 
 The run's `kind` is `pick`, and `tc.invocation.pick` holds:
@@ -453,7 +503,8 @@ The run's `kind` is `pick`, and `tc.invocation.pick` holds:
 `tc.invocation.user` is the message's sender (id 0, access `none`, for an event). The handler
 answers with `tc.pick(name)`, once, before its timeout. The message waits for it, and so do the
 role's later messages in the same chat and thread, which keep their order. A pick run may also
-use its storage (kept under `pick-<role>`), `log` and `owner.send`; it writes to no chat.
+use its own data (its state folder is `pick-<role>`), `log` and `owner.send`; it writes to no
+chat.
 
 ```js
 const { run } = await import(process.env.TELECLAUDE_SDK);
@@ -469,8 +520,8 @@ await run({
       await tc.pick(onCall.name);
       return;
     }
-    const turn = await tc.storage.incr("turn");
-    await tc.pick(holders[turn.value % holders.length].name);
+    const turn = tc.kv("turns").incr("turn");
+    await tc.pick(holders[turn % holders.length].name);
   },
 });
 ```
@@ -514,8 +565,9 @@ A handler has three ways in for its settings, and /cat reads all three, later on
 1. **A file**, named by `--config=PATH` in `args`. It's the place for anything that shouldn't
    be in the example's public folder: the pack's name and title, the owner's user id, your own
    joke lists. Keep it with your config, in your settings repository.
-2. **The environment** (`CAT_PACK`, `CAT_RATE_PER_HOUR`, ...). A run's environment is the
-   switchboard's, so these are set where the switchboard is started, and apply to every run.
+2. **The environment** (`CAT_PACK`, `CAT_RATE_PER_HOUR`, ...). These are set where the
+   switchboard is started, and a run gets only those its handler's `env` names
+   (`env: [CAT_PACK, CAT_RATE_PER_HOUR]`; see [Its environment](#its-environment)).
 3. **Arguments** (`--failure-rate=0.05`), from `args`. No shell is involved, so each item of
    `args` arrives as one argument, exactly as written: `--key=value` needs no quoting.
 
@@ -556,7 +608,7 @@ In one run, `handleCat` makes these calls:
   (`/teleclaude logs`, event `commands.log`); `tc.owner.send(text)` when the owner should be told
   in Telegram.
 
-### Files or storage
+### Files or a database
 
 /cat keeps its state as files in `tc.invocation.stateDir`:
 
@@ -569,9 +621,10 @@ Files suit it: the pictures are large, and the rest is read and written as a who
 lock. Each JSON file is written to a temporary file and renamed into place, so a run stopped
 mid-write leaves the old version intact.
 
-`tc.storage` is the better choice for small values, and for anything per person (`scope: "user"`).
-It lives in the bot's database, counts against `storage-bytes`, and needs no locking of your own
-for a single `incr` or `append`.
+`tc.kv` (or `tc.db()`) is the better choice for small values, and for anything per person (a key
+or a row per user id). It lives in the same folder, `data.sqlite`
+([Its own data](#its-own-data)), and needs no locking of your own for a single `incr` or
+`append`.
 
 ### One run at a time
 
@@ -640,16 +693,17 @@ can be written in any language:
 
 1. The first line the program reads is the invocation (above, with `v: 1`).
 2. It writes calls, one JSON object a line: `{"id": 1, "call": "send", "args": {"text": "Hi"}}`.
-   Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `storage`, `history`, `stickers`,
+   Calls are `send`, `edit`, `react`, `media`, `delete`, `push`, `history`, `stickers`,
    `chatAction` (`{action, durationMs}` or `{stop: true}`), `log`, `inline`
    (`{op: "answer", results, cacheTime, nextOffset}`), `pick` (`{holder}`, pick runs only) and
    `dialog` (`{op: "start", state, timeout}`, `{op: "set", state}` or `{op: "end"}`), `timer`
    (`{op: "set", timer}`, `{op: "list"}`, `{op: "cancel", id | name}`), `restart`
    and `reloadConfig` (owner's runs only), and for a Mini App's server code `answer`
-   (`{status, body}`), `appStorage` and `appPush` ([Server code](apps.md#server-code));
+   (`{status, body}`) and `appPush` ([Server code](apps.md#server-code));
    `owner.send` is `send` with
    `to: "owner"`. Their arguments are the SDK's, with the message id as `message` (`messages` for
-   several) and the storage operation as `op`.
+   several). The program's data needs no call: it opens `data.sqlite` in its `stateDir`
+   ([Its own data](#its-own-data)).
 3. The switchboard answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or
    `{"id": 1, "ok": false, "error": "..."}`.
 4. The run ends when the program exits. A line over 1 MiB stops it.
@@ -661,6 +715,8 @@ can be written in any language:
   only run what is declared.
 - Arguments, names and button text come from Telegram: never build shell commands, paths or code
   from them.
-- The SDK can reach only the run's chat, the command's own storage and folder, and the models
+- The SDK can reach only the run's chat, the command's own folder and database, and the models
   through pushes; it can't change access, the bot or other chats.
-- A run's environment is the switchboard's: don't keep secrets there that its code shouldn't see.
+- A run's environment is minimal: none of the switchboard's variables but those its handler's
+  `env` names ([Its environment](#its-environment)). Name a secret there only for a program that
+  needs it.

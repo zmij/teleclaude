@@ -123,6 +123,28 @@ describe("parseConfig", () => {
       expect(merged?.handlers.get("kitty")).toMatchObject({ type: "command", command: "cat" });
     });
 
+    it("takes a handler's env: names, and refuses bad ones", () => {
+      const env = (list: string) =>
+        bot(
+          `    commands:\n      cat:\n        description: A cat\n        handler: { type: code, dir: "${dir}", run: cat.mjs, env: ${list} }\n`,
+        );
+      expect(
+        parseConfig(env("[CAT_PACK, LC_ALL]")).bots.get("a")?.commands.get("cat")?.code?.handler
+          .env,
+      ).toEqual(["CAT_PACK", "LC_ALL"]);
+      expect(
+        parseConfig(bot(cat("")))
+          .bots.get("a")
+          ?.commands.get("cat")?.code?.handler.env,
+      ).toBeUndefined();
+      expect(() => parseConfig(env('["NOT-A-NAME"]'))).toThrow(/handler\.env must be a list/);
+      expect(() => parseConfig(env("[CAT=cats]"))).toThrow(/handler\.env must be a list/);
+      expect(() => parseConfig(env("[]"))).toThrow(/handler\.env must be a list/);
+      expect(() => parseConfig(env("[NODE_OPTIONS]"))).toThrow(/can't pass NODE_OPTIONS/);
+      expect(() => parseConfig(env("[TELECLAUDE_SDK]"))).toThrow(/can't pass TELECLAUDE_SDK/);
+      expect(() => parseConfig(env("[A, A]"))).toThrow(/twice/);
+    });
+
     it("ignores the old sticker-stash: upload with a warning", () => {
       const config = parseConfig(
         bot(`${cat("        inline: true\n")}    inline:\n      sticker-stash: upload\n`),

@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   codeButtonLabel,
-  DEFAULT_CODE_STORAGE_BYTES,
   DEFAULT_CODE_TIMEOUT_MS,
   parseCodeButtonLabel,
   parseCommandAnswer,
@@ -66,19 +65,19 @@ describe("commands handled by code in the config", () => {
       limits: {
         rate: { count: 10, windowMs: 60_000 },
         timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
-        storageBytes: DEFAULT_CODE_STORAGE_BYTES,
       },
     });
     expect(
       parse({
         handler: { type: "code", dir, run: "cat.mjs", args: ["--fast"] },
         access: [42],
+        // storage-bytes is no longer used (programs keep their own data): ignored.
         limits: { rate: "2/min", timeout: "2m", "storage-bytes": "1MiB" },
       })?.code,
     ).toMatchObject({
       handler: { args: ["--fast"] },
       access: [42],
-      limits: { rate: { count: 2, windowMs: 60_000 }, timeoutMs: 120_000, storageBytes: 1048576 },
+      limits: { rate: { count: 2, windowMs: 60_000 }, timeoutMs: 120_000 },
     });
   });
 

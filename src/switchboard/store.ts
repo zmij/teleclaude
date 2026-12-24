@@ -160,7 +160,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 84;
+const SCHEMA_VERSION = 85;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -1278,6 +1278,12 @@ export class MessageStore {
       if (!columns.some((known) => known.name === "app")) {
         db.exec("ALTER TABLE access ADD COLUMN app INTEGER NOT NULL DEFAULT 0");
       }
+    }
+    if (version < 85) {
+      // 84 → 85: apps keep their own data in their own databases (docs/apps.md#your-apps-data);
+      // the switchboard holds none of it. What apps and code commands kept here is dropped,
+      // not copied: the owner chose to lose it.
+      db.exec("DROP TABLE IF EXISTS app_storage");
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

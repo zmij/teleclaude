@@ -31,7 +31,7 @@ access, group access or both (`/allow`). Everyone else is a stranger. See
 `to: agent`, which meant the delegate, is an error that names its replacement.
 
 <a id="app-endpoint"></a>**App endpoint.** What a Mini App's own page calls: a named endpoint of the app's API under the
-manifest's `routes` (`app.api.call("summary")`), answered by a file, storage, GitHub or a model
+manifest's `routes` (`app.api.call("summary")`), answered by a file, the app's server code, GitHub or a model
 ([Mini Apps](apps.md#routes)). A model-answered one's `handler.type` takes an answer mode's values
 (`triage`, `delegate`, `agent`). Not a [webhook endpoint](#webhook-endpoint).
 

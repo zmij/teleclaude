@@ -12,7 +12,6 @@ import {
   checkMount,
   DEFAULT_MAX_APP_BYTES,
   DEFAULT_MAX_APPS,
-  DEFAULT_STORAGE_BYTES,
   DEFAULT_UNUSED_AFTER_MS,
   isDirectLink,
   mountsOverlap,
@@ -33,12 +32,11 @@ import {
   type CodeCommandAccess,
   type CodeCommandLimits,
   type CodeCommandSpec,
+  checkEnvNames,
   DEFAULT_CODE_RATE,
-  DEFAULT_CODE_STORAGE_BYTES,
   DEFAULT_CODE_TIMEOUT_MS,
   DIALOG_MODES,
   type DialogMode,
-  MAX_CODE_STORAGE_BYTES,
   parseTimeout,
 } from "./code-commands.js";
 import { PLAN_NAME } from "./custody.js";
@@ -2304,7 +2302,7 @@ function parseCodeCommand(
   baseDir: string | undefined,
 ): CodeCommandSpec {
   const handler = expectMap(map.handler, `${at}.handler`);
-  rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
+  rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code") {
     throw new ConfigError(`${at}.handler.type must be code`);
   }
@@ -2322,15 +2320,16 @@ function parseCodeCommand(
   }
   const run = checkHandlerFiles(dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
+  const env = checkHandlerEnv(handler.env, `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits: CodeCommandLimits = {
     rate: DEFAULT_CODE_RATE,
     timeoutMs: DEFAULT_CODE_TIMEOUT_MS,
-    storageBytes: DEFAULT_CODE_STORAGE_BYTES,
   };
   if (map.limits !== undefined) {
     const given = expectMap(map.limits, `${at}.limits`);
-    rejectUnknownKeys(given, ["rate", "timeout", "storage-bytes"], `${at}.limits`);
+    dropStorageBytes(given, `${at}.limits`);
+    rejectUnknownKeys(given, ["rate", "timeout"], `${at}.limits`);
     if (given.rate !== undefined) {
       const rate = parseRate(given.rate);
       if (rate === undefined) {
@@ -2345,19 +2344,10 @@ function parseCodeCommand(
       }
       limits.timeoutMs = timeout;
     }
-    if (given["storage-bytes"] !== undefined) {
-      const bytes = parseBytes(given["storage-bytes"]);
-      if (bytes === undefined || bytes > MAX_CODE_STORAGE_BYTES) {
-        throw new ConfigError(
-          `${at}.limits.storage-bytes must be a size up to 100MiB, such as 5MiB`,
-        );
-      }
-      limits.storageBytes = bytes;
-    }
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir, run, args },
+    handler: { type: "code", dir, run, args, ...(env !== undefined && { env }) },
     access,
     limits,
     ...(dialog !== undefined && { dialog }),
@@ -2420,6 +2410,21 @@ function parseJobs(
   return jobs;
 }
 
+/**
+ * A handler's `env:`: names of the switchboard's environment variables the
+ * program also gets (docs/commands.md#its-environment); undefined when absent.
+ */
+function checkHandlerEnv(value: unknown, at: string): string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const error = checkEnvNames(value);
+  if (error !== undefined) {
+    throw new ConfigError(`${at}.env ${error}`);
+  }
+  return [...(value as string[])];
+}
+
 /** A code command's `dialog:` (docs/design/dialogs.md): restart or concurrent. */
 function checkDialogMode(value: unknown, at: string): DialogMode | undefined {
   if (value === undefined) {
@@ -2439,12 +2444,13 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   const map = expectMap(value, at);
   rejectUnknownKeys(map, ["handler", "access", "limits", "dialog"], at);
   const handler = expectMap(map.handler, `${at}.handler`);
-  rejectUnknownKeys(handler, ["type", "dir", "run", "args"], `${at}.handler`);
+  rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
     throw new ConfigError(`${at}.handler must be {type: code} with an absolute dir`);
   }
   const run = checkHandlerFiles(handler.dir, handler.run, `${at}.handler`);
   const args = checkHandlerArgs(handler.args ?? [], `${at}.handler`);
+  const env = checkHandlerEnv(handler.env, `${at}.handler`);
   const access = checkCodeAccess(map.access, `${at}.access`);
   const limits = expectMap(map.limits, `${at}.limits`);
   const rate = limits.rate as { count?: unknown; windowMs?: unknown } | undefined;
@@ -2455,19 +2461,17 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
     typeof rate !== "object" ||
     !positive(rate.count, 1_000_000) ||
     !positive(rate.windowMs, 3_600_000) ||
-    !positive(limits.timeoutMs, 600_000) ||
-    !positive(limits.storageBytes, MAX_CODE_STORAGE_BYTES)
+    !positive(limits.timeoutMs, 600_000)
   ) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
   return {
-    handler: { type: "code", dir: handler.dir, run, args },
+    handler: { type: "code", dir: handler.dir, run, args, ...(env !== undefined && { env }) },
     access,
     limits: {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs,
-      storageBytes: limits.storageBytes,
     },
     ...(dialog !== undefined && { dialog }),
   };
@@ -3113,6 +3117,20 @@ export function parseExtensionSections(
     });
   }
   return sections;
+}
+
+/**
+ * `storage-bytes` (under `apps:` and a code command's `limits:`) capped the storage the
+ * switchboard kept for apps and code commands; programs keep their own data now
+ * (docs/apps.md#your-apps-data). Ignored with a warning, so an older config still loads.
+ */
+function dropStorageBytes(map: Record<string, unknown>, where: string): void {
+  if (Object.hasOwn(map, "storage-bytes")) {
+    delete map["storage-bytes"];
+    noteWarning(
+      `${where}.storage-bytes is no longer used (programs keep their own data: docs/apps.md#your-apps-data); remove it`,
+    );
+  }
 }
 
 function rejectUnknownKeys(map: Record<string, unknown>, known: string[], where: string): void {
@@ -4654,7 +4672,6 @@ const APPS_KEYS = [
   "public-url",
   "max-apps",
   "max-app-bytes",
-  "storage-bytes",
   "unused-after",
   "direct-link",
   "permanent",
@@ -4749,6 +4766,7 @@ function parsePermanentFiles(value: unknown, at: string): Record<string, string>
  */
 function parseApps(value: unknown, where: string, baseDir: string | undefined): AppsConfig {
   const map = expectMap(value, where);
+  dropStorageBytes(map, where);
   rejectUnknownKeys(map, APPS_KEYS, where);
   const publicUrl = map["public-url"];
   if (
@@ -4772,11 +4790,6 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
     map["max-app-bytes"] === undefined ? DEFAULT_MAX_APP_BYTES : parseBytes(map["max-app-bytes"]);
   if (maxAppBytes === undefined || maxAppBytes > 512 * 1024 * 1024) {
     throw new ConfigError(`${where}.max-app-bytes must be a size such as 20MiB (at most 512MiB)`);
-  }
-  const storageBytes =
-    map["storage-bytes"] === undefined ? DEFAULT_STORAGE_BYTES : parseBytes(map["storage-bytes"]);
-  if (storageBytes === undefined || storageBytes > 1024 * 1024 * 1024) {
-    throw new ConfigError(`${where}.storage-bytes must be a size such as 5MiB (at most 1GiB)`);
   }
   const unusedAfterMs =
     map["unused-after"] === undefined
@@ -4856,7 +4869,6 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
     publicUrl: publicUrl.trim(),
     maxApps,
     maxAppBytes,
-    storageBytes,
     unusedAfterMs,
     ...(typeof directLink === "string" && { directLink }),
     permanent,
@@ -5481,7 +5493,7 @@ const TOOL_RULE = /^[A-Za-z0-9_.*-]+(\(.+\))?$/;
 /**
  * A `pick` role's `pick:`: the route that chooses its holder, in the shared
  * route vocabulary: `deterministic` (the owner's code: a `handler:` as a code
- * command's, with `limits.timeout` and `limits.storage-bytes`) or `triage` (a
+ * command's, with `limits.timeout`) or `triage` (a
  * model, with instructions and an optional model, as a triage route). A
  * deterministic pick without a handler parses: it is reported to the owner
  * and routed as `first-available`.

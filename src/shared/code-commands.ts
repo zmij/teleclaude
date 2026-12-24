@@ -8,7 +8,9 @@
  * The handler is code the user chose to run, so it runs as the user. Its
  * inputs are Telegram messages: untrusted data, never put through a shell by
  * the switchboard. What it may reach is scoped to the call: the chat it came
- * from, the command's own storage, and the models through `push`.
+ * from and the models through `push`. Its data is its own: a database in its
+ * state folder that the SDK opens in the program's process (`tc.db()`,
+ * `tc.kv()`), never the switchboard's.
  */
 
 /** Who may run a code command, narrowing the chat's usual access: owner only, or listed ids (and the owner). */
@@ -19,8 +21,6 @@ export interface CodeCommandLimits {
   rate: { count: number; windowMs: number };
   /** How long one run may take before it is stopped. */
   timeoutMs: number;
-  /** Bytes the command's storage may hold in all. */
-  storageBytes: number;
 }
 
 export interface CodeHandler {
@@ -31,6 +31,44 @@ export interface CodeHandler {
   run: string;
   /** Extra arguments, passed as they are (never through a shell). */
   args: string[];
+  /**
+   * Names of the switchboard's environment variables the program also gets
+   * (`env:`), beyond the minimal environment every run has (runEnvironment in
+   * the switchboard). Only names: values are taken from the switchboard's
+   * environment when it runs, never written in config.
+   */
+  env?: string[];
+}
+
+/** A variable's name as `env:` takes it: a POSIX shell name. */
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** The most names one program may declare. */
+export const MAX_ENV_NAMES = 32;
+
+/**
+ * What is wrong with an `env:` list of variable names; none when fine.
+ * `NODE_OPTIONS` is refused (it loads code into the program's Node.js), and so
+ * are `TELECLAUDE_*` names: those the switchboard sets for the run itself.
+ */
+export function checkEnvNames(value: unknown): string | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_ENV_NAMES ||
+    !value.every((name) => typeof name === "string" && ENV_NAME.test(name))
+  ) {
+    return `must be a list of 1-${MAX_ENV_NAMES} environment variable names (letters, digits and _, not starting with a digit)`;
+  }
+  const refused = value.filter(
+    (name: string) => name === "NODE_OPTIONS" || name.startsWith("TELECLAUDE_"),
+  );
+  if (refused.length > 0) {
+    return `can't pass ${refused.join(", ")}: NODE_OPTIONS loads code, and TELECLAUDE_* are the run's own`;
+  }
+  if (new Set(value).size !== value.length) {
+    return "names a variable twice";
+  }
+  return undefined;
 }
 
 /**
@@ -52,8 +90,6 @@ export interface CodeCommandSpec {
 export const DEFAULT_CODE_RATE = { count: 10, windowMs: 60_000 };
 export const DEFAULT_CODE_TIMEOUT_MS = 60_000;
 export const MAX_CODE_TIMEOUT_MS = 10 * 60_000;
-export const DEFAULT_CODE_STORAGE_BYTES = 5 * 1024 * 1024;
-export const MAX_CODE_STORAGE_BYTES = 100 * 1024 * 1024;
 /** Runs of all code commands at once; more calls are told to try again. */
 export const MAX_CODE_RUNS = 8;
 /** How many messages one command may send to the owner's chat in OWNER_NOTICE_WINDOW_MS. */
@@ -65,9 +101,6 @@ export const TOPIC_CREATE_LIMIT = 5;
 export const MAX_WIRE_LINE = 1024 * 1024;
 /** Version of the wire protocol, in the first line the handler reads. */
 export const WIRE_VERSION = 1;
-/** Storage keys a code command keeps per scope, and bytes per value. */
-export const CODE_STORAGE_MAX_KEYS = 10_000;
-export const CODE_STORAGE_MAX_VALUE = 256 * 1024;
 /** How long a pushed request's answer may come (when the handler does not wait for it). */
 export const PUSH_ANSWER_TTL_MS = 10 * 60_000;
 /** Bytes of a push's data a model is shown; the rest is cut. */
@@ -226,7 +259,10 @@ export interface Invocation {
   timer?: TimerInvocation;
   /** kind app-request: a request to a route of a Mini App's server code (docs/apps.md#server-code). */
   app?: AppRequestInvocation;
-  /** A folder the command may keep files in (created for it, kept across runs). */
+  /**
+   * A folder the program may keep files in (created for it, kept across runs): its own
+   * database (`tc.db()`, `tc.kv()`) is `data.sqlite` there.
+   */
   stateDir: string;
 }
 
@@ -306,7 +342,6 @@ export const WIRE_CALLS = [
   "media",
   "delete",
   "push",
-  "storage",
   "history",
   "stickers",
   "chatAction",
@@ -318,7 +353,6 @@ export const WIRE_CALLS = [
   "reloadConfig",
   "timer",
   "answer",
-  "appStorage",
   "appPush",
 ] as const;
 export type WireCall = (typeof WIRE_CALLS)[number];

@@ -4113,7 +4113,6 @@ lines.on("line", async (line) => {
                     limits: {
                       rate: { count: 10, windowMs: 60_000 },
                       timeoutMs: 20_000,
-                      storageBytes: 1024 * 1024,
                     },
                   },
                 },
@@ -4305,7 +4304,6 @@ lines.on("line", async (line) => {
         limits: {
           rate: { count: 50, windowMs: 60_000 },
           timeoutMs: 20_000,
-          storageBytes: 1024 * 1024,
         },
       });
 
@@ -6602,7 +6600,6 @@ lines.on("line", async (line) => {
                     limits: {
                       rate: { count: 10, windowMs: 60_000 },
                       timeoutMs: 20_000,
-                      storageBytes: 1024 * 1024,
                     },
                   },
                 },
