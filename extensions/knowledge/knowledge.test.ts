@@ -16,7 +16,7 @@ import {
   parseKnowledgeSection,
 } from "./config.js";
 import { Registry } from "./core/registry.js";
-import { fittingCount, MAX_MESSAGE_TEXT } from "./extractor.js";
+import { fittingCount, MAX_MESSAGE_TEXT, seenUntil } from "./extractor.js";
 import { Knowledge, type KnowledgeDeps, MAX_BATCH } from "./knowledge.js";
 
 const OWNER = 100;
@@ -658,6 +658,40 @@ describe("collection and extraction", () => {
     });
     expect(h.registry.get(seenAgain.id)?.state).toBe("live");
     expect(h.registry.get(subject.id)?.state).toBe("live");
+  });
+
+  it("gives the extractor the live concerns' and the messages' dates, and tells seen from similar", async () => {
+    const h = harness();
+    h.clock.now = 400 * DAY;
+    const old = h.registry.add({
+      project: "default",
+      conversation: `chat:${CHAT}:5`,
+      origin: "extracted",
+      concern: { kind: "subject", text: "An order to deliver by 4 October" },
+      at: 10 * DAY,
+    });
+    h.registry.touch(old.id, { at: 12 * DAY });
+    message(h, 1, "About your new order");
+    h.answers.push({ data: {} });
+    await h.fire();
+    const ask = h.asks[0] as HelperAsk;
+    expect(ask.data).toMatchObject({
+      live: [{ id: old.id, firstSeen: "1970-01-11", lastSeen: "1970-01-13" }],
+      messages: [{ ref: "m1", date: "1971-02-05" }],
+    });
+    expect(ask.task).toMatch(/not a similar or recurring one/);
+    expect(ask.task).toMatch(/has passed by the messages' dates is\nnever seen/);
+  });
+
+  it("follows a seen concern through the messages only while no gap passes its max-age", () => {
+    expect(seenUntil(10, [20, 30], undefined)).toBe(30);
+    expect(seenUntil(10, [30, 20], 15)).toBe(30);
+    // Past a gap longer than the max-age the sweep would have ended it.
+    expect(seenUntil(10, [20, 100], 15)).toBe(20);
+    expect(seenUntil(10, [100], 15)).toBeUndefined();
+    // A message older than its last seen (history read back) reaches it.
+    expect(seenUntil(10, [5, 100], 15)).toBe(10);
+    expect(seenUntil(10, [], 15)).toBeUndefined();
   });
 
   it("ends until-closed concerns when their topic closes", () => {
@@ -1355,7 +1389,7 @@ describe("live voice notes", () => {
     await settle();
     await h.fire();
     expect(h.asks).toHaveLength(2);
-    expect(texts(h.asks[1])).toEqual([
+    expect(texts(h.asks[1])).toMatchObject([
       {
         ref: "m1",
         from: "Ann, in a voice note: the transcript of their words",
@@ -1399,7 +1433,7 @@ describe("live voice notes", () => {
     fake.answers[0]?.resolve("see you at six");
     await settle();
     await h.fire();
-    expect(texts(h.asks[0])).toEqual([
+    expect(texts(h.asks[0])).toMatchObject([
       {
         ref: "m1",
         from: "Bob, writing to the owner in their private chat, in a voice note: the transcript of their words",
@@ -1418,7 +1452,7 @@ describe("live voice notes", () => {
     );
     await settle();
     await h.fire();
-    expect(texts(h.asks[0])).toEqual([
+    expect(texts(h.asks[0])).toMatchObject([
       { ref: "m1", from: "Bob, writing to the owner in their private chat", text: "(voice)" },
     ]);
     expect(h.warnings).toContainEqual(
@@ -1443,7 +1477,7 @@ describe("live voice notes", () => {
     chats.answers[1]?.reject(new Error("the transcriber failed"));
     await settle();
     await c.fire();
-    expect(texts(c.asks[0])).toEqual([{ ref: "m1", from: "Ann", text: "about the release" }]);
+    expect(texts(c.asks[0])).toMatchObject([{ ref: "m1", from: "Ann", text: "about the release" }]);
     expect(c.knowledge.status().lines).toContain(LINE(0, 2, 0));
   });
 

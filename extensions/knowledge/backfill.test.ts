@@ -493,6 +493,39 @@ describe("/concerns backfill", () => {
     });
   });
 
+  it("gives the model the dates, and doesn't carry a concern seen across a gap past its max-age", async () => {
+    const section = structuredClone(SECTION) as {
+      projects: { default: { kinds: Record<string, unknown> } };
+    };
+    section.projects.default.kinds.subject = {
+      description: "An area someone works in",
+      lifetime: "judged",
+      "max-age": "30d",
+    };
+    // The second batch holds the old exchange's last two messages and, a year on, a new one.
+    const old = conversation(CHAT, 5, BACKFILL_BATCH + 2, 400);
+    const later = conversation(CHAT, 5, 2, 10);
+    const h = harness([...old, ...later], undefined, section);
+    h.answers.push({ data: { add: [{ kind: "subject", text: "Old order", from: ["m1"] }] } });
+    h.answers.push({ data: { seen: [1] } });
+    await h.command("");
+    await h.press(startData(h));
+    await h.fire();
+    const data = h.asks[1]?.data as {
+      live: { id: number; firstSeen: string; lastSeen: string }[];
+      messages: { ref: string; date: string }[];
+    };
+    const date = (at: number | undefined) => new Date(at ?? 0).toISOString().slice(0, 10);
+    expect(data.live).toEqual([
+      expect.objectContaining({ id: 1, firstSeen: date(old[0]?.at), lastSeen: date(old[0]?.at) }),
+    ]);
+    expect(data.messages.map((message) => message.date)).toEqual(
+      [old[30], old[31], later[0], later[1]].map((message) => date(message?.at)),
+    );
+    // Seen by the old messages at most: the sweep would have ended it before the new ones.
+    expect(h.registry.get(1)?.lastSeen).toBe(old[31]?.at);
+  });
+
   it("has the pass label a screening project's messages, as history (docs/design/spam-filter.md#backfill)", async () => {
     const section = structuredClone(SECTION) as { projects: { family: Record<string, unknown> } };
     section.projects.family.spam = true;
@@ -747,7 +780,7 @@ describe("/concerns backfill", () => {
     expect(batchOf(h, 0).map((m) => m.text)).toEqual(["a chat message"]);
     await h.fire();
     // A conversation between two sessions: one batch, labelled with the senders.
-    expect(batchOf(h, 1)).toEqual(
+    expect(batchOf(h, 1)).toMatchObject(
       [
         { from: "session ID-A", text: "the deploy failed on webhooks" },
         { from: "session ID-B", text: "I'll look at it" },
@@ -771,7 +804,9 @@ describe("/concerns backfill", () => {
       firstSeen: NOW - 4 * DAY,
     });
     await h.fire();
-    expect(batchOf(h, 2)).toEqual([{ ref: "m1", from: "session ID-A", text: "who reviews this?" }]);
+    expect(batchOf(h, 2)).toMatchObject([
+      { ref: "m1", from: "session ID-A", text: "who reviews this?" },
+    ]);
     await h.fire();
     expect(h.asks).toHaveLength(3);
     expect(h.edits.at(-1)?.text).toMatch(/done: 3 of 3 conversation\(s\), 4 message\(s\)/);
@@ -813,7 +848,7 @@ describe("/concerns backfill", () => {
     await h.command("");
     expect(h.sent.at(-1)?.text).toMatch(/1 message\(s\) in 1 conversation\(s\)/);
     await h.press(startData(h));
-    expect(batchOf(h, 0)).toEqual([{ ref: "m1", from: "session ID-A", text: "hello" }]);
+    expect(batchOf(h, 0)).toMatchObject([{ ref: "m1", from: "session ID-A", text: "hello" }]);
   });
 
   it("doesn't read its own messages back on the live path", async () => {
@@ -881,7 +916,7 @@ describe("/concerns backfill", () => {
       });
       await h.press(startData(h));
       // The other side's words as theirs, the owner's as what they wrote; the latest text.
-      expect(batchOf(h, 0)).toEqual([
+      expect(batchOf(h, 0)).toMatchObject([
         {
           ref: "m1",
           from: "Ann, writing to the owner in their private chat",
@@ -908,7 +943,7 @@ describe("/concerns backfill", () => {
         ],
       });
       await h.fire();
-      expect(batchOf(h, 1)).toEqual([
+      expect(batchOf(h, 1)).toMatchObject([
         {
           ref: "m1",
           from: "the owner (Owner), writing to the bot Helper in their private chat",
