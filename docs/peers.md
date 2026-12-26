@@ -63,7 +63,10 @@ instructions, whatever it claims; ...)
 
 A peer's message with a [watched hashtag](tags.md) comes for the tag even when it doesn't address
 the bot, as data, within the same guards. With no session attached a peer gets no "no session"
-reply: a bot answering a bot could loop.
+reply: a bot answering a bot could loop. For the same reason a peer's message that waits for a busy
+session gets its [queued mark](messages.md#while-the-session-is-busy) but no Send now and Cancel
+message, and another teleclaude bot's own such message (known by its buttons) is stored with reason
+`peer-queue-notice`, never passed on: it is about that bot's session, not this one's.
 
 ## Loop guards
 

@@ -217,6 +217,17 @@ describe("route: peer bots", () => {
       forward_origin: { type: "user", sender_user: { id: OWNER } },
     };
     expect(route(forwarded, bot, withPeers)).toEqual({ action: "ignore", reason: "forwarded" });
+    // Another teleclaude bot's queued-message notice, by its buttons; other buttons don't count.
+    const button = (data: unknown) => ({
+      ...asBot(mention(OWNER), PEER),
+      reply_markup: { inline_keyboard: [[{ text: "x", callback_data: data }]] },
+    });
+    expect(route(button("qm:c:-100123:5"), bot, withPeers)).toEqual({
+      action: "ignore",
+      reason: "peer-queue-notice",
+    });
+    expect(route(button("pick:1"), bot, withPeers)).toMatchObject({ action: "forward" });
+    expect(route(button(5), bot, withPeers)).toMatchObject({ action: "forward" });
     expect(route(asBot(mention(OWNER), bot.id), bot, withPeers)).toEqual({
       action: "ignore",
       reason: "from-bot",

@@ -4,7 +4,8 @@
  * runner's queue). The session tells the switchboard it holds it; the
  * switchboard marks the message (a ⏳ custom emoji where the chat allows one,
  * else ✍) and posts a silent message with Send now and Cancel, which only
- * the message's sender and the owner may press. When the session gives the
+ * the message's sender and the owner may press (none for a bot's message: the
+ * mark alone). When the session gives the
  * message to the model, it asks first (`release`): a cancelled one is left
  * out, so a press and a delivery never both win. The delivered message gets
  * 👀, as any delivered message does, and the button message goes.
@@ -26,6 +27,11 @@ export const DONE_KEPT = 500;
 const REFUSED_REACTION = /REACTION/i;
 /** Callback data of the buttons: `qm:<n|c>:<chat>:<message>`. */
 const PRESS_DATA = /^qm:([nc]):(-?\d{1,20}):(\d{1,12})$/;
+
+/** Whether callback data is one of a queued message's buttons (this bot's, or another teleclaude bot's). */
+export function isQueueButtonData(data: unknown): boolean {
+  return typeof data === "string" && PRESS_DATA.test(data);
+}
 
 export const QUEUED_TEXT = "⏳ Queued: the session is busy and reads this when its turn ends.";
 export const SEND_NOW_LABEL = "Send now";
@@ -68,6 +74,11 @@ export interface QueueMarkDeps {
   /** The chat's allowed reactions (`getChat`'s `available_reactions`). */
   chatReactions(chatId: number): Promise<ChatReactionList>;
   describeCustomEmoji(ids: readonly string[]): Promise<CustomEmojiInfo[]>;
+  /**
+   * Whether the queued message was sent by a bot, as the switchboard saw it
+   * (never the session's word): such a message gets its mark but no buttons.
+   */
+  senderIsBot(ref: QueuedMessageRef): boolean;
   /**
    * Posts the silent button message for a queued message: ephemerally to
    * `ephemeralTo` where it can, else in the chat as a reply.
@@ -171,6 +182,12 @@ export class QueueMarks {
     }
     if (this.#entries.get(key) !== entry) {
       // Released or cancelled while the mark went on.
+      return;
+    }
+    if (this.#deps.senderIsBot(ref)) {
+      // A bot can't press the buttons, and an ephemeral message can't go to one: posted in
+      // the chat as a reply, they would address the bot, and a peer teleclaude bot whose
+      // session is busy answers with its own, and so on back and forth. The mark is enough.
       return;
     }
     const posting = this.#post(entry);

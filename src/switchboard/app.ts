@@ -2461,6 +2461,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       return chat.available_reactions;
     },
     describeCustomEmoji: (ids) => telegram.describeCustomEmoji(ids),
+    // From what the switchboard stored of the message, not the session's ref.
+    senderIsBot: (ref) => store.senderIsBot(ref.chatId, ref.messageId),
     postButtons: async (ref, text, keyboard, ephemeralTo) => {
       const replyMarkup = { inline_keyboard: keyboard };
       if (ephemeralTo !== undefined) {
@@ -2487,6 +2489,11 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       });
       if (id === undefined) {
         throw new Error("Telegram returned no message id");
+      }
+      // Not recorded (it goes once the message is delivered), but this bot spoke in the
+      // chat: a peer bot answering it is an exchange for the loop guard.
+      if (ref.chatId < 0) {
+        peerGuard.spoke(ref.chatId);
       }
       return { messageId: id };
     },

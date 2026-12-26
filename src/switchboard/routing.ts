@@ -29,6 +29,25 @@
 
 import { type CommandWhere, commandUsableIn, type ReservedCommand } from "../shared/config.js";
 import { mediaOf, type TgMedia } from "./media.js";
+import { isQueueButtonData } from "./queue-marks.js";
+
+/**
+ * Whether a message's buttons (its `reply_markup`, untrusted) are a teleclaude queued
+ * message's: an inline keyboard with a `qm:` button (docs/design/queued-messages.md).
+ */
+export function queueNoticeButtons(markup: unknown): boolean {
+  const rows = (markup as { inline_keyboard?: unknown } | null | undefined)?.inline_keyboard;
+  return (
+    Array.isArray(rows) &&
+    rows.some(
+      (row) =>
+        Array.isArray(row) &&
+        row.some((button) =>
+          isQueueButtonData((button as { callback_data?: unknown } | null)?.callback_data),
+        ),
+    )
+  );
+}
 
 export interface TgUser {
   id: number;
@@ -115,6 +134,8 @@ export interface TgMessage extends TgMedia {
   forward_origin?: TgForwardOrigin | undefined;
   /** The message this one replies to. */
   reply_to_message?: TgMessage | undefined;
+  /** A bot's message: the buttons under it (read only through {@link queueNoticeButtons}). */
+  reply_markup?: unknown;
   /** Set when it replies to one option of a poll: that option's persistent id. */
   reply_to_poll_option_id?: string | undefined;
   /** The thread or forum topic, in supergroups and private chats with threads. */
@@ -198,6 +219,11 @@ export type IgnoreReason =
   | "from-bot"
   /** A peer bot's group message that does not address this bot. */
   | "peer-not-addressed"
+  /**
+   * A peer teleclaude bot's queued-message notice (its Send now and Cancel buttons): about
+   * that bot's own session, nothing for this one's.
+   */
+  | "peer-queue-notice"
   /** Set by the switchboard: a peer bot's message over the per-chat rate limit. */
   | "peer-rate-limited"
   /** Set by the switchboard: too many peer messages in a row with no person writing in between. */
@@ -523,6 +549,9 @@ function routePeer(message: TgMessage, bot: BotIdentity, access: Access): Route 
   }
   if (message.forward_origin !== undefined) {
     return { action: "ignore", reason: "forwarded" };
+  }
+  if (queueNoticeButtons(message.reply_markup)) {
+    return { action: "ignore", reason: "peer-queue-notice" };
   }
   const addressed =
     isEphemeralToBot(message, bot) ||

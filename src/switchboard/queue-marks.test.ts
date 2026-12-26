@@ -14,6 +14,7 @@ import {
   type ChatReactionList,
   chooseMark,
   FALLBACK_MARK,
+  isQueueButtonData,
   QueueMarks,
 } from "./queue-marks.js";
 
@@ -21,7 +22,9 @@ const OWNER = 1;
 const SENDER = 42;
 const HOURGLASS = { id: "5", emoji: "⏳", format: "static" } satisfies CustomEmojiInfo;
 
-function setup(options: { reactions?: ChatReactionList; refuse?: Set<string> } = {}) {
+function setup(
+  options: { reactions?: ChatReactionList; refuse?: Set<string>; bots?: Set<number> } = {},
+) {
   const calls: string[] = [];
   const told: [string, QueueAction, number][] = [];
   let reachable = true;
@@ -41,6 +44,8 @@ function setup(options: { reactions?: ChatReactionList; refuse?: Set<string> } =
       return options.reactions;
     },
     describeCustomEmoji: async (ids) => (ids.includes(HOURGLASS.id) ? [HOURGLASS] : []),
+    // By message id: which of the stored messages a bot sent.
+    senderIsBot: (ref) => options.bots?.has(ref.messageId) === true,
     postButtons: async (ref, _text, keyboard, ephemeralTo) => {
       const id = nextId++;
       calls.push(
@@ -203,5 +208,27 @@ describe("QueueMarks", () => {
     tick(CHAT_LIMITS_TTL_MS);
     await marks.hold("plugin:s", [{ ...group, messageId: 62 }]);
     expect(reads()).toBe(2);
+  });
+
+  it("marks a bot's message but posts no buttons for it, and still releases it", async () => {
+    const { marks, calls, answers, press } = setup({ bots: new Set([60]) });
+    await marks.hold("plugin:s", [group]);
+    expect(calls).toEqual(["react -100:60 ✍"]);
+    expect(marks.holderOf(-100, 60)).toBe("plugin:s");
+    calls.length = 0;
+    expect(await marks.release("plugin:s", [group])).toEqual([group]);
+    expect(calls).toEqual(["delivered -100:60"]);
+    await press("qm:c:-100:60");
+    expect(answers).toEqual([ANSWER_DELIVERED]);
+  });
+});
+
+describe("isQueueButtonData", () => {
+  it("tells a queued message's buttons from others", () => {
+    expect(isQueueButtonData("qm:n:-100:60")).toBe(true);
+    expect(isQueueButtonData("qm:c:7:50")).toBe(true);
+    expect(isQueueButtonData("qm:x:7:50")).toBe(false);
+    expect(isQueueButtonData("tm:whatever")).toBe(false);
+    expect(isQueueButtonData(undefined)).toBe(false);
   });
 });

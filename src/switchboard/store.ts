@@ -2840,6 +2840,21 @@ export class MessageStore {
   }
 
   /**
+   * Whether a stored message was sent by a bot, as its update said (`from.is_bot`), or by a
+   * peer bot (rows stored before that was kept). False when the store doesn't have it.
+   */
+  senderIsBot(chatId: number, messageId: number): boolean {
+    const row = this.#db
+      .prepare(
+        `SELECT sender_bot, sender_id IN (SELECT bot_id FROM peers) AS peer FROM messages
+         WHERE chat_id = ? AND message_id = ? AND action <> 'sent'
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, messageId) as { sender_bot: number | null; peer: number | null } | undefined;
+    return row !== undefined && (row.sender_bot === 1 || row.peer === 1);
+  }
+
+  /**
    * What a reply to a poll option refers to: the poll sent as message
    * `pollMessageId` in the chat, and its option with that persistent id.
    * Only the persistent id when the bot does not know the poll or option.
@@ -3839,7 +3854,8 @@ export class MessageStore {
       this.#db
         .prepare(
           `SELECT 1 FROM messages WHERE sender_id = ?
-           AND (reason IN ('from-bot', 'peer-not-addressed', 'peer-rate-limited', 'peer-loop')
+           AND (reason IN ('from-bot', 'peer-not-addressed', 'peer-rate-limited', 'peer-loop',
+                           'peer-queue-notice')
                 OR (action = 'forward' AND sender_id IN (SELECT bot_id FROM peers)))
            LIMIT 1`,
         )
