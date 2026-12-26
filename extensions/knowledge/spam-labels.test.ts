@@ -331,7 +331,7 @@ describe("the extraction pass's spam labels", () => {
     const data = extractorData(
       new Map(),
       [],
-      [{ ref: "m1", from: "a", text: "hi" }],
+      [{ ref: "m1", from: "a", text: "hi", at: 0 }],
       true,
       [],
       ["m1"],

@@ -55,6 +55,7 @@ import {
   extractorTask,
   fittingCount,
   type Proposal,
+  seenUntil,
 } from "./extractor.js";
 import type { SpamSubject } from "./screening.js";
 import {
@@ -1229,6 +1230,7 @@ export class Knowledge {
         ref: `m${index + 1}`,
         from: message.label,
         text: message.text,
+        at: message.at,
       }));
       const spamRefs =
         labels === undefined
@@ -1374,9 +1376,36 @@ export class Knowledge {
           }
         }
       }
-      const { messages: ids, parties } = of(batch.map((entry) => entry.ref));
+      const allRefs = batch.map((entry) => entry.ref);
+      const { messages: ids, parties } = of(allRefs);
+      const liveById = new Map(live.map((record) => [record.id, record]));
+      const times = messages.map((message) => message.at);
       for (const id of extraction.seen) {
-        registry.touch(id, { at: now, messages: ids, parties });
+        const record = liveById.get(id);
+        if (record === undefined) {
+          continue;
+        }
+        // Not past its kind's max-age by the messages' dates: a concern the
+        // sweep would have ended before them isn't seen again by them.
+        const until = seenUntil(
+          record.lastSeen,
+          times,
+          vocabulary.get(record.concern.kind)?.maxAge?.ms,
+        );
+        if (until === undefined) {
+          extraction.refused.push(`a seen ${record.concern.kind} past its max-age`);
+          continue;
+        }
+        if (times.every((at) => at <= until)) {
+          registry.touch(id, { at: now, messages: ids, parties });
+          continue;
+        }
+        const reached = of(allRefs.filter((_, index) => (messages[index]?.at ?? 0) <= until));
+        registry.touch(id, {
+          at: until,
+          messages: reached.messages,
+          parties: reached.parties,
+        });
       }
     });
     // Watches fire on what the registry takes live, not on history read back.
