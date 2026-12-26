@@ -82,8 +82,9 @@ and exits 0 (ok), 1 (degraded) or 2 (down; also when no switchboard runs):
   restarted"), however long ago that was, with what it had changed while attached (watched tags,
   delegation, widget handlers), which the store keeps for it. This covers that session only, not a
   new one. A disconnect or a take-over leaves it detached for good, and drops those changes: run `/teleclaude connect` (any session can
-  always take a bot over). A switchboard with no sessions exits after 15 minutes and starts again on
-  the next connect.
+  always take a bot over). A switchboard stays up with no session attached; one that was stopped
+  starts again on the next connect, or by its service ([A bot without
+sessions](running-as-a-service.md#a-bot-without-sessions)).
 - **After updating teleclaude, or when the switchboard misbehaves:** `/teleclaude restart [bot]`. It
   asks the running switchboard to stop (the status board notes "Restarting (requested by …)."), or stops it
   by signal if it does not answer, starts a fresh one with the current build and attaches this
@@ -139,7 +140,7 @@ other project's bot it happened to start.
   `systemctl --user list-units 'teleclaude-switchboard-*'`. `/teleclaude status` says when the switchboard
   runs in its own scope.
 - **Nothing to install:** systemd creates the scope when the switchboard starts and removes it when the
-  switchboard exits (idle timeout, `/teleclaude restart`). Its output still goes to the bot's log file
+  switchboard exits (`/teleclaude restart`, an upgrade). Its output still goes to the bot's log file
   and its OpenTelemetry files, not the journal.
 - **Fallback:** where systemd isn't running (macOS, containers) or `systemd-run` fails, the switchboard
   starts directly, as before; the reason is noted in the bot's log file.
@@ -165,6 +166,15 @@ it. The session that was attached attaches again by itself.
   session gives up after three restarts that still leave an older switchboard (another old session
   keeps starting its own); `/teleclaude restart` from a session on the new build fixes that once
   the old sessions are gone.
+- **Starting picks the newest installed build.** When no switchboard answers, the session (or
+  runner) that starts one starts the newest teleclaude installed where its own build came from
+  (Claude Code's installed plugin, or the installation script's `current`) when that is newer than
+  its own, so an older session that wins the race after a restart doesn't start a build that
+  refuses a config written for the newer one. A checkout (`--plugin-dir`) starts its own build.
+- **Never stopped for one that can't start.** A restart, or a newer session replacing an older
+  switchboard, first reads the bot's config as it is now; if that build refuses it, the running
+  switchboard is left alone and the refusal says why, naming the newer installed build when there
+  is one (restart the session on it).
 - **Not mid-task.** If the switchboard is transcribing voice notes, installing transcription, or
   waiting on a permission prompt, the session waits until it is done (looking again every 30
   seconds, for 15 minutes at most) before replacing it.

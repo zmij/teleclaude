@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path9) {
-      const ctrl = callVisitor(key, node, visitor, path9);
+    function visit_(key, node, visitor, path11) {
+      const ctrl = callVisitor(key, node, visitor, path11);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path9, ctrl);
-        return visit_(key, ctrl, visitor, path9);
+        replaceNode(key, path11, ctrl);
+        return visit_(key, ctrl, visitor, path11);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path9 = Object.freeze(path9.concat(node));
+          path11 = Object.freeze(path11.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path9);
+            const ci = visit_(i, node.items[i], visitor, path11);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path9 = Object.freeze(path9.concat(node));
-          const ck = visit_("key", node.key, visitor, path9);
+          path11 = Object.freeze(path11.concat(node));
+          const ck = visit_("key", node.key, visitor, path11);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path9);
+          const cv = visit_("value", node.value, visitor, path11);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path9) {
-      const ctrl = await callVisitor(key, node, visitor, path9);
+    async function visitAsync_(key, node, visitor, path11) {
+      const ctrl = await callVisitor(key, node, visitor, path11);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path9, ctrl);
-        return visitAsync_(key, ctrl, visitor, path9);
+        replaceNode(key, path11, ctrl);
+        return visitAsync_(key, ctrl, visitor, path11);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path9 = Object.freeze(path9.concat(node));
+          path11 = Object.freeze(path11.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path9);
+            const ci = await visitAsync_(i, node.items[i], visitor, path11);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path9 = Object.freeze(path9.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path9);
+          path11 = Object.freeze(path11.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path11);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path9);
+          const cv = await visitAsync_("value", node.value, visitor, path11);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path9) {
+    function callVisitor(key, node, visitor, path11) {
       if (typeof visitor === "function")
-        return visitor(key, node, path9);
+        return visitor(key, node, path11);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path9);
+        return visitor.Map?.(key, node, path11);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path9);
+        return visitor.Seq?.(key, node, path11);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path9);
+        return visitor.Pair?.(key, node, path11);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path9);
+        return visitor.Scalar?.(key, node, path11);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path9);
+        return visitor.Alias?.(key, node, path11);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path9, node) {
-      const parent = path9[path9.length - 1];
+    function replaceNode(key, path11, node) {
+      const parent = path11[path11.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path9, value) {
+    function collectionFromPath(schema, path11, value) {
       let v = value;
-      for (let i = path9.length - 1; i >= 0; --i) {
-        const k = path9[i];
+      for (let i = path11.length - 1; i >= 0; --i) {
+        const k = path11[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path9) => path9 == null || typeof path9 === "object" && !!path9[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path11) => path11 == null || typeof path11 === "object" && !!path11[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path9, value) {
-        if (isEmptyPath(path9))
+      addIn(path11, value) {
+        if (isEmptyPath(path11))
           this.add(value);
         else {
-          const [key, ...rest] = path9;
+          const [key, ...rest] = path11;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path9) {
-        const [key, ...rest] = path9;
+      deleteIn(path11) {
+        const [key, ...rest] = path11;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path9, keepScalar) {
-        const [key, ...rest] = path9;
+      getIn(path11, keepScalar) {
+        const [key, ...rest] = path11;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path9) {
-        const [key, ...rest] = path9;
+      hasIn(path11) {
+        const [key, ...rest] = path11;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path9, value) {
-        const [key, ...rest] = path9;
+      setIn(path11, value) {
+        const [key, ...rest] = path11;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path9, value) {
+      addIn(path11, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path9, value);
+          this.contents.addIn(path11, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path9) {
-        if (Collection.isEmptyPath(path9)) {
+      deleteIn(path11) {
+        if (Collection.isEmptyPath(path11)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path9) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path11) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path9, keepScalar) {
-        if (Collection.isEmptyPath(path9))
+      getIn(path11, keepScalar) {
+        if (Collection.isEmptyPath(path11))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path9, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path11, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path9) {
-        if (Collection.isEmptyPath(path9))
+      hasIn(path11) {
+        if (Collection.isEmptyPath(path11))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path9) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path11) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path9, value) {
-        if (Collection.isEmptyPath(path9)) {
+      setIn(path11, value) {
+        if (Collection.isEmptyPath(path11)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path9), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path11), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path9, value);
+          this.contents.setIn(path11, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path9) => {
+    visit.itemAtPath = (cst, path11) => {
       let item = cst;
-      for (const [field, index] of path9) {
+      for (const [field, index] of path11) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path9) => {
-      const parent = visit.itemAtPath(cst, path9.slice(0, -1));
-      const field = path9[path9.length - 1][0];
+    visit.parentCollection = (cst, path11) => {
+      const parent = visit.itemAtPath(cst, path11.slice(0, -1));
+      const field = path11[path11.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path9, item, visitor) {
-      let ctrl = visitor(item, path9);
+    function _visit(path11, item, visitor) {
+      let ctrl = visitor(item, path11);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path9.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path11.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path9);
+            ctrl = ctrl(item, path11);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path9) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path11) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -14999,16 +14999,328 @@ function ownProcessAlive(pid) {
 __name(ownProcessAlive, "ownProcessAlive");
 
 // src/shared/switchboard.ts
+import { readFileSync as readFileSync4 } from "node:fs";
 import { appendFile as appendFile2, rm as rm2 } from "node:fs/promises";
+import { homedir as homedir3 } from "node:os";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// src/shared/installed-builds.ts
+import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import path6 from "node:path";
+
+// src/shared/version.ts
+import { existsSync, readFileSync as readFileSync2 } from "node:fs";
+import path5 from "node:path";
 import { fileURLToPath } from "node:url";
+function readBuild(fromFile = fileURLToPath(import.meta.url)) {
+  const root = pluginRoot(fromFile);
+  return root === void 0 ? { version: "unknown" } : buildIn(root, path5.join(root, ".claude-plugin", "plugin.json"));
+}
+__name(readBuild, "readBuild");
+function pluginRoot(fromFile = fileURLToPath(import.meta.url)) {
+  let dir = path5.dirname(fromFile);
+  for (let level = 0; level < 5; level++) {
+    if (existsSync(path5.join(dir, ".claude-plugin", "plugin.json"))) {
+      return dir;
+    }
+    dir = path5.dirname(dir);
+  }
+  return void 0;
+}
+__name(pluginRoot, "pluginRoot");
+function buildIn(root, manifest) {
+  let version = "unknown";
+  try {
+    const parsed = JSON.parse(readFileSync2(manifest, "utf8"));
+    if (typeof parsed.version === "string") {
+      version = parsed.version;
+    }
+  } catch {
+  }
+  try {
+    const release = readFileSync2(path5.join(root, "RELEASE"), "utf8");
+    const match = /built from ([0-9a-f]{7,})/.exec(release);
+    if (match !== null) {
+      return { version, source: match[1].slice(0, 12) };
+    }
+  } catch {
+  }
+  return { version };
+}
+__name(buildIn, "buildIn");
+function buildLabel(build) {
+  return build.source === void 0 ? build.version : `${build.version} (${build.source})`;
+}
+__name(buildLabel, "buildLabel");
+
+// src/shared/upgrade.ts
+function compareVersions(a, b) {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (left === void 0 || right === void 0) {
+    return void 0;
+  }
+  for (let i = 0; i < 3; i++) {
+    const diff = left.core[i] - right.core[i];
+    if (diff !== 0) {
+      return Math.sign(diff);
+    }
+  }
+  return comparePrerelease(left.pre, right.pre);
+}
+__name(compareVersions, "compareVersions");
+function parseVersion(text4) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+    text4.trim()
+  );
+  if (match === null) {
+    return void 0;
+  }
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    pre: match[4] === void 0 ? [] : match[4].split(".")
+  };
+}
+__name(parseVersion, "parseVersion");
+function comparePrerelease(a, b) {
+  if (a.length === 0 || b.length === 0) {
+    return Math.sign(b.length - a.length);
+  }
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === y) {
+      continue;
+    }
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      return Math.sign(Number(x) - Number(y));
+    }
+    if (xNum !== yNum) {
+      return xNum ? -1 : 1;
+    }
+    return x < y ? -1 : 1;
+  }
+  return Math.sign(a.length - b.length);
+}
+__name(comparePrerelease, "comparePrerelease");
+function shouldUpgrade(own, status, ownInstalledAt) {
+  if (status.version === void 0) {
+    return false;
+  }
+  const order = compareVersions(own.version, status.version);
+  if (order === void 0 || order < 0) {
+    return false;
+  }
+  if (order > 0) {
+    return true;
+  }
+  return own.source !== status.source && ownInstalledAt !== void 0 && status.startedAt !== void 0 && status.startedAt < ownInstalledAt;
+}
+__name(shouldUpgrade, "shouldUpgrade");
+function busyWith(status) {
+  const busy = [];
+  if ((status.transcriptionQueue ?? 0) > 0) {
+    busy.push(`${status.transcriptionQueue} voice note(s) being transcribed`);
+  }
+  if ((status.pendingPermissions ?? 0) > 0) {
+    busy.push(`${status.pendingPermissions} permission prompt(s) waiting`);
+  }
+  if (status.transcription?.startsWith("installing") === true) {
+    busy.push("installing transcription");
+  }
+  return busy.length === 0 ? void 0 : busy.join(", ");
+}
+__name(busyWith, "busyWith");
+var MAX_RESTARTS = 3;
+var SwitchboardUpgrader = class {
+  static {
+    __name(this, "SwitchboardUpgrader");
+  }
+  #options;
+  #timer;
+  #deferredSince;
+  /** Restarts in a row that still left an older switchboard running. */
+  #restarts = 0;
+  constructor(options) {
+    this.#options = options;
+  }
+  /** The reason the switchboard is given: "updating to 0.1.59 (464250dfac18)". */
+  get reason() {
+    return `updating to ${buildLabel(this.#options.own)}`;
+  }
+  /** Checks a freshly connected switchboard. A failed status check counts as current. */
+  async check() {
+    let status;
+    try {
+      status = await this.#options.status();
+    } catch (error) {
+      this.#options.log?.(`could not check the switchboard's build: ${error.message}`);
+      return "current";
+    }
+    if (!shouldUpgrade(this.#options.own, status, this.#options.ownInstalledAt)) {
+      this.#clear();
+      this.#restarts = 0;
+      return "current";
+    }
+    const now = (this.#options.now ?? Date.now)();
+    const busy = busyWith(status);
+    const maxDefer = this.#options.maxDeferMs ?? 15 * 6e4;
+    this.#deferredSince ??= now;
+    if (busy !== void 0 && now - this.#deferredSince < maxDefer) {
+      this.#options.log?.(
+        `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it once it is idle (${busy})`
+      );
+      this.#schedule();
+      return "deferred";
+    }
+    this.#clear();
+    if (this.#restarts >= MAX_RESTARTS) {
+      if (this.#restarts === MAX_RESTARTS) {
+        this.#restarts++;
+        this.#options.log?.(
+          `switchboard still runs ${statusLabel(status)} after ${MAX_RESTARTS} restarts; leaving it`
+        );
+      }
+      return "current";
+    }
+    const cannot = await this.#options.cannotStart?.();
+    if (cannot !== void 0) {
+      this.#options.log?.(
+        `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}, but is left running: a new one could not start (${cannot})`
+      );
+      return "current";
+    }
+    this.#restarts++;
+    this.#options.log?.(
+      `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it`
+    );
+    await this.#options.restart(this.reason);
+    return "restarted";
+  }
+  /** Stops looking again (the session ends). */
+  stop() {
+    this.#clear();
+  }
+  #schedule() {
+    if (this.#timer !== void 0) {
+      return;
+    }
+    this.#timer = setTimeout(() => {
+      this.#timer = void 0;
+      this.check().catch((error) => {
+        this.#options.log?.(`upgrading the switchboard failed: ${error.message}`);
+      });
+    }, this.#options.recheckMs ?? 3e4);
+    this.#timer.unref?.();
+  }
+  #clear() {
+    if (this.#timer !== void 0) {
+      clearTimeout(this.#timer);
+      this.#timer = void 0;
+    }
+    this.#deferredSince = void 0;
+  }
+};
+function statusLabel(status) {
+  return buildLabel({
+    version: status.version ?? "unknown",
+    ...status.source !== void 0 && { source: status.source }
+  });
+}
+__name(statusLabel, "statusLabel");
+
+// src/shared/installed-builds.ts
+function installPlaces(env = process.env, home = homedir2()) {
+  return {
+    claudeConfigDir: env.CLAUDE_CONFIG_DIR || path6.join(home, ".claude"),
+    installation: env.TELECLAUDE_HOME || path6.join(home, ".local", "share", "teleclaude")
+  };
+}
+__name(installPlaces, "installPlaces");
+function switchboardScriptIn(root) {
+  return path6.join(root, "dist", "switchboard.mjs");
+}
+__name(switchboardScriptIn, "switchboardScriptIn");
+function installedRoots(ownRoot, places) {
+  const root = path6.resolve(ownRoot);
+  const cache = path6.join(path6.resolve(places.claudeConfigDir), "plugins", "cache") + path6.sep;
+  if (root.startsWith(cache)) {
+    return claudeCodeRoots(places.claudeConfigDir);
+  }
+  const releases = path6.join(path6.resolve(places.installation), "releases");
+  if (path6.dirname(root) === releases) {
+    return [path6.join(places.installation, "current")];
+  }
+  return [];
+}
+__name(installedRoots, "installedRoots");
+function claudeCodeRoots(configDir) {
+  let list3;
+  try {
+    list3 = JSON.parse(
+      readFileSync3(path6.join(configDir, "plugins", "installed_plugins.json"), "utf8")
+    );
+  } catch {
+    return [];
+  }
+  const plugins = list3?.plugins;
+  if (plugins === null || typeof plugins !== "object") {
+    return [];
+  }
+  const roots = [];
+  for (const [key, value] of Object.entries(plugins)) {
+    if (!key.startsWith("teleclaude@")) {
+      continue;
+    }
+    for (const entry of [].concat(value)) {
+      const installPath = entry?.installPath;
+      if (typeof installPath === "string") {
+        roots.push(installPath);
+      }
+    }
+  }
+  return roots;
+}
+__name(claudeCodeRoots, "claudeCodeRoots");
+function newestSwitchboard(own, roots) {
+  let best = own;
+  for (const root of roots) {
+    const script = switchboardScriptIn(root);
+    if (!existsSync2(script)) {
+      continue;
+    }
+    const build = readBuild(script);
+    const order = compareVersions(build.version, best.build.version);
+    if (order !== void 0 && order > 0) {
+      best = { script, build };
+    }
+  }
+  return best;
+}
+__name(newestSwitchboard, "newestSwitchboard");
+function newerInstalledBuild(own, ownRoot, places = installPlaces()) {
+  if (ownRoot === void 0) {
+    return void 0;
+  }
+  const newest = newestSwitchboard(own, installedRoots(ownRoot, places));
+  return newest === own ? void 0 : newest;
+}
+__name(newerInstalledBuild, "newerInstalledBuild");
+function newerBuildNote(own, newer) {
+  return `teleclaude ${buildLabel(newer)} is installed, newer than this session's ${buildLabel(own)}, and the config may use what only the newer build reads: restart this session (or reload its plugins) to run on it`;
+}
+__name(newerBuildNote, "newerBuildNote");
 
 // src/shared/launcher.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { appendFile, open as open2, stat as stat2 } from "node:fs/promises";
 
 // src/shared/scope.ts
-import { existsSync } from "node:fs";
-import path5 from "node:path";
+import { existsSync as existsSync3 } from "node:fs";
+import path7 from "node:path";
 var SCOPE_PREFIX = "teleclaude-switchboard-";
 function escapeUnitName(text4) {
   let out = "";
@@ -15034,7 +15346,7 @@ __name(switchboardScopeUnit, "switchboardScopeUnit");
 var realHost = /* @__PURE__ */ __name(() => ({
   platform: process.platform,
   env: process.env,
-  exists: existsSync
+  exists: existsSync3
 }), "realHost");
 function canUseScope(host = realHost()) {
   if (host.platform !== "linux" || !host.exists("/run/systemd/system")) {
@@ -15044,7 +15356,7 @@ function canUseScope(host = realHost()) {
     return true;
   }
   const runtime = host.env.XDG_RUNTIME_DIR;
-  return runtime !== void 0 && runtime !== "" && host.exists(path5.join(runtime, "bus"));
+  return runtime !== void 0 && runtime !== "" && host.exists(path7.join(runtime, "bus"));
 }
 __name(canUseScope, "canUseScope");
 function scopeCommand(unit, command) {
@@ -15110,11 +15422,19 @@ async function connectOrStart(options) {
 `, {
     mode: 384
   }).catch(() => void 0), "note");
+  if (options.startNote !== void 0) {
+    await note2(options.startNote);
+  }
   let scoped = options.scopeUnit !== void 0;
-  const logStart = scoped ? await logSize(options.logPath) : 0;
-  let current = await start(
-    scoped ? scopeCommand(options.scopeUnit, options.command) : options.command
-  );
+  let logStart = 0;
+  const startOwn = /* @__PURE__ */ __name(async () => {
+    logStart = scoped ? await logSize(options.logPath) : 0;
+    return start(
+      scoped ? scopeCommand(options.scopeUnit, options.command) : options.command
+    );
+  }, "startOwn");
+  let viaService = options.serviceStart !== void 0 && options.serviceStart.length > 0;
+  let current = viaService ? await start(options.serviceStart) : await startOwn();
   const fallBack = /* @__PURE__ */ __name(async (why) => {
     scoped = false;
     await note2(`could not start ${what} in ${options.scopeUnit} (${why}); starting it directly`);
@@ -15129,6 +15449,14 @@ async function connectOrStart(options) {
     } catch {
     }
     const exited = current.exited;
+    if (viaService && exited !== void 0 && exited.code !== 0) {
+      viaService = false;
+      await note2(
+        `could not start ${what} through its service (${exited.spawnError ?? `${options.serviceStart[0]} exited with code ${exited.code}`}); starting it directly`
+      );
+      current = await startOwn();
+      continue;
+    }
     if (exited !== void 0 && exited.code !== 0 && !existing) {
       if (scoped && exited.spawnError !== void 0) {
         await fallBack(exited.spawnError);
@@ -15394,10 +15722,60 @@ function switchboardEnv(env = process.env) {
 }
 __name(switchboardEnv, "switchboardEnv");
 
+// src/shared/switchboard-service.ts
+import path8 from "node:path";
+var SERVICE_MARKER = "written by teleclaude service install";
+var PLIST_MARKER_KEY = "TeleclaudeService";
+var UNIT_MARKER_KEY = "X-Teleclaude-Service";
+var SWITCHBOARD_SERVICE_PREFIX = "switchboard-";
+function switchboardServiceName(fileKey) {
+  return `${SWITCHBOARD_SERVICE_PREFIX}${fileKey}`;
+}
+__name(switchboardServiceName, "switchboardServiceName");
+function systemdUnitName(name) {
+  return `teleclaude-${name}.service`;
+}
+__name(systemdUnitName, "systemdUnitName");
+function systemdUnitPath(home, name) {
+  return path8.join(home, ".config", "systemd", "user", systemdUnitName(name));
+}
+__name(systemdUnitPath, "systemdUnitPath");
+function launchdLabel(name) {
+  return `com.teleclaude.${name}`;
+}
+__name(launchdLabel, "launchdLabel");
+function launchdPlistPath(home, name) {
+  return path8.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
+}
+__name(launchdPlistPath, "launchdPlistPath");
+function hasServiceMarker(text4) {
+  return text4.includes(SERVICE_MARKER) || new RegExp(`^\\s*${UNIT_MARKER_KEY}\\s*=`, "m").test(text4) || new RegExp(`<key>\\s*${PLIST_MARKER_KEY}\\s*</key>`).test(text4);
+}
+__name(hasServiceMarker, "hasServiceMarker");
+function switchboardServiceStart(fileKey, host) {
+  const name = switchboardServiceName(fileKey);
+  if (host.platform === "linux") {
+    const text4 = host.readFile(systemdUnitPath(host.home, name));
+    return text4 !== void 0 && hasServiceMarker(text4) ? ["systemctl", "--user", "start", systemdUnitName(name)] : void 0;
+  }
+  if (host.platform === "darwin") {
+    const text4 = host.readFile(launchdPlistPath(host.home, name));
+    return text4 !== void 0 && hasServiceMarker(text4) ? ["launchctl", "kickstart", `gui/${host.uid}/${launchdLabel(name)}`] : void 0;
+  }
+  return void 0;
+}
+__name(switchboardServiceStart, "switchboardServiceStart");
+
 // src/shared/switchboard.ts
 async function resolveTarget(projectDir, botName) {
-  const config = await loadClientConfig();
-  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  let config;
+  let bot;
+  try {
+    config = await loadClientConfig();
+    bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  } catch (error) {
+    throw withNewerBuildNote(error);
+  }
   await ensureRuntimeDir();
   return {
     bot,
@@ -15406,6 +15784,14 @@ async function resolveTarget(projectDir, botName) {
   };
 }
 __name(resolveTarget, "resolveTarget");
+function withNewerBuildNote(error, newer = () => newerInstalledBuild(ownSwitchboard(), pluginRoot())) {
+  if (!(error instanceof ConfigError)) {
+    return error;
+  }
+  const found = newer();
+  return found === void 0 ? error : new ConfigError(`${error.message}; ${newerBuildNote(readBuild(), found.build)}`);
+}
+__name(withNewerBuildNote, "withNewerBuildNote");
 function configWarningsOf(config, botName) {
   return [
     ...warningsFor(config, botName),
@@ -15478,9 +15864,13 @@ function namedBot(config, name) {
 }
 __name(namedBot, "namedBot");
 function switchboardScript() {
-  return fileURLToPath(new URL("./switchboard.mjs", import.meta.url));
+  return fileURLToPath2(new URL("./switchboard.mjs", import.meta.url));
 }
 __name(switchboardScript, "switchboardScript");
+function ownSwitchboard() {
+  return { script: switchboardScript(), build: readBuild() };
+}
+__name(ownSwitchboard, "ownSwitchboard");
 async function connectOrStartSwitchboard(target) {
   if (target.bot.remote !== void 0) {
     return connectToBot(target.bot);
@@ -15497,12 +15887,30 @@ async function connectOrStartSwitchboard(target) {
     ).catch(() => void 0);
   }
   const useScope = target.bot.switchboardScope && canUseScope();
+  const own = ownSwitchboard();
+  const start = newerInstalledBuild(own, pluginRoot()) ?? own;
+  const serviceStart = switchboardServiceStart(target.bot.fileKey, {
+    platform: process.platform,
+    home: homedir3(),
+    uid: process.getuid?.() ?? 0,
+    readFile: /* @__PURE__ */ __name((file) => {
+      try {
+        return readFileSync4(file, "utf8");
+      } catch {
+        return void 0;
+      }
+    }, "readFile")
+  });
   return connectOrStart({
     connect: /* @__PURE__ */ __name(() => SwitchboardConnection.connect(target.paths.socket), "connect"),
-    command: [process.execPath, "--no-deprecation", switchboardScript(), "--bot", target.bot.name],
+    command: [process.execPath, "--no-deprecation", start.script, "--bot", target.bot.name],
     logPath: target.paths.log,
     env: switchboardEnv(),
-    ...useScope && { scopeUnit: switchboardScopeUnit(target.bot.name) }
+    ...useScope && { scopeUnit: switchboardScopeUnit(target.bot.name) },
+    ...start !== own && {
+      startNote: `starting the installed build ${buildLabel(start.build)}, newer than this client's ${buildLabel(own.build)}`
+    },
+    ...serviceStart !== void 0 && { serviceStart }
   });
 }
 __name(connectOrStartSwitchboard, "connectOrStartSwitchboard");
@@ -15520,14 +15928,14 @@ import {
   rmSync,
   statSync as statSync2
 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import path6 from "node:path";
-function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir2()) {
+import { homedir as homedir4 } from "node:os";
+import path9 from "node:path";
+function defaultTelemetryDir(env = process.env, platform = process.platform, home = homedir4()) {
   if (platform === "darwin") {
-    return path6.join(home, "Library", "Logs", "teleclaude", "otel");
+    return path9.join(home, "Library", "Logs", "teleclaude", "otel");
   }
-  const base = env.XDG_STATE_HOME || path6.join(home, ".local", "state");
-  return path6.join(base, "teleclaude", "otel");
+  const base = env.XDG_STATE_HOME || path9.join(home, ".local", "state");
+  return path9.join(base, "teleclaude", "otel");
 }
 __name(defaultTelemetryDir, "defaultTelemetryDir");
 function safePart(part) {
@@ -15535,7 +15943,7 @@ function safePart(part) {
 }
 __name(safePart, "safePart");
 function processTracesFilePath(dir, kind, ...parts) {
-  return path6.join(dir, `${[kind, ...parts.map(safePart)].join("-")}.traces.jsonl`);
+  return path9.join(dir, `${[kind, ...parts.map(safePart)].join("-")}.traces.jsonl`);
 }
 __name(processTracesFilePath, "processTracesFilePath");
 function tracingSection(sections) {
@@ -15586,7 +15994,7 @@ var RotatingFile = class {
   #size;
   constructor(options) {
     this.#options = options;
-    ensurePrivateDir(path6.dirname(options.file));
+    ensurePrivateDir(path9.dirname(options.file));
     try {
       this.#size = statSync2(options.file).size;
     } catch {
@@ -15804,222 +16212,6 @@ function traceProcessRequests(tracer) {
 }
 __name(traceProcessRequests, "traceProcessRequests");
 
-// src/shared/version.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import path7 from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
-function readBuild(fromFile = fileURLToPath2(import.meta.url)) {
-  const root = pluginRoot(fromFile);
-  return root === void 0 ? { version: "unknown" } : buildIn(root, path7.join(root, ".claude-plugin", "plugin.json"));
-}
-__name(readBuild, "readBuild");
-function pluginRoot(fromFile = fileURLToPath2(import.meta.url)) {
-  let dir = path7.dirname(fromFile);
-  for (let level = 0; level < 5; level++) {
-    if (existsSync2(path7.join(dir, ".claude-plugin", "plugin.json"))) {
-      return dir;
-    }
-    dir = path7.dirname(dir);
-  }
-  return void 0;
-}
-__name(pluginRoot, "pluginRoot");
-function buildIn(root, manifest) {
-  let version = "unknown";
-  try {
-    const parsed = JSON.parse(readFileSync2(manifest, "utf8"));
-    if (typeof parsed.version === "string") {
-      version = parsed.version;
-    }
-  } catch {
-  }
-  try {
-    const release = readFileSync2(path7.join(root, "RELEASE"), "utf8");
-    const match = /built from ([0-9a-f]{7,})/.exec(release);
-    if (match !== null) {
-      return { version, source: match[1].slice(0, 12) };
-    }
-  } catch {
-  }
-  return { version };
-}
-__name(buildIn, "buildIn");
-function buildLabel(build) {
-  return build.source === void 0 ? build.version : `${build.version} (${build.source})`;
-}
-__name(buildLabel, "buildLabel");
-
-// src/shared/upgrade.ts
-function compareVersions(a, b) {
-  const left = parseVersion(a);
-  const right = parseVersion(b);
-  if (left === void 0 || right === void 0) {
-    return void 0;
-  }
-  for (let i = 0; i < 3; i++) {
-    const diff = left.core[i] - right.core[i];
-    if (diff !== 0) {
-      return Math.sign(diff);
-    }
-  }
-  return comparePrerelease(left.pre, right.pre);
-}
-__name(compareVersions, "compareVersions");
-function parseVersion(text4) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
-    text4.trim()
-  );
-  if (match === null) {
-    return void 0;
-  }
-  return {
-    core: [Number(match[1]), Number(match[2]), Number(match[3])],
-    pre: match[4] === void 0 ? [] : match[4].split(".")
-  };
-}
-__name(parseVersion, "parseVersion");
-function comparePrerelease(a, b) {
-  if (a.length === 0 || b.length === 0) {
-    return Math.sign(b.length - a.length);
-  }
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    const x = a[i];
-    const y = b[i];
-    if (x === y) {
-      continue;
-    }
-    const xNum = /^\d+$/.test(x);
-    const yNum = /^\d+$/.test(y);
-    if (xNum && yNum) {
-      return Math.sign(Number(x) - Number(y));
-    }
-    if (xNum !== yNum) {
-      return xNum ? -1 : 1;
-    }
-    return x < y ? -1 : 1;
-  }
-  return Math.sign(a.length - b.length);
-}
-__name(comparePrerelease, "comparePrerelease");
-function shouldUpgrade(own, status, ownInstalledAt) {
-  if (status.version === void 0) {
-    return false;
-  }
-  const order = compareVersions(own.version, status.version);
-  if (order === void 0 || order < 0) {
-    return false;
-  }
-  if (order > 0) {
-    return true;
-  }
-  return own.source !== status.source && ownInstalledAt !== void 0 && status.startedAt !== void 0 && status.startedAt < ownInstalledAt;
-}
-__name(shouldUpgrade, "shouldUpgrade");
-function busyWith(status) {
-  const busy = [];
-  if ((status.transcriptionQueue ?? 0) > 0) {
-    busy.push(`${status.transcriptionQueue} voice note(s) being transcribed`);
-  }
-  if ((status.pendingPermissions ?? 0) > 0) {
-    busy.push(`${status.pendingPermissions} permission prompt(s) waiting`);
-  }
-  if (status.transcription?.startsWith("installing") === true) {
-    busy.push("installing transcription");
-  }
-  return busy.length === 0 ? void 0 : busy.join(", ");
-}
-__name(busyWith, "busyWith");
-var MAX_RESTARTS = 3;
-var SwitchboardUpgrader = class {
-  static {
-    __name(this, "SwitchboardUpgrader");
-  }
-  #options;
-  #timer;
-  #deferredSince;
-  /** Restarts in a row that still left an older switchboard running. */
-  #restarts = 0;
-  constructor(options) {
-    this.#options = options;
-  }
-  /** The reason the switchboard is given: "updating to 0.1.59 (464250dfac18)". */
-  get reason() {
-    return `updating to ${buildLabel(this.#options.own)}`;
-  }
-  /** Checks a freshly connected switchboard. A failed status check counts as current. */
-  async check() {
-    let status;
-    try {
-      status = await this.#options.status();
-    } catch (error) {
-      this.#options.log?.(`could not check the switchboard's build: ${error.message}`);
-      return "current";
-    }
-    if (!shouldUpgrade(this.#options.own, status, this.#options.ownInstalledAt)) {
-      this.#clear();
-      this.#restarts = 0;
-      return "current";
-    }
-    const now = (this.#options.now ?? Date.now)();
-    const busy = busyWith(status);
-    const maxDefer = this.#options.maxDeferMs ?? 15 * 6e4;
-    this.#deferredSince ??= now;
-    if (busy !== void 0 && now - this.#deferredSince < maxDefer) {
-      this.#options.log?.(
-        `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it once it is idle (${busy})`
-      );
-      this.#schedule();
-      return "deferred";
-    }
-    this.#clear();
-    if (this.#restarts >= MAX_RESTARTS) {
-      if (this.#restarts === MAX_RESTARTS) {
-        this.#restarts++;
-        this.#options.log?.(
-          `switchboard still runs ${statusLabel(status)} after ${MAX_RESTARTS} restarts; leaving it`
-        );
-      }
-      return "current";
-    }
-    this.#restarts++;
-    this.#options.log?.(
-      `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}; restarting it`
-    );
-    await this.#options.restart(this.reason);
-    return "restarted";
-  }
-  /** Stops looking again (the session ends). */
-  stop() {
-    this.#clear();
-  }
-  #schedule() {
-    if (this.#timer !== void 0) {
-      return;
-    }
-    this.#timer = setTimeout(() => {
-      this.#timer = void 0;
-      this.check().catch((error) => {
-        this.#options.log?.(`upgrading the switchboard failed: ${error.message}`);
-      });
-    }, this.#options.recheckMs ?? 3e4);
-    this.#timer.unref?.();
-  }
-  #clear() {
-    if (this.#timer !== void 0) {
-      clearTimeout(this.#timer);
-      this.#timer = void 0;
-    }
-    this.#deferredSince = void 0;
-  }
-};
-function statusLabel(status) {
-  return buildLabel({
-    version: status.version ?? "unknown",
-    ...status.source !== void 0 && { source: status.source }
-  });
-}
-__name(statusLabel, "statusLabel");
-
 // src/bridge/bridge.ts
 var DEFAULT_RETRY_DELAYS_MS = [250, 1e3, 2e3, 5e3, 1e4];
 var REMOTE_RETRY_DELAYS_MS = [250, 1e3, 2e3, 5e3, 1e4, 3e4, 6e4];
@@ -16079,7 +16271,7 @@ __name(sleep, "sleep");
 import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
 import { open as open3, readFile as readFile4, rename as rename2, stat as stat3, unlink, writeFile } from "node:fs/promises";
-import path8 from "node:path";
+import path10 from "node:path";
 import { createInterface } from "node:readline";
 var BUDGET_RUN_TIMEOUT_MS = 6e4;
 var STALE_LOCK_MS = 2 * BUDGET_RUN_TIMEOUT_MS;
@@ -16103,7 +16295,7 @@ var BudgetPoller = class {
     this.#options = options;
     this.#clock = options.clock ?? Date.now;
     const account = createHash2("sha256").update(options.account ?? "").digest("hex").slice(0, 12);
-    const base = path8.join(options.dir, `budget-${options.source}-${account}`);
+    const base = path10.join(options.dir, `budget-${options.source}-${account}`);
     this.#cache = `${base}.json`;
     this.#lock = `${base}.lock`;
   }
@@ -16794,6 +16986,15 @@ async function main() {
     restart: /* @__PURE__ */ __name(async (reason) => {
       await restartSwitchboard(target.paths, { sessionId, reason });
     }, "restart"),
+    // The config as it reads now, which the switchboard started next reads.
+    cannotStart: /* @__PURE__ */ __name(async () => {
+      try {
+        await resolveTarget(values.project, target.bot.name);
+        return void 0;
+      } catch (error) {
+        return error.message;
+      }
+    }, "cannotStart"),
     log: /* @__PURE__ */ __name((line) => process.stderr.write(`teleclaude bridge (${target.bot.name}): ${line}
 `), "log")
   });

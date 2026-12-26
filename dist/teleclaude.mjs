@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path39) {
-      const ctrl = callVisitor(key, node, visitor, path39);
+    function visit_(key, node, visitor, path41) {
+      const ctrl = callVisitor(key, node, visitor, path41);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path39, ctrl);
-        return visit_(key, ctrl, visitor, path39);
+        replaceNode(key, path41, ctrl);
+        return visit_(key, ctrl, visitor, path41);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path39 = Object.freeze(path39.concat(node));
+          path41 = Object.freeze(path41.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path39);
+            const ci = visit_(i, node.items[i], visitor, path41);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path39 = Object.freeze(path39.concat(node));
-          const ck = visit_("key", node.key, visitor, path39);
+          path41 = Object.freeze(path41.concat(node));
+          const ck = visit_("key", node.key, visitor, path41);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path39);
+          const cv = visit_("value", node.value, visitor, path41);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path39) {
-      const ctrl = await callVisitor(key, node, visitor, path39);
+    async function visitAsync_(key, node, visitor, path41) {
+      const ctrl = await callVisitor(key, node, visitor, path41);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path39, ctrl);
-        return visitAsync_(key, ctrl, visitor, path39);
+        replaceNode(key, path41, ctrl);
+        return visitAsync_(key, ctrl, visitor, path41);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path39 = Object.freeze(path39.concat(node));
+          path41 = Object.freeze(path41.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path39);
+            const ci = await visitAsync_(i, node.items[i], visitor, path41);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path39 = Object.freeze(path39.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path39);
+          path41 = Object.freeze(path41.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path41);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path39);
+          const cv = await visitAsync_("value", node.value, visitor, path41);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path39) {
+    function callVisitor(key, node, visitor, path41) {
       if (typeof visitor === "function")
-        return visitor(key, node, path39);
+        return visitor(key, node, path41);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path39);
+        return visitor.Map?.(key, node, path41);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path39);
+        return visitor.Seq?.(key, node, path41);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path39);
+        return visitor.Pair?.(key, node, path41);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path39);
+        return visitor.Scalar?.(key, node, path41);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path39);
+        return visitor.Alias?.(key, node, path41);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path39, node) {
-      const parent = path39[path39.length - 1];
+    function replaceNode(key, path41, node) {
+      const parent = path41[path41.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path39, value) {
+    function collectionFromPath(schema, path41, value) {
       let v = value;
-      for (let i = path39.length - 1; i >= 0; --i) {
-        const k = path39[i];
+      for (let i = path41.length - 1; i >= 0; --i) {
+        const k = path41[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path39) => path39 == null || typeof path39 === "object" && !!path39[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path41) => path41 == null || typeof path41 === "object" && !!path41[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path39, value) {
-        if (isEmptyPath(path39))
+      addIn(path41, value) {
+        if (isEmptyPath(path41))
           this.add(value);
         else {
-          const [key, ...rest] = path39;
+          const [key, ...rest] = path41;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path39) {
-        const [key, ...rest] = path39;
+      deleteIn(path41) {
+        const [key, ...rest] = path41;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path39, keepScalar) {
-        const [key, ...rest] = path39;
+      getIn(path41, keepScalar) {
+        const [key, ...rest] = path41;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path39) {
-        const [key, ...rest] = path39;
+      hasIn(path41) {
+        const [key, ...rest] = path41;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path39, value) {
-        const [key, ...rest] = path39;
+      setIn(path41, value) {
+        const [key, ...rest] = path41;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path39, value) {
+      addIn(path41, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path39, value);
+          this.contents.addIn(path41, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path39) {
-        if (Collection.isEmptyPath(path39)) {
+      deleteIn(path41) {
+        if (Collection.isEmptyPath(path41)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path39) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path41) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path39, keepScalar) {
-        if (Collection.isEmptyPath(path39))
+      getIn(path41, keepScalar) {
+        if (Collection.isEmptyPath(path41))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path39, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path41, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path39) {
-        if (Collection.isEmptyPath(path39))
+      hasIn(path41) {
+        if (Collection.isEmptyPath(path41))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path39) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path41) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path39, value) {
-        if (Collection.isEmptyPath(path39)) {
+      setIn(path41, value) {
+        if (Collection.isEmptyPath(path41)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path39), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path41), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path39, value);
+          this.contents.setIn(path41, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path39) => {
+    visit.itemAtPath = (cst, path41) => {
       let item = cst;
-      for (const [field, index] of path39) {
+      for (const [field, index] of path41) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path39) => {
-      const parent = visit.itemAtPath(cst, path39.slice(0, -1));
-      const field = path39[path39.length - 1][0];
+    visit.parentCollection = (cst, path41) => {
+      const parent = visit.itemAtPath(cst, path41.slice(0, -1));
+      const field = path41[path41.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path39, item, visitor) {
-      let ctrl = visitor(item, path39);
+    function _visit(path41, item, visitor) {
+      let ctrl = visitor(item, path41);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path39.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path41.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path39);
+            ctrl = ctrl(item, path41);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path39) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path41) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -13810,14 +13810,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path39 = url.path;
-      if (path39.length === 0) {
+      const path41 = url.path;
+      if (path41.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path39.length === 1 && isNormalizedWindowsDriveLetter(path39[0])) {
+      if (url.scheme === "file" && path41.length === 1 && isNormalizedWindowsDriveLetter(path41[0])) {
         return;
       }
-      path39.pop();
+      path41.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -22807,7 +22807,7 @@ var require_mod2 = __commonJS({
 // src/runner/main.ts
 import { execFile as execFile8, spawn as spawn6 } from "node:child_process";
 import { createHash as createHash8, randomBytes as randomBytes4, randomUUID } from "node:crypto";
-import { accessSync, constants as constants2, existsSync as existsSync5, readFileSync as readFileSync4 } from "node:fs";
+import { accessSync, constants as constants2, existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
 import {
   chmod as chmod6,
   lstat as lstat6,
@@ -22821,8 +22821,8 @@ import {
   stat as stat11,
   writeFile as writeFile7
 } from "node:fs/promises";
-import { homedir as homedir8, hostname as hostname4, userInfo as userInfo4 } from "node:os";
-import path38 from "node:path";
+import { homedir as homedir10, hostname as hostname4, userInfo as userInfo4 } from "node:os";
+import path40 from "node:path";
 import { createInterface as createInterface4 } from "node:readline";
 import { text as streamText } from "node:stream/consumers";
 import { setTimeout as delay3 } from "node:timers/promises";
@@ -30728,11 +30728,19 @@ async function connectOrStart(options) {
 `, {
     mode: 384
   }).catch(() => void 0), "note");
+  if (options.startNote !== void 0) {
+    await note2(options.startNote);
+  }
   let scoped = options.scopeUnit !== void 0;
-  const logStart = scoped ? await logSize(options.logPath) : 0;
-  let current = await start2(
-    scoped ? scopeCommand(options.scopeUnit, options.command) : options.command
-  );
+  let logStart = 0;
+  const startOwn = /* @__PURE__ */ __name(async () => {
+    logStart = scoped ? await logSize(options.logPath) : 0;
+    return start2(
+      scoped ? scopeCommand(options.scopeUnit, options.command) : options.command
+    );
+  }, "startOwn");
+  let viaService = options.serviceStart !== void 0 && options.serviceStart.length > 0;
+  let current = viaService ? await start2(options.serviceStart) : await startOwn();
   const fallBack = /* @__PURE__ */ __name(async (why) => {
     scoped = false;
     await note2(`could not start ${what} in ${options.scopeUnit} (${why}); starting it directly`);
@@ -30747,6 +30755,14 @@ async function connectOrStart(options) {
     } catch {
     }
     const exited = current.exited;
+    if (viaService && exited !== void 0 && exited.code !== 0) {
+      viaService = false;
+      await note2(
+        `could not start ${what} through its service (${exited.spawnError ?? `${options.serviceStart[0]} exited with code ${exited.code}`}); starting it directly`
+      );
+      current = await startOwn();
+      continue;
+    }
     if (exited !== void 0 && exited.code !== 0 && !existing) {
       if (scoped && exited.spawnError !== void 0) {
         await fallBack(exited.spawnError);
@@ -31426,8 +31442,8 @@ function lifetimeOf(value) {
   return value;
 }
 __name(lifetimeOf, "lifetimeOf");
-function plainAbsolute(path39) {
-  return path39.startsWith("/") && path39.length <= 4096 && !path39.includes("\0") && !path39.split("/").includes("..");
+function plainAbsolute(path41) {
+  return path41.startsWith("/") && path41.length <= 4096 && !path41.includes("\0") && !path41.split("/").includes("..");
 }
 __name(plainAbsolute, "plainAbsolute");
 function parseSpawnSpec(value) {
@@ -31437,11 +31453,11 @@ function parseSpawnSpec(value) {
   if (where.kind === "same" || where.kind === "root") {
     folder = { kind: where.kind };
   } else if (where.kind === "path") {
-    const { path: path39 } = where;
-    if (typeof path39 !== "string" || !plainAbsolute(path39)) {
+    const { path: path41 } = where;
+    if (typeof path41 !== "string" || !plainAbsolute(path41)) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
-    folder = { kind: "path", path: path39 };
+    folder = { kind: "path", path: path41 };
   } else if (where.kind === "extension") {
     const { extension } = where;
     if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -35874,7 +35890,7 @@ function bareCommand(command3) {
   return wrapped?.[1]?.replace(/'\\''/g, "'") ?? command3;
 }
 __name(bareCommand, "bareCommand");
-var baseName = /* @__PURE__ */ __name((path39) => path39.split("/").filter(Boolean).pop() ?? path39, "baseName");
+var baseName = /* @__PURE__ */ __name((path41) => path41.split("/").filter(Boolean).pop() ?? path41, "baseName");
 function toolCallOf2(item) {
   const id = string(item.id);
   switch (item.type) {
@@ -35895,7 +35911,7 @@ function toolCallOf2(item) {
     }
     case "fileChange": {
       const changes = Array.isArray(item.changes) ? item.changes.map(record4) : [];
-      const paths = changes.map((change) => string(change?.path)).filter((path39) => path39 !== void 0);
+      const paths = changes.map((change) => string(change?.path)).filter((path41) => path41 !== void 0);
       const first = paths[0];
       return {
         ...id !== void 0 && { id },
@@ -36681,6 +36697,10 @@ function buildIn(root, manifest) {
   return { version };
 }
 __name(buildIn, "buildIn");
+function buildLabel(build) {
+  return build.source === void 0 ? build.version : `${build.version} (${build.source})`;
+}
+__name(buildLabel, "buildLabel");
 
 // src/switchboard/lock.ts
 import { open as open5, readFile as readFile6, stat as stat5, unlink as unlink2 } from "node:fs/promises";
@@ -36694,8 +36714,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path39, pid) {
-    this.#path = path39;
+  constructor(path41, pid) {
+    this.#path = path41;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -40548,8 +40568,8 @@ function sendMediaTool(context) {
         return refused8("fan_out must be the fan_out attribute of the @all message (fo-...)");
       }
       const body = {
-        files: paths.map((path39, index) => ({
-          path: path39,
+        files: paths.map((path41, index) => ({
+          path: path41,
           ...typeof kinds[index] === "string" && { kind: kinds[index] }
         })),
         ...typeof input.caption === "string" && input.caption !== "" && { caption: input.caption },
@@ -40851,6 +40871,59 @@ function appPushTool(context) {
   };
 }
 __name(appPushTool, "appPushTool");
+
+// src/shared/upgrade.ts
+function compareVersions(a, b) {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (left === void 0 || right === void 0) {
+    return void 0;
+  }
+  for (let i = 0; i < 3; i++) {
+    const diff2 = left.core[i] - right.core[i];
+    if (diff2 !== 0) {
+      return Math.sign(diff2);
+    }
+  }
+  return comparePrerelease(left.pre, right.pre);
+}
+__name(compareVersions, "compareVersions");
+function parseVersion(text6) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+    text6.trim()
+  );
+  if (match === null) {
+    return void 0;
+  }
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    pre: match[4] === void 0 ? [] : match[4].split(".")
+  };
+}
+__name(parseVersion, "parseVersion");
+function comparePrerelease(a, b) {
+  if (a.length === 0 || b.length === 0) {
+    return Math.sign(b.length - a.length);
+  }
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === y) {
+      continue;
+    }
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      return Math.sign(Number(x) - Number(y));
+    }
+    if (xNum !== yNum) {
+      return xNum ? -1 : 1;
+    }
+    return x < y ? -1 : 1;
+  }
+  return Math.sign(a.length - b.length);
+}
+__name(comparePrerelease, "comparePrerelease");
 
 // src/shared/doctor.ts
 var STALE_START_MS = 7 * 24 * 60 * 60 * 1e3;
@@ -41483,7 +41556,11 @@ Config: ${result.configWarnings.join("; ")}.` : "";
   if (status3?.environment === "test") {
     lines.push("This bot is on Telegram's test server.");
   }
-  if (status3?.scope !== void 0) {
+  if (status3?.service === true) {
+    lines.push(
+      "The switchboard runs as its service (teleclaude service install --switchboard): started at boot or login and again when it exits, whether or not a session is attached."
+    );
+  } else if (status3?.scope !== void 0) {
     lines.push(
       `The switchboard runs in its own systemd scope (${status3.scope}), so restarting a session or its service doesn't stop it.`
     );
@@ -44895,11 +44972,150 @@ function delay2(ms) {
 __name(delay2, "delay");
 
 // src/shared/switchboard.ts
+import { readFileSync as readFileSync4 } from "node:fs";
 import { appendFile as appendFile2, rm as rm6 } from "node:fs/promises";
+import { homedir as homedir6 } from "node:os";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// src/shared/installed-builds.ts
+import { existsSync as existsSync4, readFileSync as readFileSync3 } from "node:fs";
+import { homedir as homedir5 } from "node:os";
+import path18 from "node:path";
+function installPlaces(env = process.env, home = homedir5()) {
+  return {
+    claudeConfigDir: env.CLAUDE_CONFIG_DIR || path18.join(home, ".claude"),
+    installation: env.TELECLAUDE_HOME || path18.join(home, ".local", "share", "teleclaude")
+  };
+}
+__name(installPlaces, "installPlaces");
+function switchboardScriptIn(root) {
+  return path18.join(root, "dist", "switchboard.mjs");
+}
+__name(switchboardScriptIn, "switchboardScriptIn");
+function installedRoots(ownRoot, places) {
+  const root = path18.resolve(ownRoot);
+  const cache = path18.join(path18.resolve(places.claudeConfigDir), "plugins", "cache") + path18.sep;
+  if (root.startsWith(cache)) {
+    return claudeCodeRoots(places.claudeConfigDir);
+  }
+  const releases = path18.join(path18.resolve(places.installation), "releases");
+  if (path18.dirname(root) === releases) {
+    return [path18.join(places.installation, "current")];
+  }
+  return [];
+}
+__name(installedRoots, "installedRoots");
+function claudeCodeRoots(configDir) {
+  let list5;
+  try {
+    list5 = JSON.parse(
+      readFileSync3(path18.join(configDir, "plugins", "installed_plugins.json"), "utf8")
+    );
+  } catch {
+    return [];
+  }
+  const plugins = list5?.plugins;
+  if (plugins === null || typeof plugins !== "object") {
+    return [];
+  }
+  const roots = [];
+  for (const [key, value] of Object.entries(plugins)) {
+    if (!key.startsWith("teleclaude@")) {
+      continue;
+    }
+    for (const entry of [].concat(value)) {
+      const installPath = entry?.installPath;
+      if (typeof installPath === "string") {
+        roots.push(installPath);
+      }
+    }
+  }
+  return roots;
+}
+__name(claudeCodeRoots, "claudeCodeRoots");
+function newestSwitchboard(own, roots) {
+  let best = own;
+  for (const root of roots) {
+    const script = switchboardScriptIn(root);
+    if (!existsSync4(script)) {
+      continue;
+    }
+    const build = readBuild(script);
+    const order = compareVersions(build.version, best.build.version);
+    if (order !== void 0 && order > 0) {
+      best = { script, build };
+    }
+  }
+  return best;
+}
+__name(newestSwitchboard, "newestSwitchboard");
+function newerInstalledBuild(own, ownRoot, places = installPlaces()) {
+  if (ownRoot === void 0) {
+    return void 0;
+  }
+  const newest = newestSwitchboard(own, installedRoots(ownRoot, places));
+  return newest === own ? void 0 : newest;
+}
+__name(newerInstalledBuild, "newerInstalledBuild");
+function newerBuildNote(own, newer2) {
+  return `teleclaude ${buildLabel(newer2)} is installed, newer than this session's ${buildLabel(own)}, and the config may use what only the newer build reads: restart this session (or reload its plugins) to run on it`;
+}
+__name(newerBuildNote, "newerBuildNote");
+
+// src/shared/switchboard-service.ts
+import path19 from "node:path";
+var SERVICE_MARKER = "written by teleclaude service install";
+var PLIST_MARKER_KEY = "TeleclaudeService";
+var UNIT_MARKER_KEY = "X-Teleclaude-Service";
+var SWITCHBOARD_SERVICE_PREFIX = "switchboard-";
+function switchboardServiceName(fileKey) {
+  return `${SWITCHBOARD_SERVICE_PREFIX}${fileKey}`;
+}
+__name(switchboardServiceName, "switchboardServiceName");
+function systemdUnitName(name) {
+  return `teleclaude-${name}.service`;
+}
+__name(systemdUnitName, "systemdUnitName");
+function systemdUnitPath(home, name) {
+  return path19.join(home, ".config", "systemd", "user", systemdUnitName(name));
+}
+__name(systemdUnitPath, "systemdUnitPath");
+function launchdLabel(name) {
+  return `com.teleclaude.${name}`;
+}
+__name(launchdLabel, "launchdLabel");
+function launchdPlistPath(home, name) {
+  return path19.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
+}
+__name(launchdPlistPath, "launchdPlistPath");
+function hasServiceMarker(text6) {
+  return text6.includes(SERVICE_MARKER) || new RegExp(`^\\s*${UNIT_MARKER_KEY}\\s*=`, "m").test(text6) || new RegExp(`<key>\\s*${PLIST_MARKER_KEY}\\s*</key>`).test(text6);
+}
+__name(hasServiceMarker, "hasServiceMarker");
+function switchboardServiceStart(fileKey, host) {
+  const name = switchboardServiceName(fileKey);
+  if (host.platform === "linux") {
+    const text6 = host.readFile(systemdUnitPath(host.home, name));
+    return text6 !== void 0 && hasServiceMarker(text6) ? ["systemctl", "--user", "start", systemdUnitName(name)] : void 0;
+  }
+  if (host.platform === "darwin") {
+    const text6 = host.readFile(launchdPlistPath(host.home, name));
+    return text6 !== void 0 && hasServiceMarker(text6) ? ["launchctl", "kickstart", `gui/${host.uid}/${launchdLabel(name)}`] : void 0;
+  }
+  return void 0;
+}
+__name(switchboardServiceStart, "switchboardServiceStart");
+
+// src/shared/switchboard.ts
 async function resolveTarget(projectDir, botName) {
-  const config = await loadClientConfig();
-  const bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  let config;
+  let bot;
+  try {
+    config = await loadClientConfig();
+    bot = botName ? namedBot(config, botName) : resolveBot(config, { projectDir });
+  } catch (error) {
+    throw withNewerBuildNote(error);
+  }
   await ensureRuntimeDir();
   return {
     bot,
@@ -44908,6 +45124,14 @@ async function resolveTarget(projectDir, botName) {
   };
 }
 __name(resolveTarget, "resolveTarget");
+function withNewerBuildNote(error, newer2 = () => newerInstalledBuild(ownSwitchboard(), pluginRoot())) {
+  if (!(error instanceof ConfigError)) {
+    return error;
+  }
+  const found = newer2();
+  return found === void 0 ? error : new ConfigError(`${error.message}; ${newerBuildNote(readBuild(), found.build)}`);
+}
+__name(withNewerBuildNote, "withNewerBuildNote");
 function configWarningsOf(config, botName) {
   return [
     ...warningsFor(config, botName),
@@ -44983,6 +45207,10 @@ function switchboardScript() {
   return fileURLToPath2(new URL("./switchboard.mjs", import.meta.url));
 }
 __name(switchboardScript, "switchboardScript");
+function ownSwitchboard() {
+  return { script: switchboardScript(), build: readBuild() };
+}
+__name(ownSwitchboard, "ownSwitchboard");
 async function connectOrStartSwitchboard(target) {
   if (target.bot.remote !== void 0) {
     return connectToBot(target.bot);
@@ -44999,12 +45227,30 @@ async function connectOrStartSwitchboard(target) {
     ).catch(() => void 0);
   }
   const useScope = target.bot.switchboardScope && canUseScope();
+  const own = ownSwitchboard();
+  const start2 = newerInstalledBuild(own, pluginRoot()) ?? own;
+  const serviceStart = switchboardServiceStart(target.bot.fileKey, {
+    platform: process.platform,
+    home: homedir6(),
+    uid: process.getuid?.() ?? 0,
+    readFile: /* @__PURE__ */ __name((file) => {
+      try {
+        return readFileSync4(file, "utf8");
+      } catch {
+        return void 0;
+      }
+    }, "readFile")
+  });
   return connectOrStart({
     connect: /* @__PURE__ */ __name(() => SwitchboardConnection.connect(target.paths.socket), "connect"),
-    command: [process.execPath, "--no-deprecation", switchboardScript(), "--bot", target.bot.name],
+    command: [process.execPath, "--no-deprecation", start2.script, "--bot", target.bot.name],
     logPath: target.paths.log,
     env: switchboardEnv(),
-    ...useScope && { scopeUnit: switchboardScopeUnit(target.bot.name) }
+    ...useScope && { scopeUnit: switchboardScopeUnit(target.bot.name) },
+    ...start2 !== own && {
+      startNote: `starting the installed build ${buildLabel(start2.build)}, newer than this client's ${buildLabel(own.build)}`
+    },
+    ...serviceStart !== void 0 && { serviceStart }
   });
 }
 __name(connectOrStartSwitchboard, "connectOrStartSwitchboard");
@@ -45079,11 +45325,11 @@ __name(withoutFlags, "withoutFlags");
 
 // src/runner/migrate.ts
 var import_yaml8 = __toESM(require_dist(), 1);
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 import { lstat as lstat5, readdir as readdir2, readFile as readFile13, rename as rename5, rm as rm7 } from "node:fs/promises";
 import { connect as connect4 } from "node:net";
-import { homedir as homedir5 } from "node:os";
-import path18 from "node:path";
+import { homedir as homedir7 } from "node:os";
+import path20 from "node:path";
 var MIGRATE_USAGE = `Usage:
   teleclaude migrate [--dry-run] [--no-stop] [--config <runner config>]... [<runner config or folder>]...
 
@@ -45281,9 +45527,9 @@ async function migrate(args, deps) {
     }
   }
   for (const given of args.runnerConfigs) {
-    const resolved2 = path18.resolve(expandHome2(given, deps.home));
+    const resolved2 = path20.resolve(expandHome2(given, deps.home));
     const info = await lstat5(resolved2).catch(() => void 0);
-    const file = info?.isDirectory() === true ? path18.join(resolved2, ".teleclaude.yaml") : resolved2;
+    const file = info?.isDirectory() === true ? path20.join(resolved2, ".teleclaude.yaml") : resolved2;
     if (await lstat5(file).catch(() => void 0) === void 0) {
       fail(`${file}: no such runner config`);
       continue;
@@ -45291,7 +45537,7 @@ async function migrate(args, deps) {
     addRunnerConfig(targets, file);
   }
   for (const dir of projects) {
-    const file = path18.join(dir, ".teleclaude.yaml");
+    const file = path20.join(dir, ".teleclaude.yaml");
     if ((await lstat5(file).catch(() => void 0))?.isFile() === true) {
       addRunnerConfig(targets, file);
     }
@@ -45350,7 +45596,7 @@ async function migrate(args, deps) {
         newCentral,
         central,
         newManaged === void 0 ? void 0 : { text: newManaged, source: managed },
-        { readFile: /* @__PURE__ */ __name((file) => migrated.get(file) ?? readFileSync3(file, "utf8"), "readFile") }
+        { readFile: /* @__PURE__ */ __name((file) => migrated.get(file) ?? readFileSync5(file, "utf8"), "readFile") }
       );
       for (const [name, reason] of config.invalidBots ?? []) {
         out(`note: bot ${name} is still set aside: ${reason}`);
@@ -45361,25 +45607,25 @@ async function migrate(args, deps) {
       );
     }
   }
-  const stateDir = path18.join(deps.home, ".local", "state", "teleclaude");
+  const stateDir = path20.join(deps.home, ".local", "state", "teleclaude");
   for (const name of (await readdir2(stateDir).catch(() => [])).sort()) {
     const match = /^wrapper-(.+\.json)$/.exec(name);
     if (match === null) {
       continue;
     }
-    const from = path18.join(stateDir, name);
-    const to = path18.join(stateDir, `runner-${match[1]}`);
+    const from = path20.join(stateDir, name);
+    const to = path20.join(stateDir, `runner-${match[1]}`);
     if (await lstat5(to).catch(() => void 0) !== void 0) {
-      out(`${from}: left alone, ${path18.basename(to)} is there already`);
+      out(`${from}: left alone, ${path20.basename(to)} is there already`);
       continue;
     }
     if (dry) {
-      out(`${from}: would rename to ${path18.basename(to)}`);
+      out(`${from}: would rename to ${path20.basename(to)}`);
       continue;
     }
     try {
       await rename5(from, to);
-      out(`${from}: renamed to ${path18.basename(to)}`);
+      out(`${from}: renamed to ${path20.basename(to)}`);
     } catch (error) {
       fail(`${from}: ${error.code ?? error.message}`);
     }
@@ -45483,13 +45729,13 @@ function plainYaml(text6) {
 }
 __name(plainYaml, "plainYaml");
 function expandHome2(file, home) {
-  return file === "~" || file.startsWith("~/") ? path18.join(home, file.slice(1)) : file;
+  return file === "~" || file.startsWith("~/") ? path20.join(home, file.slice(1)) : file;
 }
 __name(expandHome2, "expandHome");
 function migrateDeps() {
   return {
     env: process.env,
-    home: homedir5(),
+    home: homedir7(),
     out: /* @__PURE__ */ __name((line) => process.stdout.write(`${line}
 `), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
@@ -45499,47 +45745,28 @@ function migrateDeps() {
 __name(migrateDeps, "migrateDeps");
 
 // src/runner/proxy.ts
-import path20 from "node:path";
+import path22 from "node:path";
 
 // src/runner/service.ts
-import path19 from "node:path";
-var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
+import path21 from "node:path";
 var PROXY_SERVICE_NAME = "proxy";
-var SERVICE_MARKER = "written by teleclaude service install";
-var PLIST_MARKER_KEY = "TeleclaudeService";
-var UNIT_MARKER_KEY = "X-Teleclaude-Service";
+var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
 var NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function validServiceName(name) {
   return NAME.test(name);
 }
 __name(validServiceName, "validServiceName");
 function serviceNameOf(folder) {
-  const base = path19.basename(path19.resolve(folder));
+  const base = path21.basename(path21.resolve(folder));
   const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 64);
   return cleaned === "" ? "session" : cleaned;
 }
 __name(serviceNameOf, "serviceNameOf");
-function systemdUnitName(name) {
-  return `teleclaude-${name}.service`;
-}
-__name(systemdUnitName, "systemdUnitName");
-function systemdUnitPath(home, name) {
-  return path19.join(home, ".config", "systemd", "user", systemdUnitName(name));
-}
-__name(systemdUnitPath, "systemdUnitPath");
-function launchdLabel(name) {
-  return `com.teleclaude.${name}`;
-}
-__name(launchdLabel, "launchdLabel");
-function launchdPlistPath(home, name) {
-  return path19.join(home, "Library", "LaunchAgents", `${launchdLabel(name)}.plist`);
-}
-__name(launchdPlistPath, "launchdPlistPath");
 function launchdLogs(home, name) {
-  const dir = path19.join(home, "Library", "Logs");
+  const dir = path21.join(home, "Library", "Logs");
   return {
-    out: path19.join(dir, `teleclaude-${name}.out.log`),
-    err: path19.join(dir, `teleclaude-${name}.err.log`)
+    out: path21.join(dir, `teleclaude-${name}.out.log`),
+    err: path21.join(dir, `teleclaude-${name}.err.log`)
   };
 }
 __name(launchdLogs, "launchdLogs");
@@ -45589,9 +45816,11 @@ function systemdUnit(spec) {
     ...spec.env.map(([key, value]) => systemdEnvironment(key, value)),
     `ExecStart=${spec.command.map(systemdWord).join(" ")}`,
     // The runner exits by itself only when stopped (0) or broken; either way
-    // on-failure is what the tested units use, and `always` would fight `stop`.
-    "Restart=on-failure",
-    "RestartSec=15",
+    // on-failure is what the tested units use. A switchboard exits 0 when asked to
+    // restart (a newer build's handover, /teleclaude restart): always.
+    `Restart=${spec.systemdRestartAlways === true ? "always" : "on-failure"}`,
+    `RestartSec=${spec.restartSec ?? 15}`,
+    ...spec.killMainOnly === true ? ["KillMode=mixed"] : [],
     "",
     "[Install]",
     "WantedBy=default.target",
@@ -45631,7 +45860,7 @@ function launchdPlist(spec) {
     "  <key>KeepAlive</key>",
     ...spec.restart === "always" ? ["  <true/>"] : ["  <dict>", "    <key>SuccessfulExit</key>", "    <false/>", "  </dict>"],
     "  <key>ThrottleInterval</key>",
-    "  <integer>15</integer>"
+    `  <integer>${spec.restartSec ?? 15}</integer>`
   ];
   if (spec.logs !== void 0) {
     lines.push(
@@ -45646,20 +45875,20 @@ function launchdPlist(spec) {
 }
 __name(launchdPlist, "launchdPlist");
 function servicePathCandidates(home, platform) {
-  const local = path19.join(home, ".local", "bin");
+  const local = path21.join(home, ".local", "bin");
   return platform === "darwin" ? [local, "/opt/homebrew/bin", "/usr/local/bin"] : [local, "/usr/local/bin"];
 }
 __name(servicePathCandidates, "servicePathCandidates");
 var SYSTEM_PATH_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 function servicePath(options) {
-  const pluginsDir = path19.join(options.home, ".claude", "plugins");
+  const pluginsDir = path21.join(options.home, ".claude", "plugins");
   const entries = [];
   const add = /* @__PURE__ */ __name((entry) => {
-    if (entry === void 0 || entry === "" || !path19.isAbsolute(entry)) {
+    if (entry === void 0 || entry === "" || !path21.isAbsolute(entry)) {
       return;
     }
-    const normal = path19.resolve(entry);
-    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path19.sep}`) || isTransientDir(normal) || entries.includes(normal)) {
+    const normal = path21.resolve(entry);
+    if (normal === pluginsDir || normal.startsWith(`${pluginsDir}${path21.sep}`) || isTransientDir(normal) || entries.includes(normal)) {
       return;
     }
     entries.push(normal);
@@ -45688,7 +45917,7 @@ function teleclaudeCommandOf(options) {
   if (options.launcherText?.includes(LAUNCHER_MARKER)) {
     return { ok: true, argv: [launcher] };
   }
-  const parts = path19.resolve(options.script).split(path19.sep);
+  const parts = path21.resolve(options.script).split(path21.sep);
   const cache = parts.findIndex(
     (part, index) => part === "plugins" && parts[index + 1] === "cache"
   );
@@ -45698,7 +45927,7 @@ function teleclaudeCommandOf(options) {
       message: `run /teleclaude install-cli once in a Claude Code session first: it writes ${launcher}, which follows plugin updates; the plugin's own folder changes with each update`
     };
   }
-  return { ok: true, argv: [options.nodePath, path19.resolve(options.script)] };
+  return { ok: true, argv: [options.nodePath, path21.resolve(options.script)] };
 }
 __name(teleclaudeCommandOf, "teleclaudeCommandOf");
 function managerOf(platform) {
@@ -45713,13 +45942,21 @@ async function service(args, deps) {
   }
   switch (args.action) {
     case "install":
-      return install(args, manager, deps);
+      return args.switchboard === true ? installSwitchboard(args, manager, deps) : install(args, manager, deps);
     case "list":
       return list3(manager, deps);
     case "status":
     case "restart":
     case "uninstall": {
-      const name = args.name;
+      let name = args.name;
+      if (args.switchboard === true) {
+        const bot = await switchboardBotOf(args, deps);
+        if (!bot.ok) {
+          deps.err(`teleclaude service ${args.action}: ${bot.message}`);
+          return 2;
+        }
+        name = switchboardServiceName(bot.fileKey);
+      }
       const file = serviceFile(manager, deps.home, name);
       const text6 = await deps.readFile(file);
       if (text6 === void 0) {
@@ -45741,6 +45978,99 @@ async function service(args, deps) {
   }
 }
 __name(service, "service");
+async function switchboardBotOf(args, deps) {
+  if (args.bot === void 0) {
+    return { ok: false, message: "--switchboard needs --bot <bot>" };
+  }
+  if (deps.switchboardBot === void 0) {
+    return { ok: false, message: "the bots' config can't be read here" };
+  }
+  try {
+    return { ok: true, ...await deps.switchboardBot(args.bot) };
+  } catch (error) {
+    return { ok: false, message: error.message };
+  }
+}
+__name(switchboardBotOf, "switchboardBotOf");
+var SWITCHBOARD_RESTART_SEC = 5;
+async function installSwitchboard(args, manager, deps) {
+  const bot = await switchboardBotOf(args, deps);
+  if (!bot.ok) {
+    deps.err(`teleclaude service install: ${bot.message}`);
+    return 2;
+  }
+  const teleclaude = await deps.teleclaudeCommand();
+  if (!teleclaude.ok) {
+    deps.err(`teleclaude service install: ${teleclaude.message}`);
+    return 2;
+  }
+  const name = switchboardServiceName(bot.fileKey);
+  if (!validServiceName(name)) {
+    deps.err(`teleclaude service install: "${name}" can't be a service name`);
+    return 2;
+  }
+  const spec = {
+    name,
+    description: `teleclaude: the switchboard of ${bot.name}`,
+    workingDir: deps.home,
+    command: [...teleclaude.argv, "switchboard", "--bot", bot.name],
+    env: [
+      ["PATH", await pathFor(args, deps)],
+      ["TELECLAUDE_SERVICE", manager]
+    ],
+    restart: "always",
+    systemdRestartAlways: true,
+    restartSec: SWITCHBOARD_RESTART_SEC,
+    killMainOnly: true
+  };
+  if (manager === "launchd") {
+    spec.logs = launchdLogs(deps.home, name);
+  }
+  const handOver = /* @__PURE__ */ __name(async () => {
+    if (args.dryRun) {
+      deps.out(`would ask a switchboard of ${bot.name} that runs now to hand over
+`);
+      return;
+    }
+    if (deps.handOver !== void 0) {
+      deps.out(`${await deps.handOver(bot.name)}
+`);
+    }
+  }, "handOver");
+  if (!await writeService(spec, manager, deps, args.dryRun, handOver)) {
+    return 1;
+  }
+  if (args.dryRun) {
+    return 0;
+  }
+  deps.out(
+    `the switchboard of ${bot.name} runs as this service: it starts at ${manager === "systemd" ? "boot (with linger) or login" : "login"} and is started again when it exits; sessions start it through the service
+`
+  );
+  return 0;
+}
+__name(installSwitchboard, "installSwitchboard");
+async function pathFor(args, deps) {
+  if (args.path !== void 0) {
+    return args.path;
+  }
+  const nodeDir = await deps.nodeDir();
+  const claude = await deps.claudePath();
+  const existing = /* @__PURE__ */ new Set();
+  for (const dir of servicePathCandidates(deps.home, deps.platform)) {
+    if (await deps.exists(dir)) {
+      existing.add(dir);
+    }
+  }
+  return servicePath({
+    home: deps.home,
+    platform: deps.platform,
+    nodeDir,
+    claudeDir: claude === void 0 ? void 0 : path21.dirname(claude),
+    exists: /* @__PURE__ */ __name((dir) => existing.has(dir), "exists")
+  });
+}
+__name(pathFor, "pathFor");
 function unxml(value) {
   return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 }
@@ -45770,8 +46100,8 @@ function isOurs(manager, name, text6) {
     return false;
   }
   const argv = plistProgramArguments(text6);
-  const program = path19.basename(argv[0] ?? "");
-  return program === "teleclaude" && argv[1] === "run" || path19.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run" || program === "claude" && argv[1] === "remote-control";
+  const program = path21.basename(argv[0] ?? "");
+  return program === "teleclaude" && argv[1] === "run" || path21.basename(argv[1] ?? "") === "teleclaude.mjs" && argv[2] === "run" || program === "claude" && argv[1] === "remote-control";
 }
 __name(isOurs, "isOurs");
 function notOurs(manager, name, file, uid) {
@@ -45784,24 +46114,7 @@ function serviceFile(manager, home, name) {
 }
 __name(serviceFile, "serviceFile");
 async function buildSpec(args, manager, deps) {
-  let pathValue = args.path;
-  if (pathValue === void 0) {
-    const nodeDir = await deps.nodeDir();
-    const claude = await deps.claudePath();
-    const existing = /* @__PURE__ */ new Set();
-    for (const dir of servicePathCandidates(deps.home, deps.platform)) {
-      if (await deps.exists(dir)) {
-        existing.add(dir);
-      }
-    }
-    pathValue = servicePath({
-      home: deps.home,
-      platform: deps.platform,
-      nodeDir,
-      claudeDir: claude === void 0 ? void 0 : path19.dirname(claude),
-      exists: /* @__PURE__ */ __name((dir) => existing.has(dir), "exists")
-    });
-  }
+  const pathValue = await pathFor(args, deps);
   const env = [
     ["PATH", pathValue],
     ["TELECLAUDE_SERVICE", manager]
@@ -45815,7 +46128,7 @@ async function buildSpec(args, manager, deps) {
     if (args.config !== void 0) {
       return { ok: false, message: "--remote-control runs claude, not the runner: no --config" };
     }
-    workingDir = path19.resolve(deps.cwd, args.dir ?? ".");
+    workingDir = path21.resolve(deps.cwd, args.dir ?? ".");
     name ??= serviceNameOf(workingDir);
     const claude = await deps.claudePath();
     if (claude === void 0) {
@@ -45836,7 +46149,7 @@ async function buildSpec(args, manager, deps) {
         message: "install needs --config <runner config> (or --remote-control)"
       };
     }
-    const configFile = path19.resolve(deps.cwd, args.config);
+    const configFile = path21.resolve(deps.cwd, args.config);
     let configDir;
     try {
       const loaded = deps.loadConfig(configFile);
@@ -45845,8 +46158,8 @@ async function buildSpec(args, manager, deps) {
     } catch (error) {
       return { ok: false, message: error.message };
     }
-    workingDir = path19.resolve(deps.cwd, args.dir ?? configDir ?? path19.dirname(configFile));
-    name ??= serviceNameOf(path19.dirname(configFile));
+    workingDir = path21.resolve(deps.cwd, args.dir ?? configDir ?? path21.dirname(configFile));
+    name ??= serviceNameOf(path21.dirname(configFile));
     const teleclaude = await deps.teleclaudeCommand();
     if (!teleclaude.ok) {
       return { ok: false, message: teleclaude.message };
@@ -45864,6 +46177,12 @@ async function buildSpec(args, manager, deps) {
     return {
       ok: false,
       message: `"${name}" can't be a service name: letters, digits, ".", "_" and "-", starting with a letter or digit`
+    };
+  }
+  if (name.startsWith(SWITCHBOARD_SERVICE_PREFIX)) {
+    return {
+      ok: false,
+      message: `"${name}": names starting with ${SWITCHBOARD_SERVICE_PREFIX} are switchboards' (--switchboard); give the session another --name`
     };
   }
   if (name === PROXY_SERVICE_NAME) {
@@ -45936,7 +46255,7 @@ async function install(args, manager, deps) {
   return 0;
 }
 __name(install, "install");
-async function writeService(spec, manager, deps, dryRun) {
+async function writeService(spec, manager, deps, dryRun, beforeStart) {
   const file = serviceFile(manager, deps.home, spec.name);
   const existing = await deps.readFile(file);
   if (existing !== void 0 && !isOurs(manager, spec.name, existing)) {
@@ -45956,7 +46275,7 @@ ${text6}
     deps.out(`wrote ${file}
 `);
   }
-  const ok = manager === "systemd" ? await installSystemd(spec, deps, dryRun) : await installLaunchd(spec, file, deps, dryRun);
+  const ok = manager === "systemd" ? await installSystemd(spec, deps, dryRun, beforeStart) : await installLaunchd(spec, file, deps, dryRun, beforeStart);
   if (!ok) {
     return false;
   }
@@ -45986,9 +46305,12 @@ function logsHint(name, manager, home) {
   return `tail -f ${shellLine([logs.err])} (stdout: ${logs.out})`;
 }
 __name(logsHint, "logsHint");
-async function installSystemd(spec, deps, dryRun) {
+async function installSystemd(spec, deps, dryRun, beforeStart) {
   const unit = systemdUnitName(spec.name);
   for (const args of [["daemon-reload"], ["enable", unit], ["restart", unit]]) {
+    if (args[0] === "restart") {
+      await beforeStart?.();
+    }
     const result = await step(deps, dryRun, "systemctl", ["--user", ...args]);
     if (result.code !== 0) {
       return false;
@@ -46010,11 +46332,11 @@ Your user services stop when you log out. To keep this one running, once:
 __name(installSystemd, "installSystemd");
 var BOOTSTRAP_TRIES = 5;
 var BOOTSTRAP_PAUSE_MS = 1e3;
-async function installLaunchd(spec, file, deps, dryRun) {
+async function installLaunchd(spec, file, deps, dryRun, beforeStart) {
   const domain = `gui/${deps.uid}`;
   const target = `${domain}/${launchdLabel(spec.name)}`;
   if (spec.logs !== void 0 && !dryRun) {
-    await deps.makeDir(path19.dirname(spec.logs.err));
+    await deps.makeDir(path21.dirname(spec.logs.err));
   }
   if (dryRun) {
     deps.out(`would run (when it is loaded): ${shellLine(["launchctl", "bootout", target])}
@@ -46022,6 +46344,7 @@ async function installLaunchd(spec, file, deps, dryRun) {
   } else if ((await deps.run("launchctl", ["print", target])).code === 0) {
     await step(deps, dryRun, "launchctl", ["bootout", target]);
   }
+  await beforeStart?.();
   let result = { code: 1, stdout: "", stderr: "" };
   for (let attempt = 0; attempt < BOOTSTRAP_TRIES; attempt++) {
     if (attempt > 0) {
@@ -46046,7 +46369,7 @@ async function installLaunchd(spec, file, deps, dryRun) {
 }
 __name(installLaunchd, "installLaunchd");
 async function list3(manager, deps) {
-  const dir = path19.dirname(serviceFile(manager, deps.home, "x"));
+  const dir = path21.dirname(serviceFile(manager, deps.home, "x"));
   const pattern = manager === "systemd" ? /^teleclaude-(.+)\.service$/ : /^com\.teleclaude\.(.+)\.plist$/;
   const names = [];
   for (const entry of (await deps.listDir(dir)).sort()) {
@@ -46054,7 +46377,7 @@ async function list3(manager, deps) {
     if (match === null) {
       continue;
     }
-    const text6 = await deps.readFile(path19.join(dir, entry));
+    const text6 = await deps.readFile(path21.join(dir, entry));
     if (text6 !== void 0 && isOurs(manager, match[1], text6)) {
       names.push(match[1]);
     }
@@ -46179,6 +46502,9 @@ async function uninstall(name, file, manager, deps, dryRun) {
     deps.out(`removed ${file}
 `);
   }
+  if (name.startsWith(SWITCHBOARD_SERVICE_PREFIX)) {
+    deps.out("the switchboard is stopped; sessions start it again when they need it\n");
+  }
   if (manager === "systemd") {
     await step(deps, dryRun, "systemctl", ["--user", "daemon-reload"]);
     deps.out(`its logs stay in the journal: journalctl --user -u ${systemdUnitName(name)}
@@ -46218,13 +46544,13 @@ var CODEX_DEFAULTS = {
   haiku: "gpt-6-luna"
 };
 function proxyPaths(home) {
-  const dir = path20.join(home, ".config", "teleclaude", "proxy");
+  const dir = path22.join(home, ".config", "teleclaude", "proxy");
   return {
     dir,
-    config: path20.join(dir, "config.yaml"),
-    settings: path20.join(dir, "proxy.json"),
-    auth: path20.join(dir, "auth"),
-    install: path20.join(home, ".local", "share", "teleclaude", "proxy")
+    config: path22.join(dir, "config.yaml"),
+    settings: path22.join(dir, "proxy.json"),
+    auth: path22.join(dir, "auth"),
+    install: path22.join(home, ".local", "share", "teleclaude", "proxy")
   };
 }
 __name(proxyPaths, "proxyPaths");
@@ -46239,7 +46565,7 @@ function parseProxySettings(text6) {
     return void 0;
   }
   const { binary, port, key } = value;
-  if (typeof binary !== "string" || !path20.isAbsolute(binary) || typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535 || typeof key !== "string" || !/^[A-Za-z0-9_-]{16,}$/.test(key)) {
+  if (typeof binary !== "string" || !path22.isAbsolute(binary) || typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535 || typeof key !== "string" || !/^[A-Za-z0-9_-]{16,}$/.test(key)) {
     return void 0;
   }
   return { binary, port, key };
@@ -46390,7 +46716,7 @@ async function ensureBinary(deps, paths, dryRun) {
     deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([brew, "install", BREW_BINARY])}
 `);
     if (dryRun) {
-      return path20.join(path20.dirname(brew), BREW_BINARY);
+      return path22.join(path22.dirname(brew), BREW_BINARY);
     }
     const result = await deps.runLong(brew, ["install", BREW_BINARY]);
     const installed = deps.findProgram(BREW_BINARY);
@@ -46407,8 +46733,8 @@ async function ensureBinary(deps, paths, dryRun) {
     );
     return void 0;
   }
-  const dir = path20.join(paths.install, PINNED_RELEASE.version);
-  const binary = path20.join(dir, RELEASE_BINARY);
+  const dir = path22.join(paths.install, PINNED_RELEASE.version);
+  const binary = path22.join(dir, RELEASE_BINARY);
   if (await deps.exists(binary)) {
     deps.out(`CLIProxyAPI: ${binary}
 `);
@@ -46420,7 +46746,7 @@ async function ensureBinary(deps, paths, dryRun) {
     return binary;
   }
   await deps.makeDir(dir);
-  const tarball = path20.join(dir, asset.name);
+  const tarball = path22.join(dir, asset.name);
   try {
     await deps.download(asset.url, tarball);
     const sum = await deps.sha256(tarball);
@@ -46512,7 +46838,7 @@ async function restartProxyService(deps) {
 }
 __name(restartProxyService, "restartProxyService");
 function errorLogsDir(paths) {
-  return path20.join(paths.auth, "logs");
+  return path22.join(paths.auth, "logs");
 }
 __name(errorLogsDir, "errorLogsDir");
 var ERROR_LOG = /^error-.*\.log$/;
@@ -46522,7 +46848,7 @@ async function muteErrorLogs(deps, paths) {
   let removed = 0;
   for (const name of await deps.listDir(dir)) {
     if (ERROR_LOG.test(name)) {
-      await deps.removeFile(path20.join(dir, name));
+      await deps.removeFile(path22.join(dir, name));
       removed += 1;
     }
   }
@@ -46749,7 +47075,7 @@ __name(setUpCodex, "setUpCodex");
 
 // src/runner/setup.ts
 var import_yaml10 = __toESM(require_dist(), 1);
-import path22 from "node:path";
+import path24 from "node:path";
 
 // src/runner/harness-commands.ts
 var INSTALL_SCOPES = ["user", "project", "local"];
@@ -47253,7 +47579,7 @@ __name(failure2, "failure");
 
 // src/runner/runner-config.ts
 var import_yaml9 = __toESM(require_dist(), 1);
-import path21 from "node:path";
+import path23 from "node:path";
 var DEFAULT_RUNNER_CONFIG = ".teleclaude.yaml";
 var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 var HARNESSES = ["claude", "codex"];
@@ -47314,7 +47640,7 @@ function parseRunnerConfig(text6, file, home) {
   }
   const top = mapping2(raw, "the file", fail);
   known2(top, TOP_KEYS, "", fail);
-  const base = path21.dirname(file);
+  const base = path23.dirname(file);
   const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
   if (top.dir !== void 0) {
     config.dir = place(top.dir, "dir");
@@ -47672,7 +47998,7 @@ function findRunnerConfig(given, launchDir, home, read) {
     }
     return parseRunnerConfig(text7, file2, home);
   }
-  const file = path21.join(launchDir, DEFAULT_RUNNER_CONFIG);
+  const file = path23.join(launchDir, DEFAULT_RUNNER_CONFIG);
   const text6 = read(file);
   return text6 === void 0 ? void 0 : parseRunnerConfig(text6, file, home);
 }
@@ -47725,7 +48051,7 @@ function effectiveRun(run5, config, launchDir) {
     others,
     configArgs,
     spawn: {
-      root: config?.spawnRoot ?? path21.join(path21.dirname(cwd), "spawns"),
+      root: config?.spawnRoot ?? path23.join(path23.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent",
       models: config?.spawnModels ?? /* @__PURE__ */ new Map()
     },
@@ -47743,9 +48069,9 @@ function effectiveRun(run5, config, launchDir) {
 __name(effectiveRun, "effectiveRun");
 function resolvePlace(value, base, home) {
   if (value === "~" || value.startsWith("~/")) {
-    return path21.join(home, value.slice(1));
+    return path23.join(home, value.slice(1));
   }
-  return path21.resolve(base, value);
+  return path23.resolve(base, value);
 }
 __name(resolvePlace, "resolvePlace");
 function mapping2(value, where, fail) {
@@ -47849,11 +48175,11 @@ async function confirm(io, question, byDefault) {
 }
 __name(confirm, "confirm");
 function runnerConfigDir(configFile) {
-  return path22.join(path22.dirname(configFile), "services");
+  return path24.join(path24.dirname(configFile), "services");
 }
 __name(runnerConfigDir, "runnerConfigDir");
 function runnerConfigPath(configFile, name) {
-  return path22.join(runnerConfigDir(configFile), `${name}.yaml`);
+  return path24.join(runnerConfigDir(configFile), `${name}.yaml`);
 }
 __name(runnerConfigPath, "runnerConfigPath");
 function runnerConfigText(options) {
@@ -48240,15 +48566,15 @@ async function ensureLauncher(deps) {
     return false;
   }
   io.out(
-    `Wrote ${result.path}.${result.onPath ? "" : ` Its folder isn't on your PATH; add ${path22.dirname(result.path)} to use it by name.`}
+    `Wrote ${result.path}.${result.onPath ? "" : ` Its folder isn't on your PATH; add ${path24.dirname(result.path)} to use it by name.`}
 `
   );
   return result.path;
 }
 __name(ensureLauncher, "ensureLauncher");
 function expandHome3(value, home, cwd) {
-  const expanded = value === "~" ? home : value.startsWith("~/") ? path22.join(home, value.slice(2)) : value;
-  return path22.resolve(cwd, expanded);
+  const expanded = value === "~" ? home : value.startsWith("~/") ? path24.join(home, value.slice(2)) : value;
+  return path24.resolve(cwd, expanded);
 }
 __name(expandHome3, "expandHome");
 async function chooseProject(args, bot, deps) {
@@ -48272,7 +48598,7 @@ async function chooseProject(args, bot, deps) {
     io.err(`"${name}" can't be a service name: letters, digits, ".", "_" and "-".`);
     return void 0;
   }
-  const own = path22.join(dir, DEFAULT_RUNNER_CONFIG);
+  const own = path24.join(dir, DEFAULT_RUNNER_CONFIG);
   if (await deps.readFile(own) !== void 0) {
     if (await confirm(io, `Use the project's runner config ${own}?`, true)) {
       return { name, dir, config: own, written: false };
@@ -48475,7 +48801,7 @@ async function setupConfigs(deps) {
     if (!entry.endsWith(".yaml")) {
       continue;
     }
-    const read = await deps.readFile(path22.join(dir, entry));
+    const read = await deps.readFile(path24.join(dir, entry));
     if (read?.text.startsWith(SETUP_MARKER) === true) {
       names.push(entry.slice(0, -".yaml".length));
     }
@@ -48592,8 +48918,11 @@ var USAGE = `Usage:
       The guided setup: the bot, its owner, the plugin and a session for a project
       folder, run as a service; teleclaude setup --help tells more.
   teleclaude service install|list|status|restart|uninstall ...
-      Run a session as a service: a systemd user unit (Linux) or a launchd agent
-      (macOS); teleclaude service --help tells more.
+      Run a session, or a bot's switchboard, as a service: a systemd user unit (Linux)
+      or a launchd agent (macOS); teleclaude service --help tells more.
+  teleclaude switchboard --bot <name>
+      Run the bot's switchboard in the foreground, of this version: what the service
+      teleclaude service install --switchboard installs runs.
   teleclaude proxy install|login|status|uninstall [--dry-run]
       The Codex proxy (CLIProxyAPI) that lets sessions use Codex (OpenAI) models
       through your ChatGPT account, as a service; teleclaude proxy --help tells more.
@@ -48669,6 +48998,11 @@ var SERVICE_USAGE = `Usage:
       Run the session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS) that runs teleclaude run with the config (or claude remote-control),
       now and at each login. Installing again rewrites the file and restarts it.
+  teleclaude service install --switchboard --bot <name> [--path <PATH>] [--dry-run]
+      Run the bot's switchboard as a service, named switchboard-<bot>: up from boot (with
+      linger) or login whether or not a session is attached, started again when it exits,
+      on the plugin version installed now; sessions start it through the service. A
+      switchboard running for the bot is asked to hand over to it.
   teleclaude service list
       The services installed so, with their state.
   teleclaude service status <name>
@@ -48677,10 +49011,12 @@ var SERVICE_USAGE = `Usage:
       A graceful restart: the current turn finishes first.
   teleclaude service uninstall <name> [--dry-run]
       Stop it and delete its unit or plist, nothing else (its logs stay).
+      status, restart and uninstall take --switchboard --bot <name> for a switchboard's.
 
 Options of install:
   --config <path>   the runner config (the runner)
   --remote-control  run claude remote-control instead of the runner (no --config)
+  --switchboard     the bot's switchboard (--bot) instead of a session
   --name <name>     the service's name: teleclaude-<name>.service, com.teleclaude.<name>
                     (default: the config's folder, or --dir's)
   --dir <folder>    the service's folder (default: the config's dir:, else its folder)
@@ -48917,7 +49253,7 @@ function parseServiceArgs(rest) {
     }
     const eq = arg.indexOf("=");
     const name = eq === -1 ? arg : arg.slice(0, eq);
-    if (installOnly.has(name) && service2.action !== "install") {
+    if (installOnly.has(name) && service2.action !== "install" && name !== "--bot") {
       return { kind: "error", message: `service ${action}: ${name} is install's` };
     }
     if (arg === "--dry-run") {
@@ -48926,6 +49262,13 @@ function parseServiceArgs(rest) {
     }
     if (arg === "--remote-control") {
       service2.remoteControl = true;
+      continue;
+    }
+    if (arg === "--switchboard") {
+      if (service2.action === "list") {
+        return { kind: "error", message: "service list: --switchboard is not list's" };
+      }
+      service2.switchboard = true;
       continue;
     }
     if (arg === "--codex" || arg === "--no-codex") {
@@ -48947,12 +49290,59 @@ function parseServiceArgs(rest) {
     }
     service2[keys[name]] = value;
   }
+  if (service2.switchboard === true) {
+    if (service2.bot === void 0) {
+      return { kind: "error", message: `service ${action}: --switchboard needs --bot <bot>` };
+    }
+    const other = [
+      service2.name !== void 0 && (service2.action === "install" ? "--name" : "a name"),
+      service2.config !== void 0 && "--config",
+      service2.dir !== void 0 && "--dir",
+      service2.remoteControl && "--remote-control",
+      service2.codex !== void 0 && (service2.codex ? "--codex" : "--no-codex"),
+      service2.extraArgs.length > 0 && "claude's arguments"
+    ].filter((one) => typeof one === "string");
+    if (other.length > 0) {
+      return {
+        kind: "error",
+        message: `service ${action} --switchboard takes no ${other.join(", ")}: the service is switchboard-<bot>`
+      };
+    }
+    return { kind: "service", service: service2 };
+  }
+  if (service2.bot !== void 0 && service2.action !== "install") {
+    return { kind: "error", message: `service ${action}: --bot is install's (or --switchboard's)` };
+  }
   if (service2.action !== "install" && service2.action !== "list" && service2.name === void 0) {
     return { kind: "error", message: `service ${action} takes the service's name` };
   }
   return { kind: "service", service: service2 };
 }
 __name(parseServiceArgs, "parseServiceArgs");
+function parseSwitchboardArgs(rest) {
+  let bot;
+  for (let index = 0; index < rest.length; index++) {
+    const arg = rest[index];
+    if (arg === "--help" || arg === "-h") {
+      return { kind: "help" };
+    }
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== "--bot") {
+      return { kind: "error", message: `switchboard: unknown argument "${arg}"` };
+    }
+    const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
+    if (value === void 0 || value === "") {
+      return { kind: "error", message: "switchboard: --bot needs a value" };
+    }
+    bot = value;
+  }
+  if (bot === void 0) {
+    return { kind: "error", message: "switchboard needs --bot <name>" };
+  }
+  return { kind: "switchboard", bot };
+}
+__name(parseSwitchboardArgs, "parseSwitchboardArgs");
 var SETUP_USAGE = `Usage:
   teleclaude setup [--dir <folder>] [--name <name>]
       Set up a session for a project folder as a service, asking as it goes: the bot's
@@ -49192,6 +49582,9 @@ function parseArgs(argv) {
   }
   if (command3 === "envoy") {
     return { kind: "envoy", args: [...rest] };
+  }
+  if (command3 === "switchboard") {
+    return parseSwitchboardArgs(rest);
   }
   if (command3 === "mcp") {
     return parseMcpArgs(rest);
@@ -50021,12 +50414,12 @@ __name(saveModel, "saveModel");
 
 // src/runner/conversations.ts
 import { open as open6, readdir as readdir3, stat as stat7 } from "node:fs/promises";
-import { homedir as homedir6 } from "node:os";
-import path23 from "node:path";
+import { homedir as homedir8 } from "node:os";
+import path25 from "node:path";
 var HEAD_BYTES = 64 * 1024;
 function conversationsDir(folder, configDir) {
-  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path23.join(homedir6(), ".claude");
-  return path23.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
+  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path25.join(homedir8(), ".claude");
+  return path25.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
 }
 __name(conversationsDir, "conversationsDir");
 function openingLine(head) {
@@ -50084,7 +50477,7 @@ async function conversationFiles(folder, deps) {
   }
   const found = await Promise.all(
     names.filter((name) => name.endsWith(".jsonl") && SPAWN_RESUME.test(name.slice(0, -6))).map(async (name) => {
-      const file = path23.join(dir, name);
+      const file = path25.join(dir, name);
       try {
         const info = await stat7(file);
         return info.isFile() ? { id: name.slice(0, -6), file, mtime: info.mtimeMs } : void 0;
@@ -54991,18 +55384,18 @@ function turnErrorText(end, lastText) {
 __name(turnErrorText, "turnErrorText");
 
 // src/runner/git-tokens.ts
-import path24 from "node:path";
+import path26 from "node:path";
 var GIT_TOKENS_ENV = "TELECLAUDE_GIT_TOKENS";
 var TOKEN_FILE = "tokens.json";
 var REFRESH_BEFORE_MS = 4 * 6e4;
 var NO_EXPIRY_REFRESH_MS = 5 * 6e4;
 var RETRY_MS2 = [1e3, 2e3, 5e3, 1e4, 3e4];
 function gitTokensRoot(runtime) {
-  return path24.join(runtime, "sandbox-tokens");
+  return path26.join(runtime, "sandbox-tokens");
 }
 __name(gitTokensRoot, "gitTokensRoot");
 function gitTokensDir(root, profile, key) {
-  return path24.join(root, profile, key);
+  return path26.join(root, profile, key);
 }
 __name(gitTokensDir, "gitTokensDir");
 function tokenFromFile(text6, file, repo, now) {
@@ -55061,7 +55454,7 @@ var GitTokenKeeper = class {
   }
   /** The file git's helper reads. */
   get file() {
-    return path24.join(this.#dir, TOKEN_FILE);
+    return path26.join(this.#dir, TOKEN_FILE);
   }
   /** The token held for `repo` now, if any (the runner's own clone and fetch). */
   token(repo) {
@@ -55193,12 +55586,12 @@ function parseCredentialInput(text6) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path39) {
-  if (path39 === void 0) {
+function repoOfPath(path41) {
+  if (path41 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path39
+    path41
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -55383,7 +55776,7 @@ function botsUseEnvoy(config, bots) {
 __name(botsUseEnvoy, "botsUseEnvoy");
 
 // src/runner/extensions.ts
-import path25 from "node:path";
+import path27 from "node:path";
 import { pathToFileURL } from "node:url";
 function extensionLog(name, log2, debug) {
   const line = /* @__PURE__ */ __name((message, attributes) => {
@@ -55476,7 +55869,7 @@ var RunnerExtensions = class _RunnerExtensions {
       }
       return bundled;
     }
-    const file = path25.join(dir, RUNNER_PART_MODULE);
+    const file = path27.join(dir, RUNNER_PART_MODULE);
     let module;
     try {
       module = await (this.#deps.importPart ?? importDefault)(file);
@@ -55638,19 +56031,19 @@ async function githubApp(args, deps) {
 __name(githubApp, "githubApp");
 
 // src/runner/harness/attachment.ts
-import path27 from "node:path";
+import path29 from "node:path";
 
 // src/runner/delivery.ts
 import { createHash as createHash6 } from "node:crypto";
 import { mkdir as mkdir6, rename as rename6, writeFile as writeFile5 } from "node:fs/promises";
-import path26 from "node:path";
+import path28 from "node:path";
 function sessionFilePath(project, name, dir = runtimeDir()) {
   const key = createHash6("sha256").update(`${project}\0${name}`).digest("hex").slice(0, 32);
-  return path26.join(dir, "sessions", `${key}.session.json`);
+  return path28.join(dir, "sessions", `${key}.session.json`);
 }
 __name(sessionFilePath, "sessionFilePath");
 async function writeSessionFile(file, sessionId) {
-  await mkdir6(path26.dirname(file), { recursive: true, mode: 448 });
+  await mkdir6(path28.dirname(file), { recursive: true, mode: 448 });
   const temporary = `${file}.${process.pid}.tmp`;
   await writeFile5(temporary, `${JSON.stringify({ sessionId })}
 `, { mode: 384 });
@@ -55921,7 +56314,7 @@ function runnerAttachment(options) {
     mcpServers: {
       teleclaude: {
         command: options.node ?? process.execPath,
-        args: [path27.resolve(options.bundle), "mcp"],
+        args: [path29.resolve(options.bundle), "mcp"],
         env: mcpServerEnv(options.env, sessionFile, options.name),
         trusted: true
       }
@@ -55982,7 +56375,7 @@ async function launchSettings(input) {
 __name(launchSettings, "launchSettings");
 
 // src/runner/leftovers.ts
-import path28 from "node:path";
+import path30 from "node:path";
 function leftoversOf(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -55993,7 +56386,7 @@ function leftoversOf(value) {
       continue;
     }
     const { name, cwd, extension, label, at } = item;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path28.isAbsolute(cwd)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path30.isAbsolute(cwd)) {
       continue;
     }
     let kept;
@@ -56058,7 +56451,7 @@ async function judgeFolder(leftover, files, folders) {
 __name(judgeFolder, "judgeFolder");
 async function userOf(deps, folder) {
   const real = await deps.files.realpath(folder);
-  const within = /* @__PURE__ */ __name((candidate) => candidate === real || candidate === folder || candidate.startsWith(`${real}${path28.sep}`) || candidate.startsWith(`${folder}${path28.sep}`), "within");
+  const within = /* @__PURE__ */ __name((candidate) => candidate === real || candidate === folder || candidate.startsWith(`${real}${path30.sep}`) || candidate.startsWith(`${folder}${path30.sep}`), "within");
   for (const [dir, who] of await deps.inUse()) {
     if (within(dir)) {
       return who;
@@ -57716,8 +58109,8 @@ var RunnerPartChannel = class {
 };
 
 // extensions/github/runner.ts
-import { homedir as homedir7 } from "node:os";
-import path30 from "node:path";
+import { homedir as homedir9 } from "node:os";
+import path32 from "node:path";
 
 // src/runner-sdk/index.ts
 function defineRunnerExtension(definition) {
@@ -57837,7 +58230,7 @@ __name(issueBranch, "issueBranch");
 
 // extensions/github/worktrees.ts
 import { mkdir as mkdir7, readdir as readdir4, realpath as realpath2, rm as rm8, stat as stat8 } from "node:fs/promises";
-import path29 from "node:path";
+import path31 from "node:path";
 var DEFAULT_BRANCH_TEMPLATE = "{type}/{number}-{slug}";
 var OPTIONS2 = ["ongoing", "issue", "pr", "branch", "existing"];
 function record5(value, what) {
@@ -57963,7 +58356,7 @@ async function resolved(dir) {
   try {
     return await realpath2(dir);
   } catch {
-    return path29.resolve(dir);
+    return path31.resolve(dir);
   }
 }
 __name(resolved, "resolved");
@@ -58117,7 +58510,7 @@ var GithubWorktrees = class {
       const unavailable = await this.#unavailable(entry);
       items.push({
         id: entry.path,
-        label: path29.basename(entry.path).slice(0, 64),
+        label: path31.basename(entry.path).slice(0, 64),
         detail: (entry.branch ?? "detached").slice(0, 200),
         path: await resolved(entry.path),
         ...unavailable !== void 0 && { unavailable }
@@ -58151,7 +58544,7 @@ var GithubWorktrees = class {
       const detail = [
         item.draft === true ? "draft" : void 0,
         item.author === void 0 ? void 0 : `by ${item.author}`,
-        there === void 0 ? void 0 : `worktree here: ${path29.basename(there.path)}`
+        there === void 0 ? void 0 : `worktree here: ${path31.basename(there.path)}`
       ].filter((part) => part !== void 0).join(", ");
       items.push({
         id: String(item.number),
@@ -58256,7 +58649,7 @@ var GithubWorktrees = class {
           return {
             spec: { option: "existing", path: entry.path },
             summary: `the worktree ${entry.path}${entry.branch === void 0 ? "" : `, on ${entry.branch}`}`,
-            ...suggest(path29.basename(entry.path)) ?? {}
+            ...suggest(path31.basename(entry.path)) ?? {}
           };
         }
         default:
@@ -58315,7 +58708,7 @@ var GithubWorktrees = class {
     if (!plainAbsolute(spawn7.root)) {
       throw new Error("the spawn root must be an absolute path");
     }
-    const dir = path29.join(spawn7.root, spawn7.name);
+    const dir = path31.join(spawn7.root, spawn7.name);
     if (await exists(dir)) {
       throw new Error(`${dir} is there already; pick another name`);
     }
@@ -58441,7 +58834,7 @@ var GithubWorktrees = class {
    * and a branch it made when nothing is on it), and the error is passed on.
    */
   async #add(top, dir, args, newBranch) {
-    await mkdir7(path29.dirname(dir), { recursive: true });
+    await mkdir7(path31.dirname(dir), { recursive: true });
     try {
       await this.#git(["worktree", "add", "--quiet", ...args], top);
     } catch (error) {
@@ -58524,7 +58917,7 @@ __name(suggest, "suggest");
 // extensions/github/runner.ts
 var GITHUB_RUNNER_VERSION = 2;
 var KEYS3 = ["repo", "checkout", "branch", "bot"];
-function parseGithubRunnerSection(section, place, home = homedir7()) {
+function parseGithubRunnerSection(section, place, home = homedir9()) {
   const fail = /* @__PURE__ */ __name((message) => {
     throw new Error(`${place.where}: ${message}`);
   }, "fail");
@@ -58552,7 +58945,7 @@ function parseGithubRunnerSection(section, place, home = homedir7()) {
     fail(`repo must be owner/name, not "${repo}"`);
   }
   const checkoutText = text6("checkout");
-  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path30.join(home, checkoutText.slice(1)) : path30.resolve(place.baseDir ?? process.cwd(), checkoutText);
+  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path32.join(home, checkoutText.slice(1)) : path32.resolve(place.baseDir ?? process.cwd(), checkoutText);
   const branch = text6("branch") ?? DEFAULT_BRANCH_TEMPLATE;
   if (!branch.includes("{number}") || /\{(?!type\}|number\}|slug\})/.test(branch)) {
     fail("branch must hold {number}, and only {type}, {number} and {slug} as placeholders");
@@ -58668,7 +59061,7 @@ function pluginCli(claude, cwd, env, exec = execFile6) {
 __name(pluginCli, "pluginCli");
 
 // src/runner/relay.ts
-import path31 from "node:path";
+import path33 from "node:path";
 async function relay(bot, deps, sandbox) {
   let target;
   try {
@@ -58695,7 +59088,7 @@ async function relay(bot, deps, sandbox) {
     sandboxSocket = sandboxSocketPath(
       target.bot.fileKey,
       profile,
-      path31.dirname(target.paths.socket)
+      path33.dirname(target.paths.socket)
     );
   }
   let connection;
@@ -58739,7 +59132,7 @@ __name(pipeBoth, "pipeBoth");
 // src/runner/releases.ts
 import { execFile as execFile7 } from "node:child_process";
 import { createHash as createHash7 } from "node:crypto";
-import { existsSync as existsSync4, readlinkSync } from "node:fs";
+import { existsSync as existsSync5, readlinkSync } from "node:fs";
 import {
   mkdir as mkdir8,
   mkdtemp as mkdtemp2,
@@ -58752,30 +59145,30 @@ import {
   utimes,
   writeFile as writeFile6
 } from "node:fs/promises";
-import path32 from "node:path";
+import path34 from "node:path";
 import { promisify as promisify3 } from "node:util";
 var RELEASE_CHECK_MS = 6 * 36e5;
 var RELEASES_URL = "https://github.com/zmij/teleclaude/releases";
 function installHome(home, env = process.env) {
-  return env.TELECLAUDE_HOME || path32.join(home, ".local", "share", "teleclaude");
+  return env.TELECLAUDE_HOME || path34.join(home, ".local", "share", "teleclaude");
 }
 __name(installHome, "installHome");
 function ownRelease(ownRoot, installation) {
-  const releases = path32.join(path32.resolve(installation), "releases");
-  const root = path32.resolve(ownRoot);
-  return path32.dirname(root) === releases ? path32.basename(root) : void 0;
+  const releases = path34.join(path34.resolve(installation), "releases");
+  const root = path34.resolve(ownRoot);
+  return path34.dirname(root) === releases ? path34.basename(root) : void 0;
 }
 __name(ownRelease, "ownRelease");
 function currentTarget(ownRoot, installation, files) {
   if (ownRelease(ownRoot, installation) === void 0) {
     return void 0;
   }
-  const link2 = files.readLink(path32.join(installation, "current"));
+  const link2 = files.readLink(path34.join(installation, "current"));
   if (link2 === void 0) {
     return void 0;
   }
-  const target = path32.resolve(installation, link2);
-  if (target === path32.resolve(ownRoot) || !files.exists(path32.join(target, "dist", "teleclaude.mjs"))) {
+  const target = path34.resolve(installation, link2);
+  if (target === path34.resolve(ownRoot) || !files.exists(path34.join(target, "dist", "teleclaude.mjs"))) {
     return void 0;
   }
   return target;
@@ -58831,26 +59224,26 @@ async function installRelease(version, installation, deps) {
     if (expected === void 0 || sha256(archive) !== expected) {
       throw new Error("the download doesn't match its checksum; nothing was installed");
     }
-    const file = path32.join(work, "teleclaude.tar.gz");
+    const file = path34.join(work, "teleclaude.tar.gz");
     await deps.writeFile(file, archive);
-    const unpacked = path32.join(work, "release");
+    const unpacked = path34.join(work, "release");
     await deps.mkdir(unpacked);
     await deps.untar(file, unpacked);
-    if (!deps.exists(path32.join(unpacked, "dist", "teleclaude.mjs"))) {
+    if (!deps.exists(path34.join(unpacked, "dist", "teleclaude.mjs"))) {
       throw new Error("the release holds no dist/teleclaude.mjs");
     }
-    const manifest = await deps.readFile(path32.join(unpacked, ".claude-plugin", "plugin.json"));
+    const manifest = await deps.readFile(path34.join(unpacked, ".claude-plugin", "plugin.json"));
     const named = JSON.parse(manifest ?? "{}").version;
     if (typeof named !== "string" || numbers(named) === void 0) {
       throw new Error("the release names no version");
     }
-    const releases = path32.join(installation, "releases");
+    const releases = path34.join(installation, "releases");
     await deps.mkdir(releases);
-    const target = path32.join(releases, named);
+    const target = path34.join(releases, named);
     await deps.replace(unpacked, target);
-    await deps.link(path32.join("releases", named), path32.join(installation, "current"));
+    await deps.link(path34.join("releases", named), path34.join(installation, "current"));
     for (const old of (await deps.releases(releases)).filter((each) => each !== named).slice(2)) {
-      await deps.remove(path32.join(releases, old));
+      await deps.remove(path34.join(releases, old));
     }
     return named;
   } finally {
@@ -58949,7 +59342,7 @@ var diskReleaseFiles = {
       return void 0;
     }
   }, "readLink"),
-  exists: /* @__PURE__ */ __name((file) => existsSync4(file), "exists")
+  exists: /* @__PURE__ */ __name((file) => existsSync5(file), "exists")
 };
 var run4 = promisify3(execFile7);
 function alive(pid) {
@@ -58974,13 +59367,13 @@ async function download(url, fetcher) {
 }
 __name(download, "download");
 var diskInstallParts = {
-  workDir: /* @__PURE__ */ __name((installation) => mkdtemp2(path32.join(installation, ".install-")), "workDir"),
+  workDir: /* @__PURE__ */ __name((installation) => mkdtemp2(path34.join(installation, ".install-")), "workDir"),
   writeFile: /* @__PURE__ */ __name((file, bytes) => writeFile6(file, bytes), "writeFile"),
   readFile: /* @__PURE__ */ __name((file) => readFile14(file, "utf8").catch(() => void 0), "readFile"),
   untar: /* @__PURE__ */ __name(async (archive, dir) => {
     await run4("tar", ["-xzf", archive, "-C", dir]);
   }, "untar"),
-  exists: /* @__PURE__ */ __name((file) => existsSync4(file), "exists"),
+  exists: /* @__PURE__ */ __name((file) => existsSync5(file), "exists"),
   mkdir: /* @__PURE__ */ __name(async (dir) => {
     await mkdir8(dir, { recursive: true });
   }, "mkdir"),
@@ -59001,14 +59394,14 @@ var diskInstallParts = {
     const times = await Promise.all(
       names.map(async (name) => ({
         name,
-        at: (await stat9(path32.join(dir, name)).catch(() => void 0))?.mtimeMs ?? 0
+        at: (await stat9(path34.join(dir, name)).catch(() => void 0))?.mtimeMs ?? 0
       }))
     );
     return times.sort((a, b) => b.at - a.at).map((each) => each.name);
   }, "releases"),
   remove: /* @__PURE__ */ __name((dir) => rm9(dir, { recursive: true, force: true }), "remove"),
   lock: /* @__PURE__ */ __name(async (installation) => {
-    const file = path32.join(installation, "install.lock");
+    const file = path34.join(installation, "install.lock");
     await mkdir8(installation, { recursive: true });
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -59030,7 +59423,7 @@ var diskInstallParts = {
 };
 var diskInstallDeps = installDepsWith((input, init) => fetch(input, init));
 async function offeredOnce(installation, version) {
-  const file = path32.join(installation, "offered");
+  const file = path34.join(installation, "offered");
   const before = (await readFile14(file, "utf8").catch(() => "")).trim();
   if (before === version) {
     return true;
@@ -59256,7 +59649,7 @@ var RunnerLinks = class {
 };
 
 // src/runner/sandbox.ts
-import path33 from "node:path";
+import path35 from "node:path";
 
 // src/runner/sandbox-permissions.ts
 var WAIT_STEP_MS = Math.min(2e4, MAX_WAIT_MS);
@@ -59450,13 +59843,13 @@ function digestCapsOf(profile) {
 }
 __name(digestCapsOf, "digestCapsOf");
 function slotFolder(workspace, creator) {
-  return path33.join(workspace, creator === void 0 ? "profile" : String(creator));
+  return path35.join(workspace, creator === void 0 ? "profile" : String(creator));
 }
 __name(slotFolder, "slotFolder");
 function worktreeLayout(contents, worktrees, creator) {
   const key = creator === void 0 ? "profile" : String(creator);
-  const parent = worktrees ?? path33.join(path33.dirname(contents), `${path33.basename(contents)}.wt`);
-  return { dir: path33.join(parent, key), branch: `${key}/main` };
+  const parent = worktrees ?? path35.join(path35.dirname(contents), `${path35.basename(contents)}.wt`);
+  return { dir: path35.join(parent, key), branch: `${key}/main` };
 }
 __name(worktreeLayout, "worktreeLayout");
 function gitSessionEnv(helper, name, email) {
@@ -59831,10 +60224,10 @@ var SandboxRunner = class {
     const folder = slotFolder(options.workspace, creator?.id);
     const contents = options.contents;
     const tree = contents === void 0 ? void 0 : worktreeLayout(contents.checkout, contents.worktrees, creator?.id);
-    const work = tree?.dir ?? path33.join(folder, "work");
-    const reposDir = tree === void 0 ? work : path33.join(folder, "repos");
-    const configDir = path33.join(folder, "claude");
-    const stateFile2 = path33.join(folder, "runner.json");
+    const work = tree?.dir ?? path35.join(folder, "work");
+    const reposDir = tree === void 0 ? work : path35.join(folder, "repos");
+    const configDir = path35.join(folder, "claude");
+    const stateFile2 = path35.join(folder, "runner.json");
     const slot = {
       key,
       ...creator !== void 0 && { creator },
@@ -59978,7 +60371,7 @@ var SandboxRunner = class {
       debug: deps.debug,
       signal
     });
-    const briefsFile = path33.join(path33.dirname(at.stateFile), "briefs.json");
+    const briefsFile = path35.join(path35.dirname(at.stateFile), "briefs.json");
     let running = false;
     let ownTurns = 0;
     const briefs = new BriefKeeper(
@@ -60074,7 +60467,7 @@ var SandboxRunner = class {
       appendSystemPrompt: SANDBOX_PROMPT,
       configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs, {
         root: options.tokensRoot,
-        own: path33.dirname(at.tokens.file)
+        own: path35.dirname(at.tokens.file)
       }),
       ...permissions !== void 0 && { promptOnStdio: true },
       ...options.stopTimeoutMs !== void 0 && { stopTimeoutMs: options.stopTimeoutMs },
@@ -60195,7 +60588,7 @@ var SandboxRunner = class {
     if (await deps.files.isDirectory(tree.dir)) {
       return;
     }
-    await deps.files.mkdir(path33.dirname(tree.dir));
+    await deps.files.mkdir(path35.dirname(tree.dir));
     const known3 = await deps.git(
       ["rev-parse", "--verify", "--quiet", `refs/heads/${tree.branch}`],
       { cwd: contents }
@@ -60225,14 +60618,14 @@ var SandboxRunner = class {
       if (signal.aborted) {
         return;
       }
-      const dir = path33.join(work, folders.get(repo) ?? repo);
+      const dir = path35.join(work, folders.get(repo) ?? repo);
       const token = tokens.token(repo);
       const withToken = token === void 0 ? [] : TOKEN_HELPER;
       const env = {
         GIT_TERMINAL_PROMPT: "0",
         ...token !== void 0 && { TELECLAUDE_GIT_TOKEN: token }
       };
-      const cloned = await this.#deps.files.isDirectory(path33.join(dir, ".git"));
+      const cloned = await this.#deps.files.isDirectory(path35.join(dir, ".git"));
       const result = cloned ? await this.#deps.git([...withToken, "fetch", "--prune", "origin"], { cwd: dir, env }) : await this.#deps.git([...withToken, "clone", `https://github.com/${repo}.git`, dir], {
         cwd: work,
         env
@@ -60307,7 +60700,7 @@ __name(settings, "settings");
 // src/runner/setup-system.ts
 var import_grammy2 = __toESM(require_mod2(), 1);
 import { mkdir as mkdir9, open as open7, readFile as readFile15 } from "node:fs/promises";
-import path34 from "node:path";
+import path36 from "node:path";
 import { createInterface as createInterface3 } from "node:readline";
 
 // src/switchboard/telegram.ts
@@ -60458,25 +60851,25 @@ var botApi = {
   }, "getUpdates")
 };
 async function claudeTrusts(dir, home, env) {
-  const file = path34.join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
+  const file = path36.join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
   let projects;
   try {
     projects = JSON.parse(await readFile15(file, "utf8")).projects ?? {};
   } catch {
     return false;
   }
-  for (let folder = path34.resolve(dir); ; folder = path34.dirname(folder)) {
+  for (let folder = path36.resolve(dir); ; folder = path36.dirname(folder)) {
     if (projects[folder]?.hasTrustDialogAccepted === true) {
       return true;
     }
-    if (path34.dirname(folder) === folder) {
+    if (path36.dirname(folder) === folder) {
       return false;
     }
   }
 }
 __name(claudeTrusts, "claudeTrusts");
 async function createPrivate(file, text6) {
-  await mkdir9(path34.dirname(file), { recursive: true, mode: 448 });
+  await mkdir9(path36.dirname(file), { recursive: true, mode: 448 });
   const handle = await open7(file, "wx", 384);
   try {
     await handle.writeFile(text6, "utf8");
@@ -60489,7 +60882,7 @@ __name(createPrivate, "createPrivate");
 // src/runner/share.ts
 var import_yaml11 = __toESM(require_dist(), 1);
 import { chmod as chmod5, chown, mkdir as mkdir10, open as open8, stat as stat10 } from "node:fs/promises";
-import path35 from "node:path";
+import path37 from "node:path";
 var DEFAULT_SHARE_GROUP = "teleclaude";
 var DEFAULT_SHARE_DIR = "/srv/teleclaude";
 function socketName(bot) {
@@ -60519,8 +60912,8 @@ async function share(args, deps) {
     return 1;
   }
   const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path35.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path35.isAbsolute(socket)) {
+  const socket = args.socket ?? bot.share?.socket ?? path37.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path37.isAbsolute(socket)) {
     out("--socket must be an absolute path");
     return 1;
   }
@@ -60528,7 +60921,7 @@ async function share(args, deps) {
     out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
-  const dir = path35.dirname(socket);
+  const dir = path37.dirname(socket);
   const users = args.users ?? bot.share?.users;
   const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
@@ -60595,7 +60988,7 @@ async function share(args, deps) {
     return 1;
   }
   out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path35.dirname(dir);
+  const parent = path37.dirname(dir);
   const parentInfo = await stat10(parent).catch(() => void 0);
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
@@ -60681,7 +61074,7 @@ async function join(args, deps) {
       remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
     };
   } else {
-    if (!path35.isAbsolute(args.socket)) {
+    if (!path37.isAbsolute(args.socket)) {
       out("--socket must be an absolute path");
       return 1;
     }
@@ -60773,7 +61166,7 @@ function relayCommandFor(bot, command3) {
 }
 __name(relayCommandFor, "relayCommandFor");
 async function writeNewConfig(file, text6) {
-  await mkdir10(path35.dirname(file), { recursive: true, mode: 448 });
+  await mkdir10(path37.dirname(file), { recursive: true, mode: 448 });
   const handle = await open8(file, "wx", 384);
   try {
     await handle.writeFile(
@@ -61057,7 +61450,7 @@ async function answerSpawnQuery(deps, value) {
 __name(answerSpawnQuery, "answerSpawnQuery");
 
 // src/runner/spawns.ts
-import path36 from "node:path";
+import path38 from "node:path";
 var NO_SPAWN_FOLDERS = {
   provider: /* @__PURE__ */ __name(() => void 0, "provider"),
   claim: /* @__PURE__ */ __name(async () => void 0, "claim"),
@@ -61087,7 +61480,7 @@ function spawnRecordsOf(value) {
       provider,
       spawnId
     } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path36.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path38.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
     records.push({
@@ -61157,7 +61550,7 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
   }
   const name = await spawnName(
     spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path36.join(context.root, candidate))
+    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path38.join(context.root, candidate))
   );
   const refuseBusy = /* @__PURE__ */ __name(async (dir) => {
     const who = folders.busyElsewhere(await files.realpath(dir));
@@ -61174,14 +61567,14 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
       cwd = context.cwd;
       break;
     case "path":
-      cwd = path36.resolve(folder.path);
+      cwd = path38.resolve(folder.path);
       if (!await files.isDirectory(cwd)) {
         throw new Error(`${cwd} is not a folder here`);
       }
       await refuseBusy(cwd);
       break;
     case "root":
-      cwd = path36.join(context.root, name);
+      cwd = path38.join(context.root, name);
       if (await files.exists(cwd)) {
         throw new Error(`${cwd} is there already; pick another name`);
       }
@@ -61790,20 +62183,62 @@ async function stopAfterTimeout(child, options, deps) {
 }
 __name(stopAfterTimeout, "stopAfterTimeout");
 
+// src/runner/switchboard.ts
+import { spawn as nodeSpawn2 } from "node:child_process";
+var FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"];
+function switchboardCommand(bot, script = switchboardScript()) {
+  return [process.execPath, "--no-deprecation", script, "--bot", bot, "--service"];
+}
+__name(switchboardCommand, "switchboardCommand");
+function runSwitchboard(bot, deps = {}) {
+  const spawn7 = deps.spawn ?? ((command4, args2, env) => nodeSpawn2(command4, args2, { stdio: "inherit", env }));
+  const signals = deps.signals ?? process;
+  const err = deps.err ?? ((line) => process.stderr.write(`${line}
+`));
+  const [command3, ...args] = switchboardCommand(bot);
+  return new Promise((resolve) => {
+    const child = spawn7(command3, args, switchboardEnv(process.env));
+    const forward = /* @__PURE__ */ __name((signal) => {
+      child.kill(signal);
+    }, "forward");
+    for (const signal of FORWARDED_SIGNALS) {
+      signals.on(signal, forward);
+    }
+    const done = /* @__PURE__ */ __name((code) => {
+      for (const signal of FORWARDED_SIGNALS) {
+        signals.off(signal, forward);
+      }
+      resolve(code);
+    }, "done");
+    child.once("error", (error) => {
+      err(`teleclaude switchboard: the switchboard's bundle can't be run: ${error.message}`);
+      done(1);
+    });
+    child.once("exit", (code, signal) => {
+      done(code ?? (signal === null ? 1 : 128 + signalNumber(signal)));
+    });
+  });
+}
+__name(runSwitchboard, "runSwitchboard");
+function signalNumber(signal) {
+  return signal === "SIGTERM" ? 15 : signal === "SIGINT" ? 2 : signal === "SIGHUP" ? 1 : 0;
+}
+__name(signalNumber, "signalNumber");
+
 // src/runner/upgrade.ts
-import path37 from "node:path";
+import path39 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_RUNNER_UPDATED_FROM";
 var RUNNER_PID_ENV = "TELECLAUDE_RUNNER_PID";
 var RESTART_SIGNAL = "SIGUSR2";
 function entryOf(root) {
-  return path37.join(root, "dist", "teleclaude.mjs");
+  return path39.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
   let list5;
   try {
-    list5 = JSON.parse(files.read(path37.join(configDir, "plugins", "installed_plugins.json")));
+    list5 = JSON.parse(files.read(path39.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
@@ -61830,8 +62265,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path37.join(configDir, "plugins", "cache") + path37.sep;
-  return path37.resolve(ownRoot).startsWith(cache);
+  const cache = path39.join(configDir, "plugins", "cache") + path39.sep;
+  return path39.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -61839,7 +62274,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path37.resolve(installed) === path37.resolve(ownRoot)) {
+  if (installed === void 0 || path39.resolve(installed) === path39.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -61909,7 +62344,7 @@ var RunnerRestart = class {
 // src/runner/main.ts
 var readIfFile = /* @__PURE__ */ __name((file) => {
   try {
-    return readFileSync4(file, "utf8");
+    return readFileSync6(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") {
       return void 0;
@@ -61987,7 +62422,7 @@ function stateFile(cwd, spawned) {
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
     (text6) => createHash8("sha256").update(text6).digest("hex")
   );
-  return path38.join(homedir8(), ".local", "state", "teleclaude", `runner-${key}.json`);
+  return path40.join(homedir10(), ".local", "state", "teleclaude", `runner-${key}.json`);
 }
 __name(stateFile, "stateFile");
 async function folderState(dir) {
@@ -62007,7 +62442,7 @@ async function resolvedFolder(dir) {
   try {
     return await realpath3(dir);
   } catch {
-    return path38.resolve(dir);
+    return path40.resolve(dir);
   }
 }
 __name(resolvedFolder, "resolvedFolder");
@@ -62073,7 +62508,7 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text6) {
-    await mkdir11(path38.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir11(path40.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
     await writeFile7(temp, text6, { mode: 384 });
     await rename8(temp, this.#file);
@@ -62085,7 +62520,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path38.join(homedir8(), ".claude");
+  return given !== void 0 && given !== "" ? given : path40.join(homedir10(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -62095,7 +62530,7 @@ async function restartOn(root) {
   const { node, replaced } = await reexecNodePath(
     process.execPath,
     process.env.PATH,
-    wellKnownNodeDirs(homedir8(), process.env)
+    wellKnownNodeDirs(homedir10(), process.env)
   );
   if (replaced) {
     log(`${process.execPath} is gone; running ${entry} with ${node}`);
@@ -62125,7 +62560,7 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path38.join(homedir8(), ".local", "bin", "claude");
+  const local = path40.join(homedir10(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -62140,7 +62575,7 @@ async function runRunner(run5) {
   let effective;
   let configFile;
   try {
-    const config = findRunnerConfig(run5.config, process.cwd(), homedir8(), readIfFile);
+    const config = findRunnerConfig(run5.config, process.cwd(), homedir10(), readIfFile);
     configFile = config?.file;
     if (run5.sandbox !== void 0 || config?.sandbox !== void 0) {
       return await runSandbox(run5, config);
@@ -62182,7 +62617,7 @@ async function runRunner(run5) {
     log
   });
   const target = await resolveTarget(cwd, bot);
-  const name = run5.name ?? (path38.basename(cwd) || "session");
+  const name = run5.name ?? (path40.basename(cwd) || "session");
   const terminals = [];
   for (const other of others) {
     try {
@@ -62273,7 +62708,7 @@ async function runRunner(run5) {
     );
     return 2;
   }
-  const readSettings = /* @__PURE__ */ __name(() => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir8())), "readSettings");
+  const readSettings = /* @__PURE__ */ __name(() => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir10())), "readSettings");
   let codexEnvironment;
   const ownSession = effective.session;
   if (effective.provider === "codex" && ownSession) {
@@ -62705,13 +63140,13 @@ async function runRunner(run5) {
     clean: /* @__PURE__ */ __name((control) => cleanLeftover(leftoverDeps, control), "clean"),
     log
   };
-  const ownRoot = path38.resolve(path38.dirname(fileURLToPath4(import.meta.url)), "..");
+  const ownRoot = path40.resolve(path40.dirname(fileURLToPath4(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   const upgradeFiles = {
-    read: /* @__PURE__ */ __name((file) => readFileSync4(file, "utf8"), "read"),
-    exists: /* @__PURE__ */ __name((file) => existsSync5(file), "exists")
+    read: /* @__PURE__ */ __name((file) => readFileSync6(file, "utf8"), "read"),
+    exists: /* @__PURE__ */ __name((file) => existsSync6(file), "exists")
   };
-  const installation = installHome(homedir8());
+  const installation = installHome(homedir10());
   const standalone = ownRelease(ownRoot, installation) !== void 0;
   if (!updates) {
     debug("plugin updates: off");
@@ -62819,7 +63254,7 @@ async function runRunner(run5) {
           const answer = await answerCustodyQuery(query, {
             ask: /* @__PURE__ */ __name((request) => custodianClient.ask(request), "ask"),
             wait: /* @__PURE__ */ __name((request) => custodianClient.wait(request), "wait"),
-            hasCustody: /* @__PURE__ */ __name(async () => existsSync5(custodyPaths(homedir8()).file), "hasCustody")
+            hasCustody: /* @__PURE__ */ __name(async () => existsSync6(custodyPaths(homedir10()).file), "hasCustody")
           });
           if (custodian2 === void 0) {
             void askAgainForPlans().then(() => modelTools?.check("custody"));
@@ -62899,7 +63334,7 @@ async function runRunner(run5) {
           return "there is no runner config to keep it in: it holds until the runner restarts";
         }
         try {
-          await saveModel({ file: configFile, home: homedir8(), model, provider });
+          await saveModel({ file: configFile, home: homedir10(), model, provider });
         } catch (error) {
           return `not kept in ${configFile}: ${error.message}`;
         }
@@ -63092,7 +63527,7 @@ async function runSandbox(run5, config) {
         `${target.bot.name} has no sandbox profile ${profile} here: give its socket (--socket, socket:)`
       );
     }
-    socket = sandboxSocketPath(target.bot.fileKey, entry, path38.dirname(target.paths.socket));
+    socket = sandboxSocketPath(target.bot.fileKey, entry, path40.dirname(target.paths.socket));
   }
   if (ssh !== void 0 && bot === void 0) {
     throw new RunnerConfigError("over ssh, name the bot (bot: in the config, or --bot)");
@@ -63111,11 +63546,11 @@ async function runSandbox(run5, config) {
     if (controller.signal.aborted) {
       return;
     }
-    const ownRoot = path38.resolve(path38.dirname(script), "..");
+    const ownRoot = path40.resolve(path40.dirname(script), "..");
     restartRoot = (run5.updates === false ? void 0 : upgradeTarget(ownRoot, claudeConfigDir(), {
-      read: /* @__PURE__ */ __name((file) => readFileSync4(file, "utf8"), "read"),
-      exists: /* @__PURE__ */ __name((file) => existsSync5(file), "exists")
-    }) ?? currentTarget(ownRoot, installHome(homedir8()), diskReleaseFiles)) ?? ownRoot;
+      read: /* @__PURE__ */ __name((file) => readFileSync6(file, "utf8"), "read"),
+      exists: /* @__PURE__ */ __name((file) => existsSync6(file), "exists")
+    }) ?? currentTarget(ownRoot, installHome(homedir10()), diskReleaseFiles)) ?? ownRoot;
     log(`${RESTART_SIGNAL}: restarting once the sessions' turns end`);
     controller.abort();
   });
@@ -63207,7 +63642,7 @@ async function runSandbox(run5, config) {
       profile,
       ...creator !== void 0 && { creator },
       ...bot !== void 0 && { bot },
-      workspace: run5.workspace ?? given?.workspace ?? path38.join(process.cwd(), "workspace"),
+      workspace: run5.workspace ?? given?.workspace ?? path40.join(process.cwd(), "workspace"),
       ...given?.contents !== void 0 && {
         contents: {
           checkout: given.contents,
@@ -63215,7 +63650,7 @@ async function runSandbox(run5, config) {
         }
       },
       claude: resolveClaude(run5.claude ?? config?.claude),
-      pluginDir: path38.resolve(path38.dirname(script), ".."),
+      pluginDir: path40.resolve(path40.dirname(script), ".."),
       credentialHelper: /* @__PURE__ */ __name((name) => `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`, "credentialHelper"),
       tokensRoot: gitTokensRoot(runtimeDir()),
       ...shell !== void 0 && { shell },
@@ -63239,7 +63674,7 @@ async function runSandbox(run5, config) {
 __name(runSandbox, "runSandbox");
 function attachByRunner(common, spec, talk) {
   const bundle = fileURLToPath4(import.meta.url);
-  const ctlScript = path38.join(path38.dirname(bundle), "ctl.mjs");
+  const ctlScript = path40.join(path40.dirname(bundle), "ctl.mjs");
   const botOf4 = /* @__PURE__ */ __name((bot, target, roles2) => ({
     bot,
     roles: roles2,
@@ -63630,6 +64065,8 @@ async function commandTracing(parsed) {
       break;
     case "envoy":
       return void 0;
+    case "switchboard":
+      return void 0;
     case "mcp": {
       if (parsed.mcp.action === "list") {
         return void 0;
@@ -63791,7 +64228,7 @@ ${parsed.usage ?? USAGE}
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "mcp": {
-      const ctlScript = path38.join(path38.dirname(fileURLToPath4(import.meta.url)), "ctl.mjs");
+      const ctlScript = path40.join(path40.dirname(fileURLToPath4(import.meta.url)), "ctl.mjs");
       const ctl = /* @__PURE__ */ __name((session) => ctlRunner(ctlScript, session, () => tracer.currentContext()), "ctl");
       const write = /* @__PURE__ */ __name((line) => process.stdout.write(`${line}
 `), "write");
@@ -63844,6 +64281,9 @@ ${parsed.usage ?? USAGE}
       });
     case "envoy":
       return runEnvoyCommand(parsed.args);
+    case "switchboard":
+      process.noDeprecation = true;
+      return runSwitchboard(parsed.bot);
     case "migrate":
       return migrate(parsed.migrate, migrateDeps());
     case "join": {
@@ -63879,7 +64319,7 @@ ${parsed.usage ?? USAGE}
 }
 __name(command2, "command");
 function serviceDeps() {
-  const home = homedir8();
+  const home = homedir10();
   const readText = /* @__PURE__ */ __name(async (file) => {
     try {
       return await readFile16(file, "utf8");
@@ -63914,7 +64354,7 @@ function serviceDeps() {
       }
     }, "exists"),
     writeFile: /* @__PURE__ */ __name(async (file, text6) => {
-      await mkdir11(path38.dirname(file), { recursive: true });
+      await mkdir11(path40.dirname(file), { recursive: true });
       await writeFile7(file, text6, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
@@ -63945,10 +64385,10 @@ function serviceDeps() {
       launcherText: await readText(launcherPath(home))
     }), "teleclaudeCommand"),
     claudePath: /* @__PURE__ */ __name(async () => {
-      const local = path38.join(home, ".local", "bin", "claude");
+      const local = path40.join(home, ".local", "bin", "claude");
       return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
     }, "claudePath"),
-    nodeDir: /* @__PURE__ */ __name(async () => path38.dirname(await nodePath()), "nodeDir"),
+    nodeDir: /* @__PURE__ */ __name(async () => path40.dirname(await nodePath()), "nodeDir"),
     loadConfig: /* @__PURE__ */ __name((file) => {
       const config = findRunnerConfig(file, process.cwd(), home, readIfFile);
       return {
@@ -63958,6 +64398,39 @@ function serviceDeps() {
     }, "loadConfig"),
     ...process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo },
     setUpCodex: /* @__PURE__ */ __name((dryRun) => setUpCodex(proxyDeps(), dryRun), "setUpCodex"),
+    switchboardBot: /* @__PURE__ */ __name(async (name) => {
+      const config = await loadConfig(defaultConfigPath());
+      const invalid = invalidBotError(config, name);
+      if (invalid !== void 0) {
+        throw invalid;
+      }
+      const bot = config.bots.get(name);
+      if (bot === void 0) {
+        throw new Error(
+          `no bot "${name}" is configured; configured: ${[...config.bots.keys()].join(", ")}`
+        );
+      }
+      if (bot.remote !== void 0) {
+        throw new Error(`${name} is a remote bot: its switchboard is its owner's to run`);
+      }
+      return { name: bot.name, fileKey: bot.fileKey };
+    }, "switchboardBot"),
+    handOver: /* @__PURE__ */ __name(async (name) => {
+      const config = await loadConfig(defaultConfigPath());
+      const bot = config.bots.get(name);
+      if (bot === void 0) {
+        return `no bot ${name}: nothing to hand over`;
+      }
+      try {
+        const outcome = await restartSwitchboard(botPaths(bot.fileKey), {
+          sessionId: "ctl",
+          reason: "handing over to its service"
+        });
+        return outcome.stopped === "not-running" ? `no switchboard of ${name} was running` : `the switchboard of ${name} that was running stopped (${outcome.stopped}); the service takes over`;
+      } catch (error) {
+        return `the running switchboard of ${name} did not stop (${error.message}); the service takes over once it exits`;
+      }
+    }, "handOver"),
     out: /* @__PURE__ */ __name((text6) => process.stdout.write(text6), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err")
@@ -64057,7 +64530,7 @@ function proxyDeps(fetcher = fetch) {
         return found;
       }
       for (const dir of extraDirs) {
-        const candidate = path38.join(dir, name);
+        const candidate = path40.join(dir, name);
         if (isExecutable(candidate)) {
           return candidate;
         }
@@ -64078,7 +64551,7 @@ function proxyDeps(fetcher = fetch) {
     }, "download"),
     sha256: /* @__PURE__ */ __name(async (file) => createHash8("sha256").update(await readFile16(file)).digest("hex"), "sha256"),
     writePrivate: /* @__PURE__ */ __name(async (file, text6) => {
-      await mkdir11(path38.dirname(file), { recursive: true, mode: 448 });
+      await mkdir11(path40.dirname(file), { recursive: true, mode: 448 });
       await writeFile7(file, text6, { mode: 384 });
       await chmod6(file, 384);
     }, "writePrivate"),

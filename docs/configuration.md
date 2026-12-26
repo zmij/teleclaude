@@ -383,6 +383,12 @@ switchboard: # optional: how the switchboard process starts, see docs/troublesho
   scope: true # Linux with systemd: its own transient scope, so service restarts don't stop it; false: start it directly
 ```
 
+Once started, a switchboard stays up whether or not a session is attached; it stops only when
+asked to restart, when a session on a newer build replaces it, or when it is stopped. To have it
+started at boot or login, with no session, run it as a service: [A bot without
+sessions](running-as-a-service.md#a-bot-without-sessions). A service's switchboard ignores
+`scope`: it runs in its service.
+
 ### Alerts
 
 ```yaml

@@ -892,8 +892,8 @@ connect; `users:` narrows that to named users.
   in memory until one of the owner's (or a trusted user's) sessions attaches. A trusted user's
   sessions pick and are picked like the owner's own. Every change of the role is logged with the
   sessions on both sides and the reason.
-- **Staying up:** a switchboard with `share:` doesn't exit when idle; other users' sessions can't start
-  it again.
+- **Staying up:** no switchboard exits when idle, which matters most here: other users' sessions
+  can't start it again (its owner can run it as a service: `teleclaude service install --switchboard`).
 - **Setup:** `teleclaude share <bot>` (the owner: group, folder, config lines, the running switchboard,
   the other users' steps) and `teleclaude join <bot> --socket <path>` (a session user: the remote
   bot in a new config, or the lines to add, and a connection check); `doctor` checks both sides.

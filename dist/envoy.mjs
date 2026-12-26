@@ -20728,11 +20728,19 @@ async function connectOrStart(options) {
 `, {
     mode: 384
   }).catch(() => void 0), "note");
+  if (options.startNote !== void 0) {
+    await note2(options.startNote);
+  }
   let scoped = options.scopeUnit !== void 0;
-  const logStart = scoped ? await logSize(options.logPath) : 0;
-  let current = await start(
-    scoped ? scopeCommand(options.scopeUnit, options.command) : options.command
-  );
+  let logStart = 0;
+  const startOwn = /* @__PURE__ */ __name(async () => {
+    logStart = scoped ? await logSize(options.logPath) : 0;
+    return start(
+      scoped ? scopeCommand(options.scopeUnit, options.command) : options.command
+    );
+  }, "startOwn");
+  let viaService = options.serviceStart !== void 0 && options.serviceStart.length > 0;
+  let current = viaService ? await start(options.serviceStart) : await startOwn();
   const fallBack = /* @__PURE__ */ __name(async (why) => {
     scoped = false;
     await note2(`could not start ${what} in ${options.scopeUnit} (${why}); starting it directly`);
@@ -20747,6 +20755,14 @@ async function connectOrStart(options) {
     } catch {
     }
     const exited = current.exited;
+    if (viaService && exited !== void 0 && exited.code !== 0) {
+      viaService = false;
+      await note2(
+        `could not start ${what} through its service (${exited.spawnError ?? `${options.serviceStart[0]} exited with code ${exited.code}`}); starting it directly`
+      );
+      current = await startOwn();
+      continue;
+    }
     if (exited !== void 0 && exited.code !== 0 && !existing) {
       if (scoped && exited.spawnError !== void 0) {
         await fallBack(exited.spawnError);
@@ -21295,6 +21311,23 @@ var init_config_edit = __esm({
   }
 });
 
+// src/shared/upgrade.ts
+var init_upgrade = __esm({
+  "src/shared/upgrade.ts"() {
+    "use strict";
+    init_version();
+  }
+});
+
+// src/shared/installed-builds.ts
+var init_installed_builds = __esm({
+  "src/shared/installed-builds.ts"() {
+    "use strict";
+    init_upgrade();
+    init_version();
+  }
+});
+
 // src/shared/restart.ts
 var init_restart = __esm({
   "src/shared/restart.ts"() {
@@ -21333,6 +21366,13 @@ var init_ssh_relay = __esm({
   }
 });
 
+// src/shared/switchboard-service.ts
+var init_switchboard_service = __esm({
+  "src/shared/switchboard-service.ts"() {
+    "use strict";
+  }
+});
+
 // src/shared/switchboard.ts
 function targetPaths(bot) {
   const paths = botPaths(bot.fileKey);
@@ -21344,6 +21384,7 @@ var init_switchboard = __esm({
     "use strict";
     init_client();
     init_config();
+    init_installed_builds();
     init_launcher();
     init_legacy_names();
     init_paths();
@@ -21352,6 +21393,8 @@ var init_switchboard = __esm({
     init_share();
     init_ssh_relay();
     init_switchboard_env();
+    init_switchboard_service();
+    init_version();
     init_widgets();
     __name(targetPaths, "targetPaths");
     MAX_INSTRUCTIONS_BYTES = 64 * 1024;

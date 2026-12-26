@@ -984,6 +984,11 @@ the file in parts, then delete it.
 
 ## When something is wrong
 
+- A sending tool (`send`, `send_media`, `edit`, `forward`, `poll`, ...) that "gave no answer, so it
+  is not known whether it went out" did not fail: the switchboard may have sent it, or may still be
+  sending it (a large album takes a while). Don't send it again straight away: read the chat's
+  latest messages with `history` (for example `last: 5`) a little later, and send again only if it
+  is not there, so the chat doesn't get it twice.
 - "No switchboard is running" or a send fails: the session may be detached (after a disconnect, or a
   takeover by another live session under this identity; a switchboard restart, a plugin reload or a restart of this session re-attaches by
   itself, with your tag, delegation and widget-handler changes, unless another session took over

@@ -46640,11 +46640,19 @@ async function connectOrStart(options) {
 `, {
     mode: 384
   }).catch(() => void 0), "note");
+  if (options.startNote !== void 0) {
+    await note2(options.startNote);
+  }
   let scoped = options.scopeUnit !== void 0;
-  const logStart = scoped ? await logSize(options.logPath) : 0;
-  let current = await start(
-    scoped ? scopeCommand(options.scopeUnit, options.command) : options.command
-  );
+  let logStart = 0;
+  const startOwn = /* @__PURE__ */ __name(async () => {
+    logStart = scoped ? await logSize(options.logPath) : 0;
+    return start(
+      scoped ? scopeCommand(options.scopeUnit, options.command) : options.command
+    );
+  }, "startOwn");
+  let viaService = options.serviceStart !== void 0 && options.serviceStart.length > 0;
+  let current = viaService ? await start(options.serviceStart) : await startOwn();
   const fallBack = /* @__PURE__ */ __name(async (why) => {
     scoped = false;
     await note2(`could not start ${what} in ${options.scopeUnit} (${why}); starting it directly`);
@@ -46659,6 +46667,14 @@ async function connectOrStart(options) {
     } catch {
     }
     const exited = current.exited;
+    if (viaService && exited !== void 0 && exited.code !== 0) {
+      viaService = false;
+      await note2(
+        `could not start ${what} through its service (${exited.spawnError ?? `${options.serviceStart[0]} exited with code ${exited.code}`}); starting it directly`
+      );
+      current = await startOwn();
+      continue;
+    }
     if (exited !== void 0 && exited.code !== 0 && !existing) {
       if (scoped && exited.spawnError !== void 0) {
         await fallBack(exited.spawnError);
@@ -50751,15 +50767,22 @@ export async function connect(options = {}) {
     url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
     return url.href;
   };
-  const relay = { ws: undefined, opening: undefined, rooms: new Map(), queue: Promise.resolve(), pending: undefined, backoff: 1000, limits: undefined };
+  // relay.current is the socket being opened or open: events from any other
+  // (an old one still closing) are ignored.
+  const relay = { ws: undefined, current: undefined, opening: undefined, rooms: new Map(), queue: Promise.resolve(), pending: undefined, backoff: 1000, limits: undefined };
   const RTC_KEY = "_tc_rtc";
   const byteLength = (text) => new TextEncoder().encode(text).length;
   const relayOpen = () => {
     if (relay.ws && relay.ws.readyState === 1) return Promise.resolve(relay.ws);
     if (relay.opening) return relay.opening;
+    // The open socket is going (its close event not here yet): it ends now,
+    // for the rooms on it to rejoin over the next one.
+    if (relay.ws) relayClosed(relay.ws, 1006, "dropped");
+    const ws = new WebSocket(relayUrl());
+    relay.current = ws;
     relay.opening = new Promise((resolve, reject) => {
-      const ws = new WebSocket(relayUrl());
       ws.onopen = () => {
+        if (relay.current !== ws) return;
         relay.ws = ws;
         relay.opening = undefined;
         relay.backoff = 1000;
@@ -50767,7 +50790,13 @@ export async function connect(options = {}) {
       };
       ws.onerror = () => {};
       ws.onclose = (event) => {
-        if (relay.opening && relay.ws !== ws) {
+        if (relay.current !== ws) {
+          // Replaced while opening: its promise is no one's any more.
+          reject(new AppError("unavailable", 0, "the relay connection was replaced"));
+          return;
+        }
+        if (relay.ws !== ws) {
+          relay.current = undefined;
           relay.opening = undefined;
           reject(new AppError("unavailable", 0, "the relay refused the connection"));
           return;
@@ -50775,11 +50804,13 @@ export async function connect(options = {}) {
         relayClosed(ws, event.code, event.reason);
       };
       ws.onmessage = (event) => {
+        if (relay.current !== ws) return;
         let message;
         try { message = JSON.parse(event.data); } catch (_error) { return; }
         relayMessage(message);
       };
     });
+    relay.opening.catch(() => {});
     return relay.opening;
   };
   const relayMessage = (message) => {
@@ -50809,24 +50840,27 @@ export async function connect(options = {}) {
     else if (message.t === "closed") room._closed(message.reason);
   };
   // The socket went: every room still wanted rejoins (after a back-off), but
-  // for the reasons that end it (the app gone, access lost).
+  // for the reasons that end it (the app gone, access lost). A room still
+  // joining is left to its own admission, which this closing refuses.
   const relayClosed = (ws, code, reason) => {
     if (relay.ws !== ws) return;
     relay.ws = undefined;
+    if (relay.current === ws) relay.current = undefined;
     if (relay.pending) {
       relay.pending.reject(new AppError("unavailable", 0, "the relay connection closed"));
       relay.pending = undefined;
     }
     const final = code === 4003;
-    for (const room of [...relay.rooms.values()]) {
+    const joined = [...relay.rooms.values()].filter((room) => room.state !== "connecting");
+    for (const room of joined) {
       if (final) room._closed(reason || "access");
       else room._state("reconnecting", { reason: reason || "dropped" });
     }
-    if (!final && relay.rooms.size > 0) {
+    if (!final && joined.length > 0) {
       const wait = relay.backoff;
       relay.backoff = Math.min(relay.backoff * 2, 30000);
       setTimeout(() => {
-        for (const room of [...relay.rooms.values()]) room._rejoin();
+        for (const room of joined) room._rejoin();
       }, wait);
     }
   };
@@ -50846,8 +50880,12 @@ export async function connect(options = {}) {
     const messageListeners = new Set();
     const presenceListeners = new Set();
     const stateListeners = new Set();
-    const rtcListeners = new Set();
-    const call = (listeners, ...args) => {
+    // direct(): the running attempts by the peer's connection, and what a
+    // peer signalled before direct() was called for it (its latest offer and
+    // what followed it, one slot per peer, gone with the peer's connection),
+    // and, offering, how the last attempt with each peer ended.
+    const rtc = { attempts: new Map(), pending: new Map(), decided: new Map() };
+    const call =(listeners, ...args) => {
       for (const listener of [...listeners]) {
         try { listener(...args); } catch (_error) { /* a listener's own failure */ }
       }
@@ -50863,7 +50901,7 @@ export async function connect(options = {}) {
       connected: [],
       state: "connecting",
       send(data, target = {}) {
-        if (room.state !== "open" || !relay.ws) {
+        if ((room.state !== "open" && room.state !== "rejoined") || !relay.ws) {
           room._state("error", { code: "not_connected" });
           return false;
         }
@@ -50896,22 +50934,44 @@ export async function connect(options = {}) {
         relay.rooms.delete(name);
         if (relay.ws && relay.ws.readyState === 1) relay.ws.send(JSON.stringify({ t: "leave", group: name }));
         room._state("closed", { reason: "left" });
-        if (relay.rooms.size === 0 && relay.ws) relay.ws.close(1000, "done");
+        if (relay.rooms.size === 0 && relay.current) {
+          // Done with the socket: it is no one's from now, whatever it still says.
+          const ws = relay.current;
+          relay.ws = undefined;
+          relay.current = undefined;
+          relay.opening = undefined;
+          ws.close(1000, "done");
+        }
       },
       // A direct WebRTC connection to one of the room's connections, signalled
-      // through the room; falls back to the relay when it doesn't connect in time.
+      // through the room; the relay when it doesn't connect in time.
       direct(peer, directOptions = {}) {
-        return direct(room, peer, directOptions, rtcListeners);
+        const running = rtc.attempts.get(peer);
+        if (running) return running.promise;
+        return direct(room, peer, directOptions, rtc);
       },
+      // The room's connections as the relay lists them ({user, conn, since}).
+      _connections: [],
       _message(message) {
         const data = message.d;
-        if (data && typeof data === "object" && data[RTC_KEY] !== undefined && message.from && message.from.conn) {
-          call(rtcListeners, data[RTC_KEY], message.from);
+        const from = message.from;
+        if (data && typeof data === "object" && data[RTC_KEY] !== undefined && from && from.conn) {
+          const payload = data[RTC_KEY];
+          const attempt = rtc.attempts.get(from.conn);
+          if (payload && typeof payload === "object" && payload.ask) answerAsk(room, rtc, payload, from);
+          else if (attempt) attempt.handle(payload, from);
+          else keepSignal(rtc.pending, payload, from);
           return;
         }
-        call(messageListeners, data, message.from);
+        call(messageListeners, data, from);
       },
       _presence(connections) {
+        room._connections = connections || [];
+        for (const kept of [rtc.pending, rtc.decided]) {
+          for (const conn of [...kept.keys()]) {
+            if (!room._connections.some((each) => each.conn === conn)) kept.delete(conn);
+          }
+        }
         room.connected = peopleOf(connections);
         call(presenceListeners, room.connected);
       },
@@ -50956,6 +51016,10 @@ export async function connect(options = {}) {
       relay.rooms.set(name, room);
       const admitted = await relayAdmit(name, answer.ticket);
       room.self = { user: admitted.user, conn: admitted.conn };
+      // Signalling kept for the old connection is for no one now.
+      rtc.pending.clear();
+      rtc.decided.clear();
+      room._connections = admitted.connections || [];
       room.connected = peopleOf(admitted.connections);
       room.state = "open";
       call(presenceListeners, room.connected);
@@ -50975,86 +51039,354 @@ export async function connect(options = {}) {
     }
     return [...people.values()];
   };
-  // WebRTC through the room's signalling, with the relay as the fallback: the
-  // smaller connection id offers; both sides agree on the same transport.
-  const direct = (room, peer, directOptions, rtcListeners) =>
-    new Promise((resolve) => {
-      const viaRelay = () => {
-        const listeners = new Set();
-        const stop = room.onMessage((data, from) => {
-          if (from && from.conn === peer) for (const listener of [...listeners]) listener(data);
-        });
-        return {
-          kind: "relay",
-          send: (data) => room.send(data, { conn: peer }),
-          onMessage(callback) { listeners.add(callback); return () => listeners.delete(callback); },
-          close() { stop(); listeners.clear(); },
-        };
-      };
-      const Peer = globalThis.RTCPeerConnection;
-      if (!Peer || !room.self) {
-        resolve(viaRelay());
+  // direct() (docs/apps.md#rooms). The smaller connection id offers, and it
+  // alone decides: webrtc when its data channel opens within timeoutMs, told
+  // as the channel's first frame; the relay otherwise, told through the room.
+  // The other side follows; it never decides by its own clock once it heard an
+  // offer, and asks again every timeoutMs while no decision came. Signalling:
+  // {id, description}, {id, candidate}, {id, decide: "relay"}, {id, ask: true}.
+  // The channel's frames: {c: "webrtc"} (the decision), {d: data}.
+  const keepSignal = (pending, payload, from) => {
+    if (!payload || typeof payload !== "object" || typeof payload.id !== "string") return;
+    const slot = pending.get(from.conn);
+    if (payload.description && payload.description.type === "offer") {
+      pending.set(from.conn, { id: payload.id, from, items: [payload] });
+    } else if (slot && slot.id === payload.id) {
+      if (payload.decide !== undefined) pending.delete(from.conn);
+      else if (payload.candidate) slot.items.push(payload);
+    }
+  };
+  // The answering side asks for a decision it never got (lost, say, to a rate
+  // limit): an attempt that is over was the relay unless its channel opened.
+  const answerAsk = (room, rtc, payload, from) => {
+    if (typeof payload.id !== "string") return;
+    const running = rtc.attempts.get(from.conn);
+    if (running && running.id === payload.id) return;
+    const last = rtc.decided.get(from.conn);
+    if (last && last.id === payload.id && last.kind === "webrtc") return;
+    quietSend(room, { [RTC_KEY]: { id: payload.id, decide: "relay" } }, from.conn);
+  };
+  // Signalling goes only while it can (no error states for the app's onState).
+  const quietSend = (room, data, conn) => {
+    if (room.state !== "open" && room.state !== "rejoined") return false;
+    if (!room._connections.some((each) => each.conn === conn)) return false;
+    return room.send(data, { conn });
+  };
+  const attemptId = () =>
+    globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+  // A transport's end, told once to its onClose listeners (later ones hear it at once).
+  const endings = () => {
+    const listeners = new Set();
+    let reason;
+    const tell = (callback) => {
+      try { callback({ reason }); } catch (_error) { /* a listener's own failure */ }
+    };
+    return {
+      get ended() { return reason !== undefined; },
+      on(callback) {
+        if (reason !== undefined) {
+          queueMicrotask(() => tell(callback));
+          return () => {};
+        }
+        listeners.add(callback);
+        return () => listeners.delete(callback);
+      },
+      end(why, quiet) {
+        if (reason !== undefined) return;
+        reason = why;
+        const all = [...listeners];
+        listeners.clear();
+        if (!quiet) for (const callback of all) tell(callback);
+      },
+    };
+  };
+  // The relay to the peer's page; when that page reconnects (a new connection
+  // id), to its person's newest connection in the room.
+  const relayTransport = (room, peer, peerUser) => {
+    const ends = endings();
+    const listeners = new Set();
+    let conn = peer;
+    const here = (each) => room._connections.some((connection) => connection.conn === each);
+    const follow = () => {
+      if (peerUser === undefined || here(conn)) return;
+      let newest;
+      for (const connection of room._connections) {
+        if (connection.user === peerUser && (!newest || connection.since > newest.since)) newest = connection;
+      }
+      if (newest) conn = newest.conn;
+    };
+    const stops = [
+      room.onMessage((data, from) => {
+        if (!from || from.conn === undefined) return;
+        if (from.conn !== conn) {
+          if (peerUser === undefined || from.user !== peerUser || here(conn)) return;
+          conn = from.conn;
+        }
+        for (const listener of [...listeners]) {
+          try { listener(data); } catch (_error) { /* a listener's own failure */ }
+        }
+      }),
+      room.onPresence(follow),
+      room.onState((state, detail) => {
+        if (state === "closed") end(detail.reason || "closed");
+      }),
+    ];
+    const end = (reason, quiet) => {
+      if (ends.ended) return;
+      for (const stop of stops) stop();
+      listeners.clear();
+      ends.end(reason, quiet);
+    };
+    if (room.state === "closed") end("closed");
+    return {
+      kind: "relay",
+      get open() { return !ends.ended; },
+      get peer() { return conn; },
+      send(data) {
+        if (ends.ended) return false;
+        follow();
+        return room.send(data, { conn });
+      },
+      onMessage(callback) { listeners.add(callback); return () => listeners.delete(callback); },
+      onClose(callback) { return ends.on(callback); },
+      close() { end("local", true); },
+    };
+  };
+  // A data channel: its end (closed, the connection failed, a send that
+  // failed) is told on onClose; send never throws.
+  const channelTransport = (pc, channel, peer, onControl) => {
+    const ends = endings();
+    const listeners = new Set();
+    const end = (reason, quiet) => {
+      if (ends.ended) return;
+      listeners.clear();
+      try { pc.close(); } catch (_error) { /* closed already */ }
+      ends.end(reason, quiet);
+    };
+    channel.onmessage = (event) => {
+      let frame;
+      try { frame = JSON.parse(event.data); } catch (_error) { return; }
+      if (!frame || typeof frame !== "object") return;
+      if (frame.c !== undefined) {
+        onControl(frame.c);
         return;
       }
-      const pc = new Peer({ iceServers: directOptions.iceServers || [] });
+      if (!("d" in frame)) return;
+      for (const listener of [...listeners]) {
+        try { listener(frame.d); } catch (_error) { /* a listener's own failure */ }
+      }
+    };
+    channel.onclose = () => end("closed");
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") end("failed");
+      else if (pc.connectionState === "closed") end("closed");
+    };
+    const sendFrame = (frame) => {
+      if (ends.ended) return false;
+      if (channel.readyState !== "open") {
+        end("closed");
+        return false;
+      }
+      let text;
+      try { text = JSON.stringify(frame); } catch (_error) { return false; }
+      try {
+        channel.send(text);
+        return true;
+      } catch (_error) {
+        end("send_failed");
+        return false;
+      }
+    };
+    return {
+      sendFrame,
+      end,
+      ends,
+      api: {
+        kind: "webrtc",
+        get open() { return !ends.ended; },
+        get peer() { return peer; },
+        send: (data) => sendFrame({ d: data === undefined ? null : data }),
+        onMessage(callback) { listeners.add(callback); return () => listeners.delete(callback); },
+        onClose(callback) { return ends.on(callback); },
+        close() { end("local", true); },
+      },
+    };
+  };
+  const direct = (room, peer, directOptions, rtc) => {
+    let handle = () => {};
+    let id;
+    const attempt = {
+      get id() { return id; },
+      handle: (payload, from) => handle(payload, from),
+    };
+    attempt.promise = new Promise((resolve) => {
+      const seen = room._connections.find((connection) => connection.conn === peer);
+      let peerUser = seen ? seen.user : undefined;
+      const Peer = globalThis.RTCPeerConnection;
+      if (!Peer || !room.self || !seen) {
+        // No WebRTC here, or the peer isn't in the room: the other side, if
+        // it offers, gets no answer and decides for the relay at its deadline.
+        resolve(relayTransport(room, peer, peerUser));
+        return;
+      }
       const offering = room.self.conn < peer;
+      const timeoutMs = directOptions.timeoutMs || 5000;
+      let pc;
+      let ops = Promise.resolve();
       let settled = false;
-      const signal = (payload) => room.send({ [RTC_KEY]: payload }, { conn: peer });
-      const listener = (payload, from) => {
-        if (from.conn !== peer) return;
-        (async () => {
-          if (payload.description) {
-            await pc.setRemoteDescription(payload.description);
-            if (payload.description.type === "offer") {
-              await pc.setLocalDescription(await pc.createAnswer());
-              signal({ description: pc.localDescription });
-            }
-          } else if (payload.candidate) {
-            await pc.addIceCandidate(payload.candidate);
-          }
-        })().catch(() => {});
-      };
-      rtcListeners.add(listener);
+      let channelOpen = false;
+      let timer;
+      const stops = [];
+      const signal = (payload) => quietSend(room, { [RTC_KEY]: { id, ...payload } }, peer);
       const finish = (transport) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        rtcListeners.delete(listener);
-        if (transport.kind === "relay") {
-          try { pc.close(); } catch (_error) { /* closed already */ }
-        }
+        rtc.attempts.delete(peer);
+        if (offering) rtc.decided.set(peer, { id, kind: transport.kind });
+        for (const stop of stops) stop();
         resolve(transport);
       };
-      const timer = setTimeout(() => finish(viaRelay()), directOptions.timeoutMs || 5000);
-      pc.onicecandidate = (event) => {
-        if (event.candidate) signal({ candidate: event.candidate });
+      const closePc = () => {
+        if (pc) {
+          try { pc.close(); } catch (_error) { /* closed already */ }
+        }
       };
-      const useChannel = (channel) => {
+      const toRelay = () => {
+        if (settled) return;
+        closePc();
+        finish(relayTransport(room, peer, peerUser));
+      };
+      // The offerer's decision for the relay, told to the other side.
+      const decideRelay = () => {
+        if (settled) return;
+        signal({ decide: "relay" });
+        toRelay();
+      };
+      // Steps on one connection, in order (a candidate needs the description first).
+      const run = (step) => {
+        const current = pc;
+        ops = ops.then(() => (current === pc && !settled ? step(current) : undefined)).catch(() => {});
+      };
+      // A connection's own candidates go after its description (the other
+      // side can't add one before it).
+      const makePc = () => {
+        const made = new Peer({ iceServers: directOptions.iceServers || [] });
+        const early = [];
+        made.described = (description) => {
+          if (made !== pc || settled) return;
+          signal({ description });
+          made.described = undefined;
+          for (const candidate of early.splice(0)) signal({ candidate });
+        };
+        made.onicecandidate = (event) => {
+          if (!event.candidate || made !== pc || settled) return;
+          if (made.described) early.push(event.candidate);
+          else signal({ candidate: event.candidate });
+        };
+        return made;
+      };
+      const useChannel = (channel, owner) => {
+        const transport = channelTransport(owner, channel, peer, (control) => {
+          if (!offering && control === "webrtc" && owner === pc) finish(transport.api);
+        });
+        // Closed before the decision: the relay (the offerer decided so, or will).
+        transport.ends.on(() => {
+          if (owner !== pc) return;
+          if (offering) decideRelay();
+          else toRelay();
+        });
         channel.onopen = () => {
-          const listeners = new Set();
-          channel.onmessage = (event) => {
-            let data;
-            try { data = JSON.parse(event.data); } catch (_error) { return; }
-            for (const each of [...listeners]) each(data);
-          };
-          finish({
-            kind: "webrtc",
-            send: (data) => { channel.send(JSON.stringify(data)); return true; },
-            onMessage(callback) { listeners.add(callback); return () => listeners.delete(callback); },
-            close() { listeners.clear(); try { pc.close(); } catch (_error) { /* closed already */ } },
-          });
+          if (settled || owner !== pc) {
+            transport.end("superseded", true);
+            return;
+          }
+          if (!offering) {
+            channelOpen = true;
+            return;
+          }
+          if (transport.sendFrame({ c: "webrtc" })) finish(transport.api);
+          else decideRelay();
         };
       };
+      // Answering, once an offer came: asks again every timeoutMs until decided.
+      const askLater = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (settled) return;
+          signal({ ask: true });
+          askLater();
+        }, timeoutMs);
+      };
+      handle = (payload, from) => {
+        if (!payload || typeof payload !== "object" || typeof payload.id !== "string") return;
+        if (from && from.user !== undefined) peerUser = from.user;
+        if (offering) {
+          if (payload.id !== id) return;
+          if (payload.description && payload.description.type === "answer") {
+            run((current) => current.setRemoteDescription(payload.description));
+          } else if (payload.candidate) {
+            run((current) => current.addIceCandidate(payload.candidate));
+          }
+          return;
+        }
+        if (payload.description && payload.description.type === "offer") {
+          if (payload.id !== id) {
+            // A new offer (the first, or the offerer started again).
+            closePc();
+            id = payload.id;
+            channelOpen = false;
+            pc = makePc();
+            const owner = pc;
+            owner.ondatachannel = (event) => useChannel(event.channel, owner);
+            askLater();
+          }
+          run(async (current) => {
+            await current.setRemoteDescription(payload.description);
+            await current.setLocalDescription(await current.createAnswer());
+            if (current.described) current.described(current.localDescription);
+          });
+          return;
+        }
+        if (payload.id !== id) return;
+        if (payload.candidate) run((current) => current.addIceCandidate(payload.candidate));
+        else if (payload.decide === "relay") toRelay();
+      };
+      rtc.attempts.set(peer, attempt);
+      // The peer's page went, or this one lost the relay: the relay (which
+      // follows the peer's next connection). The other side sees this one go
+      // and does the same. A channel already open waits for the decision on it.
+      stops.push(
+        room.onPresence(() => {
+          if (!room._connections.some((connection) => connection.conn === peer)) toRelay();
+        }),
+        room.onState((state) => {
+          if (state === "closed" || (state === "reconnecting" && !channelOpen)) toRelay();
+        }),
+      );
       if (offering) {
-        useChannel(pc.createDataChannel("tc"));
-        pc.createOffer()
-          .then((offer) => pc.setLocalDescription(offer))
-          .then(() => signal({ description: pc.localDescription }))
-          .catch(() => finish(viaRelay()));
+        id = attemptId();
+        rtc.pending.delete(peer);
+        timer = setTimeout(decideRelay, timeoutMs);
+        pc = makePc();
+        const owner = pc;
+        useChannel(owner.createDataChannel("tc"), owner);
+        owner
+          .createOffer()
+          .then((offer) => owner.setLocalDescription(offer))
+          .then(() => {
+            if (owner.described) owner.described(owner.localDescription);
+          })
+          .catch(() => decideRelay());
       } else {
-        pc.ondatachannel = (event) => useChannel(event.channel);
+        timer = setTimeout(toRelay, timeoutMs);
+        const slot = rtc.pending.get(peer);
+        rtc.pending.delete(peer);
+        if (slot) for (const item of slot.items) handle(item, slot.from);
       }
     });
+    return attempt.promise;
+  };
   app.rooms = {
     async join(name, joinOptions = {}) {
       const existing = relay.rooms.get(name);
@@ -51257,11 +51589,27 @@ export type RoomSender = { user: number; conn: string } | { app: true };
  */
 export type RoomState = "open" | "reconnecting" | "rejoined" | "closed" | "error";
 
-/** A transport to one connection of a room: WebRTC when it connected, the relay otherwise. */
+/**
+ * A transport to one connection of a room: WebRTC when it connected, the relay
+ * otherwise. Both sides always get the same kind: the side with the smaller
+ * connection id decides, and the other follows.
+ */
 export interface DirectChannel {
   readonly kind: "webrtc" | "relay";
+  /** False once it ended (onClose told why): send then returns false. */
+  readonly open: boolean;
+  /** The peer's connection now: the relay follows the peer's page when it reconnects. */
+  readonly peer: string;
+  /** Never throws: false when it can't go (a relay send also says why on the room's onState). */
   send(data: unknown): boolean;
   onMessage(callback: (data: unknown) => void): () => void;
+  /**
+   * Once, when it ends by itself: webrtc with closed (either side closed it,
+   * or the network went), failed (the connection failed) or send_failed; relay
+   * when the room closes for the page (the room's reason). Not for close().
+   * Call direct() again for a new one.
+   */
+  onClose(callback: (detail: { reason: string }) => void): () => void;
   close(): void;
 }
 
@@ -51287,8 +51635,10 @@ export interface AppRoom {
   close(): void;
   /**
    * A direct WebRTC data channel to one of the room's connections, signalled
-   * through the room, with STUN servers of the app's choosing; the relay when it
-   * doesn't connect within timeoutMs (default 5000) or the WebView has no WebRTC.
+   * through the room, with STUN servers of the app's choosing (iceServers:
+   * none unless given); the relay when it doesn't connect within timeoutMs
+   * (default 5000) or the WebView has no WebRTC. Both pages call it for each
+   * other, early: an offer that came first waits for the call.
    */
   direct(conn: string, options?: { iceServers?: RTCIceServer[]; timeoutMs?: number }): Promise<DirectChannel>;
 }
@@ -83927,7 +84277,6 @@ var SwitchboardServer = class {
   #options;
   #server;
   #nextConnection = 1;
-  #idleTimer;
   /**
    * Messages for the front desk held while it is out of usage limits and no
    * capable session has headroom (#225, step 6); they go to the front desk
@@ -84171,7 +84520,6 @@ var SwitchboardServer = class {
       });
     });
     await chmod6(socketPath, 384);
-    this.#armIdleTimer();
     this.#armGuidanceTimer();
   }
   /** Looks for edited role instruction files now and then, when the bot's roles name any (#255). */
@@ -84190,8 +84538,6 @@ var SwitchboardServer = class {
   }
   /** Stops accepting connections and closes the open ones. */
   async close() {
-    clearTimeout(this.#idleTimer);
-    this.#idleTimer = void 0;
     clearInterval(this.#guidanceTimer);
     this.#guidanceTimer = void 0;
     clearTimeout(this.#resetTimer?.timer);
@@ -88170,7 +88516,6 @@ var SwitchboardServer = class {
         this.#unanswered.forget(sessionId);
       }
       this.#checkCommands();
-      this.#armIdleTimer();
     });
   }
   async #handle(connection, value) {
@@ -89918,8 +90263,6 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "bad-request", error2);
           return;
         }
-        clearTimeout(this.#idleTimer);
-        this.#idleTimer = void 0;
         this.#write(connection, { type: "response", id, ok: true });
         await this.#apply(effects);
         return;
@@ -95801,18 +96144,6 @@ var SwitchboardServer = class {
       }
     }
     return Object.keys(given).length === 0 ? event : { ...event, roleInstructions: given };
-  }
-  #armIdleTimer() {
-    if (this.#closing || this.#attachments.size > 0 || this.#idleTimer !== void 0 || !this.#server.listening) {
-      return;
-    }
-    this.#idleTimer = setTimeout(() => {
-      this.#idleTimer = void 0;
-      if (this.#attachments.size === 0) {
-        this.#options.onIdle();
-      }
-    }, this.#options.idleTimeoutMs);
-    this.#idleTimer.unref();
   }
   #log(line) {
     this.#options.log?.(line);
@@ -113618,6 +113949,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       ...permissions.pending > 0 && { pendingPermissions: permissions.pending },
       ...bot.permissionRelay && { permissionRelay: true },
       ...deps.scope !== void 0 && { scope: deps.scope },
+      ...deps.service === true && { service: true },
       ...webhooks !== void 0 && {
         watches: [
           ...webhooks !== void 0 ? [webhooks.describe()] : [],
@@ -114443,12 +114775,6 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       updateMenus();
     }, "onRunnerCommandsChange"),
     transcription: /* @__PURE__ */ __name(() => transcription.state(), "transcription"),
-    idleTimeoutMs: deps.idleTimeoutMs,
-    onIdle: /* @__PURE__ */ __name(() => {
-      if (bot.setupMode || (bot.jobs?.size ?? 0) === 0 && timers.count() === 0) {
-        deps.onIdle();
-      }
-    }, "onIdle"),
     ...deps.onShutdown !== void 0 && { onShutdown: deps.onShutdown },
     log: log2
   });
@@ -114675,16 +115001,19 @@ function setupModeReason(botName2) {
 __name(setupModeReason, "setupModeReason");
 
 // src/switchboard/main.ts
-var DEFAULT_IDLE_TIMEOUT_S = 15 * 60;
+var LOCK_RETRY_MS = 5e3;
 var { values } = parseArgs({
   options: {
     bot: { type: "string" },
     config: { type: "string" },
+    // Accepted and ignored: the switchboard no longer exits when idle.
     "idle-timeout": { type: "string" },
-    foreground: { type: "boolean" }
+    foreground: { type: "boolean" },
+    service: { type: "boolean" }
   }
 });
-if (!values.foreground) {
+var asService = values.service === true;
+if (!values.foreground && !asService) {
   detachFromParent();
 }
 var botName = values.bot ?? "";
@@ -114715,12 +115044,7 @@ function commandSdk() {
 __name(commandSdk, "commandSdk");
 async function main() {
   if (botName === "") {
-    log("usage: switchboard --bot <name> [--config <path>] [--idle-timeout <seconds>]");
-    return 2;
-  }
-  const idleTimeoutS = Number(values["idle-timeout"] ?? DEFAULT_IDLE_TIMEOUT_S);
-  if (!Number.isFinite(idleTimeoutS) || idleTimeoutS <= 0) {
-    log("--idle-timeout must be a positive number of seconds");
+    log("usage: switchboard --bot <name> [--config <path>] [--foreground] [--service]");
     return 2;
   }
   const config = await loadConfig(values.config ?? defaultConfigPath());
@@ -114775,6 +115099,12 @@ async function main() {
   }).child("switchboard");
   log = logger.line;
   logger.info("switchboard.start", "switchboard starting", { version: pluginVersion() });
+  if (values["idle-timeout"] !== void 0) {
+    logger.warn(
+      "switchboard.deprecated",
+      "--idle-timeout is ignored: the switchboard no longer exits when no session is attached"
+    );
+  }
   for (const warning of warningsFor(config, bot.name)) {
     logger.warn("config.unknown-key", warning);
   }
@@ -114827,11 +115157,35 @@ async function main() {
       `could not stop the old sidecar: ${error2.message}`
     );
   }
-  const lock = await acquireLock(paths.lock, { isServing: /* @__PURE__ */ __name(() => socketIsServing(paths.socket), "isServing") });
-  if (lock === void 0) {
+  const takeLock = /* @__PURE__ */ __name(() => acquireLock(paths.lock, { isServing: /* @__PURE__ */ __name(() => socketIsServing(paths.socket), "isServing") }), "takeLock");
+  let lock = await takeLock();
+  if (lock === void 0 && !asService) {
     logger.info("switchboard.duplicate", "another switchboard serves this bot; exiting");
     return 0;
   }
+  if (lock === void 0) {
+    logger.info(
+      "switchboard.duplicate",
+      "another switchboard serves this bot; taking over once it exits"
+    );
+    let stop = false;
+    const giveUp = /* @__PURE__ */ __name(() => {
+      stop = true;
+    }, "giveUp");
+    process.once("SIGTERM", giveUp);
+    process.once("SIGINT", giveUp);
+    while (lock === void 0 && !stop) {
+      await new Promise((resolve2) => setTimeout(resolve2, LOCK_RETRY_MS));
+      lock = stop ? void 0 : await takeLock();
+    }
+    process.off("SIGTERM", giveUp);
+    process.off("SIGINT", giveUp);
+    if (lock === void 0) {
+      return 0;
+    }
+    logger.info("switchboard.takeover", "the other switchboard exited; taking over");
+  }
+  const held = lock;
   try {
     await rm17(paths.socket, { force: true });
     const store = MessageStore.open(storePath(bot.fileKey));
@@ -114848,10 +115202,11 @@ async function main() {
     }
     logger.info(
       "switchboard.scope",
-      scope3 === void 0 ? "running without a scope of its own" : `running in ${scope3}`
+      asService ? "running as its service" : scope3 === void 0 ? "running without a scope of its own" : `running in ${scope3}`
     );
     const switchboard = await startSwitchboard({
       ...scope3 !== void 0 && { scope: scope3 },
+      ...asService && { service: true },
       bot,
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
         environment: bot.environment,
@@ -114862,14 +115217,6 @@ async function main() {
       socketPath: paths.socket,
       // Read in either mode, for what a webhook run left undone.
       updateLogFile: updateLogPath(dataDir(), bot.fileKey),
-      idleTimeoutMs: idleTimeoutS * 1e3,
-      onIdle: /* @__PURE__ */ __name(() => {
-        if (bot.share !== void 0) {
-          return;
-        }
-        logger.info("switchboard.idle", "no sessions; exiting");
-        shutdown();
-      }, "onIdle"),
       onShutdown: /* @__PURE__ */ __name((by, reason) => {
         logger.info("switchboard.shutdown", "restart requested; exiting", {
           by,
@@ -114891,7 +115238,7 @@ async function main() {
     await rm17(paths.socket, { force: true });
     return 0;
   } finally {
-    await lock.release();
+    await held.release();
   }
 }
 __name(main, "main");
