@@ -67,6 +67,26 @@ describe("formatStatus", () => {
     expect(elsewhere).toContain("Webhook: Telegram delivers the bot's updates elsewhere");
   });
 
+  it("says when the bot is a tenant, with its router's root", () => {
+    const tenant = {
+      polling: true,
+      attached: true,
+      apiRoot: "https://router.example.test",
+      tenant: true,
+    } as unknown as StatusResult;
+    expect(formatStatus({ bot: "b", running: true, status: tenant }, undefined, NOW)).toContain(
+      "This bot is a tenant: its Bot API calls go to its router at https://router.example.test",
+    );
+    const own = { polling: true, attached: true, apiRoot: "https://botapi.example.test" };
+    expect(
+      formatStatus(
+        { bot: "b", running: true, status: own as unknown as StatusResult },
+        undefined,
+        NOW,
+      ),
+    ).toContain("Bot API calls go to https://botapi.example.test (telegram.api-root)");
+  });
+
   it("names the connected session when it is another", () => {
     const status = { polling: false, attached: false, attachedLabel: "other" } as StatusResult;
     const text = formatStatus({ bot: "b", running: true, status }, undefined, NOW);

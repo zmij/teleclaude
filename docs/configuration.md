@@ -60,7 +60,7 @@ top-level keys at the top of the file.
 ```yaml
 telegram: # one entry per bot; the name: letters, digits, _ and -
   my_bot:
-    api-key: "123456789:AA..." # required: the bot token
+    api-key: "123456789:AA..." # required: the bot token (a tenant's key for a tenant; see "A tenant of a router" below)
     owner-id: 123456789 # your numeric Telegram user ID; left out: setup mode (tells people their id)
     settings: ~/src/bot-settings/my_bot.yaml # optional: the bot's other settings in a file of their own (e.g. in a git repository); no api-key there; see "Settings files" below
 ```
@@ -91,7 +91,7 @@ default-bot: my_bot # optional: the bot for projects not listed (not needed with
 ### Settings files
 
 - **Settings files:** `settings:` points a bot to a YAML file with any of the bot's keys except
-  `api-key`, `webhooks` and `extensions.github` (and `settings`), so they can live in a git repository while the token stays in
+  `api-key`, `webhooks`, `extensions.github` and `telegram.api-root` (and `settings`), so they can live in a git repository while the token stays in
   `config.yaml`. A relative `settings:` path resolves against `config.yaml`'s folder, and relative
   paths inside the file (`delegate.instructions`, a tag's `instructions-file`, a command's
   `photo` and `handler.dir`, `transcribe.venv`) against the settings file's own folder. A key may be set in
@@ -773,6 +773,40 @@ telegram:
   answered, and one a stop left unhandled is handled at the next start. The config is refused
   without `webhooks.public-url`. Back to `poll`, the switchboard removes the webhook before it
   polls (what Telegram holds stays pending). A change takes a restart.
+
+### A tenant of a router
+
+```yaml
+telegram:
+  my_bot:
+    api-key: "t_acme_…" # the tenant's key from its router, where the bot token would be
+    telegram:
+      api-root: https://router.example.com # optional: the Bot API's root URL; default https://api.telegram.org; config.yaml only (never a settings file)
+```
+
+- `telegram.api-root`: where every Bot API call and file download goes:
+  `<api-root>/bot<api-key>/<method>` and `<api-root>/file/bot<api-key>/<path>` (on the test server
+  with `test/` after the key, as Telegram's). By default Telegram's own,
+  `https://api.telegram.org`. A bot whose switchboard is a **tenant** of a multi-tenant bot has its
+  router's address here and the tenant's key as `api-key`; see
+  [the tenants design](design/tenants.md). `telegram.updates` works the same: `poll` takes the
+  updates from the router with `getUpdates`, `webhook` subscribes with `setWebhook` at the router,
+  which answers both for the tenant.
+- The URL is `https`, or `http` to this machine only (`127.0.0.1` and the rest of `127.0.0.0/8`,
+  `::1`, `localhost`), such as the local end of an SSH tunnel to the router: the key travels with
+  every call, so anywhere else it must be encrypted. No user or password, query or fragment, no
+  `.` or `..` path segments, no trailing slash; a path is allowed (`https://example.com/router`).
+  It may be set only in `config.yaml`, never in a settings file, since it decides where the key is
+  sent.
+- `api-key` is then a bot token, or a tenant's key: `t_<tenant>_<random>`, the random part at least
+  43 base64url characters (256 bits). A tenant's key without `api-root` is refused, so it is never
+  sent to Telegram. The key is kept as the token is: never logged, shown or passed to sessions.
+- `status` and `doctor` show the api root and whether the bot is a tenant, never the key. A change
+  takes a restart.
+- What a tenant can't do yet, without the bot token: Mini Apps check Telegram's launch data with
+  the key, so their launches fail until the router signs them again for the tenant (the
+  switchboard logs a warning at start when a tenant has `apps:`); `teleclaude setup` leaves
+  tenants alone; bots a tenant manages still call Telegram with their own tokens.
 
 ### Mini Apps and GitHub routes
 

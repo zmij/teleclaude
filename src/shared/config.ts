@@ -238,6 +238,25 @@ export function botFileKey(environment: BotEnvironment, name: string): string {
 
 export const TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 
+/** Where a bot's Bot API calls go unless `telegram.api-root` names another root. */
+export const DEFAULT_API_ROOT = "https://api.telegram.org";
+
+/**
+ * A tenant's key, given by its router (docs/design/tenants.md#keys): `t_<tenant>_<random>`,
+ * the random part 256 bits in base64url. It goes where the bot token would.
+ */
+export const TENANT_KEY = /^t_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{43,}$/;
+
+/** Where the bot's Bot API calls go: `telegram.api-root`, else Telegram's own. */
+export function apiRootOf(bot: { telegram?: TelegramSettings }): string {
+  return bot.telegram?.apiRoot ?? DEFAULT_API_ROOT;
+}
+
+/** Whether the bot is a tenant of a router: its api-key is a tenant's key, not a bot token. */
+export function isTenant(bot: { token: Secret }): boolean {
+  return TENANT_KEY.test(bot.token.reveal());
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** How old an arriving message may be before it counts as backlog, when the config sets none. */
@@ -1838,8 +1857,22 @@ function parseConfigBody(
                 `${where}: permission-relay-timeout`,
               );
         const token = bot["api-key"];
-        if (typeof token !== "string" || !TOKEN.test(token.trim())) {
+        if (typeof token !== "string") {
           throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+        }
+        if (TENANT_KEY.test(token.trim())) {
+          // A tenant's key is good only at its router: never sent to Telegram itself.
+          if (telegramSettings?.apiRoot === undefined) {
+            throw new ConfigError(
+              `${where}: api-key is a tenant's key; set telegram.api-root to its router's address`,
+            );
+          }
+        } else if (!TOKEN.test(token.trim())) {
+          throw new ConfigError(
+            telegramSettings?.apiRoot === undefined
+              ? `${where}: api-key must be a bot token as issued by BotFather`
+              : `${where}: api-key must be a bot token as issued by BotFather, or a tenant's key from its router (t_<tenant>_<random>)`,
+          );
         }
         // Without owner-id the bot starts in setup mode and tells people their id.
         const ownerId = bot["owner-id"] ?? 0;
@@ -4815,19 +4848,70 @@ export type UpdatesMode = "poll" | "webhook";
 /** A bot's `telegram:` section. */
 export interface TelegramSettings {
   updates: UpdatesMode;
+  /**
+   * The Bot API's root URL (`api-root`), when it is not Telegram's own
+   * ({@link DEFAULT_API_ROOT}): a router's for a tenant (docs/design/tenants.md).
+   * No trailing slash.
+   */
+  apiRoot?: string;
 }
 
-/** `telegram:` in a bot's section: `updates: poll | webhook`. */
+/** `telegram:` in a bot's section: `updates: poll | webhook`, `api-root`. */
 function parseTelegramSettings(value: unknown, where: string): TelegramSettings {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["updates"], where);
+  rejectUnknownKeys(map, ["updates", "api-root"], where);
   const updates = map.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
       `${where}.updates must be poll (the long poll, the default) or webhook (Telegram delivers to the webhook listener)`,
     );
   }
-  return { updates };
+  const apiRoot =
+    map["api-root"] === undefined || map["api-root"] === null
+      ? undefined
+      : parseApiRoot(map["api-root"], `${where}.api-root`);
+  return { updates, ...(apiRoot !== undefined && apiRoot !== DEFAULT_API_ROOT && { apiRoot }) };
+}
+
+/**
+ * `telegram.api-root`: an https URL (http only to a loopback address, such as
+ * an SSH tunnel's local end), with no credentials, query or fragment, no `.`
+ * or `..` path segments and no trailing slash. The bot's key is sent there
+ * with every call.
+ */
+export function parseApiRoot(value: unknown, where: string): string {
+  const text = typeof value === "string" ? value.trim() : undefined;
+  const match =
+    text === undefined
+      ? null
+      : /^(https?):\/\/([A-Za-z0-9.-]+|\[::1\])(:\d{1,5})?((?:\/[A-Za-z0-9._~-]+)*)$/.exec(text);
+  const segments = match?.[4]?.split("/").slice(1) ?? [];
+  const port = match?.[3] === undefined ? undefined : Number(match[3].slice(1));
+  if (
+    text === undefined ||
+    match === null ||
+    segments.some((segment) => segment === "." || segment === "..") ||
+    (port !== undefined && (port < 1 || port > 65535))
+  ) {
+    throw new ConfigError(
+      `${where} must be the Bot API's root URL, such as https://router.example.com or http://127.0.0.1:8481 (https, or http to this machine only; no user, query or trailing slash)`,
+    );
+  }
+  const host = (match[2] as string).toLowerCase();
+  if (match[1] === "http" && !isLoopbackHost(host)) {
+    throw new ConfigError(
+      `${where}: http only to this machine (127.0.0.1, ::1 or localhost, such as an SSH tunnel's end); the bot's key is sent with every call, so use https anywhere else`,
+    );
+  }
+  return text;
+}
+
+function isLoopbackHost(host: string): boolean {
+  return (
+    LOOPBACK_HOSTS.includes(host) ||
+    host === "[::1]" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
 }
 
 const APPS_KEYS = [
@@ -5887,6 +5971,17 @@ function withSettings(
   for (const key of Object.keys(values)) {
     if (SECRET_BOT_KEYS.includes(key)) {
       throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
+    }
+    if (
+      key === "telegram" &&
+      values.telegram !== null &&
+      typeof values.telegram === "object" &&
+      Object.hasOwn(values.telegram, "api-root")
+    ) {
+      // The api root is where the bot's key goes: only the private config file names it.
+      throw new ConfigError(
+        `${file}: telegram.api-root may not be in a settings file (the bot's key is sent there); keep telegram: in ${source}`,
+      );
     }
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);
