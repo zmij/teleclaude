@@ -374,6 +374,37 @@ describe("doctor", () => {
     expect(report.checks.some((entry) => entry.bot === "test:newbot")).toBe(false);
   });
 
+  it("shows a tenant's api root, never its key, and names the router in a refusal", async () => {
+    const key = `t_acme_${"k".repeat(43)}`;
+    const config = [
+      "telegram:",
+      "  tenant:",
+      `    api-key: "${key}"`,
+      "    owner-id: 42",
+      "    telegram: { api-root: https://router.example.test }",
+      "",
+    ].join("\n");
+    const report = await runDoctor(
+      await deps({
+        configFile: await writeConfig(config),
+        only: "tenant",
+        ask: async () => ({
+          status: { registered: false, attached: false, polling: false },
+          botError: `401: Unauthorized (https://router.example.test/bot${key}/getMe)`,
+        }),
+      }),
+    );
+    expect(check(report, "api root", "tenant")).toMatchObject({
+      status: "pass",
+      detail: "a tenant: Bot API calls go to its router at https://router.example.test",
+    });
+    expect(check(report, "telegram", "tenant")).toMatchObject({
+      status: "fail",
+      hint: expect.stringMatching(/the router refused the tenant's key/),
+    });
+    expect(JSON.stringify(report)).not.toContain(key);
+  });
+
   it("fails an unknown bot name", async () => {
     const report = await runDoctor(await deps({ only: "ghost" }));
     expect(check(report, "bot")).toMatchObject({ status: "fail" });
@@ -402,6 +433,11 @@ describe("doctor", () => {
     expect(redact(`x ${FAKE_TOKEN} y`)).toBe("x <redacted> y");
     expect(redact(`https://api.telegram.org/bot${FAKE_TOKEN}/getMe`)).toBe(
       "https://api.telegram.org/bot<redacted>/getMe",
+    );
+    const key = `t_acme_${"k".repeat(43)}`;
+    expect(redact(`x ${key} y`)).toBe("x <redacted> y");
+    expect(redact(`http://127.0.0.1:8481/bot${key}/getMe`)).toBe(
+      "http://127.0.0.1:8481/bot<redacted>/getMe",
     );
   });
 

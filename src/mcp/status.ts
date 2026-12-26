@@ -61,6 +61,13 @@ export function formatStatus(
   if (status?.environment === "test") {
     lines.push("This bot is on Telegram's test server.");
   }
+  if (status?.tenant === true) {
+    lines.push(
+      `This bot is a tenant: its Bot API calls go to its router at ${status.apiRoot ?? "(unknown)"}, with the tenant's key (docs/design/tenants.md).`,
+    );
+  } else if (status?.apiRoot !== undefined) {
+    lines.push(`Bot API calls go to ${status.apiRoot} (telegram.api-root), not Telegram's own.`);
+  }
   if (status?.service === true) {
     lines.push(
       "The switchboard runs as its service (teleclaude service install --switchboard): started at boot or login and again when it exits, whether or not a session is attached.",

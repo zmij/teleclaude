@@ -11,7 +11,7 @@ import type {
   ReactionType,
 } from "grammy/types";
 import { BOOST_SOURCES, type BoostSource } from "../shared/boosts.js";
-import type { BotEnvironment, Secret } from "../shared/config.js";
+import { type BotEnvironment, DEFAULT_API_ROOT, type Secret } from "../shared/config.js";
 import { splitFormatted, type TgEntity } from "../shared/format.js";
 import type { JoinLink, JoinPerson } from "../shared/join-source.js";
 import type { BotSettings, GroupInfo, MySettings } from "../shared/protocol.js";
@@ -679,20 +679,28 @@ export class Telegram implements TelegramPort {
   #handed: HandedUpdates | undefined;
 
   readonly #environment: BotEnvironment;
+  /** Where every call and file download goes (`telegram.api-root`): Telegram's, or a router's. */
+  readonly #apiRoot: string;
 
   constructor(
     token: Secret,
     log: (line: string) => void,
     options: {
       environment?: BotEnvironment;
+      /** The Bot API's root URL, no trailing slash; Telegram's own by default. */
+      apiRoot?: string;
       fetch?: typeof fetch;
       telemetry?: SwitchboardTelemetry;
     } = {},
   ) {
     this.#token = token;
     this.#environment = options.environment ?? "production";
+    this.#apiRoot = options.apiRoot ?? DEFAULT_API_ROOT;
     this.#fetch = options.fetch ?? fetch;
-    this.#api = new Api(token.reveal(), clientOptions(this.#environment, options.fetch).client);
+    this.#api = new Api(
+      token.reveal(),
+      clientOptions(this.#environment, options.fetch, this.#apiRoot).client,
+    );
     this.#api.config.use(this.#observe);
     this.#log = log;
     this.#telemetry = options.telemetry;
@@ -776,7 +784,7 @@ export class Telegram implements TelegramPort {
     }
     // The URL holds the token: it never goes into an error or a log line.
     const response = await this.#fetch(
-      fileDownloadUrl(this.#token.reveal(), file.file_path, this.#environment),
+      fileDownloadUrl(this.#token.reveal(), file.file_path, this.#environment, this.#apiRoot),
     ).catch(() => {
       throw new Error("could not reach Telegram to download the file");
     });
@@ -1289,7 +1297,11 @@ export class Telegram implements TelegramPort {
     // A grammY Bot cannot be started twice, so each polling run gets its own.
     const bot = new Bot(
       this.#token.reveal(),
-      clientOptions(this.#environment, this.#fetch === fetch ? undefined : this.#fetch),
+      clientOptions(
+        this.#environment,
+        this.#fetch === fetch ? undefined : this.#fetch,
+        this.#apiRoot,
+      ),
     );
     bot.api.config.use(this.#observe);
     bot.use((ctx, next) => {
@@ -1827,13 +1839,11 @@ function sentId(sent: SentLike, ephemeral: EphemeralSend | undefined): number {
 }
 
 /**
- * grammY client options for a bot's environment: the test server's Bot API is
- * the same host with `/test/` after the token (grammY builds that itself).
- */
-/**
  * Calls a Bot API method as another bot (a bot this one manages), with its
  * token. The method name comes from teleclaude's own code, never from Telegram
- * or a session; grammY's errors name the method, never the token.
+ * or a session; grammY's errors name the method, never the token. A managed
+ * bot is a bot of its own on Telegram, so its calls go to Telegram's Bot API
+ * even when the manager is a tenant: a router holds only its own bot's token.
  */
 export async function callApiAs(
   token: Secret,
@@ -1891,13 +1901,21 @@ export async function callRaw(
   return call.call(api.raw, params);
 }
 
+/**
+ * grammY client options for a bot's environment and Bot API root: calls go to
+ * `<apiRoot>/bot<token>/<method>`, and on the test server `/test/` follows the
+ * token (grammY builds that itself). A tenant's root is its router's
+ * (`telegram.api-root`, docs/design/tenants.md), with its key for the token.
+ */
 export function clientOptions(
   environment: BotEnvironment,
   customFetch?: typeof fetch,
-): { client: { environment: "prod" | "test"; fetch?: typeof fetch } } {
+  apiRoot: string = DEFAULT_API_ROOT,
+): { client: { environment: "prod" | "test"; apiRoot: string; fetch?: typeof fetch } } {
   return {
     client: {
       environment: environment === "test" ? "test" : "prod",
+      apiRoot,
       // biome-ignore lint/suspicious/noExplicitAny: grammY types its fetch as node-fetch's; ours is the global one.
       ...(customFetch !== undefined && { fetch: customFetch as any }),
     },
@@ -1905,17 +1923,18 @@ export function clientOptions(
 }
 
 /**
- * Where a file is downloaded from; it holds the token, so it never goes into
- * an error or a log line. On the test server, file paths get the same
- * `test/` prefix as methods.
+ * Where a file is downloaded from, `<apiRoot>/file/bot<token>/<path>`; it holds
+ * the token, so it never goes into an error or a log line. On the test server,
+ * file paths get the same `test/` prefix as methods.
  */
 export function fileDownloadUrl(
   token: string,
   filePath: string,
   environment: BotEnvironment,
+  apiRoot: string = DEFAULT_API_ROOT,
 ): string {
   const prefix = environment === "test" ? "test/" : "";
-  return `https://api.telegram.org/file/bot${token}/${prefix}${filePath}`;
+  return `${apiRoot}/file/bot${token}/${prefix}${filePath}`;
 }
 
 /**

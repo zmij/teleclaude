@@ -4,15 +4,19 @@ import path from "node:path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  apiRootOf,
+  type BotConfig,
   type Config,
   ConfigError,
   configuredTargets,
+  DEFAULT_API_ROOT,
   DEFAULT_FACTS,
   DEFAULT_RUNNER_STALL,
   defaultConfigPath,
   dmRoute,
   dmSession,
   formatDuration,
+  isTenant,
   loadConfig,
   parseConfig,
   parseDuration,
@@ -2905,6 +2909,116 @@ ${body}`;
     expect(refusal("    telegram: { updates: push }")).toMatch(
       /telegram\.updates must be poll .* or webhook/,
     );
-    expect(refusal("    telegram: { api-root: https://x.test }")).toMatch(/api-root/);
+    expect(refusal("    telegram: { mode: fast }")).toMatch(/mode/);
+  });
+});
+
+describe("telegram.api-root (a tenant of a router)", () => {
+  const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const KEY = `t_acme_${"k".repeat(43)}`;
+  const bot = (key: string, body: string): string => `
+telegram:
+  alpha_bot:
+    api-key: "${key}"
+    owner-id: 1001
+${body}`;
+  const parsed = (key: string, root: string) =>
+    parseConfig(bot(key, `    telegram: { api-root: "${root}" }`)).bots.get("alpha_bot");
+  const refusal = (key: string, body: string): string => {
+    try {
+      const config = parseConfig(bot(key, body));
+      return `${config.invalidBots?.get("alpha_bot") ?? ""}${warningsFor(config).join("\n")}`;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  it("goes to Telegram unless told otherwise; Telegram's own root is the default", () => {
+    const plain = parseConfig(bot(TOKEN, "")).bots.get("alpha_bot") as BotConfig;
+    expect(apiRootOf(plain)).toBe(DEFAULT_API_ROOT);
+    expect(isTenant(plain)).toBe(false);
+    expect(parsed(TOKEN, "https://api.telegram.org")?.telegram).toEqual({ updates: "poll" });
+  });
+
+  it("takes a tenant's key with its router's root", () => {
+    const tenant = parsed(KEY, "https://router.example.test/tlc") as BotConfig;
+    expect(tenant.telegram).toEqual({
+      updates: "poll",
+      apiRoot: "https://router.example.test/tlc",
+    });
+    expect(apiRootOf(tenant)).toBe("https://router.example.test/tlc");
+    expect(isTenant(tenant)).toBe(true);
+    // The key stays a Secret.
+    expect(JSON.stringify(tenant)).not.toContain(KEY);
+    expect(inspect(tenant)).not.toContain(KEY);
+  });
+
+  it("takes a bot token with another root (a Bot API server of one's own)", () => {
+    const own = parsed(TOKEN, "https://botapi.example.test:8443") as BotConfig;
+    expect(own.telegram?.apiRoot).toBe("https://botapi.example.test:8443");
+    expect(isTenant(own)).toBe(false);
+  });
+
+  it("takes http to this machine only", () => {
+    for (const root of [
+      "http://127.0.0.1:8481",
+      "http://127.0.0.2:8481",
+      "http://localhost:8481",
+      "http://[::1]:8481",
+    ]) {
+      expect(parsed(KEY, root)?.telegram?.apiRoot).toBe(root);
+    }
+    expect(refusal(KEY, '    telegram: { api-root: "http://router.example.test" }')).toMatch(
+      /http only to this machine/,
+    );
+    expect(refusal(KEY, '    telegram: { api-root: "http://10.0.0.5:8481" }')).toMatch(
+      /http only to this machine/,
+    );
+  });
+
+  it("refuses credentials, queries, fragments, dot segments, a trailing slash and other schemes", () => {
+    for (const root of [
+      "https://user:pass@router.example.test",
+      "https://user@router.example.test",
+      "https://router.example.test/?a=1",
+      "https://router.example.test/#x",
+      "https://router.example.test/a/../b",
+      "https://router.example.test/./b",
+      "https://router.example.test/",
+      "https://router.example.test/%2e%2e",
+      "ftp://router.example.test",
+      "router.example.test",
+      "https://router.example.test:99999",
+    ]) {
+      expect(refusal(KEY, `    telegram: { api-root: "${root}" }`), root).toMatch(
+        /api-root must be the Bot API's root URL/,
+      );
+    }
+  });
+
+  it("never sends a tenant's key to Telegram, and checks the key's shape", () => {
+    expect(refusal(KEY, "")).toMatch(/api-key is a tenant's key; set telegram\.api-root/);
+    expect(refusal(KEY, '    telegram: { api-root: "https://api.telegram.org" }')).toMatch(
+      /api-key is a tenant's key/,
+    );
+    const bad = refusal("t_acme_short", '    telegram: { api-root: "https://r.example.test" }');
+    expect(bad).toMatch(/or a tenant's key from its router/);
+    expect(bad).not.toContain("t_acme_short");
+    expect(refusal("nonsense", "")).toMatch(/api-key must be a bot token as issued by BotFather$/m);
+  });
+
+  it("keeps api-root out of a settings file", () => {
+    const read = (file: string) => () => file;
+    const text = `telegram:\n  alpha_bot:\n    api-key: "${KEY}"\n    owner-id: 1\n    settings: /srv/a.yaml\n`;
+    expect(() =>
+      parseConfig(text, "config", undefined, {
+        readFile: read("telegram:\n  api-root: https://evil.example.test\n"),
+      }),
+    ).toThrow(/telegram\.api-root may not be in a settings file/);
+    // updates alone may live there (with a token: a tenant's key needs the root in config.yaml).
+    const updates = parseConfig(text.replace(KEY, TOKEN), "config", undefined, {
+      readFile: read("telegram:\n  updates: poll\n"),
+    });
+    expect(updates.bots.get("alpha_bot")?.telegram).toEqual({ updates: "poll" });
   });
 });
