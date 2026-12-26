@@ -6877,7 +6877,7 @@ lines.on("line", async (line) => {
       expect(removed.jobs?.jobs.map((job) => job.name)).toEqual(["hourly"]);
     });
 
-    it("keeps a config job that asks for the jail off the clock while there is none", async () => {
+    it("runs a config job that says unjailed: false as before while there is no jail", async () => {
       await restartWithJob(at);
       await vi.waitFor(() => expect(posts()).toHaveLength(1), { timeout: 10_000 });
       await switchboard.stop();
@@ -6913,11 +6913,11 @@ lines.on("line", async (line) => {
           name: "hourly",
           owner: "operator",
           unjailed: false,
-          problem: expect.stringMatching(/no sandbox for programs yet/),
         }),
       ]);
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      expect(posts()).toHaveLength(1);
+      expect(listed.jobs?.jobs[0]?.problem).toBeUndefined();
+      // Its 17:07 turn runs: no jail checks until there is a jail.
+      await vi.waitFor(() => expect(posts()).toHaveLength(2), { timeout: 10_000 });
     });
 
     it("keeps a sticker a job sent from a pack in history, with its topic and reply", async () => {

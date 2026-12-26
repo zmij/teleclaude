@@ -67,7 +67,7 @@ import {
   type TextFormat,
   type TgEntity,
 } from "../shared/format.js";
-import { formatJobsReport, type JobsReport, type JobView } from "../shared/jobs.js";
+import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { describeJoinSource } from "../shared/join-source.js";
 import { modelCallTokens } from "../shared/model-call-tokens.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, type OneShotLinkSpec } from "../shared/one-shot-links.js";
@@ -109,11 +109,9 @@ import {
   type JobOwner,
   type JobProgram,
   type JobsAction,
-  NO_JAIL,
   ownerKey,
   parseJobsAction,
   programLabel,
-  runsUnjailed,
 } from "../shared/store-jobs.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
@@ -277,7 +275,7 @@ import {
   type MessageStore,
   type StoredButton,
 } from "./store.js";
-import { idleJobView, type JobActor, StoreJobs } from "./store-jobs.js";
+import { type JobActor, StoreJobs } from "./store-jobs.js";
 import { AccessRequests, StrangerGate } from "./strangers.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
@@ -8876,32 +8874,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // Scheduled jobs (docs/jobs.md): programs of the owner's, run by the clock. None in setup mode.
   const jobs = new Map(bot.setupMode ? [] : (bot.jobs ?? []));
   // The clock's jobs: the config's, and the sandbox profiles' scheduled digests (#409).
-  // The jobs made at runtime are added to it by `storeJobs` below. The jail's rule is one for
-  // both (docs/jobs.md#owners-and-the-jail): a config job is the operator's, unjailed unless
-  // it says `unjailed: false`; a jailed one waits off the clock while there is no jail.
+  // The jobs made at runtime are added to it by `storeJobs` below. Both kinds follow one model
+  // (docs/jobs.md#owners-and-the-jail): a config job is the operator's; its `unjailed` is kept
+  // and shown, with no effect on running until there is a jail.
   const OPERATOR: JobOwner = { kind: "operator" };
   const clockJobs = new Map<string, ClockJob>();
-  const jailedConfigJobs: JobView[] = [];
   for (const [name, job] of jobs) {
-    const unjailed = runsUnjailed(OPERATOR, job.unjailed);
-    if (unjailed) {
-      clockJobs.set(name, { ...job, owner: ownerKey(OPERATOR), unjailed });
-    } else {
-      jailedConfigJobs.push(
-        idleJobView(
-          name,
-          {
-            schedule: job.schedule.text,
-            ...(job.schedule.timezone !== undefined && { timezone: job.schedule.timezone }),
-            ...(job.chatId !== undefined && { chatId: job.chatId }),
-            ...(job.threadId !== undefined && { threadId: job.threadId }),
-            owner: OPERATOR,
-            unjailed,
-          },
-          NO_JAIL,
-        ),
-      );
-    }
+    clockJobs.set(name, { ...job, owner: ownerKey(OPERATOR) });
   }
   const syncDigestJobs = (sandboxes: SandboxesConfig | undefined): void => {
     for (const name of [...clockJobs.keys()]) {
@@ -9009,7 +8988,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   }
   /** The jobs as `jobs` lists them: the clock's, and the kept ones that don't run. */
   const jobsReport = (): JobsReport => ({
-    jobs: [...jobClock.list(), ...jailedConfigJobs, ...storeJobs.idle()],
+    jobs: [...jobClock.list(), ...storeJobs.idle()],
   });
   /**
    * A program's `tc.jobs`: only the jobs that run itself, owned by the program's owner (the

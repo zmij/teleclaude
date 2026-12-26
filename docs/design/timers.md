@@ -52,12 +52,12 @@ runtime names a config program (`job:<name>`, `command:<name>`; no path), looked
 and one the config took since is listed, not run. Config and runtime jobs follow one model
 ([owners and the jail](../jobs.md#owners-and-the-jail)): each has an owner (a runtime job's is the
 principal that made it, recorded by `server.ts`, never claimed by the caller; the config's are the
-bot owner's), and runs jailed unless `unjailed: true`, which only the bot owner sets; the rule is
-`unjailed ?? owner is the operator` (`runsUnjailed`), so the owner's jobs keep running as before
-until the jail of [isolating user code](program-isolation.md) exists. Jailed jobs are kept off
-the clock and listed with the reason. Anyone with a principal may make jobs; only the bot owner
-names programs today, as nobody else owns one yet. A program (`tc.jobs`) makes jobs of its own
-program, in the bot owner's name, never unjailed.
+bot owner's), and an `unjailed` flag that only the bot owner sets, kept and shown; there are no
+jail checks until the jail of [isolating user code](program-isolation.md) exists, so every job
+runs as config jobs did. Runs of a job owned by anyone but the bot owner are refused until runs
+are attributed to their owner (`app.ts`). Anyone with a principal may make jobs; only the bot
+owner names programs today, as nobody else owns one yet. A program (`tc.jobs`) makes jobs of its
+own program, in the bot owner's name, never unjailed.
 
 Each fire is written to the store before it is delivered: a one-shot is removed, a recurring one
 advanced to its next minute (`nextDue` from the minute after now). A crash between the two loses

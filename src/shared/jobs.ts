@@ -42,9 +42,9 @@ export interface JobView {
   madeBy?: string;
   /** Whose it is (`operator`, `user:<name>`, `sandbox:<profile>`); unset: the operator's. */
   owner?: string;
-  /** Whether it runs outside the jail (docs/jobs.md#owners-and-the-jail). */
+  /** Its `unjailed`, as set: no effect until there is a jail (docs/jobs.md#owners-and-the-jail). */
   unjailed?: boolean;
-  /** Why it doesn't run: it waits for a jail, or (made at runtime) the config took its name. */
+  /** Why it doesn't run: (made at runtime) the config took its name. */
   problem?: string;
 }
 
@@ -95,7 +95,7 @@ export function formatJobsReport(report: JobsReport): string {
       lines.push(`  owner: ${job.owner}`);
     }
     if (job.unjailed !== undefined) {
-      lines.push(`  ${job.unjailed ? "unjailed: runs outside the jail" : "jailed"}`);
+      lines.push(`  unjailed: ${job.unjailed} (no effect until there is a jail)`);
     }
     if (job.problem !== undefined) {
       lines.push(`  not running: ${job.problem}`);

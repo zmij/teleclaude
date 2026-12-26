@@ -1178,8 +1178,8 @@ export interface JobConfig {
   /** The forum topic (thread) in that chat. */
   threadId?: number;
   /**
-   * Runs outside the jail (docs/jobs.md#owners-and-the-jail); unset: unjailed, the
-   * operator's jobs keeping today's behaviour until the jail is built (`runsUnjailed`).
+   * Outside the jail once there is one (docs/jobs.md#owners-and-the-jail); no effect on
+   * running until then.
    */
   unjailed?: boolean;
   code: CodeCommandSpec;

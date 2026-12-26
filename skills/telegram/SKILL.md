@@ -261,10 +261,10 @@ who has no access status.
   restart: `name`, `schedule` (cron), `timezone`, `chat_id`/`thread_id` (default the owner's
   private chat) and `program`, by name (`job:<name>` or `command:<name>`; never a path): the bot
   owner names the config's programs, others only programs of their own (none can be named yet).
-  The job is yours (whoever made it), and runs jailed unless `unjailed` is true, which only the
-  bot owner sets; until there is a jail, only unjailed jobs run (the owner's are by default). It
-  runs on the config jobs' clock. The config's jobs can't be changed or shadowed this way. Make one only when the owner
-  asked for it: it posts on its own, as often as its schedule says.
+  The job is yours (whoever made it). `unjailed` is only the bot owner's to set, and has no
+  effect until there is a jail. It runs on the config jobs' clock. The config's jobs can't be
+  changed or shadowed this way. Make one only when the owner asked for it: it posts on its own,
+  as often as its schedule says.
 - **Live drafts:** when the bot's `stream-drafts` is on and you work on a private-chat message,
   the text you write between tool calls (never your thinking or tool output) shows in that chat as
   a live draft until you answer with `send`, which replaces it. So write it as if the person reads

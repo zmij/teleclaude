@@ -663,12 +663,12 @@ const JOBS_DEFINITION: Definition = {
     "next run, how its last run went, its last skipped turn and why, and whether it is " +
     "failing; the same as /jobs in the owner's private chat. action create, update, remove: " +
     "a job kept in the bot's store, no config edit or restart, run by the same clock and " +
-    "rules, the jail's included. It is yours (the session's principal), and runs a program " +
+    "rules. It is yours (the session's principal), and runs a program " +
     "you may name, by name: for the bot owner, program job:<name> (a job of the config) or " +
     "command:<name> (a code command's program, which needs a job handler); nobody else owns " +
-    "such a program yet. It runs jailed unless unjailed, which only the bot owner sets " +
-    "(unset: unjailed for the bot owner's jobs); a jailed job is kept but waits while the " +
-    "host has no jail. The config's jobs win: their names can't be taken, nor changed here. " +
+    "such a program yet. unjailed, which only the bot owner sets, is kept and shown, and " +
+    "changes nothing about running until there is a jail. " +
+    "The config's jobs win: their names can't be taken, nor changed here. " +
     "You see and change your own jobs (the bot owner all of them).",
   inputSchema: {
     type: "object",
@@ -704,7 +704,7 @@ const JOBS_DEFINITION: Definition = {
       unjailed: {
         type: "boolean",
         description:
-          "create, update: run outside the jail. The bot owner's sessions only; unset: unjailed for the bot owner's jobs, jailed for anyone else's.",
+          "create, update: run outside the jail once there is one (no effect until then). The bot owner's sessions only.",
       },
       bot: {
         type: "string",

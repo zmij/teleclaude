@@ -41,21 +41,6 @@ export function ownerKey(owner: JobOwner): string {
       : `sandbox:${owner.profile}${owner.creator === undefined ? "" : `:${owner.creator}`}`;
 }
 
-/**
- * The jail's rule, one for the config's jobs and those made at runtime: a job
- * runs outside the jail only with `unjailed: true`, which only the operator
- * sets. Until the jail is built (program-isolation.md's steps 1 to 3), the
- * operator's own jobs keep today's behaviour: unset is unjailed for them, and
- * jailed for everyone else's.
- */
-export function runsUnjailed(owner: JobOwner, unjailed: boolean | undefined): boolean {
-  return unjailed ?? owner.kind === "operator";
-}
-
-/** Why a jailed job doesn't run, as long as this host has no jail (decision 5). */
-export const NO_JAIL =
-  "it runs in the jail, and this host has no sandbox for programs yet (docs/design/program-isolation.md); it is kept, and runs once there is one, or with unjailed: true set by the bot's owner";
-
 /** A job made at runtime, as kept. */
 export interface StoreJobSpec {
   /** Cron, five fields, read on `timezone`'s clock (the host's when unset). */
@@ -65,7 +50,7 @@ export interface StoreJobSpec {
   /** Where it posts; unset: the bot owner's private chat. */
   chatId?: number;
   threadId?: number;
-  /** Runs outside the jail: the operator's to set (runsUnjailed). */
+  /** Outside the jail: the operator's to set; kept, with no effect until there is a jail. */
   unjailed?: boolean;
 }
 

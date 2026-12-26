@@ -108,15 +108,13 @@ Every job, the config's and those [made at runtime](#jobs-made-at-runtime), foll
   session of another OS user makes is that user's; a [sandbox](sandboxes.md) session's is the
   sandbox's (its creator's, in a profile with a session per creator). Its runs are its owner's:
   never yours unless it is yours.
-- **A job runs in the jail** unless it says `unjailed: true`, and only you set that: in the
-  config, or with the `jobs` tool or `teleclaude jobs` from your own session or terminal, on any
-  job. Nobody else unjails a job, theirs included, and a change by anyone else to a job you
-  unjailed takes the opt-out off again (you look at it again).
-- **No jail exists yet** (the isolation work's steps 1 to 3). So a jailed job is kept, but doesn't
-  run: `/jobs`, the `jobs` tool and `doctor` list it as not running, with why. Until the jail is
-  built, **your own jobs run unjailed unless they say `unjailed: false`**: today's behaviour, so
-  the config's jobs go on as they did. Everyone else's are jailed. Once the jail exists, the
-  default for yours becomes the jail too, and `unjailed: true` is how you keep one outside it.
+- **`unjailed: true` will let a job run outside the jail**, and only you set it: in the config, or
+  with the `jobs` tool or `teleclaude jobs` from your own session or terminal, on any job. Nobody
+  else sets it, on their own jobs either, and a change by anyone else to a job you set it on
+  clears it (you look at it again). `/jobs` and the `jobs` tool show it.
+- **There is no jail yet, so `unjailed` has no effect on running: every job runs as the config's
+  jobs run today, whatever it says.** Jail checks come with the jail
+  ([isolating user code](design/program-isolation.md), steps 1 to 3).
 - **Its program declares what it uses** ([declared capabilities](commands.md#declared-capabilities)):
   a program with `capabilities` makes only the calls it lists, in the chats it lists, and a job's
   chat must be one of those chats. A program without them makes what a job may, as before (your
@@ -128,7 +126,7 @@ jobs:
     schedule: "0 9 * * mon-fri"
     handler: { type: code, dir: ~/bots/morning, run: main.mjs }
     capabilities: { calls: [send, stickers], chats: [owner] }
-    unjailed: false # waits for the jail (unset: unjailed, for now)
+    unjailed: true # outside the jail once there is one; no effect until then
 ```
 
 ## Jobs made at runtime
@@ -137,7 +135,7 @@ A job can also be made while the bot runs, and kept in the bot's store instead o
 session (the `jobs` tool), from a terminal (`teleclaude jobs create`), or by a program
 (`tc.jobs`). It is a scheduled job like the config's: the same schedule, time zone and chat, the
 same clock, the same rules (late or not at all, one at a time, summer time, and
-[the jail's](#owners-and-the-jail)), the same failure notice, and `/jobs` lists it, marked as made
+[owners and the jail](#owners-and-the-jail)), the same failure notice, and `/jobs` lists it, marked as made
 at runtime, by whom, whose it is, and the program it runs. The only differences from a job of the
 config: where it is kept, who made it, and that the config wins on names.
 
@@ -195,7 +193,7 @@ teleclaude jobs remove digest-family
 own: a command that sets up a daily post for the chat it is run in, say. A program touches only
 the jobs that run itself, in any of its runs (it is the program's decision, as its own code), and
 the jobs it makes are its owner's (yours: programs are the config's for now). A program never sets
-`unjailed`: its jobs follow the default for their owner.
+`unjailed`.
 
 ```js
 await run({

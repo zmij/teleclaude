@@ -339,16 +339,14 @@ describe("jobs made at runtime", () => {
         actor,
       ),
     ).toThrow(/only the jobs that run itself/);
-    // Its owner is the program's, the operator's: unjailed by the operator's default.
-    expect(h.report().jobs.find((job) => job.name === "mine")).toMatchObject({
-      madeBy: "program job:digest",
-      owner: "operator",
-      unjailed: true,
-    });
+    // Its owner is the program's, the operator's.
+    const mine = h.report().jobs.find((job) => job.name === "mine");
+    expect(mine).toMatchObject({ madeBy: "program job:digest", owner: "operator" });
+    expect(mine?.unjailed).toBeUndefined();
     h.close();
   });
 
-  it("keeps a jailed job of the operator's off the clock, with why, until the operator unjails it", async () => {
+  it("keeps unjailed and shows it, and runs the job the same either way while there is no jail", async () => {
     const h = harness(file, "2026-12-26T10:00:30Z");
     h.start();
     expect(
@@ -356,26 +354,31 @@ describe("jobs made at runtime", () => {
         kind: "create",
         job: { name: "boxed", schedule: "*/5 * * * *", program: "job:digest", unjailed: false },
       }),
-    ).toMatch(/it doesn't run yet: it runs in the jail, and this host has no sandbox/);
-    await h.to("2026-12-26T10:11:00Z");
-    expect(h.runs).toEqual([]);
-    expect(h.told).toEqual([]);
-    expect(h.jobs.resolve("boxed")).toEqual({ refused: expect.stringMatching(/no sandbox/) });
-    expect(h.report().jobs.find((job) => job.name === "boxed")).toMatchObject({
-      source: "store",
-      unjailed: false,
-      problem: expect.stringMatching(/no sandbox for programs yet/),
-    });
+    ).toBe("Made job boxed: */5 * * * *, runs job:digest.");
+    await h.to("2026-12-26T10:06:00Z");
+    expect(h.runs).toEqual(["boxed 10:05 job:digest owner"]);
+    const boxed = h.report().jobs.find((job) => job.name === "boxed");
+    expect(boxed).toMatchObject({ source: "store", unjailed: false });
+    expect(boxed?.problem).toBeUndefined();
     expect(formatJobsReport(h.report())).toMatch(
-      /• boxed: [^\n]*\n(.*\n)*\s+jailed\n\s+not running/,
+      /• boxed: [^\n]*\n(.*\n)*\s+unjailed: false \(no effect until there is a jail\)/,
     );
-    h.apply({ kind: "update", job: { name: "boxed", unjailed: true } });
-    await h.to("2026-12-26T10:16:00Z");
-    expect(h.runs).toEqual(["boxed 10:15 job:digest owner"]);
+    // A change by anyone but the operator clears it: the operator sets it again.
+    const program = { kind: "job" as const, name: "digest" };
+    h.jobs.apply(
+      parseJobsAction({ kind: "update", job: { name: "boxed", schedule: "1 * * * *" } }),
+      {
+        owner: { kind: "operator" },
+        operator: false,
+        by: { kind: "program", program },
+        program,
+      },
+    );
+    expect(h.report().jobs.find((job) => job.name === "boxed")?.unjailed).toBeUndefined();
     h.close();
   });
 
-  it("gives another user's job its owner, jailed, and nothing it may name yet", () => {
+  it("gives another user's job its owner, no unjailing, and nothing it may name yet", () => {
     const h = harness(file, "2026-12-26T10:00:00Z");
     h.start();
     const job = { name: "alices", schedule: "0 9 * * *", program: "job:digest" };

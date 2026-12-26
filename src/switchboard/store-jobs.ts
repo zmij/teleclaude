@@ -9,11 +9,10 @@
  * switchboard knows from the connection, never from the request). It runs a
  * program its owner may name, by name, never a path: the operator names the
  * config's programs; nobody else owns a program a job can run yet, so their
- * jobs are refused for want of one. It is jailed unless `unjailed`, which
- * only the operator sets (`runsUnjailed`: unset is unjailed for the
- * operator's own jobs until the jail exists); a jailed job is kept but doesn't
- * run on a host with no jail, and is listed with why. The config's jobs win
- * on names. The program, its declared chats and the bot's are checked when a
+ * jobs are refused for want of one. `unjailed` is only the operator's to set,
+ * and is kept and shown; there is no jail yet, so it changes nothing about
+ * how a job runs until there is one. The config's jobs win on names. The
+ * program, its declared chats and the bot's are checked when a
  * job is made or changed, and again at each run (`resolve`).
  *
  * Records (component `jobs`): `job.made`, `job.changed`, `job.removed`, and
@@ -30,10 +29,8 @@ import {
   type JobProgram,
   type JobsAction,
   makerLabel,
-  NO_JAIL,
   ownerKey,
   programLabel,
-  runsUnjailed,
   StoreJobError,
   type StoreJobSpec,
 } from "../shared/store-jobs.js";
@@ -95,7 +92,7 @@ const PROGRAM_GONE = (program: JobProgram): string =>
 const NO_PROGRAMS =
   "a job runs a program its owner may name: the bot owner's are the config's; programs of others (published into a tenant or a sandbox) can't be named by jobs yet (docs/design/program-isolation.md)";
 
-/** A job that isn't on the clock, as `jobs` lists it: the config's jailed one, or a kept one. */
+/** A kept job that isn't on the clock, as `jobs` lists it, with why. */
 export function idleJobView(
   name: string,
   job: {
@@ -104,7 +101,7 @@ export function idleJobView(
     chatId?: number;
     threadId?: number;
     owner: JobOwner;
-    unjailed: boolean;
+    unjailed?: boolean;
   },
   problem: string,
   store?: { program: JobProgram; madeBy: JobMaker },
@@ -116,7 +113,7 @@ export function idleJobView(
     ...(job.chatId !== undefined && { chatId: job.chatId }),
     ...(job.threadId !== undefined && { threadId: job.threadId }),
     owner: ownerKey(job.owner),
-    unjailed: job.unjailed,
+    ...(job.unjailed !== undefined && { unjailed: job.unjailed }),
     ...(store !== undefined && {
       source: "store" as const,
       program: programLabel(store.program),
@@ -131,7 +128,7 @@ const SHADOWED =
 
 export class StoreJobs {
   readonly #deps: StoreJobsDeps;
-  /** Kept jobs off the clock, and why: the config took their name, or they wait for a jail. */
+  /** Kept jobs off the clock: the config took their name. */
   readonly #idle = new Map<string, { job: StoredJob; problem: string }>();
 
   constructor(deps: StoreJobsDeps) {
@@ -163,12 +160,10 @@ export class StoreJobs {
   /** The kept jobs off the clock, and why, for `jobs`. */
   idle(): JobView[] {
     return [...this.#idle.values()].map(({ job, problem }) =>
-      idleJobView(
-        job.name,
-        { ...job.spec, owner: job.owner, unjailed: runsUnjailed(job.owner, job.spec.unjailed) },
-        problem,
-        { program: job.spec.program, madeBy: job.madeBy },
-      ),
+      idleJobView(job.name, { ...job.spec, owner: job.owner }, problem, {
+        program: job.spec.program,
+        madeBy: job.madeBy,
+      }),
     );
   }
 
@@ -214,7 +209,7 @@ export class StoreJobs {
         // A name used before starts afresh: no runs, no failing.
         this.#deps.runs.forget(name);
         this.#deps.removed?.(name);
-        const placed = this.#place({
+        this.#place({
           name,
           spec,
           owner: actor.owner,
@@ -224,7 +219,7 @@ export class StoreJobs {
         });
         this.#deps.changed();
         this.#log("job.made", name, spec, actor);
-        return `Made job ${name}: ${spec.schedule}, runs ${programLabel(spec.program)}${placed ? "" : `; it doesn't run yet: ${NO_JAIL}`}.`;
+        return `Made job ${name}: ${spec.schedule}, runs ${programLabel(spec.program)}.`;
       }
       case "update": {
         const { name, patch } = action;
@@ -253,10 +248,10 @@ export class StoreJobs {
         this.#deps.store.put(name, spec, kept.owner, actor.by, now);
         this.#deps.clock.delete(name);
         this.#idle.delete(name);
-        const placed = this.#place({ ...kept, spec, madeBy: actor.by, updatedAt: now });
+        this.#place({ ...kept, spec, madeBy: actor.by, updatedAt: now });
         this.#deps.changed();
         this.#log("job.changed", name, spec, actor);
-        return `Changed job ${name}: ${spec.schedule}, runs ${programLabel(spec.program)}${placed ? "" : `; it doesn't run yet: ${NO_JAIL}`}.`;
+        return `Changed job ${name}: ${spec.schedule}, runs ${programLabel(spec.program)}.`;
       }
       case "remove": {
         const { name } = action;
@@ -280,16 +275,13 @@ export class StoreJobs {
   }
 
   /**
-   * What a run of the job needs, checked now as when it was made: jailed or not, the
+   * What a run of the job needs, checked now as when it was made: the
    * program its owner may name still there, the chat one the bot and the program may use.
    */
   resolve(name: string): ResolvedJob {
     const job = this.#deps.store.get(name);
     if (job === undefined) {
       return { refused: `job ${name} is no longer kept` };
-    }
-    if (!runsUnjailed(job.owner, job.spec.unjailed)) {
-      return { refused: NO_JAIL };
     }
     let code: CodeCommandSpec;
     try {
@@ -353,14 +345,9 @@ export class StoreJobs {
     this.#checkChat(this.#program(owner, spec.program), spec.chatId);
   }
 
-  /** Puts the job on the clock, or, jailed with no jail here, aside; whether it runs. */
-  #place(job: StoredJob): boolean {
+  /** Puts the job on the clock. */
+  #place(job: StoredJob): void {
     const schedule = parseSchedule(job.spec.schedule, job.spec.timezone);
-    const unjailed = runsUnjailed(job.owner, job.spec.unjailed);
-    if (!unjailed) {
-      this.#idle.set(job.name, { job, problem: NO_JAIL });
-      return false;
-    }
     this.#deps.clock.set(job.name, {
       schedule,
       ...(job.spec.chatId !== undefined && { chatId: job.spec.chatId }),
@@ -369,10 +356,9 @@ export class StoreJobs {
       program: programLabel(job.spec.program),
       madeBy: makerLabel(job.madeBy),
       owner: ownerKey(job.owner),
-      unjailed,
+      ...(job.spec.unjailed !== undefined && { unjailed: job.spec.unjailed }),
       since: job.updatedAt,
     });
-    return true;
   }
 
   #log(event: string, name: string, spec: StoreJobSpec, actor: JobActor): void {
