@@ -397,7 +397,19 @@ describe("a shared socket", () => {
 
   it("gives a trusted user's sessions the owner's rights, but not files they can't read", async () => {
     await server.close();
-    await start(undefined, ["alice"]);
+    const actors: unknown[] = [];
+    await start(undefined, ["alice"], {
+      storeJobs: (action, actor) => {
+        actors.push({ kind: action.kind, ...actor });
+        return "done";
+      },
+      jobs: () => ({
+        jobs: [
+          { name: "ops", schedule: "0 9 * * *", timezone: "UTC", owner: "operator" },
+          { name: "bobs", schedule: "0 9 * * *", timezone: "UTC", owner: "user:bob" },
+        ],
+      }),
+    });
     const alice = await asAlice();
     await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
     await alice.request({ type: "attach", sessionId: "a1" });
@@ -419,7 +431,56 @@ describe("a shared socket", () => {
         alice.request({ type: "download", sessionId: "a1", messageId: 7, dir: "/tmp" }),
       ),
     ).toBe("not-shared");
+    // Jobs: past the gate. A trusted user sees every job; one she makes is hers, as her
+    // connection proved, and she is not the operator (who alone unjails).
+    const listed = await alice.request({ type: "jobs", sessionId: "a1" });
+    expect(listed.jobs?.jobs.map((job) => job.name)).toEqual(["ops", "bobs"]);
+    const made = await alice.request({
+      type: "jobs",
+      sessionId: "a1",
+      action: {
+        kind: "create",
+        name: "alices",
+        spec: { schedule: "0 9 * * *", program: { kind: "job", name: "digest" } },
+      },
+    });
+    expect(made.jobs?.changed).toBe("done");
+    expect(actors).toEqual([
+      {
+        kind: "create",
+        owner: { kind: "os-user", user: "alice" },
+        operator: false,
+        by: expect.objectContaining({ kind: "session" }),
+      },
+    ]);
     expect(sent).toEqual([]);
+  });
+
+  it("shows an untrusted user only her own jobs, and lets her make them", async () => {
+    await server.close();
+    const actors: unknown[] = [];
+    await start(undefined, undefined, {
+      storeJobs: (_action, actor) => {
+        actors.push(actor.owner);
+        return "done";
+      },
+      jobs: () => ({
+        jobs: [
+          { name: "ops", schedule: "0 9 * * *", timezone: "UTC" },
+          { name: "alices", schedule: "0 9 * * *", timezone: "UTC", owner: "user:alice" },
+        ],
+      }),
+    });
+    const alice = await asAlice();
+    await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+    const listed = await alice.request({ type: "jobs", sessionId: "a1" });
+    expect(listed.jobs?.jobs.map((job) => job.name)).toEqual(["alices"]);
+    await alice.request({
+      type: "jobs",
+      sessionId: "a1",
+      action: { kind: "remove", name: "alices" },
+    });
+    expect(actors).toEqual([{ kind: "os-user", user: "alice" }]);
   });
 
   it("never makes an untrusted user's session the front desk by itself; the owner's /frontdesk does", async () => {

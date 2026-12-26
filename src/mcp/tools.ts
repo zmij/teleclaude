@@ -657,13 +657,55 @@ function pinsTool(context: ToolContext): McpTool {
 const JOBS_DEFINITION: Definition = {
   name: "jobs",
   description:
-    "Read-only: a teleclaude bot's scheduled jobs (docs/jobs.md, the config's jobs:): each " +
-    "one's schedule and timezone, where it posts, its next run, how its last run went (when, " +
-    "ok or failed with the error, how long it took), its last skipped turn and why, and " +
-    "whether it is failing. The same as /jobs in the owner's private chat with the bot.",
+    "A teleclaude bot's scheduled jobs (docs/jobs.md): the config's jobs: and those made at " +
+    "runtime. action list (the default): each one's schedule and timezone, where it posts, " +
+    "where it comes from (config, or made at runtime and by whom, with its program), its " +
+    "next run, how its last run went, its last skipped turn and why, and whether it is " +
+    "failing; the same as /jobs in the owner's private chat. action create, update, remove: " +
+    "a job kept in the bot's store, no config edit or restart, run by the same clock and " +
+    "rules. It is yours (the session's principal), and runs a program " +
+    "you may name, by name: for the bot owner, program job:<name> (a job of the config) or " +
+    "command:<name> (a code command's program, which needs a job handler); nobody else owns " +
+    "such a program yet. unjailed, which only the bot owner sets, is kept and shown, and " +
+    "changes nothing about running until there is a jail. " +
+    "The config's jobs win: their names can't be taken, nor changed here. " +
+    "You see and change your own jobs (the bot owner all of them).",
   inputSchema: {
     type: "object",
     properties: {
+      action: {
+        type: "string",
+        enum: ["list", "create", "update", "remove"],
+        description: "list (the default), create, update or remove.",
+      },
+      name: {
+        type: "string",
+        description: "create, update, remove: the job's name (lowercase letters, digits, dashes).",
+      },
+      schedule: {
+        type: "string",
+        description: 'create, update: a 5-field cron expression, such as "0 9 * * mon-fri".',
+      },
+      timezone: {
+        type: "string",
+        description: "create, update: an IANA time zone (Europe/Paris); default the host's.",
+      },
+      program: {
+        type: "string",
+        description:
+          "create, update: the program to run: job:<name> or command:<name>, one the config has.",
+      },
+      chat_id: {
+        type: "integer",
+        description:
+          "create, update: the chat it posts to (one the bot may post in); default the owner's private chat.",
+      },
+      thread_id: { type: "integer", description: "create, update: the topic in that chat." },
+      unjailed: {
+        type: "boolean",
+        description:
+          "create, update: run outside the jail once there is one (no effect until then). The bot owner's sessions only.",
+      },
       bot: {
         type: "string",
         description: "Bot to ask; defaults to the latest one, else the default bot.",
@@ -986,7 +1028,43 @@ function jobsTool(context: ToolContext): McpTool {
     ...JOBS_DEFINITION,
     async call(input) {
       const { bot } = await targetOf(context, input.bot);
-      const reply = await context.ctl(["jobs"], bot === undefined ? {} : { bot });
+      const action = typeof input.action === "string" ? input.action : "list";
+      if (!["list", "create", "update", "remove"].includes(action)) {
+        return refused("teleclaude: action is list, create, update or remove");
+      }
+      const name = typeof input.name === "string" ? input.name : undefined;
+      let reply: CtlReply;
+      if (action === "list") {
+        reply = await context.ctl(["jobs"], bot === undefined ? {} : { bot });
+      } else if (action === "remove") {
+        if (name === undefined) {
+          return refused("teleclaude: name the job to remove");
+        }
+        reply = await context.ctl(
+          ["jobs", "--action=remove", `--job=${name}`],
+          bot === undefined ? {} : { bot },
+        );
+      } else {
+        const job: Record<string, unknown> = {};
+        for (const key of ["name", "schedule", "timezone", "program"]) {
+          if (typeof input[key] === "string") {
+            job[key] = input[key];
+          }
+        }
+        if (input.chat_id !== undefined) {
+          job.chatId = input.chat_id;
+        }
+        if (input.thread_id !== undefined) {
+          job.threadId = input.thread_id;
+        }
+        if (typeof input.unjailed === "boolean") {
+          job.unjailed = input.unjailed;
+        }
+        reply = await context.ctl(["jobs", `--action=${action}`], {
+          ...(bot !== undefined && { bot }),
+          stdin: JSON.stringify(job),
+        });
+      }
       return reply.ok && typeof reply.jobsText === "string"
         ? { text: reply.jobsText }
         : failed(reply);

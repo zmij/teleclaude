@@ -38,6 +38,27 @@ config job's minute match: it fires at its own time, to the second.
 "When it last fired" has one home per source: `job_runs` for config jobs (unchanged), the timer's
 own row (`due`, `fired_at`) for timers.
 
+**Jobs made at runtime** ([guide](../jobs.md#jobs-made-at-runtime)) are not a third source but more
+entries in the jobs' map: `StoreJobs` (`src/switchboard/store-jobs.ts`) reads the `store_jobs`
+table (schema 86, `store-job-store.ts`: name, spec, owner and maker as JSON) into the clock's map at start
+and keeps it in step when one is made, changed or removed (then `rescheduled`). So they share the
+minute wake, catch-up, one-at-a-time and failure notice, and `job_runs`, by their name. Their
+entry carries `since` (when it was made or changed): the catch-up never runs a minute before it.
+They were kept apart from timers on purpose: a recurring code timer (`tc.timers.set({cron})`) also
+re-runs a program, but by the timers' rules (one late fire after any gap, no one-at-a-time, no
+`/jobs`, the chat of the run that set it), and only the program itself can set one. A job made at
+runtime names a config program (`job:<name>`, `command:<name>`; no path), looked up and checked
+(`canSendTo`) when it is made and at each run (`resolve`). Config names win: a clash is refused,
+and one the config took since is listed, not run. Config and runtime jobs follow one model
+([owners and the jail](../jobs.md#owners-and-the-jail)): each has an owner (a runtime job's is the
+principal that made it, recorded by `server.ts`, never claimed by the caller; the config's are the
+bot owner's), and an `unjailed` flag that only the bot owner sets, kept and shown; there are no
+jail checks until the jail of [isolating user code](program-isolation.md) exists, so every job
+runs as config jobs did. Runs of a job owned by anyone but the bot owner are refused until runs
+are attributed to their owner (`app.ts`). Anyone with a principal may make jobs; only the bot
+owner names programs today, as nobody else owns one yet. A program (`tc.jobs`) makes jobs of its
+own program, in the bot owner's name, never unjailed.
+
 Each fire is written to the store before it is delivered: a one-shot is removed, a recurring one
 advanced to its next minute (`nextDue` from the minute after now). A crash between the two loses
 that fire rather than delivering it twice.

@@ -43,6 +43,7 @@ import {
 } from "../shared/code-commands.js";
 import { formatText, TEXT_FORMATS, type TextFormat } from "../shared/format.js";
 import { MAX_INLINE_CACHE_MS } from "../shared/inline.js";
+import type { JobProgram } from "../shared/store-jobs.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { type Tracer, traceContextOf } from "../shared/telemetry/traces.js";
 import type { TopicChoice } from "./command-topics.js";
@@ -264,7 +265,29 @@ const JOB_RUN_CALLS: readonly string[] = [
   "chatAction",
   "log",
   "timer",
+  "jobs",
 ];
+
+/** The calls that write to, or read, the run's chat: what `capabilities.chats` limits. */
+const CHAT_CALLS: ReadonlySet<string> = new Set([
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "history",
+  "stickers",
+  "chatAction",
+]);
+
+/** Whether a program's declared chats name this one (`owner`: the bot owner's private chat). */
+export function chatDeclared(
+  chats: readonly (number | "owner")[],
+  chatId: number,
+  ownerId: number,
+): boolean {
+  return chats.includes(chatId) || (chatId === ownerId && chats.includes("owner"));
+}
 
 /** The name a job's program runs under: its folder (and database) and logs (never a command's: those have no dash). */
 export function jobRunName(job: string): string {
@@ -318,6 +341,11 @@ export interface CodeCommandsHost {
    * list, cancel its own; throws why not. None: the switchboard keeps none.
    */
   timer?: (setter: CodeTimerSetter, args: Record<string, unknown>) => unknown;
+  /**
+   * The jobs a program makes at runtime (`tc.jobs`, docs/jobs.md#jobs-made-at-runtime): list,
+   * create, update, remove the ones that run itself; throws why not. None: not offered.
+   */
+  jobs?: (program: JobProgram, args: Record<string, unknown>) => unknown;
   send(
     target: RunTarget,
     text: string,
@@ -785,9 +813,20 @@ export class CodeCommands {
     spec: CodeCommandSpec,
     scheduled: number,
     call: Pick<Invocation, "user"> & { chat: NonNullable<Invocation["chat"]>; thread?: number },
+    /**
+     * A job made at runtime (docs/jobs.md#jobs-made-at-runtime): the config's program it runs,
+     * under whose name it runs (its folder, data and timers); unset: the job's own.
+     */
+    program?: JobProgram,
   ): Promise<RunOutcome> {
+    const runName =
+      program === undefined
+        ? jobRunName(job)
+        : program.kind === "job"
+          ? jobRunName(program.name)
+          : program.name;
     return this.run(
-      jobRunName(job),
+      runName,
       spec,
       {
         kind: "job",
@@ -1395,6 +1434,23 @@ export class CodeCommands {
         }
       }
     }
+    const declared = spec.capabilities;
+    if (declared !== undefined && call !== "log") {
+      // Declared SDK usage (docs/commands.md#declared-capabilities): nothing else, nowhere else.
+      if (!declared.calls.includes(call)) {
+        throw new CallError(
+          `${call} is not among the calls the program declares (capabilities.calls)`,
+        );
+      }
+      if (declared.chats !== undefined && CHAT_CALLS.has(call)) {
+        const chatId = call === "send" && args.to === "owner" ? this.#deps.ownerId : target.chatId;
+        if (!chatDeclared(declared.chats, chatId, this.#deps.ownerId)) {
+          throw new CallError(
+            `${call} in chat ${chatId}: not a chat the program declares (capabilities.chats)`,
+          );
+        }
+      }
+    }
     if (
       (call === "restart" || call === "reloadConfig") &&
       invocation.user.id !== this.#deps.ownerId
@@ -1421,6 +1477,20 @@ export class CodeCommands {
         }
         try {
           return timer(timerSetterOf(name, target), args);
+        } catch (error) {
+          throw new CallError((error as Error).message);
+        }
+      }
+      case "jobs": {
+        const jobs = this.#deps.host.jobs;
+        if (jobs === undefined) {
+          throw new CallError("this switchboard keeps no jobs made at runtime");
+        }
+        // A program makes jobs of its own only, whose owner is the program's (the operator's,
+        // for now), under the jail's rule and its declared calls: whoever's run asks.
+        const { program, name: setterName } = timerSetterOf(name, target);
+        try {
+          return jobs({ kind: program, name: setterName }, args);
         } catch (error) {
           throw new CallError((error as Error).message);
         }

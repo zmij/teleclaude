@@ -103,7 +103,7 @@ describe("the grant store", () => {
     expect(store.permissionGrants.list()).toHaveLength(1);
     store.close();
     const check = new DatabaseSync(file);
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 85 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 86 });
     check.close();
   });
 });

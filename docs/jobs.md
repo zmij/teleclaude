@@ -31,7 +31,8 @@ await run({
 ```
 
 Restart the switchboard (`/teleclaude restart`) after changing `jobs:`. A change to the program
-itself applies at its next run.
+itself applies at its next run. A job can also be [made at runtime](#jobs-made-at-runtime), by a
+session, a terminal or a program, with no config edit and no restart.
 
 ## The schedule
 
@@ -96,6 +97,135 @@ dialogues or ephemeral messages. It can't push to a model yet, nor restart the s
   clock fires the [timers](timers.md) sessions and programs set: their records (`timer.*`) are
   here too.
 
+## Owners and the jail
+
+Every job, the config's and those [made at runtime](#jobs-made-at-runtime), follows one rule, from
+[isolating user code](design/program-isolation.md):
+
+- **A job has an owner**: the principal that made it, as the switchboard knows it from the
+  connection (never what the request says). A job of the config is yours, the bot owner's (the
+  operator's); so is one your session or terminal makes, and one your programs make. One a
+  session of another OS user makes is that user's; a [sandbox](sandboxes.md) session's is the
+  sandbox's (its creator's, in a profile with a session per creator). Its runs are its owner's:
+  never yours unless it is yours.
+- **`unjailed: true` will let a job run outside the jail**, and only you set it: in the config, or
+  with the `jobs` tool or `teleclaude jobs` from your own session or terminal, on any job. Nobody
+  else sets it, on their own jobs either, and a change by anyone else to a job you set it on
+  clears it (you look at it again). `/jobs` and the `jobs` tool show it.
+- **There is no jail yet, so `unjailed` has no effect on running: every job runs as the config's
+  jobs run today, whatever it says.** Jail checks come with the jail
+  ([isolating user code](design/program-isolation.md), steps 1 to 3).
+- **Its program declares what it uses** ([declared capabilities](commands.md#declared-capabilities)):
+  a program with `capabilities` makes only the calls it lists, in the chats it lists, and a job's
+  chat must be one of those chats. A program without them makes what a job may, as before (your
+  programs only: everyone else's will need them).
+
+```yaml
+jobs:
+  morning:
+    schedule: "0 9 * * mon-fri"
+    handler: { type: code, dir: ~/bots/morning, run: main.mjs }
+    capabilities: { calls: [send, stickers], chats: [owner] }
+    unjailed: true # outside the jail once there is one; no effect until then
+```
+
+## Jobs made at runtime
+
+A job can also be made while the bot runs, and kept in the bot's store instead of the config: by a
+session (the `jobs` tool), from a terminal (`teleclaude jobs create`), or by a program
+(`tc.jobs`). It is a scheduled job like the config's: the same schedule, time zone and chat, the
+same clock, the same rules (late or not at all, one at a time, summer time, and
+[owners and the jail](#owners-and-the-jail)), the same failure notice, and `/jobs` lists it, marked as made
+at runtime, by whom, whose it is, and the program it runs. The only differences from a job of the
+config: where it is kept, who made it, and that the config wins on names.
+
+**It runs a program its owner may name**, by name, never a path. Yours are the config's:
+`job:<name>`, the program of a job of the config, or `command:<name>`, the program of a
+[code command](commands.md) (its `job` handler, `tc.invocation.job` naming the job made at
+runtime). Nobody else owns a program a job can name yet (programs published by others come with
+[isolation](design/program-isolation.md#publishing-and-versions)), so their jobs are refused for
+want of one, with that reason. A program written to run in several places reads where it is from
+`tc.invocation.chat`.
+
+- **The program's own data.** A run is the program's run: its folder, data (`tc.db()`, `tc.kv()`)
+  and timers are the program's, shared with its other runs.
+- **Checked twice.** When the job is made or changed, and again at each run: the program must
+  still be there (a code command can be removed with a config reload), the bot must be able to
+  post in the chat (your private chat, chats where an allowed person addressed it, groups it is
+  in), and the program must declare it, if it declares chats. A run that can't go fails, and you
+  hear of it as of any job's failure; the job stays until it is removed.
+- **No turns from before it was made.** A job made (or changed) in the middle of a minute its
+  schedule names runs from its next minute.
+- **The config's jobs win.** A name a job of the config has can't be taken, and the config's jobs
+  can't be changed or removed this way. If a job of the config takes the name of one made at
+  runtime later (after a restart), the config's runs, and the other is listed as not running
+  until you remove it (a record `job.shadowed` in the log says so at start).
+- **Kept until removed**, across restarts. Removing a job forgets its runs: one made again under
+  its name starts afresh.
+
+### From a session or a terminal
+
+```json
+{
+  "action": "create",
+  "name": "digest-family",
+  "schedule": "0 20 * * *",
+  "timezone": "Europe/Paris",
+  "program": "job:digest",
+  "chat_id": -1001234567890
+}
+```
+
+`update` changes what it is given (`schedule`, `timezone`, `program`, `chat_id`, `thread_id`, and
+`unjailed` from your own session); `remove` takes the `name`. The same from a terminal
+(`--unjailed` or `--jailed` for the opt-out):
+
+```sh
+teleclaude jobs create digest-family --schedule "0 20 * * *" --timezone Europe/Paris \
+  --program job:digest --chat -1001234567890
+teleclaude jobs update digest-family --schedule "30 20 * * *"
+teleclaude jobs remove digest-family
+```
+
+### From a program
+
+`tc.jobs` makes and changes jobs that run the program itself, each with a schedule and chat of its
+own: a command that sets up a daily post for the chat it is run in, say. A program touches only
+the jobs that run itself, in any of its runs (it is the program's decision, as its own code), and
+the jobs it makes are its owner's (yours: programs are the config's for now). A program never sets
+`unjailed`.
+
+```js
+await run({
+  command: async (tc) => {
+    const { changed } = await tc.jobs.create({
+      name: `daily-${Math.abs(tc.invocation.chat.id)}`,
+      schedule: "0 9 * * *",
+      chat: tc.invocation.chat.id,
+    });
+    await tc.reply(changed);
+  },
+  job: async (tc) => {
+    await tc.send(`Good morning (${tc.invocation.job.name}).`);
+  },
+});
+```
+
+`tc.jobs.update({name, ...})`, `tc.jobs.remove(name)` and `tc.jobs.list()`: each answers with the
+jobs that run the program (`jobs`) and what it did (`changed`).
+
+### Who may make them
+
+Anyone who reaches the bot's switchboard with a principal: your sessions and terminal, sessions of
+[other OS users or hosts](multi-user-and-hosts.md) (trusted or not), [sandbox](sandboxes.md)
+sessions, and programs for themselves. What fences them is [the jail's rule](#owners-and-the-jail),
+the program its owner may name, and the program's declared calls, not who asks. You see and change
+every job; a trusted OS user sees every job; anyone else sees and changes only their own. Helper
+agents (triage, delegates) only list them.
+
+The switchboard's log has `job.made`, `job.changed` and `job.removed` (component `jobs`), each
+with the job, its schedule, program and chat, and who did it.
+
 ## Example: a random sticker every hour
 
 It replies to one message. If that message is deleted, the sticker goes out without the reply
@@ -129,7 +259,8 @@ await run({
 
 ## Listing jobs
 
-`/jobs` in your private chat with the bot lists every scheduled job: its schedule and the timezone
+`/jobs` in your private chat with the bot lists every scheduled job, the config's and those
+[made at runtime](#jobs-made-at-runtime) (marked so, with who made it and the program it runs): its schedule and the timezone
 it is read in, where it posts, its next run, how its last run went (when it started, ok or failed
 with the error, how long it took, or still running), its last skipped turn and why (its last run
 still went, or its run for that minute had started before a restart), and whether it is failing
@@ -142,4 +273,5 @@ another OS user's session only if it is trusted, as for `/settings`) and from
 too, as `sandbox-digest:<profile>`.
 
 How each job's last run went is kept in the bot's store (schema 69), so it survives restarts; runs
-before that version show only when they were due.
+before that version show only when they were due. Jobs made at runtime are kept there too
+(schema 86).

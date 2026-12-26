@@ -93,6 +93,11 @@ export class JobStore {
       .run(at, reason, job);
   }
 
+  /** Forgets a job's runs (a job made at runtime, removed): one made again starts afresh. */
+  forget(job: string): void {
+    this.#db.prepare("DELETE FROM job_runs WHERE job = ?").run(job);
+  }
+
   /** How the job's last run went; none if it never ran. */
   record(job: string): JobRunRecord | undefined {
     const row = this.#db

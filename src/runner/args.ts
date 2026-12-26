@@ -1,6 +1,7 @@
 /** The `teleclaude` command line, parsed without side effects. */
 import { parseShortDuration, RUNNER_PROGRESS, type RunnerProgress } from "../shared/config.js";
 import { GENERIC_ROLE, ROLE_NAME } from "../shared/roles.js";
+import { type JobsAction, parseJobsAction } from "../shared/store-jobs.js";
 import type { CredentialArgs } from "./credential.js";
 import { CUSTODIAN_ACTIONS, type CustodianAction } from "./custody.js";
 import type { GithubAppArgs } from "./github-app.js";
@@ -63,6 +64,13 @@ export const USAGE = `Usage:
   teleclaude jobs [--bot <name>]
       The bot's scheduled jobs: each one's schedule, next run, and how its last
       run went (the same as /jobs in Telegram).
+  teleclaude jobs create|update <name> [--schedule <cron>] [--program job:<name>|command:<name>]
+                 [--timezone <tz>] [--chat <id>] [--thread <id>] [--unjailed|--jailed]
+                 [--bot <name>]
+  teleclaude jobs remove <name> [--bot <name>]
+      A job made at runtime, kept in the bot's store: it runs a program the
+      config has, by name, on the same clock as the config's jobs (create
+      needs --schedule and --program; update changes what it is given).
   teleclaude setup [status|uninstall [<name>]]
       The guided setup: the bot, its owner, the plugin and a session for a project
       folder, run as a service; teleclaude setup --help tells more.
@@ -196,7 +204,7 @@ export type Parsed =
   | { kind: "github-token"; credential: CredentialArgs }
   | { kind: "github-app"; githubApp: GithubAppArgs }
   | { kind: "settings"; settings: SettingsArgs }
-  | { kind: "jobs"; bot?: string }
+  | { kind: "jobs"; bot?: string; action?: JobsAction }
   | { kind: "service"; service: ServiceArgs }
   | { kind: "setup"; setup: SetupArgs }
   | { kind: "proxy"; action: ProxyAction; dryRun: boolean }
@@ -357,31 +365,84 @@ function parseGithubAppArgs(rest: readonly string[]): Parsed {
   return { kind: "github-app", githubApp: args };
 }
 
-/** `jobs [--bot <name>]`. */
+/** The options of `jobs create|update`, by flag: the job's field each sets. */
+const JOB_OPTIONS: Record<string, string> = {
+  "--schedule": "schedule",
+  "--timezone": "timezone",
+  "--program": "program",
+  "--chat": "chatId",
+  "--thread": "threadId",
+};
+
+/**
+ * `jobs [--bot <name>]`, `jobs create|update <name> [--schedule <cron>] [--program job:<name>]
+ * [--timezone <tz>] [--chat <id>] [--thread <id>] [--bot <name>]`, `jobs remove <name>`.
+ */
 function parseJobsArgs(rest: readonly string[]): Parsed {
   let bot: string | undefined;
+  const words: string[] = [];
+  const job: Record<string, unknown> = {};
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index] as string;
     if (arg === "--help" || arg === "-h") {
       return { kind: "help" };
     }
+    if (!arg.startsWith("-")) {
+      words.push(arg);
+      continue;
+    }
+    if (arg === "--unjailed" || arg === "--jailed") {
+      // The bot owner's alone: the switchboard refuses it from anyone else.
+      job.unjailed = arg === "--unjailed";
+      continue;
+    }
     const eq = arg.indexOf("=");
     const name = eq === -1 ? arg : arg.slice(0, eq);
-    if (name !== "--bot") {
-      return {
-        kind: "error",
-        message: arg.startsWith("-")
-          ? `jobs: unknown option "${arg}"`
-          : `jobs: unexpected "${arg}" (jobs takes only --bot)`,
-      };
+    const field = JOB_OPTIONS[name];
+    if (name !== "--bot" && field === undefined) {
+      return { kind: "error", message: `jobs: unknown option "${arg}"` };
     }
     const value = eq === -1 ? rest[++index] : arg.slice(eq + 1);
     if (value === undefined || value === "") {
-      return { kind: "error", message: "jobs: --bot needs a value" };
+      return { kind: "error", message: `jobs: ${name} needs a value` };
     }
-    bot = value;
+    if (field === undefined) {
+      bot = value;
+    } else if (field === "chatId" || field === "threadId") {
+      if (!/^-?\d+$/.test(value)) {
+        return { kind: "error", message: `jobs: ${name} takes a numeric id` };
+      }
+      job[field] = Number(value);
+    } else {
+      job[field] = value;
+    }
   }
-  return { kind: "jobs", ...(bot !== undefined && { bot }) };
+  const [verb, jobName, ...extra] = words;
+  if (verb === undefined) {
+    if (Object.keys(job).length > 0) {
+      return { kind: "error", message: "jobs: those options are for create and update" };
+    }
+    return { kind: "jobs", ...(bot !== undefined && { bot }) };
+  }
+  if (!["create", "update", "remove"].includes(verb) || jobName === undefined || extra.length > 0) {
+    return {
+      kind: "error",
+      message: `jobs: "${words.join(" ")}": jobs takes create, update or remove and a job's name`,
+    };
+  }
+  if (verb === "remove" && Object.keys(job).length > 0) {
+    return { kind: "error", message: "jobs: remove takes only the job's name (and --bot)" };
+  }
+  try {
+    const action = parseJobsAction(
+      verb === "remove"
+        ? { kind: verb, name: jobName }
+        : { kind: verb, job: { ...job, name: jobName } },
+    );
+    return { kind: "jobs", ...(bot !== undefined && { bot }), action };
+  } catch (error) {
+    return { kind: "error", message: `jobs ${verb}: ${(error as Error).message}` };
+  }
 }
 
 /** `settings [save] [--bot <name>] [--yes]`. */

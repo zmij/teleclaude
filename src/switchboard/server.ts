@@ -224,6 +224,13 @@ import {
 import type { SpawnControl, SpawnControlAnswer } from "../shared/spawn-query.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
 import {
+  type JobMaker,
+  type JobOwner,
+  type JobsAction,
+  ownerKey,
+  StoreJobError,
+} from "../shared/store-jobs.js";
+import {
   applyTagOverrides,
   describeTagWatch,
   MAX_TAG_OVERRIDES,
@@ -348,6 +355,7 @@ import {
 } from "./session-routing.js";
 import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
 import { type FormRunnerLink, linkKey, type QueryLink, SpawnQueries } from "./spawn-query.js";
+import type { JobActor } from "./store-jobs.js";
 import type { SwitchboardTelemetry } from "./telemetry.js";
 import {
   type CodeTimerSetter,
@@ -829,6 +837,11 @@ export interface SwitchboardServerOptions {
    */
   /** The bot's scheduled jobs (docs/jobs.md#listing-jobs); none: no clock. */
   jobs?: () => JobsReport;
+  /**
+   * Makes, changes or removes a job kept in the store (docs/jobs.md#jobs-made-at-runtime);
+   * returns what it did, or throws a StoreJobError saying why not. None: not offered (setup mode).
+   */
+  storeJobs?: (action: JobsAction, actor: JobActor) => string | undefined;
   /** The bot's own plan list (`custody.plans`); undefined: its config has none. */
   botPlans?: () => Promise<string[] | undefined>;
   /** Keeps a session's usage reading as its plan's fact (docs/design/credential-custody.md#usage-and-limits). */
@@ -1547,7 +1560,6 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "handoff",
   "all-watch",
   "runtime-settings",
-  "jobs",
 ]);
 
 /**
@@ -1567,7 +1579,6 @@ const SANDBOX_DENIED_TOOLS = [
   "command_answer",
   "info",
   "inline",
-  "jobs",
   "logs",
   "manage_group",
   "manage_members",
@@ -11538,14 +11549,69 @@ export class SwitchboardServer {
         return;
       }
       case "jobs": {
-        // The owner's OS user (or a trusted one, #gate): a session or a terminal
-        // (teleclaude jobs), attached or not.
+        // Anyone with a principal (docs/jobs.md#owners-and-the-jail): a session or a terminal
+        // (teleclaude jobs), attached or not. A job made is its maker's principal's, as this
+        // connection proved it (never the request's word); the operator (this OS user) sees and
+        // changes every job, and alone sets `unjailed`; a trusted user sees every job; anyone
+        // else sees and changes only their own.
         const jobs = this.#options.jobs;
+        const principal = this.#principalOf(connection);
+        const owner: JobOwner =
+          principal.kind === "shared"
+            ? {
+                kind: "os-user",
+                user: principal.user,
+                ...(principal.host !== undefined && { host: principal.host }),
+              }
+            : principal.kind === "sandbox"
+              ? (() => {
+                  const creator = this.#sandboxSessions.get(sessionId)?.creator;
+                  return {
+                    kind: "sandbox" as const,
+                    profile: principal.profile,
+                    ...(creator !== undefined && { creator }),
+                  };
+                })()
+              : { kind: "operator" };
+        const operator = principal.kind === "local";
+        const seesAll = operator || (principal.kind === "shared" && this.#isTrusted(principal));
+        let changed: string | undefined;
+        if (request.action !== undefined && request.action.kind !== "list") {
+          const make = this.#options.storeJobs;
+          if (make === undefined) {
+            this.#respond(
+              connection,
+              id,
+              "bad-request",
+              "this switchboard keeps no jobs made at runtime",
+            );
+            return;
+          }
+          const identity = this.#identities.get(sessionId);
+          const by: JobMaker =
+            identity === undefined
+              ? { kind: "terminal" }
+              : { kind: "session", identity: identity.id, name: identity.name };
+          try {
+            changed = make(request.action, { owner, operator, by });
+          } catch (error) {
+            if (!(error instanceof StoreJobError)) {
+              throw error;
+            }
+            this.#respond(connection, id, "bad-request", error.message);
+            return;
+          }
+        }
+        const all = jobs === undefined ? [] : jobs().jobs;
+        const mine = ownerKey(owner);
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
-          jobs: jobs === undefined ? { jobs: [] } : jobs(),
+          jobs: {
+            jobs: seesAll ? all : all.filter((job) => (job.owner ?? "operator") === mine),
+            ...(changed !== undefined && { changed }),
+          },
         });
         return;
       }

@@ -186,7 +186,9 @@ const RULES: { [K in Request["type"]]: Rule } = {
   handoff: refuse(`handoff ${OWNER_ONLY}`),
   "all-watch": refuse(`all-watch ${OWNER_ONLY}`),
   "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY}`),
-  jobs: refuse(`jobs ${OWNER_ONLY}`),
+  // Its own jobs only, owned by the sandbox (its creator): the switchboard scopes them, and the
+  // jail and the program rule decide what runs (docs/jobs.md#owners-and-the-jail).
+  jobs: allow,
   usage: refuse(`usage ${OWNER_ONLY}`),
   // The file lands in the owner's folders, which a sandbox can't read.
   "one-shot-link": refuse("one-shot links are for the owner's own sessions, not sandboxes"),

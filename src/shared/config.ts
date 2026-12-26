@@ -39,7 +39,9 @@ import {
   DEFAULT_CODE_TIMEOUT_MS,
   DIALOG_MODES,
   type DialogMode,
+  type ProgramCapabilities,
   parseTimeout,
+  WIRE_CALLS,
 } from "./code-commands.js";
 import { PLAN_NAME } from "./custody.js";
 import { ACCOUNT_NAME } from "./envoy.js";
@@ -1175,11 +1177,16 @@ export interface JobConfig {
   chatId?: number;
   /** The forum topic (thread) in that chat. */
   threadId?: number;
+  /**
+   * Outside the jail once there is one (docs/jobs.md#owners-and-the-jail); no effect on
+   * running until then.
+   */
+  unjailed?: boolean;
   code: CodeCommandSpec;
 }
 
 /** A job's name: lowercase letters, digits and dashes. */
-const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
 export const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
@@ -2266,7 +2273,9 @@ export function parseCommandEntries(
         // A session's commands arrive parsed already (the project file was read by ctl).
         "access",
         "where",
-        ...(options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"]),
+        ...(options.wire === true
+          ? ["code"]
+          : ["handler", "limits", "inline", "dialog", "capabilities"]),
         ...(options.apps === true ? ["app"] : []),
       ],
       at,
@@ -2496,11 +2505,50 @@ function parseCodeCommand(
     }
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
+  const capabilities =
+    map.capabilities === undefined
+      ? undefined
+      : checkCapabilities(map.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir, run, args, ...(env !== undefined && { env }) },
     access,
     limits,
     ...(dialog !== undefined && { dialog }),
+    ...(capabilities !== undefined && { capabilities }),
+  };
+}
+
+/**
+ * A program's `capabilities: {calls, chats}` (docs/commands.md#declared-capabilities): the SDK
+ * calls it makes, by their wire names, and the chats they may reach (ids, or `owner`).
+ */
+function checkCapabilities(value: unknown, at: string): ProgramCapabilities {
+  const map = expectMap(value, at);
+  rejectUnknownKeys(map, ["calls", "chats"], at);
+  const calls = map.calls;
+  if (
+    !Array.isArray(calls) ||
+    !calls.every(
+      (call) => typeof call === "string" && (WIRE_CALLS as readonly string[]).includes(call),
+    )
+  ) {
+    throw new ConfigError(
+      `${at}.calls must list the SDK calls the program makes, of: ${WIRE_CALLS.filter((call) => call !== "log").join(", ")}`,
+    );
+  }
+  const chats = map.chats;
+  if (
+    chats !== undefined &&
+    (!Array.isArray(chats) ||
+      !chats.every(
+        (chat) => chat === "owner" || (Number.isSafeInteger(chat) && (chat as number) !== 0),
+      ))
+  ) {
+    throw new ConfigError(`${at}.chats must list chat ids (or owner, your private chat)`);
+  }
+  return {
+    calls: [...new Set(calls as string[])],
+    ...(chats !== undefined && { chats: chats as (number | "owner")[] }),
   };
 }
 
@@ -2523,7 +2571,11 @@ function parseJobs(
       );
     }
     const map = expectMap(entry, at);
-    rejectUnknownKeys(map, ["schedule", "timezone", "chat", "thread", "handler", "limits"], at);
+    rejectUnknownKeys(
+      map,
+      ["schedule", "timezone", "chat", "thread", "handler", "limits", "capabilities", "unjailed"],
+      at,
+    );
     if (typeof map.schedule !== "string") {
       throw new ConfigError(`${at}.schedule is required: a cron expression such as "0 9 * * *"`);
     }
@@ -2549,11 +2601,19 @@ function parseJobs(
     if (map.limits !== undefined && expectMap(map.limits, `${at}.limits`).rate !== undefined) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code = parseCodeCommand({ handler: map.handler, limits: map.limits }, at, baseDir);
+    if (map.unjailed !== undefined && typeof map.unjailed !== "boolean") {
+      throw new ConfigError(`${at}.unjailed must be true or false`);
+    }
+    const code = parseCodeCommand(
+      { handler: map.handler, limits: map.limits, capabilities: map.capabilities },
+      at,
+      baseDir,
+    );
     jobs.set(name, {
       schedule,
       ...(chat !== undefined && { chatId: chat as number }),
       ...(thread !== undefined && { threadId: thread as number }),
+      ...(map.unjailed !== undefined && { unjailed: map.unjailed }),
       code: { ...code, access: "owner" },
     });
   }
@@ -2592,7 +2652,7 @@ function checkDialogMode(value: unknown, at: string): DialogMode | undefined {
 /** A parsed handler spec from the wire (a session's project commands): checked again. */
 function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   const map = expectMap(value, at);
-  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog"], at);
+  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog", "capabilities"], at);
   const handler = expectMap(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
@@ -2616,6 +2676,10 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   const dialog = checkDialogMode(map.dialog, `${at}.dialog`);
+  const capabilities =
+    map.capabilities === undefined
+      ? undefined
+      : checkCapabilities(map.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir: handler.dir, run, args, ...(env !== undefined && { env }) },
     access,
@@ -2624,6 +2688,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
       timeoutMs: limits.timeoutMs,
     },
     ...(dialog !== undefined && { dialog }),
+    ...(capabilities !== undefined && { capabilities }),
   };
 }
 
