@@ -67,7 +67,14 @@ describe("SwitchboardUpgrader", () => {
     ...fields,
   });
 
-  function upgrader(statuses: StatusResult[], extra: { maxDeferMs?: number } = {}) {
+  function upgrader(
+    statuses: StatusResult[],
+    extra: {
+      maxDeferMs?: number;
+      cannotStart?: () => Promise<string | undefined>;
+      log?: (line: string) => void;
+    } = {},
+  ) {
     const restarts: string[] = [];
     let index = 0;
     let clock = 0;
@@ -94,6 +101,19 @@ describe("SwitchboardUpgrader", () => {
     const { subject, restarts } = upgrader([status({ version: "0.1.57" })]);
     expect(await subject.check()).toBe("restarted");
     expect(restarts).toEqual(["updating to 0.1.59 (464250dfac18)"]);
+  });
+
+  it("leaves an older switchboard running when a new one could not start", async () => {
+    const lines: string[] = [];
+    const { subject, restarts } = upgrader([status({ version: "0.1.57" })], {
+      cannotStart: async () => "the config is invalid",
+      log: (line) => lines.push(line),
+    });
+    expect(await subject.check()).toBe("current");
+    expect(restarts).toEqual([]);
+    expect(lines).toEqual([
+      "switchboard runs 0.1.57, older than 0.1.59 (464250dfac18), but is left running: a new one could not start (the config is invalid)",
+    ]);
   });
 
   it("leaves an equal or newer switchboard alone", async () => {

@@ -150,6 +150,11 @@ export interface UpgraderOptions {
   status: () => Promise<StatusResult>;
   /** Restarts the switchboard gracefully (the shutdown request), with this reason. */
   restart: (reason: string) => Promise<void>;
+  /**
+   * Why a switchboard started now could not run, if it could not (this build refuses the bot's
+   * config as it reads now): the running one is then left alone rather than stopped.
+   */
+  cannotStart?: () => Promise<string | undefined>;
   /** Reports what it does (the bridge passes it to the mod's log). */
   log?: (line: string) => void;
   /** How often to look again while the switchboard is busy, and how long to wait at most. */
@@ -213,6 +218,13 @@ export class SwitchboardUpgrader {
           `switchboard still runs ${statusLabel(status)} after ${MAX_RESTARTS} restarts; leaving it`,
         );
       }
+      return "current";
+    }
+    const cannot = await this.#options.cannotStart?.();
+    if (cannot !== undefined) {
+      this.#options.log?.(
+        `switchboard runs ${statusLabel(status)}, older than ${buildLabel(this.#options.own)}, but is left running: a new one could not start (${cannot})`,
+      );
       return "current";
     }
     this.#restarts++;

@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { identityDir, identityPath, writeIdentity } from "../src/shared/identity.js";
 import { latestChatPath, readLatestChat } from "../src/shared/latest-chat.js";
+import { botPaths } from "../src/shared/paths.js";
 import { MessageStore } from "../src/switchboard/store.js";
 
 /**
@@ -235,6 +237,43 @@ describe("ctl command line", () => {
       bot: "-dash_bot",
       stopped: "not-running",
     });
+  });
+
+  it("leaves a running switchboard alone when this build refuses the bot's config", async () => {
+    // A key this build does not read (as a config written for a newer build would have).
+    const config = path.join(dir, "newer.yaml");
+    await writeFile(
+      config,
+      `telegram:\n  newer_bot:\n    api-key: "333:${"C".repeat(35)}"\n    owner-id: 1\n` +
+        "    inline:\n      handlers:\n        link:\n          type: static\n" +
+        '          access: not-yet\n          results:\n            - title: "x"\n              text: "y"\n' +
+        `  other_bot:\n    api-key: "444:${"D".repeat(35)}"\n    owner-id: 1\n`,
+    );
+    await chmod(config, 0o600);
+    const paths = botPaths("newer_bot", path.join(dir, "teleclaude"));
+    await mkdir(path.dirname(paths.socket), { recursive: true, mode: 0o700 });
+    let reached = 0;
+    const running = createServer((socket) => {
+      reached++;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => running.listen(paths.socket, resolve));
+    await writeFile(paths.lock, `${process.pid}\n`);
+    try {
+      const result = spawnSync(process.execPath, [ctl, "restart", "--bot=newer_bot"], {
+        env: { ...env, TELECLAUDE_CONFIG: config },
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      const out = JSON.parse(result.stdout.trim().split("\n").pop() ?? "{}");
+      expect(out).toMatchObject({ ok: false, bot: "newer_bot", error: "restart-failed" });
+      expect(out.message).toMatch(/newer_bot.*not usable.*access/);
+      expect(out.message).toMatch(/The running switchboard was left alone\.$/);
+      expect(reached).toBe(0);
+    } finally {
+      await new Promise((resolve) => running.close(resolve));
+      await rm(paths.lock, { force: true });
+    }
   });
 
   it("reports health down, exit 2, when no switchboard runs, without a session", () => {
