@@ -1160,7 +1160,7 @@ export interface JobConfig {
 }
 
 /** A job's name: lowercase letters, digits and dashes. */
-const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 /** Telegram allows lowercase letters, digits and underscores, up to 32 characters. */
 export const COMMAND_NAME = /^[a-z0-9_]{1,32}$/;

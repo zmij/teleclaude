@@ -76,6 +76,7 @@ import {
 } from "../shared/spawn.js";
 import type { SpawnControlEvent, SpawnQueryEvent } from "../shared/spawn-query.js";
 import { connectOverSsh } from "../shared/ssh-relay.js";
+import type { JobsAction } from "../shared/store-jobs.js";
 import {
   connectOrStartSwitchboard,
   connectToBot,
@@ -2590,7 +2591,7 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
       });
     case "jobs":
       try {
-        process.stdout.write(`${formatJobsReport(await askJobs(parsed.bot))}\n`);
+        process.stdout.write(`${formatJobsReport(await askJobs(parsed.bot, parsed.action))}\n`);
         return 0;
       } catch (error) {
         process.stderr.write(`teleclaude jobs: ${(error as Error).message}\n`);
@@ -3111,8 +3112,8 @@ async function askBotPlans(
   }
 }
 
-/** Asks the bot's switchboard for its scheduled jobs; never starts one. */
-async function askJobs(bot: string | undefined): Promise<JobsReport> {
+/** Asks the bot's switchboard for its scheduled jobs (or to make, change, remove one); never starts one. */
+async function askJobs(bot: string | undefined, action?: JobsAction): Promise<JobsReport> {
   const target = await resolveTarget(undefined, bot);
   let connection: SwitchboardConnection;
   try {
@@ -3124,7 +3125,11 @@ async function askJobs(bot: string | undefined): Promise<JobsReport> {
     throw new Error(`no switchboard is running for bot ${target.bot.name}`);
   }
   try {
-    const reply = await connection.request({ type: "jobs", sessionId: "ctl" });
+    const reply = await connection.request({
+      type: "jobs",
+      sessionId: "ctl",
+      ...(action !== undefined && { action }),
+    });
     if (reply.jobs === undefined) {
       throw new Error("the switchboard gave no answer (an older version? restart it)");
     }

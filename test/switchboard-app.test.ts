@@ -6828,6 +6828,55 @@ lines.on("line", async (line) => {
       expect(telegram.sent.at(-1)?.text).toContain("last: 2026-12-17 16:07 UTC, ok");
     });
 
+    it("runs a job made at runtime over IPC: the config's program, in its own chat, listed as the store's", async () => {
+      await restartWithJob(at - 2 * 3_600_000);
+      const made = await request({
+        type: "jobs",
+        sessionId: "ctl",
+        action: {
+          kind: "create",
+          name: "extra",
+          spec: {
+            schedule: "7 * * * *",
+            timezone: "UTC",
+            program: { kind: "job", name: "hourly" },
+          },
+        },
+      });
+      expect(made.jobs?.changed).toBe("Made job extra: 7 * * * *, runs job:hourly.");
+      expect(made.jobs?.jobs.find((job) => job.name === "extra")).toMatchObject({
+        source: "store",
+        program: "job:hourly",
+        madeBy: "a terminal",
+      });
+      await expect(
+        request({
+          type: "jobs",
+          sessionId: "ctl",
+          action: {
+            kind: "create",
+            name: "hourly",
+            spec: { schedule: "7 * * * *", program: { kind: "job", name: "hourly" } },
+          },
+        }),
+      ).rejects.toThrow(/config's jobs win/);
+      // A restart in the minute both are due: the config's job posts to its group, the made one
+      // to the owner's chat (its default).
+      await restartWithJob(at);
+      await vi.waitFor(() => expect(posts()).toHaveLength(2), { timeout: 10_000 });
+      expect(
+        posts()
+          .map((post) => post.chatId)
+          .sort(),
+      ).toEqual([GROUP, OWNER].sort());
+      const removed = await request({
+        type: "jobs",
+        sessionId: "ctl",
+        action: { kind: "remove", name: "extra" },
+      });
+      expect(removed.jobs?.jobs.map((job) => job.name)).toEqual(["hourly"]);
+    });
+
     it("keeps a sticker a job sent from a pack in history, with its topic and reply", async () => {
       telegram.apiResults.set("getStickerSet", {
         name: "cats_by_test_bot",

@@ -356,6 +356,7 @@ export const WIRE_CALLS = [
   "restart",
   "reloadConfig",
   "timer",
+  "jobs",
   "answer",
   "appPush",
   "relay",

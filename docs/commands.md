@@ -550,6 +550,10 @@ command's own timers only. A `route` hands the timer to a session or role instea
 message. Each answers `{summary, timer, replaced, cancelled, timers}`. Not for inline or pick runs.
 [Timers](timers.md#timers-in-code) has the rest.
 
+`tc.jobs` makes [jobs that run the program itself](jobs.md#from-a-program) on a schedule of their
+own, kept in the store: `create({name, schedule, timezone, chat, thread})`, `update`, `remove(name)`
+and `list()`. For runs of the bot's owner (and job and timer runs) only.
+
 ```js
 await run({
   command: async (tc) => {

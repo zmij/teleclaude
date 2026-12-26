@@ -38,6 +38,21 @@ config job's minute match: it fires at its own time, to the second.
 "When it last fired" has one home per source: `job_runs` for config jobs (unchanged), the timer's
 own row (`due`, `fired_at`) for timers.
 
+**Jobs made at runtime** ([guide](../jobs.md#jobs-made-at-runtime)) are not a third source but more
+entries in the jobs' map: `StoreJobs` (`src/switchboard/store-jobs.ts`) reads the `store_jobs`
+table (schema 86, `store-job-store.ts`: name, spec and maker as JSON) into the clock's map at start
+and keeps it in step when one is made, changed or removed (then `rescheduled`). So they share the
+minute wake, catch-up, one-at-a-time and failure notice, and `job_runs`, by their name. Their
+entry carries `since` (when it was made or changed): the catch-up never runs a minute before it.
+They were kept apart from timers on purpose: a recurring code timer (`tc.timers.set({cron})`) also
+re-runs a program, but by the timers' rules (one late fire after any gap, no one-at-a-time, no
+`/jobs`, the chat of the run that set it), and only the program itself can set one. A job made at
+runtime names a config program (`job:<name>`, `command:<name>`; no path), looked up and checked
+(`canSendTo`) when it is made and at each run (`resolve`). Config names win: a clash is refused,
+and one the config took since is listed, not run. Only the owner's own OS user makes them (`#gate`
+refuses other users', trusted ones too; sandboxes are refused `jobs` altogether), and a program
+(`tc.jobs`, the `jobs` wire call) only in the owner's runs, only jobs of its own program.
+
 Each fire is written to the store before it is delivered: a one-shot is removed, a recurring one
 advanced to its next minute (`nextDue` from the minute after now). A crash between the two loses
 that fire rather than delivering it twice.

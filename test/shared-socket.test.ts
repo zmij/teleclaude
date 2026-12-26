@@ -419,6 +419,17 @@ describe("a shared socket", () => {
         alice.request({ type: "download", sessionId: "a1", messageId: 7, dir: "/tmp" }),
       ),
     ).toBe("not-shared");
+    // A job runs the owner's program as the owner: a trusted user lists the jobs, makes none.
+    expect(await refusal(alice.request({ type: "jobs", sessionId: "a1" }))).not.toBe("not-shared");
+    expect(
+      await refusal(
+        alice.request({
+          type: "jobs",
+          sessionId: "a1",
+          action: { kind: "remove", name: "digest" },
+        }),
+      ),
+    ).toBe("not-shared");
     expect(sent).toEqual([]);
   });
 

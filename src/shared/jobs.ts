@@ -32,10 +32,22 @@ export interface JobView {
   skipped?: { at: string; reason: string };
   /** Its latest run failed: the owner was told, and hears again only after a good run. */
   failing?: boolean;
+  /**
+   * A job made at runtime and kept in the store (docs/jobs.md#jobs-made-at-runtime); unset: the
+   * config's.
+   */
+  source?: "store";
+  /** A store job's program (`job:<name>`, `command:<name>`), and who made or last changed it. */
+  program?: string;
+  madeBy?: string;
+  /** Why a store job doesn't run (a config job took its name). */
+  problem?: string;
 }
 
 export interface JobsReport {
   jobs: JobView[];
+  /** What a create, update or remove did, in a sentence. */
+  changed?: string;
 }
 
 const SKIP_REASONS: Record<string, string> = {
@@ -61,11 +73,23 @@ function duration(ms: number): string {
 
 /** The report as text: one block per job. */
 export function formatJobsReport(report: JobsReport): string {
+  const changed = report.changed === undefined ? [] : [report.changed];
   if (report.jobs.length === 0) {
-    return "No scheduled jobs (jobs: in the bot's config; see docs/jobs.md).";
+    return [
+      ...changed,
+      "No scheduled jobs (jobs: in the bot's config, or made with the jobs tool; see docs/jobs.md).",
+    ].join("\n");
   }
   const blocks = report.jobs.map((job) => {
     const lines = [`• ${job.name}: ${job.schedule} (${job.timezone})`];
+    if (job.source === "store") {
+      lines.push(
+        `  made at runtime${job.madeBy === undefined ? "" : ` by ${job.madeBy}`}, runs ${job.program ?? "?"}`,
+      );
+    }
+    if (job.problem !== undefined) {
+      lines.push(`  not running: ${job.problem}`);
+    }
     if (job.chatId !== undefined) {
       lines.push(
         `  posts to chat ${job.chatId}${job.threadId === undefined ? "" : `, topic ${job.threadId}`}`,
@@ -98,5 +122,5 @@ export function formatJobsReport(report: JobsReport): string {
     }
     return lines.join("\n");
   });
-  return [`Scheduled jobs (${report.jobs.length}):`, ...blocks].join("\n");
+  return [...changed, `Scheduled jobs (${report.jobs.length}):`, ...blocks].join("\n");
 }

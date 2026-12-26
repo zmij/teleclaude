@@ -43,6 +43,7 @@ import {
 } from "../shared/code-commands.js";
 import { formatText, TEXT_FORMATS, type TextFormat } from "../shared/format.js";
 import { MAX_INLINE_CACHE_MS } from "../shared/inline.js";
+import type { JobProgram } from "../shared/store-jobs.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { type Tracer, traceContextOf } from "../shared/telemetry/traces.js";
 import type { TopicChoice } from "./command-topics.js";
@@ -264,6 +265,7 @@ const JOB_RUN_CALLS: readonly string[] = [
   "chatAction",
   "log",
   "timer",
+  "jobs",
 ];
 
 /** The name a job's program runs under: its folder (and database) and logs (never a command's: those have no dash). */
@@ -318,6 +320,11 @@ export interface CodeCommandsHost {
    * list, cancel its own; throws why not. None: the switchboard keeps none.
    */
   timer?: (setter: CodeTimerSetter, args: Record<string, unknown>) => unknown;
+  /**
+   * The jobs a program makes at runtime (`tc.jobs`, docs/jobs.md#jobs-made-at-runtime): list,
+   * create, update, remove the ones that run itself; throws why not. None: not offered.
+   */
+  jobs?: (program: JobProgram, args: Record<string, unknown>) => unknown;
   send(
     target: RunTarget,
     text: string,
@@ -785,9 +792,20 @@ export class CodeCommands {
     spec: CodeCommandSpec,
     scheduled: number,
     call: Pick<Invocation, "user"> & { chat: NonNullable<Invocation["chat"]>; thread?: number },
+    /**
+     * A job made at runtime (docs/jobs.md#jobs-made-at-runtime): the config's program it runs,
+     * under whose name it runs (its folder, data and timers); unset: the job's own.
+     */
+    program?: JobProgram,
   ): Promise<RunOutcome> {
+    const runName =
+      program === undefined
+        ? jobRunName(job)
+        : program.kind === "job"
+          ? jobRunName(program.name)
+          : program.name;
     return this.run(
-      jobRunName(job),
+      runName,
       spec,
       {
         kind: "job",
@@ -1421,6 +1439,22 @@ export class CodeCommands {
         }
         try {
           return timer(timerSetterOf(name, target), args);
+        } catch (error) {
+          throw new CallError((error as Error).message);
+        }
+      }
+      case "jobs": {
+        const jobs = this.#deps.host.jobs;
+        if (jobs === undefined) {
+          throw new CallError("this switchboard keeps no jobs made at runtime");
+        }
+        if (invocation.user.id !== this.#deps.ownerId) {
+          // A job runs the program as the owner: only a run of the owner's makes one.
+          throw new CallError("jobs is only for runs by the bot's owner (and jobs and timer runs)");
+        }
+        const { program, name: setterName } = timerSetterOf(name, target);
+        try {
+          return jobs({ kind: program, name: setterName }, args);
         } catch (error) {
           throw new CallError((error as Error).message);
         }

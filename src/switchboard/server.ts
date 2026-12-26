@@ -223,6 +223,7 @@ import {
 } from "../shared/spawn.js";
 import type { SpawnControl, SpawnControlAnswer } from "../shared/spawn-query.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
+import { type JobMaker, type JobsAction, StoreJobError } from "../shared/store-jobs.js";
 import {
   applyTagOverrides,
   describeTagWatch,
@@ -829,6 +830,11 @@ export interface SwitchboardServerOptions {
    */
   /** The bot's scheduled jobs (docs/jobs.md#listing-jobs); none: no clock. */
   jobs?: () => JobsReport;
+  /**
+   * Makes, changes or removes a job kept in the store (docs/jobs.md#jobs-made-at-runtime);
+   * returns what it did, or throws a StoreJobError saying why not. None: not offered (setup mode).
+   */
+  storeJobs?: (action: JobsAction, by: JobMaker) => string | undefined;
   /** The bot's own plan list (`custody.plans`); undefined: its config has none. */
   botPlans?: () => Promise<string[] | undefined>;
   /** Keeps a session's usage reading as its plan's fact (docs/design/credential-custody.md#usage-and-limits). */
@@ -7352,6 +7358,13 @@ export class SwitchboardServer {
     if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal)) {
       return refuse(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
+    if (request.type === "jobs" && request.action !== undefined && request.action.kind !== "list") {
+      // A job runs the owner's program as the owner: trusted or not, another OS user's (or
+      // host's) session lists the jobs but doesn't make them (docs/jobs.md#who-may-make-them).
+      return refuse(
+        "making and changing jobs is for the owner's own sessions, not other OS users'",
+      );
+    }
     if (request.type === "usage" && request.by === "user" && !this.#isTrusted(principal)) {
       // Who the bot's people are, and what their work cost, is the owner's to read.
       return refuse("usage by user is for the owner's own sessions, not other OS users'");
@@ -11540,12 +11553,43 @@ export class SwitchboardServer {
       case "jobs": {
         // The owner's OS user (or a trusted one, #gate): a session or a terminal
         // (teleclaude jobs), attached or not.
+        // Making, changing or removing one: the owner's own OS user only (#gate).
         const jobs = this.#options.jobs;
+        let changed: string | undefined;
+        if (request.action !== undefined && request.action.kind !== "list") {
+          const make = this.#options.storeJobs;
+          if (make === undefined) {
+            this.#respond(
+              connection,
+              id,
+              "bad-request",
+              "this switchboard keeps no jobs made at runtime",
+            );
+            return;
+          }
+          const identity = this.#identities.get(sessionId);
+          const by: JobMaker =
+            identity === undefined
+              ? { kind: "terminal" }
+              : { kind: "session", identity: identity.id, name: identity.name };
+          try {
+            changed = make(request.action, by);
+          } catch (error) {
+            if (!(error instanceof StoreJobError)) {
+              throw error;
+            }
+            this.#respond(connection, id, "bad-request", error.message);
+            return;
+          }
+        }
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
-          jobs: jobs === undefined ? { jobs: [] } : jobs(),
+          jobs: {
+            ...(jobs === undefined ? { jobs: [] } : jobs()),
+            ...(changed !== undefined && { changed }),
+          },
         });
         return;
       }

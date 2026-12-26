@@ -497,6 +497,33 @@ describe("CodeCommands", () => {
     expect(sent[0]?.text).toContain("no Claude session");
   });
 
+  it("hands tc.jobs to the host for the owner's runs only, naming the program", async () => {
+    const asked: unknown[] = [];
+    commands = new CodeCommands({
+      host: {
+        ...host(),
+        jobs: (program, args) => {
+          asked.push({ program, args });
+          return { jobs: [] };
+        },
+      },
+      ownerId: OWNER,
+      stateRoot: path.join(dir, "state"),
+      events: new Logger({ level: "error", sinks: [] }),
+      now: () => now,
+    });
+    const command = await spec(`
+      const listed = await call("jobs", { op: "list" });
+      await call("send", { text: JSON.stringify(listed.ok ? listed.result : listed.error) });
+    `);
+    await commands.run("digest", command, call(), target());
+    expect(JSON.parse(sent[0]?.text ?? "")).toMatch(/only for runs by the bot's owner/);
+    expect(asked).toEqual([]);
+    await commands.run("digest", command, call(OWNER), target(OWNER));
+    expect(JSON.parse(sent[1]?.text ?? "")).toEqual({ jobs: [] });
+    expect(asked).toEqual([{ program: { kind: "command", name: "digest" }, args: { op: "list" } }]);
+  });
+
   it("restarts and reloads for the owner's runs only, keeping the restart's notice", async () => {
     const restarts: { command: string; reason: string; notice: unknown }[] = [];
     commands = new CodeCommands({

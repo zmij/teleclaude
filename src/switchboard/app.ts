@@ -46,7 +46,6 @@ import {
   formatLazyBackfill,
   invalidBotError,
   isReservedCommand,
-  type JobConfig,
   type LazyBackfill,
   loadConfig,
   managedBotsPath,
@@ -67,7 +66,7 @@ import {
   type TextFormat,
   type TgEntity,
 } from "../shared/format.js";
-import { formatJobsReport } from "../shared/jobs.js";
+import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { describeJoinSource } from "../shared/join-source.js";
 import { modelCallTokens } from "../shared/model-call-tokens.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, type OneShotLinkSpec } from "../shared/one-shot-links.js";
@@ -100,11 +99,18 @@ import { restartSwitchboard } from "../shared/restart.js";
 import { DEFAULT_ROLES, FRONT_DESK_ROLE, type RoleDefinition, rolesText } from "../shared/roles.js";
 import { type RouteNames, routeNames } from "../shared/routes.js";
 import { type SandboxesConfig, sandboxSocketPath } from "../shared/sandboxes.js";
-import { parseSchedule, type Schedule } from "../shared/schedule.js";
+import { parseSchedule } from "../shared/schedule.js";
 import { markSaysSpam, type ScreenMark, type ScreenPath } from "../shared/screen.js";
 import { factLines } from "../shared/session-facts.js";
 import { formatSettingsReport } from "../shared/settings.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
+import {
+  type JobMaker,
+  type JobProgram,
+  type JobsAction,
+  parseJobsAction,
+  programLabel,
+} from "../shared/store-jobs.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
 import { Logger } from "../shared/telemetry/logger.js";
@@ -198,7 +204,7 @@ import { HttpRoutes } from "./http-routes.js";
 import { labelImageUsers } from "./image-usage-store.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { type InlineApp, InlineService } from "./inline.js";
-import { JobClock, type TimerFire } from "./jobs.js";
+import { type ClockJob, JobClock, type TimerFire } from "./jobs.js";
 import { KeptBoard } from "./kept-board.js";
 import { manageBotForm, parseManageBotStart } from "./manage-bot.js";
 import {
@@ -267,6 +273,7 @@ import {
   type MessageStore,
   type StoredButton,
 } from "./store.js";
+import { StoreJobs } from "./store-jobs.js";
 import { AccessRequests, StrangerGate } from "./strangers.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
@@ -3234,7 +3241,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       await answerIn(message, "/jobs takes no arguments: it lists every scheduled job.");
       return;
     }
-    await answerIn(message, formatJobsReport({ jobs: jobClock.list() }));
+    await answerIn(message, formatJobsReport(jobsReport()));
   };
 
   /**
@@ -7890,6 +7897,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       reloadConfig: () => reloader.reload(),
       // A program's timers (docs/timers.md#timers-in-code), kept with the sessions'.
       timer: (setter, args) => server.codeTimer(setter, args),
+      // The jobs that run a program, made by it at runtime (docs/jobs.md#jobs-made-at-runtime).
+      jobs: (program, args) => programJobs(program, args),
       send: async (target, text, options) => {
         if (options.ephemeral === true && target.chatId < 0) {
           const sent = await sendStyled(target.chatId, text, target.threadId, target.by, options, {
@@ -8847,9 +8856,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // Scheduled jobs (docs/jobs.md): programs of the owner's, run by the clock. None in setup mode.
   const jobs = new Map(bot.setupMode ? [] : (bot.jobs ?? []));
   // The clock's jobs: the config's, and the sandbox profiles' scheduled digests (#409).
-  const clockJobs = new Map<string, { schedule: Schedule; chatId?: number; threadId?: number }>(
-    jobs,
-  );
+  // The jobs made at runtime are added to it by `storeJobs` below.
+  const clockJobs = new Map<string, ClockJob>(jobs);
   const syncDigestJobs = (sandboxes: SandboxesConfig | undefined): void => {
     for (const name of [...clockJobs.keys()]) {
       if (name.startsWith(DIGEST_JOB_PREFIX)) {
@@ -8898,7 +8906,26 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           });
         return { ok: true, exitCode: 0, timedOut: false, calls: 0 };
       }
-      const job = jobs.get(name) as JobConfig;
+      const job = jobs.get(name);
+      if (job === undefined) {
+        // Made at runtime: its program and chat looked up, and checked, now.
+        const made = storeJobs.resolve(name);
+        if ("refused" in made) {
+          return { ok: false, refused: made.refused };
+        }
+        const chatId = made.chatId ?? bot.ownerId;
+        return codeCommands.job(
+          name,
+          made.code,
+          scheduled,
+          {
+            user: { id: bot.ownerId, access: "owner" },
+            chat: { id: chatId, type: chatTypeOf(chatId) },
+            ...(made.threadId !== undefined && { thread: made.threadId }),
+          },
+          made.program,
+        );
+      }
       const chatId = job.chatId ?? bot.ownerId;
       return codeCommands.job(name, job.code, scheduled, {
         user: { id: bot.ownerId, access: "owner" },
@@ -8907,6 +8934,46 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       });
     },
   });
+  // Jobs made at runtime (docs/jobs.md#jobs-made-at-runtime): kept in the store, run by the same
+  // clock; each runs a program the config has, by name. None in setup mode.
+  const storeJobs = new StoreJobs({
+    store: store.storeJobs,
+    runs: store.jobs,
+    configHas: (name) => jobs.has(name),
+    programOf: (program) =>
+      program.kind === "job" ? jobs.get(program.name)?.code : commands().get(program.name)?.code,
+    canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    clock: clockJobs,
+    changed: () => jobClock.rescheduled(),
+    removed: (name) => jobClock.forget(name),
+    events: events.child("jobs"),
+    now,
+  });
+  if (!bot.setupMode) {
+    storeJobs.load();
+  }
+  /** The jobs as `jobs` lists them: the clock's, and the kept ones that don't run. */
+  const jobsReport = (): JobsReport => ({ jobs: [...jobClock.list(), ...storeJobs.idle()] });
+  /** A program's `tc.jobs`: only the jobs that run itself. */
+  const programJobs = (program: JobProgram, args: Record<string, unknown>): JobsReport => {
+    if (bot.setupMode) {
+      throw new Error("no jobs in setup mode");
+    }
+    const { op, job, name } = args;
+    const action = parseJobsAction({
+      kind: op ?? "list",
+      ...(job !== undefined && {
+        job: { ...(job as Record<string, unknown>), program: programLabel(program) },
+      }),
+      ...(name !== undefined && { name }),
+    });
+    const changed = storeJobs.apply(action, { kind: "program", program }, program);
+    const own = programLabel(program);
+    return {
+      jobs: jobsReport().jobs.filter((view) => view.program === own),
+      ...(changed !== undefined && { changed }),
+    };
+  };
   // Timers sessions set, listed and cancelled (docs/timers.md); none in setup mode.
   const timers = new Timers({
     store: store.timers,
@@ -9514,7 +9581,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
-    jobs: () => ({ jobs: jobClock.list() }),
+    jobs: jobsReport,
+    ...(!bot.setupMode && {
+      storeJobs: (action: JobsAction, by: JobMaker) => storeJobs.apply(action, by),
+    }),
     // Credential custody: the bot's plan list for its runners, and the plans' usage readings.
     botPlans: readBotPlans,
     planFact: (fact) => store.planFacts.record(fact),

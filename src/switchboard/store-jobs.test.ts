@@ -1,0 +1,366 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { CodeCommandSpec } from "../shared/code-commands.js";
+import { formatJobsReport } from "../shared/jobs.js";
+import { parseSchedule } from "../shared/schedule.js";
+import { type JobMaker, type JobsAction, parseJobsAction } from "../shared/store-jobs.js";
+import { Logger } from "../shared/telemetry/logger.js";
+import type { LogRecord } from "../shared/telemetry/otlp.js";
+import type { RunOutcome } from "./code-commands.js";
+import { type ClockJob, JobClock } from "./jobs.js";
+import { MessageStore } from "./store.js";
+import { StoreJobs } from "./store-jobs.js";
+
+const OK: RunOutcome = { ok: true, exitCode: 0, timedOut: false, calls: 1 };
+const SPEC = { handler: { type: "code" } } as unknown as CodeCommandSpec;
+const SESSION: JobMaker = { kind: "session", identity: "id-1", name: "dev" };
+
+/**
+ * The switchboard's wiring of app.ts in small: a real store, the clock with
+ * a timer the test moves, and the config's job `config-job` plus the
+ * programs `job:digest` and `command:remind`.
+ */
+function harness(file: string, start: string, allowedChats = new Set([-100])) {
+  let now = Date.parse(start);
+  let timer: { at: number; wake: () => void } | undefined;
+  const store = MessageStore.open(file);
+  const records: LogRecord[] = [];
+  const events = new Logger({ level: "debug", sinks: [(record) => records.push(record)] }, "jobs");
+  const configJobs = new Map<string, ClockJob>([
+    ["config-job", { schedule: parseSchedule("0 3 * * *", "UTC") }],
+  ]);
+  const programs = new Set(["job:digest", "command:remind"]);
+  const clockJobs = new Map<string, ClockJob>(configJobs);
+  const runs: string[] = [];
+  const told: string[] = [];
+  let storeJobs: StoreJobs | undefined;
+  const clock = new JobClock({
+    jobs: clockJobs,
+    runs: store.jobs,
+    now: () => now,
+    events,
+    tellOwner: (text) => told.push(text),
+    run: async (name, scheduled) => {
+      const at = new Date(scheduled).toISOString().slice(11, 16);
+      if (configJobs.has(name)) {
+        runs.push(`${name} ${at}`);
+        return OK;
+      }
+      const made = (storeJobs as StoreJobs).resolve(name);
+      if ("refused" in made) {
+        return { ok: false, refused: made.refused };
+      }
+      runs.push(
+        `${name} ${at} ${made.program.kind}:${made.program.name} ${made.chatId ?? "owner"}`,
+      );
+      return OK;
+    },
+    setTimer: (ms, wake) => {
+      const mine = { at: now + ms, wake };
+      timer = mine;
+      return () => {
+        if (timer === mine) {
+          timer = undefined;
+        }
+      };
+    },
+  });
+  storeJobs = new StoreJobs({
+    store: store.storeJobs,
+    runs: store.jobs,
+    configHas: (name) => configJobs.has(name),
+    programOf: (program) => (programs.has(`${program.kind}:${program.name}`) ? SPEC : undefined),
+    canSendTo: (chatId) => allowedChats.has(chatId),
+    clock: clockJobs,
+    changed: () => clock.rescheduled(),
+    removed: (name) => clock.forget(name),
+    events,
+    now: () => now,
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const jobs = storeJobs;
+  return {
+    store,
+    clock,
+    jobs,
+    runs,
+    told,
+    programs,
+    configJobs,
+    apply: (action: unknown, by: JobMaker = SESSION) =>
+      jobs.apply(parseJobsAction(action) as JobsAction, by),
+    report: () => ({ jobs: [...clock.list(), ...jobs.idle()] }),
+    events: (name: string) =>
+      records.filter((record) => record.event === name).map((record) => record.attributes),
+    start() {
+      jobs.load();
+      clock.start();
+    },
+    async to(time: string) {
+      const target = Date.parse(time);
+      while (timer !== undefined && timer.at <= target) {
+        const due = timer;
+        timer = undefined;
+        now = due.at;
+        due.wake();
+        await settle();
+      }
+      now = target;
+    },
+    close() {
+      clock.stop();
+      store.close();
+    },
+  };
+}
+
+describe("jobs made at runtime", () => {
+  let dir: string;
+  let file: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-store-jobs-"));
+    file = path.join(dir, "bot.sqlite");
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("runs a job made at runtime by the config jobs' clock, and keeps it across restarts", async () => {
+    const h = harness(file, "2026-12-26T10:00:30Z");
+    h.start();
+    expect(
+      h.apply({
+        kind: "create",
+        job: {
+          name: "digest-chat",
+          schedule: "*/15 * * * *",
+          timezone: "UTC",
+          program: "job:digest",
+          chatId: -100,
+        },
+      }),
+    ).toBe("Made job digest-chat: */15 * * * *, runs job:digest.");
+    // Created at 10:00:30: 10:00 began before it, so its first turn is 10:15.
+    await h.to("2026-12-26T10:31:00Z");
+    expect(h.runs).toEqual([
+      "digest-chat 10:15 job:digest -100",
+      "digest-chat 10:30 job:digest -100",
+    ]);
+    const view = h.report().jobs.find((job) => job.name === "digest-chat");
+    expect(view).toMatchObject({
+      source: "store",
+      program: "job:digest",
+      madeBy: "session dev",
+      chatId: -100,
+      next: "2026-12-26T10:45:00.000Z",
+      last: { outcome: "ok", scheduled: "2026-12-26T10:30:00.000Z" },
+    });
+    expect(h.report().jobs.find((job) => job.name === "config-job")?.source).toBeUndefined();
+    expect(h.events("job.made")).toEqual([
+      expect.objectContaining({ job: "digest-chat", program: "job:digest", by: "id-1" }),
+    ]);
+    h.close();
+
+    // A restart: the job is read from the store, and its run for 10:45 comes.
+    const again = harness(file, "2026-12-26T10:40:00Z");
+    again.start();
+    await again.to("2026-12-26T10:46:00Z");
+    expect(again.runs).toEqual(["digest-chat 10:45 job:digest -100"]);
+    again.close();
+  });
+
+  it("has no turns from before it was made: no catch-up of minutes before then", async () => {
+    const h = harness(file, "2026-12-26T10:00:00Z");
+    h.start();
+    // The clock slept on (no jobs of the minute until 03:00): a job made now starts on its next minute.
+    await h.to("2026-12-26T10:07:10Z");
+    h.apply({
+      kind: "create",
+      job: { name: "every", schedule: "* * * * *", program: "command:remind" },
+    });
+    await h.to("2026-12-26T10:09:30Z");
+    expect(h.runs).toEqual([
+      "every 10:08 command:remind owner",
+      "every 10:09 command:remind owner",
+    ]);
+    h.close();
+  });
+
+  it("refuses a config job's name, a program the config lacks, a chat the bot can't post in", () => {
+    const h = harness(file, "2026-12-26T10:00:00Z");
+    h.start();
+    const create = (job: Record<string, unknown>) => () =>
+      h.apply({ kind: "create", job: { schedule: "0 9 * * *", program: "job:digest", ...job } });
+    expect(create({ name: "config-job" })).toThrow(/config's jobs win/);
+    expect(create({ name: "x", program: "job:nope" })).toThrow(/the config has no job nope/);
+    expect(create({ name: "x", program: "command:nope" })).toThrow(/no code command nope/);
+    expect(create({ name: "x", chatId: -5 })).toThrow(/may not post in chat -5/);
+    expect(() =>
+      h.apply({
+        kind: "create",
+        job: { name: "x", schedule: "0 9 * * *", program: "/etc/passwd" },
+      }),
+    ).toThrow(/is not a command's name/);
+    expect(() =>
+      h.apply({ kind: "create", job: { name: "x", schedule: "0 9 * * *", program: "./run.mjs" } }),
+    ).toThrow(/is not "job:<name>"/);
+    create({ name: "x" })();
+    expect(create({ name: "x" })).toThrow(/exists already/);
+    expect(() =>
+      h.apply({ kind: "update", job: { name: "config-job", schedule: "1 * * * *" } }),
+    ).toThrow(/a job of the config: change it there/);
+    expect(() => h.apply({ kind: "remove", name: "config-job" })).toThrow(/a job of the config/);
+    h.close();
+  });
+
+  it("updates what it is given, and removes a job with its runs", async () => {
+    const h = harness(file, "2026-12-26T10:00:30Z");
+    h.start();
+    h.apply({ kind: "create", job: { name: "d", schedule: "5 * * * *", program: "job:digest" } });
+    await h.to("2026-12-26T10:06:00Z");
+    expect(
+      h.apply({ kind: "update", job: { name: "d", schedule: "10 * * * *", chatId: -100 } }),
+    ).toBe("Changed job d: 10 * * * *, runs job:digest.");
+    await h.to("2026-12-26T10:11:00Z");
+    expect(h.runs).toEqual(["d 10:05 job:digest owner", "d 10:10 job:digest -100"]);
+    expect(h.apply({ kind: "remove", name: "d" })).toBe("Removed job d.");
+    expect(h.store.jobs.lastRun("d")).toBeUndefined();
+    expect(h.store.storeJobs.get("d")).toBeUndefined();
+    await h.to("2026-12-26T11:11:00Z");
+    expect(h.runs).toHaveLength(2);
+    expect(() => h.apply({ kind: "remove", name: "d" })).toThrow(/no job named d/);
+    h.close();
+  });
+
+  it("checks the program and the chat again at each run: one gone fails, and the owner hears once", async () => {
+    const allowed = new Set([-100]);
+    const h = harness(file, "2026-12-26T10:00:30Z", allowed);
+    h.start();
+    h.apply({
+      kind: "create",
+      job: { name: "d", schedule: "*/5 * * * *", program: "job:digest", chatId: -100 },
+    });
+    allowed.delete(-100);
+    await h.to("2026-12-26T10:11:00Z");
+    expect(h.runs).toEqual([]);
+    expect(h.told).toEqual([
+      expect.stringMatching(/The job d failed: the bot may no longer post in chat -100/),
+    ]);
+    allowed.add(-100);
+    h.programs.delete("job:digest");
+    await h.to("2026-12-26T10:16:00Z");
+    expect(h.report().jobs.find((job) => job.name === "d")?.last).toMatchObject({
+      outcome: "failed",
+      error: expect.stringMatching(/the config has no job digest/),
+    });
+    expect(h.told).toHaveLength(1);
+    h.close();
+  });
+
+  it("doesn't run a kept job whose name the config took since: listed, with why", () => {
+    const first = harness(file, "2026-12-26T10:00:00Z");
+    first.start();
+    first.apply({
+      kind: "create",
+      job: { name: "later", schedule: "0 9 * * *", program: "job:digest" },
+    });
+    first.close();
+
+    const h = harness(file, "2026-12-26T10:00:00Z");
+    h.configJobs.set("later", { schedule: parseSchedule("0 4 * * *", "UTC") });
+    h.start();
+    expect(h.events("job.shadowed")).toEqual([
+      expect.objectContaining({ job: "later", program: "job:digest" }),
+    ]);
+    const views = h.report().jobs.filter((job) => job.name === "later");
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatchObject({
+      source: "store",
+      problem: expect.stringMatching(/config has a job/),
+    });
+    expect(formatJobsReport(h.report())).toMatch(
+      /not running: the config has a job of the same name/,
+    );
+    expect(() =>
+      h.apply({ kind: "update", job: { name: "later", schedule: "1 * * * *" } }),
+    ).toThrow(/remove this one instead/);
+    h.apply({ kind: "remove", name: "later" });
+    expect(h.report().jobs.filter((job) => job.name === "later")).toEqual([]);
+    h.close();
+  });
+
+  it("lets a program touch only the jobs that run itself", () => {
+    const h = harness(file, "2026-12-26T10:00:00Z");
+    h.start();
+    const program = { kind: "job" as const, name: "digest" };
+    const by: JobMaker = { kind: "program", program };
+    h.apply({
+      kind: "create",
+      job: { name: "other", schedule: "0 9 * * *", program: "command:remind" },
+    });
+    const mine = parseJobsAction({
+      kind: "create",
+      job: { name: "mine", schedule: "0 9 * * *", program: "job:digest" },
+    });
+    expect(h.jobs.apply(mine, by, program)).toMatch(/Made job mine/);
+    const theirs = parseJobsAction({
+      kind: "create",
+      job: { name: "theirs", schedule: "0 9 * * *", program: "command:remind" },
+    });
+    expect(() => h.jobs.apply(theirs, by, program)).toThrow(/only the jobs that run itself/);
+    expect(() =>
+      h.jobs.apply(parseJobsAction({ kind: "remove", name: "other" }), by, program),
+    ).toThrow(/only the jobs that run itself/);
+    expect(() =>
+      h.jobs.apply(
+        parseJobsAction({ kind: "update", job: { name: "mine", program: "command:remind" } }),
+        by,
+        program,
+      ),
+    ).toThrow(/only the jobs that run itself/);
+    expect(h.report().jobs.find((job) => job.name === "mine")?.madeBy).toBe("program job:digest");
+    h.close();
+  });
+});
+
+describe("the store's jobs made at runtime", () => {
+  let dir: string;
+  let file: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-store-jobs-"));
+    file = path.join(dir, "bot.sqlite");
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("upgrades a schema 85 store: it gains the table, empty", () => {
+    MessageStore.open(file).close();
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE store_jobs; PRAGMA user_version = 85;");
+    db.close();
+
+    const store = MessageStore.open(file);
+    expect(store.storeJobs.all()).toEqual([]);
+    store.storeJobs.put(
+      "d",
+      { schedule: "0 9 * * *", program: { kind: "job", name: "digest" } },
+      { kind: "terminal" },
+      100,
+    );
+    expect(store.storeJobs.get("d")).toEqual({
+      name: "d",
+      spec: { schedule: "0 9 * * *", program: { kind: "job", name: "digest" } },
+      madeBy: { kind: "terminal" },
+      createdAt: 100,
+      updatedAt: 100,
+    });
+    store.close();
+    const check = new DatabaseSync(file, { readOnly: true });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 86 });
+    check.close();
+  });
+});
