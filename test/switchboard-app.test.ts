@@ -11069,6 +11069,80 @@ lines.on("line", async (line) => {
       );
     });
 
+    it("marks a peer's message the session holds, but posts no buttons that would answer it", async () => {
+      store.grantPeer({ id: PEER });
+      const events = await attachedSession("a");
+      const asked = fromBot(PEER, "@test_bot are you busy?");
+      await telegram.receive(asked);
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      const sentBefore = telegram.sent.length;
+      // The session's ref says nothing of a bot: the switchboard goes by what it stored.
+      const ref = { chatId: GROUP, messageId: asked.message_id, fromId: PEER };
+      await request({ type: "queue", sessionId: "a", action: "hold", messages: [ref] });
+      expect(telegram.reactions.at(-1)).toEqual({
+        chatId: GROUP,
+        messageId: asked.message_id,
+        emoji: FALLBACK_MARK,
+      });
+      expect(telegram.sent.slice(sentBefore)).toEqual([]);
+      const released = await request({
+        type: "queue",
+        sessionId: "a",
+        action: "release",
+        messages: [ref],
+      });
+      expect(released.queue).toEqual({
+        released: [{ chatId: GROUP, messageId: asked.message_id }],
+      });
+    });
+
+    it("passes no peer teleclaude bot's queued-message notice on to the session", async () => {
+      store.grantPeer({ id: PEER });
+      const events = await attachedSession("a");
+      const notice: TgMessage = {
+        ...fromBot(PEER, `@test_bot ${QUEUED_TEXT}`),
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "Send now", callback_data: `qm:n:${GROUP}:5` },
+              { text: "Cancel", callback_data: `qm:c:${GROUP}:5` },
+            ],
+          ],
+        },
+      };
+      await telegram.receive(notice);
+      await telegram.receive(fromBot(PEER, "@test_bot a real answer"));
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      expect(messages(events)[0]).toMatchObject({ text: "@test_bot a real answer" });
+      expect(reasonOf(notice.message_id)).toBe("peer-queue-notice");
+    });
+
+    it("counts its queued-message notice in the chat as this bot speaking", async () => {
+      await restartWithPeers({ ratePerMinute: 100, maxChain: 1 });
+      store.grantPeer({ id: PEER });
+      // Not ephemerally: the notice goes into the chat as a reply.
+      telegram.refuseEphemeral = true;
+      const events = await attachedSession("a");
+      const asked = inGroup(OWNER, "@test_bot do this");
+      await telegram.receive(asked);
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(1));
+      await request({
+        type: "queue",
+        sessionId: "a",
+        action: "hold",
+        messages: [{ chatId: GROUP, messageId: asked.message_id, fromId: OWNER }],
+      });
+      expect(telegram.sent.at(-1)).toMatchObject({ chatId: GROUP, text: QUEUED_TEXT });
+      // A peer answering the notice is an exchange; one more after this bot's answer is a loop.
+      await telegram.receive(fromBot(PEER, "@test_bot one"));
+      await vi.waitFor(() => expect(messages(events)).toHaveLength(2));
+      await request({ type: "send", sessionId: "a", text: "back to you", chatId: GROUP });
+      const second = fromBot(PEER, "@test_bot two");
+      await telegram.receive(second);
+      await vi.waitFor(() => expect(reasonOf(second.message_id)).toBe("peer-loop"));
+      expect(messages(events)).toHaveLength(2);
+    });
+
     it("holds back peer messages over the rate per minute", async () => {
       await restartWithPeers({ ratePerMinute: 1, maxChain: 100 });
       store.grantPeer({ id: PEER });
