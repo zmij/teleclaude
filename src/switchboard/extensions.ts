@@ -1968,6 +1968,11 @@ export class ExtensionHost {
     return this.#toolNamed(fullName)?.tool.settings === true;
   }
 
+  /** Whether a tool (by its full name) is for sandbox sessions too (`sandbox: true`). */
+  sandboxTool(fullName: string): boolean {
+    return this.#toolNamed(fullName)?.tool.sandbox === true;
+  }
+
   #toolNamed(fullName: string): { loaded: Loaded; tool: ToolDefinition } | undefined {
     for (const loaded of this.#loaded.values()) {
       const prefix = `${loaded.name.replaceAll("-", "_")}_`;

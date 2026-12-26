@@ -6489,7 +6489,9 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     whom: (attribution) => {
       if ("session" in attribution) {
         const caller = server.grantCallerOf(attribution.session.identity);
-        return caller === undefined ? undefined : grantGate.attributionText(caller.attribution);
+        return caller === undefined || caller.unattributed !== undefined
+          ? undefined
+          : grantGate.attributionText(caller.attribution);
       }
       const userId = attribution.app.person?.userId;
       return userId === undefined
@@ -8736,12 +8738,21 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           for: "nobody known",
         };
       }
+      if (caller.unattributed !== undefined) {
+        return {
+          outcome: "denied",
+          reason: "unattributed",
+          text: caller.unattributed,
+          for: "nobody known",
+        };
+      }
       const threadId = await server.ownerTopicFor(caller.sessionId);
       const verdict = await grantGate.check({
         ...base,
         attribution: caller.attribution,
         ...(caller.role !== undefined && { role: caller.role }),
         ...(caller.sandbox !== undefined && { sandbox: caller.sandbox }),
+        ...(caller.sandboxCreator !== undefined && { sandboxCreator: caller.sandboxCreator }),
         source: { kind: "session", name: caller.name, roles: caller.roles },
         ...(threadId !== undefined && { threadId }),
       });
@@ -9376,6 +9387,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       call: (tool, input, caller) => extensions.callTool(tool, input, caller),
       command: (extension, line, caller) => extensions.runSessionCommand(extension, line, caller),
       settingsTool: (tool) => extensions.settingsTool(tool),
+      sandboxTool: (tool) => extensions.sandboxTool(tool),
     },
     bots: (ask) => handleBotsRequest(managed, ask),
     botProfile: async (ask) => {

@@ -306,6 +306,27 @@ describe("the sandbox policy", () => {
     ).toBe(false);
   });
 
+  it("calls the tools their extensions open to sandboxes, and refuses the others", () => {
+    const sandboxTool = (tool: string) => tool === "images_generate";
+    const settingsTool = (tool: string) => tool === "github_app_bind";
+    const call = (tool: string, ctx: SandboxContext) =>
+      verdict({ type: "extension-call", tool, input: { prompt: "a cat" } }, ctx);
+    const ctx = context({}, ALICE, { sandboxTool, settingsTool });
+    expect(call("images_generate", ctx)).toMatchObject({
+      ok: true,
+      request: { type: "extension-call", tool: "images_generate", input: { prompt: "a cat" } },
+    });
+    for (const tool of ["knowledge_concern_find", "github_post_approve"]) {
+      expect(call(tool, ctx)).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining(`extension tool ${tool} is not for sandbox sessions`),
+      });
+    }
+    // A settings tool still needs its role; without the hook nothing is opened.
+    expect(call("github_app_bind", ctx).ok).toBe(false);
+    expect(call("images_generate", context({}, ALICE)).ok).toBe(false);
+  });
+
   it("forces sandbox isolation on apps, with access no wider than the sandbox's", () => {
     const publish = (action: Record<string, unknown>) =>
       verdict({ type: "apps", action: { kind: "publish", dir: "/x", ...action } });

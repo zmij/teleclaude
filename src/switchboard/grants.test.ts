@@ -172,6 +172,49 @@ describe("GrantGate", () => {
     expect(telegram.calls.at(-1)?.params.reply_markup).toEqual({ inline_keyboard: [] });
   });
 
+  it("names a sandbox session and whose it is, and keeps an always grant to its creator", async () => {
+    const creator: WorkAttribution = { kind: "person", id: ANN, access: "dm", creator: true };
+    const verdict = gate.check(
+      call({
+        attribution: creator,
+        role: undefined,
+        sandbox: "playground",
+        sandboxCreator: ANN,
+        source: { kind: "session", name: "ann-games", roles: [] },
+      }),
+    );
+    await vi.waitFor(() => expect(telegram.sent).toHaveLength(1));
+    const text = telegram.last().text;
+    expect(text).toContain("🎨 Image for Ann Smith (@ann, 2002); creator, DM access");
+    expect(text).toContain(
+      "Sandbox session ann-games, sandbox playground of Ann Smith (@ann, 2002) · 1024x1024",
+    );
+    await gate.onPress(press(OWNER, telegram.last().messageId, telegram.button("♾")));
+    expect(await verdict).toMatchObject({ outcome: "allowed", reason: "allowed-always" });
+    // Kept for Ann, not for the owner: an owner's own call still asks.
+    expect(store.permissionGrants.list()).toMatchObject([
+      { subject: { kind: "person", id: ANN }, verdict: "allow" },
+    ]);
+    const owners = gate.check(
+      call({ attribution: { kind: "person", id: OWNER, access: "owner" } }),
+    );
+    await vi.waitFor(() => expect(telegram.sent).toHaveLength(2));
+    gate.stopAll();
+    expect(await owners).toMatchObject({ reason: "stopped" });
+    // A shared (per-profile) sandbox names no one creator.
+    void gate.check(
+      call({
+        attribution: { kind: "person", id: STRANGER, access: "group" },
+        sandbox: "solo",
+        source: { kind: "session", name: "s", roles: [] },
+      }),
+    );
+    await vi.waitFor(() => expect(telegram.sent).toHaveLength(3));
+    expect(telegram.last().text).toContain(
+      "Sandbox session s (role artist), sandbox solo (shared by its creators)",
+    );
+  });
+
   it("records the prompt and its verdict in the bot's history", async () => {
     gate.stopAll();
     gate = new GrantGate({

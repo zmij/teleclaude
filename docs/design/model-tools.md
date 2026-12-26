@@ -652,7 +652,9 @@ holds it.
 Any connected session may call it: sessions of other OS users and other hosts too, and sandbox
 sessions (owner's decision). Every call goes through the per-user grant the same way, whoever's
 session makes it; the only difference for another OS user or host is the mechanics above (files
-travel as contents, never as paths). A `sandbox:` entry in `grants` pre-approves a profile.
+travel as contents, never as paths). A `sandbox:` entry in `grants` pre-approves a profile. The
+tool says `sandbox: true`, which opens it to sandbox sessions; a sandbox's call is for its creator,
+never the owner ([Sandboxes: model tools](sandboxes.md#model-tools)).
 
 ## The app method
 
