@@ -39,6 +39,8 @@ export interface LoggerOptions {
 
 const TOKEN_PATTERN = /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g;
 const BOT_URL_PATTERN = /\/bot[^/\s"']+/g;
+/** A tenant's key (docs/design/tenants.md#keys), as `TENANT_KEY` in config.ts. */
+const TENANT_KEY_PATTERN = /\bt_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{43,}/g;
 
 export class Logger {
   readonly #options: LoggerOptions;
@@ -126,7 +128,10 @@ export class Logger {
         out = out.split(secret).join("[token]");
       }
     }
-    return out.replace(BOT_URL_PATTERN, "/bot[token]").replace(TOKEN_PATTERN, "[token]");
+    return out
+      .replace(BOT_URL_PATTERN, "/bot[token]")
+      .replace(TOKEN_PATTERN, "[token]")
+      .replace(TENANT_KEY_PATTERN, "[token]");
   }
 
   #redactAttributes(attributes: Attributes): Attributes {

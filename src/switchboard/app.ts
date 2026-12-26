@@ -46,6 +46,7 @@ import {
   formatLazyBackfill,
   invalidBotError,
   isReservedCommand,
+  isTenant,
   type LazyBackfill,
   loadConfig,
   managedBotsPath,
@@ -1003,6 +1004,22 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // Event-loop delay for health: sampled continuously, p99 since the last health check.
   const loopDelay = monitorEventLoopDelay({ resolution: 20 });
   loopDelay.enable();
+  if (bot.telegram?.apiRoot !== undefined) {
+    // The root is no secret (the config refuses credentials in it); the key never goes in a line.
+    events.info(
+      "telegram.api_root",
+      isTenant(bot)
+        ? "a tenant: Bot API calls go to its router, with the tenant's key"
+        : "Bot API calls go to another Bot API server than Telegram's",
+      { api_root: bot.telegram.apiRoot, tenant: isTenant(bot) },
+    );
+    if (isTenant(bot) && bot.apps !== undefined) {
+      events.warn(
+        "apps.tenant_launch_data",
+        "a tenant checks Mini App launch data with its key, and Telegram signs it with the bot token: launches fail until its router signs them again for the tenant (docs/design/tenants.md#mini-apps)",
+      );
+    }
+  }
   const identity = await telegram.identify();
   events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
   // The bot the store last ran with: a config key given another bot's token keeps its store,
@@ -9096,6 +9113,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     return {
       ...(bot.setupMode && { setupMode: true }),
       ...(bot.environment === "test" && { environment: "test" as const }),
+      ...(bot.telegram?.apiRoot !== undefined && { apiRoot: bot.telegram.apiRoot }),
+      ...(isTenant(bot) && { tenant: true }),
       version: build.version,
       ...(build.source !== undefined && { source: build.source }),
       startedAt,

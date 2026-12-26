@@ -3326,6 +3326,10 @@ export interface StatusResult {
   setupMode?: boolean;
   /** Which Telegram the bot lives on, when not production. */
   environment?: "test";
+  /** Where the bot's Bot API calls go, when not Telegram's own (`telegram.api-root`; never the key). */
+  apiRoot?: string;
+  /** The bot is a tenant of a router: its api-key is a tenant's key (docs/design/tenants.md). */
+  tenant?: boolean;
   /** The switchboard's process id (for /teleclaude restart's report). */
   pid?: number;
   /** Label of the front desk (the oldest session attached to this bot), if any. */

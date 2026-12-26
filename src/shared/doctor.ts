@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   type BotConfig,
   type Config,
+  isTenant,
   loadClientConfig,
   warningsFor,
   withRemoteFromEnv,
@@ -595,6 +596,17 @@ async function checkSwitchboard(bot: BotConfig, deps: DoctorDeps): Promise<Docto
     checks.push(checkScope(bot, status, deps));
     checks.push(checkTargets(bot, status));
   }
+  const tenant = isTenant(bot);
+  if (bot.telegram?.apiRoot !== undefined) {
+    checks.push({
+      name: "api root",
+      status: "pass",
+      bot: bot.name,
+      detail: tenant
+        ? `a tenant: Bot API calls go to its router at ${bot.telegram.apiRoot}`
+        : `Bot API calls go to ${bot.telegram.apiRoot}, not Telegram's own`,
+    });
+  }
   if (answers.bot !== undefined) {
     checks.push({
       name: "telegram",
@@ -609,7 +621,9 @@ async function checkSwitchboard(bot: BotConfig, deps: DoctorDeps): Promise<Docto
       bot: bot.name,
       detail: `getMe failed: ${redact(answers.botError)}`,
       hint: /401|unauthorized/i.test(answers.botError)
-        ? `Telegram refused the token: check api-key for ${bot.configName} (BotFather /token)`
+        ? tenant
+          ? `the router refused the tenant's key: check api-key for ${bot.configName} with the router's administration`
+          : `Telegram refused the token: check api-key for ${bot.configName} (BotFather /token)`
         : `/teleclaude logs ${bot.name}`,
     });
   }
@@ -881,11 +895,13 @@ async function checkTranscription(bot: BotConfig, deps: DoctorDeps): Promise<Doc
   }
 }
 
-/** Strips anything token-shaped (and bot<token> URLs) from a text. */
+/** Strips anything token-shaped or tenant-key-shaped (and bot<token> URLs) from a text. */
 export function redact(text: string): string {
   return text
     .replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, "bot<redacted>")
-    .replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>");
+    .replace(/bott_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{20,}/g, "bot<redacted>")
+    .replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>")
+    .replace(/\bt_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{20,}/g, "<redacted>");
 }
 
 export function shortAge(ms: number): string {

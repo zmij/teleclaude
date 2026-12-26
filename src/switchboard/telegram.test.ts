@@ -350,6 +350,13 @@ describe("Telegram environments", () => {
     expect(fileDownloadUrl("1:t", "photos/a.jpg", "production")).toBe(
       "https://api.telegram.org/file/bot1:t/photos/a.jpg",
     );
+    expect(fileDownloadUrl("t_a_k", "photos/a.jpg", "production", "http://127.0.0.1:8481")).toBe(
+      "http://127.0.0.1:8481/file/bott_a_k/photos/a.jpg",
+    );
+    expect(clientOptions("production").client.apiRoot).toBe("https://api.telegram.org");
+    expect(clientOptions("production", undefined, "https://r.test").client.apiRoot).toBe(
+      "https://r.test",
+    );
     expect(clientOptions("test").client.environment).toBe("test");
     expect(clientOptions("production").client.environment).toBe("prod");
   });

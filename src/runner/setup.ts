@@ -249,13 +249,17 @@ export function configWithBot(
 
 const TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
 
-/** The production bots config.yaml holds with their own token (not remote or managed ones). */
+/**
+ * The production bots config.yaml holds with their own token (not remote or managed ones, nor
+ * bots on another Bot API root such as tenants: setup asks Telegram itself, with a bot token).
+ */
 function ownBots(config: Config): BotConfig[] {
   return [...config.bots.values()].filter(
     (bot) =>
       bot.environment === "production" &&
       bot.remote === undefined &&
       bot.managedBy === undefined &&
+      bot.telegram?.apiRoot === undefined &&
       bot.token.reveal() !== "",
   );
 }
@@ -466,6 +470,14 @@ async function chooseBot(state: ConfigState, deps: SetupDeps): Promise<ChosenBot
     }
     io.out(`The token is @${username}'s.\n`);
     const existing = bots.find((bot) => bot.configName === username);
+    const elsewhere = state.config?.bots.get(username);
+    if (existing === undefined && elsewhere?.telegram?.apiRoot !== undefined) {
+      // Its api-key is for its own Bot API root (a tenant's key for its router): not replaced.
+      io.err(
+        `${deps.configFile} has @${username} with telegram.api-root ${elsewhere.telegram.apiRoot}; setup leaves it as it is.`,
+      );
+      return undefined;
+    }
     if (existing === undefined) {
       return { name: username, token, newToken: token, ownerKnown: false };
     }
