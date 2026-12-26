@@ -45,7 +45,8 @@ back:
 - **The buttons:** a silent message under it offers **Send now** and **Cancel**. In a group only
   you see it where Telegram allows (an ephemeral message; a bot that is not an administrator can
   do that only within 15 seconds), otherwise it is a quiet reply in the chat. Only the message's
-  sender and the bot's owner can press them.
+  sender and the bot's owner can press them. A [peer bot](peers.md)'s message gets the mark but no
+  buttons: a bot can't press them, and a reply in the chat would answer it.
   - **Cancel** drops the message: the session never sees it. The mark goes, and so does the
     button message.
   - **Send now** interrupts the session's current turn, and the message goes at once.

@@ -181,12 +181,33 @@ The switchboard enforces every limit below on the link, per request.
 | Spawn                          | none                                                                                                                                                                                 |
 | Roles                          | the ones its creator and profile give it ([below](#roles-in-sandboxes)): their work, instructions and tool rules; it sets none, leads none                                           |
 | Settings                       | the extensions' settings tools only through a role with `settings: true` its config gives it                                                                                         |
+| Extension tools                | only the GitHub token, the settings tools above, and the tools their extensions open to sandboxes (`sandbox: true`: `images_generate`, [below](#model-tools))                        |
 | Owner-only and admin           | none: access, config, roles of its own choosing, restart, logs, doctor, manage_group, manage_members, welcome, guard, delegate settings for other sessions, inline handlers, custody |
 | Watches                        | tag and topic watches in its chats; no GitHub or event-source watches outside its repositories                                                                                       |
 | Forwarding                     | only between its chats                                                                                                                                                               |
 
-The plugin hides the tools a sandbox link can't use, so the model isn't tempted. That's only for
-convenience: the refusal is the switchboard's.
+The plugin hides the tools a sandbox link can't use, so the model isn't tempted: the extensions'
+tools it may not call among them. That's only for convenience: the refusal is the switchboard's.
+
+### Model tools
+
+An extension opens a tool to sandbox sessions with `sandbox: true` on it
+([Extensions](extensions.md#session-tools)), and then gates it for them itself. The images
+extension's `images_generate` is one ([Model tools](model-tools.md#the-session-tool)):
+
+- **Whom a call is for:** in a `per: creator` profile always its creator, whatever its work came
+  from (the owner's request through the front desk, a watch, a timer or its terminal): a sandbox
+  never acts for the owner or anyone else. In a `per: profile` one, the person its work is for, as
+  the switchboard recorded it; a call whose work came from the owner or from nobody is denied. The
+  sandbox names nobody itself.
+- **The prompt** names the sandbox session, its profile and its creator (or that the profile is
+  shared), and Allow always or Deny always keeps the grant for that person. A `sandbox:` entry in
+  `grants:` pre-approves a profile's calls.
+- **Files** travel as contents: input images uploaded by its side, the pictures handed over and
+  fetched into its `dir` by its side; the switchboard never writes into its folders.
+- **Who pays:** the linked runners whose plans serve images make the pictures, round robin, as
+  for any session; the sandbox's own runner offers no model calls, so the profile's plan pays for
+  none of them. Metering names the sandbox session as the caller.
 
 ### Roles in sandboxes
 

@@ -37947,6 +37947,9 @@ var DAY_MS4 = 24 * 60 * 60 * 1e3;
 var RESTART_NOTE_MS = 15 * 6e4;
 var MAX_RESTART_DATA = 16 * 1024;
 
+// src/switchboard/queue-marks.ts
+var CHAT_LIMITS_TTL_MS = 6 * 60 * 60 * 1e3;
+
 // src/switchboard/watch-store.ts
 var WATCH_DROPPED_SCHEMA = `
   CREATE TABLE IF NOT EXISTS watch_dropped (

@@ -8493,6 +8493,10 @@ function registerSessionTool(sdk, jobs) {
     description: DESCRIPTION,
     inputSchema: SCHEMA,
     files: ["inputs"],
+    // Sandbox sessions too (docs/design/sandboxes.md#model-tools): each call is put to the owner
+    // for the person the switchboard says the work is for (a sandbox's creator), and its files
+    // travel as contents, inputs uploaded and results handed over.
+    sandbox: true,
     handle: /* @__PURE__ */ __name((input, caller) => generate2(sdk, jobs, input, caller), "handle")
   });
 }

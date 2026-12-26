@@ -74,6 +74,26 @@ within 15 seconds of the message), otherwise a silent reply in the chat.
 
 Only the message's sender and the owner may press; anyone else is told so.
 
+**A bot's message gets no buttons**, only the mark. A bot can't press them, so only the owner
+could, and the owner has `/sessions` and the like for that. Worse, an ephemeral message can't go
+to a bot, so the buttons would be a reply to the bot's message in the chat, and a reply addresses
+that bot. Two teleclaude [peer bots](../peers.md) whose sessions were both busy answered each
+other that way: each one's "Queued" reply was a peer message for the other, held by its busy
+session, which posted its own reply to it, and so on, a run of alternating notices (each side's
+deleted once delivered, so half the run vanishes from history). The switchboard decides from what
+it stored of the message (`sender_bot`, the update's `from.is_bot`, or a peer's id), never from
+the session's ref.
+
+Two more guards against such a run, for a peer that still posts them (an older version):
+
+- A peer bot's message carrying a queued message's buttons (`qm:` callback data) is stored with
+  reason `peer-queue-notice` and never handed to a session: it is about the other bot's session.
+- A button message posted in the chat counts as this bot speaking for the peer loop guard
+  (`PeerGuard.spoke`), as every other message it sends there does. It is not recorded as sent
+  (it goes on delivery), so before this the guard missed it: the bots' notices answering each
+  other were taken for a run of one peer's messages, never an exchange, and `max-chain` never
+  held them; only `rate-per-minute` could.
+
 - **Cancel**: the message never reaches the model. Its mark is cleared and the button message is
   deleted; the presser sees "Cancelled".
 - **Send now**: the holder interrupts the running turn (the plugin with `$.turn.abort`, the runner

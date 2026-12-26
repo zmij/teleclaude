@@ -47858,7 +47858,303 @@ function albumProblem(kinds) {
 }
 __name(albumProblem, "albumProblem");
 
+// src/switchboard/queue-marks.ts
+var FALLBACK_MARK = "\u270D";
+var HOURGLASSES = ["\u23F3", "\u231B"];
+var CHAT_LIMITS_TTL_MS = 6 * 60 * 60 * 1e3;
+var DONE_KEPT = 500;
+var REFUSED_REACTION = /REACTION/i;
+var PRESS_DATA = /^qm:([nc]):(-?\d{1,20}):(\d{1,12})$/;
+function isQueueButtonData(data) {
+  return typeof data === "string" && PRESS_DATA.test(data);
+}
+__name(isQueueButtonData, "isQueueButtonData");
+var QUEUED_TEXT = "\u23F3 Queued: the session is busy and reads this when its turn ends.";
+var SEND_NOW_LABEL = "Send now";
+var CANCEL_LABEL = "Cancel";
+var ANSWER_NOT_YOURS = "Only the message's sender or the bot's owner can do this.";
+var ANSWER_DELIVERED = "Already delivered to the session.";
+var ANSWER_CANCELLED = "Already cancelled: the session won't see it.";
+var ANSWER_GONE = "This message is no longer queued.";
+var ANSWER_CANCEL = "Cancelled: the session won't see it.";
+var ANSWER_SEND_NOW = "Interrupting the session's turn to deliver it.";
+var ANSWER_SENDING = "Already on its way.";
+var ANSWER_NO_SESSION = "The session holding it is not connected now.";
+var keyOf2 = /* @__PURE__ */ __name((chatId3, messageId) => `${chatId3}:${messageId}`, "keyOf");
+async function chooseMark(allowed, describe3) {
+  if (allowed === void 0) {
+    return FALLBACK_MARK;
+  }
+  const custom = allowed.filter((reaction) => reaction.type === "custom_emoji").map((reaction) => reaction.custom_emoji_id);
+  if (custom.length > 0) {
+    const infos = await describe3(custom);
+    const hourglass = infos.find((info2) => HOURGLASSES.includes(info2.emoji ?? ""));
+    if (hourglass !== void 0) {
+      return customReaction(hourglass.id);
+    }
+  }
+  return allowed.some((reaction) => reaction.type === "emoji" && reaction.emoji === FALLBACK_MARK) ? FALLBACK_MARK : void 0;
+}
+__name(chooseMark, "chooseMark");
+var QueueMarks = class {
+  static {
+    __name(this, "QueueMarks");
+  }
+  #deps;
+  #entries = /* @__PURE__ */ new Map();
+  /** Delivered or cancelled messages, newest last. */
+  #done = /* @__PURE__ */ new Map();
+  /** Each chat's mark, and when it was read. */
+  #limits = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** How many messages are queued now. */
+  get size() {
+    return this.#entries.size;
+  }
+  /** Whether the message is queued, and by whom. */
+  holderOf(chatId3, messageId) {
+    return this.#entries.get(keyOf2(chatId3, messageId))?.holder;
+  }
+  /**
+   * The session `holder` holds these messages: each is marked and gets its
+   * buttons. One already queued (by the same session) is left as it is.
+   */
+  async hold(holder, refs) {
+    await Promise.all(refs.map((ref) => this.#holdOne(holder, ref)));
+  }
+  async #holdOne(holder, ref) {
+    const key = keyOf2(ref.chatId, ref.messageId);
+    if (this.#entries.has(key)) {
+      return;
+    }
+    this.#done.delete(key);
+    const entry = { ref, holder };
+    this.#entries.set(key, entry);
+    const mark4 = await this.#markFor(ref.chatId);
+    if (mark4 !== void 0 && this.#entries.get(key) === entry) {
+      entry.mark = await this.#setMark(ref, mark4);
+    }
+    if (this.#entries.get(key) !== entry) {
+      return;
+    }
+    if (this.#deps.senderIsBot(ref)) {
+      return;
+    }
+    const posting = this.#post(entry);
+    entry.posting = posting;
+    await posting;
+  }
+  async #post(entry) {
+    const { ref } = entry;
+    const data = /* @__PURE__ */ __name((kind) => `qm:${kind}:${ref.chatId}:${ref.messageId}`, "data");
+    const ephemeralTo = ref.chatId < 0 && ref.fromId !== void 0 ? ref.fromId : void 0;
+    try {
+      entry.buttons = await this.#deps.postButtons(
+        ref,
+        QUEUED_TEXT,
+        [
+          [
+            { text: SEND_NOW_LABEL, callback_data: data("n") },
+            { text: CANCEL_LABEL, callback_data: data("c") }
+          ]
+        ],
+        ephemeralTo
+      );
+    } catch (error2) {
+      this.#deps.log(
+        `posting the queued buttons under message ${ref.messageId} in chat ${ref.chatId} failed: ${error2.message}`
+      );
+      return;
+    }
+    if (this.#entries.get(keyOf2(ref.chatId, ref.messageId)) !== entry) {
+      await this.#removeButtons(entry);
+    }
+  }
+  /**
+   * The session is about to give these messages to the model: the answer is
+   * the ones it may (not cancelled), each now marked delivered (👀) with its
+   * buttons gone. A message this switchboard has no record of (it restarted)
+   * is let through.
+   */
+  async release(holder, refs) {
+    const released = [];
+    const done = [];
+    for (const ref of refs) {
+      const key = keyOf2(ref.chatId, ref.messageId);
+      if (this.#done.get(key) === "cancelled") {
+        continue;
+      }
+      const entry = this.#entries.get(key);
+      released.push(ref);
+      if (entry !== void 0 && entry.holder !== holder) {
+        continue;
+      }
+      this.#entries.delete(key);
+      this.#remember(key, "delivered");
+      done.push(this.#afterDelivery(entry, ref));
+    }
+    await Promise.all(done);
+    return released;
+  }
+  async #afterDelivery(entry, ref) {
+    try {
+      await this.#deps.delivered(ref);
+    } catch (error2) {
+      this.#deps.log(
+        `marking message ${ref.messageId} delivered failed: ${error2.message}`
+      );
+    }
+    if (entry !== void 0) {
+      await entry.posting;
+      await this.#removeButtons(entry);
+    }
+  }
+  /** The holding session went away: what it held is forgotten (its marks stay). */
+  forget(holder) {
+    for (const [key, entry] of this.#entries) {
+      if (entry.holder === holder) {
+        this.#entries.delete(key);
+        void this.#removeButtons(entry);
+      }
+    }
+  }
+  /** A press on the buttons; returns whether it was one of them. */
+  async onPress(press) {
+    const match = PRESS_DATA.exec(press.data);
+    if (match === null) {
+      return false;
+    }
+    const chatId3 = Number(match[2]);
+    const messageId = Number(match[3]);
+    const key = keyOf2(chatId3, messageId);
+    const entry = this.#entries.get(key);
+    if (entry === void 0) {
+      const done = this.#done.get(key);
+      await press.answer(
+        done === "delivered" ? ANSWER_DELIVERED : done === "cancelled" ? ANSWER_CANCELLED : ANSWER_GONE
+      );
+      return true;
+    }
+    if (press.from !== this.#deps.ownerId && press.from !== entry.ref.fromId) {
+      await press.answer(ANSWER_NOT_YOURS);
+      return true;
+    }
+    if (match[1] === "c") {
+      this.#entries.delete(key);
+      this.#remember(key, "cancelled");
+      this.#deps.tell(entry.holder, "cancel", entry.ref);
+      await press.answer(ANSWER_CANCEL);
+      if (entry.mark !== void 0) {
+        try {
+          await this.#deps.react(chatId3, messageId, void 0);
+        } catch (error2) {
+          this.#deps.log(
+            `clearing the queued mark on message ${messageId} failed: ${error2.message}`
+          );
+        }
+      }
+      await entry.posting;
+      await this.#removeButtons(entry);
+      return true;
+    }
+    if (entry.sending === true) {
+      await press.answer(ANSWER_SENDING);
+      return true;
+    }
+    if (!this.#deps.tell(entry.holder, "send-now", entry.ref)) {
+      await press.answer(ANSWER_NO_SESSION);
+      return true;
+    }
+    entry.sending = true;
+    await press.answer(ANSWER_SEND_NOW);
+    return true;
+  }
+  async #removeButtons(entry) {
+    const buttons = entry.buttons;
+    if (buttons === void 0) {
+      return;
+    }
+    entry.buttons = void 0;
+    try {
+      await this.#deps.deleteButtons(entry.ref.chatId, buttons);
+    } catch (error2) {
+      this.#deps.log(
+        `deleting the queued buttons ${buttons.messageId} in chat ${entry.ref.chatId} failed: ${error2.message}`
+      );
+    }
+  }
+  #remember(key, state) {
+    this.#done.delete(key);
+    this.#done.set(key, state);
+    while (this.#done.size > DONE_KEPT) {
+      const oldest = this.#done.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#done.delete(oldest);
+    }
+  }
+  /** The chat's mark, from its limits as last read (read again once they are old). */
+  async #markFor(chatId3) {
+    const known2 = this.#limits.get(chatId3);
+    if (known2 !== void 0 && this.#deps.now() - known2.at < CHAT_LIMITS_TTL_MS) {
+      return known2.mark;
+    }
+    let mark4;
+    try {
+      mark4 = await chooseMark(
+        await this.#deps.chatReactions(chatId3),
+        (ids) => this.#deps.describeCustomEmoji(ids)
+      );
+    } catch (error2) {
+      this.#deps.log(`reading chat ${chatId3}'s reactions failed: ${error2.message}`);
+      mark4 = FALLBACK_MARK;
+    }
+    this.#limits.set(chatId3, { mark: mark4, at: this.#deps.now() });
+    return mark4;
+  }
+  /**
+   * Sets the mark; when Telegram refuses it, the next one down (custom ⏳,
+   * then ✍, then none), remembered for the chat so the refusal is not met on
+   * every message. Returns the mark set.
+   */
+  async #setMark(ref, mark4) {
+    let tried = mark4;
+    while (tried !== void 0) {
+      try {
+        await this.#deps.react(ref.chatId, ref.messageId, tried);
+        return tried;
+      } catch (error2) {
+        if (!REFUSED_REACTION.test(error2.message)) {
+          this.#deps.log(
+            `marking message ${ref.messageId} in chat ${ref.chatId} queued failed: ${error2.message}`
+          );
+          return void 0;
+        }
+        const next = customEmojiIdOf(tried) !== void 0 ? FALLBACK_MARK : void 0;
+        this.#deps.log(
+          `the queued mark ${tried} in chat ${ref.chatId} was refused (${error2.message})${next === void 0 ? "" : `; using ${next}`}`
+        );
+        this.#limits.set(ref.chatId, { mark: next, at: this.#deps.now() });
+        tried = next;
+      }
+    }
+    return void 0;
+  }
+};
+
 // src/switchboard/routing.ts
+function queueNoticeButtons(markup) {
+  const rows = markup?.inline_keyboard;
+  return Array.isArray(rows) && rows.some(
+    (row) => Array.isArray(row) && row.some(
+      (button) => isQueueButtonData(button?.callback_data)
+    )
+  );
+}
+__name(queueNoticeButtons, "queueNoticeButtons");
 function originName(origin) {
   switch (origin.type) {
     case "user":
@@ -48040,6 +48336,9 @@ function routePeer(message, bot, access2) {
   }
   if (message.forward_origin !== void 0) {
     return { action: "ignore", reason: "forwarded" };
+  }
+  if (queueNoticeButtons(message.reply_markup)) {
+    return { action: "ignore", reason: "peer-queue-notice" };
   }
   const addressed = isEphemeralToBot(message, bot) || mentionsBot(message, bot) || repliesToAddressed(message, bot, access2) || addressedCommand(message, bot)?.explicit === true;
   if (!addressed) {
@@ -71586,6 +71885,10 @@ var ExtensionHost = class {
   settingsTool(fullName) {
     return this.#toolNamed(fullName)?.tool.settings === true;
   }
+  /** Whether a tool (by its full name) is for sandbox sessions too (`sandbox: true`). */
+  sandboxTool(fullName) {
+    return this.#toolNamed(fullName)?.tool.sandbox === true;
+  }
   #toolNamed(fullName) {
     for (const loaded of this.#loaded.values()) {
       const prefix2 = `${loaded.name.replaceAll("-", "_")}_`;
@@ -72709,7 +73012,8 @@ var GrantGate = class {
   }
   #sourceLine(call) {
     const source = call.source;
-    const from = source.kind === "session" ? `Session ${source.name}${call.role === void 0 ? "" : ` (role ${call.role})`}${source.roles.length === 0 ? "" : `, holds ${source.roles.join(", ")}`}` : `App ${shorten2(source.title, 64)} (${source.id})`;
+    const sandbox = call.sandbox === void 0 ? "" : `, sandbox ${call.sandbox}${call.sandboxCreator === void 0 ? " (shared by its creators)" : ` of ${this.personText(call.sandboxCreator)}`}`;
+    const from = source.kind === "session" ? `${call.sandbox === void 0 ? "Session" : "Sandbox session"} ${source.name}${call.role === void 0 ? "" : ` (role ${call.role})`}${source.roles.length === 0 ? "" : `, holds ${source.roles.join(", ")}`}${sandbox}` : `App ${shorten2(source.title, 64)} (${source.id})`;
     return [from, ...(call.ask.details ?? []).map((detail) => shorten2(detail, 80))].join(" \xB7 ");
   }
   async #ask(call, grantFor, forText, subject) {
@@ -77337,286 +77641,6 @@ function toSender(user) {
   };
 }
 __name(toSender, "toSender");
-
-// src/switchboard/queue-marks.ts
-var FALLBACK_MARK = "\u270D";
-var HOURGLASSES = ["\u23F3", "\u231B"];
-var CHAT_LIMITS_TTL_MS = 6 * 60 * 60 * 1e3;
-var DONE_KEPT = 500;
-var REFUSED_REACTION = /REACTION/i;
-var PRESS_DATA = /^qm:([nc]):(-?\d{1,20}):(\d{1,12})$/;
-var QUEUED_TEXT = "\u23F3 Queued: the session is busy and reads this when its turn ends.";
-var SEND_NOW_LABEL = "Send now";
-var CANCEL_LABEL = "Cancel";
-var ANSWER_NOT_YOURS = "Only the message's sender or the bot's owner can do this.";
-var ANSWER_DELIVERED = "Already delivered to the session.";
-var ANSWER_CANCELLED = "Already cancelled: the session won't see it.";
-var ANSWER_GONE = "This message is no longer queued.";
-var ANSWER_CANCEL = "Cancelled: the session won't see it.";
-var ANSWER_SEND_NOW = "Interrupting the session's turn to deliver it.";
-var ANSWER_SENDING = "Already on its way.";
-var ANSWER_NO_SESSION = "The session holding it is not connected now.";
-var keyOf2 = /* @__PURE__ */ __name((chatId3, messageId) => `${chatId3}:${messageId}`, "keyOf");
-async function chooseMark(allowed, describe3) {
-  if (allowed === void 0) {
-    return FALLBACK_MARK;
-  }
-  const custom = allowed.filter((reaction) => reaction.type === "custom_emoji").map((reaction) => reaction.custom_emoji_id);
-  if (custom.length > 0) {
-    const infos = await describe3(custom);
-    const hourglass = infos.find((info2) => HOURGLASSES.includes(info2.emoji ?? ""));
-    if (hourglass !== void 0) {
-      return customReaction(hourglass.id);
-    }
-  }
-  return allowed.some((reaction) => reaction.type === "emoji" && reaction.emoji === FALLBACK_MARK) ? FALLBACK_MARK : void 0;
-}
-__name(chooseMark, "chooseMark");
-var QueueMarks = class {
-  static {
-    __name(this, "QueueMarks");
-  }
-  #deps;
-  #entries = /* @__PURE__ */ new Map();
-  /** Delivered or cancelled messages, newest last. */
-  #done = /* @__PURE__ */ new Map();
-  /** Each chat's mark, and when it was read. */
-  #limits = /* @__PURE__ */ new Map();
-  constructor(deps) {
-    this.#deps = deps;
-  }
-  /** How many messages are queued now. */
-  get size() {
-    return this.#entries.size;
-  }
-  /** Whether the message is queued, and by whom. */
-  holderOf(chatId3, messageId) {
-    return this.#entries.get(keyOf2(chatId3, messageId))?.holder;
-  }
-  /**
-   * The session `holder` holds these messages: each is marked and gets its
-   * buttons. One already queued (by the same session) is left as it is.
-   */
-  async hold(holder, refs) {
-    await Promise.all(refs.map((ref) => this.#holdOne(holder, ref)));
-  }
-  async #holdOne(holder, ref) {
-    const key = keyOf2(ref.chatId, ref.messageId);
-    if (this.#entries.has(key)) {
-      return;
-    }
-    this.#done.delete(key);
-    const entry = { ref, holder };
-    this.#entries.set(key, entry);
-    const mark4 = await this.#markFor(ref.chatId);
-    if (mark4 !== void 0 && this.#entries.get(key) === entry) {
-      entry.mark = await this.#setMark(ref, mark4);
-    }
-    if (this.#entries.get(key) !== entry) {
-      return;
-    }
-    const posting = this.#post(entry);
-    entry.posting = posting;
-    await posting;
-  }
-  async #post(entry) {
-    const { ref } = entry;
-    const data = /* @__PURE__ */ __name((kind) => `qm:${kind}:${ref.chatId}:${ref.messageId}`, "data");
-    const ephemeralTo = ref.chatId < 0 && ref.fromId !== void 0 ? ref.fromId : void 0;
-    try {
-      entry.buttons = await this.#deps.postButtons(
-        ref,
-        QUEUED_TEXT,
-        [
-          [
-            { text: SEND_NOW_LABEL, callback_data: data("n") },
-            { text: CANCEL_LABEL, callback_data: data("c") }
-          ]
-        ],
-        ephemeralTo
-      );
-    } catch (error2) {
-      this.#deps.log(
-        `posting the queued buttons under message ${ref.messageId} in chat ${ref.chatId} failed: ${error2.message}`
-      );
-      return;
-    }
-    if (this.#entries.get(keyOf2(ref.chatId, ref.messageId)) !== entry) {
-      await this.#removeButtons(entry);
-    }
-  }
-  /**
-   * The session is about to give these messages to the model: the answer is
-   * the ones it may (not cancelled), each now marked delivered (👀) with its
-   * buttons gone. A message this switchboard has no record of (it restarted)
-   * is let through.
-   */
-  async release(holder, refs) {
-    const released = [];
-    const done = [];
-    for (const ref of refs) {
-      const key = keyOf2(ref.chatId, ref.messageId);
-      if (this.#done.get(key) === "cancelled") {
-        continue;
-      }
-      const entry = this.#entries.get(key);
-      released.push(ref);
-      if (entry !== void 0 && entry.holder !== holder) {
-        continue;
-      }
-      this.#entries.delete(key);
-      this.#remember(key, "delivered");
-      done.push(this.#afterDelivery(entry, ref));
-    }
-    await Promise.all(done);
-    return released;
-  }
-  async #afterDelivery(entry, ref) {
-    try {
-      await this.#deps.delivered(ref);
-    } catch (error2) {
-      this.#deps.log(
-        `marking message ${ref.messageId} delivered failed: ${error2.message}`
-      );
-    }
-    if (entry !== void 0) {
-      await entry.posting;
-      await this.#removeButtons(entry);
-    }
-  }
-  /** The holding session went away: what it held is forgotten (its marks stay). */
-  forget(holder) {
-    for (const [key, entry] of this.#entries) {
-      if (entry.holder === holder) {
-        this.#entries.delete(key);
-        void this.#removeButtons(entry);
-      }
-    }
-  }
-  /** A press on the buttons; returns whether it was one of them. */
-  async onPress(press) {
-    const match = PRESS_DATA.exec(press.data);
-    if (match === null) {
-      return false;
-    }
-    const chatId3 = Number(match[2]);
-    const messageId = Number(match[3]);
-    const key = keyOf2(chatId3, messageId);
-    const entry = this.#entries.get(key);
-    if (entry === void 0) {
-      const done = this.#done.get(key);
-      await press.answer(
-        done === "delivered" ? ANSWER_DELIVERED : done === "cancelled" ? ANSWER_CANCELLED : ANSWER_GONE
-      );
-      return true;
-    }
-    if (press.from !== this.#deps.ownerId && press.from !== entry.ref.fromId) {
-      await press.answer(ANSWER_NOT_YOURS);
-      return true;
-    }
-    if (match[1] === "c") {
-      this.#entries.delete(key);
-      this.#remember(key, "cancelled");
-      this.#deps.tell(entry.holder, "cancel", entry.ref);
-      await press.answer(ANSWER_CANCEL);
-      if (entry.mark !== void 0) {
-        try {
-          await this.#deps.react(chatId3, messageId, void 0);
-        } catch (error2) {
-          this.#deps.log(
-            `clearing the queued mark on message ${messageId} failed: ${error2.message}`
-          );
-        }
-      }
-      await entry.posting;
-      await this.#removeButtons(entry);
-      return true;
-    }
-    if (entry.sending === true) {
-      await press.answer(ANSWER_SENDING);
-      return true;
-    }
-    if (!this.#deps.tell(entry.holder, "send-now", entry.ref)) {
-      await press.answer(ANSWER_NO_SESSION);
-      return true;
-    }
-    entry.sending = true;
-    await press.answer(ANSWER_SEND_NOW);
-    return true;
-  }
-  async #removeButtons(entry) {
-    const buttons = entry.buttons;
-    if (buttons === void 0) {
-      return;
-    }
-    entry.buttons = void 0;
-    try {
-      await this.#deps.deleteButtons(entry.ref.chatId, buttons);
-    } catch (error2) {
-      this.#deps.log(
-        `deleting the queued buttons ${buttons.messageId} in chat ${entry.ref.chatId} failed: ${error2.message}`
-      );
-    }
-  }
-  #remember(key, state) {
-    this.#done.delete(key);
-    this.#done.set(key, state);
-    while (this.#done.size > DONE_KEPT) {
-      const oldest = this.#done.keys().next().value;
-      if (oldest === void 0) {
-        break;
-      }
-      this.#done.delete(oldest);
-    }
-  }
-  /** The chat's mark, from its limits as last read (read again once they are old). */
-  async #markFor(chatId3) {
-    const known2 = this.#limits.get(chatId3);
-    if (known2 !== void 0 && this.#deps.now() - known2.at < CHAT_LIMITS_TTL_MS) {
-      return known2.mark;
-    }
-    let mark4;
-    try {
-      mark4 = await chooseMark(
-        await this.#deps.chatReactions(chatId3),
-        (ids) => this.#deps.describeCustomEmoji(ids)
-      );
-    } catch (error2) {
-      this.#deps.log(`reading chat ${chatId3}'s reactions failed: ${error2.message}`);
-      mark4 = FALLBACK_MARK;
-    }
-    this.#limits.set(chatId3, { mark: mark4, at: this.#deps.now() });
-    return mark4;
-  }
-  /**
-   * Sets the mark; when Telegram refuses it, the next one down (custom ⏳,
-   * then ✍, then none), remembered for the chat so the refusal is not met on
-   * every message. Returns the mark set.
-   */
-  async #setMark(ref, mark4) {
-    let tried = mark4;
-    while (tried !== void 0) {
-      try {
-        await this.#deps.react(ref.chatId, ref.messageId, tried);
-        return tried;
-      } catch (error2) {
-        if (!REFUSED_REACTION.test(error2.message)) {
-          this.#deps.log(
-            `marking message ${ref.messageId} in chat ${ref.chatId} queued failed: ${error2.message}`
-          );
-          return void 0;
-        }
-        const next = customEmojiIdOf(tried) !== void 0 ? FALLBACK_MARK : void 0;
-        this.#deps.log(
-          `the queued mark ${tried} in chat ${ref.chatId} was refused (${error2.message})${next === void 0 ? "" : `; using ${next}`}`
-        );
-        this.#limits.set(ref.chatId, { mark: next, at: this.#deps.now() });
-        tried = next;
-      }
-    }
-    return void 0;
-  }
-};
 
 // src/switchboard/restart-notes.ts
 var RESTART_NOTES_SCHEMA = `
@@ -82528,11 +82552,12 @@ var RULES = {
     return { ok: true, request };
   }, "topic-watches"),
   tags: /* @__PURE__ */ __name((request) => (request.overrides ?? []).length === 0 ? { ok: true, request } : no("hashtag watches reach every chat: not for sandbox sessions"), "tags"),
-  // GitHub: tokens for its repositories, as its roles' App; settings tools through a settings role.
+  // GitHub: tokens for its repositories, as its roles' App; settings tools through a settings
+  // role; the tools their extensions open to sandboxes (`sandbox: true`), which gate them.
   "extension-call": /* @__PURE__ */ __name((request, context) => request.tool === GITHUB_TOKEN_TOOL ? githubToken(request, context) : context.settingsTool?.(request.tool) === true ? context.settings === true ? { ok: true, request } : no(
     `${request.tool} edits the bot's settings: only for a session holding a role with settings: true (given by its profile or creator in the config)`
-  ) : no(
-    `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}, and the settings tools for a settings role`
+  ) : context.sandboxTool?.(request.tool) === true ? { ok: true, request } : no(
+    `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}, the tools their extensions open to sandboxes, and the settings tools for a settings role`
   ), "extension-call"),
   apps: /* @__PURE__ */ __name((request, context) => apps(request, context), "apps")
 };
@@ -85335,12 +85360,15 @@ var SwitchboardServer = class {
     const served = creator === void 0 ? [...config.creators.values()].filter((entry) => entry.sandbox === profile.name).map((entry) => ({ id: entry.id, name: entry.name })) : [];
     const answersCommands = profile.frontDesk || this.#heldBy(sessionId).length > 0;
     const extensions = this.#options.extensions;
-    const settingsTools = this.settingsRights(sessionId) ? [] : (extensions?.list().tools ?? []).map((tool) => tool.name).filter((tool) => extensions?.settingsTool?.(tool) === true).map((tool) => `mcp__teleclaude__${tool}`);
+    const settings = this.settingsRights(sessionId);
+    const extensionTools = (extensions?.list().tools ?? []).map((tool) => tool.name).filter(
+      (tool) => tool === GITHUB_TOKEN_TOOL ? false : extensions?.settingsTool?.(tool) === true ? !settings : extensions?.sandboxTool?.(tool) !== true
+    ).map((tool) => `mcp__teleclaude__${tool}`);
     const denied = [
       ...SANDBOX_DENIED_TOOLS.filter(
         (tool) => !(answersCommands && tool === "mcp__teleclaude__command_answer")
       ),
-      ...settingsTools
+      ...extensionTools
     ];
     return {
       ...guidance,
@@ -88796,7 +88824,8 @@ var SwitchboardServer = class {
       settings: sandboxRoles(config, profile, creator).some(
         (role) => this.#rolesConfig.defined.get(role)?.settings === true
       ),
-      settingsTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.settingsTool?.(tool) === true, "settingsTool")
+      settingsTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.settingsTool?.(tool) === true, "settingsTool"),
+      sandboxTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.sandboxTool?.(tool) === true, "sandboxTool")
     };
   }
   /**
@@ -89197,15 +89226,36 @@ var SwitchboardServer = class {
       }
       const work = this.#work.get(sessionId);
       const sandbox = this.#sandboxSessions.get(sessionId);
+      const attribution = sandbox === void 0 ? work?.attribution ?? { kind: "unknown" } : this.#sandboxAttribution(sandbox.creator, work?.attribution);
       return {
         sessionId,
         name: known2.name,
         roles: this.#heldBy(sessionId),
-        attribution: work?.attribution ?? { kind: "unknown" },
+        attribution: attribution ?? { kind: "unknown" },
         ...work?.role !== void 0 && { role: work.role },
         ...sandbox !== void 0 && { sandbox: sandbox.profile },
+        ...sandbox?.creator !== void 0 && { sandboxCreator: sandbox.creator },
+        ...attribution === void 0 && {
+          unattributed: "a sandbox session's call is for the person its work is for, never the owner: its current work came from none (its terminal, the owner, a watch or nothing yet)"
+        },
         trigger: this.#usageTriggers.of(sessionId)
       };
+    }
+    return void 0;
+  }
+  /**
+   * Whom a sandbox session's call is for (docs/design/sandboxes.md#model-tools): in a
+   * `per: creator` profile always its creator, whatever its work came from, so it never acts
+   * for the owner or anyone else; in a `per: profile` one the person its work is for, from the
+   * switchboard's own record, unless that is the owner or nobody (undefined: the call is for
+   * nobody it may act for). A timer that person's work set stays named.
+   */
+  #sandboxAttribution(creator, work) {
+    if (creator !== void 0) {
+      return this.personWork(creator);
+    }
+    if (work?.kind === "person" && work.id !== this.#options.ownerChatId) {
+      return work;
     }
     return void 0;
   }
@@ -103785,6 +103835,18 @@ var MessageStore = class _MessageStore {
     return row?.sender_id ?? void 0;
   }
   /**
+   * Whether a stored message was sent by a bot, as its update said (`from.is_bot`), or by a
+   * peer bot (rows stored before that was kept). False when the store doesn't have it.
+   */
+  senderIsBot(chatId3, messageId) {
+    const row = this.#db.prepare(
+      `SELECT sender_bot, sender_id IN (SELECT bot_id FROM peers) AS peer FROM messages
+         WHERE chat_id = ? AND message_id = ? AND action <> 'sent'
+         ORDER BY id DESC LIMIT 1`
+    ).get(chatId3, messageId);
+    return row !== void 0 && (row.sender_bot === 1 || row.peer === 1);
+  }
+  /**
    * What a reply to a poll option refers to: the poll sent as message
    * `pollMessageId` in the chat, and its option with that persistent id.
    * Only the persistent id when the bot does not know the poll or option.
@@ -104537,7 +104599,8 @@ var MessageStore = class _MessageStore {
   seenAsBot(senderId) {
     return this.#db.prepare(
       `SELECT 1 FROM messages WHERE sender_id = ?
-           AND (reason IN ('from-bot', 'peer-not-addressed', 'peer-rate-limited', 'peer-loop')
+           AND (reason IN ('from-bot', 'peer-not-addressed', 'peer-rate-limited', 'peer-loop',
+                           'peer-queue-notice')
                 OR (action = 'forward' AND sender_id IN (SELECT bot_id FROM peers)))
            LIMIT 1`
     ).get(senderId) !== void 0;
@@ -108676,6 +108739,8 @@ async function startSwitchboard(deps) {
       return chat.available_reactions;
     }, "chatReactions"),
     describeCustomEmoji: /* @__PURE__ */ __name((ids) => telegram.describeCustomEmoji(ids), "describeCustomEmoji"),
+    // From what the switchboard stored of the message, not the session's ref.
+    senderIsBot: /* @__PURE__ */ __name((ref) => store.senderIsBot(ref.chatId, ref.messageId), "senderIsBot"),
     postButtons: /* @__PURE__ */ __name(async (ref, text9, keyboard, ephemeralTo) => {
       const replyMarkup = { inline_keyboard: keyboard };
       if (ephemeralTo !== void 0) {
@@ -108701,6 +108766,9 @@ async function startSwitchboard(deps) {
       });
       if (id === void 0) {
         throw new Error("Telegram returned no message id");
+      }
+      if (ref.chatId < 0) {
+        peerGuard.spoke(ref.chatId);
       }
       return { messageId: id };
     }, "postButtons"),
@@ -111788,7 +111856,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     whom: /* @__PURE__ */ __name((attribution) => {
       if ("session" in attribution) {
         const caller = server.grantCallerOf(attribution.session.identity);
-        return caller === void 0 ? void 0 : grantGate.attributionText(caller.attribution);
+        return caller === void 0 || caller.unattributed !== void 0 ? void 0 : grantGate.attributionText(caller.attribution);
       }
       const userId = attribution.app.person?.userId;
       return userId === void 0 ? void 0 : grantGate.attributionText(server.personWork(userId));
@@ -113687,12 +113755,21 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           for: "nobody known"
         };
       }
+      if (caller.unattributed !== void 0) {
+        return {
+          outcome: "denied",
+          reason: "unattributed",
+          text: caller.unattributed,
+          for: "nobody known"
+        };
+      }
       const threadId = await server.ownerTopicFor(caller.sessionId);
       const verdict2 = await grantGate.check({
         ...base,
         attribution: caller.attribution,
         ...caller.role !== void 0 && { role: caller.role },
         ...caller.sandbox !== void 0 && { sandbox: caller.sandbox },
+        ...caller.sandboxCreator !== void 0 && { sandboxCreator: caller.sandboxCreator },
         source: { kind: "session", name: caller.name, roles: caller.roles },
         ...threadId !== void 0 && { threadId }
       });
@@ -114264,7 +114341,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }), "list"),
       call: /* @__PURE__ */ __name((tool, input, caller) => extensions.callTool(tool, input, caller), "call"),
       command: /* @__PURE__ */ __name((extension, line, caller) => extensions.runSessionCommand(extension, line, caller), "command"),
-      settingsTool: /* @__PURE__ */ __name((tool) => extensions.settingsTool(tool), "settingsTool")
+      settingsTool: /* @__PURE__ */ __name((tool) => extensions.settingsTool(tool), "settingsTool"),
+      sandboxTool: /* @__PURE__ */ __name((tool) => extensions.sandboxTool(tool), "sandboxTool")
     },
     bots: /* @__PURE__ */ __name((ask) => handleBotsRequest(managed, ask), "bots"),
     botProfile: /* @__PURE__ */ __name(async (ask) => {

@@ -163,6 +163,14 @@ unanswered in `permission-timeout` (default 5 minutes) is a soft deny. The grant
 `/grants` and `grants:` in the config. The model's call itself has no time limit: only the owner's
 Cancel ends one early ([When a call hangs](#when-a-call-hangs)).
 
+Sandbox sessions may call `images_generate` too ([Sandboxes](design/sandboxes.md#model-tools)). A
+sandbox's call is for its creator, never the owner, whatever its work came from; in a shared
+(`per: profile`) sandbox it is for the person its work is for, and a call whose work came from the
+owner or nobody is denied. The prompt says it is a sandbox session and whose, and Allow always
+keeps the grant for that person. A `sandbox:` entry in `grants:` pre-approves a profile's calls.
+The pictures are made by the linked runners whose plans serve images, as for any session: the
+sandbox's own runner makes none, so its profile's plan pays for none of them.
+
 ## When a call hangs
 
 A call runs as long as the model takes. Stall detection is the runner's: the runner making a call

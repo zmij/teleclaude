@@ -169,7 +169,15 @@ Embeddings alone can't write a concern, so they are never the extractor; at most
 - **Batched per conversation,** debounced like [edits](../messages.md): a burst of messages is one
   call, not one per message.
 - **Given the conversation's live concerns** and the vocabulary, it returns concerns to add, ones
-  that supersede others, and ones that ended.
+  that supersede others, ones that ended, and ones the new messages are about (seen again).
+- **Dated:** each live concern comes with the dates it was first and last seen, and each message
+  with its date (`YYYY-MM-DD`), so the model can tell the same matter from a similar one months
+  later. A concern is seen only when the messages are about the same matter (the same order,
+  meeting or issue); a new instance of something similar is added, and one whose dated detail has
+  passed is never seen. The checker holds a seen concern to its kind's max-age as well: it is
+  followed through the batch's messages in time order only while no gap between them is longer,
+  so a batch that spans such a gap (a backfill's, sweeping as of its first message) doesn't carry
+  an old concern over to the messages after it.
 - **Excluded categories** (the owner's decision): a project may list content categories, in the
   owner's words and with none built in, whose concerns are never kept. The extractor is given
   the list and tags each concern with the ones it falls under. The checker refuses a tagged
