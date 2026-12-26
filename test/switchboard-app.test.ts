@@ -6877,6 +6877,49 @@ lines.on("line", async (line) => {
       expect(removed.jobs?.jobs.map((job) => job.name)).toEqual(["hourly"]);
     });
 
+    it("keeps a config job that asks for the jail off the clock while there is none", async () => {
+      await restartWithJob(at);
+      await vi.waitFor(() => expect(posts()).toHaveLength(1), { timeout: 10_000 });
+      await switchboard.stop();
+      const jobDir = path.join(dir, "job");
+      switchboard = await startSwitchboard({
+        bot: {
+          ...bot,
+          jobs: new Map([
+            [
+              "hourly",
+              {
+                schedule: parseSchedule("7 * * * *", "UTC"),
+                unjailed: false,
+                code: {
+                  handler: { type: "code" as const, dir: jobDir, run: "job.mjs", args: [] },
+                  access: "owner" as const,
+                  limits: { rate: { count: 10, windowMs: 60_000 }, timeoutMs: 20_000 },
+                },
+              },
+            ],
+          ]),
+        },
+        telegram,
+        store,
+        socketPath,
+        commandsDir: path.join(dir, "commands"),
+        now: () => at + 3_600_000,
+        log: () => {},
+      });
+      const listed = await request({ type: "jobs", sessionId: "ctl" });
+      expect(listed.jobs?.jobs).toEqual([
+        expect.objectContaining({
+          name: "hourly",
+          owner: "operator",
+          unjailed: false,
+          problem: expect.stringMatching(/no sandbox for programs yet/),
+        }),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(posts()).toHaveLength(1);
+    });
+
     it("keeps a sticker a job sent from a pack in history, with its topic and reply", async () => {
       telegram.apiResults.set("getStickerSet", {
         name: "cats_by_test_bot",

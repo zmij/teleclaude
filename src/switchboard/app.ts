@@ -67,7 +67,7 @@ import {
   type TextFormat,
   type TgEntity,
 } from "../shared/format.js";
-import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
+import { formatJobsReport, type JobsReport, type JobView } from "../shared/jobs.js";
 import { describeJoinSource } from "../shared/join-source.js";
 import { modelCallTokens } from "../shared/model-call-tokens.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, type OneShotLinkSpec } from "../shared/one-shot-links.js";
@@ -106,11 +106,14 @@ import { factLines } from "../shared/session-facts.js";
 import { formatSettingsReport } from "../shared/settings.js";
 import { fullSetName, parseStickersAction, type StickersAction } from "../shared/stickers.js";
 import {
-  type JobMaker,
+  type JobOwner,
   type JobProgram,
   type JobsAction,
+  NO_JAIL,
+  ownerKey,
   parseJobsAction,
   programLabel,
+  runsUnjailed,
 } from "../shared/store-jobs.js";
 import { byPriority, type TagWatch } from "../shared/tags.js";
 import { defaultTelemetryDir, logFilePath, logFiles } from "../shared/telemetry/files.js";
@@ -274,7 +277,7 @@ import {
   type MessageStore,
   type StoredButton,
 } from "./store.js";
-import { StoreJobs } from "./store-jobs.js";
+import { idleJobView, type JobActor, StoreJobs } from "./store-jobs.js";
 import { AccessRequests, StrangerGate } from "./strangers.js";
 import { hashtagsOf, matchTags, type TagMatch, tagDelivery, tagRetention } from "./tags.js";
 import {
@@ -8873,8 +8876,33 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
   // Scheduled jobs (docs/jobs.md): programs of the owner's, run by the clock. None in setup mode.
   const jobs = new Map(bot.setupMode ? [] : (bot.jobs ?? []));
   // The clock's jobs: the config's, and the sandbox profiles' scheduled digests (#409).
-  // The jobs made at runtime are added to it by `storeJobs` below.
-  const clockJobs = new Map<string, ClockJob>(jobs);
+  // The jobs made at runtime are added to it by `storeJobs` below. The jail's rule is one for
+  // both (docs/jobs.md#owners-and-the-jail): a config job is the operator's, unjailed unless
+  // it says `unjailed: false`; a jailed one waits off the clock while there is no jail.
+  const OPERATOR: JobOwner = { kind: "operator" };
+  const clockJobs = new Map<string, ClockJob>();
+  const jailedConfigJobs: JobView[] = [];
+  for (const [name, job] of jobs) {
+    const unjailed = runsUnjailed(OPERATOR, job.unjailed);
+    if (unjailed) {
+      clockJobs.set(name, { ...job, owner: ownerKey(OPERATOR), unjailed });
+    } else {
+      jailedConfigJobs.push(
+        idleJobView(
+          name,
+          {
+            schedule: job.schedule.text,
+            ...(job.schedule.timezone !== undefined && { timezone: job.schedule.timezone }),
+            ...(job.chatId !== undefined && { chatId: job.chatId }),
+            ...(job.threadId !== undefined && { threadId: job.threadId }),
+            owner: OPERATOR,
+            unjailed,
+          },
+          NO_JAIL,
+        ),
+      );
+    }
+  }
   const syncDigestJobs = (sandboxes: SandboxesConfig | undefined): void => {
     for (const name of [...clockJobs.keys()]) {
       if (name.startsWith(DIGEST_JOB_PREFIX)) {
@@ -8930,6 +8958,15 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         if ("refused" in made) {
           return { ok: false, refused: made.refused };
         }
+        if (made.owner.kind !== "operator") {
+          // Its runs are its owner's, never the bot owner's: until runs can be attributed to
+          // another principal (docs/design/program-isolation.md#accounting), none goes.
+          return {
+            ok: false,
+            refused:
+              "runs of a job owned by someone other than the bot's owner aren't possible yet",
+          };
+        }
         const chatId = made.chatId ?? bot.ownerId;
         return codeCommands.job(
           name,
@@ -8960,6 +8997,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     programOf: (program) =>
       program.kind === "job" ? jobs.get(program.name)?.code : commands().get(program.name)?.code,
     canSendTo: (chatId) => store.canReplyTo(chatId, bot.ownerId),
+    ownerChatId: bot.ownerId,
     clock: clockJobs,
     changed: () => jobClock.rescheduled(),
     removed: (name) => jobClock.forget(name),
@@ -8970,8 +9008,13 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     storeJobs.load();
   }
   /** The jobs as `jobs` lists them: the clock's, and the kept ones that don't run. */
-  const jobsReport = (): JobsReport => ({ jobs: [...jobClock.list(), ...storeJobs.idle()] });
-  /** A program's `tc.jobs`: only the jobs that run itself. */
+  const jobsReport = (): JobsReport => ({
+    jobs: [...jobClock.list(), ...jailedConfigJobs, ...storeJobs.idle()],
+  });
+  /**
+   * A program's `tc.jobs`: only the jobs that run itself, owned by the program's owner (the
+   * operator: every program is the config's for now), never unjailed by the program.
+   */
   const programJobs = (program: JobProgram, args: Record<string, unknown>): JobsReport => {
     if (bot.setupMode) {
       throw new Error("no jobs in setup mode");
@@ -8984,7 +9027,12 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       }),
       ...(name !== undefined && { name }),
     });
-    const changed = storeJobs.apply(action, { kind: "program", program }, program);
+    const changed = storeJobs.apply(action, {
+      owner: OPERATOR,
+      operator: false,
+      by: { kind: "program", program },
+      program,
+    });
     const own = programLabel(program);
     return {
       jobs: jobsReport().jobs.filter((view) => view.program === own),
@@ -9602,7 +9650,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     groupTitle: (chatId) => store.knownGroups().find((group) => group.id === chatId)?.title,
     jobs: jobsReport,
     ...(!bot.setupMode && {
-      storeJobs: (action: JobsAction, by: JobMaker) => storeJobs.apply(action, by),
+      storeJobs: (action: JobsAction, actor: JobActor) => storeJobs.apply(action, actor),
     }),
     // Credential custody: the bot's plan list for its runners, and the plans' usage readings.
     botPlans: readBotPlans,

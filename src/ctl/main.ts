@@ -1977,6 +1977,14 @@ async function askSwitchboard(bot: BotConfig): Promise<SwitchboardAnswers | unde
     } catch (error) {
       answers.botError = (error as Error).message;
     }
+    try {
+      const jobs = await connection.request({ type: "jobs", sessionId });
+      if (jobs.jobs !== undefined) {
+        answers.jobs = jobs.jobs;
+      }
+    } catch {
+      // An older switchboard, or one that keeps the jobs from this session: nothing to add.
+    }
     return answers;
   } finally {
     connection.close();

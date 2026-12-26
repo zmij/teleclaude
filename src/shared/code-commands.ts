@@ -89,6 +89,23 @@ export interface CodeCommandSpec {
   limits: CodeCommandLimits;
   /** A second start for the same person, chat and topic; `restart` when absent. */
   dialog?: DialogMode;
+  /**
+   * What the program declares it uses (docs/commands.md#declared-capabilities; the first
+   * part of docs/design/program-isolation.md's manifest): the switchboard refuses every
+   * other call in its runs. Unset: everything a run of its kind may make, as before (the
+   * operator's programs).
+   */
+  capabilities?: ProgramCapabilities;
+}
+
+/**
+ * A program's declared SDK usage: the calls it makes (by their wire names;
+ * `log` always), and the chats they may write to or read (`owner`: the bot
+ * owner's private chat). No `chats`: any chat its run is in.
+ */
+export interface ProgramCapabilities {
+  calls: readonly string[];
+  chats?: readonly (number | "owner")[];
 }
 
 export const DEFAULT_CODE_RATE = { count: 10, windowMs: 60_000 };

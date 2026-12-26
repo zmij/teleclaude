@@ -40,7 +40,7 @@ own row (`due`, `fired_at`) for timers.
 
 **Jobs made at runtime** ([guide](../jobs.md#jobs-made-at-runtime)) are not a third source but more
 entries in the jobs' map: `StoreJobs` (`src/switchboard/store-jobs.ts`) reads the `store_jobs`
-table (schema 86, `store-job-store.ts`: name, spec and maker as JSON) into the clock's map at start
+table (schema 86, `store-job-store.ts`: name, spec, owner and maker as JSON) into the clock's map at start
 and keeps it in step when one is made, changed or removed (then `rescheduled`). So they share the
 minute wake, catch-up, one-at-a-time and failure notice, and `job_runs`, by their name. Their
 entry carries `since` (when it was made or changed): the catch-up never runs a minute before it.
@@ -49,9 +49,15 @@ re-runs a program, but by the timers' rules (one late fire after any gap, no one
 `/jobs`, the chat of the run that set it), and only the program itself can set one. A job made at
 runtime names a config program (`job:<name>`, `command:<name>`; no path), looked up and checked
 (`canSendTo`) when it is made and at each run (`resolve`). Config names win: a clash is refused,
-and one the config took since is listed, not run. Only the owner's own OS user makes them (`#gate`
-refuses other users', trusted ones too; sandboxes are refused `jobs` altogether), and a program
-(`tc.jobs`, the `jobs` wire call) only in the owner's runs, only jobs of its own program.
+and one the config took since is listed, not run. Config and runtime jobs follow one model
+([owners and the jail](../jobs.md#owners-and-the-jail)): each has an owner (a runtime job's is the
+principal that made it, recorded by `server.ts`, never claimed by the caller; the config's are the
+bot owner's), and runs jailed unless `unjailed: true`, which only the bot owner sets; the rule is
+`unjailed ?? owner is the operator` (`runsUnjailed`), so the owner's jobs keep running as before
+until the jail of [isolating user code](program-isolation.md) exists. Jailed jobs are kept off
+the clock and listed with the reason. Anyone with a principal may make jobs; only the bot owner
+names programs today, as nobody else owns one yet. A program (`tc.jobs`) makes jobs of its own
+program, in the bot owner's name, never unjailed.
 
 Each fire is written to the store before it is delivered: a one-shot is removed, a recurring one
 advanced to its next minute (`nextDue` from the minute after now). A crash between the two loses

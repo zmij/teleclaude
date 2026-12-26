@@ -1111,6 +1111,8 @@ telegram:
         thread: 12 # optional: the forum topic in that chat
         handler: { type: code, dir: ~/bots/morning, run: main.mjs } # as a command handled by code
         limits: { timeout: 60s } # optional; no rate: the schedule is the rate
+        unjailed: true # optional: outside the jail (the default for your jobs until there is one); false: jailed, so it waits for the jail
+        capabilities: { calls: [send], chats: [owner] } # optional: the SDK calls it may make; see docs/commands.md#declared-capabilities
 ```
 
 ## Delegation

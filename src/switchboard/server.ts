@@ -223,7 +223,13 @@ import {
 } from "../shared/spawn.js";
 import type { SpawnControl, SpawnControlAnswer } from "../shared/spawn-query.js";
 import type { StickerSource, StickersAction, StickersOutcome } from "../shared/stickers.js";
-import { type JobMaker, type JobsAction, StoreJobError } from "../shared/store-jobs.js";
+import {
+  type JobMaker,
+  type JobOwner,
+  type JobsAction,
+  ownerKey,
+  StoreJobError,
+} from "../shared/store-jobs.js";
 import {
   applyTagOverrides,
   describeTagWatch,
@@ -349,6 +355,7 @@ import {
 } from "./session-routing.js";
 import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
 import { type FormRunnerLink, linkKey, type QueryLink, SpawnQueries } from "./spawn-query.js";
+import type { JobActor } from "./store-jobs.js";
 import type { SwitchboardTelemetry } from "./telemetry.js";
 import {
   type CodeTimerSetter,
@@ -834,7 +841,7 @@ export interface SwitchboardServerOptions {
    * Makes, changes or removes a job kept in the store (docs/jobs.md#jobs-made-at-runtime);
    * returns what it did, or throws a StoreJobError saying why not. None: not offered (setup mode).
    */
-  storeJobs?: (action: JobsAction, by: JobMaker) => string | undefined;
+  storeJobs?: (action: JobsAction, actor: JobActor) => string | undefined;
   /** The bot's own plan list (`custody.plans`); undefined: its config has none. */
   botPlans?: () => Promise<string[] | undefined>;
   /** Keeps a session's usage reading as its plan's fact (docs/design/credential-custody.md#usage-and-limits). */
@@ -1553,7 +1560,6 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "handoff",
   "all-watch",
   "runtime-settings",
-  "jobs",
 ]);
 
 /**
@@ -1573,7 +1579,6 @@ const SANDBOX_DENIED_TOOLS = [
   "command_answer",
   "info",
   "inline",
-  "jobs",
   "logs",
   "manage_group",
   "manage_members",
@@ -7358,13 +7363,6 @@ export class SwitchboardServer {
     if (OWNER_ONLY_REQUESTS.has(request.type) && !this.#isTrusted(principal)) {
       return refuse(`${request.type} is for the owner's own sessions, not other OS users'`);
     }
-    if (request.type === "jobs" && request.action !== undefined && request.action.kind !== "list") {
-      // A job runs the owner's program as the owner: trusted or not, another OS user's (or
-      // host's) session lists the jobs but doesn't make them (docs/jobs.md#who-may-make-them).
-      return refuse(
-        "making and changing jobs is for the owner's own sessions, not other OS users'",
-      );
-    }
     if (request.type === "usage" && request.by === "user" && !this.#isTrusted(principal)) {
       // Who the bot's people are, and what their work cost, is the owner's to read.
       return refuse("usage by user is for the owner's own sessions, not other OS users'");
@@ -11551,10 +11549,32 @@ export class SwitchboardServer {
         return;
       }
       case "jobs": {
-        // The owner's OS user (or a trusted one, #gate): a session or a terminal
-        // (teleclaude jobs), attached or not.
-        // Making, changing or removing one: the owner's own OS user only (#gate).
+        // Anyone with a principal (docs/jobs.md#owners-and-the-jail): a session or a terminal
+        // (teleclaude jobs), attached or not. A job made is its maker's principal's, as this
+        // connection proved it (never the request's word); the operator (this OS user) sees and
+        // changes every job, and alone sets `unjailed`; a trusted user sees every job; anyone
+        // else sees and changes only their own.
         const jobs = this.#options.jobs;
+        const principal = this.#principalOf(connection);
+        const owner: JobOwner =
+          principal.kind === "shared"
+            ? {
+                kind: "os-user",
+                user: principal.user,
+                ...(principal.host !== undefined && { host: principal.host }),
+              }
+            : principal.kind === "sandbox"
+              ? (() => {
+                  const creator = this.#sandboxSessions.get(sessionId)?.creator;
+                  return {
+                    kind: "sandbox" as const,
+                    profile: principal.profile,
+                    ...(creator !== undefined && { creator }),
+                  };
+                })()
+              : { kind: "operator" };
+        const operator = principal.kind === "local";
+        const seesAll = operator || (principal.kind === "shared" && this.#isTrusted(principal));
         let changed: string | undefined;
         if (request.action !== undefined && request.action.kind !== "list") {
           const make = this.#options.storeJobs;
@@ -11573,7 +11593,7 @@ export class SwitchboardServer {
               ? { kind: "terminal" }
               : { kind: "session", identity: identity.id, name: identity.name };
           try {
-            changed = make(request.action, by);
+            changed = make(request.action, { owner, operator, by });
           } catch (error) {
             if (!(error instanceof StoreJobError)) {
               throw error;
@@ -11582,12 +11602,14 @@ export class SwitchboardServer {
             return;
           }
         }
+        const all = jobs === undefined ? [] : jobs().jobs;
+        const mine = ownerKey(owner);
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
           jobs: {
-            ...(jobs === undefined ? { jobs: [] } : jobs()),
+            jobs: seesAll ? all : all.filter((job) => (job.owner ?? "operator") === mine),
             ...(changed !== undefined && { changed }),
           },
         });

@@ -84,6 +84,9 @@ export interface ClockJob {
   /** A store job's program (`job:<name>`), and who made it, for `jobs`. */
   program?: string;
   madeBy?: string;
+  /** Whose it is (`ownerKey`); unset: the operator's. Whether it runs outside the jail. */
+  owner?: string;
+  unjailed?: boolean;
   /** When it was made or last changed (ms): no turn due before then runs. */
   since?: number;
 }
@@ -212,6 +215,8 @@ export class JobClock {
         ...(job.source !== undefined && { source: job.source }),
         ...(job.program !== undefined && { program: job.program }),
         ...(job.madeBy !== undefined && { madeBy: job.madeBy }),
+        ...(job.owner !== undefined && { owner: job.owner }),
+        ...(job.unjailed !== undefined && { unjailed: job.unjailed }),
       };
       if (lastDue !== undefined) {
         view.last = {

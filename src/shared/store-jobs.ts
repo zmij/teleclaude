@@ -1,9 +1,11 @@
 /**
  * Jobs made at runtime (docs/jobs.md#jobs-made-at-runtime): scheduled jobs a
  * session, a terminal or a program makes, kept in the bot's store rather than
- * the config. Each runs a program the config already has (a job's or a code
- * command's, by name, never a path), by the same clock and rules as the
- * config's jobs. Pure: parsing and naming; the switchboard keeps them.
+ * the config. Each runs a program its owner may name (a job's or a code
+ * command's, by name, never a path), by the same clock and the same rules as
+ * the config's jobs, the jail's included (docs/jobs.md#owners-and-the-jail,
+ * docs/design/program-isolation.md). Pure: parsing, naming and the jail's
+ * rule; the switchboard keeps them.
  */
 
 import { COMMAND_NAME, JOB_NAME } from "./config.js";
@@ -17,15 +19,54 @@ export interface JobProgram {
   name: string;
 }
 
+/**
+ * Whose a job is (docs/design/program-isolation.md#whose-code-it-is): the
+ * principal that made it, as the switchboard knows it (never the caller's
+ * word). A config job is the operator's (the bot owner's); so is a program's
+ * job, programs being the operator's for now.
+ */
+export type JobOwner =
+  | { kind: "operator" }
+  /** Another OS user's session (trusted or not), on this host or another. */
+  | { kind: "os-user"; user: string; host?: string }
+  /** A sandbox profile's session, for its creator when the profile has one per creator. */
+  | { kind: "sandbox"; profile: string; creator?: number };
+
+/** The owner as a key: `operator`, `user:<name>[@host]`, `sandbox:<profile>[:<creator>]`. */
+export function ownerKey(owner: JobOwner): string {
+  return owner.kind === "operator"
+    ? "operator"
+    : owner.kind === "os-user"
+      ? `user:${owner.user}${owner.host === undefined ? "" : `@${owner.host}`}`
+      : `sandbox:${owner.profile}${owner.creator === undefined ? "" : `:${owner.creator}`}`;
+}
+
+/**
+ * The jail's rule, one for the config's jobs and those made at runtime: a job
+ * runs outside the jail only with `unjailed: true`, which only the operator
+ * sets. Until the jail is built (program-isolation.md's steps 1 to 3), the
+ * operator's own jobs keep today's behaviour: unset is unjailed for them, and
+ * jailed for everyone else's.
+ */
+export function runsUnjailed(owner: JobOwner, unjailed: boolean | undefined): boolean {
+  return unjailed ?? owner.kind === "operator";
+}
+
+/** Why a jailed job doesn't run, as long as this host has no jail (decision 5). */
+export const NO_JAIL =
+  "it runs in the jail, and this host has no sandbox for programs yet (docs/design/program-isolation.md); it is kept, and runs once there is one, or with unjailed: true set by the bot's owner";
+
 /** A job made at runtime, as kept. */
 export interface StoreJobSpec {
   /** Cron, five fields, read on `timezone`'s clock (the host's when unset). */
   schedule: string;
   timezone?: string;
   program: JobProgram;
-  /** Where it posts; unset: the owner's private chat. */
+  /** Where it posts; unset: the bot owner's private chat. */
   chatId?: number;
   threadId?: number;
+  /** Runs outside the jail: the operator's to set (runsUnjailed). */
+  unjailed?: boolean;
 }
 
 /** What a `jobs` request (or a program's `tc.jobs`) asks. */
@@ -93,7 +134,7 @@ function optionalInteger(
   return value as number;
 }
 
-const FIELDS = ["name", "schedule", "timezone", "program", "chatId", "threadId"];
+const FIELDS = ["name", "schedule", "timezone", "program", "chatId", "threadId", "unjailed"];
 
 /** A job's fields; `partial` (an update): none but the name is required. */
 function parseFields(
@@ -143,6 +184,12 @@ function parseFields(
   }
   if (threadId !== undefined) {
     spec.threadId = threadId;
+  }
+  if (record.unjailed !== undefined) {
+    if (typeof record.unjailed !== "boolean") {
+      throw new StoreJobError("unjailed must be true or false");
+    }
+    spec.unjailed = record.unjailed;
   }
   return { name, spec };
 }
@@ -209,7 +256,7 @@ export function parseJobsAction(value: unknown): JobsAction {
       const { name, spec } = parseFields(record.job, true);
       if (Object.keys(spec).length === 0) {
         throw new StoreJobError(
-          "the update changes nothing: give schedule, timezone, program, chatId or threadId",
+          "the update changes nothing: give schedule, timezone, program, chatId, threadId or unjailed",
         );
       }
       return { kind: "update", name, patch: spec };

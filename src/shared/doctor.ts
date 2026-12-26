@@ -9,6 +9,7 @@ import {
   warningsFor,
   withRemoteFromEnv,
 } from "./config.js";
+import type { JobsReport } from "./jobs.js";
 import type { BotSettings, HealthReport, StatusResult } from "./protocol.js";
 import { canUseScope, switchboardScopeUnit } from "./scope.js";
 import {
@@ -70,6 +71,8 @@ export interface SwitchboardAnswers {
   bot?: BotSettings;
   /** Why the bot could not be described (Telegram's error). */
   botError?: string;
+  /** The bot's scheduled jobs, for the ones that don't run (docs/jobs.md#owners-and-the-jail). */
+  jobs?: JobsReport;
 }
 
 export interface DoctorDeps {
@@ -625,6 +628,17 @@ async function checkSwitchboard(bot: BotConfig, deps: DoctorDeps): Promise<Docto
           ? `the router refused the tenant's key: check api-key for ${bot.configName} with the router's administration`
           : `Telegram refused the token: check api-key for ${bot.configName} (BotFather /token)`
         : `/teleclaude logs ${bot.name}`,
+    });
+  }
+  const idle = answers.jobs?.jobs.filter((job) => job.problem !== undefined) ?? [];
+  if (idle.length > 0) {
+    // Kept but not running: jailed with no jail here, or a name the config took since.
+    checks.push({
+      name: "jobs",
+      status: "warn",
+      bot: bot.name,
+      detail: idle.map((job) => `${job.name}: ${job.problem}`).join("; "),
+      hint: "see /jobs; docs/jobs.md#owners-and-the-jail",
     });
   }
   return checks;

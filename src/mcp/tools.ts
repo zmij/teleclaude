@@ -663,10 +663,13 @@ const JOBS_DEFINITION: Definition = {
     "next run, how its last run went, its last skipped turn and why, and whether it is " +
     "failing; the same as /jobs in the owner's private chat. action create, update, remove: " +
     "a job kept in the bot's store, no config edit or restart, run by the same clock and " +
-    "rules. It runs a program the config already has, by name: program job:<name> (a job " +
-    "of the config) or command:<name> (a code command's program, which needs a job " +
-    "handler), as the owner, with that program's data. The config's jobs win: their names " +
-    "can't be taken, nor changed here. The owner's own sessions only.",
+    "rules, the jail's included. It is yours (the session's principal), and runs a program " +
+    "you may name, by name: for the bot owner, program job:<name> (a job of the config) or " +
+    "command:<name> (a code command's program, which needs a job handler); nobody else owns " +
+    "such a program yet. It runs jailed unless unjailed, which only the bot owner sets " +
+    "(unset: unjailed for the bot owner's jobs); a jailed job is kept but waits while the " +
+    "host has no jail. The config's jobs win: their names can't be taken, nor changed here. " +
+    "You see and change your own jobs (the bot owner all of them).",
   inputSchema: {
     type: "object",
     properties: {
@@ -698,6 +701,11 @@ const JOBS_DEFINITION: Definition = {
           "create, update: the chat it posts to (one the bot may post in); default the owner's private chat.",
       },
       thread_id: { type: "integer", description: "create, update: the topic in that chat." },
+      unjailed: {
+        type: "boolean",
+        description:
+          "create, update: run outside the jail. The bot owner's sessions only; unset: unjailed for the bot owner's jobs, jailed for anyone else's.",
+      },
       bot: {
         type: "string",
         description: "Bot to ask; defaults to the latest one, else the default bot.",
@@ -1048,6 +1056,9 @@ function jobsTool(context: ToolContext): McpTool {
         }
         if (input.thread_id !== undefined) {
           job.threadId = input.thread_id;
+        }
+        if (typeof input.unjailed === "boolean") {
+          job.unjailed = input.unjailed;
         }
         reply = await context.ctl(["jobs", `--action=${action}`], {
           ...(bot !== undefined && { bot }),

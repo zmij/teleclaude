@@ -97,27 +97,65 @@ dialogues or ephemeral messages. It can't push to a model yet, nor restart the s
   clock fires the [timers](timers.md) sessions and programs set: their records (`timer.*`) are
   here too.
 
+## Owners and the jail
+
+Every job, the config's and those [made at runtime](#jobs-made-at-runtime), follows one rule, from
+[isolating user code](design/program-isolation.md):
+
+- **A job has an owner**: the principal that made it, as the switchboard knows it from the
+  connection (never what the request says). A job of the config is yours, the bot owner's (the
+  operator's); so is one your session or terminal makes, and one your programs make. One a
+  session of another OS user makes is that user's; a [sandbox](sandboxes.md) session's is the
+  sandbox's (its creator's, in a profile with a session per creator). Its runs are its owner's:
+  never yours unless it is yours.
+- **A job runs in the jail** unless it says `unjailed: true`, and only you set that: in the
+  config, or with the `jobs` tool or `teleclaude jobs` from your own session or terminal, on any
+  job. Nobody else unjails a job, theirs included, and a change by anyone else to a job you
+  unjailed takes the opt-out off again (you look at it again).
+- **No jail exists yet** (the isolation work's steps 1 to 3). So a jailed job is kept, but doesn't
+  run: `/jobs`, the `jobs` tool and `doctor` list it as not running, with why. Until the jail is
+  built, **your own jobs run unjailed unless they say `unjailed: false`**: today's behaviour, so
+  the config's jobs go on as they did. Everyone else's are jailed. Once the jail exists, the
+  default for yours becomes the jail too, and `unjailed: true` is how you keep one outside it.
+- **Its program declares what it uses** ([declared capabilities](commands.md#declared-capabilities)):
+  a program with `capabilities` makes only the calls it lists, in the chats it lists, and a job's
+  chat must be one of those chats. A program without them makes what a job may, as before (your
+  programs only: everyone else's will need them).
+
+```yaml
+jobs:
+  morning:
+    schedule: "0 9 * * mon-fri"
+    handler: { type: code, dir: ~/bots/morning, run: main.mjs }
+    capabilities: { calls: [send, stickers], chats: [owner] }
+    unjailed: false # waits for the jail (unset: unjailed, for now)
+```
+
 ## Jobs made at runtime
 
-A job can also be made while the bot runs, and kept in the bot's store instead of the config: by
-one of your sessions (the `jobs` tool), from a terminal (`teleclaude jobs create`), or by a program
+A job can also be made while the bot runs, and kept in the bot's store instead of the config: by a
+session (the `jobs` tool), from a terminal (`teleclaude jobs create`), or by a program
 (`tc.jobs`). It is a scheduled job like the config's: the same schedule, time zone and chat, the
-same clock, the same rules (late or not at all, one at a time, summer time), the same failure
-notice, and `/jobs` lists it, marked as made at runtime, by whom, and the program it runs.
+same clock, the same rules (late or not at all, one at a time, summer time, and
+[the jail's](#owners-and-the-jail)), the same failure notice, and `/jobs` lists it, marked as made
+at runtime, by whom, whose it is, and the program it runs. The only differences from a job of the
+config: where it is kept, who made it, and that the config wins on names.
 
-**It runs a program the config already has**, named, never a path: `job:<name>`, the program of a
-job of the config, or `command:<name>`, the program of a [code command](commands.md) (its `job`
-handler, `tc.invocation.job` naming the job made at runtime). So whoever makes one runs nothing you
-didn't set up: a new schedule, or a new chat, for a program of yours. A program written to run in
-several places reads where it is from `tc.invocation.chat`.
+**It runs a program its owner may name**, by name, never a path. Yours are the config's:
+`job:<name>`, the program of a job of the config, or `command:<name>`, the program of a
+[code command](commands.md) (its `job` handler, `tc.invocation.job` naming the job made at
+runtime). Nobody else owns a program a job can name yet (programs published by others come with
+[isolation](design/program-isolation.md#publishing-and-versions)), so their jobs are refused for
+want of one, with that reason. A program written to run in several places reads where it is from
+`tc.invocation.chat`.
 
 - **The program's own data.** A run is the program's run: its folder, data (`tc.db()`, `tc.kv()`)
   and timers are the program's, shared with its other runs.
 - **Checked twice.** When the job is made or changed, and again at each run: the program must
-  still be in the config (a code command can be removed with a config reload), and the bot must
-  be able to post in the chat (your private chat, chats where an allowed person addressed it,
-  groups it is in). A run that can't go fails, and you hear of it as of any job's failure; the
-  job stays until it is removed.
+  still be there (a code command can be removed with a config reload), the bot must be able to
+  post in the chat (your private chat, chats where an allowed person addressed it, groups it is
+  in), and the program must declare it, if it declares chats. A run that can't go fails, and you
+  hear of it as of any job's failure; the job stays until it is removed.
 - **No turns from before it was made.** A job made (or changed) in the middle of a minute its
   schedule names runs from its next minute.
 - **The config's jobs win.** A name a job of the config has can't be taken, and the config's jobs
@@ -140,8 +178,9 @@ several places reads where it is from `tc.invocation.chat`.
 }
 ```
 
-`update` changes what it is given (`schedule`, `timezone`, `program`, `chat_id`, `thread_id`);
-`remove` takes the `name`. The same from a terminal:
+`update` changes what it is given (`schedule`, `timezone`, `program`, `chat_id`, `thread_id`, and
+`unjailed` from your own session); `remove` takes the `name`. The same from a terminal
+(`--unjailed` or `--jailed` for the opt-out):
 
 ```sh
 teleclaude jobs create digest-family --schedule "0 20 * * *" --timezone Europe/Paris \
@@ -154,8 +193,9 @@ teleclaude jobs remove digest-family
 
 `tc.jobs` makes and changes jobs that run the program itself, each with a schedule and chat of its
 own: a command that sets up a daily post for the chat it is run in, say. A program touches only
-the jobs that run itself, and only in runs of yours (a person you let use the command doesn't make
-jobs through it), and in its job and timer runs.
+the jobs that run itself, in any of its runs (it is the program's decision, as its own code), and
+the jobs it makes are its owner's (yours: programs are the config's for now). A program never sets
+`unjailed`: its jobs follow the default for their owner.
 
 ```js
 await run({
@@ -178,11 +218,12 @@ jobs that run the program (`jobs`) and what it did (`changed`).
 
 ### Who may make them
 
-Your own sessions (sessions of your own OS user, on this machine), your terminal, and your
-programs as above. Not [sandbox](sandboxes.md) sessions, nor sessions of
-[other OS users or hosts](multi-user-and-hosts.md), trusted ones included: they may list the jobs
-(trusted ones), but a job runs your program as you, so making one stays yours. Helper agents
-(triage, delegates) only list them.
+Anyone who reaches the bot's switchboard with a principal: your sessions and terminal, sessions of
+[other OS users or hosts](multi-user-and-hosts.md) (trusted or not), [sandbox](sandboxes.md)
+sessions, and programs for themselves. What fences them is [the jail's rule](#owners-and-the-jail),
+the program its owner may name, and the program's declared calls, not who asks. You see and change
+every job; a trusted OS user sees every job; anyone else sees and changes only their own. Helper
+agents (triage, delegates) only list them.
 
 The switchboard's log has `job.made`, `job.changed` and `job.removed` (component `jobs`), each
 with the job, its schedule, program and chat, and who did it.

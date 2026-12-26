@@ -40,7 +40,11 @@ export interface JobView {
   /** A store job's program (`job:<name>`, `command:<name>`), and who made or last changed it. */
   program?: string;
   madeBy?: string;
-  /** Why a store job doesn't run (a config job took its name). */
+  /** Whose it is (`operator`, `user:<name>`, `sandbox:<profile>`); unset: the operator's. */
+  owner?: string;
+  /** Whether it runs outside the jail (docs/jobs.md#owners-and-the-jail). */
+  unjailed?: boolean;
+  /** Why it doesn't run: it waits for a jail, or (made at runtime) the config took its name. */
   problem?: string;
 }
 
@@ -86,6 +90,12 @@ export function formatJobsReport(report: JobsReport): string {
       lines.push(
         `  made at runtime${job.madeBy === undefined ? "" : ` by ${job.madeBy}`}, runs ${job.program ?? "?"}`,
       );
+    }
+    if (job.owner !== undefined && job.owner !== "operator") {
+      lines.push(`  owner: ${job.owner}`);
+    }
+    if (job.unjailed !== undefined) {
+      lines.push(`  ${job.unjailed ? "unjailed: runs outside the jail" : "jailed"}`);
     }
     if (job.problem !== undefined) {
       lines.push(`  not running: ${job.problem}`);

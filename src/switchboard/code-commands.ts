@@ -268,6 +268,27 @@ const JOB_RUN_CALLS: readonly string[] = [
   "jobs",
 ];
 
+/** The calls that write to, or read, the run's chat: what `capabilities.chats` limits. */
+const CHAT_CALLS: ReadonlySet<string> = new Set([
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "history",
+  "stickers",
+  "chatAction",
+]);
+
+/** Whether a program's declared chats name this one (`owner`: the bot owner's private chat). */
+export function chatDeclared(
+  chats: readonly (number | "owner")[],
+  chatId: number,
+  ownerId: number,
+): boolean {
+  return chats.includes(chatId) || (chatId === ownerId && chats.includes("owner"));
+}
+
 /** The name a job's program runs under: its folder (and database) and logs (never a command's: those have no dash). */
 export function jobRunName(job: string): string {
   return `job-${job}`;
@@ -1413,6 +1434,23 @@ export class CodeCommands {
         }
       }
     }
+    const declared = spec.capabilities;
+    if (declared !== undefined && call !== "log") {
+      // Declared SDK usage (docs/commands.md#declared-capabilities): nothing else, nowhere else.
+      if (!declared.calls.includes(call)) {
+        throw new CallError(
+          `${call} is not among the calls the program declares (capabilities.calls)`,
+        );
+      }
+      if (declared.chats !== undefined && CHAT_CALLS.has(call)) {
+        const chatId = call === "send" && args.to === "owner" ? this.#deps.ownerId : target.chatId;
+        if (!chatDeclared(declared.chats, chatId, this.#deps.ownerId)) {
+          throw new CallError(
+            `${call} in chat ${chatId}: not a chat the program declares (capabilities.chats)`,
+          );
+        }
+      }
+    }
     if (
       (call === "restart" || call === "reloadConfig") &&
       invocation.user.id !== this.#deps.ownerId
@@ -1448,10 +1486,8 @@ export class CodeCommands {
         if (jobs === undefined) {
           throw new CallError("this switchboard keeps no jobs made at runtime");
         }
-        if (invocation.user.id !== this.#deps.ownerId) {
-          // A job runs the program as the owner: only a run of the owner's makes one.
-          throw new CallError("jobs is only for runs by the bot's owner (and jobs and timer runs)");
-        }
+        // A program makes jobs of its own only, whose owner is the program's (the operator's,
+        // for now), under the jail's rule and its declared calls: whoever's run asks.
         const { program, name: setterName } = timerSetterOf(name, target);
         try {
           return jobs({ kind: program, name: setterName }, args);

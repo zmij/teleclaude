@@ -12,11 +12,20 @@ import type { LogRecord } from "../shared/telemetry/otlp.js";
 import type { RunOutcome } from "./code-commands.js";
 import { type ClockJob, JobClock } from "./jobs.js";
 import { MessageStore } from "./store.js";
-import { StoreJobs } from "./store-jobs.js";
+import { type JobActor, StoreJobs } from "./store-jobs.js";
 
 const OK: RunOutcome = { ok: true, exitCode: 0, timedOut: false, calls: 1 };
 const SPEC = { handler: { type: "code" } } as unknown as CodeCommandSpec;
 const SESSION: JobMaker = { kind: "session", identity: "id-1", name: "dev" };
+const OWNER_CHAT = 1;
+/** The bot owner's session. */
+const OPERATOR: JobActor = { owner: { kind: "operator" }, operator: true, by: SESSION };
+/** Another OS user's session. */
+const ALICE: JobActor = {
+  owner: { kind: "os-user", user: "alice" },
+  operator: false,
+  by: { kind: "session", identity: "id-2", name: "alice-proj" },
+};
 
 /**
  * The switchboard's wiring of app.ts in small: a real store, the clock with
@@ -32,7 +41,10 @@ function harness(file: string, start: string, allowedChats = new Set([-100])) {
   const configJobs = new Map<string, ClockJob>([
     ["config-job", { schedule: parseSchedule("0 3 * * *", "UTC") }],
   ]);
-  const programs = new Set(["job:digest", "command:remind"]);
+  const specs = new Map<string, CodeCommandSpec>([
+    ["job:digest", SPEC],
+    ["command:remind", SPEC],
+  ]);
   const clockJobs = new Map<string, ClockJob>(configJobs);
   const runs: string[] = [];
   const told: string[] = [];
@@ -72,8 +84,9 @@ function harness(file: string, start: string, allowedChats = new Set([-100])) {
     store: store.storeJobs,
     runs: store.jobs,
     configHas: (name) => configJobs.has(name),
-    programOf: (program) => (programs.has(`${program.kind}:${program.name}`) ? SPEC : undefined),
+    programOf: (program) => specs.get(`${program.kind}:${program.name}`),
     canSendTo: (chatId) => allowedChats.has(chatId),
+    ownerChatId: OWNER_CHAT,
     clock: clockJobs,
     changed: () => clock.rescheduled(),
     removed: (name) => clock.forget(name),
@@ -88,10 +101,10 @@ function harness(file: string, start: string, allowedChats = new Set([-100])) {
     jobs,
     runs,
     told,
-    programs,
+    programs: specs,
     configJobs,
-    apply: (action: unknown, by: JobMaker = SESSION) =>
-      jobs.apply(parseJobsAction(action) as JobsAction, by),
+    apply: (action: unknown, actor: JobActor = OPERATOR) =>
+      jobs.apply(parseJobsAction(action) as JobsAction, actor),
     report: () => ({ jobs: [...clock.list(), ...jobs.idle()] }),
     events: (name: string) =>
       records.filter((record) => record.event === name).map((record) => record.attributes),
@@ -247,7 +260,7 @@ describe("jobs made at runtime", () => {
     await h.to("2026-12-26T10:11:00Z");
     expect(h.runs).toEqual([]);
     expect(h.told).toEqual([
-      expect.stringMatching(/The job d failed: the bot may no longer post in chat -100/),
+      expect.stringMatching(/The job d failed: the bot may not post in chat -100/),
     ]);
     allowed.add(-100);
     h.programs.delete("job:digest");
@@ -292,36 +305,110 @@ describe("jobs made at runtime", () => {
     h.close();
   });
 
-  it("lets a program touch only the jobs that run itself", () => {
+  it("lets a program touch only the jobs that run itself, never unjailing", () => {
     const h = harness(file, "2026-12-26T10:00:00Z");
     h.start();
     const program = { kind: "job" as const, name: "digest" };
-    const by: JobMaker = { kind: "program", program };
+    const actor: JobActor = {
+      owner: { kind: "operator" },
+      operator: false,
+      by: { kind: "program", program },
+      program,
+    };
     h.apply({
       kind: "create",
       job: { name: "other", schedule: "0 9 * * *", program: "command:remind" },
     });
-    const mine = parseJobsAction({
-      kind: "create",
-      job: { name: "mine", schedule: "0 9 * * *", program: "job:digest" },
-    });
-    expect(h.jobs.apply(mine, by, program)).toMatch(/Made job mine/);
-    const theirs = parseJobsAction({
-      kind: "create",
-      job: { name: "theirs", schedule: "0 9 * * *", program: "command:remind" },
-    });
-    expect(() => h.jobs.apply(theirs, by, program)).toThrow(/only the jobs that run itself/);
+    const create = (job: Record<string, unknown>) =>
+      parseJobsAction({ kind: "create", job: { schedule: "0 9 * * *", ...job } });
+    expect(h.jobs.apply(create({ name: "mine", program: "job:digest" }), actor)).toMatch(
+      /Made job mine/,
+    );
     expect(() =>
-      h.jobs.apply(parseJobsAction({ kind: "remove", name: "other" }), by, program),
+      h.jobs.apply(create({ name: "theirs", program: "command:remind" }), actor),
     ).toThrow(/only the jobs that run itself/);
+    expect(() =>
+      h.jobs.apply(create({ name: "free", program: "job:digest", unjailed: true }), actor),
+    ).toThrow(/only the bot's owner sets unjailed/);
+    expect(() => h.jobs.apply(parseJobsAction({ kind: "remove", name: "other" }), actor)).toThrow(
+      /only the jobs that run itself/,
+    );
     expect(() =>
       h.jobs.apply(
         parseJobsAction({ kind: "update", job: { name: "mine", program: "command:remind" } }),
-        by,
-        program,
+        actor,
       ),
     ).toThrow(/only the jobs that run itself/);
-    expect(h.report().jobs.find((job) => job.name === "mine")?.madeBy).toBe("program job:digest");
+    // Its owner is the program's, the operator's: unjailed by the operator's default.
+    expect(h.report().jobs.find((job) => job.name === "mine")).toMatchObject({
+      madeBy: "program job:digest",
+      owner: "operator",
+      unjailed: true,
+    });
+    h.close();
+  });
+
+  it("keeps a jailed job of the operator's off the clock, with why, until the operator unjails it", async () => {
+    const h = harness(file, "2026-12-26T10:00:30Z");
+    h.start();
+    expect(
+      h.apply({
+        kind: "create",
+        job: { name: "boxed", schedule: "*/5 * * * *", program: "job:digest", unjailed: false },
+      }),
+    ).toMatch(/it doesn't run yet: it runs in the jail, and this host has no sandbox/);
+    await h.to("2026-12-26T10:11:00Z");
+    expect(h.runs).toEqual([]);
+    expect(h.told).toEqual([]);
+    expect(h.jobs.resolve("boxed")).toEqual({ refused: expect.stringMatching(/no sandbox/) });
+    expect(h.report().jobs.find((job) => job.name === "boxed")).toMatchObject({
+      source: "store",
+      unjailed: false,
+      problem: expect.stringMatching(/no sandbox for programs yet/),
+    });
+    expect(formatJobsReport(h.report())).toMatch(
+      /• boxed: [^\n]*\n(.*\n)*\s+jailed\n\s+not running/,
+    );
+    h.apply({ kind: "update", job: { name: "boxed", unjailed: true } });
+    await h.to("2026-12-26T10:16:00Z");
+    expect(h.runs).toEqual(["boxed 10:15 job:digest owner"]);
+    h.close();
+  });
+
+  it("gives another user's job its owner, jailed, and nothing it may name yet", () => {
+    const h = harness(file, "2026-12-26T10:00:00Z");
+    h.start();
+    const job = { name: "alices", schedule: "0 9 * * *", program: "job:digest" };
+    expect(() => h.apply({ kind: "create", job: { ...job, unjailed: true } }, ALICE)).toThrow(
+      /only the bot's owner sets unjailed/,
+    );
+    expect(() => h.apply({ kind: "create", job }, ALICE)).toThrow(
+      /programs of others .* can't be named by jobs yet/,
+    );
+    // The operator's job is not alice's to change or remove.
+    h.apply({ kind: "create", job: { ...job, name: "ops" } });
+    expect(() => h.apply({ kind: "remove", name: "ops" }, ALICE)).toThrow(
+      /no job named ops of yours/,
+    );
+    expect(() =>
+      h.apply({ kind: "update", job: { name: "ops", schedule: "1 * * * *" } }, ALICE),
+    ).toThrow(/no job named ops of yours/);
+    h.close();
+  });
+
+  it("keeps a job's chat among the chats its program declares", () => {
+    const h = harness(file, "2026-12-26T10:00:00Z");
+    h.programs.set("job:digest", { ...SPEC, capabilities: { calls: ["send"], chats: [-100] } });
+    h.start();
+    const job = { name: "d", schedule: "0 9 * * *", program: "job:digest" };
+    expect(() => h.apply({ kind: "create", job })).toThrow(
+      /chat 1 is not among the chats the program declares/,
+    );
+    expect(h.apply({ kind: "create", job: { ...job, chatId: -100 } })).toMatch(/Made job d/);
+    h.programs.set("job:digest", { ...SPEC, capabilities: { calls: ["send"], chats: ["owner"] } });
+    expect(h.jobs.resolve("d")).toEqual({
+      refused: expect.stringMatching(/chat -100 is not among the chats the program declares/),
+    });
     h.close();
   });
 });
@@ -345,18 +432,23 @@ describe("the store's jobs made at runtime", () => {
 
     const store = MessageStore.open(file);
     expect(store.storeJobs.all()).toEqual([]);
+    const spec = { schedule: "0 9 * * *", program: { kind: "job" as const, name: "digest" } };
     store.storeJobs.put(
       "d",
-      { schedule: "0 9 * * *", program: { kind: "job", name: "digest" } },
+      spec,
+      { kind: "sandbox", profile: "kids", creator: 5 },
       { kind: "terminal" },
       100,
     );
+    // A change keeps the owner it was made with.
+    store.storeJobs.put("d", spec, { kind: "operator" }, { kind: "terminal" }, 200);
     expect(store.storeJobs.get("d")).toEqual({
       name: "d",
-      spec: { schedule: "0 9 * * *", program: { kind: "job", name: "digest" } },
+      spec,
+      owner: { kind: "sandbox", profile: "kids", creator: 5 },
       madeBy: { kind: "terminal" },
       createdAt: 100,
-      updatedAt: 100,
+      updatedAt: 200,
     });
     store.close();
     const check = new DatabaseSync(file, { readOnly: true });

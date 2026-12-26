@@ -65,7 +65,8 @@ export const USAGE = `Usage:
       The bot's scheduled jobs: each one's schedule, next run, and how its last
       run went (the same as /jobs in Telegram).
   teleclaude jobs create|update <name> [--schedule <cron>] [--program job:<name>|command:<name>]
-                 [--timezone <tz>] [--chat <id>] [--thread <id>] [--bot <name>]
+                 [--timezone <tz>] [--chat <id>] [--thread <id>] [--unjailed|--jailed]
+                 [--bot <name>]
   teleclaude jobs remove <name> [--bot <name>]
       A job made at runtime, kept in the bot's store: it runs a program the
       config has, by name, on the same clock as the config's jobs (create
@@ -388,6 +389,11 @@ function parseJobsArgs(rest: readonly string[]): Parsed {
     }
     if (!arg.startsWith("-")) {
       words.push(arg);
+      continue;
+    }
+    if (arg === "--unjailed" || arg === "--jailed") {
+      // The bot owner's alone: the switchboard refuses it from anyone else.
+      job.unjailed = arg === "--unjailed";
       continue;
     }
     const eq = arg.indexOf("=");

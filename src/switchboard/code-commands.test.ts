@@ -134,6 +134,7 @@ describe("CodeCommands", () => {
         rate: { count: 10, windowMs: 60_000 },
         timeoutMs: extra.timeoutMs ?? 20_000,
       },
+      ...(extra.capabilities !== undefined && { capabilities: extra.capabilities }),
     };
   }
 
@@ -497,7 +498,29 @@ describe("CodeCommands", () => {
     expect(sent[0]?.text).toContain("no Claude session");
   });
 
-  it("hands tc.jobs to the host for the owner's runs only, naming the program", async () => {
+  it("refuses a call the program doesn't declare, and a chat it doesn't", async () => {
+    const declared = await spec(
+      `
+      const results = [];
+      for (const [name, args] of [["react", { message: 5, emoji: "👍" }], ["send", { text: "hi" }], ["send", { text: "you", to: "owner" }]]) {
+        const got = await call(name, args);
+        results.push(got.ok ? "ok" : got.error);
+      }
+      await call("log", { text: "logged" });
+      await call("send", { text: JSON.stringify(results), to: "owner" });
+    `,
+      { capabilities: { calls: ["send"], chats: ["owner"] } },
+    );
+    await commands.run("tidy", declared, call(), target());
+    const results = JSON.parse(sent.at(-1)?.text ?? "[]");
+    expect(results).toEqual([
+      "react is not among the calls the program declares (capabilities.calls)",
+      expect.stringMatching(/send in chat -?\d+: not a chat the program declares/),
+      "ok",
+    ]);
+  });
+
+  it("hands tc.jobs to the host for anyone's run, naming the program", async () => {
     const asked: unknown[] = [];
     commands = new CodeCommands({
       host: {
@@ -517,10 +540,7 @@ describe("CodeCommands", () => {
       await call("send", { text: JSON.stringify(listed.ok ? listed.result : listed.error) });
     `);
     await commands.run("digest", command, call(), target());
-    expect(JSON.parse(sent[0]?.text ?? "")).toMatch(/only for runs by the bot's owner/);
-    expect(asked).toEqual([]);
-    await commands.run("digest", command, call(OWNER), target(OWNER));
-    expect(JSON.parse(sent[1]?.text ?? "")).toEqual({ jobs: [] });
+    expect(JSON.parse(sent[0]?.text ?? "")).toEqual({ jobs: [] });
     expect(asked).toEqual([{ program: { kind: "command", name: "digest" }, args: { op: "list" } }]);
   });
 

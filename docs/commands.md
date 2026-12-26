@@ -552,7 +552,28 @@ message. Each answers `{summary, timer, replaced, cancelled, timers}`. Not for i
 
 `tc.jobs` makes [jobs that run the program itself](jobs.md#from-a-program) on a schedule of their
 own, kept in the store: `create({name, schedule, timezone, chat, thread})`, `update`, `remove(name)`
-and `list()`. For runs of the bot's owner (and job and timer runs) only.
+and `list()`, from any run of the program; they are the bot owner's jobs, and a program never sets `unjailed`
+([owners and the jail](jobs.md#owners-and-the-jail)).
+
+### Declared capabilities
+
+A program can declare the SDK calls it makes, and the chats they reach, beside its handler:
+
+```yaml
+commands:
+  tidy:
+    handler: { type: code, dir: ~/bots/tidy, run: main.mjs }
+    capabilities:
+      calls: [send, delete, history] # by their wire names; log is always allowed
+      chats: [-1001234567890, owner] # optional; owner is your private chat
+```
+
+The switchboard then refuses every other call in its runs (the run's error says which), and the
+chat-bound calls (`send`, `edit`, `react`, `media`, `delete`, `history`, `stickers`, `chatAction`)
+in any chat not listed; a [job](jobs.md#owners-and-the-jail) that runs it must post in one of them.
+Without `capabilities` a program of yours makes what its kind of run may, as before. This is the
+first part of the manifest of [isolating user code](design/program-isolation.md#two-layers), which
+will add targets for models and channels, and which programs of other owners will need.
 
 ```js
 await run({
