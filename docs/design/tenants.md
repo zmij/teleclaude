@@ -298,6 +298,16 @@ From the owner's review (24 December 2026):
 11. **Order:** webhooks first, then a tenant, then the router to fan out to it, then a local trial
     on the test bot.
 
+From the owner's review of step 2 (26 December 2026):
+
+12. **A tenant's key goes in `api-key:`**, where the token would be: a switchboard doesn't care
+    whether it talks to Telegram or to a router.
+13. **`telegram.api-root` is kept in the central `config.yaml`**, beside `api-key:`, never in a
+    bot's settings file: it decides where the key is sent, and a settings file is written by
+    others too. It is still per bot.
+14. **A managed bot has its own `api-key:` and connection**: its calls never go through its
+    manager or its manager's router, and it may itself be a tenant of a router.
+
 ## Open questions
 
 1. **An offline tenant's queue:** how long and how many updates the router keeps for a tenant that
@@ -307,10 +317,7 @@ From the owner's review (24 December 2026):
 3. **What a tenant does without the token** (found at step 2): Mini App launch data and the
    envoy's login pages are checked with the key, so they wait for the router's re-signing
    ([Mini Apps](#mini-apps)); the apps' bearer tokens are signed with a key derived from the
-   tenant's key, so rotating it signs everyone out of the apps, as a new token does today. A bot
-   a tenant manages (Bot Management Mode) gets its token through the router (`getManagedBotToken`,
-   if the scope check allows it) and then calls Telegram itself with it: whether the router allows
-   that, or managed bots become the administration tenant's, is open. `teleclaude setup` leaves
-   tenants alone.
+   tenant's key, so rotating it signs everyone out of the apps, as a new token does today.
+   `teleclaude setup` leaves tenants alone.
 4. **The key's shape** is checked as `t_<tenant>_<random>` with at least 43 base64url characters
    (256 bits), the tenant's name 1 to 64 letters, digits and `-`; the router (step 3) settles it.
