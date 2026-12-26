@@ -108,6 +108,8 @@ export interface GrantCall {
   role?: string;
   /** The calling session's sandbox profile. */
   sandbox?: string;
+  /** The sandbox session's creator, in a `per: creator` profile: the prompt names them. */
+  sandboxCreator?: number;
   source: GrantCallSource;
   ask: PermissionAsk;
   /** How long the prompt waits (default 5 minutes). */
@@ -347,11 +349,19 @@ export class GrantGate {
 
   #sourceLine(call: GrantCall): string {
     const source = call.source;
+    const sandbox =
+      call.sandbox === undefined
+        ? ""
+        : `, sandbox ${call.sandbox}${
+            call.sandboxCreator === undefined
+              ? " (shared by its creators)"
+              : ` of ${this.personText(call.sandboxCreator)}`
+          }`;
     const from =
       source.kind === "session"
-        ? `Session ${source.name}${call.role === undefined ? "" : ` (role ${call.role})`}${
-            source.roles.length === 0 ? "" : `, holds ${source.roles.join(", ")}`
-          }`
+        ? `${call.sandbox === undefined ? "Session" : "Sandbox session"} ${source.name}${
+            call.role === undefined ? "" : ` (role ${call.role})`
+          }${source.roles.length === 0 ? "" : `, holds ${source.roles.join(", ")}`}${sandbox}`
         : `App ${shorten(source.title, 64)} (${source.id})`;
     return [from, ...(call.ask.details ?? []).map((detail) => shorten(detail, 80))].join(" · ");
   }

@@ -57,6 +57,11 @@ export interface SandboxContext {
   settings?: boolean;
   /** Whether an extension tool edits the bot's settings (only for a settings role). */
   settingsTool?: (tool: string) => boolean;
+  /**
+   * Whether an extension tool is for sandbox sessions too (its `sandbox: true`): the extension
+   * gates it for them itself.
+   */
+  sandboxTool?: (tool: string) => boolean;
 }
 
 /** The roles a sandbox session holds: its creator's and its profile's, by the config alone. */
@@ -376,7 +381,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
     (request.overrides ?? []).length === 0
       ? { ok: true, request }
       : no("hashtag watches reach every chat: not for sandbox sessions"),
-  // GitHub: tokens for its repositories, as its roles' App; settings tools through a settings role.
+  // GitHub: tokens for its repositories, as its roles' App; settings tools through a settings
+  // role; the tools their extensions open to sandboxes (`sandbox: true`), which gate them.
   "extension-call": (request: Request & { type: "extension-call" }, context) =>
     request.tool === GITHUB_TOKEN_TOOL
       ? githubToken(request, context)
@@ -386,9 +392,11 @@ const RULES: { [K in Request["type"]]: Rule } = {
           : no(
               `${request.tool} edits the bot's settings: only for a session holding a role with settings: true (given by its profile or creator in the config)`,
             )
-        : no(
-            `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}, and the settings tools for a settings role`,
-          ),
+        : context.sandboxTool?.(request.tool) === true
+          ? { ok: true, request }
+          : no(
+              `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}, the tools their extensions open to sandboxes, and the settings tools for a settings role`,
+            ),
   apps: (request: Request & { type: "apps" }, context) => apps(request, context),
 };
 

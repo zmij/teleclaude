@@ -1541,6 +1541,15 @@ export interface ToolDefinition {
    */
   settings?: boolean;
   /**
+   * Sandbox sessions (docs/design/sandboxes.md) may call it too. Without it the switchboard
+   * refuses them the tool and hides it from their models. With it, the extension takes on
+   * gating it for sandboxes itself: the caller's `sandbox: true` says a sandbox session is
+   * calling, and its files always come as contents (`files: "contents"`, read through
+   * `readFile`, and results handed over, never written into its folders). A settings tool
+   * (`settings: true`) still needs a settings role.
+   */
+  sandbox?: boolean;
+  /**
    * The input's properties that name files the session gives (an absolute path, or a list of
    * them): a session whose files travel as contents has its side upload them with the call, and
    * the handler reads each with `caller.readFile`.

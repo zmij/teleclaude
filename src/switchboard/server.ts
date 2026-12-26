@@ -434,7 +434,15 @@ export interface GrantCaller {
   roles: string[];
   attribution: WorkAttribution;
   role?: string;
+  /** Its sandbox profile (docs/design/sandboxes.md). */
   sandbox?: string;
+  /** A sandbox session's creator, in a `per: creator` profile. */
+  sandboxCreator?: number;
+  /**
+   * Why its call is for nobody, when it is: a sandbox session's work names no person it may
+   * act for (never the owner). `attribution` is then `unknown`, and must not be used.
+   */
+  unattributed?: string;
   /** What started its current work, as metering names it. */
   trigger: UsageTrigger;
 }
@@ -707,6 +715,8 @@ export interface SwitchboardServerOptions {
     command: (extension: string, line: string, caller: Caller) => Promise<string>;
     /** Whether a tool (its full name) edits settings: only for sessions holding a settings role. */
     settingsTool?: (tool: string) => boolean;
+    /** Whether a tool (its full name) is for sandbox sessions too (`sandbox: true`). */
+    sandboxTool?: (tool: string) => boolean;
   };
   /** Carries out an admin action; rejects with the reason when refused or failed. */
   admin?: (chatId: number | undefined, action: AdminAction) => Promise<AdminOutcome>;
@@ -3447,20 +3457,27 @@ export class SwitchboardServer {
             .filter((entry) => entry.sandbox === profile.name)
             .map((entry) => ({ id: entry.id, name: entry.name }))
         : [];
-    // Its roles' work: bot commands routed to them; settings tools through a settings role.
+    // Its roles' work: bot commands routed to them. Of the extensions' tools, the GitHub token,
+    // the ones their extensions open to sandboxes, and settings tools through a settings role:
+    // the policy refuses the others (sandbox-policy.ts), so they are hidden too.
     const answersCommands = profile.frontDesk || this.#heldBy(sessionId).length > 0;
     const extensions = this.#options.extensions;
-    const settingsTools = this.settingsRights(sessionId)
-      ? []
-      : (extensions?.list().tools ?? [])
-          .map((tool) => tool.name)
-          .filter((tool) => extensions?.settingsTool?.(tool) === true)
-          .map((tool) => `mcp__teleclaude__${tool}`);
+    const settings = this.settingsRights(sessionId);
+    const extensionTools = (extensions?.list().tools ?? [])
+      .map((tool) => tool.name)
+      .filter((tool) =>
+        tool === GITHUB_TOKEN_TOOL
+          ? false
+          : extensions?.settingsTool?.(tool) === true
+            ? !settings
+            : extensions?.sandboxTool?.(tool) !== true,
+      )
+      .map((tool) => `mcp__teleclaude__${tool}`);
     const denied = [
       ...SANDBOX_DENIED_TOOLS.filter(
         (tool) => !(answersCommands && tool === "mcp__teleclaude__command_answer"),
       ),
-      ...settingsTools,
+      ...extensionTools,
     ];
     return {
       ...guidance,
@@ -7532,6 +7549,7 @@ export class SwitchboardServer {
         (role) => this.#rolesConfig.defined.get(role)?.settings === true,
       ),
       settingsTool: (tool) => this.#options.extensions?.settingsTool?.(tool) === true,
+      sandboxTool: (tool) => this.#options.extensions?.sandboxTool?.(tool) === true,
     };
   }
 
@@ -7998,15 +8016,44 @@ export class SwitchboardServer {
       }
       const work = this.#work.get(sessionId);
       const sandbox = this.#sandboxSessions.get(sessionId);
+      const attribution =
+        sandbox === undefined
+          ? (work?.attribution ?? { kind: "unknown" })
+          : this.#sandboxAttribution(sandbox.creator, work?.attribution);
       return {
         sessionId,
         name: known.name,
         roles: this.#heldBy(sessionId),
-        attribution: work?.attribution ?? { kind: "unknown" },
+        attribution: attribution ?? { kind: "unknown" },
         ...(work?.role !== undefined && { role: work.role }),
         ...(sandbox !== undefined && { sandbox: sandbox.profile }),
+        ...(sandbox?.creator !== undefined && { sandboxCreator: sandbox.creator }),
+        ...(attribution === undefined && {
+          unattributed:
+            "a sandbox session's call is for the person its work is for, never the owner: its current work came from none (its terminal, the owner, a watch or nothing yet)",
+        }),
         trigger: this.#usageTriggers.of(sessionId),
       };
+    }
+    return undefined;
+  }
+
+  /**
+   * Whom a sandbox session's call is for (docs/design/sandboxes.md#model-tools): in a
+   * `per: creator` profile always its creator, whatever its work came from, so it never acts
+   * for the owner or anyone else; in a `per: profile` one the person its work is for, from the
+   * switchboard's own record, unless that is the owner or nobody (undefined: the call is for
+   * nobody it may act for). A timer that person's work set stays named.
+   */
+  #sandboxAttribution(
+    creator: number | undefined,
+    work: WorkAttribution | undefined,
+  ): WorkAttribution | undefined {
+    if (creator !== undefined) {
+      return this.personWork(creator);
+    }
+    if (work?.kind === "person" && work.id !== this.#options.ownerChatId) {
+      return work;
     }
     return undefined;
   }

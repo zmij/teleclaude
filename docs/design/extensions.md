@@ -114,6 +114,14 @@ caller the handler gets says so (`caller.settings`), with the session's roles (`
 whether it is a sandbox's (`caller.sandbox`) or the owner's (`caller.owner`), and, for a GitHub
 token asked from a shell outside any session, `caller.outside`.
 
+**Sandbox sessions** ([Sandboxes](sandboxes.md)) get no extension tool but the GitHub token (and
+settings tools through a settings role) unless the tool says `sandbox: true`. Such a tool is
+offered to them and their calls reach the handler; the rest are refused by the switchboard and
+hidden from their models. With `sandbox: true` the extension takes on gating the tool for
+sandboxes itself: `caller.sandbox` says a sandbox session is calling, and its files always travel
+as contents (`caller.files` is `contents`: inputs through `caller.readFile`, results handed over,
+never written into its folders). The images extension's `images_generate` is one.
+
 ### Skills
 
 An extension can add **skills** to the sessions attached to a bot that has it on. They teach a

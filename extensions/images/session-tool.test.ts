@@ -89,7 +89,7 @@ describe("the images session tool", () => {
 
   it("registers generate, whose inputs are files, with its skill", () => {
     const { tool, skills } = setup();
-    expect(tool()).toMatchObject({ name: "generate", files: ["inputs"] });
+    expect(tool()).toMatchObject({ name: "generate", files: ["inputs"], sandbox: true });
     expect(skills.join("")).toContain("image-result");
   });
 
@@ -133,5 +133,37 @@ describe("the images session tool", () => {
         { identity: "", roles: [], outside: true, maySendTo: () => false },
       ),
     ).toMatchObject({ error: true });
+  });
+
+  it("serves a sandbox caller with its files as contents: uploaded inputs, a dir it never checks", async () => {
+    const { call, delivered, requests } = setup();
+    const read: string[] = [];
+    const sandbox: Caller = {
+      identity: "id-sandbox",
+      name: "helper",
+      roles: [],
+      sandbox: true,
+      maySendTo: () => true,
+      files: "contents",
+      readFile: async (ref) => {
+        read.push(ref);
+        return { bytes: PNG, name: "sketch.png" };
+      },
+    };
+    // The dir is the sandbox's own: the switchboard never looks into it, nor writes there.
+    const theirs = "/workspace/out";
+    const started = await call(
+      { prompt: "colour it", inputs: ["upload:u1"], dir: theirs },
+      sandbox,
+    );
+    expect(started.error).toBeUndefined();
+    expect(started.data).toMatchObject({ dir: theirs });
+    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    expect(read).toEqual(["upload:u1"]);
+    expect(requests[0]?.inputs).toHaveLength(1);
+    // Handed to the host with the caller as it is: files "contents", so a hand-off, not a write.
+    expect(delivered[0]?.to).toBe(sandbox);
+    expect(delivered[0]?.to.files).toBe("contents");
+    expect(delivered[0]?.result).toMatchObject({ outcome: "done", dir: theirs });
   });
 });

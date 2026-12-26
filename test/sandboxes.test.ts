@@ -887,6 +887,110 @@ describe("sandbox links", () => {
     });
   });
 
+  describe("extension tools", () => {
+    const tool = (name: string) => ({
+      name,
+      extension: name.split("_")[0] as string,
+      description: name,
+      inputSchema: { type: "object" },
+    });
+    let callers: { tool: string; sandbox?: boolean; files?: string }[];
+
+    async function withExtensions(): Promise<void> {
+      await server.close();
+      callers = [];
+      await start(sandboxes(), {
+        extensions: {
+          list: () => ({
+            tools: [
+              "images_generate",
+              "knowledge_concern_find",
+              "github_token",
+              "github_app_bind",
+            ].map(tool),
+            skill: "",
+            extensions: ["images", "knowledge", "github"],
+          }),
+          call: async (name, _input, caller) => {
+            callers.push({
+              tool: name,
+              ...(caller.sandbox !== undefined && { sandbox: caller.sandbox }),
+              ...(caller.files !== undefined && { files: caller.files }),
+            });
+            return { text: "started" };
+          },
+          command: async () => "",
+          settingsTool: (name) => name === "github_app_bind",
+          sandboxTool: (name) => name === "images_generate",
+        },
+      });
+    }
+
+    it("shows a sandbox the tools opened to it, and hides the other extensions' tools", async () => {
+      await withExtensions();
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const deny = alice.reply.roles?.guidance?.tools.deny ?? [];
+      expect(deny).toContain("mcp__teleclaude__knowledge_concern_find");
+      expect(deny).toContain("mcp__teleclaude__github_app_bind");
+      expect(deny).not.toContain("mcp__teleclaude__images_generate");
+      expect(deny).not.toContain("mcp__teleclaude__github_token");
+    });
+
+    it("calls a tool opened to sandboxes as a sandbox, its files as contents; refuses the others", async () => {
+      await withExtensions();
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const reply = await alice.connection.request({
+        type: "extension-call",
+        sessionId: "a1",
+        tool: "images_generate",
+        input: { prompt: "a cat", dir: "/workspace/out" },
+      });
+      expect(reply.extensionAnswer).toEqual({ text: "started" });
+      expect(callers).toEqual([{ tool: "images_generate", sandbox: true, files: "contents" }]);
+      expect(
+        await refusal(
+          alice.connection.request({
+            type: "extension-call",
+            sessionId: "a1",
+            tool: "knowledge_concern_find",
+            input: {},
+          }),
+        ),
+      ).toBe("sandbox-refused");
+      expect(callers).toHaveLength(1);
+    });
+
+    it("attributes a per-creator sandbox's calls to its creator, never the owner", async () => {
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const identity = alice.reply.identity?.id as string;
+      // Nothing delivered yet: for anyone else's session that is the owner; here, Alice.
+      expect(server.grantCallerOf(identity)).toMatchObject({
+        attribution: { kind: "person", id: ALICE, creator: true },
+        sandbox: "playground",
+        sandboxCreator: ALICE,
+      });
+      expect(server.grantCallerOf(identity)?.unattributed).toBeUndefined();
+      await server.deliverMessage(dm(ALICE, "draw a cat"));
+      await vi.waitFor(() => expect(messages(alice.events)).toHaveLength(1));
+      expect(server.grantCallerOf(identity)?.attribution).toMatchObject({ id: ALICE });
+    });
+
+    it("attributes a per-profile sandbox's calls to the person its work is for, else to nobody", async () => {
+      const carol = await attach(soloSocket, "c1");
+      const identity = carol.reply.identity?.id as string;
+      expect(server.grantCallerOf(identity)).toMatchObject({
+        sandbox: "solo",
+        unattributed: expect.stringContaining("never the owner"),
+      });
+      await server.deliverMessage(dm(CAROL, "draw a dog"));
+      await vi.waitFor(() => expect(messages(carol.events)).toHaveLength(1));
+      const caller = server.grantCallerOf(identity);
+      expect(caller?.attribution).toMatchObject({ kind: "person", id: CAROL });
+      expect(caller?.unattributed).toBeUndefined();
+      expect(caller?.sandboxCreator).toBeUndefined();
+    });
+  });
+
   describe("requests that need the owner", () => {
     it("go to the owner, and the answer comes back as the owner's", async () => {
       const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
