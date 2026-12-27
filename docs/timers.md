@@ -112,6 +112,14 @@ A program's timers are kept under its name (the command's, or the job's), so its
 a name set again by any run replaces the timer. `/timers` and the owner's sessions see them with
 everyone else's.
 
+**On an inline card.** A run of an [inline card](inline.md#timers-on-a-card) (a press on it, or
+the `inline-chosen` run of a posted result with buttons) has no chat; a timer it sets is kept with
+the card, and its run is for that card instead: kind `timer`, as you, with no chat,
+`invocation.inline.inlineMessageId` and `result` the card's, and `tc.inline.editText` /
+`editMarkup` editing that card and no other. Chat calls are refused, as in the card's presses.
+Such a timer fires once (`in` or `at`): `cron` and `route` are refused. Its run may set the next
+one, so a countdown re-arms itself. Inline queries (kind `inline`) and pick runs set no timers.
+
 ## Missed fires
 
 The switchboard runs only while it is up: it starts with the first session and stays up with
@@ -123,6 +131,14 @@ What came due while it was down fires **once** when it is back, marked late: a o
 recurring one once (not once for each minute it missed), and then on its schedule from then on. A
 timer that fires a minute or more after it was due is marked late, so the session can check
 whether it still applies.
+
+A one-shot fires at its own time, to the millisecond the switchboard's clock allows, not on a
+minute grid: `in: "5s"` fires five seconds later. Only `cron` timers keep to whole minutes.
+
+A program's timer run counts toward the bot's 8 code runs at once, but not toward the command's
+`rate` (no person started it). A fire that comes while 8 runs are going is not run: the switchboard
+logs `timer.failed`, and a one-shot is gone, so a timer that re-arms itself from its runs stops
+there.
 
 ## Who may set them
 

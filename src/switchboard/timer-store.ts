@@ -39,14 +39,29 @@ export interface SessionTimerSetter {
 /**
  * A code command or a scheduled job (docs/timers.md#timers-in-code), by its
  * name: when its timer fires, it runs again (kind timer), in the chat (and
- * topic) of the run that set it.
+ * topic) of the run that set it, or for the inline card it was set from.
  */
 export interface CodeTimerSetter {
   kind: "code";
   program: "command" | "job";
   name: string;
+  /** The run's chat (0 for a run of an inline card, which has none). */
   chatId: number;
   threadId?: number;
+  /**
+   * Set from a run of an inline card (docs/inline.md#timers-on-a-card): the
+   * card. Its timer run has no chat; it may edit this card and no other.
+   */
+  card?: CodeTimerCard;
+}
+
+/** The inline card a program's timer was set from, kept with the timer (in its JSON). */
+export interface CodeTimerCard {
+  inlineMessageId: string;
+  /** Who posted it: new buttons the timer run puts on it are theirs. */
+  poster: number;
+  /** The inline result it was posted from, when known. */
+  result?: string;
 }
 
 /** Where a timer's event goes, resolved when it was set (unset: its setter). */

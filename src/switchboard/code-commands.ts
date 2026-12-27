@@ -316,15 +316,27 @@ export function jobRunName(job: string): string {
   return `job-${job}`;
 }
 
-/** The program a run is of (a job's or a command's, by its run name), as a timer's setter. */
+/**
+ * The program a run is of (a job's or a command's, by its run name), as a
+ * timer's setter; a run of an inline card names its card, which its timer
+ * runs are for (docs/inline.md#timers-on-a-card).
+ */
 function timerSetterOf(name: string, target: RunTarget): CodeTimerSetter {
   const job = name.startsWith("job-");
+  const card = target.card;
   return {
     kind: "code",
     program: job ? "job" : "command",
     name: job ? name.slice("job-".length) : name,
     chatId: target.chatId,
     ...(target.threadId !== undefined && { threadId: target.threadId }),
+    ...(card !== undefined && {
+      card: {
+        inlineMessageId: card.inlineMessageId,
+        poster: card.poster,
+        ...(card.result !== undefined && { result: card.result }),
+      },
+    }),
   };
 }
 
@@ -890,7 +902,9 @@ export class CodeCommands {
   /**
    * A timer a program set fired (docs/timers.md#timers-in-code): the program
    * runs again, as kind timer, like a job: as the owner, in the chat (and
-   * topic) of the run that set it, with no person behind it.
+   * topic) of the run that set it, with no person behind it. One set from a
+   * run of an inline card runs for that card instead, with no chat: it may
+   * edit the card, as the card's runs may (docs/inline.md#timers-on-a-card).
    */
   timer(
     setter: CodeTimerSetter,
@@ -899,6 +913,36 @@ export class CodeCommands {
     chatType: string,
   ): Promise<RunOutcome> {
     const runName = setter.program === "job" ? jobRunName(setter.name) : setter.name;
+    const card = setter.card;
+    if (card !== undefined) {
+      return this.run(
+        runName,
+        spec,
+        {
+          kind: "timer",
+          args: "",
+          user: { id: this.#deps.ownerId, access: "owner" },
+          inline: {
+            query: "",
+            inlineMessageId: card.inlineMessageId,
+            ...(card.result !== undefined && { result: card.result }),
+          },
+          timer,
+        },
+        {
+          chatId: 0,
+          threadId: undefined,
+          userId: this.#deps.ownerId,
+          replyToEphemeral: undefined,
+          card: {
+            inlineMessageId: card.inlineMessageId,
+            poster: card.poster,
+            ...(card.result !== undefined && { result: card.result }),
+          },
+        },
+        { system: true, by: `timer ${timer.name ?? timer.id}` },
+      );
+    }
     return this.run(
       runName,
       spec,
@@ -1487,9 +1531,16 @@ export class CodeCommands {
     if (inlineRun) {
       // A query names no chat, nor does a press on an inline card: an inline
       // run may answer the query or edit its own card, keep its stash, log,
-      // and tell the owner; nothing that writes to a chat.
+      // and tell the owner; nothing that writes to a chat. A run of a card
+      // (a press, its inline-chosen run, a timer set from those) also keeps
+      // the command's timers, which then run for the card.
+      if (call === "timer" && target.card === undefined) {
+        throw new CallError(
+          "timer is not for inline runs but those of a posted card: a press on one, or an inline-chosen run of a result with buttons",
+        );
+      }
       if (
-        !INLINE_RUN_CALLS.includes(call) ||
+        (!INLINE_RUN_CALLS.includes(call) && call !== "timer") ||
         (call === "send" && args.to !== "owner") ||
         (call === "stickers" && args.op === "send")
       ) {
@@ -1502,7 +1553,9 @@ export class CodeCommands {
         throw new CallError(
           invocation.kind === "button"
             ? `${what} is not for presses on an inline card: it names no chat`
-            : `${what} is not for inline runs: a query names no chat`,
+            : invocation.kind === "timer"
+              ? `${what} is not for an inline card's timer runs: it names no chat`
+              : `${what} is not for inline runs: a query names no chat`,
         );
       }
     }
@@ -1518,10 +1571,12 @@ export class CodeCommands {
     }
     if (invocation.kind === "job" || invocation.kind === "timer") {
       const runs = invocation.kind === "job" ? "jobs" : "timer runs";
-      if (!JOB_RUN_CALLS.includes(call)) {
+      // A card's timer run was limited to the card's calls above.
+      if (target.card === undefined && !JOB_RUN_CALLS.includes(call)) {
         throw new CallError(`${call} is not for ${runs}: no person started the run`);
       }
-      for (const key of ["buttons", "forceReply", "ephemeral"]) {
+      // Buttons on a card it edits are pressed by the card's people, as the first ones.
+      for (const key of call === "inline" ? [] : ["buttons", "forceReply", "ephemeral"]) {
         if (args[key] !== undefined && args[key] !== false) {
           throw new CallError(`${key} is not for ${runs}: no person started the run`);
         }

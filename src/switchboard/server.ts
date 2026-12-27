@@ -13381,6 +13381,20 @@ export class SwitchboardServer {
     switch (args.op) {
       case "set": {
         const { spec, data } = parseCodeTimerSpec(args.timer);
+        if (setter.card !== undefined) {
+          // A card's timer runs the program again for that card
+          // (docs/inline.md#timers-on-a-card): once, at its time.
+          if (spec.cron !== undefined) {
+            throw new TimerError(
+              "a timer set from an inline card's run fires once (in or at), not on a cron schedule: set the next one from its run",
+            );
+          }
+          if (spec.route !== undefined) {
+            throw new TimerError(
+              "a timer set from an inline card's run takes no route: it runs the program again for the card",
+            );
+          }
+        }
         const route = this.#timerRoute(undefined, spec.route);
         if (typeof route === "string") {
           throw new TimerError(route);

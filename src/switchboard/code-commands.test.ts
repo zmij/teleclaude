@@ -1289,13 +1289,21 @@ describe("CodeCommands", () => {
 
   describe("timers (tc.timers) and timer runs", () => {
     let timerCalls: { setter: unknown; args: Record<string, unknown> }[];
+    let edits: { inlineMessageId: string; edit: Record<string, unknown> }[];
 
     beforeEach(() => {
       timerCalls = [];
+      edits = [];
       commands.stop();
       commands = new CodeCommands({
         host: {
           ...host(),
+          inlineCards: {
+            mint: (meaning) => store.inlineCards.mint(meaning),
+            edit: async (inlineMessageId, edit) => {
+              edits.push({ inlineMessageId, edit: edit as Record<string, unknown> });
+            },
+          },
           timer: (setter, args) => {
             timerCalls.push({ setter, args });
             if (args.op === "cancel") {
@@ -1362,6 +1370,135 @@ describe("CodeCommands", () => {
         ],
       ]);
       expect(sent[0]?.target.by).toBe("timer later");
+    });
+
+    describe("on an inline card", () => {
+      const CARD = { inlineMessageId: "im-7", poster: FRIEND, result: "game" };
+      const cardSetter = {
+        kind: "code" as const,
+        program: "command" as const,
+        name: "duel",
+        chatId: 0,
+        card: CARD,
+      };
+      const press = (kind: "button" | "inline-chosen" = "button") =>
+        ({
+          kind,
+          args: "",
+          user: { id: FRIEND, access: "dm" },
+          ...(kind === "button" && { button: { label: "go", text: "Go" } }),
+          inline: { query: "", inlineMessageId: CARD.inlineMessageId, result: CARD.result },
+        }) as const;
+      const cardTarget = {
+        chatId: 0,
+        threadId: undefined,
+        userId: FRIEND,
+        replyToEphemeral: undefined,
+        card: CARD,
+      };
+
+      it("sets timers for the card from a press and an inline-chosen run", async () => {
+        const program = await spec(`
+          const set = await call("timer", { op: "set", timer: { name: "tick:im-7", in: "5s" } });
+          await call("send", { to: "owner", text: set.ok ? "set" : set.error });
+        `);
+        expect(await commands.run("duel", program, press(), cardTarget)).toMatchObject({
+          ok: true,
+        });
+        expect(
+          await commands.run("duel", program, press("inline-chosen"), cardTarget),
+        ).toMatchObject({ ok: true });
+        expect(sent.map((one) => one.text)).toEqual(["set", "set"]);
+        expect(timerCalls.map((one) => one.setter)).toEqual([cardSetter, cardSetter]);
+      });
+
+      it("refuses timers in inline queries and in inline-chosen runs without a card", async () => {
+        const program = await spec(`
+          const set = await call("timer", { op: "set", timer: { in: "5s" } });
+          await call("send", { to: "owner", text: set.ok ? "set" : set.error });
+          if (inv.kind === "inline") await call("inline", { results: [] });
+        `);
+        await commands.inline("duel", program, {
+          user: { id: FRIEND, access: "dm" },
+          inline: { query: "", offset: "" },
+        });
+        await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 10_000 });
+        await commands.run(
+          "duel",
+          program,
+          { ...press("inline-chosen"), inline: { query: "", result: "game" } },
+          { chatId: 0, threadId: undefined, userId: FRIEND, replyToEphemeral: undefined },
+        );
+        expect(sent).toHaveLength(2);
+        for (const one of sent) {
+          expect(one.text).toMatch(/^timer is not for inline runs but those of a posted card/);
+        }
+        expect(timerCalls).toEqual([]);
+      });
+
+      it("runs the timer for its card: edits that card only, no chat calls", async () => {
+        const program = await spec(`
+          const got = [
+            inv.kind, inv.chat === undefined, inv.inline.inlineMessageId, inv.inline.result,
+            inv.timer.data.left,
+          ];
+          for (const [name, args] of [
+            ["inline", { op: "editText", text: "⏳ 0:25", buttons: [[{ text: "Stop", label: "stop" }]] }],
+            ["inline", { op: "editMarkup", buttons: null, message: 99 }],
+            ["send", { text: "to the chat" }],
+            ["edit", { message: 5, text: "x" }],
+            ["react", { message: 5, emoji: "👍" }],
+            ["inline", { results: [] }],
+            ["timer", { op: "set", timer: { name: "tick:im-7", in: "5s" } }],
+          ]) {
+            const answer = await call(name, args);
+            got.push(answer.ok ? "ok" : answer.error);
+          }
+          await call("send", { to: "owner", text: JSON.stringify(got) });
+        `);
+        const outcome = await commands.timer(
+          cardSetter,
+          program,
+          {
+            id: "tm-1",
+            name: "tick:im-7",
+            data: { left: 25 },
+            scheduled: "2026-12-17T18:00:00.000Z",
+            fired: "2026-12-17T18:00:00.000Z",
+          },
+          "",
+        );
+        expect(outcome).toMatchObject({ ok: true });
+        expect(JSON.parse(sent[0]?.text ?? "[]")).toEqual([
+          "timer",
+          true,
+          "im-7",
+          "game",
+          25,
+          "ok",
+          "ok",
+          "send (but to the owner) is not for an inline card's timer runs: it names no chat",
+          "edit is not for an inline card's timer runs: it names no chat",
+          "react is not for an inline card's timer runs: it names no chat",
+          "inline is for inline runs (kind inline)",
+          "ok",
+        ]);
+        // Only the timer's own card: a message id given is not looked at.
+        expect(edits.map((one) => one.inlineMessageId)).toEqual(["im-7", "im-7"]);
+        const stop = (
+          edits[0]?.edit.markup as { inline_keyboard: Record<string, string>[][] } | undefined
+        )?.inline_keyboard[0]?.[0];
+        // New buttons are the card poster's, as the first ones were.
+        expect(store.inlineCards.button(stop?.callback_data)).toMatchObject({
+          command: "duel",
+          label: "stop",
+          poster: FRIEND,
+          result: "game",
+        });
+        // Re-armed from its own run, for the same card.
+        expect(timerCalls.map((one) => one.setter)).toEqual([cardSetter]);
+        expect(sent[0]?.target.by).toBe("timer tick:im-7");
+      });
     });
   });
 

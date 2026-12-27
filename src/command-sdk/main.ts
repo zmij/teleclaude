@@ -33,6 +33,15 @@
  *     },
  *   });
  *
+ * A card's runs may set timers for it: the timer run (kind timer, no chat)
+ * edits that card, e.g. a countdown that re-arms itself every 5 seconds:
+ *
+ *   timer: async (tc) => {
+ *     const { left } = tc.invocation.timer.data;
+ *     await tc.inline.editText(left > 0 ? `⏳ 0:${String(left).padStart(2, "0")}` : "Time!");
+ *     if (left > 0) await tc.timers.set({ name: tc.invocation.timer.name, in: "5s", data: { left: left - 5 } });
+ *   },
+ *
  * A `pick` role's chooser (docs/design/roles.md) names the holder that takes
  * a piece of the role's work:
  *
@@ -440,9 +449,10 @@ export interface Client {
     answer(results: InlineResult[], options?: InlineAnswerOptions): Promise<{ results: number }>;
     /**
      * Edits the run's own inline card: in a press on one (kind button with
-     * `invocation.inline.inlineMessageId`), or in an inline-chosen run of a
-     * posted result with buttons. New callback buttons stay pressable as the
-     * first ones. Anywhere else it fails with the reason.
+     * `invocation.inline.inlineMessageId`), in an inline-chosen run of a
+     * posted result with buttons, or in the timer run of a timer one of those
+     * set. New callback buttons stay pressable as the first ones. Anywhere
+     * else it fails with the reason.
      */
     editText(text: string, options?: InlineEditTextOptions): Promise<void>;
     /** Replaces the card's buttons (`null`: takes them off), as editText may. */
@@ -492,7 +502,9 @@ export interface Client {
   reloadConfig(): Promise<ReloadOutcome>;
   /**
    * This program's timers (docs/timers.md#timers-in-code): set one, list
-   * them, cancel one by its id or name. Not for inline or pick runs.
+   * them, cancel one by its id or name. Not for inline queries or pick runs;
+   * a run of an inline card sets one-shot timers for its card
+   * (docs/inline.md#timers-on-a-card), without cron or route.
    */
   timers: {
     set(timer: TimerOptions): Promise<TimerOutcome>;
