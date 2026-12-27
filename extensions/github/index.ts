@@ -502,7 +502,10 @@ export function githubExtension(
         apps: config.apps,
         log: sdk.log,
         onDelivery: (event, payload) => github.handleWebhook(event, payload),
-        onInstallation: (event, payload) => made.installationEvent(event, payload),
+        onInstallation: (event, payload) => {
+          made.installationEvent(event, payload);
+          void handle.tokens?.installationsChanged();
+        },
         ...(options.now !== undefined && { now: options.now }),
       });
       handle.webhook = webhook;

@@ -193,7 +193,7 @@ export class SessionTokens {
         return `${line}${gaps}`;
       }
       return `${line}${gaps}; no App is installed on ${uncovered.join(", ")}: ${
-        this.#deps.ownToken === undefined
+        this.#deps.ownSource === undefined
           ? "sessions get no token there (install the App)"
           : `sessions get ${configuredToken(this.#deps.ownSource)} there`
       }`;
@@ -381,6 +381,16 @@ export class SessionTokens {
         });
       }
     }
+  }
+
+  /**
+   * An App was installed, or its installation changed (a webhook's `installation` or
+   * `installation_repositories`): forgets where the Apps are installed and checks again, so status
+   * doesn't keep a gap from before the install.
+   */
+  async installationsChanged(): Promise<void> {
+    this.#installations.clear();
+    await this.checkCoverage();
   }
 
   /** The configured repositories an App isn't installed on, as the last check saw. */
