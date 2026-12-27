@@ -67839,6 +67839,8 @@ var Drops = class {
   #ending = /* @__PURE__ */ new Set();
   /** Failed attempts at an expired link's message, for passing reasons (in memory). */
   #attempts = /* @__PURE__ */ new Map();
+  /** Secret links whose secret a handler in the switchboard takes, by hash (in memory). */
+  #received = /* @__PURE__ */ new Map();
   constructor(deps) {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
@@ -67863,7 +67865,10 @@ var Drops = class {
    * Mints a link for a session's request and sends it (or hands its URL
    * back). The result never holds the token unless the URL was asked for.
    */
-  async mint(spec, identity) {
+  async mint(spec, identity, received) {
+    if (received !== void 0 && spec.kind !== "secret") {
+      throw new Error("only a secret link takes a handler for its secret");
+    }
     const userId = spec.userId ?? this.#deps.ownerId;
     if (spec.chatId !== void 0 && spec.chatId > 0 && spec.chatId !== userId) {
       throw new Error(
@@ -67899,11 +67904,21 @@ var Drops = class {
       spec: {
         maxBytes,
         ...target !== void 0 && { target },
-        ...spec.returnUrl === true && { handedBack: true }
+        ...spec.returnUrl === true && { handedBack: true },
+        // Its secret goes to a handler in the switchboard (an extension's), not to sessions.
+        ...received !== void 0 && { handled: true }
       },
       createdAt: now,
       expiresAt
     });
+    if (received !== void 0) {
+      for (const [other, entry] of this.#received) {
+        if (entry.expiresAt < now) {
+          this.#received.delete(other);
+        }
+      }
+      this.#received.set(hash, { handle: received, expiresAt });
+    }
     const url = `${this.#deps.publicUrl}${DROP_PATH}/${token}`;
     const lasts = describeSpan(expiresAt - now);
     const what = secret ? `a secret link for ${spec.label} (it will be written to ${target}; works once, for ${lasts})` : `an upload link for ${spec.label} (files up to ${formatBytes(maxBytes)}, works once, for ${lasts})`;
@@ -67933,6 +67948,7 @@ var Drops = class {
       });
     } catch (error2) {
       this.#deps.store.remove(hash);
+      this.#received.delete(hash);
       throw new Error(`the link could not be sent: ${error2.message}`);
     }
     const { where } = sent;
@@ -68378,13 +68394,31 @@ var Drops = class {
         user_id: link.userId,
         replaced
       });
-      this.#deps.notify(link.identity, {
-        type: "secret-received",
-        ...this.#told(link),
-        path: target,
-        ...replaced && { replaced: true },
-        at: this.#now()
-      });
+      const handler = this.#received.get(hash);
+      this.#received.delete(hash);
+      if (handler !== void 0) {
+        void Promise.resolve().then(() => handler.handle(target)).catch((error2) => {
+          this.#deps.events.warn("links.secret_handler_failed", "a secret's handler failed", {
+            link: hash.slice(0, 8),
+            error: error2.message
+          });
+        });
+      } else if (link.spec.handled === true) {
+        this.#deps.events.warn(
+          "links.secret_unhandled",
+          "a secret came for a handler that is gone (the switchboard restarted)",
+          { link: hash.slice(0, 8) }
+        );
+      }
+      if (link.spec.handled !== true || link.identity !== void 0) {
+        this.#deps.notify(link.identity, {
+          type: "secret-received",
+          ...this.#told(link),
+          path: target,
+          ...replaced && { replaced: true },
+          at: this.#now()
+        });
+      }
       this.#markUsed(hash, link, `${link.label} \u2014 received.`);
       return answerJson(200, { ok: true });
     } catch (error2) {
@@ -71413,6 +71447,33 @@ var ExtensionHost = class {
             buttons: prefixed(name, options.buttons ?? [])
           });
         }, "edit")
+      },
+      links: {
+        secret: /* @__PURE__ */ __name(async (link, received) => {
+          if (deps.secretLink === void 0) {
+            throw new Error(
+              "this bot has no one-shot links (they need apps.public-url: docs/one-shot-links.md)"
+            );
+          }
+          if (!SECRET_NAME.test(link.target)) {
+            throw new Error("a secret link's target is a plain file name");
+          }
+          const outcome = await deps.secretLink(
+            {
+              kind: "secret",
+              label: link.label,
+              target: link.target,
+              ...link.userId !== void 0 && { userId: link.userId },
+              ...link.chatId !== void 0 && { chatId: link.chatId },
+              ...link.threadId !== void 0 && { threadId: link.threadId },
+              ...link.text !== void 0 && { text: link.text },
+              ...link.expiresMs !== void 0 && { expiresMs: link.expiresMs }
+            },
+            link.identity,
+            received
+          );
+          return { summary: outcome.summary, expiresAt: outcome.expiresAt };
+        }, "secret")
       },
       status: /* @__PURE__ */ __name((report) => {
         loaded.status = report;
@@ -84216,6 +84277,7 @@ var SANDBOX_DENIED_TOOLS = [
   "widget_update",
   "widgets",
   "github_app_create",
+  "github_token_link",
   "github_post_approve"
 ].map((tool) => `mcp__teleclaude__${tool}`);
 var SANDBOX_OFFLINE_REPLY = "Your sandbox session is offline right now. Your messages are kept for it and reach it when it is back.";
@@ -112587,6 +112649,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       chatId: notice.chatId ?? bot.ownerId
     }), "restart"),
     reloadConfig: /* @__PURE__ */ __name(() => reloader.reload(), "reloadConfig"),
+    // An extension's secret link (the GitHub token, say): the bot's own links, made further
+    // down; called only once the extensions run, after they are.
+    secretLink: /* @__PURE__ */ __name((spec, identity2, received) => {
+      if (drops === void 0) {
+        return Promise.reject(
+          new Error(
+            "this bot has no one-shot links (they need apps.public-url: docs/one-shot-links.md)"
+          )
+        );
+      }
+      return drops.mint(spec, identity2, received);
+    }, "secretLink"),
     roles: /* @__PURE__ */ __name(() => [...liveRoles.defined].map(([name, role]) => ({
       name,
       settings: role.settings === true,

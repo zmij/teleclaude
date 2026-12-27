@@ -8076,6 +8076,11 @@ __name(sameEvents, "sameEvents");
 
 // extensions/github/access.ts
 var GITHUB_USER_ACTIONS = ["approve"];
+var NO_GITHUB_ACCESS = "no GitHub access yet: give the bot a token (/github_token sends the owner a private link to enter it) or a GitHub App (/github_app creates one), or set token-env, token-file or token-command in extensions.github and reload the config";
+function hasGithubAccess(access2) {
+  return access2 !== void 0 && (access2.token !== void 0 || access2.apps.length > 0);
+}
+__name(hasGithubAccess, "hasGithubAccess");
 var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
 var DEFAULT_TOKEN_TTL_MINUTES = 50;
 var KEYS = [
@@ -8119,8 +8124,8 @@ function parseGithubAccess(value2, where, resolvePath2) {
     (key) => map2[key] !== void 0 && map2[key] !== null
   );
   const apps = parseApps(map2.apps, `${where}.apps`, resolvePath2);
-  if (given.length > 1 || given.length === 0 && apps.length === 0) {
-    throw new Error(`${where} needs apps, or one of token-env, token-file or token-command`);
+  if (given.length > 1) {
+    throw new Error(`${where} takes one of token-env, token-file or token-command, not several`);
   }
   if (map2["token-ttl-minutes"] !== void 0 && given[0] !== "token-command") {
     throw new Error(`${where}.token-ttl-minutes is for token-command`);
@@ -15631,6 +15636,40 @@ function isNullScalar(node) {
   return (0, import_yaml6.isScalar)(node) && node.value === null;
 }
 __name(isNullScalar, "isNullScalar");
+async function setGithubTokenFile(input) {
+  const { file, section } = input;
+  const config = await readConfigDocument(file);
+  const doc = config.doc;
+  const access2 = accessPath(doc.getIn(section, true), section);
+  const node = mapAt(doc, access2);
+  if (node.get("token-file") === input.tokenFile && !node.has("token-env") && !node.has("token-command") && !node.has("token-ttl-minutes")) {
+    return { replaced: "token-file" };
+  }
+  let replaced;
+  for (const key of ["token-env", "token-command", "token-file"]) {
+    if (node.has(key)) {
+      replaced ??= key;
+      if (key !== "token-file") {
+        node.delete(key);
+      }
+    }
+  }
+  node.delete("token-ttl-minutes");
+  node.set("token-file", input.tokenFile);
+  const text4 = documentText(doc, config.original);
+  check(text4, file, section);
+  const backup = await writeConfigEdit({
+    file,
+    original: config.original,
+    mode: config.mode,
+    text: text4,
+    check: /* @__PURE__ */ __name((written) => check(written, file, section), "check"),
+    ...input.now !== void 0 && { now: input.now },
+    ...input.readBack !== void 0 && { readBack: input.readBack }
+  });
+  return { backup, ...replaced !== void 0 && { replaced } };
+}
+__name(setGithubTokenFile, "setGithubTokenFile");
 async function addGithubApp(input) {
   const { file, section, entry } = input;
   const config = await readConfigDocument(file);
@@ -15840,10 +15879,10 @@ var GithubProxy = class {
    */
   async get(repo, segments, query, ifNoneMatch) {
     const config = this.#deps.config;
-    if (config === void 0) {
-      return fail(503, "unavailable", "the bot has no GitHub token configured");
+    if (!hasGithubAccess(config)) {
+      return fail(503, "unavailable", NO_GITHUB_ACCESS);
     }
-    if (!this.allows(repo)) {
+    if (config === void 0 || !this.allows(repo)) {
       return fail(403, "forbidden", "the bot doesn't let apps read that repository");
     }
     if (!allowedPath(segments)) {
@@ -16158,8 +16197,15 @@ var SessionTokens = class {
   get usesApps() {
     return this.#deps.apps.length > 0;
   }
+  /** Whether there is any way to GitHub: an App, or a configured token source. */
+  get hasAccess() {
+    return this.usesApps || this.#deps.ownSource !== void 0;
+  }
   /** A status line: whom the sessions act as on GitHub. */
   describe() {
+    if (!this.hasAccess) {
+      return `on, but ${NO_GITHUB_ACCESS}; sessions get no GitHub token until then`;
+    }
     if (this.usesApps) {
       const names = this.#deps.apps.map((app) => app.name).join(", ");
       const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}`;
@@ -16190,6 +16236,9 @@ var SessionTokens = class {
     const roleApps = ask.roles ?? [];
     if (repo !== void 0 && !GITHUB_REPO.test(repo)) {
       throw new TokenRefusal(`${JSON.stringify(repo)} is not owner/name`);
+    }
+    if (!this.hasAccess) {
+      throw new TokenRefusal(NO_GITHUB_ACCESS);
     }
     if (repo !== void 0 && !this.#deps.repos.includes(repo.toLowerCase())) {
       throw new TokenRefusal(
@@ -19525,7 +19574,7 @@ import { homedir as homedir3 } from "node:os";
 import path6 from "node:path";
 function parseGithubSection(section, place) {
   const value2 = section ?? {};
-  const access2 = value2.access === void 0 ? void 0 : parseGithubAccess(value2.access, value2.accessAt ?? place.where, absolutePath);
+  const access2 = parseGithubAccess(value2.access ?? {}, value2.accessAt ?? place.where, absolutePath);
   const watches = (value2.watch?.repos ?? []).flatMap((entry) => [
     entry,
     ...Object.values(entry.byEvent ?? {})
@@ -19535,7 +19584,7 @@ function parseGithubSection(section, place) {
       continue;
     }
     const at = `watch.github.repos.${repoWatch.repo}.approve-button`;
-    if (access2?.userAuth?.actions.includes("approve") !== true) {
+    if (access2.userAuth?.actions.includes("approve") !== true) {
       throw new Error(
         `${at}: Approve buttons need extensions.github.user-auth with actions: [approve] in the bot's config`
       );
@@ -19547,8 +19596,8 @@ function parseGithubSection(section, place) {
   return {
     ...value2.watch !== void 0 && { watch: value2.watch },
     ...value2.webhook !== void 0 && { webhook: value2.webhook },
-    ...access2 !== void 0 && { access: access2 },
-    apps: access2?.apps ?? []
+    access: access2,
+    apps: access2.apps
   };
 }
 __name(parseGithubSection, "parseGithubSection");
@@ -20495,6 +20544,122 @@ function registerSettingsTools(sdk, deps) {
   );
 }
 __name(registerSettingsTools, "registerSettingsTools");
+
+// extensions/github/token-link.ts
+var TOKEN_SECRET_NAME = "github-token";
+function registerTokenLink(sdk, deps) {
+  const setTokenFile = deps.setTokenFile ?? setGithubTokenFile;
+  const received = /* @__PURE__ */ __name(async (file) => {
+    const config = sdk.bot.config;
+    if (config === void 0) {
+      return;
+    }
+    let written;
+    try {
+      written = await setTokenFile({
+        file: config.file,
+        section: config.section,
+        tokenFile: file
+      });
+    } catch (error) {
+      const why = error instanceof ConfigEditError ? error.message : "the config couldn't be edited";
+      sdk.log.warn(
+        "github.token_link.config_failed",
+        "the token's file couldn't go in the config",
+        {
+          error: why
+        }
+      );
+      await sdk.telegram.owner(
+        `The GitHub token arrived (${file}), but the config wasn't changed: ${why}. Set extensions.github.token-file: ${file} by hand, then reload the config.`
+      );
+      return;
+    }
+    let outcome;
+    let reloadError;
+    try {
+      outcome = await sdk.bot.reloadConfig();
+    } catch (error) {
+      reloadError = error.message;
+    }
+    const whose = reloadError === void 0 ? await deps.taken() : void 0;
+    const restart = outcome?.restart.filter((line) => line.startsWith("extensions.github")) ?? [];
+    sdk.log.info("github.token_link.taken", "the bot's GitHub token came through a secret link", {
+      ...written.replaced !== void 0 && { replaced: written.replaced },
+      live: reloadError === void 0 && restart.length === 0 ? 1 : 0
+    });
+    const replaced = written.replaced === void 0 || written.replaced === "token-file" ? "" : ` (in place of its ${written.replaced})`;
+    const state = reloadError !== void 0 ? ` The config didn't reload (${reloadError}): reload it, or restart the switchboard.` : restart.length > 0 ? ` Restart the switchboard to use it: ${restart.join("; ")}.` : ` The bot uses it now, without a restart${whose === void 0 ? "" : `: ${whose}`}.`;
+    await sdk.telegram.owner(
+      `The GitHub token arrived. It is in ${file}, and the bot's extensions.github.token-file points at it${replaced}${written.backup === void 0 ? " (it already did)" : ` (the config's backup: ${written.backup})`}.${state}`
+    );
+  }, "received");
+  const send = /* @__PURE__ */ __name(async (ask) => {
+    if (sdk.bot.config === void 0) {
+      throw new Error(
+        "this bot's section isn't in the config file (a managed bot): set extensions.github.token-file by hand"
+      );
+    }
+    const current = deps.current();
+    const replaces = current === void 0 ? "" : ` It replaces the bot's current token (its ${current}).`;
+    const sent = await sdk.links.secret(
+      {
+        label: "GitHub token",
+        target: TOKEN_SECRET_NAME,
+        text: `The bot's GitHub token: tap the button to enter it on a private page (a personal access token, or one an App's installation gives). It goes to the bot's machine only, never through Telegram, and nobody can read it back; the bot then uses it at once.${replaces} The link works once.`,
+        ...ask.chatId !== void 0 && { chatId: ask.chatId },
+        ...ask.threadId !== void 0 && { threadId: ask.threadId },
+        ...ask.identity !== void 0 && { identity: ask.identity }
+      },
+      received
+    );
+    return sent.summary;
+  }, "send");
+  sdk.commands.telegram({
+    name: "github_token",
+    description: "Hand the bot its GitHub token through a private link (owner only)",
+    access: "owner",
+    handle: /* @__PURE__ */ __name(async (run2) => {
+      if (run2.chatId !== sdk.bot.ownerId) {
+        return "Hand over the bot's GitHub token in your private chat with the bot.";
+      }
+      try {
+        await send({ chatId: run2.chatId });
+        return void 0;
+      } catch (error) {
+        return `No link: ${error.message}`;
+      }
+    }, "handle")
+  });
+  sdk.tools.register({
+    name: "token_link",
+    description: "Send the bot's owner a one-time private link to enter the bot's GitHub token (the owner's own sessions only). The token is written to a file only the owner can read, the bot's extensions.github.token-file is set to it and the config reloaded, so the bot uses it at once. The token never reaches you, the chat or the logs; you get only where the link went.",
+    inputSchema: { type: "object", properties: {} },
+    handle: /* @__PURE__ */ __name(async (input, caller) => {
+      if (caller.owner !== true) {
+        return {
+          text: "only the owner's own sessions may set the bot's GitHub token",
+          error: true
+        };
+      }
+      if (Object.keys(input ?? {}).length > 0) {
+        return { text: "github_token_link takes no fields", error: true };
+      }
+      try {
+        const summary = await send({
+          ...caller.identity !== void 0 && { identity: caller.identity }
+        });
+        return { text: summary };
+      } catch (error) {
+        return { text: error.message, error: true };
+      }
+    }, "handle")
+  });
+  sdk.skills.add(
+    "`github_token_link` sends the bot's owner a one-time private link to enter the bot's GitHub token (the owner's own sessions only): the bot then sets `extensions.github.token-file` to it and uses it at once. Offer it when the bot has no GitHub access yet and the owner wants a token rather than a GitHub App, or to replace the token. Never ask for a token in the chat. The owner can also run `/github_token` in Telegram, or `teleclaude github-app token` in a shell."
+  );
+}
+__name(registerTokenLink, "registerTokenLink");
 
 // extensions/github/user-store.ts
 var GITHUB_USERS_SCHEMA = `
@@ -21457,40 +21622,38 @@ function githubExtension(options = {}, handle = {}) {
           sdk.log.debug(event, text4, attributes);
         }
       }, "logAt");
-      let tokens;
-      const proxy = access2 === void 0 ? void 0 : new GithubProxy({
+      if (!hasGithubAccess(access2)) {
+        sdk.log.info("github.no_access", NO_GITHUB_ACCESS, {});
+      }
+      const proxy = new GithubProxy({
         config: access2,
         ...options.fetch !== void 0 && { fetch: options.fetch },
         ...options.env !== void 0 && { env: options.env },
         log: logAt,
-        appToken: /* @__PURE__ */ __name(async (repo) => (await tokens?.token(repo))?.token, "appToken")
+        appToken: /* @__PURE__ */ __name(async (repo) => (await tokens.token(repo)).token, "appToken")
       });
-      if (proxy !== void 0) {
-        tokens = new SessionTokens({
-          apps: config.apps,
-          repos: access2?.repos ?? [],
-          ownToken: /* @__PURE__ */ __name(() => proxy.ownToken(), "ownToken"),
-          ...access2?.token !== void 0 && { ownSource: configuredSource(access2.token) },
-          ...options.fetch !== void 0 && { fetch: options.fetch },
-          ...options.now !== void 0 && { now: options.now },
-          ...options.readKey !== void 0 && { readKey: options.readKey },
-          log: logAt
-        });
-        handle.tokens = tokens;
-        registerTokenTool(sdk, tokens);
-        void tokens.checkCoverage();
-      }
-      if (access2 !== void 0) {
-        registerSpawnMethods(
-          sdk,
-          () => access2?.repos ?? [],
-          () => access2?.slug ?? {},
-          options,
-          (repo) => tokens === void 0 ? Promise.resolve(void 0) : tokenFor(tokens, repo)
-        );
-      }
+      const tokens = new SessionTokens({
+        apps: config.apps,
+        repos: access2.repos,
+        ownToken: /* @__PURE__ */ __name(() => proxy.ownToken(), "ownToken"),
+        ...access2.token !== void 0 && { ownSource: configuredSource(access2.token) },
+        ...options.fetch !== void 0 && { fetch: options.fetch },
+        ...options.now !== void 0 && { now: options.now },
+        ...options.readKey !== void 0 && { readKey: options.readKey },
+        log: logAt
+      });
+      handle.tokens = tokens;
+      registerTokenTool(sdk, tokens);
+      void tokens.checkCoverage();
+      registerSpawnMethods(
+        sdk,
+        () => access2.repos,
+        () => access2.slug ?? {},
+        options,
+        (repo) => tokenFor(tokens, repo)
+      );
       let users;
-      if (access2?.userAuth !== void 0) {
+      if (access2.userAuth !== void 0) {
         users = new GithubUsers({
           config: access2.userAuth,
           store: new GithubUserStore(openUsers()),
@@ -21646,7 +21809,7 @@ function githubExtension(options = {}, handle = {}) {
       });
       const ownToken = /* @__PURE__ */ __name(async () => {
         try {
-          return (await proxy?.ownToken())?.reveal();
+          return (await proxy.ownToken())?.reveal();
         } catch {
           return void 0;
         }
@@ -21673,7 +21836,7 @@ function githubExtension(options = {}, handle = {}) {
         botName,
         ...sdk.bot.config !== void 0 && { config: sdk.bot.config },
         ...sdk.bot.publicUrl !== void 0 && { publicUrl: sdk.bot.publicUrl },
-        repos: /* @__PURE__ */ __name(() => access2?.repos ?? [], "repos"),
+        repos: /* @__PURE__ */ __name(() => access2.repos, "repos"),
         apps: /* @__PURE__ */ __name(() => config.apps.map((app) => app.name), "apps"),
         appUrl: /* @__PURE__ */ __name((appId) => sdk.apps.get(appId)?.url, "appUrl"),
         dataPath: sdk.dataPath,
@@ -21685,7 +21848,7 @@ function githubExtension(options = {}, handle = {}) {
         },
         // A repository's id for the install link: with an App's token on it, the bot's, or none.
         repoId: /* @__PURE__ */ __name(async (repo) => {
-          const token = (tokens === void 0 ? void 0 : await tokenFor(tokens, repo)) ?? await ownToken();
+          const token = await tokenFor(tokens, repo) ?? await ownToken();
           const answer = await githubGet(`/repos/${repo}`, token);
           const id = answer?.id;
           return typeof id === "number" && Number.isSafeInteger(id) ? id : void 0;
@@ -21693,9 +21856,6 @@ function githubExtension(options = {}, handle = {}) {
         // A new App goes live by reloading the config, and is checked through the bot's own tokens.
         reload: /* @__PURE__ */ __name(() => sdk.bot.reloadConfig(), "reload"),
         sessionToken: /* @__PURE__ */ __name(async (app, repo) => {
-          if (tokens === void 0) {
-            throw new Error("the bot has no GitHub access loaded");
-          }
           const token = await tokens.token(repo, app);
           if (token.as.kind !== "app") {
             throw new Error(token.note ?? "it gave the bot's own token, not the App's");
@@ -21746,6 +21906,18 @@ function githubExtension(options = {}, handle = {}) {
         }, "isOrganization"),
         miniApps: /* @__PURE__ */ __name(() => sdk.apps.list().filter((app) => !app.discarded).map((app) => ({ id: app.id, title: app.title })), "miniApps")
       });
+      registerTokenLink(sdk, {
+        current: /* @__PURE__ */ __name(() => access2.token === void 0 ? void 0 : configuredSource(access2.token), "current"),
+        taken: /* @__PURE__ */ __name(async () => {
+          proxy.update(access2);
+          const token = await ownToken();
+          if (token === void 0) {
+            return "but its token couldn't be read (see the extension's status)";
+          }
+          const user = await githubGet("/user", token);
+          return typeof user?.login === "string" ? `GitHub knows it as @${user.login}` : "GitHub didn't say whose it is (a token of an App's, or GitHub refused it)";
+        }, "taken")
+      });
       registerSettingsTools(sdk, { config: /* @__PURE__ */ __name(() => config, "config") });
       sdk.bot.onRestarted((restarted) => {
         const app = restarted.data?.app;
@@ -21765,35 +21937,34 @@ function githubExtension(options = {}, handle = {}) {
       await webhook.loadSecret();
       sdk.onConfigChanged(async (next) => {
         const restart = [];
-        const accessToggled = access2 === void 0 !== (next.access === void 0);
-        if (accessToggled) {
-          restart.push("its access (repos, apps, a token source) turned on or off");
-        } else if (access2 !== void 0 && next.access !== void 0) {
-          const before = access2.userAuth;
-          const after = next.access.userAuth;
-          if (before === void 0 !== (after === void 0)) {
-            restart.push("user-auth turned on or off");
-          } else if (after !== void 0 && users?.update(after) === false) {
-            restart.push("user-auth's key file");
-          }
-          proxy?.update(next.access);
-          tokens?.update({
-            apps: next.apps,
-            repos: next.access.repos,
-            ...next.access.token !== void 0 && {
-              ownSource: configuredSource(next.access.token)
-            }
-          });
-          access2 = next.access;
+        const before = access2.userAuth;
+        const after = next.access.userAuth;
+        if (before === void 0 !== (after === void 0)) {
+          restart.push("user-auth turned on or off");
+        } else if (after !== void 0 && users?.update(after) === false) {
+          restart.push("user-auth's key file");
         }
-        config = accessToggled ? {
-          ...next.watch !== void 0 && { watch: next.watch },
-          ...next.webhook !== void 0 && { webhook: next.webhook },
-          ...config.access !== void 0 && { access: config.access },
-          apps: config.apps
-        } : next;
+        const had = hasGithubAccess(access2);
+        proxy.update(next.access);
+        tokens.update({
+          apps: next.apps,
+          repos: next.access.repos,
+          ...next.access.token !== void 0 && {
+            ownSource: configuredSource(next.access.token)
+          }
+        });
+        access2 = next.access;
+        config = next;
         await webhook.update(config.webhook, next.apps);
-        void tokens?.checkCoverage();
+        void tokens.checkCoverage();
+        const has = hasGithubAccess(access2);
+        if (had !== has) {
+          sdk.log.info(
+            "github.access_changed",
+            has ? "the extension has GitHub access now" : NO_GITHUB_ACCESS,
+            {}
+          );
+        }
         sdk.log.info("github.reconfigured", "took the reloaded config", {
           apps: config.apps.length,
           restart: restart.length
@@ -21809,7 +21980,7 @@ function githubExtension(options = {}, handle = {}) {
         lines: [
           ...config.webhook !== void 0 ? [webhook.describe()] : [],
           ...github.describe(),
-          ...tokens !== void 0 ? [tokens.describe()] : []
+          tokens.describe()
         ]
       }));
       watch.start();

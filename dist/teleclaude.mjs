@@ -49262,6 +49262,9 @@ var USAGE = `Usage:
       and tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
   teleclaude github-app status --flow <id> [--bot <name>]
       Where a started flow is.
+  teleclaude github-app token [--bot <name>]
+      Send the owner a one-time private link to enter the bot's GitHub token: the bot sets
+      extensions.github.token-file to it and uses it at once (asked as the owner's session).
   teleclaude settings [save] [--bot <name>] [--yes]
       The bot's runtime settings (set by its tools and Telegram commands) that
       override its config, next to what the config says; save writes them into
@@ -49451,8 +49454,8 @@ function parseCredentialArgs(command3, rest) {
 __name(parseCredentialArgs, "parseCredentialArgs");
 function parseGithubAppArgs(rest) {
   const [action, ...more] = rest;
-  if (action !== "create" && action !== "status") {
-    return { kind: "error", message: "github-app takes create or status" };
+  if (action !== "create" && action !== "status" && action !== "token") {
+    return { kind: "error", message: "github-app takes create, status or token" };
   }
   const args = { action };
   const lists = /* @__PURE__ */ __name((value) => value.split(",").filter((item) => item !== ""), "lists");
@@ -49496,6 +49499,9 @@ function parseGithubAppArgs(rest) {
   }
   if (action === "create" && args.name === void 0) {
     return { kind: "error", message: "github-app create: --name names the App" };
+  }
+  if (action === "token" && Object.keys(args).some((key) => !["action", "bot", "session"].includes(key))) {
+    return { kind: "error", message: "github-app token takes only --bot and --session" };
   }
   if (action === "status" && args.flow === void 0) {
     return { kind: "error", message: "github-app status: --flow names the flow" };
@@ -56379,6 +56385,7 @@ __name(offChannel, "offChannel");
 
 // src/runner/github-app.ts
 var APP_CREATE_TOOL = "github_app_create";
+var TOKEN_LINK_TOOL = "github_token_link";
 var DONE = /* @__PURE__ */ new Set(["created", "failed", "expired", "cancelled"]);
 async function githubApp(args, deps) {
   const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
@@ -56388,9 +56395,9 @@ async function githubApp(args, deps) {
     );
     return 1;
   }
-  const ask = /* @__PURE__ */ __name(async (input) => {
+  const ask = /* @__PURE__ */ __name(async (input, tool = APP_CREATE_TOOL) => {
     try {
-      const answer = await deps.ask(args.bot, sessionId, APP_CREATE_TOOL, input);
+      const answer = await deps.ask(args.bot, sessionId, tool, input);
       if (answer.error === true) {
         deps.err(`teleclaude github-app: ${answer.text}`);
         return void 0;
@@ -56401,6 +56408,14 @@ async function githubApp(args, deps) {
       return void 0;
     }
   }, "ask");
+  if (args.action === "token") {
+    const sent = await ask({}, TOKEN_LINK_TOOL);
+    if (sent === void 0) {
+      return 1;
+    }
+    deps.out(sent.text);
+    return 0;
+  }
   let flow = args.flow;
   if (args.action === "create") {
     const started = await ask({
