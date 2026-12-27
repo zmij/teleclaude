@@ -106,6 +106,7 @@ export function registerAppCreation<C>(
   };
   sdk.tools.register({
     name: "app_create",
+    owner: true,
     description:
       "Create a GitHub App for the bot through GitHub's manifest flow, which the bot runs itself (the owner's own sessions only). Starts one (name, presets, org, mode, for, repos) and gives the link or file the owner opens (the owner also gets the link in their private chat with the bot); given `flow`, tells where a started one is (with its link while it waits), and with `cancel` too, cancels it while it waits (its link stops working). The name is checked first (the bot's config and GitHub). The bot saves the App's key, adds it to the config (with `for`'s binding and the repositories) and tells the owner in Telegram; no secret reaches you.",
     inputSchema: {
@@ -153,10 +154,7 @@ export function registerAppCreation<C>(
         },
       },
     },
-    handle: async (input, caller) => {
-      if (caller.owner !== true) {
-        return { text: "only the owner's own sessions may create GitHub Apps", error: true };
-      }
+    handle: async (input) => {
       const asked = parseAppCreateInput(input);
       if (typeof asked === "string") {
         return { text: asked, error: true };

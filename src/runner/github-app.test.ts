@@ -124,11 +124,14 @@ describe("teleclaude github-app", () => {
 
   it("fails on a refusal, and when the flow fails", async () => {
     const refused = io([
-      { text: "only the owner's own sessions may create GitHub Apps", error: true },
+      {
+        text: "github_app_create acts for the owner: only for the owner's own sessions",
+        error: true,
+      },
     ]);
     expect(await githubApp({ action: "create", name: "x" }, refused.deps)).toBe(1);
     expect(refused.err).toEqual([
-      "teleclaude github-app: only the owner's own sessions may create GitHub Apps",
+      "teleclaude github-app: github_app_create acts for the owner: only for the owner's own sessions",
     ]);
     const failed = io([{ text: "failed: GitHub answered 500", data: { status: "failed" } }]);
     expect(await githubApp({ action: "status", flow: "f1" }, failed.deps)).toBe(1);

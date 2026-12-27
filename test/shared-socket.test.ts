@@ -556,6 +556,58 @@ describe("a shared socket", () => {
     expect(mine.status?.sharedTrustedUsers).toEqual(["*"]);
   });
 
+  it("lists the owner-only extension tools to the owner's own sessions and a trusted user's only", async () => {
+    const callers: { tool: string; owner?: boolean }[] = [];
+    const extensions: SwitchboardServerOptions["extensions"] = {
+      list: () => ({
+        tools: ["github_token", "github_app_create"].map((name) => ({
+          name,
+          extension: "github",
+          description: name,
+          inputSchema: { type: "object" },
+        })),
+        skill: "",
+        extensions: ["github"],
+      }),
+      call: async (tool, _input, caller) => {
+        callers.push({ tool, ...(caller.owner !== undefined && { owner: caller.owner }) });
+        return { text: "called" };
+      },
+      command: async () => "",
+      ownerTool: (name) => name === "github_app_create",
+    };
+    const names = async (connection: SwitchboardConnection, sessionId: string) =>
+      (await connection.request({ type: "extensions", sessionId })).extensions?.tools.map(
+        (tool) => tool.name,
+      );
+    for (const trusted of [undefined, ["alice"]]) {
+      await server.close();
+      await start(undefined, trusted, { extensions });
+      const alice = await asAlice();
+      await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+      await alice.request({ type: "attach", sessionId: "a1" });
+      expect(await names(alice, "a1")).toEqual(
+        trusted === undefined ? ["github_token"] : ["github_token", "github_app_create"],
+      );
+      // A call still reaches the host, which refuses an owner-only tool to a caller not the owner.
+      await alice.request({
+        type: "extension-call",
+        sessionId: "a1",
+        tool: "github_app_create",
+        input: {},
+      });
+      const owner = await SwitchboardConnection.connect(privateSocket);
+      open.push(owner);
+      await owner.request({ type: "register", sessionId: "own", label: "owner-proj" });
+      await owner.request({ type: "attach", sessionId: "own" });
+      expect(await names(owner, "own")).toEqual(["github_token", "github_app_create"]);
+    }
+    expect(callers).toEqual([
+      { tool: "github_app_create", owner: false },
+      { tool: "github_app_create", owner: true },
+    ]);
+  });
+
   describe("paths from another user on this host", () => {
     let pub: string;
 

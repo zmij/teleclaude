@@ -1582,6 +1582,12 @@ export interface ToolDefinition {
    */
   settings?: boolean;
   /**
+   * It acts for the owner: only the owner's own sessions (`caller.owner`: the switchboard's
+   * OS user's, or a `share.trusted` user's) may call it. The switchboard refuses the others
+   * before the handler runs, and hides it from them.
+   */
+  owner?: boolean;
+  /**
    * Sandbox sessions (docs/design/sandboxes.md) may call it too. Without it the switchboard
    * refuses them the tool and hides it from their models. With it, the extension takes on
    * gating it for sandboxes itself: the caller's `sandbox: true` says a sandbox session is
@@ -1679,6 +1685,11 @@ export interface TelegramCommandRun {
 export interface SessionCommandDefinition {
   name: string;
   description: string;
+  /**
+   * Only the owner's own sessions may run it (`caller.owner`), as a tool's `owner: true`: the
+   * switchboard refuses the others before the handler runs, and leaves it out of their help.
+   */
+  owner?: boolean;
   handle: (args: string, caller: Caller) => Promise<string>;
 }
 

@@ -422,6 +422,7 @@ export class ExistingApps {
 export function registerExistingApp<C>(sdk: ExtensionSdk<C>, existing: ExistingApps): void {
   sdk.tools.register({
     name: "app_use",
+    owner: true,
     description:
       "Use a GitHub App that already exists as one of the bot's (the owner's own sessions only). `app` is its name, a link to it (github.com/apps/<name>, or its settings page) or its numeric ID (for a private App). The bot looks it up on GitHub, asks the owner in Telegram to confirm, then sends them a one-time private link to pick the App's private key file on; it checks the key with GitHub, saves it, adds the App to extensions.github.apps and reloads, so the bot uses it at once. No key reaches you: you get only what was asked.",
     inputSchema: {
@@ -434,10 +435,7 @@ export function registerExistingApp<C>(sdk: ExtensionSdk<C>, existing: ExistingA
       },
       required: ["app"],
     },
-    handle: async (input, caller) => {
-      if (caller.owner !== true) {
-        return { text: "only the owner's own sessions may add GitHub Apps", error: true };
-      }
+    handle: async (input) => {
       const value = (input ?? {}) as Record<string, unknown>;
       const unknown = Object.keys(value).filter((key) => key !== "app");
       if (unknown.length > 0) {

@@ -930,6 +930,52 @@ describe("ExtensionHost: the settings API (docs/design/extensions.md#editing-set
     });
     await host.stop();
   });
+
+  it("refuses an owner-only tool and session command to the others before their handlers run", async () => {
+    const { host, sdk } = await start();
+    const ran: string[] = [];
+    sdk.tools.register({
+      name: "mint",
+      owner: true,
+      description: "Acts for the owner.",
+      handle: async () => {
+        ran.push("tool");
+        return { text: "minted" };
+      },
+    });
+    sdk.commands.session({
+      name: "reset",
+      owner: true,
+      description: "Resets for the owner.",
+      handle: async () => {
+        ran.push("command");
+        return "reset";
+      },
+    });
+    sdk.commands.session({ name: "show", description: "Shows.", handle: async () => "shown" });
+    expect(host.ownerTool("keeper_mint")).toBe(true);
+    expect(host.ownerTool("keeper_tune")).toBe(false);
+    // A settings role is no owner.
+    for (const caller of [CALLER, ADMIN, { ...CALLER, owner: false, sandbox: true }]) {
+      expect(await host.callTool("keeper_mint", {}, caller)).toEqual({
+        text: expect.stringContaining("keeper_mint acts for the owner: only for the owner's own"),
+        error: true,
+      });
+      expect(await host.runSessionCommand("keeper", "reset", caller)).toMatch(
+        /^keeper reset acts for the owner/,
+      );
+      const help = await host.runSessionCommand("keeper", "", caller);
+      expect(help).toContain("/teleclaude keeper show");
+      expect(help).not.toContain("reset");
+    }
+    expect(ran).toEqual([]);
+    const owner = { ...CALLER, owner: true };
+    expect(await host.callTool("keeper_mint", {}, owner)).toEqual({ text: "minted" });
+    expect(await host.runSessionCommand("keeper", "reset", owner)).toBe("reset");
+    expect(await host.runSessionCommand("keeper", "", owner)).toContain("/teleclaude keeper reset");
+    expect(ran).toEqual(["tool", "command"]);
+    await host.stop();
+  });
 });
 
 describe("sdk.history (docs/design/extensions.md#reading-the-stored-history)", () => {
