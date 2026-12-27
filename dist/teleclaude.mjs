@@ -23150,6 +23150,7 @@ import path6 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/code-commands.ts
+import { constants as bufferConstants } from "node:buffer";
 var ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 var MAX_ENV_NAMES = 32;
 function checkEnvNames(value) {
@@ -23173,7 +23174,7 @@ var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
 var DEFAULT_CODE_TIMEOUT_MS = 6e4;
 var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
 var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
-var MAX_WIRE_LINE = 1024 * 1024;
+var MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;
@@ -35673,7 +35674,7 @@ function accessOf(answers) {
   const userAgent = typeof answers.userAgent === "string" ? answers.userAgent : void 0;
   if (userAgent !== void 0) {
     headers["user-agent"] = userAgent;
-    const version = /^[^/\s]+\/(\S+)/.exec(userAgent)?.[1];
+    const version = codexVersionOf(userAgent);
     if (version !== void 0) {
       headers.version = version;
     }
@@ -35725,6 +35726,10 @@ function errorText3(error) {
   return typeof message === "string" ? message.slice(0, 200) : "an error";
 }
 __name(errorText3, "errorText");
+function codexVersionOf(userAgent) {
+  return /^[^/\s]+\/(\S+)/.exec(userAgent)?.[1];
+}
+__name(codexVersionOf, "codexVersionOf");
 
 // src/runner/harness/codex-images.ts
 var CODEX_PROVIDER = "codex";
@@ -36402,6 +36407,8 @@ var CodexConnection = class {
   /** Codex's requests not answered yet: their method, by id. */
   #requests = /* @__PURE__ */ new Map();
   #threadId;
+  /** Codex's version, from the user agent its `initialize` answered with. */
+  #version;
   #model;
   /** The model for the next turn, when it was changed. */
   #nextModel;
@@ -36556,6 +36563,7 @@ var CodexConnection = class {
           );
           return [];
         }
+        this.#version = typeof result.userAgent === "string" ? codexVersionOf(result.userAgent) : void 0;
         this.#notify("initialized");
         this.#startThread();
         return [];
@@ -36576,7 +36584,14 @@ var CodexConnection = class {
         }
         this.#threadId = threadId;
         this.#model = string(result.model) ?? this.#model;
-        const events = [{ type: "session", id: threadId }];
+        const events = [
+          {
+            type: "session",
+            id: threadId,
+            harness: this.#version === void 0 ? "codex" : `codex ${this.#version}`,
+            ...this.#model !== void 0 && { model: this.#model }
+          }
+        ];
         this.#flush();
         return events;
       }
@@ -38456,7 +38471,13 @@ function ctlRunner(ctl, session, trace) {
     const context = trace?.();
     const child = spawn3(process.execPath, ctlArgv(ctl, session, args, options.bot), {
       stdio: ["pipe", "pipe", "ignore"],
-      ...context !== void 0 && { env: { ...process.env, ...traceContextEnv(context) } }
+      ...(context !== void 0 || options.env !== void 0) && {
+        env: {
+          ...process.env,
+          ...options.env,
+          ...context !== void 0 && traceContextEnv(context)
+        }
+      }
     });
     let stdout = "";
     child.stdout.setEncoding("utf8");
@@ -56709,6 +56730,10 @@ var SessionDelivery = class {
   #label;
   #sessionId;
   #controller;
+  /** The session's model, as its harness names it: reported on attach and when it changes. */
+  #model;
+  /** The bots the session is attached to now. */
+  #attached = /* @__PURE__ */ new Set();
   constructor(deps, bots, label) {
     this.#deps = deps;
     this.#bots = bots;
@@ -56721,6 +56746,7 @@ var SessionDelivery = class {
     }
     this.stop();
     this.#sessionId = sessionId;
+    this.#attached.clear();
     const controller = new AbortController();
     this.#controller = controller;
     for (const bot of this.#bots) {
@@ -56752,6 +56778,29 @@ var SessionDelivery = class {
       });
     }
   }
+  /**
+   * The session's model (as its harness names it), for its facts and the attribution of its
+   * posts: given with each attach, and told to the bots it is attached to when it changes.
+   */
+  setModel(model) {
+    if (model === "" || model === this.#model) {
+      return;
+    }
+    this.#model = model;
+    const sessionId = this.#sessionId;
+    if (sessionId === void 0) {
+      return;
+    }
+    for (const bot of this.#attached) {
+      void this.#deps.ctl(sessionId, ["session-model", `--model=${model}`], bot).then((answer) => {
+        if (!answer.ok) {
+          this.#deps.debug(
+            `telling ${bot} the session's model failed: ${answer.message ?? answer.error ?? "no reason"}`
+          );
+        }
+      });
+    }
+  }
   /** Stops delivering: the registrations close, and the switchboards see the session gone. */
   stop() {
     this.#controller?.abort();
@@ -56762,13 +56811,15 @@ var SessionDelivery = class {
     const args = [
       "attach",
       ...again ? ["--if-unattached"] : [],
-      ...bot.roles.length > 0 ? [`--roles=${bot.roles.join(",")}`, "--roles-from=launch"] : []
+      ...bot.roles.length > 0 ? [`--roles=${bot.roles.join(",")}`, "--roles-from=launch"] : [],
+      ...this.#model !== void 0 ? [`--model=${this.#model}`] : []
     ];
     const answer = await this.#deps.ctl(sessionId, args, bot.bot);
     if (sessionId !== this.#sessionId) {
       return;
     }
     if (answer.ok) {
+      this.#attached.add(bot.bot);
       this.#deps.log(`attached the session to ${bot.bot}`);
     } else {
       this.#deps.log(
@@ -56785,6 +56836,7 @@ var SessionDelivery = class {
       return;
     }
     if (event.type === "detached") {
+      this.#attached.delete(bot.bot);
       this.#deps.log(`the session was detached from ${bot.bot} (${event.reason})`);
       return;
     }
@@ -56829,9 +56881,18 @@ function mcpServerEnv(env, sessionFile, name) {
 __name(mcpServerEnv, "mcpServerEnv");
 function runnerAttachment(options) {
   const sessionFile = options.sessionFile ?? sessionFilePath(options.cwd, options.name);
+  let harness;
   const events = new SessionDelivery(
     {
-      ctl: /* @__PURE__ */ __name((sessionId, args, bot) => options.ctl(sessionId)(args, { bot }), "ctl"),
+      // ctl runs in the runner's environment, not the session's: these say what the session is
+      // (the runner's, so headless, as TELECLAUDE_RUNNER marks claude's).
+      ctl: /* @__PURE__ */ __name((sessionId, args, bot) => options.ctl(sessionId)(args, {
+        bot,
+        env: {
+          TELECLAUDE_RUNNER: "1",
+          ...harness !== void 0 && { TELECLAUDE_HARNESS: harness }
+        }
+      }), "ctl"),
       deliver: /* @__PURE__ */ __name((text6) => options.deliver(text6), "deliver"),
       keepLatest: /* @__PURE__ */ __name((sessionId, chat) => options.keepLatest(sessionId, chat), "keepLatest"),
       log: options.log,
@@ -56857,6 +56918,14 @@ function runnerAttachment(options) {
       }
       events.start(sessionId);
     }, "started"),
+    observe: /* @__PURE__ */ __name((event) => {
+      if (event.type === "session" && event.harness !== void 0) {
+        harness = event.harness;
+      }
+      if ((event.type === "session" || event.type === "init") && event.model !== void 0) {
+        events.setModel(event.model);
+      }
+    }, "observe"),
     stop: /* @__PURE__ */ __name(() => events.stop(), "stop")
   };
 }
@@ -64463,7 +64532,7 @@ function startSession(common, spec) {
     link2.setSession(storedSession);
   }
   const delivery = adapter.attachedByRunner === true ? attachByRunner(common, spec, talk) : void 0;
-  const output = new SessionOutput(log2).add("the brief keeper", (event) => briefs.observe(event)).add("the conversation", (event) => talk.onEvent(event));
+  const output = new SessionOutput(log2).add("the brief keeper", (event) => briefs.observe(event)).add("the conversation", (event) => talk.onEvent(event)).add("the attachment", (event) => delivery?.observe(event));
   const deps = {
     adapter,
     spawn: spawnClaude,

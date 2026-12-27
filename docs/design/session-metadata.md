@@ -27,17 +27,21 @@ dispatches by default.
 **Built.** The attach request's identity claim has a `facts` object. The plugin's ctl (a Node
 process on the session's host, which inherits the harness's environment) fills what it can see;
 the runner and `teleclaude service` add what only they know through the environment
-(`TELECLAUDE_RUNNER`, `TELECLAUDE_SERVICE`). Nobody types them.
+(`TELECLAUDE_RUNNER`, `TELECLAUDE_SERVICE`). A session the runner attaches itself (Codex, which
+has no plugin) is attached through the same ctl, run by the runner: it marks it as the runner's
+(`TELECLAUDE_RUNNER`), names the harness with the version Codex's app-server gave
+(`TELECLAUDE_HARNESS`, `codex 0.179.0`), and reports the model the thread runs on. Nobody types
+them.
 
 | Fact         | Example                                     | Reported by                                                                                           |
 | ------------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `os`         | `darwin`, `linux`                           | plugin (ctl: Node's `os.platform()`)                                                                  |
 | `arch`       | `arm64`, `x64`                              | plugin                                                                                                |
 | `os-version` | `25.6.0`                                    | plugin                                                                                                |
-| `harness`    | `claude-code 2.1.347`                       | plugin (Claude Code's `AI_AGENT`, else `CLAUDE_CODE_EXECPATH`)                                        |
+| `harness`    | `claude-code 2.1.347`, `codex 0.179.0`      | plugin (Claude Code's `AI_AGENT`, else `CLAUDE_CODE_EXECPATH`); runner for Codex                      |
 | `mode`       | `interactive`, `headless`, `remote-control` | plugin (`CLAUDE_CODE_ENVIRONMENT_KIND=bridge`); `headless` set by the runner                          |
 | `service`    | `systemd`, `launchd`, none                  | runner (`teleclaude service` writes it; else systemd's `INVOCATION_ID`, launchd's `XPC_SERVICE_NAME`) |
-| `model`      | the session's current model                 | plugin, on attach and when it changes (as [attribution](fan-out.md#attribution) needs)                |
+| `model`      | the session's current model                 | plugin (runner for Codex), on attach and on change (as [attribution](fan-out.md#attribution) needs)   |
 | `via`        | `ssh`, `shared-socket`, local               | switchboard (it already knows)                                                                        |
 
 `host` and `user` stay where they are. No probes (is `xcodebuild` on PATH?): what an instance has

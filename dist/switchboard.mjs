@@ -29624,6 +29624,7 @@ import path6 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/code-commands.ts
+import { constants as bufferConstants } from "node:buffer";
 var ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 var MAX_ENV_NAMES = 32;
 function checkEnvNames(value) {
@@ -29650,7 +29651,7 @@ var MAX_CODE_RUNS = 8;
 var OWNER_NOTICE_LIMIT = 20;
 var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
 var TOPIC_CREATE_LIMIT = 5;
-var MAX_WIRE_LINE = 1024 * 1024;
+var MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var INLINE_DEADLINE_MS = 2500;
@@ -39703,7 +39704,7 @@ function parseRunner(value, where) {
   }
   const updates = given !== false;
   const releases = typeof given === "string" ? given : "manual";
-  const stall = parseRunnerStall(map2.stall, `${where}.stall`);
+  const stall2 = parseRunnerStall(map2.stall, `${where}.stall`);
   const brief = map2.brief ?? false;
   if (typeof brief !== "boolean") {
     throw new ConfigError(`${where}.brief must be true or false`);
@@ -39713,7 +39714,7 @@ function parseRunner(value, where) {
     drafts,
     updates,
     releases,
-    stall,
+    stall: stall2,
     ...brief && { brief: true }
   };
 }
@@ -52316,7 +52317,6 @@ export declare function connect(options?: {
 `;
 
 // src/switchboard/apps-service.ts
-import { constants as bufferConstants } from "node:buffer";
 import { createHash as createHash6, randomBytes as randomBytes11 } from "node:crypto";
 import { readdir as readdir2, rename as rename2, rm as rm4 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
@@ -53979,7 +53979,6 @@ var Relay = class {
 };
 
 // src/switchboard/apps-service.ts
-var MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 var DISCARDED_KEPT_MS = 7 * DAY_MS;
 var SWEEP_INTERVAL_MS = 10 * 60 * 1e3;
 var OLD_VERSION_GRACE_MS = 5e3;
@@ -55778,6 +55777,413 @@ function nameFields(data) {
 }
 __name(nameFields, "nameFields");
 
+// src/switchboard/webhook-server.ts
+import { createServer } from "node:http";
+
+// src/switchboard/http-routes.ts
+import { Transform } from "node:stream";
+var CORE_PREFIX = "/_tc/";
+function routeProblem(path34, owner) {
+  if (!path34.startsWith("/") || path34.includes("..") || path34.includes("//") || path34.length > 200) {
+    return `a route's path starts with / and has no empty or .. segments (${path34})`;
+  }
+  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(path34)) {
+    return `a route's path is made of A-Z, a-z, 0-9, ., _, ~ and - segments (${path34})`;
+  }
+  if (owner === "core") {
+    return void 0;
+  }
+  if (path34 === HEALTH_PATH || path34 === "/_tc" || path34.startsWith(CORE_PREFIX)) {
+    return `${path34} is teleclaude's own (/health and /_tc/ are reserved)`;
+  }
+  if (path34 === TELEGRAM_WEBHOOK_PATH) {
+    return `${path34} is teleclaude's own: Telegram delivers the bot's updates there`;
+  }
+  return void 0;
+}
+__name(routeProblem, "routeProblem");
+function isStreamRoute(route2) {
+  return route2.body === "stream";
+}
+__name(isStreamRoute, "isStreamRoute");
+var UNDER = /^(\/.+)\/([A-Za-z0-9_-]{1,100})$/;
+var HttpRoutes = class {
+  static {
+    __name(this, "HttpRoutes");
+  }
+  #routes = /* @__PURE__ */ new Map();
+  /** Registers a route; throws when its path is taken or reserved. */
+  register(owner, definition) {
+    const problem = routeProblem(definition.path, owner);
+    if (problem !== void 0) {
+      throw new Error(problem);
+    }
+    if (owner !== "core" && isStreamRoute(definition)) {
+      throw new Error("only teleclaude itself registers streamed routes so far");
+    }
+    if (this.#routes.has(definition.path)) {
+      throw new Error(`a route at ${definition.path} is registered already`);
+    }
+    this.#routes.set(definition.path, { owner, definition });
+  }
+  /** Removes a route (an extension turned off). */
+  remove(path34) {
+    this.#routes.delete(path34);
+  }
+  /** The route at a path under the base path: exact, else one segment under one that takes them. */
+  match(subPath) {
+    const exact = this.#routes.get(subPath)?.definition;
+    if (exact !== void 0) {
+      return exact;
+    }
+    const match = UNDER.exec(subPath);
+    const parent = match?.[1] === void 0 ? void 0 : this.#routes.get(match[1])?.definition;
+    return parent?.under === true ? parent : void 0;
+  }
+};
+var BodyTooLarge = class extends Error {
+  static {
+    __name(this, "BodyTooLarge");
+  }
+  constructor(message = "the body is larger than allowed") {
+    super(message);
+    this.name = "BodyTooLarge";
+  }
+};
+function limitBody(source, cap, declared, onChunk) {
+  let seen = 0;
+  const limit = declared === void 0 ? cap : Math.min(cap, declared);
+  const counter = new Transform({
+    transform(chunk2, _encoding, done) {
+      seen += chunk2.length;
+      onChunk?.();
+      if (seen > limit) {
+        done(
+          new BodyTooLarge(
+            declared !== void 0 && seen > declared ? "the body is longer than its Content-Length" : "the body is larger than allowed"
+          )
+        );
+        return;
+      }
+      done(null, chunk2);
+    },
+    flush(done) {
+      if (declared !== void 0 && seen !== declared) {
+        done(new Error("the body ended before its Content-Length"));
+        return;
+      }
+      done();
+    }
+  });
+  source.on("error", (error2) => counter.destroy(error2));
+  source.on("close", () => {
+    if (source.complete === false) {
+      counter.destroy(new Error("the client went away"));
+    }
+  });
+  source.pipe(counter);
+  return counter;
+}
+__name(limitBody, "limitBody");
+
+// src/switchboard/webhook-server.ts
+var REQUEST_TIMEOUT_MS2 = 3e4;
+var STREAM_IDLE_MS = 6e4;
+function bodyProgress(req) {
+  req.bodyProgress?.();
+}
+__name(bodyProgress, "bodyProgress");
+var WebhookServer = class {
+  static {
+    __name(this, "WebhookServer");
+  }
+  #deps;
+  #server;
+  #listening = false;
+  #error;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Starts listening; never rejects (a failure is logged and shown in status). */
+  async start() {
+    const { host, port } = this.#deps.config;
+    const server = createServer((req, res) => {
+      deadline(req, res, this.#deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS2);
+      this.#handle(req, res).catch((error2) => {
+        this.#deps.events.warn("webhook.failed", "handling a webhook request failed", {
+          error: error2.message
+        });
+        if (!res.headersSent) {
+          answer(res, 500, "error");
+        }
+      });
+    });
+    server.requestTimeout = 0;
+    server.headersTimeout = 15e3;
+    server.on("upgrade", (req, socket, head9) => {
+      socket.on("error", () => {
+      });
+      const base = this.#deps.config.basePath;
+      const path34 = (req.url ?? "/").split("?")[0] ?? "/";
+      const taken = path34.startsWith(base) && this.#deps.upgrade?.(req, socket, head9, path34.slice(base.length));
+      if (taken !== true) {
+        socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      }
+    });
+    this.#server = server;
+    await new Promise((resolve2) => {
+      server.once("error", (error2) => {
+        this.#error = error2.message;
+        this.#deps.events.warn("webhook.listen_failed", "the webhook listener could not start", {
+          error: this.#error,
+          host,
+          port
+        });
+        resolve2();
+      });
+      server.listen(port, host, () => {
+        this.#listening = true;
+        this.#deps.events.info("webhook.listening", "the webhook listener is up", {
+          host,
+          port: this.port ?? port,
+          base_path: this.#deps.config.basePath
+        });
+        resolve2();
+      });
+    });
+  }
+  /** The bound port (tests listen on port 0). */
+  get port() {
+    const address = this.#server?.address();
+    return address !== null && typeof address === "object" ? address.port : void 0;
+  }
+  async close() {
+    const server = this.#server;
+    this.#server = void 0;
+    this.#listening = false;
+    if (server === void 0) {
+      return;
+    }
+    server.closeAllConnections();
+    await new Promise((resolve2) => server.close(() => resolve2()));
+  }
+  /** One line for status. */
+  describe() {
+    const { host, port, basePath } = this.#deps.config;
+    const where = `${host}:${this.port ?? port}${basePath}`;
+    if (!this.#listening) {
+      return `webhooks: not listening on ${where}${this.#error !== void 0 ? ` (${this.#error})` : ""}`;
+    }
+    return `webhooks: listening on ${where}`;
+  }
+  async #handle(req, res) {
+    const base = this.#deps.config.basePath;
+    const path34 = (req.url ?? "/").split("?")[0] ?? "/";
+    if (path34 === `${base}${HEALTH_PATH}`) {
+      answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
+      return;
+    }
+    const apps2 = this.#deps.apps;
+    const sub = path34.slice(base.length);
+    const route2 = path34.startsWith(base) ? this.#deps.routes?.match(sub) : void 0;
+    if (route2 !== void 0) {
+      if (route2.body === "stream") {
+        await this.#stream(req, res, route2, sub);
+      } else {
+        await this.#endpoint(req, res, route2, sub);
+      }
+      return;
+    }
+    const held = path34.startsWith(base) && this.#deps.appHolds?.(sub) === true;
+    const endpoint = path34.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : void 0;
+    if (endpoint !== void 0) {
+      await this.#endpoint(req, res, endpoint, sub);
+      return;
+    }
+    if (apps2 !== void 0 && path34.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/")) {
+      stall(req, this.#deps.idleMs ?? STREAM_IDLE_MS);
+      if (await apps2(req, res, sub)) {
+        return;
+      }
+    }
+    answer(res, 404, "not found");
+  }
+  /**
+   * An extension's endpoint: its methods and body cap are checked here, the
+   * rest (a signature, the payload) is the extension's. Its `after` work runs
+   * once the answer went out.
+   */
+  async #endpoint(req, res, endpoint, sub) {
+    const method = req.method ?? "GET";
+    const methods = endpoint.methods ?? ["POST"];
+    if (!methods.includes(method)) {
+      answer(res, 405, `${methods.join(", ")} only`);
+      req.resume();
+      return;
+    }
+    const cap = endpoint.maxBodyBytes ?? MAX_WEBHOOK_BODY_BYTES;
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > cap) {
+      answer(res, 413, "too large");
+      req.resume();
+      return;
+    }
+    const body = await readBody(req, cap);
+    if (body === void 0) {
+      answer(res, 413, "too large");
+      return;
+    }
+    const headers = headersOf(req);
+    const url = new URL(req.url ?? "/", "http://listener");
+    const result = await endpoint.handle({
+      method,
+      path: sub,
+      query: url.searchParams,
+      headers,
+      body
+    });
+    res.writeHead(result.status, {
+      "content-type": result.contentType ?? "text/plain; charset=utf-8",
+      ...result.headers
+    });
+    res.end(result.body);
+    await result.after?.();
+  }
+  /**
+   * A streamed route: the method, the declared length and the stall timeout
+   * are checked here; the handler reads the body with its own cap. A body
+   * left unread (or cut off) closes the connection after the answer.
+   */
+  async #stream(req, res, route2, sub) {
+    const method = req.method ?? "GET";
+    const refuse2 = /* @__PURE__ */ __name((status, text9) => {
+      res.setHeader("connection", "close");
+      answer(res, status, text9);
+      res.once("finish", () => req.destroy());
+    }, "refuse");
+    if (!route2.methods.includes(method)) {
+      refuse2(405, `${route2.methods.join(", ")} only`);
+      return;
+    }
+    const raw = req.headers["content-length"];
+    const declared = raw === void 0 ? void 0 : Number(raw);
+    if (declared !== void 0 && (!Number.isSafeInteger(declared) || declared < 0)) {
+      refuse2(400, "bad Content-Length");
+      return;
+    }
+    const chunked = req.headers["transfer-encoding"] !== void 0;
+    if (declared === void 0 && chunked && route2.requireLength === true) {
+      refuse2(411, "Content-Length required");
+      return;
+    }
+    if (declared !== void 0 && declared > route2.maxBodyBytes) {
+      refuse2(413, "too large");
+      return;
+    }
+    const clear = stall(req, route2.idleMs ?? this.#deps.idleMs ?? STREAM_IDLE_MS);
+    const touch = /* @__PURE__ */ __name(() => bodyProgress(req), "touch");
+    const url = new URL(req.url ?? "/", "http://listener");
+    let read2 = false;
+    try {
+      const result = await route2.handle({
+        method,
+        path: sub,
+        query: url.searchParams,
+        headers: headersOf(req),
+        ...declared !== void 0 && { length: declared },
+        body: /* @__PURE__ */ __name((cap) => {
+          if (read2) {
+            throw new Error("the body is read once");
+          }
+          read2 = true;
+          return limitBody(req, cap, declared, touch);
+        }, "body"),
+        discard: /* @__PURE__ */ __name(() => {
+          read2 = true;
+        }, "discard")
+      });
+      const unread = !req.complete;
+      res.writeHead(result.status, {
+        "content-type": result.contentType ?? "text/plain; charset=utf-8",
+        ...unread && { connection: "close" },
+        ...result.headers
+      });
+      res.end(result.body);
+      if (unread) {
+        res.once("finish", () => req.destroy());
+      }
+      await result.after?.();
+    } finally {
+      clear();
+    }
+  }
+};
+function deadline(req, res, timeoutMs) {
+  if (req.complete) {
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (!req.complete) {
+      req.socket.destroy();
+    }
+  }, timeoutMs);
+  timer.unref?.();
+  const clear = /* @__PURE__ */ __name(() => clearTimeout(timer), "clear");
+  req.once("end", clear);
+  req.once("close", clear);
+  res.once("finish", clear);
+  req.clearDeadline = clear;
+}
+__name(deadline, "deadline");
+function stall(req, idleMs) {
+  const timed = req;
+  timed.clearDeadline?.();
+  let idle;
+  timed.bodyProgress = () => {
+    clearTimeout(idle);
+    if (!req.complete) {
+      idle = setTimeout(() => req.socket.destroy(), idleMs);
+      idle.unref?.();
+    }
+  };
+  timed.bodyProgress();
+  const clear = /* @__PURE__ */ __name(() => clearTimeout(idle), "clear");
+  req.once("end", clear);
+  req.once("close", clear);
+  return clear;
+}
+__name(stall, "stall");
+function headersOf(req) {
+  const headers = {};
+  for (const [name, value] of Object.entries(req.headers)) {
+    headers[name] = Array.isArray(value) ? value.join(", ") : value;
+  }
+  return headers;
+}
+__name(headersOf, "headersOf");
+function answer(res, status, text9) {
+  res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
+  res.end(text9 === "" ? void 0 : `${text9}
+`);
+}
+__name(answer, "answer");
+async function readBody(req, cap) {
+  const chunks = [];
+  let size = 0;
+  let over = false;
+  for await (const chunk2 of req) {
+    const data = chunk2;
+    size += data.length;
+    if (size > cap) {
+      over = true;
+      continue;
+    }
+    chunks.push(data);
+  }
+  return over ? void 0 : Buffer.concat(chunks);
+}
+__name(readBody, "readBody");
+
 // src/switchboard/apps-http.ts
 var TELEGRAM_SCRIPT = "https://telegram.org/js/telegram-web-app.js";
 var PUBLIC_REQUESTS_PER_MINUTE = 600;
@@ -56562,7 +56968,7 @@ var AppsHttp = class {
         method: req.method === "HEAD" ? "GET" : req.method ?? "GET",
         path: restPath,
         query: queryOf(req),
-        headers: headersOf(req),
+        headers: headersOf2(req),
         ...body !== void 0 && { body },
         ...this.#personOf(person2)
       });
@@ -56659,7 +57065,7 @@ var AppsHttp = class {
         app: this.#appContext(app),
         method,
         query: queryOf(req),
-        headers: headersOf(req),
+        headers: headersOf2(req),
         ...body !== void 0 && { body },
         ...page2.session ? this.#personOf(person2) : {}
       });
@@ -57016,6 +57422,7 @@ async function readJson(req, cap) {
   let size = 0;
   for await (const chunk2 of req) {
     const data = chunk2;
+    bodyProgress(req);
     size += data.length;
     if (size <= cap) {
       chunks.push(data);
@@ -57100,7 +57507,7 @@ function escapeHtml(text9) {
   return text9.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 __name(escapeHtml, "escapeHtml");
-function headersOf(req) {
+function headersOf2(req) {
   return Object.fromEntries(
     Object.entries(req.headers).map(([key, value]) => [
       key,
@@ -57108,7 +57515,7 @@ function headersOf(req) {
     ])
   );
 }
-__name(headersOf, "headersOf");
+__name(headersOf2, "headersOf");
 function sendExtensionAnswer(req, res, headers, answer2) {
   if (answer2.status === 304) {
     res.writeHead(304, { ...headers, ...answer2.headers });
@@ -61159,6 +61566,17 @@ var CodeCommands = class {
       this.#pushes.delete(id);
     }
   }
+  /**
+   * The longest line a program may write back (a call, an answer), and how its error names it:
+   * the bot's upload limit, within the longest string the line can be read as.
+   */
+  #maxLine() {
+    const upload = this.#deps.uploadMaxBytes?.() ?? DEFAULT_UPLOAD_MAX_BYTES;
+    return upload <= MAX_JSON_BODY ? { bytes: upload, text: `${formatSize(upload)} (apps.links.upload-max-size)` } : {
+      bytes: MAX_JSON_BODY,
+      text: `${formatSize(MAX_JSON_BODY)} (the longest string Node.js reads)`
+    };
+  }
   #spawn(spec, env) {
     const { dir, run: run4, args } = spec.handler;
     const file = path16.join(dir, run4);
@@ -61215,7 +61633,10 @@ var CodeCommands = class {
       let timedOut = false;
       let calls = 0;
       let stderr = "";
-      let buffer = "";
+      const pending3 = [];
+      let pendingBytes = 0;
+      let overLong = false;
+      const maxLine = this.#maxLine();
       let spawnError;
       const startedAt = this.#now();
       const write = /* @__PURE__ */ __name((value) => {
@@ -61237,13 +61658,28 @@ var CodeCommands = class {
       child.stderr.on("data", (chunk2) => {
         stderr = (stderr + chunk2).slice(-STDERR_TAIL);
       });
-      child.stdout.setEncoding("utf8");
+      const tooLong = /* @__PURE__ */ __name(() => {
+        overLong = true;
+        pending3.length = 0;
+        stderr += `
+[teleclaude: a line over ${maxLine.text}: the run was stopped]`;
+        child.kill("SIGKILL");
+      }, "tooLong");
       child.stdout.on("data", (chunk2) => {
-        buffer += chunk2;
-        let newline = buffer.indexOf("\n");
+        if (overLong) {
+          return;
+        }
+        let start2 = 0;
+        let newline = chunk2.indexOf(10);
         while (newline >= 0) {
-          const line = buffer.slice(0, newline).trim();
-          buffer = buffer.slice(newline + 1);
+          if (pendingBytes + newline - start2 > maxLine.bytes) {
+            tooLong();
+            return;
+          }
+          pending3.push(chunk2.subarray(start2, newline));
+          const line = Buffer.concat(pending3).toString("utf8").trim();
+          pending3.length = 0;
+          pendingBytes = 0;
           if (line !== "") {
             calls += 1;
             void this.#onLine(name, spec, invocation, target, line, write, () => {
@@ -61251,11 +61687,15 @@ var CodeCommands = class {
               return Math.max(0, left);
             });
           }
-          newline = buffer.indexOf("\n");
+          start2 = newline + 1;
+          newline = chunk2.indexOf(10, start2);
         }
-        if (buffer.length > MAX_WIRE_LINE) {
-          stderr += "\n[teleclaude: a line longer than 1 MiB: the run was stopped]";
-          child.kill("SIGKILL");
+        if (start2 < chunk2.length) {
+          pending3.push(chunk2.subarray(start2));
+          pendingBytes += chunk2.length - start2;
+          if (pendingBytes > maxLine.bytes) {
+            tooLong();
+          }
         }
       });
       child.on("error", (error2) => {
@@ -64247,7 +64687,7 @@ var Dialogs = class {
 var import_grammy = __toESM(require_mod2(), 1);
 import { createWriteStream } from "node:fs";
 import { rename as rename3, rm as rm5 } from "node:fs/promises";
-import { Readable, Transform } from "node:stream";
+import { Readable, Transform as Transform2 } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 // src/switchboard/business-updates.ts
@@ -65757,7 +66197,7 @@ var Telegram = class {
     }
     const partial = `${destination}.partial`;
     let size = 0;
-    const limit = new Transform({
+    const limit = new Transform2({
       transform(chunk2, _encoding, done) {
         size += chunk2.length;
         done(size > MAX_DOWNLOAD_BYTES ? new Error("the file is larger than 20 MB") : null, chunk2);
@@ -67464,112 +67904,6 @@ function sizeText(bytes2) {
   return `${shown} ${units[i]}`;
 }
 __name(sizeText, "sizeText");
-
-// src/switchboard/http-routes.ts
-import { Transform as Transform2 } from "node:stream";
-var CORE_PREFIX = "/_tc/";
-function routeProblem(path34, owner) {
-  if (!path34.startsWith("/") || path34.includes("..") || path34.includes("//") || path34.length > 200) {
-    return `a route's path starts with / and has no empty or .. segments (${path34})`;
-  }
-  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(path34)) {
-    return `a route's path is made of A-Z, a-z, 0-9, ., _, ~ and - segments (${path34})`;
-  }
-  if (owner === "core") {
-    return void 0;
-  }
-  if (path34 === HEALTH_PATH || path34 === "/_tc" || path34.startsWith(CORE_PREFIX)) {
-    return `${path34} is teleclaude's own (/health and /_tc/ are reserved)`;
-  }
-  if (path34 === TELEGRAM_WEBHOOK_PATH) {
-    return `${path34} is teleclaude's own: Telegram delivers the bot's updates there`;
-  }
-  return void 0;
-}
-__name(routeProblem, "routeProblem");
-function isStreamRoute(route2) {
-  return route2.body === "stream";
-}
-__name(isStreamRoute, "isStreamRoute");
-var UNDER = /^(\/.+)\/([A-Za-z0-9_-]{1,100})$/;
-var HttpRoutes = class {
-  static {
-    __name(this, "HttpRoutes");
-  }
-  #routes = /* @__PURE__ */ new Map();
-  /** Registers a route; throws when its path is taken or reserved. */
-  register(owner, definition) {
-    const problem = routeProblem(definition.path, owner);
-    if (problem !== void 0) {
-      throw new Error(problem);
-    }
-    if (owner !== "core" && isStreamRoute(definition)) {
-      throw new Error("only teleclaude itself registers streamed routes so far");
-    }
-    if (this.#routes.has(definition.path)) {
-      throw new Error(`a route at ${definition.path} is registered already`);
-    }
-    this.#routes.set(definition.path, { owner, definition });
-  }
-  /** Removes a route (an extension turned off). */
-  remove(path34) {
-    this.#routes.delete(path34);
-  }
-  /** The route at a path under the base path: exact, else one segment under one that takes them. */
-  match(subPath) {
-    const exact = this.#routes.get(subPath)?.definition;
-    if (exact !== void 0) {
-      return exact;
-    }
-    const match = UNDER.exec(subPath);
-    const parent = match?.[1] === void 0 ? void 0 : this.#routes.get(match[1])?.definition;
-    return parent?.under === true ? parent : void 0;
-  }
-};
-var BodyTooLarge = class extends Error {
-  static {
-    __name(this, "BodyTooLarge");
-  }
-  constructor(message = "the body is larger than allowed") {
-    super(message);
-    this.name = "BodyTooLarge";
-  }
-};
-function limitBody(source, cap, declared, onChunk) {
-  let seen = 0;
-  const limit = declared === void 0 ? cap : Math.min(cap, declared);
-  const counter = new Transform2({
-    transform(chunk2, _encoding, done) {
-      seen += chunk2.length;
-      onChunk?.();
-      if (seen > limit) {
-        done(
-          new BodyTooLarge(
-            declared !== void 0 && seen > declared ? "the body is longer than its Content-Length" : "the body is larger than allowed"
-          )
-        );
-        return;
-      }
-      done(null, chunk2);
-    },
-    flush(done) {
-      if (declared !== void 0 && seen !== declared) {
-        done(new Error("the body ended before its Content-Length"));
-        return;
-      }
-      done();
-    }
-  });
-  source.on("error", (error2) => counter.destroy(error2));
-  source.on("close", () => {
-    if (source.complete === false) {
-      counter.destroy(new Error("the client went away"));
-    }
-  });
-  source.pipe(counter);
-  return counter;
-}
-__name(limitBody, "limitBody");
 
 // src/switchboard/one-shot-links.ts
 import { createHash as createHash8, randomBytes as randomBytes15 } from "node:crypto";
@@ -80248,7 +80582,7 @@ import {
   stat as stat13,
   writeFile as writeFile5
 } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createServer as createServer2 } from "node:net";
 import { hostname, tmpdir as tmpdir3, userInfo } from "node:os";
 import path27 from "node:path";
 
@@ -84896,7 +85230,7 @@ var SwitchboardServer = class {
         explain: options.roles !== void 0
       }
     });
-    this.#server = createServer((socket) => this.#accept(socket));
+    this.#server = createServer2((socket) => this.#accept(socket));
     this.#transfers = new Transfers(options.transfersDir);
     this.#modelCalls = new ModelDispatch({
       servable: /* @__PURE__ */ __name(() => this.servableModels(), "servable"),
@@ -84960,7 +85294,7 @@ var SwitchboardServer = class {
       throw new Error(`share: ${dir} ${problems.join("; ")}`);
     }
     await rm12(config.socket, { force: true });
-    const server = createServer((socket) => this.#accept(socket, { kind: "pending" }));
+    const server = createServer2((socket) => this.#accept(socket, { kind: "pending" }));
     await new Promise((resolve2, reject) => {
       server.once("error", reject);
       server.listen(config.socket, () => {
@@ -85059,7 +85393,7 @@ var SwitchboardServer = class {
       throw new Error(`there is no sandbox profile ${profile}`);
     }
     await rm12(socketPath, { force: true });
-    const server = createServer((socket) => this.#accept(socket, { kind: "sandbox", profile }));
+    const server = createServer2((socket) => this.#accept(socket, { kind: "sandbox", profile }));
     await new Promise((resolve2, reject) => {
       server.once("error", reject);
       server.listen(socketPath, () => {
@@ -107348,291 +107682,6 @@ function defaultRequestText(spec) {
 }
 __name(defaultRequestText, "defaultRequestText");
 
-// src/switchboard/webhook-server.ts
-import { createServer as createServer2 } from "node:http";
-var REQUEST_TIMEOUT_MS2 = 3e4;
-var STREAM_IDLE_MS = 6e4;
-var WebhookServer = class {
-  static {
-    __name(this, "WebhookServer");
-  }
-  #deps;
-  #server;
-  #listening = false;
-  #error;
-  constructor(deps) {
-    this.#deps = deps;
-  }
-  /** Starts listening; never rejects (a failure is logged and shown in status). */
-  async start() {
-    const { host, port } = this.#deps.config;
-    const server = createServer2((req, res) => {
-      deadline(req, res);
-      this.#handle(req, res).catch((error2) => {
-        this.#deps.events.warn("webhook.failed", "handling a webhook request failed", {
-          error: error2.message
-        });
-        if (!res.headersSent) {
-          answer(res, 500, "error");
-        }
-      });
-    });
-    server.requestTimeout = 0;
-    server.headersTimeout = 15e3;
-    server.on("upgrade", (req, socket, head9) => {
-      socket.on("error", () => {
-      });
-      const base = this.#deps.config.basePath;
-      const path34 = (req.url ?? "/").split("?")[0] ?? "/";
-      const taken = path34.startsWith(base) && this.#deps.upgrade?.(req, socket, head9, path34.slice(base.length));
-      if (taken !== true) {
-        socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      }
-    });
-    this.#server = server;
-    await new Promise((resolve2) => {
-      server.once("error", (error2) => {
-        this.#error = error2.message;
-        this.#deps.events.warn("webhook.listen_failed", "the webhook listener could not start", {
-          error: this.#error,
-          host,
-          port
-        });
-        resolve2();
-      });
-      server.listen(port, host, () => {
-        this.#listening = true;
-        this.#deps.events.info("webhook.listening", "the webhook listener is up", {
-          host,
-          port: this.port ?? port,
-          base_path: this.#deps.config.basePath
-        });
-        resolve2();
-      });
-    });
-  }
-  /** The bound port (tests listen on port 0). */
-  get port() {
-    const address = this.#server?.address();
-    return address !== null && typeof address === "object" ? address.port : void 0;
-  }
-  async close() {
-    const server = this.#server;
-    this.#server = void 0;
-    this.#listening = false;
-    if (server === void 0) {
-      return;
-    }
-    server.closeAllConnections();
-    await new Promise((resolve2) => server.close(() => resolve2()));
-  }
-  /** One line for status. */
-  describe() {
-    const { host, port, basePath } = this.#deps.config;
-    const where = `${host}:${this.port ?? port}${basePath}`;
-    if (!this.#listening) {
-      return `webhooks: not listening on ${where}${this.#error !== void 0 ? ` (${this.#error})` : ""}`;
-    }
-    return `webhooks: listening on ${where}`;
-  }
-  async #handle(req, res) {
-    const base = this.#deps.config.basePath;
-    const path34 = (req.url ?? "/").split("?")[0] ?? "/";
-    if (path34 === `${base}${HEALTH_PATH}`) {
-      answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
-      return;
-    }
-    const apps2 = this.#deps.apps;
-    const sub = path34.slice(base.length);
-    const route2 = path34.startsWith(base) ? this.#deps.routes?.match(sub) : void 0;
-    if (route2 !== void 0) {
-      if (route2.body === "stream") {
-        await this.#stream(req, res, route2, sub);
-      } else {
-        await this.#endpoint(req, res, route2, sub);
-      }
-      return;
-    }
-    const held = path34.startsWith(base) && this.#deps.appHolds?.(sub) === true;
-    const endpoint = path34.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : void 0;
-    if (endpoint !== void 0) {
-      await this.#endpoint(req, res, endpoint, sub);
-      return;
-    }
-    if (apps2 !== void 0 && path34.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/") && await apps2(req, res, sub)) {
-      return;
-    }
-    answer(res, 404, "not found");
-  }
-  /**
-   * An extension's endpoint: its methods and body cap are checked here, the
-   * rest (a signature, the payload) is the extension's. Its `after` work runs
-   * once the answer went out.
-   */
-  async #endpoint(req, res, endpoint, sub) {
-    const method = req.method ?? "GET";
-    const methods = endpoint.methods ?? ["POST"];
-    if (!methods.includes(method)) {
-      answer(res, 405, `${methods.join(", ")} only`);
-      req.resume();
-      return;
-    }
-    const cap = endpoint.maxBodyBytes ?? MAX_WEBHOOK_BODY_BYTES;
-    const declared = Number(req.headers["content-length"]);
-    if (Number.isFinite(declared) && declared > cap) {
-      answer(res, 413, "too large");
-      req.resume();
-      return;
-    }
-    const body = await readBody(req, cap);
-    if (body === void 0) {
-      answer(res, 413, "too large");
-      return;
-    }
-    const headers = headersOf2(req);
-    const url = new URL(req.url ?? "/", "http://listener");
-    const result = await endpoint.handle({
-      method,
-      path: sub,
-      query: url.searchParams,
-      headers,
-      body
-    });
-    res.writeHead(result.status, {
-      "content-type": result.contentType ?? "text/plain; charset=utf-8",
-      ...result.headers
-    });
-    res.end(result.body);
-    await result.after?.();
-  }
-  /**
-   * A streamed route: the method, the declared length and the stall timeout
-   * are checked here; the handler reads the body with its own cap. A body
-   * left unread (or cut off) closes the connection after the answer.
-   */
-  async #stream(req, res, route2, sub) {
-    const method = req.method ?? "GET";
-    const refuse2 = /* @__PURE__ */ __name((status, text9) => {
-      res.setHeader("connection", "close");
-      answer(res, status, text9);
-      res.once("finish", () => req.destroy());
-    }, "refuse");
-    if (!route2.methods.includes(method)) {
-      refuse2(405, `${route2.methods.join(", ")} only`);
-      return;
-    }
-    const raw = req.headers["content-length"];
-    const declared = raw === void 0 ? void 0 : Number(raw);
-    if (declared !== void 0 && (!Number.isSafeInteger(declared) || declared < 0)) {
-      refuse2(400, "bad Content-Length");
-      return;
-    }
-    const chunked = req.headers["transfer-encoding"] !== void 0;
-    if (declared === void 0 && chunked && route2.requireLength === true) {
-      refuse2(411, "Content-Length required");
-      return;
-    }
-    if (declared !== void 0 && declared > route2.maxBodyBytes) {
-      refuse2(413, "too large");
-      return;
-    }
-    req.clearDeadline?.();
-    const idleMs = route2.idleMs ?? STREAM_IDLE_MS;
-    let idle;
-    const touch = /* @__PURE__ */ __name(() => {
-      clearTimeout(idle);
-      if (!req.complete) {
-        idle = setTimeout(() => req.socket.destroy(), idleMs);
-        idle.unref?.();
-      }
-    }, "touch");
-    touch();
-    req.once("end", () => clearTimeout(idle));
-    req.once("close", () => clearTimeout(idle));
-    const url = new URL(req.url ?? "/", "http://listener");
-    let read2 = false;
-    try {
-      const result = await route2.handle({
-        method,
-        path: sub,
-        query: url.searchParams,
-        headers: headersOf2(req),
-        ...declared !== void 0 && { length: declared },
-        body: /* @__PURE__ */ __name((cap) => {
-          if (read2) {
-            throw new Error("the body is read once");
-          }
-          read2 = true;
-          return limitBody(req, cap, declared, touch);
-        }, "body"),
-        discard: /* @__PURE__ */ __name(() => {
-          read2 = true;
-        }, "discard")
-      });
-      const unread = !req.complete;
-      res.writeHead(result.status, {
-        "content-type": result.contentType ?? "text/plain; charset=utf-8",
-        ...unread && { connection: "close" },
-        ...result.headers
-      });
-      res.end(result.body);
-      if (unread) {
-        res.once("finish", () => req.destroy());
-      }
-      await result.after?.();
-    } finally {
-      clearTimeout(idle);
-    }
-  }
-};
-function deadline(req, res) {
-  if (req.complete) {
-    return;
-  }
-  const timer = setTimeout(() => {
-    if (!req.complete) {
-      req.socket.destroy();
-    }
-  }, REQUEST_TIMEOUT_MS2);
-  timer.unref?.();
-  const clear = /* @__PURE__ */ __name(() => clearTimeout(timer), "clear");
-  req.once("end", clear);
-  req.once("close", clear);
-  res.once("finish", clear);
-  req.clearDeadline = clear;
-}
-__name(deadline, "deadline");
-function headersOf2(req) {
-  const headers = {};
-  for (const [name, value] of Object.entries(req.headers)) {
-    headers[name] = Array.isArray(value) ? value.join(", ") : value;
-  }
-  return headers;
-}
-__name(headersOf2, "headersOf");
-function answer(res, status, text9) {
-  res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
-  res.end(text9 === "" ? void 0 : `${text9}
-`);
-}
-__name(answer, "answer");
-async function readBody(req, cap) {
-  const chunks = [];
-  let size = 0;
-  let over = false;
-  for await (const chunk2 of req) {
-    const data = chunk2;
-    size += data.length;
-    if (size > cap) {
-      over = true;
-      continue;
-    }
-    chunks.push(data);
-  }
-  return over ? void 0 : Buffer.concat(chunks);
-}
-__name(readBody, "readBody");
-
 // src/switchboard/widgets.ts
 import { readFile as readFile15, stat as stat19 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
@@ -114006,6 +114055,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     events: events.child("commands"),
     tracer: telemetry.tracer,
     now,
+    // A program's lines (its calls, its answers) are bound as the bodies it is given are.
+    uploadMaxBytes: /* @__PURE__ */ __name(() => bot.apps?.links?.uploadMaxBytes ?? DEFAULT_UPLOAD_MAX_BYTES, "uploadMaxBytes"),
     host: {
       restart: /* @__PURE__ */ __name((command, reason, notice) => restartWithNotice({ kind: "command", name: command }, reason, notice), "restart"),
       reloadConfig: /* @__PURE__ */ __name(() => reloader.reload(), "reloadConfig"),

@@ -13341,6 +13341,7 @@ var init_envoy = __esm({
 });
 
 // src/shared/code-commands.ts
+import { constants as bufferConstants } from "node:buffer";
 function checkEnvNames(value) {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ENV_NAMES || !value.every((name) => typeof name === "string" && ENV_NAME.test(name))) {
     return `must be a list of 1-${MAX_ENV_NAMES} environment variable names (letters, digits and _, not starting with a digit)`;
@@ -13367,7 +13368,7 @@ function parseTimeout(value) {
   const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
   return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
 }
-var ENV_NAME, MAX_ENV_NAMES, DIALOG_MODES, DEFAULT_CODE_RATE, DEFAULT_CODE_TIMEOUT_MS, MAX_CODE_TIMEOUT_MS, OWNER_NOTICE_WINDOW_MS, MAX_WIRE_LINE, PUSH_ANSWER_TTL_MS, MAX_PUSH_DATA, MAX_DIALOG_STATE, WIRE_CALLS;
+var ENV_NAME, MAX_ENV_NAMES, DIALOG_MODES, DEFAULT_CODE_RATE, DEFAULT_CODE_TIMEOUT_MS, MAX_CODE_TIMEOUT_MS, OWNER_NOTICE_WINDOW_MS, MAX_JSON_BODY, PUSH_ANSWER_TTL_MS, MAX_PUSH_DATA, MAX_DIALOG_STATE, WIRE_CALLS;
 var init_code_commands = __esm({
   "src/shared/code-commands.ts"() {
     "use strict";
@@ -13379,7 +13380,7 @@ var init_code_commands = __esm({
     DEFAULT_CODE_TIMEOUT_MS = 6e4;
     MAX_CODE_TIMEOUT_MS = 10 * 6e4;
     OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
-    MAX_WIRE_LINE = 1024 * 1024;
+    MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
     PUSH_ANSWER_TTL_MS = 10 * 6e4;
     MAX_PUSH_DATA = 32 * 1024;
     MAX_DIALOG_STATE = 16 * 1024;

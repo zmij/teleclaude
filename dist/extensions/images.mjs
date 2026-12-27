@@ -7585,9 +7585,10 @@ var import_yaml4 = __toESM(require_dist(), 1);
 import { inspect } from "node:util";
 
 // src/shared/code-commands.ts
+import { constants as bufferConstants } from "node:buffer";
 var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
 var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
-var MAX_WIRE_LINE = 1024 * 1024;
+var MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;

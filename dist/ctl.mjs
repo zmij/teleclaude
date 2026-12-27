@@ -25013,6 +25013,7 @@ import path4 from "node:path";
 import { inspect } from "node:util";
 
 // src/shared/code-commands.ts
+import { constants as bufferConstants } from "node:buffer";
 var ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 var MAX_ENV_NAMES = 32;
 function checkEnvNames(value) {
@@ -25036,7 +25037,7 @@ var DEFAULT_CODE_RATE = { count: 10, windowMs: 6e4 };
 var DEFAULT_CODE_TIMEOUT_MS = 6e4;
 var MAX_CODE_TIMEOUT_MS = 10 * 6e4;
 var OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1e3;
-var MAX_WIRE_LINE = 1024 * 1024;
+var MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;
@@ -33868,6 +33869,10 @@ function capabilitiesOf(env, given) {
 }
 __name(capabilitiesOf, "capabilitiesOf");
 function harnessOf(env) {
+  const named = env.TELECLAUDE_HARNESS?.trim();
+  if (named !== void 0 && named !== "") {
+    return named;
+  }
   const agent = /^claude-code_(\d+)-(\d+)-(\d+)/.exec(env.AI_AGENT ?? "");
   if (agent !== null) {
     return `claude-code ${agent[1]}.${agent[2]}.${agent[3]}`;
