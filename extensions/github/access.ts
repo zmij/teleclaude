@@ -1,7 +1,8 @@
 /**
  * A bot's optional GitHub access (`extensions.github`, private config file
  * only): the GitHub Apps bound to the bot (`apps`, the one place an App is
- * described), or a personal token's source, and which repositories apps may
+ * described), a personal token's source, both, or neither (the extension
+ * then runs with no access until one is added and the config reloaded), and which repositories apps may
  * read through the switchboard's read-only proxy (`github` routes, #186). The
  * extension's operations use the Apps: sessions' tokens (`github_token`,
  * `teleclaude git-credential`), the proxy's reads, and people's sign-in
@@ -41,7 +42,10 @@ export interface GithubAppConfig {
 }
 
 export interface GithubAccessConfig {
-  /** A personal token's source (no App); there is this, `apps`, or both. */
+  /**
+   * A personal token's source; there is this, `apps`, both, or neither (no
+   * access yet: {@link hasGithubAccess}).
+   */
   token?: GithubTokenSource;
   /**
    * The GitHub Apps bound to the bot (`apps`), in the order written. A caller
@@ -89,6 +93,18 @@ export interface GithubUserAuthConfig {
   keyFile: string;
   /** The write actions apps may offer. */
   actions: GithubUserAction[];
+}
+
+/**
+ * Why something that needs GitHub access has none: the extension runs without
+ * a token and without Apps, and either can be added later (a config reload).
+ */
+export const NO_GITHUB_ACCESS =
+  "no GitHub access yet: give the bot a token (/github_token sends the owner a private link to enter it) or a GitHub App (/github_app creates one), or set token-env, token-file or token-command in extensions.github and reload the config";
+
+/** Whether the access gives the extension a way to GitHub: a token source or an App. */
+export function hasGithubAccess(access: GithubAccessConfig | undefined): boolean {
+  return access !== undefined && (access.token !== undefined || access.apps.length > 0);
 }
 
 /** owner/name, as GitHub allows them. */
@@ -152,8 +168,9 @@ export function parseGithubAccess(
     (key) => map[key] !== undefined && map[key] !== null,
   );
   const apps = parseApps(map.apps, `${where}.apps`, resolvePath);
-  if (given.length > 1 || (given.length === 0 && apps.length === 0)) {
-    throw new Error(`${where} needs apps, or one of token-env, token-file or token-command`);
+  // Neither is fine: the extension runs with no access until one is added (NO_GITHUB_ACCESS).
+  if (given.length > 1) {
+    throw new Error(`${where} takes one of token-env, token-file or token-command, not several`);
   }
   if (map["token-ttl-minutes"] !== undefined && given[0] !== "token-command") {
     throw new Error(`${where}.token-ttl-minutes is for token-command`);

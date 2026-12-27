@@ -434,8 +434,9 @@ Extensions and command programs ask for the same through their SDKs
 A reload picks up:
 
 - **Extensions' sections** (`extensions.<name>`), when the extension takes changes live: the GitHub
-  extension takes new Apps, repositories, token settings and the webhook secret, but turning its
-  access on or off, or its user sign-in, needs a restart. An extension turned on or off needs a
+  extension takes new Apps, repositories, token settings and the webhook secret, including its
+  first App or token (it starts without either) and taking them all away; turning its user
+  sign-in on or off needs a restart. An extension turned on or off needs a
   restart.
 - **Roles**, when no role is removed and the others change only in `settings` and `github-app`
   (roles may be added): who may edit settings and which App a role acts as apply at once.
@@ -845,14 +846,14 @@ telegram:
       jira: ~/teleclaude-extensions/jira # an absolute (or ~/) folder holding the built index.mjs (and extension.json, if it declares app route types); see docs/design/extensions.md#loading-from-a-folder
     extensions:
       github: # optional, config.yaml only (never a settings file): GitHub for apps' read-only github routes and for sessions (github_token, teleclaude git-credential); see docs/apps.md#github-routes and docs/github-tokens.md
-        apps: # the GitHub Apps bound to this bot (the one place an App is described); a token source below is then optional; /github_app (or teleclaude github-app create) creates one and adds it here itself
+        apps: # optional: the GitHub Apps bound to this bot (the one place an App is described); /github_app (or teleclaude github-app create) creates one and adds it here itself. Apps, a token source below, both, or neither: with neither the extension still runs, with no GitHub access yet, until one is added and the config reloaded
           - name: my-app # the name callers pick it by (github_token's app, --app, a page's githubApp): lower-case letters, digits and -
             app-id: 123456 # the App's numeric id (its settings page)
             key: ~/.config/teleclaude/my-app.pem # its private key, chmod 600; the extension mints installation tokens itself
             client-id: Iv23li0123456789abcd # optional, with client-secret-file: people may sign in through this App (user-auth)
             client-secret-file: ~/.config/teleclaude/my-app-secret # chmod 600
             webhook-secret-file: ~/.config/teleclaude/my-app.webhook-secret # optional: its webhook secret (chmod 600), which deliveries on its own path, <base-path>/webhooks/github/my-app, are verified with; default <key without .pem>.webhook-secret beside its key, when there is one
-        token-file: ~/.config/teleclaude/github-token # a token of your own, for a bot without Apps (or where none is installed): one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/program, args...] (no shell); sessions get it as it is
+        token-file: ~/.config/teleclaude/github-token # optional: a token of your own, for a bot without Apps (or where none is installed): at most one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/program, args...] (no shell); sessions get it as it is. /github_token (or teleclaude github-app token) sends the owner a one-time private link to enter it, and sets token-file itself
         token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
         repos: [owner/repo] # optional: the only repositories apps may read and sessions get tokens for (default none)
         user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes), through an App above with a client-id; see docs/apps.md#github-sign-in

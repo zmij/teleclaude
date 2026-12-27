@@ -26,7 +26,8 @@ export interface GithubSection {
 export interface GithubConfig {
   watch?: GithubWatchConfig;
   webhook?: GithubWebhookConfig;
-  access?: GithubAccessConfig;
+  /** Always there: with no token and no Apps, the extension has no GitHub access yet. */
+  access: GithubAccessConfig;
   /** The bot's GitHub Apps (`apps`), in the order written. */
   apps: GithubAppConfig[];
 }
@@ -38,10 +39,8 @@ export interface GithubConfig {
  */
 export function parseGithubSection(section: unknown, place: ConfigPlace): GithubConfig {
   const value = (section ?? {}) as GithubSection;
-  const access =
-    value.access === undefined
-      ? undefined
-      : parseGithubAccess(value.access, value.accessAt ?? place.where, absolutePath);
+  // No access written is no access yet (no token, no Apps): either can come with a reload.
+  const access = parseGithubAccess(value.access ?? {}, value.accessAt ?? place.where, absolutePath);
   // An event with its own route may carry its own button, so each is checked.
   const watches = (value.watch?.repos ?? []).flatMap((entry) => [
     entry,
@@ -52,7 +51,7 @@ export function parseGithubSection(section: unknown, place: ConfigPlace): Github
       continue;
     }
     const at = `watch.github.repos.${repoWatch.repo}.approve-button`;
-    if (access?.userAuth?.actions.includes("approve") !== true) {
+    if (access.userAuth?.actions.includes("approve") !== true) {
       throw new Error(
         `${at}: Approve buttons need extensions.github.user-auth with actions: [approve] in the bot's config`,
       );
@@ -64,8 +63,8 @@ export function parseGithubSection(section: unknown, place: ConfigPlace): Github
   return {
     ...(value.watch !== undefined && { watch: value.watch }),
     ...(value.webhook !== undefined && { webhook: value.webhook }),
-    ...(access !== undefined && { access }),
-    apps: access?.apps ?? [],
+    access,
+    apps: access.apps,
   };
 }
 

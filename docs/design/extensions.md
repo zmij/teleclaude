@@ -468,7 +468,11 @@ How the GitHub extension ties bots to GitHub Apps, and whom the sessions act as 
    (`forms.register`, as `/spawn` is), the bot's live apps (`apps.list`), the owner's restart
    (`bot.restart`, for a button the owner pressed, which [reports back](#a-restart-that-reports-back))
    and the core's config reload (`bot.reloadConfig`, `onConfigChanged`), so a new App is loaded
-   without a restart.
+   without a restart. The extension also starts with no access at all (no App, no token), so it
+   can create the bot's first App; a reload that adds Apps or a token gives it access at once. The
+   bot's token can come through a one-shot secret link (`links.secret`, the core's
+   [secret links](../one-shot-links.md#secret-links)): the extension gets only the file's path, and
+   sets `token-file` to it.
 3. **Tokens for sessions.** An extension tool mints a short-lived installation token for the session
    that calls it, so a session can push and call the API without keys of its own, for example a
    session on another host over the SSH relay. The token covers the bot's repositories and

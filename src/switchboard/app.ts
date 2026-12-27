@@ -6496,6 +6496,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         chatId: notice.chatId ?? bot.ownerId,
       }),
     reloadConfig: () => reloader.reload(),
+    // An extension's secret link (the GitHub token, say): the bot's own links, made further
+    // down; called only once the extensions run, after they are.
+    secretLink: (spec, identity, received) => {
+      if (drops === undefined) {
+        return Promise.reject(
+          new Error(
+            "this bot has no one-shot links (they need apps.public-url: docs/one-shot-links.md)",
+          ),
+        );
+      }
+      return drops.mint(spec, identity, received);
+    },
     roles: () =>
       [...liveRoles.defined].map(([name, role]) => ({
         name,

@@ -290,6 +290,68 @@ function isNullScalar(node: unknown): boolean {
   return isScalar(node) && node.value === null;
 }
 
+/** What setting the bot's token file came to. */
+export interface SetTokenFileResult {
+  /** The copy of the file as it was; none when it already pointed at the file (nothing written). */
+  backup?: string;
+  /** The token source it replaced (token-env or token-command), if one; a token-file is only re-pointed. */
+  replaced?: "token-env" | "token-command" | "token-file";
+}
+
+/**
+ * Points the bot's GitHub access at a token file (`token-file: <path>`), as a
+ * token handed over through a secret link (README.md#a-token): the one token
+ * source, so a `token-env` or `token-command` there goes (with
+ * `token-ttl-minutes`). The same careful edit as an App's: a backup first,
+ * checked by the config's parser before and after; throws a ConfigEditError
+ * when it can't (the file as it was). The file holds a path, never the token.
+ */
+export async function setGithubTokenFile(input: {
+  file: string;
+  section: readonly [string, string];
+  tokenFile: string;
+  now?: () => number;
+  readBack?: (file: string) => Promise<string>;
+}): Promise<SetTokenFileResult> {
+  const { file, section } = input;
+  const config = await readConfigDocument(file);
+  const doc = config.doc;
+  const access = accessPath(doc.getIn(section, true), section);
+  const node = mapAt(doc, access);
+  if (
+    node.get("token-file") === input.tokenFile &&
+    !node.has("token-env") &&
+    !node.has("token-command") &&
+    !node.has("token-ttl-minutes")
+  ) {
+    // Already there (a token replaced in the same file): nothing to write.
+    return { replaced: "token-file" };
+  }
+  let replaced: SetTokenFileResult["replaced"];
+  for (const key of ["token-env", "token-command", "token-file"] as const) {
+    if (node.has(key)) {
+      replaced ??= key;
+      if (key !== "token-file") {
+        node.delete(key);
+      }
+    }
+  }
+  node.delete("token-ttl-minutes");
+  node.set("token-file", input.tokenFile);
+  const text = documentText(doc, config.original);
+  check(text, file, section);
+  const backup = await writeConfigEdit({
+    file,
+    original: config.original,
+    mode: config.mode,
+    text,
+    check: (written) => check(written, file, section),
+    ...(input.now !== undefined && { now: input.now }),
+    ...(input.readBack !== undefined && { readBack: input.readBack }),
+  });
+  return { backup, ...(replaced !== undefined && { replaced }) };
+}
+
 /**
  * Adds the App's entry, with "For"'s binding and the repositories; throws a
  * ConfigEditError when it can't (every file as it was).

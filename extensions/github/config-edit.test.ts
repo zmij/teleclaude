@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { addGithubApp, ConfigEditError, configuredAppNames, readBotSetup } from "./config-edit.js";
+import {
+  addGithubApp,
+  ConfigEditError,
+  configuredAppNames,
+  readBotSetup,
+  setGithubTokenFile,
+} from "./config-edit.js";
 
 // A fake token in the shape BotFather issues.
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -273,5 +279,65 @@ sandboxes:
       }),
     ).rejects.toThrow(/defines no role nowhere/);
     expect(await readFile(file, "utf8")).toBe(CONFIG);
+  });
+});
+
+describe("setGithubTokenFile", () => {
+  let dir: string;
+  let file: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "teleclaude-token-file-"));
+    file = path.join(dir, "config.yaml");
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const bot = (github: string) => `telegram:
+  alpha_bot:
+    api-key: "${TOKEN}"
+    owner-id: 1001
+${github}`;
+
+  it("makes the section on a bot with none, after a backup", async () => {
+    await writeFile(file, bot(""), { mode: 0o600 });
+    const result = await setGithubTokenFile({
+      file,
+      section: SECTION,
+      tokenFile: "/s/github-token",
+      now: () => T,
+    });
+    expect(result).toEqual({ backup: `${file}.bak-20261215-102030` });
+    expect(parse(await readFile(file, "utf8")).telegram.alpha_bot.extensions.github).toEqual({
+      "token-file": "/s/github-token",
+    });
+  });
+
+  it("takes the place of another token source, keeping the rest; the same file again writes nothing", async () => {
+    await writeFile(
+      file,
+      bot(
+        "    extensions:\n      github:\n        token-command: /bin/gh-token # mine\n        token-ttl-minutes: 30\n        repos: [o/r]\n",
+      ),
+      { mode: 0o600 },
+    );
+    const result = await setGithubTokenFile({
+      file,
+      section: SECTION,
+      tokenFile: "/s/github-token",
+      now: () => T,
+    });
+    expect(result.replaced).toBe("token-command");
+    const github = parse(await readFile(file, "utf8")).telegram.alpha_bot.extensions.github;
+    expect(github).toEqual({ repos: ["o/r"], "token-file": "/s/github-token" });
+    const again = await setGithubTokenFile({
+      file,
+      section: SECTION,
+      tokenFile: "/s/github-token",
+      now: () => T,
+    });
+    expect(again).toEqual({ replaced: "token-file" });
   });
 });

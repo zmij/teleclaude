@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { parseArgs } from "./args.js";
-import { APP_CREATE_TOOL, type GithubAppArgs, githubApp } from "./github-app.js";
+import { APP_CREATE_TOOL, type GithubAppArgs, githubApp, TOKEN_LINK_TOOL } from "./github-app.js";
 
 function io(answers: ExtensionAnswer[]) {
   const out: string[] = [];
@@ -127,6 +127,20 @@ describe("teleclaude github-app", () => {
     const failed = io([{ text: "failed: GitHub answered 500", data: { status: "failed" } }]);
     expect(await githubApp({ action: "status", flow: "f1" }, failed.deps)).toBe(1);
     expect(failed.out).toEqual(["failed: GitHub answered 500"]);
+  });
+
+  it("token: asks for the bot's token link, printing only where it went", async () => {
+    expect(parseArgs(["github-app", "token", "--bot=alpha"])).toEqual({
+      kind: "github-app",
+      githubApp: { action: "token", bot: "alpha" },
+    });
+    expect(parseArgs(["github-app", "token", "--name=x"])).toMatchObject({ kind: "error" });
+    const run = io([{ text: "Sent the owner a secret link for GitHub token" }]);
+    expect(await githubApp({ action: "token" }, run.deps)).toBe(0);
+    expect(run.asked).toEqual([{ tool: TOKEN_LINK_TOOL, input: {} }]);
+    expect(run.out).toEqual(["Sent the owner a secret link for GitHub token"]);
+    const refused = io([{ text: "only the owner's own sessions", error: true }]);
+    expect(await githubApp({ action: "token" }, refused.deps)).toBe(1);
   });
 
   it("needs a session", async () => {

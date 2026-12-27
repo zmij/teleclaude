@@ -31,6 +31,16 @@ The extension is on for a bot when one of these is present in that bot's config:
 `extensions.github` (or `github:`), `watch.github` or `webhooks.github`. A mistake in
 `extensions.github` turns only the extension off, shown in status and doctor.
 
+Apps and a token source are both optional: with neither (`extensions: { github: {} }`, or only
+`repos`), the extension runs with **no GitHub access yet**. Creating an App and handing over a token
+work then; what needs access says why it has none (`NO_GITHUB_ACCESS` in `access.ts`: "no GitHub
+access yet: give the bot a token (/github_token ...) or a GitHub App (/github_app ...), or set
+token-env, token-file or token-command ..."): `github_token` and `teleclaude git-credential`, the
+`github` routes (503), and the status line. Watches poll public repositories without a token, so
+they need none. The proxy and the session tokens are always made, with whatever access the config
+gives, so a reload that adds Apps or a token source gives access at once, and one that takes them
+away takes it away, with no restart. At most one token source stays the rule.
+
 These keys are the extension's config section. The extension parses `extensions.github` itself
 (`config.ts`), with the checks that tie it to `approve-button` on watches. `watch.github` and
 `webhooks.github` are parsed with the rest of `watch:` and `webhooks:`, since their routes are the
@@ -45,6 +55,9 @@ core's and the anonymous budget is shared by all bots' polls; they reach the ext
 as](#whom-sessions-act-as); the guide is [GitHub tokens for sessions](../../docs/github-tokens.md)).
   Its answer carries the token as data too, which `teleclaude git-credential`, `teleclaude
   github-token` and `ctl github-token` read. It is there whenever the bot has `extensions.github`.
+- `github_token_link` sends the owner a one-time secret link for the bot's token
+  ([A token through a secret link](#a-token-through-a-secret-link)); the owner's own sessions only.
+  `/github_token` in Telegram and `teleclaude github-app token` do the same.
 - The [settings tools](#settings-tools), `github_app_bind`, `github_app_unbind`, `github_repos` and
   `github_app_bindings`, for sessions holding a role with `settings: true` only.
 
@@ -170,8 +183,9 @@ The whole flow runs in the extension, in the switchboard, with no session and no
 7. It reads the bot's config again (`sdk.bot.reloadConfig`, the core's reload: the same parser and
    checks as at start-up), and the extension takes its new section (`onConfigChanged`): the new
    App's token source and key, the repositories and the webhook secret, at once, without a restart.
-   Only what can't change live takes one, and the owner is told what: the extension's access turned
-   on or off, `user-auth` turned on or off or its key file, a sandbox profile added or removed.
+   This holds for the bot's first App too, on a bot that had no access yet. Only what can't change
+   live takes a restart, and the owner is told what: `user-auth` turned on or off or its key file,
+   a sandbox profile added or removed.
    The form then offers its Restart button, whose message reads "Restarted ✓" when the switchboard
    is back.
 8. It checks the App, read only, right away and again on the form's Done and on each
@@ -301,8 +315,30 @@ it out of that list. A bot from
 `managed-bots.yaml` is refused: add the App by hand there. Once written, the config is reloaded
 (see above); an App added by hand is loaded the same way with `/teleclaude reload`.
 
+### A token through a secret link
+
+`token-link.ts`: `/github_token` (the owner, in their private chat), the `github_token_link` tool
+(the owner's own sessions) and `teleclaude github-app token` send the owner a one-time secret link
+through the switchboard's own secret links (`sdk.links.secret`, the machinery of
+[`secret_link`](../../docs/one-shot-links.md#secret-links); none without `apps.public-url`). The
+token is written once, mode 600, to `github-token` in the bot's secrets folder (replaced whole by
+the next one); the switchboard hands the extension only its path. The extension then sets
+`token-file` to it in `config.yaml` (`setGithubTokenFile` in `config-edit.ts`: the same backup,
+edit and checks as an App's entry; a `token-env` or `token-command` there goes, with
+`token-ttl-minutes`), reloads the config, forgets a token it read before (the same file again is
+no config change), asks GitHub whose the token is (`GET /user`), and tells the owner. The token
+reaches no message, log, store, tool answer or session: the session that asked is told the path,
+as with its own secret links. A link used after a restart writes the file, but the config isn't
+edited: send `/github_token` again.
+
+Only the bot's owner sets its token, as only the owner creates its Apps; for a tenant
+([tenants](../../docs/design/tenants.md)) that is the tenant's admin, each tenant having its own
+switchboard.
+
 ### Whom sessions act as
 
+- **No access yet** (no App, no token): sessions are refused, with the reason and how to give the
+  bot access.
 - **No App:** sessions get the bot's configured token (`token-env`, `token-file` or
   `token-command`) as it is, through the tool result and `teleclaude git-credential`. Whose it is
   the extension can't know, so `doctor`, status and the answers name it by its source ("the bot's

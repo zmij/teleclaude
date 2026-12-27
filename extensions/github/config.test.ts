@@ -28,12 +28,24 @@ describe("extensions.github (the GitHub access)", () => {
     ).toEqual({ kind: "command", argv: ["/usr/local/bin/gh-token", "--app"], ttlMs: 30 * 60_000 });
   });
 
+  it("takes no token and no App: the extension runs with no access yet", () => {
+    expect(parse("repos: [zmij/teleclaude]").access).toEqual({
+      apps: [],
+      repos: ["zmij/teleclaude"],
+    });
+    // No access written at all: the same, with nothing listed.
+    expect(parseGithubSection({}, PLACE).access).toEqual({ apps: [], repos: [] });
+    expect(parseGithubSection(undefined, PLACE)).toEqual({
+      access: { apps: [], repos: [] },
+      apps: [],
+    });
+  });
+
   it.each([
-    ["no token source", "repos: [zmij/teleclaude]", /needs apps, or one of/],
     [
       "two token sources",
       "token-env: GH\ntoken-file: /x\nrepos: [zmij/teleclaude]",
-      /needs apps, or one of/,
+      /one of token-env, token-file or token-command, not several/,
     ],
     ["repositories that aren't a list", "token-env: GH\nrepos: zmij/teleclaude", /repos/],
     ["the older app key", "app: slave", /extensions\.github\.apps/],
