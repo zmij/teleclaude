@@ -163,6 +163,18 @@ export interface Started {
   expiresAt: string;
   /** For the starter: what to do now. */
   text: string;
+  /** Whether the owner got the link in their private chat (a flow nobody watches). */
+  toldOwner?: boolean;
+  /** The waiting flow of the same name it took over (cancelled). */
+  replaced?: string;
+}
+
+/** How a flow is started, besides its request. */
+export interface StartOptions {
+  /** Hears every change (the form's progress); while it returns true, the owner gets no messages of the flow's own. */
+  watch?: (state: FlowState) => boolean;
+  /** Cancels a flow of the same name still waiting, instead of refusing (the owner's form). */
+  replace?: boolean;
 }
 
 export interface AppCreatorDeps {
@@ -230,6 +242,8 @@ interface Flow {
   watch?: (state: FlowState) => boolean;
   /** The created App's key file and owner's account id, for the installation check. */
   created?: { keyFile: string; appId: number; ownerId?: number };
+  /** What its starter was given (the link to give again while it waits). */
+  started?: Started;
 }
 
 /** The secrets of a new App, as GitHub handed them over (kept in memory only until written). */
@@ -321,9 +335,12 @@ export class AppCreator {
   /**
    * Starts a flow; throws a CreateRefusal saying why it can't. `watch` hears
    * every change of it (the form's progress); while it returns true, the
-   * owner gets no messages of the flow's own.
+   * owner gets no messages of the flow's own. With `replace`, a flow of the
+   * same name still waiting is cancelled (its link dies) rather than refused.
+   * An exposed flow nobody watches sends the owner its link.
    */
-  async start(request: CreateRequest, watch?: (state: FlowState) => boolean): Promise<Started> {
+  async start(request: CreateRequest, options: StartOptions = {}): Promise<Started> {
+    const watch = options.watch;
     const config = this.#deps.config;
     if (config === undefined) {
       throw new CreateRefusal(
@@ -357,10 +374,13 @@ export class AppCreator {
     if ([...written, ...this.#deps.apps()].includes(request.name)) {
       throw new CreateRefusal(`the bot already has a GitHub App named ${request.name}`);
     }
-    for (const other of this.#flows.values()) {
-      if (other.request.name === request.name && other.status.status === "waiting") {
-        throw new CreateRefusal(`an App named ${request.name} is being created already`);
-      }
+    const waiting = [...this.#flows.values()].filter(
+      (other) => other.request.name === request.name && other.status.status === "waiting",
+    );
+    if (waiting.length > 0 && options.replace !== true) {
+      throw new CreateRefusal(
+        `an App named ${request.name} is being created already (flow ${waiting.map((other) => other.id).join(", ")}): cancel that flow first`,
+      );
     }
     const callbackUrls = permissions.signIn
       ? (request.signInApps ?? []).map((id) => {
@@ -395,6 +415,12 @@ export class AppCreator {
         ...(hook !== undefined && { publicUrl: hook }),
         callbackUrls,
       });
+    // Every check passed: a flow of the same name still waiting gives way.
+    let replaced: string | undefined;
+    for (const other of waiting) {
+      this.cancel(other.id, "replaced");
+      replaced = other.id;
+    }
     let started: Started;
     if (mode === "exposed") {
       const base = this.#deps.publicUrl as string;
@@ -406,7 +432,7 @@ export class AppCreator {
         link,
         openPage: `${base}${OPEN_APP_PATH}?state=${encodeURIComponent(state)}`,
         expiresAt: flow.status.status === "waiting" ? flow.status.expiresAt : "",
-        text: `Open the link to create the GitHub App ${request.name} on GitHub${request.org === undefined ? "" : ` for ${request.org}`}; GitHub brings you back to the bot. The link works once, until ${new Date(expiresAt).toISOString()}.`,
+        text: `Open ${link} to create the GitHub App ${request.name} on GitHub${request.org === undefined ? "" : ` for ${request.org}`}; GitHub brings you back to the bot. The link works once, until ${new Date(expiresAt).toISOString()}.`,
       };
     } else if (mode === "local") {
       const listener = await this.#listen(flow);
@@ -437,6 +463,10 @@ export class AppCreator {
         text: `The manual mode: nothing can reach teleclaude back, so the owner creates the App from the form file (sent to them in Telegram, and at ${file}), then downloads its private key on GitHub and sends the .pem to the bot in its private chat. The bot deletes that message at once and keeps only the key file.`,
       };
     }
+    if (replaced !== undefined) {
+      started.replaced = replaced;
+    }
+    flow.started = started;
     this.#flows.set(id, flow);
     this.#byState.set(state, flow);
     flow.timer = setTimeout(() => this.#expire(flow), expiresAt - this.#now());
@@ -454,8 +484,28 @@ export class AppCreator {
     });
     if (mode === "manual") {
       void this.#manual(flow);
+    } else if (mode === "exposed" && watch === undefined) {
+      started.toldOwner = await this.#sendLink(flow, started);
     }
     return started;
+  }
+
+  /** Sends the owner an exposed flow's link (started from a session or the CLI); whether it went. */
+  async #sendLink(flow: Flow, started: Started): Promise<boolean> {
+    const link = started.link as string;
+    try {
+      await this.#deps.owner.send(
+        `Create the GitHub App ${flow.request.name}${flow.request.org === undefined ? "" : ` for ${flow.request.org}`} on GitHub: open it below (or copy ${link} into a browser where you're signed in to GitHub); GitHub brings you back to the bot. The link works once, until ${started.expiresAt}.`,
+        [[this.#deps.owner.url("🌐 Open GitHub", started.openPage ?? link)]],
+      );
+      return true;
+    } catch (error) {
+      this.#deps.log.warn("github.app_create.link_not_sent", "couldn't send the owner the link", {
+        flow: flow.id,
+        error: (error as Error).message,
+      });
+      return false;
+    }
   }
 
   /** Where a flow is; undefined for a flow this switchboard doesn't know. */
@@ -463,17 +513,33 @@ export class AppCreator {
     return this.#flows.get(id)?.status;
   }
 
-  /** Ends a flow still waiting for GitHub (the form's Cancel, or the name taken there). */
-  cancel(id: string): void {
+  /** A flow still waiting: what its starter was given (its link again); else undefined. */
+  waiting(id: string): Started | undefined {
+    const flow = this.#flows.get(id);
+    return flow?.status.status === "waiting" ? flow.started : undefined;
+  }
+
+  /**
+   * Ends a flow still waiting for GitHub, killing its link: the form's Cancel
+   * or the name taken there (`form`: the form says so itself), the tool's
+   * cancel, or a form of the same name taking over (`replaced`). Its watcher
+   * hears it, unless the form cancelled it. Whether it was waiting.
+   */
+  cancel(id: string, by: "form" | "tool" | "replaced" = "form"): boolean {
     const flow = this.#flows.get(id);
     if (flow === undefined || flow.status.status !== "waiting") {
-      return;
+      return false;
     }
     flow.status = { status: "cancelled" };
     this.#deps.log.info("github.app_create.cancelled", "a GitHub App flow was cancelled", {
       flow: id,
+      by,
     });
     this.#end(flow);
+    if (by !== "form") {
+      this.#changed(flow);
+    }
+    return true;
   }
 
   /**

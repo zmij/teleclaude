@@ -146,6 +146,39 @@ describe("github_app_create, through the extension host", () => {
     expect(handle.creator?.state(flow)).toMatchObject({ status: "waiting", mode: "exposed" });
     const status = await host.callTool("github_app_create", { flow }, OWNER);
     expect(status.text).toMatch(/^waiting for the owner/);
+    // The link reaches the session in the text (only the text does), now and when asked again.
+    const link = String(started.data?.link);
+    expect(link).toMatch(/^https:\/\/example\.com\/tlc\/github\/app\/new\?state=/);
+    expect(started.text).toContain(link);
+    expect(started.text).toContain("The owner got the link in their private chat");
+    expect(status.text).toContain(link);
+  });
+
+  it("cancels a waiting flow, owner's sessions only, and only once", async () => {
+    const { host, handle } = await start();
+    const started = await host.callTool("github_app_create", { name: "free-name" }, OWNER);
+    const flow = String(started.data?.flow);
+    const noFlow = await host.callTool("github_app_create", { cancel: true }, OWNER);
+    expect(noFlow).toMatchObject({ error: true, text: "cancel needs the flow to cancel" });
+    const notOwner = await host.callTool(
+      "github_app_create",
+      { flow, cancel: true },
+      { ...OWNER, owner: false },
+    );
+    expect(notOwner).toMatchObject({ error: true });
+    expect(handle.creator?.state(flow)).toMatchObject({ status: "waiting" });
+    // Another of the same name waits for it to end.
+    const again = await host.callTool("github_app_create", { name: "free-name" }, OWNER);
+    expect(again).toMatchObject({ error: true, text: expect.stringContaining(flow) });
+    const cancelled = await host.callTool("github_app_create", { flow, cancel: true }, OWNER);
+    expect(cancelled).toMatchObject({ text: "cancelled", data: { status: "cancelled" } });
+    const twice = await host.callTool("github_app_create", { flow, cancel: true }, OWNER);
+    expect(twice).toMatchObject({
+      error: true,
+      text: expect.stringContaining("nothing to cancel"),
+    });
+    const fresh = await host.callTool("github_app_create", { name: "free-name" }, OWNER);
+    expect(fresh.error).toBeUndefined();
   });
 
   it("starts with no access yet (no token, no App), and the flow still starts", async () => {

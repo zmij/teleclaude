@@ -506,9 +506,11 @@ describe("AppCreator", () => {
         binding: { kind: "role", role: "playground", create: true },
         repos: ["zmij/one", "zmij/two"],
       },
-      (state) => {
-        seen.push(state);
-        return true;
+      {
+        watch: (state) => {
+          seen.push(state);
+          return true;
+        },
       },
     );
     expect(started.openPage).toMatch(
@@ -579,9 +581,11 @@ describe("AppCreator", () => {
     const seen: FlowState[] = [];
     const started = await app.start(
       { name: "slave", presets: [], repos: ["zmij/one", "zmij/two"] },
-      (state) => {
-        seen.push(state);
-        return true;
+      {
+        watch: (state) => {
+          seen.push(state);
+          return true;
+        },
       },
     );
     const state = new URL(started.link as string).searchParams.get("state") as string;
@@ -670,7 +674,7 @@ describe("AppCreator", () => {
       const app = make(github, { publicUrl: "https://example.com/tlc", ...more });
       const started = await app.start(
         { name: "slave", presets: [], repos: ["zmij/one"] },
-        () => true,
+        { watch: () => true },
       );
       const state = new URL(started.link as string).searchParams.get("state") as string;
       await endpoint(app, CREATED_APP_PATH)({ state, code: "c" });
@@ -775,14 +779,70 @@ describe("AppCreator", () => {
   it("cancels a waiting flow, and messages the owner once the watcher is gone", async () => {
     const github = fakeGithub({ "POST /app-manifests/c/conversions": conversion });
     const app = make(github, { publicUrl: "https://example.com/tlc" });
-    const first = await app.start({ name: "one", presets: [] }, () => true);
+    const first = await app.start({ name: "one", presets: [] }, { watch: () => true });
     app.cancel(first.flow);
     expect(app.state(first.flow)).toEqual({ status: "cancelled" });
     const state1 = new URL(first.link as string).searchParams.get("state") as string;
     expect((await endpoint(app, CREATED_APP_PATH)({ state: state1, code: "c" })).status).toBe(400);
-    const second = await app.start({ name: "two", presets: [] }, () => false);
+    const second = await app.start({ name: "two", presets: [] }, { watch: () => false });
     const state2 = new URL(second.link as string).searchParams.get("state") as string;
     await endpoint(app, CREATED_APP_PATH)({ state: state2, code: "c" });
     expect(told.at(-1)?.text).toContain("Created the GitHub App two");
+  });
+
+  it("exposed: gives the link in the text, and sends it to the owner when nobody watches", async () => {
+    const app = make(fakeGithub({}), { publicUrl: "https://example.com/tlc" });
+    const watched = await app.start({ name: "one", presets: [] }, { watch: () => true });
+    expect(watched.text).toContain(watched.link as string);
+    expect(watched.toldOwner).toBeUndefined();
+    expect(told).toEqual([]);
+
+    const started = await app.start({ name: "two", presets: [] });
+    expect(started.text).toContain(started.link as string);
+    expect(started.toldOwner).toBe(true);
+    expect(told).toHaveLength(1);
+    expect(told[0]?.text).toContain(started.link as string);
+    expect(told[0]?.buttons).toEqual([[{ text: "🌐 Open GitHub", url: started.openPage }]]);
+    // Asked again while it waits: the same link; once it ends, none.
+    expect(app.waiting(started.flow)?.link).toBe(started.link);
+    expect(app.cancel(started.flow, "tool")).toBe(true);
+    expect(app.waiting(started.flow)).toBeUndefined();
+    expect(app.cancel(started.flow, "tool")).toBe(false);
+  });
+
+  it("refuses a second flow of the same name, unless it replaces the waiting one", async () => {
+    const app = make(fakeGithub({}), { publicUrl: "https://example.com/tlc" });
+    const seen: FlowState[] = [];
+    const first = await app.start(
+      { name: "slave", presets: [] },
+      {
+        watch: (state) => {
+          seen.push(state);
+          return true;
+        },
+      },
+    );
+    await expect(app.start({ name: "slave", presets: [] })).rejects.toThrow(
+      new RegExp(`being created already \\(flow ${first.flow}\\)`),
+    );
+    // A refused replacement (a bad preset) leaves the waiting flow alone.
+    await expect(
+      app.start({ name: "slave", presets: ["admin"] }, { replace: true }),
+    ).rejects.toThrow(/no preset/);
+    expect(app.state(first.flow)?.status).toBe("waiting");
+
+    const second = await app.start(
+      { name: "slave", presets: [] },
+      { watch: () => true, replace: true },
+    );
+    expect(second.replaced).toBe(first.flow);
+    expect(app.state(first.flow)).toEqual({ status: "cancelled" });
+    expect(seen.at(-1)).toEqual({ status: "cancelled" });
+    // The old one-shot link is dead; the new one works.
+    const state1 = new URL(first.link as string).searchParams.get("state") as string;
+    expect((await endpoint(app, NEW_APP_PATH)({ state: state1 })).status).toBe(404);
+    expect((await endpoint(app, OPEN_APP_PATH)({ state: state1 })).status).toBe(404);
+    const state2 = new URL(second.link as string).searchParams.get("state") as string;
+    expect((await endpoint(app, NEW_APP_PATH)({ state: state2 })).status).toBe(200);
   });
 });

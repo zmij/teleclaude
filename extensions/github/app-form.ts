@@ -1028,7 +1028,11 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
         }
         let started: Started;
         try {
-          started = await deps.creator.start(requestOf(state), watcher(live));
+          // The owner's form takes over a flow of the same name still waiting (a session's, say).
+          started = await deps.creator.start(requestOf(state), {
+            watch: watcher(live),
+            replace: true,
+          });
         } catch (error) {
           if (error instanceof CreateRefusal) {
             return { retry: error.message };
