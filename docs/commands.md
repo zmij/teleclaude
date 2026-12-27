@@ -95,6 +95,12 @@ commands:
     access: any
     where: all # in private chats and in every group the bot is in; default private only
     inline: true # @your_bot roll answers anyone too
+  rps:
+    description: "Rock, paper, scissors"
+    handler: { type: code, dir: ~/bots/rps, run: main.mjs }
+    access: any
+    where: groups
+    presses: any # anyone in the group may press its buttons; default starter
   play: { description: "Play", app: dice, access: any } # only if the app's own access is any
 inline:
   handlers:
@@ -138,7 +144,13 @@ How it works for them:
 - **Buttons** a run sends for them are theirs to press: a press by that person runs the command
   again. Nobody else without access may press them (in a group, people with access still may).
   Buttons a run puts on a message by editing it, or on an ephemeral one, are theirs in their
-  private chat only.
+  private chat only. That is `presses: starter`, the default.
+- **`presses: any`** (a code command with `access: any` only; refused anywhere else when the config
+  loads) is for group games: anyone in a chat the command may be used in (`where`) may press its
+  runs' buttons, never other bots. A press runs the command as the presser: `tc.invocation.user`
+  is them, with their own `access` (`none` for people without it), and the run decides what the
+  press means (whose turn it is, say). Their limits are the presser's own, as below; buttons on an
+  ephemeral message stay its receiver's.
 - **Dialogues** take their plain text where the dialogue is open (their private chat, or a group
   the command may be used in), as anyone's; when it ends, they are refused as before.
 - The limits are the usual ones, per person: the command's `rate` (inline queries: 60 a minute per

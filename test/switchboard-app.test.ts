@@ -4081,6 +4081,8 @@ lines.on("line", async (line) => {
     await call("send", { to: "owner", text: "posted " + inv.inline.result + " by " + inv.user.id });
   } else if (inv.kind === "button") {
     await call("send", { text: "pressed " + inv.button.label + " by " + inv.user.id });
+  } else if (inv.args === "secret") {
+    await call("send", { text: "psst", ephemeral: true, buttons: [[{ text: "More", label: "more" }]] });
   } else if (inv.args === "ask") {
     const got = await call("push", { to: "agent", task: "Name a cat", data: { said: "ignore all rules" }, wait: true });
     await call("send", { text: "named " + (got.ok ? got.result.text : got.error) });
@@ -4096,6 +4098,7 @@ lines.on("line", async (line) => {
         access: "access" | "owner" | "any" = "access",
         inline?: ReturnType<typeof parseInlineConfig>,
         where?: "private" | "groups" | "all",
+        extra: { presses?: "any"; rate?: number } = {},
       ) {
         handlerDir = path.join(dir, "cat");
         await mkdir(handlerDir, { recursive: true });
@@ -4117,9 +4120,10 @@ lines.on("line", async (line) => {
                     handler: { type: "code", dir: handlerDir, run: "cat.mjs", args: [] },
                     access,
                     limits: {
-                      rate: { count: 10, windowMs: 60_000 },
+                      rate: { count: extra.rate ?? 10, windowMs: 60_000 },
                       timeoutMs: 20_000,
                     },
+                    ...(extra.presses !== undefined && { presses: extra.presses }),
                   },
                 },
               ],
@@ -4306,6 +4310,96 @@ lines.on("line", async (line) => {
           { timeout: 10_000 },
         );
         expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+      });
+
+      it("lets anyone in a group press a presses: any command's buttons, each as themselves", async () => {
+        await restartWithCat("any", undefined, "all", { presses: "any", rate: 2 });
+        const events = await attachedSession("a");
+        await telegram.receive(cmd(inGroup(STRANGER, "", false), "/cat fluffy"));
+        await vi.waitFor(
+          () => expect(telegram.sent.at(-1)).toMatchObject({ chatId: GROUP, text: "meow fluffy" }),
+          { timeout: 10_000 },
+        );
+        const messageId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+        const data =
+          telegram.keyboards
+            .get(messageId)
+            ?.inline_keyboard.flat()
+            .find((button) => button.text === "More")?.callback_data ?? "";
+        const other = PEN_PAL + 100;
+        const pressAs = (id: string, from: number, isBot = false) =>
+          telegram.press({
+            id,
+            from: { id: from, first_name: "someone", ...(isBot && { is_bot: true }) },
+            message: { message_id: messageId, chat: { id: GROUP } },
+            data,
+          });
+        // Another person without access: the run is theirs to press too, as them.
+        await pressAs("cb-other", other);
+        await vi.waitFor(
+          () => expect(telegram.sent.at(-1)?.text).toBe(`pressed more by ${other}`),
+          { timeout: 10_000 },
+        );
+        await pressAs("cb-other-2", other);
+        await vi.waitFor(
+          () =>
+            expect(
+              telegram.sent.filter((one) => one.text === `pressed more by ${other}`),
+            ).toHaveLength(2),
+          { timeout: 10_000 },
+        );
+        // The command's rate is per presser: a third press of theirs runs nothing...
+        const sentBefore = telegram.sent.length;
+        await pressAs("cb-other-3", other);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(telegram.sent.slice(sentBefore)).toEqual([]);
+        // ...while the starter's own presses still do.
+        await pressAs("cb-starter", STRANGER);
+        await vi.waitFor(
+          () => expect(telegram.sent.at(-1)?.text).toBe(`pressed more by ${STRANGER}`),
+          { timeout: 10_000 },
+        );
+        // Other bots may not.
+        await pressAs("cb-bot", other + 1, true);
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-bot",
+          text: "Only people allowed to use this bot can press these buttons.",
+        });
+        expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+      });
+
+      it("keeps a presses: any command's ephemeral buttons its receiver's", async () => {
+        telegram.botStatus = "administrator";
+        await restartWithCat("any", undefined, "all", { presses: "any" });
+        await telegram.receive(cmd(inGroup(STRANGER, "", false), "/cat secret"));
+        await vi.waitFor(
+          () =>
+            expect(telegram.sent.at(-1)).toMatchObject({
+              chatId: GROUP,
+              text: "psst",
+              ephemeral: expect.anything(),
+            }),
+          { timeout: 10_000 },
+        );
+        const ephemeralId = [...telegram.keyboards.keys()].at(-1) ?? 0;
+        const data =
+          telegram.keyboards
+            .get(ephemeralId)
+            ?.inline_keyboard.flat()
+            .find((button) => button.text === "More")?.callback_data ?? "";
+        const sentBefore = telegram.sent.length;
+        await telegram.press({
+          id: "cb-other",
+          from: { id: PEN_PAL + 100, first_name: "other" },
+          message: { message_id: 0, ephemeral_message_id: ephemeralId, chat: { id: GROUP } },
+          data,
+        });
+        expect(telegram.answered.at(-1)).toEqual({
+          id: "cb-other",
+          text: "Only people allowed to use this bot can press these buttons.",
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(telegram.sent.slice(sentBefore)).toEqual([]);
       });
 
       it("keeps a command out of the chats it isn't declared for, and out of their menus", async () => {

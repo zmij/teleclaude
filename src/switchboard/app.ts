@@ -5418,13 +5418,21 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     }
     // A button of a code command open to anyone, under a message of the
     // presser's own run (or in their own private chat with the bot, where
-    // nobody else is): theirs to press, whatever their access.
+    // nobody else is): theirs to press, whatever their access. With
+    // `presses: any` (group games), anyone's in a chat the command may be used
+    // in, but an ephemeral message's buttons stay its receiver's.
     const pressedCode = parseCodeButtonLabel(button.label);
-    const ownRun =
+    const openCode =
       pressedCode !== undefined &&
-      openToAnyone(pressedCode.command, message.chat.id > 0 ? "private" : "group") &&
-      (button.starter === press.from.id || message.chat.id === press.from.id);
-    const allowed = isAllowed(press.from.id) || ownRun;
+      openToAnyone(pressedCode.command, message.chat.id > 0 ? "private" : "group");
+    const ownRun =
+      openCode && (button.starter === press.from.id || message.chat.id === press.from.id);
+    const anyonesPress =
+      openCode &&
+      !ephemeral &&
+      press.from.is_bot !== true &&
+      commands().get(pressedCode.command)?.code?.presses === "any";
+    const allowed = isAllowed(press.from.id) || ownRun || anyonesPress;
     if (!allowed) {
       await answer(BUTTON_NOT_ALLOWED);
       store.recordPress(button, pressUser(press.from), false);

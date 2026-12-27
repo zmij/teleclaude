@@ -1071,6 +1071,7 @@ telegram:
         # variables the program gets; docs/commands.md#its-environment)
         access: access # optional: access (default), owner, a list of user ids, or any: anyone where it may be used; see docs/commands.md#a-public-bot
         where: all # optional: private, groups or all ([private, groups]): the chats it may be used in, and whose menus list it; default as the chat's rules allow (for people without access to an any command: private)
+        presses: starter # optional, with access: any only: starter (default: the person a run was for, and people with access) or any (anyone where it may be used, for group games); see docs/commands.md#a-public-bot
         limits: { rate: 6/min, timeout: 30s } # optional; defaults 10/min, 60s
         inline: true # optional: also answer @bot dice (or a keyword given here); see docs/inline.md
         dialog: restart # optional: restart (default) or concurrent; see docs/commands.md#dialogues

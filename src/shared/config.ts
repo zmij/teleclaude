@@ -2275,7 +2275,7 @@ export function parseCommandEntries(
         "where",
         ...(options.wire === true
           ? ["code"]
-          : ["handler", "limits", "inline", "dialog", "capabilities"]),
+          : ["handler", "limits", "inline", "dialog", "capabilities", "presses"]),
         ...(options.apps === true ? ["app"] : []),
       ],
       at,
@@ -2288,6 +2288,12 @@ export function parseCommandEntries(
         : map.handler === undefined
           ? undefined
           : parseCodeCommand(map, at, options.baseDir);
+    if (options.wire !== true && map.presses !== undefined) {
+      const presses = checkPresses(map.presses, code?.access, `${at}.presses`);
+      if (code !== undefined && presses !== undefined) {
+        code.presses = presses;
+      }
+    }
     if (
       code !== undefined &&
       (name === "start" || map.response !== undefined || map.photo !== undefined)
@@ -2448,6 +2454,27 @@ function checkCodeAccess(value: unknown, at: string): CodeCommandAccess {
     return value as number[];
   }
   throw new ConfigError(`${at} must be access, owner, any or a list of Telegram user ids`);
+}
+
+/**
+ * A command's `presses:` (docs/commands.md#a-public-bot): `starter` (the default: the
+ * person a run was for, and people with access) or `any` (anyone in a chat the command
+ * may be used in, for group games). Only on a code command open to anyone.
+ */
+function checkPresses(
+  value: unknown,
+  access: CodeCommandAccess | undefined,
+  at: string,
+): "any" | undefined {
+  if (value !== "any" && value !== "starter") {
+    throw new ConfigError(`${at} must be starter or any`);
+  }
+  if (access !== "any") {
+    throw new ConfigError(
+      `${at} is only for commands with a handler (handler: {type: code}) and access: any`,
+    );
+  }
+  return value === "any" ? "any" : undefined;
 }
 
 /**
@@ -2652,7 +2679,7 @@ function checkDialogMode(value: unknown, at: string): DialogMode | undefined {
 /** A parsed handler spec from the wire (a session's project commands): checked again. */
 function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
   const map = expectMap(value, at);
-  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog", "capabilities"], at);
+  rejectUnknownKeys(map, ["handler", "access", "limits", "dialog", "capabilities", "presses"], at);
   const handler = expectMap(map.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
@@ -2680,6 +2707,8 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
     map.capabilities === undefined
       ? undefined
       : checkCapabilities(map.capabilities, `${at}.capabilities`);
+  const presses =
+    map.presses === undefined ? undefined : checkPresses(map.presses, access, `${at}.presses`);
   return {
     handler: { type: "code", dir: handler.dir, run, args, ...(env !== undefined && { env }) },
     access,
@@ -2689,6 +2718,7 @@ function checkCodeSpec(value: unknown, at: string): CodeCommandSpec {
     },
     ...(dialog !== undefined && { dialog }),
     ...(capabilities !== undefined && { capabilities }),
+    ...(presses !== undefined && { presses }),
   };
 }
 

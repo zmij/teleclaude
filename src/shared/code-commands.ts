@@ -98,6 +98,12 @@ export interface CodeCommandSpec {
    * operator's programs).
    */
   capabilities?: ProgramCapabilities;
+  /**
+   * Who may press its runs' buttons (`presses:`, docs/commands.md#a-public-bot): `any` lets
+   * anyone in a chat the command may be used in press them (group games); unset (`starter`):
+   * the person the run was for, and people with access. Only with `access: any`.
+   */
+  presses?: "any";
 }
 
 /**
