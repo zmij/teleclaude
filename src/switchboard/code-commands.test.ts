@@ -1484,6 +1484,56 @@ describe("CodeCommands", () => {
       expect(sent[0]?.target.by).toBe("timer later");
     });
 
+    it("lets a timer run edit buttons under a message, as its command's, but send none", async () => {
+      const chatEdits: Record<string, unknown>[] = [];
+      commands.stop();
+      commands = new CodeCommands({
+        host: {
+          ...host(),
+          edit: async (_target, _messageId, options) => {
+            chatEdits.push(options);
+            return "edited";
+          },
+        },
+        ownerId: OWNER,
+        stateRoot: path.join(dir, "state"),
+        events: new Logger({ level: "error", sinks: [] }),
+        now: () => now,
+      });
+      const program = await spec(`
+        const card = await call("edit", { message: 5, text: "3", buttons: [[{ text: "Hit", label: "hit" }]] });
+        const plain = await call("edit", { message: 5, text: "2" });
+        const bare = await call("edit", { message: 5, removeButtons: true });
+        const fresh = await call("send", { text: "x", buttons: [[{ text: "Go" }]] });
+        const prompt = await call("send", { text: "x", forceReply: true });
+        await call("send", { text: [card.ok, plain.ok, bare.ok, fresh.error, prompt.error].join(" | ") });
+      `);
+      const outcome = await commands.timer(
+        { kind: "code", program: "command", name: "duel", chatId: CHAT },
+        program,
+        {
+          id: "tm-2",
+          name: "tick",
+          scheduled: "2026-12-17T18:00:00.000Z",
+          fired: "2026-12-17T18:00:00.000Z",
+        },
+        "supergroup",
+      );
+      expect(outcome).toMatchObject({ ok: true });
+      expect(sent.map((one) => one.text)).toEqual([
+        "true | true | true | buttons is not for timer runs: no person started the run | forceReply is not for timer runs: no person started the run",
+      ]);
+      expect(chatEdits).toEqual([
+        {
+          text: "3",
+          buttons: [[{ text: "Hit", label: codeButtonLabel("duel", "hit") }]],
+          inheritFrom: "duel",
+        },
+        { text: "2" },
+        { removeButtons: true },
+      ]);
+    });
+
     describe("on an inline card", () => {
       const CARD = { inlineMessageId: "im-7", poster: FRIEND, result: "game" };
       const cardSetter = {

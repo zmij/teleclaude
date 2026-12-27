@@ -408,7 +408,18 @@ export interface CodeCommandsHost {
   edit(
     target: RunTarget,
     messageId: number,
-    options: { text?: string; format?: TextFormat; buttons?: ButtonRows; removeButtons?: boolean },
+    options: {
+      text?: string;
+      format?: TextFormat;
+      buttons?: ButtonRows;
+      removeButtons?: boolean;
+      /**
+       * A timer run's edit with buttons (docs/commands.md#timers): the
+       * command whose run's buttons under the message the new ones take over,
+       * with that run's person. Refused when no run of it sent any there.
+       */
+      inheritFrom?: string;
+    },
   ): Promise<string>;
   react(target: RunTarget, messageId: number, emoji: string | undefined): Promise<void>;
   media(
@@ -1581,8 +1592,16 @@ export class CodeCommands {
       if (target.card === undefined && !JOB_RUN_CALLS.includes(call)) {
         throw new CallError(`${call} is not for ${runs}: no person started the run`);
       }
-      // Buttons on a card it edits are pressed by the card's people, as the first ones.
-      for (const key of call === "inline" ? [] : ["buttons", "forceReply", "ephemeral"]) {
+      // Buttons on a card it edits are pressed by the card's people, as the first ones;
+      // so are those of a timer run's edit of its command's own message, which
+      // stay the person's whose run sent the message (host.edit checks it).
+      const keys =
+        call === "inline"
+          ? []
+          : call === "edit" && invocation.kind === "timer"
+            ? ["forceReply", "ephemeral"]
+            : ["buttons", "forceReply", "ephemeral"];
+      for (const key of keys) {
         if (args[key] !== undefined && args[key] !== false) {
           throw new CallError(`${key} is not for ${runs}: no person started the run`);
         }
@@ -1670,6 +1689,7 @@ export class CodeCommands {
           ...formatOf(args),
           ...buttonsOf(name, args),
           ...(args.removeButtons === true && { removeButtons: true }),
+          ...(invocation.kind === "timer" && args.buttons !== undefined && { inheritFrom: name }),
         });
         return { summary };
       }

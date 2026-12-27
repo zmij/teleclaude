@@ -4402,6 +4402,113 @@ lines.on("line", async (line) => {
         expect(telegram.sent.slice(sentBefore)).toEqual([]);
       });
 
+      describe("a timer run's edit with buttons", () => {
+        /**
+         * A game card with a countdown: `/cat game` posts a card with buttons and
+         * sets a timer, whose run edits the card with new ones; `/cat plain` posts
+         * one without buttons, whose timer run's edit with buttons is refused.
+         */
+        const countdownScript = `
+import { createInterface } from "node:readline";
+const lines = createInterface({ input: process.stdin });
+const waiting = new Map();
+let inv; let next = 1;
+const call = (name, args = {}) => new Promise((resolve) => {
+  const id = next++;
+  waiting.set(id, resolve);
+  process.stdout.write(JSON.stringify({ id, call: name, args }) + "\\n");
+});
+lines.on("line", async (line) => {
+  const message = JSON.parse(line);
+  if (inv !== undefined) { waiting.get(message.id)?.(message); return; }
+  inv = message;
+  await null;
+  if (inv.kind === "timer") {
+    const buttons = [[{ text: "Hit", label: "hit" }]];
+    const edited = await call("edit", { message: inv.timer.data.m, text: "tick", buttons });
+    if (inv.timer.data.plain) {
+      const text = await call("edit", { message: inv.timer.data.m, text: "tock" });
+      await call("send", { text: "refused: " + edited.error + " | text: " + text.ok });
+    } else {
+      await call("send", { text: "ticked " + edited.ok });
+    }
+  } else if (inv.kind === "button") {
+    await call("send", { text: "pressed " + inv.button.label + " by " + inv.user.id });
+  } else {
+    const plain = inv.args === "plain";
+    const sent = await call("send", plain ? { text: "plain" } : { text: "card", buttons: [[{ text: "More", label: "more" }]] });
+    await call("timer", { op: "set", timer: { name: "tick", at: new Date().toISOString(), data: { m: sent.result.messages[0], plain } } });
+  }
+  lines.close();
+});
+`;
+        /** Starts a game in the group as a stranger and waits for its timer's edit. */
+        const playUntilTick = async (): Promise<{ messageId: number; data: string }> => {
+          await telegram.receive(cmd(inGroup(STRANGER, "", false), "/cat game"));
+          await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toBe("ticked true"), {
+            timeout: 10_000,
+          });
+          const edit = telegram.apiCalls.find((call) => call.method === "editMessageText");
+          const params = edit?.params as {
+            message_id: number;
+            reply_markup: { inline_keyboard: { text: string; callback_data: string }[][] };
+          };
+          expect(params.reply_markup.inline_keyboard[0]?.[0]?.text).toBe("Hit");
+          return {
+            messageId: params.message_id,
+            data: params.reply_markup.inline_keyboard[0]?.[0]?.callback_data ?? "",
+          };
+        };
+        const pressAs = (id: string, from: number, at: { messageId: number; data: string }) =>
+          telegram.press({
+            id,
+            from: { id: from, first_name: "someone" },
+            message: { message_id: at.messageId, chat: { id: GROUP } },
+            data: at.data,
+          });
+
+        it("keeps the new buttons the starter's: theirs to press, not a stranger's", async () => {
+          await restartWithCat("any", undefined, "all", { script: countdownScript });
+          const card = await playUntilTick();
+          await pressAs("cb-other", PEN_PAL + 100, card);
+          expect(telegram.answered.at(-1)).toEqual({
+            id: "cb-other",
+            text: "Only people allowed to use this bot can press these buttons.",
+          });
+          await pressAs("cb-starter", STRANGER, card);
+          await vi.waitFor(
+            () => expect(telegram.sent.at(-1)?.text).toBe(`pressed hit by ${STRANGER}`),
+            { timeout: 10_000 },
+          );
+        });
+
+        it("lets anyone press them with presses: any", async () => {
+          await restartWithCat("any", undefined, "all", {
+            script: countdownScript,
+            presses: "any",
+          });
+          const card = await playUntilTick();
+          await pressAs("cb-other", PEN_PAL + 100, card);
+          await vi.waitFor(
+            () => expect(telegram.sent.at(-1)?.text).toBe(`pressed hit by ${PEN_PAL + 100}`),
+            { timeout: 10_000 },
+          );
+        });
+
+        it("refuses buttons under a message without its command's, but edits its text", async () => {
+          await restartWithCat("any", undefined, "all", { script: countdownScript });
+          await telegram.receive(cmd(inGroup(STRANGER, "", false), "/cat plain"));
+          await vi.waitFor(() => expect(telegram.sent.at(-1)?.text).toMatch(/^refused: /), {
+            timeout: 10_000,
+          });
+          expect(telegram.sent.at(-1)?.text).toMatch(
+            /^refused: #\d+ has no buttons a run of \/cat sent: a timer run puts buttons only under its command's own messages, for the person whose run sent them \| text: true$/,
+          );
+          const edits = telegram.apiCalls.filter((call) => call.method === "editMessageText");
+          expect(edits.map((call) => (call.params as { text: string }).text)).toEqual(["tock"]);
+        });
+      });
+
       describe("interactive inline cards", () => {
         /** A card game: its inline answer has callback buttons; presses edit the card. */
         const cardScript = `
