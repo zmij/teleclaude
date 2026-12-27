@@ -1104,6 +1104,35 @@ describe("MessageStore", () => {
       ]);
     });
 
+    it("tells whose a code command's buttons under a message are, from its runs' newest", () => {
+      const label = (command: string) => `\u0001cmd:${command}\u0001hit`;
+      const attach = (messageId: number, command: string, starter?: number) =>
+        store.attachButtons(
+          store.createButtons(
+            GROUP,
+            [[{ text: "Hit", label: label(command) }]],
+            false,
+            Date.now(),
+            "access",
+            undefined,
+            starter,
+          ).ids,
+          messageId,
+          false,
+        );
+      attach(10, "duel", 7);
+      attach(10, "duel", 8);
+      store.markButtonsRemoved(GROUP, 10, false);
+      expect(store.codeButtonsStarter(GROUP, 10, "duel")).toBe(8);
+      // Another command's, or buttons no run sent (no person recorded), or none at all.
+      attach(11, "quiz", 7);
+      attach(12, "duel");
+      expect(store.codeButtonsStarter(GROUP, 11, "duel")).toBeUndefined();
+      expect(store.codeButtonsStarter(GROUP, 12, "duel")).toBeUndefined();
+      expect(store.codeButtonsStarter(GROUP, 13, "duel")).toBeUndefined();
+      expect(store.codeButtonsStarter(OWNER, 10, "duel")).toBeUndefined();
+    });
+
     it("forgets buttons whose message was never sent", () => {
       const { ids } = store.createButtons(OWNER, [[{ text: "A" }]], false);
       store.discardButtons(ids);

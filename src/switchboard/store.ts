@@ -11,6 +11,7 @@ import {
   isCallbackButton,
   parseApproveLabel,
 } from "../shared/buttons.js";
+import { parseCodeButtonLabel } from "../shared/code-commands.js";
 import { uuidv7 } from "../shared/identity.js";
 import type {
   ContactsKind,
@@ -2349,6 +2350,28 @@ export class MessageStore {
         "UPDATE buttons SET removed_at = ? WHERE chat_id = ? AND message_id = ? AND ephemeral = ? AND removed_at IS NULL",
       )
       .run(at, chatId, messageId, ephemeral ? 1 : 0);
+  }
+
+  /**
+   * Whose a code command's buttons under a message (not an ephemeral one) are:
+   * the person of the run that sent them, from the newest callback button of
+   * `command` with one recorded, whether or not it is still there. Only a
+   * command's run records that person (docs/commands.md#timers); undefined
+   * when no run of `command` sent buttons under the message.
+   */
+  codeButtonsStarter(chatId: number, messageId: number, command: string): number | undefined {
+    const rows = this.#db
+      .prepare(
+        `SELECT label, who FROM buttons
+         WHERE chat_id = ? AND message_id = ? AND ephemeral = 0 AND kind = 'callback'
+           AND who LIKE 'user:%'
+         ORDER BY id DESC`,
+      )
+      .all(chatId, messageId) as { label: string | null; who: string }[];
+    const own = rows.find(
+      (row) => row.label !== null && parseCodeButtonLabel(row.label)?.command === command,
+    );
+    return own === undefined ? undefined : Number(own.who.slice(5));
   }
 
   /** The buttons under a message, in order (texts), and whether they were removed. */

@@ -2168,6 +2168,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       removeButtons?: boolean;
       format?: TextFormat;
       linkPreview?: FormattingOption["linkPreview"];
+      /** The person a code command's run is for, kept with its new buttons. */
+      starter?: number;
     } & ButtonsOption &
       AttributionOption &
       PreformattedOption,
@@ -2206,6 +2208,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         Date.now(),
         request.who,
         appButtonsIn(chatId, own.threadId),
+        request.starter,
       );
     }
     const markup =
@@ -8118,16 +8121,29 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           ...(styled.fallback !== undefined && { note: styled.fallback }),
         };
       },
-      edit: async (target, messageId, options) =>
-        (
+      edit: async (target, messageId, options) => {
+        // A timer run's buttons (docs/commands.md#timers) go only under its
+        // command's own message, and stay the person's whose run sent it.
+        let starter: number | undefined;
+        if (options.inheritFrom !== undefined && options.buttons !== undefined) {
+          starter = store.codeButtonsStarter(target.chatId, messageId, options.inheritFrom);
+          if (starter === undefined) {
+            throw new Error(
+              `#${messageId} has no buttons a run of /${options.inheritFrom} sent: a timer run puts buttons only under its command's own messages, for the person whose run sent them`,
+            );
+          }
+        }
+        return (
           await editOwn(target.chatId, {
             messageId,
             ...(options.text !== undefined && { text: options.text }),
             ...(options.format !== undefined && { format: options.format }),
             ...(options.buttons !== undefined && { buttons: options.buttons }),
             ...(options.removeButtons === true && { removeButtons: true }),
+            ...(starter !== undefined && { starter }),
           })
-        ).summary,
+        ).summary;
+      },
       react: (target, messageId, emoji) => setReaction(target.chatId, messageId, emoji, false),
       media: async (target, files, options) => {
         const captioned =
