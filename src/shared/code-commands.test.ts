@@ -125,6 +125,34 @@ describe("commands handled by code in the config", () => {
     ).toBe("any");
   });
 
+  it("reads who may press its buttons, on the config and on the wire", () => {
+    const handler = { type: "code", dir, run: "cat.mjs" };
+    const open = parse({ handler, access: "any", where: "all", presses: "any" });
+    expect(open?.code?.presses).toBe("any");
+    expect(parse({ handler, access: "any", presses: "starter" })?.code?.presses).toBeUndefined();
+    expect(() => parse({ handler, presses: "any" })).toThrow(/presses is only for/);
+    expect(() => parse({ response: "Hi", access: "any", presses: "any" })).toThrow(
+      /presses is only for/,
+    );
+    const again = parseCommandEntries({ cat: JSON.parse(JSON.stringify(open)) }, "commands", {
+      wire: true,
+    }).get("cat");
+    expect(again?.code?.presses).toBe("any");
+    // On the wire too: only with access any.
+    expect(() =>
+      parseCommandEntries(
+        {
+          cat: {
+            description: "A cat",
+            code: { ...JSON.parse(JSON.stringify(open?.code)), access: "access" },
+          },
+        },
+        "commands",
+        { wire: true },
+      ),
+    ).toThrow(/presses is only for/);
+  });
+
   it("reads where a command may be used, for commands the switchboard answers", () => {
     const handler = { type: "code", dir, run: "cat.mjs" };
     expect(parse({ handler })?.where).toBeUndefined();

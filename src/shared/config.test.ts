@@ -183,6 +183,33 @@ describe("parseConfig", () => {
       expect(keyword("")).toBe("access");
     });
 
+    it("takes presses: any only on a code command open to anyone", () => {
+      const presses = (extra: string) =>
+        parseConfig(bot(cat(extra)))
+          .bots.get("a")
+          ?.commands.get("cat")?.code?.presses;
+      expect(presses("        access: any\n        presses: any\n")).toBe("any");
+      expect(presses("        access: any\n        presses: starter\n")).toBeUndefined();
+      expect(presses("        access: any\n")).toBeUndefined();
+      expect(() => presses("        presses: any\n")).toThrow(
+        /cat\.presses is only for commands with a handler .* and access: any/,
+      );
+      expect(() => presses("        access: owner\n        presses: any\n")).toThrow(
+        /cat\.presses is only for/,
+      );
+      expect(() => presses("        access: any\n        presses: everyone\n")).toThrow(
+        /cat\.presses must be starter or any/,
+      );
+      // Not on a command without a handler, even one open to anyone.
+      expect(() =>
+        parseConfig(
+          bot(
+            "    commands:\n      hi:\n        description: Hi\n        response: hello\n        access: any\n        presses: any\n",
+          ),
+        ),
+      ).toThrow(/hi\.presses is only for commands with a handler/);
+    });
+
     it("ignores the old sticker-stash: upload with a warning", () => {
       const config = parseConfig(
         bot(`${cat("        inline: true\n")}    inline:\n      sticker-stash: upload\n`),
