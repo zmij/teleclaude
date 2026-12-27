@@ -35435,6 +35435,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.handedOff !== void 0 && { handedOff: message.handedOff },
         ...message.refusal !== void 0 && { refusal: message.refusal },
         ...message.spawn !== void 0 && { spawn: message.spawn },
+        ...message.runnerRestart !== void 0 && { runnerRestart: message.runnerRestart },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
@@ -36272,6 +36273,17 @@ function checkScope(bot, status, deps) {
   };
 }
 __name(checkScope, "checkScope");
+function checkInline(bot, me) {
+  const count = bot.inline?.handlers.size ?? 0;
+  const handlers = `${count} handler${count === 1 ? "" : "s"} configured`;
+  return {
+    name: "inline",
+    status: "pass",
+    bot: bot.name,
+    detail: me.supportsInlineQueries === true ? `on; ${handlers}` : `off; ${handlers}; \`/inline on\` or the inline tool turns it on`
+  };
+}
+__name(checkInline, "checkInline");
 function checkTargets(bot, status) {
   const name = "target sessions";
   const unknown = status.unknownTargets ?? [];
@@ -36377,6 +36389,9 @@ async function checkSwitchboard(bot, deps) {
       bot: bot.name,
       detail: `getMe: @${answers.bot.username} (id ${answers.bot.id})`
     });
+    if (bot.inline !== void 0) {
+      checks.push(checkInline(bot, answers.bot));
+    }
   } else if (answers.botError !== void 0) {
     checks.push({
       name: "telegram",
@@ -38523,6 +38538,8 @@ var options = {
   job: { type: "string" },
   // spawn: the new session's name (not --name, the asking session's own).
   "spawn-name": { type: "string" },
+  // runner-restart: idle (once every session in it is idle) or now.
+  when: { type: "string" },
   all: { type: "boolean" }
 };
 function parseCommandLine() {
@@ -39476,6 +39493,18 @@ async function request(verb, sessionId) {
           ...values.lifetime !== void 0 && { lifetime: values.lifetime },
           ...values.model !== void 0 && { model: values.model }
         })
+      };
+    }
+    case "runner-restart": {
+      const when2 = values.when ?? "idle";
+      if (when2 !== "idle" && when2 !== "now") {
+        throw new Error("--when must be idle or now");
+      }
+      return {
+        type: "runner-restart",
+        sessionId,
+        ...values.target !== void 0 && values.target.trim() !== "" && { session: values.target.trim() },
+        when: when2
       };
     }
     case "handoff": {

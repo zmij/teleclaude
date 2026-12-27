@@ -20491,6 +20491,7 @@ var init_client = __esm({
             ...message.handedOff !== void 0 && { handedOff: message.handedOff },
             ...message.refusal !== void 0 && { refusal: message.refusal },
             ...message.spawn !== void 0 && { spawn: message.spawn },
+            ...message.runnerRestart !== void 0 && { runnerRestart: message.runnerRestart },
             ...message.health !== void 0 && { health: message.health },
             ...message.metrics !== void 0 && { metrics: message.metrics },
             ...message.tags !== void 0 && { tags: message.tags },

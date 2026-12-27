@@ -31565,7 +31565,7 @@ __name(planLine, "planLine");
 var SPAWN_EXTENSION = /^[a-z][a-z0-9-]{0,31}$/;
 var MAX_FOLDER_SPEC = 4096;
 var SPAWN_MODEL = /^[A-Za-z0-9._:[\]-]{1,100}$/;
-var SPAWN_PROTOCOL = 8;
+var SPAWN_PROTOCOL = 9;
 var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -33833,7 +33833,8 @@ var SPAWN_CONTROL_ACTIONS = [
   "restart",
   "clear",
   "model",
-  "clean"
+  "clean",
+  "restart-runner"
 ];
 function parseSpawnControl(value) {
   const control = record2(value, "control");
@@ -33853,6 +33854,24 @@ function parseSpawnControl(value) {
   }
   if (control.model !== void 0) {
     throw new Error("control.model goes only with the model action");
+  }
+  if (action === "restart-runner") {
+    if (control.when !== void 0 && control.when !== "idle" && control.when !== "now") {
+      throw new Error("control.when must be idle or now");
+    }
+    const by = text4(control.by, "control.by", MAX_CHOICE_TEXT, true);
+    if (control.folder !== void 0 || control.force !== void 0) {
+      throw new Error("control.folder and control.force go only with the clean action");
+    }
+    return {
+      name,
+      action,
+      when: control.when === "now" ? "now" : "idle",
+      ...by !== void 0 && { by }
+    };
+  }
+  if (control.when !== void 0 || control.by !== void 0) {
+    throw new Error("control.when and control.by go only with the restart-runner action");
   }
   if (action === "clean") {
     if (control.force !== void 0 && control.force !== true) {
@@ -34210,6 +34229,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.handedOff !== void 0 && { handedOff: message.handedOff },
         ...message.refusal !== void 0 && { refusal: message.refusal },
         ...message.spawn !== void 0 && { spawn: message.spawn },
+        ...message.runnerRestart !== void 0 && { runnerRestart: message.runnerRestart },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
@@ -34977,6 +34997,26 @@ function turnNoteOf(record6) {
   return void 0;
 }
 __name(turnNoteOf, "turnNoteOf");
+function taskNewsOf(record6) {
+  if (record6.type !== "system" || typeof record6.task_id !== "string" || record6.task_id === "") {
+    return void 0;
+  }
+  const toolUseId = typeof record6.tool_use_id === "string" && record6.tool_use_id !== "" ? { toolUseId: record6.tool_use_id } : {};
+  switch (record6.subtype) {
+    case "task_started":
+      return { state: "started", id: record6.task_id, ...toolUseId };
+    case "task_notification":
+      return { state: "ended", id: record6.task_id, ...toolUseId };
+    case "task_updated": {
+      const patch = record6.patch;
+      const status3 = typeof patch === "object" && patch !== null ? patch.status : void 0;
+      return status3 === "completed" || status3 === "failed" || status3 === "killed" ? { state: "ended", id: record6.task_id } : void 0;
+    }
+    default:
+      return void 0;
+  }
+}
+__name(taskNewsOf, "taskNewsOf");
 var QUICK_TOOLS = /* @__PURE__ */ new Set([
   "Read",
   "Grep",
@@ -35376,13 +35416,15 @@ var ClaudeConnection = class {
         if (record6.subtype !== "init") {
           const needsAction = needsActionOf(record6);
           const summary = turnNoteOf(record6);
+          const task = taskNewsOf(record6);
           const kind = record6.subtype === "post_turn_summary" ? "turn" : record6.subtype === "task_summary" ? "task" : "other";
           return [
             {
               type: "note",
               kind,
               ...needsAction !== void 0 && { needsAction },
-              ...summary !== void 0 && { summary }
+              ...summary !== void 0 && { summary },
+              ...task !== void 0 && { task }
             }
           ];
         }
@@ -38293,8 +38335,92 @@ async function writeLatestChat(file, chat) {
 }
 __name(writeLatestChat, "writeLatestChat");
 
+// src/mcp/runner-restart.ts
+var RUNNER_RESTART_TOOL = "runner_restart";
+var RUNNER_RESTART_DEFINITION = {
+  name: RUNNER_RESTART_TOOL,
+  description: "Restart a teleclaude runner (teleclaude run) in its own place, with every session in it resumed: on the installed teleclaude version, its config read again. Only on the owner's word: it disrupts every session the runner runs. when: idle (the default) restarts once every session in it is idle, as /restart_runner; now restarts at once, cutting any running turn (claude gets the stop timeout to finish it), and the owner is offered to go on with the cut turn once it is back. session: a session on the bot, by name or identity, whose runner restarts; default this session's own. On its own runner with now, this session's turn is cut too: the answer comes first, then the restart.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      session: {
+        type: "string",
+        description: "The session whose runner restarts, by name or identity; default this session's own."
+      },
+      when: {
+        type: "string",
+        enum: ["idle", "now"],
+        description: "idle (default): once every session in the runner is idle; now: at once, cutting any running turn."
+      },
+      bot: {
+        type: "string",
+        description: "The bot to ask, when this session is attached to several."
+      }
+    }
+  }
+};
+function describeRestart(result, when3) {
+  const whose = result.self ? "This session's runner" : `${result.session}'s runner`;
+  const runner = `${whose} (${result.runner})`;
+  switch (result.outcome) {
+    case "stopping":
+      return `${runner} is already stopping or restarting; nothing more to do.`;
+    case "later":
+      return `${runner} restarts once every session in it is idle${result.self ? ", this one included: after this turn" : ""}.`;
+    case "now":
+      if (when3 === "idle") {
+        return `${runner} is restarting now: nothing was running in it.`;
+      }
+      return result.self ? `${runner} is restarting now. This turn is cut: claude gets the stop timeout to finish it, then the runner restarts and the owner is offered to go on with the cut turn. Stop here.` : `${runner} is restarting now; any running turn in it is cut and offered to the owner again once it is back.`;
+  }
+}
+__name(describeRestart, "describeRestart");
+async function callRunnerRestart(ctl, bot, args) {
+  const { session, when: when3 = "idle" } = args;
+  if (session !== void 0 && (typeof session !== "string" || session.trim() === "")) {
+    return { text: "teleclaude: session must name a session", isError: true };
+  }
+  if (when3 !== "idle" && when3 !== "now") {
+    return { text: "teleclaude: when must be idle or now", isError: true };
+  }
+  const reply = await ctl(
+    [
+      "runner-restart",
+      `--when=${when3}`,
+      ...typeof session === "string" ? [`--target=${session.trim()}`] : []
+    ],
+    { bot }
+  );
+  const result = reply.runnerRestart;
+  if (!reply.ok || result === void 0) {
+    const message = reply.message ?? reply.error ?? "the runner did not restart";
+    return { text: `teleclaude: ${message.replace(/^(teleclaude: )+/, "")}`, isError: true };
+  }
+  return { text: describeRestart(result, when3) };
+}
+__name(callRunnerRestart, "callRunnerRestart");
+
 // src/mcp/extensions.ts
 var PLUGIN_TOOL_NAMES = ["connect", "disconnect", "restart"];
+var OWNER_TOOLS = {
+  [RUNNER_RESTART_TOOL]: { definition: RUNNER_RESTART_DEFINITION, call: callRunnerRestart }
+};
+var OWNER_TOOL_NAMES = Object.keys(OWNER_TOOLS);
+function ownerTool(name, ctl, bots) {
+  const tool = Object.hasOwn(OWNER_TOOLS, name) ? OWNER_TOOLS[name] : void 0;
+  if (tool === void 0) {
+    return void 0;
+  }
+  return {
+    ...tool.definition,
+    async call(args) {
+      const { bot, ...input } = args;
+      const picked = pickBot(name, bots, bot);
+      return "refused" in picked ? { text: picked.refused, isError: true } : tool.call(ctl, picked.bot, input);
+    }
+  };
+}
+__name(ownerTool, "ownerTool");
 var BOT_PROPERTY = {
   type: "string",
   description: "The bot to ask, when several attached bots have this tool."
@@ -38323,7 +38449,8 @@ async function botOffer(ctl, bot) {
     bot,
     extensions: Array.isArray(listed.extensions) ? listed.extensions : [],
     skill: typeof listed.skill === "string" ? listed.skill : "",
-    tools: listed.tools
+    tools: listed.tools,
+    ownerTools: Array.isArray(listed.ownerTools) ? listed.ownerTools.filter((name) => typeof name === "string") : []
   };
 }
 __name(botOffer, "botOffer");
@@ -38399,6 +38526,13 @@ function extensionTools(offers, ctl, reserved) {
       call: /* @__PURE__ */ __name((args) => callExtensionTool(ctl, definition.name, bots, args), "call")
     })
   );
+  for (const name of OWNER_TOOL_NAMES) {
+    const bots = offers.filter((offer) => offer.ownerTools?.includes(name) === true).map(({ bot }) => bot);
+    const tool = bots.length === 0 ? void 0 : ownerTool(name, ctl, bots);
+    if (tool !== void 0) {
+      tools2.push(tool);
+    }
+  }
   return { tools: tools2, skipped: [...skipped] };
 }
 __name(extensionTools, "extensionTools");
@@ -40763,6 +40897,12 @@ function formatInline(inline2) {
     inline2.on ? `@${inline2.username}: inline mode on (placeholder: ${hint}).` : `@${inline2.username}: inline mode off.`
   ];
   const configured = inline2.configured;
+  if (!inline2.on && configured !== void 0) {
+    const count3 = configured.handlers.length;
+    lines.push(
+      `${count3} inline handler${count3 === 1 ? "" : "s"} configured; the inline tool (action on) or /inline on turns it on.`
+    );
+  }
   if (configured === void 0) {
     lines.push("No inline: config, so queries are not answered.");
   } else {
@@ -44939,7 +45079,8 @@ function reservedToolNames() {
   const none = { id: "", project: "" };
   return /* @__PURE__ */ new Set([
     ...mcpTools(none, async () => ({ ok: false })).map((tool) => tool.name),
-    ...PLUGIN_TOOL_NAMES
+    ...PLUGIN_TOOL_NAMES,
+    ...OWNER_TOOL_NAMES
   ]);
 }
 __name(reservedToolNames, "reservedToolNames");
@@ -45005,6 +45146,11 @@ function mcpList(write) {
 }
 __name(mcpList, "mcpList");
 async function extensionToolOf(name, ctl, bots) {
+  if (OWNER_TOOL_NAMES.includes(name)) {
+    return bots !== void 0 ? ownerTool(name, ctl, bots) : extensionTools(await attachedOffers(ctl), ctl, reservedToolNames()).tools.find(
+      (tool) => tool.name === name
+    );
+  }
   if (reservedToolNames().has(name)) {
     return void 0;
   }
@@ -53491,8 +53637,13 @@ var Conversation = class {
   /** The offer to go on with #cut that is out, by its id. */
   #offer;
   #nextOffer;
-  /** Background commands and agents the session started. */
+  /**
+   * Background commands and agents the session started and the harness hasn't said ended: their
+   * lines, and the ids of the tool calls that started them (none for those a previous run left).
+   */
   #background = [];
+  /** The harness's background tasks by their ids: the tool calls that started them. */
+  #tasks = /* @__PURE__ */ new Map();
   /** The runner is stopping: nothing more goes to claude. */
   #holding = false;
   /** The stall checks, when on. */
@@ -53621,7 +53772,7 @@ var Conversation = class {
    */
   restore(state) {
     this.#input.restore(state.queue ?? []);
-    this.#background = [...state.background ?? []].slice(-MAX_BACKGROUND);
+    this.#background = (state.background ?? []).slice(-MAX_BACKGROUND).map((line) => ({ line }));
     if (state.turn !== void 0) {
       this.#cut = { ...state.turn, lines: [...state.turn.lines] };
       this.#deps.log("the previous run was cut off in a turn: asking the owner whether to go on");
@@ -53728,6 +53879,8 @@ var Conversation = class {
       }
       this.#cut = cut;
     }
+    this.#background = this.#cut === void 0 ? [] : this.#background.map(({ line }) => ({ line }));
+    this.#tasks.clear();
     this.#offer = void 0;
     this.#inflight = void 0;
     this.#asks.dropAll();
@@ -53779,6 +53932,11 @@ var Conversation = class {
       case "model-set":
         this.#onModelSet(event);
         return;
+      case "note":
+        if (event.task !== void 0) {
+          this.#onTask(event.task);
+        }
+        break;
       case "limits": {
         const reading = event.reading;
         this.#usageLimit = reading.limited ? reading.resetsAt === void 0 ? {} : { resetsAt: reading.resetsAt } : void 0;
@@ -54492,7 +54650,7 @@ The session sees the change once its plugins are reloaded.` : text6,
       // A message keeps its ids only while marked queued: the next run asks before it goes.
       // Those claude has not taken yet go again should it (or the runner) stop first.
       queue: this.#input.saved(),
-      background: [...this.#background]
+      background: this.#background.map(({ line }) => line)
     });
   }
   /**
@@ -54547,7 +54705,8 @@ The session sees the change once its plugins are reloaded.` : text6,
   /**
    * The owner decided about the cut turn: go on with it (its message again
    * when claude never took it, else a note telling claude to continue), or
-   * drop it with the messages that waited.
+   * drop it with the messages that waited. `superseded`: nobody decided, and the session went
+   * on without it (a turn of its own ran to its end); what waits stays.
    */
   #resolveCut(choice) {
     const cut = this.#cut;
@@ -54557,12 +54716,14 @@ The session sees the change once its plugins are reloaded.` : text6,
     this.#cut = void 0;
     this.#offer = void 0;
     const dropped = choice === "drop" ? this.#input.length : 0;
+    const stopped2 = this.#background.filter((task) => task.id === void 0);
+    this.#background = this.#background.filter((task) => task.id !== void 0);
     if (choice === "continue") {
-      this.#input.first({ text: cut.prompt ?? restartPrompt(cut.cut, this.#background) });
-    } else {
+      const background = stopped2.map(({ line }) => line);
+      this.#input.first({ text: cut.prompt ?? restartPrompt(cut.cut, background) });
+    } else if (choice === "drop") {
       this.#input.clear();
     }
-    this.#background = [];
     this.#deps.log(`the cut turn: ${choice}`);
     this.#save();
     this.#enqueue(async () => {
@@ -54572,7 +54733,7 @@ The session sees the change once its plugins are reloaded.` : text6,
       }
       await this.#deps.out.edit(
         offerId,
-        choice === "continue" ? "\u25B6\uFE0F Going on with the cut turn." : `\u{1F5D1} Dropped the cut turn${dropped > 0 ? ` and ${dropped} waiting message(s)` : ""}.`,
+        choice === "continue" ? "\u25B6\uFE0F Going on with the cut turn." : choice === "superseded" ? "\u26A0\uFE0F A turn was cut off; the session has gone on since." : `\u{1F5D1} Dropped the cut turn${dropped > 0 ? ` and ${dropped} waiting message(s)` : ""}.`,
         { removeButtons: true }
       );
     });
@@ -54722,6 +54883,9 @@ The session sees the change once its plugins are reloaded.` : text6,
       }
     }
     this.#onTurnEnd?.(end, own);
+    if (!own && this.#offer !== void 0 && this.#cut?.prompt === void 0) {
+      this.#resolveCut("superseded");
+    }
     this.#relaunchForSwitch();
     this.#applyChange();
     this.#offerRecovery();
@@ -55804,6 +55968,30 @@ The account's limits still show ${check.shows}${codexNote}, but ${refusal.api} r
     turn.refreshTimer = void 0;
   }
   /**
+   * The harness said a background task started (by its id and the tool call that started it),
+   * or ended: an ended one is no longer named as stopped by a restart, nor watched as a
+   * background command.
+   */
+  #onTask(task) {
+    if (task.state === "started") {
+      if (task.toolUseId !== void 0) {
+        this.#tasks.set(task.id, task.toolUseId);
+      }
+      return;
+    }
+    const call = task.toolUseId ?? this.#tasks.get(task.id);
+    this.#tasks.delete(task.id);
+    if (call === void 0) {
+      return;
+    }
+    this.#stall?.backgroundGone(`bg:${call}`);
+    const left = this.#background.filter((entry) => entry.id !== call);
+    if (left.length !== this.#background.length) {
+      this.#background = left;
+      this.#save();
+    }
+  }
+  /**
    * One tool call. A main-thread call is a line of the turn's list (an Agent
    * or Task call: its subagent's line); a subagent's own call counts under
    * its subagent's line.
@@ -55812,7 +56000,11 @@ The account's limits still show ${check.shows}${codexNote}, but ${refusal.api} r
     const line = call.title;
     const parent = call.agent;
     if (call.background) {
-      this.#background = [...this.#background, line].slice(-MAX_BACKGROUND);
+      this.#background = [
+        ...this.#background,
+        { line, ...call.id !== void 0 && { id: call.id } }
+      ].slice(-MAX_BACKGROUND);
+      this.#save();
     }
     turn.tools += 1;
     turn.latest = line;
@@ -62167,6 +62359,15 @@ __name(listSpawns, "listSpawns");
 async function controlSpawn(deps, value) {
   const control = parseSpawnControl(value);
   const { name, action } = control;
+  if (action === "restart-runner") {
+    if (deps.restartRunner === void 0) {
+      return { ok: false, reason: "this runner can't restart itself on request" };
+    }
+    const when3 = control.when ?? "idle";
+    const by = control.by ?? "the owner";
+    deps.log(`restart asked by ${by} through runner_restart (when ${when3})`);
+    return { ok: true, restart: deps.restartRunner(when3, by) };
+  }
   if (action === "clean") {
     return deps.clean === void 0 ? { ok: false, reason: "this runner cleans up no folders" } : deps.clean(control);
   }
@@ -63235,12 +63436,29 @@ var RunnerRestart = class {
     return this.#root;
   }
   /**
-   * A restart asked for by `by`: at once when nothing runs, else once nothing does.
+   * A restart asked for by `by`: at once when nothing runs, else once nothing does; with
+   * `now`, at once either way: its sessions stop as on SIGTERM (claude may finish its turn
+   * within the stop timeout, then is ended; a cut turn is offered once it is back).
    * What it did: `now`, `later` (waits for the sessions), or `stopping` (too late to ask).
    */
-  ask(by) {
+  ask(by, now = false) {
     if (this.#root !== void 0 || this.#deps.stopping()) {
       return "stopping";
+    }
+    if (now) {
+      this.#asked ??= by;
+      const target = this.#deps.installed();
+      this.#root = target ?? this.#deps.ownRoot;
+      this.#deps.log(
+        `restarting now, as ${by} asked, cutting any running turn${target === void 0 ? "" : `, on the installed plugin version (${target})`}`
+      );
+      const stop2 = /* @__PURE__ */ __name(() => this.#deps.stop(), "stop");
+      if (this.#deps.defer === void 0) {
+        stop2();
+      } else {
+        this.#deps.defer(stop2);
+      }
+      return "now";
     }
     if (this.#asked === void 0) {
       this.#asked = by;
@@ -64053,6 +64271,8 @@ async function runRunner(run5) {
   const defaultModel = modelOf([...effective.configArgs, ...run5.extraArgs]);
   const spawnControl = {
     ...ownSession && { own: { name, cwd } },
+    // The runner_restart tool, through the switchboard: as /restart_runner, or at once.
+    restartRunner: /* @__PURE__ */ __name((when3, by) => restarts?.ask(by, when3 === "now") ?? "stopping", "restartRunner"),
     sessions: /* @__PURE__ */ __name(() => sessions, "sessions"),
     records: /* @__PURE__ */ __name(() => records, "records"),
     ...defaultModel !== void 0 && { defaultModel },
@@ -64112,6 +64332,10 @@ async function runRunner(run5) {
     idle: /* @__PURE__ */ __name(() => [...sessions.values()].every((session) => session.conversation.idle), "idle"),
     stop: /* @__PURE__ */ __name(() => controller.abort(), "stop"),
     stopping: /* @__PURE__ */ __name(() => controller.signal.aborted, "stopping"),
+    // A restart `now` (the runner_restart tool) stops once its answer has gone out.
+    defer: /* @__PURE__ */ __name((run6) => {
+      setImmediate(run6);
+    }, "defer"),
     log
   });
   restarts = restart2;

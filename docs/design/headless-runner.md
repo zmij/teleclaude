@@ -268,8 +268,19 @@ they change, so a crash or a kill leaves them too.
     messages follow.
   - **Drop** drops the turn and the waiting messages.
   - **A message of the owner's** instead of a press continues, then the message; `/stop` drops.
+  - **claude going on by itself**: input the runner doesn't write (a background task's notice, a
+    delivery through the session's plugin) starts turns of claude's own. When one of them ends
+    while the question waits, the session has gone on without the cut turn: the question is
+    withdrawn ("the session has gone on since") and the waiting messages go. Going on with the
+    cut turn then would take claude back to where it was cut off, and an undecided question would
+    keep the session from ever being idle, so an update would never run. An owner's message that
+    never reached claude stays undecided: it is the owner's to send or drop.
   - There is no timeout: the question waits. Another restart asks again and takes the earlier
     question's buttons off.
+
+  The background work named is what claude hasn't said ended: Claude Code's `task_notification`
+  (or a `task_updated` to an end state) takes a task off the list, and claude exiting with no turn
+  cut forgets it, as it went with claude.
 
   The connection dot comes back with the link: the `runner` request sets 🟢. Question and permission messages
   of the cut turn keep their buttons; a press under them is ignored.
@@ -622,6 +633,16 @@ owner's messages meanwhile, so the next turn runs after the change.
   which a closed terminal sends. A sandbox runner takes `SIGUSR2` too, without waiting for idle
   (it has no owner's terminal and no view of its sessions' queues): its sessions stop as on
   SIGTERM, then it runs again the same way; its creators' sessions don't get its PID.
+- **The `runner_restart` tool** asks the same through the switchboard, for any session's runner
+  linked to the bot: the request (`runner-restart`, the owner's own sessions only) goes to the
+  link that speaks for that runner process as a `spawn-control` `restart-runner` (spawn protocol
+  9; an older runner is told to be too old, and the answer points to `/restart_runner`), with
+  `when` and who asked, for the runner's log. `idle` is `/restart_runner`'s path; `now` takes the
+  restart at once: it stops every session as on SIGTERM (claude may finish its turn within the
+  stop timeout, then is ended; the cut turn is offered once it is back) a moment after the answer
+  goes out (`setImmediate`), so a session restarting its own runner gets its answer first. The
+  tool is listed with the extensions' tools (`ownerTools` in the `extensions` answer), so only
+  the sessions that may use it see it.
 - **`/clear`** starts claude again without `--resume`: the state's session id is dropped and claude
   starts a new conversation. The session keeps its name, identity, topic (see **Where the
   transcript goes**), roles and folder; what

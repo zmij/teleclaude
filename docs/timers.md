@@ -86,8 +86,11 @@ behind it and no session needed, in the chat (and topic) of the run that set it.
 `tc.invocation.timer` has its `id`, `name`, `note`, `data`, `scheduled` and `fired` (ISO times),
 `late` when it was, and for a recurring one `recurring` (`cron`, `timezone`, `next`). A run of
 kind `timer` may make the calls a job may ([What a job may do](jobs.md#what-a-job-may-do)), and set
-more timers. The program is looked up by its name in the config when the timer fires: one you
-removed from the config by then loses the timer, and the bot tells you.
+more timers. A command's timer run may also edit a message a run of the same command sent with
+buttons and give it new ones, such as a game card with a countdown: they stay the buttons of the
+person whose run sent the card ([Timers](commands.md#timers) has the rule). The program is looked
+up by its name in the config when the timer fires: one you removed from the config by then loses
+the timer, and the bot tells you.
 
 ```js
 await run({

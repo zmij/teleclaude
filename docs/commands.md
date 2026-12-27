@@ -144,7 +144,8 @@ How it works for them:
 - **Buttons** a run sends for them are theirs to press: a press by that person runs the command
   again. Nobody else without access may press them (in a group, people with access still may).
   Buttons a run puts on a message by editing it, or on an ephemeral one, are theirs in their
-  private chat only. That is `presses: starter`, the default.
+  private chat only; those a [timer run](#timers) puts back on its command's own message stay the
+  person's whose run sent it. That is `presses: starter`, the default.
 - **`presses: any`** (a code command with `access: any` only; refused anywhere else when the config
   loads) is for group games: anyone in a chat the command may be used in (`where`) may press its
   runs' buttons, never other bots. A press runs the command as the presser: `tc.invocation.user`
@@ -621,7 +622,13 @@ switchboard's store; when it fires, the command runs again with kind `timer`, as
 person behind it, in the chat (and topic) of the run that set it. `tc.invocation.timer` has its
 `id`, `name`, `note`, `data` (any JSON up to 16 KiB the run kept with it), `scheduled`, `fired`,
 `late` and `recurring`. A timer run may make the calls a [job](jobs.md#what-a-job-may-do) may: no
-buttons, prompts or dialogues. `tc.timers.list()` and `tc.timers.cancel({id} or {name})` see the
+buttons, prompts or dialogues, but for one case: it may `tc.edit` a message in its chat that a run
+of the same command sent with buttons, and give it new ones (a game card with a countdown, edited
+each tick). The new buttons take over the old ones' person and command: they stay the person's
+whose run sent the message, and presses on them follow `presses` as on the first ones. Buttons
+under any other message (another command's, a session's, one that never had buttons) are refused,
+as are new messages with buttons; text-only edits and `removeButtons` work under any of the bot's
+messages. `tc.timers.list()` and `tc.timers.cancel({id} or {name})` see the
 command's own timers only. A `route` hands the timer to a session or role instead, as a timer
 message. Each answers `{summary, timer, replaced, cancelled, timers}`. Inline queries (kind
 `inline`) and pick runs set none, nor an `inline-chosen` run of a result without buttons. The runs

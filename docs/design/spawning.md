@@ -237,6 +237,11 @@ exchange, behind spawn protocol 5 (a runner that declares less is told to be too
     claude at once, removes its state file once it stopped, and keeps its folder (a leftover for
     `/spawn clean` when the runner made it; [Cleanup](#cleanup)). It answers with the spawn's id (`ended`), and the switchboard drops
     whom the spawn was for (`spawn_work`) and closes the spawn's topic.
+- `spawn-control` `{name, action: "restart-runner", when, by}` (spawn protocol 9; the
+  `runner_restart` tool, not this dialogue) restarts the whole runner, whichever of its sessions
+  `name` names: `when: idle` as `/restart_runner`, `now` at once
+  ([the runner's restart](headless-runner.md)). It answers `{ok, restart}`, `restart` being `now`,
+  `later` (once every session is idle) or `stopping` (it was already).
 
 ## Streaming
 

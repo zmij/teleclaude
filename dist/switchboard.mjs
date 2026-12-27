@@ -40117,17 +40117,8 @@ function apiCall(action, chatId3) {
       return { method: "unpinAllGeneralForumTopicMessages", params: chat };
     case "topic-icons":
       return { method: "getForumTopicIconStickers", params: {} };
-    case "bot-topic-settings":
-      return {
-        method: "setMySettings",
-        params: {
-          ...action.hasTopics !== void 0 && { has_topics_enabled: action.hasTopics },
-          ...action.usersCreateTopics !== void 0 && {
-            allows_users_to_create_topics: action.usersCreateTopics
-          },
-          ...action.sidebar !== void 0 && { has_topic_sidebar: action.sidebar }
-        }
-      };
+    // bot-topic-settings has none here: it goes through TelegramPort.setMySettings,
+    // which sends the bot's other settings with it.
     case "pin":
       return {
         method: "pinChatMessage",
@@ -41916,6 +41907,7 @@ var SPAWN_CONTROL_PROTOCOL = 5;
 var SPAWN_CLEAN_PROTOCOL = 6;
 var SPAWN_CUSTODY_PROTOCOL = 7;
 var SPAWN_LOGIN_PROTOCOL = 8;
+var SPAWN_RESTART_PROTOCOL = 9;
 var SPAWN_RESUME = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 var SPAWN_LIFETIMES = ["persistent", "transient"];
 var SPAWN_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -42447,10 +42439,15 @@ function parseSpawnControlAnswer(value) {
   if (ended !== void 0 && (typeof ended !== "string" || !SPAWN_ID.test(ended))) {
     throw new Error("ended must be a spawn's id");
   }
+  const restart = answer2.restart;
+  if (restart !== void 0 && restart !== "now" && restart !== "later" && restart !== "stopping") {
+    throw new Error("restart must be now, later or stopping");
+  }
   return {
     ok: answer2.ok,
     ...reason !== void 0 && { reason },
-    ...ended !== void 0 && { ended }
+    ...ended !== void 0 && { ended },
+    ...restart !== void 0 && { restart }
   };
 }
 __name(parseSpawnControlAnswer, "parseSpawnControlAnswer");
@@ -43512,6 +43509,7 @@ var BOT_PROFILE_ACTIONS = ["get", "set"];
 var BOT_PROFILE_LIMITS = { name: 64, description: 512, shortDescription: 120 };
 var INLINE_ACTIONS = ["status", "on", "off"];
 var MAX_EXTENSION_INPUT = 256 * 1024;
+var RUNNER_RESTART_WHEN = ["idle", "now"];
 var REMOTE_USER = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 var REMOTE_HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 function parseSessionFiles(files) {
@@ -44409,6 +44407,22 @@ function parseRequestKind(record4) {
         }
       }
       return { id, type, sessionId, from: from.trim(), to: to.trim() };
+    }
+    case "runner-restart": {
+      const { session, when: when4 } = record4;
+      if (session !== void 0 && (typeof session !== "string" || session.trim() === "" || session.length > 128)) {
+        throw new ProtocolError("session must name a session: its name or identity");
+      }
+      if (!RUNNER_RESTART_WHEN.includes(when4)) {
+        throw new ProtocolError(`when must be one of ${RUNNER_RESTART_WHEN.join(", ")}`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...typeof session === "string" && { session: session.trim() },
+        when: when4
+      };
     }
     case "extensions":
       return { id, type, sessionId };
@@ -46347,6 +46361,7 @@ var SwitchboardConnection = class _SwitchboardConnection {
         ...message.handedOff !== void 0 && { handedOff: message.handedOff },
         ...message.refusal !== void 0 && { refusal: message.refusal },
         ...message.spawn !== void 0 && { spawn: message.spawn },
+        ...message.runnerRestart !== void 0 && { runnerRestart: message.runnerRestart },
         ...message.health !== void 0 && { health: message.health },
         ...message.metrics !== void 0 && { metrics: message.metrics },
         ...message.tags !== void 0 && { tags: message.tags },
@@ -49553,6 +49568,16 @@ Confirm within ${Math.round(this.#timeout() / 6e4)} minutes, or it is dropped.`;
       }
       await telegram.setChatPhoto(chatId3 ?? 0, action.path);
       return { summary: "chat photo changed" };
+    }
+    if (action.kind === "bot-topic-settings") {
+      await telegram.setMySettings({
+        ...action.hasTopics !== void 0 && { hasTopics: action.hasTopics },
+        ...action.usersCreateTopics !== void 0 && {
+          usersCreateTopics: action.usersCreateTopics
+        },
+        ...action.sidebar !== void 0 && { topicSidebar: action.sidebar }
+      });
+      return { summary: "Change the bot's private-chat topic settings: done" };
     }
     const call = apiCall(action, chatId3 ?? 0);
     if (call === void 0) {
@@ -60524,9 +60549,11 @@ var SpawnQueries = class {
   }
   /** The owner's control of one of a runner's sessions (protocol 5), and what it did. */
   async control(link, control) {
-    const needs = control.action === "clean" ? SPAWN_CLEAN_PROTOCOL : SPAWN_CONTROL_PROTOCOL;
+    const needs = control.action === "clean" ? SPAWN_CLEAN_PROTOCOL : control.action === "restart-runner" ? SPAWN_RESTART_PROTOCOL : SPAWN_CONTROL_PROTOCOL;
     if ((link.spawnProtocol ?? 1) < needs) {
-      throw new Error(`${link.name}'s runner is too old for this: update it`);
+      throw new Error(
+        control.action === "restart-runner" ? `${link.name}'s runner runs an older teleclaude, which takes no restart from a tool: send /restart_runner in its topic, or restart its service` : `${link.name}'s runner is too old for this: update it`
+      );
     }
     const waitMs = control.action === "clean" ? this.#deps.resolveMs ?? SPAWN_RESOLVE_MS : this.#queryMs;
     return parseSpawnControlAnswer(await this.#ask(link, { control }, waitMs));
@@ -61964,7 +61991,8 @@ var CodeCommands = class {
       if (target.card === void 0 && !JOB_RUN_CALLS.includes(call)) {
         throw new CallError(`${call} is not for ${runs}: no person started the run`);
       }
-      for (const key of call === "inline" ? [] : ["buttons", "forceReply", "ephemeral"]) {
+      const keys = call === "inline" ? [] : call === "edit" && invocation.kind === "timer" ? ["forceReply", "ephemeral"] : ["buttons", "forceReply", "ephemeral"];
+      for (const key of keys) {
         if (args[key] !== void 0 && args[key] !== false) {
           throw new CallError(`${key} is not for ${runs}: no person started the run`);
         }
@@ -62045,7 +62073,8 @@ var CodeCommands = class {
           ...args.text !== void 0 && { text: requireText(args.text, "text", 4096) },
           ...formatOf2(args),
           ...buttonsOf(name, args),
-          ...args.removeButtons === true && { removeButtons: true }
+          ...args.removeButtons === true && { removeButtons: true },
+          ...invocation.kind === "timer" && args.buttons !== void 0 && { inheritFrom: name }
         });
         return { summary };
       }
@@ -64048,6 +64077,10 @@ async function inlineCommand(args, context) {
   }
 }
 __name(inlineCommand, "inlineCommand");
+function handlerCount(count5) {
+  return `${count5} inline handler${count5 === 1 ? "" : "s"}`;
+}
+__name(handlerCount, "handlerCount");
 function describeInline(bot, changed, keywords) {
   const on = bot.supportsInlineQueries === true;
   const state = `Inline mode is ${on ? "on" : "off"}`;
@@ -64064,6 +64097,9 @@ function describeInline(bot, changed, keywords) {
     }
   } else {
     lines.push(`Keywords: ${keywords.map((keyword) => `@${bot.username} ${keyword}`).join(", ")}.`);
+    if (!on) {
+      lines.push(`${handlerCount(keywords.length)} configured; /inline on turns it on.`);
+    }
   }
   return lines.join("\n");
 }
@@ -66323,6 +66359,46 @@ function parseGenerationStopped(raw) {
   };
 }
 __name(parseGenerationStopped, "parseGenerationStopped");
+var MIRRORED_SETTINGS = [
+  "supports_inline_queries",
+  "inline_query_placeholder",
+  "needs_inline_query_location",
+  "can_join_groups",
+  "can_read_all_group_messages",
+  "can_connect_to_business",
+  "can_manage_bots",
+  "supports_guest_queries",
+  "supports_join_request_queries",
+  "has_topics_enabled",
+  "allows_users_to_create_topics",
+  "has_topic_sidebar"
+];
+function mySettingsParams(me, change, inlineFeedback) {
+  const params = {};
+  for (const key of MIRRORED_SETTINGS) {
+    const value = me[key];
+    if (typeof value === "boolean" || typeof value === "string" && value !== "") {
+      params[key] = value;
+    }
+  }
+  const feedback = change.inlineFeedback ?? inlineFeedback;
+  return {
+    ...params,
+    ...feedback !== void 0 && { inline_feedback_share_denominator: feedback },
+    ...change.supportsInlineQueries !== void 0 && {
+      supports_inline_queries: change.supportsInlineQueries
+    },
+    ...change.inlineQueryPlaceholder !== void 0 && {
+      inline_query_placeholder: change.inlineQueryPlaceholder
+    },
+    ...change.hasTopics !== void 0 && { has_topics_enabled: change.hasTopics },
+    ...change.usersCreateTopics !== void 0 && {
+      allows_users_to_create_topics: change.usersCreateTopics
+    },
+    ...change.topicSidebar !== void 0 && { has_topic_sidebar: change.topicSidebar }
+  };
+}
+__name(mySettingsParams, "mySettingsParams");
 var Telegram = class {
   static {
     __name(this, "Telegram");
@@ -66339,6 +66415,10 @@ var Telegram = class {
   #webhook;
   /** Updates handed over from outside the long poll, while a bot runs. */
   #handed;
+  /** The inline feedback share the switchboard last set: getMe doesn't report it. */
+  #inlineFeedback;
+  /** setMySettings calls, one after another. */
+  #settingsQueue = Promise.resolve();
   #environment;
   /** Where every call and file download goes (`telegram.api-root`): Telegram's, or a router's. */
   #apiRoot;
@@ -66726,18 +66806,17 @@ var Telegram = class {
       }
     };
   }
-  async setMySettings(settings) {
-    await this.callApi("setMySettings", {
-      ...settings.supportsInlineQueries !== void 0 && {
-        supports_inline_queries: settings.supportsInlineQueries
-      },
-      ...settings.inlineQueryPlaceholder !== void 0 && {
-        inline_query_placeholder: settings.inlineQueryPlaceholder
-      },
-      ...settings.inlineFeedback !== void 0 && {
-        inline_feedback_share_denominator: settings.inlineFeedback
+  setMySettings(settings) {
+    const run4 = this.#settingsQueue.then(async () => {
+      const me = await this.#api.getMe();
+      await this.callApi("setMySettings", mySettingsParams(me, settings, this.#inlineFeedback));
+      if (settings.inlineFeedback !== void 0) {
+        this.#inlineFeedback = settings.inlineFeedback;
       }
     });
+    this.#settingsQueue = run4.catch(() => {
+    });
+    return run4;
   }
   async describeGroup(chatId3, botId) {
     const [chat, member] = await Promise.all([
@@ -83498,6 +83577,7 @@ var RULES = {
   inline: refuse(`inline ${OWNER_ONLY2}`),
   "bot-profile": refuse(`bot-profile ${OWNER_ONLY2}`),
   handoff: refuse(`handoff ${OWNER_ONLY2}`),
+  "runner-restart": refuse(`runner restarts ${OWNER_ONLY2}`),
   "all-watch": refuse(`all-watch ${OWNER_ONLY2}`),
   "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY2}`),
   // Its own jobs only, owned by the sandbox (its creator): the switchboard scopes them, and the
@@ -84949,7 +85029,8 @@ var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "bot-profile",
   "handoff",
   "all-watch",
-  "runtime-settings"
+  "runtime-settings",
+  "runner-restart"
 ]);
 var SANDBOX_DENIED_TOOLS = [
   "access",
@@ -84968,6 +85049,7 @@ var SANDBOX_DENIED_TOOLS = [
   "manage_members",
   "manage_topics",
   "restart",
+  "runner_restart",
   "secret_link",
   "spawn",
   "sticker_create",
@@ -84986,6 +85068,7 @@ var SANDBOX_DENIED_TOOLS = [
   "github_app_use",
   "github_post_approve"
 ].map((tool) => `mcp__teleclaude__${tool}`);
+var OWNER_TOOLS = ["runner_restart"];
 var SANDBOX_OFFLINE_REPLY = "Your sandbox session is offline right now. Your messages are kept for it and reach it when it is back.";
 function sandboxOwner(profile) {
   return `sandbox:${profile}`;
@@ -91370,12 +91453,14 @@ var SwitchboardServer = class {
           const listed = hosted?.list() ?? { tools: [], skill: "", extensions: [] };
           const sandboxed = this.#sandboxOf(sessionId) !== void 0 && this.#options.sandboxes !== void 0;
           const settings = this.settingsRights(sessionId);
+          const ownerTools = ownerLevel && this.#sandboxOf(sessionId) === void 0 ? [...OWNER_TOOLS] : [];
           this.#write(connection, {
             type: "response",
             id,
             ok: true,
             extensions: {
               ...listed,
+              ...ownerTools.length > 0 && { ownerTools },
               tools: listed.tools.filter(
                 (tool) => (ownerLevel || hosted?.ownerTool?.(tool.name) !== true) && (sandboxed ? !this.#sandboxRefusesTool(sessionId, tool.name) : settings || hosted?.settingsTool?.(tool.name) !== true)
               )
@@ -92054,6 +92139,9 @@ var SwitchboardServer = class {
         return;
       case "spawn":
         await this.#spawn(connection, request);
+        return;
+      case "runner-restart":
+        await this.#runnerRestart(connection, request);
         return;
       case "part-call": {
         void this.#channel.fromRunner(connection, sessionId, request).then(
@@ -94328,6 +94416,107 @@ var SwitchboardServer = class {
       return;
     }
     this.#write(connection, { type: "response", id, ok: true, spawn: result.spawn });
+  }
+  /**
+   * A session asks a runner to restart in its own place (the `runner_restart` tool): the runner
+   * of the session it names, else its own; `idle` as `/restart_runner`, `now` at once. Owner's
+   * own sessions only (#gate refuses untrusted OS users; the sandbox policy, sandboxes); carried
+   * over the runner's link as a `spawn-control` `restart-runner` (spawn protocol 9).
+   */
+  async #runnerRestart(connection, request) {
+    const { id, sessionId, when: when4 } = request;
+    const refuse2 = /* @__PURE__ */ __name((message) => this.#respond(connection, id, "runner-restart-failed", message), "refuse");
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+      return;
+    }
+    if (!this.#ownerLevel(connection) || this.#sandboxOf(sessionId) !== void 0) {
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "restarting a runner is for the owner's own sessions"
+      );
+      return;
+    }
+    let target;
+    if (request.session === void 0) {
+      target = { sessionId, name: this.#sessionName(sessionId) };
+    } else {
+      const found = this.#findPeer(request.session);
+      if (found.kind === "unknown") {
+        refuse2(
+          `no session ${JSON.stringify(request.session)} on this bot; known: ${describeCandidates(found.candidates)}`
+        );
+        return;
+      }
+      if (found.kind === "ambiguous") {
+        refuse2(
+          `more than one session is called ${JSON.stringify(request.session)}; name it by identity: ${describeCandidates(found.candidates)}`
+        );
+        return;
+      }
+      if (found.kind === "away") {
+        refuse2(`${found.target.name} is not attached now: its runner, if it has one, is not known`);
+        return;
+      }
+      target = { sessionId: found.target.sessionId, name: found.target.name };
+    }
+    if (this.#sandboxSessions.has(target.sessionId)) {
+      refuse2(
+        `${target.name} is a sandbox session: its runner (teleclaude run --sandbox) restarts on SIGUSR2, not through this tool`
+      );
+      return;
+    }
+    const link = this.#runnerQueryLink(target.sessionId);
+    if (link === void 0) {
+      refuse2(
+        `${target.name} is not run by a runner (teleclaude run), so there is no runner to restart`
+      );
+      return;
+    }
+    const self = this.#runnerQueryLink(sessionId)?.connection === link.connection;
+    const asker = this.#sessionName(sessionId);
+    let answer2;
+    try {
+      answer2 = await this.#queries.control(link, {
+        name: target.name,
+        action: "restart-runner",
+        when: when4,
+        by: `session ${asker}`
+      });
+    } catch (error2) {
+      refuse2(error2.message.slice(0, 300));
+      return;
+    }
+    if (!answer2.ok || answer2.restart === void 0) {
+      refuse2(answer2.reason ?? `${link.name}'s runner did not restart`);
+      return;
+    }
+    this.#log(
+      `session ${sessionId} asked runner ${link.name} to restart (when ${when4}): ${answer2.restart}`
+    );
+    this.#write(connection, {
+      type: "response",
+      id,
+      ok: true,
+      runnerRestart: { runner: link.name, session: target.name, self, outcome: answer2.restart }
+    });
+  }
+  /**
+   * The link a runner's queries and controls go to for a session it runs: the one that speaks
+   * for its runner process (its own session's link, else its own link); none when no runner
+   * runs the session.
+   */
+  #runnerQueryLink(sessionId) {
+    if (!this.#runners.has(sessionId)) {
+      return void 0;
+    }
+    const links = this.#channelLinks();
+    const instance = links.find((link) => link.hosted === sessionId)?.instance;
+    return this.spawnQueryLinks().find(
+      (link) => link.hosted === sessionId || instance !== void 0 && links.find((candidate) => candidate.hosted === link.hosted)?.instance === instance
+    );
   }
   /**
    * The owner's spawn (docs/design/spawning.md): carries it to the runner of
@@ -97667,6 +97856,8 @@ function doneText(entry, action, model) {
       return `\u{1F5D1} ${name} ended: its topic is closed, its folder ${code4(short2(entry.folder))} stays; /spawn clean removes it.`;
     case "clean":
       return `\u{1F9F9} ${name}'s folder is removed.`;
+    case "restart-runner":
+      return `\u21BB ${name}'s runner restarts.`;
   }
 }
 __name(doneText, "doneText");
@@ -99618,6 +99809,8 @@ function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg") {
       "-y",
       "-t",
       String(MAX_VIDEO_STICKER_SECONDS),
+      // ffmpeg's own VP9 decoder drops a WebM's alpha plane: decode with libvpx to keep it.
+      ...input.toLowerCase().endsWith(".webm") ? ["-c:v", "libvpx-vp9"] : [],
       "-i",
       input,
       "-t",
@@ -105169,6 +105362,25 @@ var MessageStore = class _MessageStore {
       "UPDATE buttons SET removed_at = ? WHERE chat_id = ? AND message_id = ? AND ephemeral = ? AND removed_at IS NULL"
     ).run(at, chatId3, messageId, ephemeral ? 1 : 0);
   }
+  /**
+   * Whose a code command's buttons under a message (not an ephemeral one) are:
+   * the person of the run that sent them, from the newest callback button of
+   * `command` with one recorded, whether or not it is still there. Only a
+   * command's run records that person (docs/commands.md#timers); undefined
+   * when no run of `command` sent buttons under the message.
+   */
+  codeButtonsStarter(chatId3, messageId, command) {
+    const rows = this.#db.prepare(
+      `SELECT label, who FROM buttons
+         WHERE chat_id = ? AND message_id = ? AND ephemeral = 0 AND kind = 'callback'
+           AND who LIKE 'user:%'
+         ORDER BY id DESC`
+    ).all(chatId3, messageId);
+    const own = rows.find(
+      (row) => row.label !== null && parseCodeButtonLabel(row.label)?.command === command
+    );
+    return own === void 0 ? void 0 : Number(own.who.slice(5));
+  }
   /** The buttons under a message, in order (texts), and whether they were removed. */
   buttonsOn(chatId3, messageId, ephemeral) {
     const rows = this.#db.prepare(
@@ -109283,7 +109495,7 @@ async function startSwitchboard(deps) {
         return false;
       }
       try {
-        await deps.telegram.callApi("setMySettings", { has_topics_enabled: true });
+        await deps.telegram.setMySettings({ hasTopics: true });
       } catch (error2) {
         enableFailedAt = now();
         log2(`turning on topics in private chats failed: ${error2.message}`);
@@ -110215,7 +110427,8 @@ async function startSwitchboard(deps) {
         false,
         Date.now(),
         request.who,
-        appButtonsIn(chatId3, own.threadId)
+        appButtonsIn(chatId3, own.threadId),
+        request.starter
       );
     }
     const markup = created !== void 0 ? { reply_markup: created.keyboard } : request.removeButtons === true ? { reply_markup: { inline_keyboard: [] } } : {};
@@ -114919,13 +115132,25 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           ...styled.fallback !== void 0 && { note: styled.fallback }
         };
       }, "send"),
-      edit: /* @__PURE__ */ __name(async (target, messageId, options) => (await editOwn(target.chatId, {
-        messageId,
-        ...options.text !== void 0 && { text: options.text },
-        ...options.format !== void 0 && { format: options.format },
-        ...options.buttons !== void 0 && { buttons: options.buttons },
-        ...options.removeButtons === true && { removeButtons: true }
-      })).summary, "edit"),
+      edit: /* @__PURE__ */ __name(async (target, messageId, options) => {
+        let starter;
+        if (options.inheritFrom !== void 0 && options.buttons !== void 0) {
+          starter = store.codeButtonsStarter(target.chatId, messageId, options.inheritFrom);
+          if (starter === void 0) {
+            throw new Error(
+              `#${messageId} has no buttons a run of /${options.inheritFrom} sent: a timer run puts buttons only under its command's own messages, for the person whose run sent them`
+            );
+          }
+        }
+        return (await editOwn(target.chatId, {
+          messageId,
+          ...options.text !== void 0 && { text: options.text },
+          ...options.format !== void 0 && { format: options.format },
+          ...options.buttons !== void 0 && { buttons: options.buttons },
+          ...options.removeButtons === true && { removeButtons: true },
+          ...starter !== void 0 && { starter }
+        })).summary;
+      }, "edit"),
       react: /* @__PURE__ */ __name((target, messageId, emoji) => setReaction(target.chatId, messageId, emoji, false), "react"),
       media: /* @__PURE__ */ __name(async (target, files, options) => {
         const captioned = options.caption === void 0 ? void 0 : formatFor(options.caption, options.format);
@@ -116883,8 +117108,20 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       },
       ...inlineConfig.feedback !== void 0 && { inlineFeedback: inlineConfig.feedback }
     };
+    const handlers = inlineConfig.handlers.size;
     (Object.keys(settings).length === 0 ? Promise.resolve() : telegram.setMySettings(settings)).catch((error2) => {
       events.warn("inline.settings_failed", "the inline settings could not be applied", {
+        error: error2.message
+      });
+    }).then(() => telegram.describeBot()).then((me) => {
+      const on = me.supportsInlineQueries === true;
+      events.info(
+        "inline.state",
+        on ? "inline mode is on" : "inline mode is off; /inline on (or the inline tool) turns it on",
+        { on, handlers }
+      );
+    }).catch((error2) => {
+      events.warn("inline.state_failed", "the inline mode could not be read", {
         error: error2.message
       });
     });
