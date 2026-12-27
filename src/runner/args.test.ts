@@ -155,6 +155,46 @@ describe("parseArgs", () => {
     expect(parseArgs(["jobs", "now"])).toMatchObject({ kind: "error" });
   });
 
+  it("parses jobs create, update and remove", () => {
+    expect(
+      parseArgs([
+        "jobs",
+        "create",
+        "digest-chat",
+        "--schedule",
+        "0 9 * * *",
+        "--program=job:digest",
+        "--chat=-100",
+        "--bot=my_bot",
+      ]),
+    ).toEqual({
+      kind: "jobs",
+      bot: "my_bot",
+      action: {
+        kind: "create",
+        name: "digest-chat",
+        spec: { schedule: "0 9 * * *", program: { kind: "job", name: "digest" }, chatId: -100 },
+      },
+    });
+    expect(parseArgs(["jobs", "update", "d", "--timezone=UTC"])).toEqual({
+      kind: "jobs",
+      action: { kind: "update", name: "d", patch: { timezone: "UTC" } },
+    });
+    expect(parseArgs(["jobs", "remove", "d"])).toEqual({
+      kind: "jobs",
+      action: { kind: "remove", name: "d" },
+    });
+    expect(parseArgs(["jobs", "create", "d", "--schedule=0 9 * * *"])).toMatchObject({
+      kind: "error",
+      message: expect.stringMatching(/program is required/),
+    });
+    expect(parseArgs(["jobs", "remove", "d", "--schedule=1 * * * *"])).toMatchObject({
+      kind: "error",
+    });
+    expect(parseArgs(["jobs", "--schedule=1 * * * *"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["jobs", "create", "d", "--chat=abc"])).toMatchObject({ kind: "error" });
+  });
+
   it("parses settings and settings save, with --bot and --yes", () => {
     expect(parseArgs(["settings"])).toEqual({ kind: "settings", settings: { action: "list" } });
     expect(parseArgs(["settings", "--bot=my_bot"])).toEqual({

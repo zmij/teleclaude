@@ -617,7 +617,32 @@ ${extra}`);
       });
       expect(job("mine", `schedule: "0 9 * * *", ${handler}`)).not.toHaveProperty("chatId");
       expect(bot("")?.jobs).toBeUndefined();
+      // The jail's opt-out, and the program's declared calls and chats.
+      expect(
+        job(
+          "boxed",
+          `schedule: "0 9 * * *", unjailed: false, capabilities: { calls: [send, timer], chats: [-1001, owner] }, ${handler}`,
+        ),
+      ).toMatchObject({
+        unjailed: false,
+        code: { capabilities: { calls: ["send", "timer"], chats: [-1001, "owner"] } },
+      });
       const refused: [string, string, RegExp][] = [
+        [
+          "a",
+          `schedule: "7 * * * *", unjailed: yes please, ${handler}`,
+          /unjailed must be true or false/,
+        ],
+        [
+          "a",
+          `schedule: "7 * * * *", capabilities: { calls: [fly] }, ${handler}`,
+          /calls must list/,
+        ],
+        [
+          "a",
+          `schedule: "7 * * * *", capabilities: { calls: [send], chats: [me] }, ${handler}`,
+          /chats must list chat ids/,
+        ],
         ["a", handler, /jobs\.a\.schedule is required/],
         ["a", `schedule: "7 * * *", ${handler}`, /jobs\.a\.schedule: .*five fields/],
         ["a", `schedule: "7 * * * *", timezone: Nowhere, ${handler}`, /not a time zone/],

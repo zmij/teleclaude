@@ -6828,6 +6828,98 @@ lines.on("line", async (line) => {
       expect(telegram.sent.at(-1)?.text).toContain("last: 2026-12-17 16:07 UTC, ok");
     });
 
+    it("runs a job made at runtime over IPC: the config's program, in its own chat, listed as the store's", async () => {
+      await restartWithJob(at - 2 * 3_600_000);
+      const made = await request({
+        type: "jobs",
+        sessionId: "ctl",
+        action: {
+          kind: "create",
+          name: "extra",
+          spec: {
+            schedule: "7 * * * *",
+            timezone: "UTC",
+            program: { kind: "job", name: "hourly" },
+          },
+        },
+      });
+      expect(made.jobs?.changed).toBe("Made job extra: 7 * * * *, runs job:hourly.");
+      expect(made.jobs?.jobs.find((job) => job.name === "extra")).toMatchObject({
+        source: "store",
+        program: "job:hourly",
+        madeBy: "a terminal",
+      });
+      await expect(
+        request({
+          type: "jobs",
+          sessionId: "ctl",
+          action: {
+            kind: "create",
+            name: "hourly",
+            spec: { schedule: "7 * * * *", program: { kind: "job", name: "hourly" } },
+          },
+        }),
+      ).rejects.toThrow(/config's jobs win/);
+      // A restart in the minute both are due: the config's job posts to its group, the made one
+      // to the owner's chat (its default).
+      await restartWithJob(at);
+      await vi.waitFor(() => expect(posts()).toHaveLength(2), { timeout: 10_000 });
+      expect(
+        posts()
+          .map((post) => post.chatId)
+          .sort(),
+      ).toEqual([GROUP, OWNER].sort());
+      const removed = await request({
+        type: "jobs",
+        sessionId: "ctl",
+        action: { kind: "remove", name: "extra" },
+      });
+      expect(removed.jobs?.jobs.map((job) => job.name)).toEqual(["hourly"]);
+    });
+
+    it("runs a config job that says unjailed: false as before while there is no jail", async () => {
+      await restartWithJob(at);
+      await vi.waitFor(() => expect(posts()).toHaveLength(1), { timeout: 10_000 });
+      await switchboard.stop();
+      const jobDir = path.join(dir, "job");
+      switchboard = await startSwitchboard({
+        bot: {
+          ...bot,
+          jobs: new Map([
+            [
+              "hourly",
+              {
+                schedule: parseSchedule("7 * * * *", "UTC"),
+                unjailed: false,
+                code: {
+                  handler: { type: "code" as const, dir: jobDir, run: "job.mjs", args: [] },
+                  access: "owner" as const,
+                  limits: { rate: { count: 10, windowMs: 60_000 }, timeoutMs: 20_000 },
+                },
+              },
+            ],
+          ]),
+        },
+        telegram,
+        store,
+        socketPath,
+        commandsDir: path.join(dir, "commands"),
+        now: () => at + 3_600_000,
+        log: () => {},
+      });
+      const listed = await request({ type: "jobs", sessionId: "ctl" });
+      expect(listed.jobs?.jobs).toEqual([
+        expect.objectContaining({
+          name: "hourly",
+          owner: "operator",
+          unjailed: false,
+        }),
+      ]);
+      expect(listed.jobs?.jobs[0]?.problem).toBeUndefined();
+      // Its 17:07 turn runs: no jail checks until there is a jail.
+      await vi.waitFor(() => expect(posts()).toHaveLength(2), { timeout: 10_000 });
+    });
+
     it("keeps a sticker a job sent from a pack in history, with its topic and reply", async () => {
       telegram.apiResults.set("getStickerSet", {
         name: "cats_by_test_bot",

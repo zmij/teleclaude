@@ -74,9 +74,29 @@ export interface TimerFireSkipped {
   skipped: string;
 }
 
+/** A job the clock keeps time for: the config's, or one made at runtime (`source: store`). */
+export interface ClockJob {
+  schedule: Schedule;
+  chatId?: number;
+  threadId?: number;
+  /** Made at runtime and kept in the store (docs/jobs.md#jobs-made-at-runtime). */
+  source?: "store";
+  /** A store job's program (`job:<name>`), and who made it, for `jobs`. */
+  program?: string;
+  madeBy?: string;
+  /** Whose it is (`ownerKey`); unset: the operator's. Whether it runs outside the jail. */
+  owner?: string;
+  unjailed?: boolean;
+  /** When it was made or last changed (ms): no turn due before then runs. */
+  since?: number;
+}
+
 export interface JobClockDeps {
-  /** Each job's schedule, and the chat it posts to (for the log), by name. */
-  jobs: ReadonlyMap<string, { schedule: Schedule; chatId?: number; threadId?: number }>;
+  /**
+   * Each job's schedule, and the chat it posts to (for the log), by name. Read at each wake:
+   * jobs made at runtime are added and removed in it (then `rescheduled`).
+   */
+  jobs: ReadonlyMap<string, ClockJob>;
   /** Runs a job for the minute that started at `scheduled`; resolves once it ended. */
   run: (name: string, scheduled: number) => Promise<RunOutcome>;
   /** The minute (its start) each job last ran for, kept across restarts. */
@@ -164,6 +184,11 @@ export class JobClock {
     this.#cancel?.();
   }
 
+  /** A job made at runtime was removed: one of the same name made later starts afresh. */
+  forget(name: string): void {
+    this.#failing.delete(name);
+  }
+
   /**
    * The jobs as `jobs` lists them (docs/jobs.md#listing-jobs): each one's
    * schedule, next run, last run and its outcome, last skipped turn.
@@ -176,7 +201,7 @@ export class JobClock {
       const record = this.#deps.runs.record?.(name);
       const lastDue = record?.due ?? this.#deps.runs.lastRun(name);
       // This minute counts while its run hasn't started yet.
-      const due = nextDue(job.schedule, minute);
+      const due = nextDue(job.schedule, Math.max(minute, job.since ?? 0));
       const next = due === minute && lastDue === due ? nextDue(job.schedule, due + MINUTE_MS) : due;
       const running = this.#running.has(name);
       const view: JobView = {
@@ -187,6 +212,11 @@ export class JobClock {
         ...(job.threadId !== undefined && { threadId: job.threadId }),
         ...(next !== undefined && { next: iso(next) }),
         ...(this.#failing.has(name) && { failing: true }),
+        ...(job.source !== undefined && { source: job.source }),
+        ...(job.program !== undefined && { program: job.program }),
+        ...(job.madeBy !== undefined && { madeBy: job.madeBy }),
+        ...(job.owner !== undefined && { owner: job.owner }),
+        ...(job.unjailed !== undefined && { unjailed: job.unjailed }),
       };
       if (lastDue !== undefined) {
         view.last = {
@@ -216,7 +246,7 @@ export class JobClock {
     );
     for (const [name, job] of this.#deps.jobs) {
       // This minute counts when its run hasn't started yet: the clock starts it now.
-      const due = nextDue(job.schedule, minute);
+      const due = nextDue(job.schedule, Math.max(minute, job.since ?? 0));
       const next =
         due === minute && this.#deps.runs.lastRun(name) === due
           ? nextDue(job.schedule, due + MINUTE_MS)
@@ -271,7 +301,8 @@ export class JobClock {
       this.#seen = minute;
       for (const [name, job] of this.#deps.jobs) {
         const due = this.#latestDue(job.schedule, from, minute);
-        if (due === undefined) {
+        // A job made (or changed) at runtime has no turns from before it was.
+        if (due === undefined || (job.since !== undefined && due < job.since)) {
           continue;
         }
         const last = this.#deps.runs.lastRun(name);

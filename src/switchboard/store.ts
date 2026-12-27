@@ -121,6 +121,7 @@ import {
   StickerStashStore,
 } from "./sticker-store.js";
 import { BASELINE_SCHEMA, BASELINE_VERSION } from "./store-baseline.js";
+import { STORE_JOBS_SCHEMA, StoreJobStore } from "./store-job-store.js";
 import { TIMERS_SCHEMA, TimerStore } from "./timer-store.js";
 import { WATCH_DROPPED_SCHEMA, WATCH_SCHEMA, WatchStore } from "./watch-store.js";
 
@@ -160,7 +161,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 85;
+const SCHEMA_VERSION = 86;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -913,6 +914,8 @@ export class MessageStore {
   readonly stickers: StickerSetStore;
   /** When each scheduled job last ran (docs/jobs.md). */
   readonly jobs: JobStore;
+  /** The jobs made at runtime (docs/jobs.md#jobs-made-at-runtime). */
+  readonly storeJobs: StoreJobStore;
   /** The timers sessions set (docs/timers.md). */
   readonly timers: TimerStore;
   /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
@@ -966,6 +969,7 @@ export class MessageStore {
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
     this.jobs = new JobStore(db);
+    this.storeJobs = new StoreJobStore(db);
     this.timers = new TimerStore(db);
     this.permissionGrants = new GrantStore(db);
     this.planFacts = new PlanFactStore(db);
@@ -1289,6 +1293,10 @@ export class MessageStore {
       // the switchboard holds none of it. What apps and code commands kept here is dropped,
       // not copied: the owner chose to lose it.
       db.exec("DROP TABLE IF EXISTS app_storage");
+    }
+    if (version < 86) {
+      // 85 → 86: jobs made at runtime (docs/jobs.md#jobs-made-at-runtime; store-job-store.ts).
+      db.exec(STORE_JOBS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);

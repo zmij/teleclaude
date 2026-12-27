@@ -107,6 +107,7 @@ import type {
   RestartedInvocation,
   TimerInvocation,
 } from "../shared/code-commands.js";
+import type { JobsReport } from "../shared/jobs.js";
 import type { TimerOutcome, TimerView } from "../shared/timers.js";
 import { type Kv, kvOf, openDatabase } from "./data.js";
 import { type Rooms, roomsOf } from "./rooms.js";
@@ -159,6 +160,32 @@ export interface TimerOptions {
   route?: string;
   /** Any JSON up to 16 KB, handed back when it fires (`invocation.timer.data`). */
   data?: unknown;
+}
+
+/**
+ * A job that runs this program, made at runtime (docs/jobs.md#jobs-made-at-runtime):
+ * kept in the bot's store, run by the config jobs' clock, as kind job.
+ */
+export interface JobOptions {
+  /** Lowercase letters, digits and dashes; not a name a job of the config has. */
+  name: string;
+  /** A 5-field cron expression, as the config's jobs take. */
+  schedule: string;
+  /** An IANA time zone; unset: the host's. */
+  timezone?: string;
+  /** The chat it posts to; unset: the owner's private chat. */
+  chat?: number;
+  /** The forum topic in that chat. */
+  thread?: number;
+}
+
+function jobWire(job: Partial<JobOptions>): Record<string, unknown> {
+  const { chat, thread, ...rest } = job;
+  return {
+    ...rest,
+    ...(chat !== undefined && { chatId: chat }),
+    ...(thread !== undefined && { threadId: thread }),
+  };
 }
 
 /**
@@ -433,6 +460,21 @@ export interface Client {
     cancel(timer: { id: string } | { name: string }): Promise<TimerOutcome>;
   };
   /**
+   * Jobs that run this program, made at runtime and kept in the bot's store
+   * (docs/jobs.md#jobs-made-at-runtime): the same clock and rules as the
+   * config's jobs, each with its own schedule and chat. Runs of the bot's
+   * owner only (and job and timer runs); a program makes and changes only the
+   * jobs that run itself. Each answers with the jobs that run it (and
+   * `changed`, what it did).
+   */
+  jobs: {
+    list(): Promise<JobsReport>;
+    create(job: JobOptions): Promise<JobsReport>;
+    /** The fields given replace the job's. */
+    update(job: { name: string } & Partial<Omit<JobOptions, "name">>): Promise<JobsReport>;
+    remove(name: string): Promise<JobsReport>;
+  };
+  /**
    * An app's server code only (kind app-request): answers the page's request,
    * once: `body` as JSON (default `{}`) with `status` (200, or 400, 403, 404,
    * 422 for an error the page gets as `AppError`). The page has it at once;
@@ -692,6 +734,12 @@ export function connect(
         set: (timer) => call("timer", { op: "set", timer }) as Promise<TimerOutcome>,
         list: () => call("timer", { op: "list" }) as Promise<TimerOutcome>,
         cancel: (timer) => call("timer", { op: "cancel", ...timer }) as Promise<TimerOutcome>,
+      },
+      jobs: {
+        list: () => call("jobs", { op: "list" }) as Promise<JobsReport>,
+        create: (job) => call("jobs", { op: "create", job: jobWire(job) }) as Promise<JobsReport>,
+        update: (job) => call("jobs", { op: "update", job: jobWire(job) }) as Promise<JobsReport>,
+        remove: (name) => call("jobs", { op: "remove", name }) as Promise<JobsReport>,
       },
       call,
       settled: async () => {

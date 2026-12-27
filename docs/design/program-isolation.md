@@ -209,3 +209,4 @@ From the owner (23 December 2026):
 1. **Where the `unjailed` opt-in lives** for an app published by someone else: the operator's
    settings for that app (proposed), so an owner can never unjail their own program.
 2. **The logs command's shape.**
+3. **Running jobs (programs) on hosts other than the switchboard's**: deferred by the owner.

@@ -147,6 +147,7 @@ import {
 } from "./spawn.js";
 import { SPAWN_QUERY_ID, type SpawnControlEvent, type SpawnQueryEvent } from "./spawn-query.js";
 import { parseStickersAction, type StickersAction, type StickersOutcome } from "./stickers.js";
+import { type JobsAction, parseJobsAction, StoreJobError } from "./store-jobs.js";
 import {
   MAX_TAG_OVERRIDES,
   normalizeTag,
@@ -1886,8 +1887,12 @@ type RequestKind =
    * list, reading access and profile changes are immediate.
    */
   | ({ id: number; type: "bots"; sessionId: string } & BotsAsk)
-  /** The bot's scheduled jobs (docs/jobs.md#listing-jobs); the owner's (OWNER_ONLY_REQUESTS). */
-  | { id: number; type: "jobs"; sessionId: string }
+  /**
+   * The bot's scheduled jobs (docs/jobs.md#listing-jobs); the owner's (OWNER_ONLY_REQUESTS).
+   * `action` other than list makes, changes or removes a job kept in the store
+   * (docs/jobs.md#jobs-made-at-runtime): the owner's own OS user only (#gate).
+   */
+  | { id: number; type: "jobs"; sessionId: string; action?: JobsAction }
   /**
    * A claim on a fan-out or a multicast to a role whose response policy is
    * `one` (docs/design/fan-out.md, Response policies): the first holder to
@@ -5957,7 +5962,17 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record) };
     case "jobs":
-      return { id, type, sessionId };
+      if (record.action === undefined) {
+        return { id, type, sessionId };
+      }
+      try {
+        return { id, type, sessionId, action: parseJobsAction(record.action) };
+      } catch (error) {
+        if (error instanceof StoreJobError) {
+          throw new ProtocolError(error.message);
+        }
+        throw error;
+      }
     case "claim": {
       const target = record.target;
       if (typeof target !== "string" || !(FAN_OUT_ID.test(target) || MULTICAST_ID.test(target))) {

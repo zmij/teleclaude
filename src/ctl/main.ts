@@ -90,7 +90,10 @@
 //   node ctl.mjs reactions-subscribe|reactions-unsubscribe --session <id> [--bot <name>] [--chat <id>]
 //       [--message <id>]   (no --message: every message in the chat)
 //   node ctl.mjs info --session <id> [--project <dir>] [--bot <name>] [--chat <id>]
-//   node ctl.mjs jobs --session <id> [--bot <name>]   (the bot's scheduled jobs; the owner's)
+//   node ctl.mjs jobs --session <id> [--bot <name>] [--action=list|create|update|remove]
+//       (the bot's scheduled jobs; the owner's. create, update: the job as JSON on stdin:
+//       {"name","schedule","timezone","program","chatId","threadId"}, program "job:<name>" or
+//       "command:<name>"; remove: --job=<name>. Jobs made at runtime only; the owner's OS user)
 //   node ctl.mjs bots [--project <dir>]   (bot names and the default; never tokens)
 //   node ctl.mjs resumable --session <id>   (bots whose latest attachment is this session's and
 //       dropped, read from their stores without starting a switchboard; attach them with --resume)
@@ -256,6 +259,7 @@ import { parseRoleList } from "../shared/roles.js";
 import { collectFacts, factLines, factsSummary } from "../shared/session-facts.js";
 import { parseSpawnSpec, SPAWN_ID, SPAWN_ID_ENV } from "../shared/spawn.js";
 import { parseStickersAction } from "../shared/stickers.js";
+import { parseJobsAction } from "../shared/store-jobs.js";
 import {
   connectToBot,
   delegateSettings,
@@ -437,6 +441,8 @@ const options = {
   // Not --name: that is the session's own name, which the plugin passes on every request.
   timer: { type: "string" },
   "timer-name": { type: "string" },
+  // jobs --action=remove: the job made at runtime to remove (not --name, as above).
+  job: { type: "string" },
   // spawn: the new session's name (not --name, the asking session's own).
   "spawn-name": { type: "string" },
   all: { type: "boolean" },
@@ -1216,8 +1222,25 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(reply !== undefined && { reply }),
       };
     }
-    case "jobs":
-      return { type: "jobs", sessionId };
+    case "jobs": {
+      const kind = values.action ?? "list";
+      if (kind === "list") {
+        return { type: "jobs", sessionId };
+      }
+      if (kind === "remove") {
+        return { type: "jobs", sessionId, action: parseJobsAction({ kind, name: values.job }) };
+      }
+      const input = (await readStdin()).trim();
+      let job: unknown;
+      try {
+        job = JSON.parse(input === "" ? "null" : input);
+      } catch {
+        throw new Error(
+          `jobs --action=${kind} reads the job as JSON on stdin, such as {"name":"digest","schedule":"0 9 * * *","program":"job:digest"}`,
+        );
+      }
+      return { type: "jobs", sessionId, action: parseJobsAction({ kind, job }) };
+    }
     case "info": {
       const chatId = integer("chat", values.chat);
       return { type: "info", sessionId, ...(chatId !== undefined && { chatId }) };
