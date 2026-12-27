@@ -150,7 +150,9 @@ How it works for them:
   runs' buttons, never other bots. A press runs the command as the presser: `tc.invocation.user`
   is them, with their own `access` (`none` for people without it), and the run decides what the
   press means (whose turn it is, say). Their limits are the presser's own, as below; buttons on an
-  ephemeral message stay its receiver's.
+  ephemeral message stay its receiver's. It covers the command's
+  [inline cards](inline.md#interactive-cards) too: anyone may press a card wherever it was
+  posted, a private chat between two people the bot isn't in included.
 - **Dialogues** take their plain text where the dialogue is open (their private chat, or a group
   the command may be used in), as anyone's; when it ends, they are refused as before.
 - The limits are the usual ones, per person: the command's `rate` (inline queries: 60 a minute per
@@ -207,7 +209,8 @@ of standard error go to the switchboard's log when a run fails.
 - `dialog`: the run's dialogue (`id`, `state`, `started`, `expires`, `prompt`), and on
   the end run also its `reason`; see [Dialogues](#dialogues);
 - `inline`, for inline runs: `query` (after the keyword), `offset` and `chatType` (kind
-  `inline`), `result` and `inlineMessageId` (kind `inline-chosen`);
+  `inline`), `result` and `inlineMessageId` (kind `inline-chosen`, and kind `button` for a press
+  on an [inline card](inline.md#interactive-cards), which has no `chat`: `result` is the id the handler gave the posted result, and the press needs no `feedback`);
 - `timer`, for a timer run: the timer that fired (see [Timers](#timers));
 - `stateDir`: a folder of the command's own (mode 0700) for files such as caches, and its
   database ([Its own data](#its-own-data)). It is also in `TELECLAUDE_STATE_DIR`, and the
@@ -430,20 +433,73 @@ still gets every kind. `tc.inline.answer(results, {cacheTime, nextOffset})`:
 
 - results (up to 50), each with an `id` (1-30 letters, digits, `_`, `-`, `.`; default its
   position), which an `inline-chosen` run gets back:
-  - `{type: "article", title, description?, text, format?}`: posts `text`;
+  - `{type: "article", title, description?, text, format?, thumbnail?}`: posts `text`;
+    `thumbnail` (an https URL) is shown beside it in the list;
   - `{type: "sticker", stash}`: posts a sticker the command stashed with
     `tc.stickers({kind: "stash", op: "add", source: {path}})` (it returns the `id`; `op: "drop"`
     and `op: "list"` too);
   - `{type: "photo", stash, caption?, format?, title?, description?}`: posts a photo the command
     stashed with `tc.stickers({kind: "stash", op: "add", as: "photo", source: {path}})` (JPEG,
     PNG or WebP, up to 10 MB, kept as it is);
-  - `buttons` on any: rows of `{text, url}` or `{text, switchInline}` (starts another inline
-    query in that chat, such as `"cat"`);
+  - `buttons` on any: rows of `{text, url}`, `{text, switchInline}` (starts another inline
+    query in that chat, such as `"cat"`) or `{text, label?, toast?}` callback buttons, which make
+    the posted result a card (below);
 - `cacheTime`: seconds this answer may be reused for the same person and query (default 0);
 - `nextOffset`: the next page, which the next run gets as `invocation.inline.offset`.
 
 Inline runs name no chat: only their own data, the sticker stash, `log`, `owner.send` and the
 answer work. Their limits and the stash are in [Inline mode](inline.md#code-commands-answering-inline).
+
+A posted result with callback buttons is an **inline card** ([Interactive
+cards](inline.md#interactive-cards)): a press on it runs the command as kind `button`, with
+`invocation.inline.inlineMessageId`, `invocation.inline.result` (the `id` the handler gave the
+result, as given) and no chat, and the run (or an `inline-chosen` run of the card) edits it. It
+needs no `feedback`: keep a card's state under its `inlineMessageId`, made on its first press.
+
+```js
+await run({
+  inline: async (tc) => {
+    await tc.inline.answer([
+      {
+        type: "article",
+        id: "game",
+        title: "Rock, paper, scissors",
+        text: "Your move",
+        thumbnail: "https://example.com/rps.png",
+        buttons: [
+          [
+            { text: "✊", label: "rock" },
+            { text: "✋", label: "paper", toast: "Paper!" },
+          ],
+        ],
+      },
+    ]);
+  },
+  button: async (tc) => {
+    const { inline, button, user } = tc.invocation; // inline.inlineMessageId: this card
+    const games = tc.kv("games");
+    const game = games.get(inline.inlineMessageId) ?? { moves: {} };
+    game.moves[user.id] = button.label; // people's choices: data
+    games.set(inline.inlineMessageId, game);
+    await tc.inline.editText(`${Object.keys(game.moves).length} of 2 played`, {
+      buttons: [
+        [
+          { text: "✊", label: "rock" },
+          { text: "✋", label: "paper" },
+        ],
+      ],
+    });
+  },
+});
+```
+
+- `tc.inline.editText(text, {format, buttons, removeButtons})`: the card's new text; Telegram
+  drops its buttons unless `buttons` is given again.
+- `tc.inline.editMarkup(buttons)`: new buttons, or `null` to take them off.
+
+Both act on the run's own card only, and fail with the reason anywhere else (a chat run, an
+inline query, an `inline-chosen` run of a result without buttons). Who may press, and the limits,
+are in [Interactive cards](inline.md#interactive-cards).
 
 ### Handing tasks to a model
 

@@ -560,7 +560,13 @@ function connect(input = process.stdin, output = process.stdout) {
         await call("log", { text });
       }, "log"),
       inline: {
-        answer: /* @__PURE__ */ __name((results, options = {}) => call("inline", { op: "answer", results, ...options }), "answer")
+        answer: /* @__PURE__ */ __name((results, options = {}) => call("inline", { op: "answer", results, ...options }), "answer"),
+        editText: /* @__PURE__ */ __name(async (text, options = {}) => {
+          await call("inline", { op: "editText", text, ...options });
+        }, "editText"),
+        editMarkup: /* @__PURE__ */ __name(async (buttons) => {
+          await call("inline", { op: "editMarkup", buttons });
+        }, "editMarkup")
       },
       pick: /* @__PURE__ */ __name(async (holder) => {
         await call("pick", { holder });

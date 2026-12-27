@@ -44,7 +44,10 @@ the file's path at most. Send `/github_token` again to replace it.
 
 Only the bot's owner hands the bot its token, as only the owner creates its Apps; for a
 [tenant](design/tenants.md), that is the tenant's admin, as each tenant has its own switchboard.
-The link needs the bot's one-shot links (`apps.public-url`).
+The link needs the bot's one-shot links (`apps.public-url`). The session tools for it
+(`github_token_link`, `github_app_create` and `github_app_use`) are the owner's own sessions' only
+(the switchboard's OS user's, or a `share.trusted` user's): other users' sessions and sandboxes
+don't see them, and are refused them.
 
 **By hand:** set one of `token-file` (a file only you can read), `token-env` (an environment
 variable of the switchboard's) or `token-command` (a program that prints it, run again after

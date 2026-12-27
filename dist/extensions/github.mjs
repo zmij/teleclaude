@@ -18210,6 +18210,7 @@ var ExistingApps = class {
 function registerExistingApp(sdk, existing) {
   sdk.tools.register({
     name: "app_use",
+    owner: true,
     description: "Use a GitHub App that already exists as one of the bot's (the owner's own sessions only). `app` is its name, a link to it (github.com/apps/<name>, or its settings page) or its numeric ID (for a private App). The bot looks it up on GitHub, asks the owner in Telegram to confirm, then sends them a one-time private link to pick the App's private key file on; it checks the key with GitHub, saves it, adds the App to extensions.github.apps and reloads, so the bot uses it at once. No key reaches you: you get only what was asked.",
     inputSchema: {
       type: "object",
@@ -18221,10 +18222,7 @@ function registerExistingApp(sdk, existing) {
       },
       required: ["app"]
     },
-    handle: /* @__PURE__ */ __name(async (input, caller) => {
-      if (caller.owner !== true) {
-        return { text: "only the owner's own sessions may add GitHub Apps", error: true };
-      }
+    handle: /* @__PURE__ */ __name(async (input) => {
       const value2 = input ?? {};
       const unknown = Object.keys(value2).filter((key) => key !== "app");
       if (unknown.length > 0) {
@@ -19484,6 +19482,7 @@ function registerAppCreation(sdk, creator, deps) {
   }, "start");
   sdk.tools.register({
     name: "app_create",
+    owner: true,
     description: "Create a GitHub App for the bot through GitHub's manifest flow, which the bot runs itself (the owner's own sessions only). Starts one (name, presets, org, mode, for, repos) and gives the link or file the owner opens (the owner also gets the link in their private chat with the bot); given `flow`, tells where a started one is (with its link while it waits), and with `cancel` too, cancels it while it waits (its link stops working). The name is checked first (the bot's config and GitHub). The bot saves the App's key, adds it to the config (with `for`'s binding and the repositories) and tells the owner in Telegram; no secret reaches you.",
     inputSchema: {
       type: "object",
@@ -19527,10 +19526,7 @@ function registerAppCreation(sdk, creator, deps) {
         }
       }
     },
-    handle: /* @__PURE__ */ __name(async (input, caller) => {
-      if (caller.owner !== true) {
-        return { text: "only the owner's own sessions may create GitHub Apps", error: true };
-      }
+    handle: /* @__PURE__ */ __name(async (input) => {
       const asked = parseAppCreateInput(input);
       if (typeof asked === "string") {
         return { text: asked, error: true };
@@ -21280,15 +21276,10 @@ function registerTokenLink(sdk, deps) {
   });
   sdk.tools.register({
     name: "token_link",
+    owner: true,
     description: "Send the bot's owner a one-time private link to enter the bot's GitHub token (the owner's own sessions only). The token is written to a file only the owner can read, the bot's extensions.github.token-file is set to it and the config reloaded, so the bot uses it at once. The token never reaches you, the chat or the logs; you get only where the link went.",
     inputSchema: { type: "object", properties: {} },
     handle: /* @__PURE__ */ __name(async (input, caller) => {
-      if (caller.owner !== true) {
-        return {
-          text: "only the owner's own sessions may set the bot's GitHub token",
-          error: true
-        };
-      }
       if (Object.keys(input ?? {}).length > 0) {
         return { text: "github_token_link takes no fields", error: true };
       }

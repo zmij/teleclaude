@@ -61833,11 +61833,12 @@ var CodeCommands = class {
     if (APP_ONLY_CALLS.includes(call)) {
       throw new CallError(`${call} is for an app's server code (kind app-request)`);
     }
-    const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen";
+    const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen" || target.card !== void 0;
     if (inlineRun) {
       if (!INLINE_RUN_CALLS.includes(call) || call === "send" && args.to !== "owner" || call === "stickers" && args.op === "send") {
+        const what = call === "send" ? "send (but to the owner)" : call === "stickers" ? "a sticker send" : call;
         throw new CallError(
-          `${call === "send" ? "send (but to the owner)" : call === "stickers" ? "a sticker send" : call} is not for inline runs: a query names no chat`
+          invocation.kind === "button" ? `${what} is not for presses on an inline card: it names no chat` : `${what} is not for inline runs: a query names no chat`
         );
       }
     }
@@ -62585,19 +62586,79 @@ var CodeCommands = class {
    * inline-chosen run gets it back) and optional link or switch-inline
    * buttons under what is posted.
    */
-  #inline(name, invocation, target, args) {
+  async #inline(name, invocation, target, args) {
+    const op = args.op ?? "answer";
+    if (op === "editText" || op === "editMarkup") {
+      return this.#editCard(name, target, op, args);
+    }
+    if (op !== "answer") {
+      throw new CallError("op must be answer, editText or editMarkup");
+    }
     if (invocation.kind !== "inline" || target.inline === void 0) {
       throw new CallError("inline is for inline runs (kind inline)");
-    }
-    if (args.op !== void 0 && args.op !== "answer") {
-      throw new CallError("op must be answer");
     }
     if (target.inline.settled) {
       throw new CallError("the query was already answered, or the answer came too late");
     }
-    const answer2 = inlineAnswerOf(args, (id) => this.#deps.host.stash?.file(name, id));
+    const cards = this.#deps.host.inlineCards;
+    const poster = invocation.user.id;
+    const answer2 = inlineAnswerOf(
+      args,
+      (id) => this.#deps.host.stash?.file(name, id),
+      cards === void 0 ? void 0 : (result) => (button) => cards.mint({ command: name, poster, result, ...button })
+    );
     target.inline.deliver(answer2);
     return { results: answer2.results.length };
+  }
+  /**
+   * `inline` with op `editText` or `editMarkup`: edits the run's own inline
+   * card (a press on it, or the inline-chosen run of a posted result with
+   * buttons), never another; new callback buttons are tokens of this command
+   * for the card's poster, pressable as the first ones.
+   */
+  async #editCard(name, target, op, args) {
+    const card = target.card;
+    if (card === void 0) {
+      throw new CallError(
+        `inline.${op} is for runs of an inline card: a press on one, or an inline-chosen run of a posted result with buttons (feedback on)`
+      );
+    }
+    const cards = this.#deps.host.inlineCards;
+    if (cards === void 0) {
+      throw new CallError("this switchboard keeps no inline cards");
+    }
+    const mint = /* @__PURE__ */ __name((button) => cards.mint({
+      command: name,
+      poster: card.poster,
+      ...card.result !== void 0 && { result: card.result },
+      ...button
+    }), "mint");
+    if (op === "editMarkup") {
+      const buttons = args.buttons;
+      const markup2 = buttons === null || buttons === void 0 ? { inline_keyboard: [] } : inlineButtonsOf(buttons, "buttons", mint).reply_markup;
+      await cards.edit(card.inlineMessageId, { markup: markup2 });
+      return {};
+    }
+    if (args.buttons !== void 0 && args.removeButtons === true) {
+      throw new CallError("give buttons or removeButtons, not both");
+    }
+    const text9 = requireText(args.text, "text", 4096);
+    const format = formatOf2(args).format ?? "plain";
+    let message;
+    try {
+      message = formatText(text9, format);
+    } catch (error2) {
+      throw new CallError(`text: ${error2.message}`);
+    }
+    if (message.text.length > 4096) {
+      throw new CallError("the new text is longer than one Telegram message (4096 characters)");
+    }
+    const markup = args.buttons !== void 0 ? inlineButtonsOf(args.buttons, "buttons", mint).reply_markup : args.removeButtons === true ? { inline_keyboard: [] } : void 0;
+    await cards.edit(card.inlineMessageId, {
+      text: message,
+      ...markup !== void 0 && { markup }
+    });
+    return {};
   }
   #prunePushes() {
     const now = this.#now();
@@ -62803,7 +62864,7 @@ function replyOf(args, invocation) {
   return { replyTo: requireId(args.reply, "reply") };
 }
 __name(replyOf, "replyOf");
-function inlineAnswerOf(args, stashed) {
+function inlineAnswerOf(args, stashed, minter) {
   const results = args.results;
   if (!Array.isArray(results) || results.length > MAX_INLINE_ANSWER_RESULTS) {
     throw new CallError(`results must be a list of at most ${MAX_INLINE_ANSWER_RESULTS} results`);
@@ -62823,7 +62884,7 @@ function inlineAnswerOf(args, stashed) {
       throw new CallError(`${at}.id ${id} is given twice`);
     }
     seen.add(id);
-    const markup = inlineButtonsOf(result.buttons, `${at}.buttons`);
+    const markup = inlineButtonsOf(result.buttons, `${at}.buttons`, minter?.(id));
     if (result.type === "sticker") {
       if (typeof result.stash !== "string") {
         throw new CallError(`${at}.stash must be a stashed sticker's id`);
@@ -62874,6 +62935,7 @@ function inlineAnswerOf(args, stashed) {
     const title2 = requireText(result.title, `${at}.title`, 256);
     const description = result.description === void 0 ? void 0 : requireText(result.description, `${at}.description`, 256);
     const text9 = requireText(result.text, `${at}.text`, 4096);
+    const thumbnail = result.thumbnail === void 0 ? void 0 : httpsUrlOf(result.thumbnail, `${at}.thumbnail`);
     const format = result.format ?? "plain";
     if (!TEXT_FORMATS.includes(format)) {
       throw new CallError(`${at}.format must be one of ${TEXT_FORMATS.join(", ")}`);
@@ -62889,6 +62951,7 @@ function inlineAnswerOf(args, stashed) {
       id,
       title: title2,
       ...description !== void 0 && { description },
+      ...thumbnail !== void 0 && { thumbnail_url: thumbnail },
       input_message_content: {
         message_text: message.text,
         ...message.entities.length > 0 && { entities: message.entities }
@@ -62911,7 +62974,22 @@ function inlineAnswerOf(args, stashed) {
   };
 }
 __name(inlineAnswerOf, "inlineAnswerOf");
-function inlineButtonsOf(value, where) {
+function httpsUrlOf(value, what) {
+  let ok = false;
+  if (typeof value === "string" && value.length <= BUTTON_LIMITS.url) {
+    try {
+      ok = new URL(value).protocol === "https:";
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    throw new CallError(`${what} must be an https URL of up to ${BUTTON_LIMITS.url} characters`);
+  }
+  return value;
+}
+__name(httpsUrlOf, "httpsUrlOf");
+function inlineButtonsOf(value, where, mint) {
   if (value === void 0) {
     return {};
   }
@@ -62944,7 +63022,26 @@ function inlineButtonsOf(value, where) {
         }
         return { text: text9, switch_inline_query_current_chat: map2.switchInline };
       }
-      throw new CallError(`${at} needs url or switchInline`);
+      if (map2.url !== void 0 || map2.switchInline !== void 0 || map2.app !== void 0 || map2.copy !== void 0) {
+        throw new CallError(
+          `${at} must be a link (url), a switchInline button, or a callback button ({text, label, toast})`
+        );
+      }
+      const label = map2.label ?? text9;
+      if (typeof label !== "string" || label === "" || label.length > BUTTON_LIMITS.label) {
+        throw new CallError(`${at}.label must be text of 1 to ${BUTTON_LIMITS.label} characters`);
+      }
+      const toast = map2.toast;
+      if (toast !== void 0 && (typeof toast !== "string" || toast === "" || toast.length > BUTTON_LIMITS.toast)) {
+        throw new CallError(`${at}.toast must be text of 1 to ${BUTTON_LIMITS.toast} characters`);
+      }
+      if (mint === void 0) {
+        throw new CallError(`${at}: callback buttons on inline results are not kept here`);
+      }
+      return {
+        text: text9,
+        callback_data: mint({ label, text: text9, ...toast !== void 0 && { toast } })
+      };
     });
   });
   return { reply_markup: { inline_keyboard: rows } };
@@ -71268,6 +71365,7 @@ var APP_METHOD_ROUTE_TYPE = "method";
 var APP_METHOD_NAME = /^[a-z][a-z0-9-]{0,47}$/;
 var EXTENSION_BUTTON_PREFIX = "x:";
 var MAX_CALLBACK_DATA = 64;
+var OWNER_ONLY = "only for the owner's own sessions (the switchboard's OS user's, or a share.trusted user's)";
 async function importExtension(file) {
   let module;
   try {
@@ -72689,6 +72787,10 @@ var ExtensionHost = class {
   settingsTool(fullName) {
     return this.#toolNamed(fullName)?.tool.settings === true;
   }
+  /** Whether a tool (by its full name) acts for the owner: only for the owner's own sessions. */
+  ownerTool(fullName) {
+    return this.#toolNamed(fullName)?.tool.owner === true;
+  }
   /** Whether a tool (by its full name) is for sandbox sessions too (`sandbox: true`). */
   sandboxTool(fullName) {
     return this.#toolNamed(fullName)?.tool.sandbox === true;
@@ -72720,6 +72822,9 @@ var ExtensionHost = class {
     const found = this.#toolNamed(fullName);
     if (found !== void 0) {
       const { loaded, tool } = found;
+      if (tool.owner === true && caller.owner !== true) {
+        return { text: `${fullName} acts for the owner: ${OWNER_ONLY}`, error: true };
+      }
       if (tool.settings === true && caller.settings !== true) {
         return {
           text: `${fullName} edits the bot's settings: only for sessions holding a role with settings: true`,
@@ -72788,10 +72893,11 @@ ${loaded.skills.join("\n\n")}`);
     }
     const [command = "", ...rest] = line.trim().split(/\s+/);
     const definition = loaded.sessionCommands.get(command);
+    if (definition?.owner === true && caller.owner !== true) {
+      return `${extension} ${command} acts for the owner: ${OWNER_ONLY}.`;
+    }
     if (definition === void 0) {
-      const known2 = [...loaded.sessionCommands.values()].map(
-        (c) => `/teleclaude ${extension} ${c.name}: ${c.description}`
-      );
+      const known2 = [...loaded.sessionCommands.values()].filter((c) => c.owner !== true || caller.owner === true).map((c) => `/teleclaude ${extension} ${c.name}: ${c.description}`);
       return known2.length === 0 ? `${extension} has no session commands.` : [`${extension}${command === "" ? "" : ` has no command ${command}`}:`, ...known2].join(
         "\n"
       );
@@ -83186,7 +83292,7 @@ function heldOf(context) {
 }
 __name(heldOf, "heldOf");
 var GITHUB_TOKEN_TOOL = "github_token";
-var OWNER_ONLY = "is owner-level: never from a sandbox";
+var OWNER_ONLY2 = "is owner-level: never from a sandbox";
 var allow2 = /* @__PURE__ */ __name((request) => ({ ok: true, request }), "allow");
 var refuse = /* @__PURE__ */ __name((why) => () => ({ ok: false, reason: why }), "refuse");
 function no(reason) {
@@ -83262,32 +83368,32 @@ var RULES = {
   "auth-prove": refuse("a sandbox link is known by its socket; it proves no OS user"),
   "auth-remote": refuse("a sandbox link is known by its socket; it names no user or host"),
   // Owner-level and admin, whatever share.trusted says.
-  shutdown: refuse(`shutdown ${OWNER_ONLY}`),
-  "resume-polling": refuse(`resume-polling ${OWNER_ONLY}`),
-  "reload-config": refuse(`reload-config ${OWNER_ONLY}`),
-  admin: refuse(`admin ${OWNER_ONLY}`),
-  access: refuse(`access ${OWNER_ONLY}`),
-  bots: refuse(`bots ${OWNER_ONLY}`),
-  logs: refuse(`logs ${OWNER_ONLY}`),
-  "bot-plans": refuse(`bot-plans ${OWNER_ONLY}`),
+  shutdown: refuse(`shutdown ${OWNER_ONLY2}`),
+  "resume-polling": refuse(`resume-polling ${OWNER_ONLY2}`),
+  "reload-config": refuse(`reload-config ${OWNER_ONLY2}`),
+  admin: refuse(`admin ${OWNER_ONLY2}`),
+  access: refuse(`access ${OWNER_ONLY2}`),
+  bots: refuse(`bots ${OWNER_ONLY2}`),
+  logs: refuse(`logs ${OWNER_ONLY2}`),
+  "bot-plans": refuse(`bot-plans ${OWNER_ONLY2}`),
   // The owner's personal chats (secretary mode): the switchboard checks the role.
   secretary: allow2,
-  "guard-decide": refuse(`guard-decide ${OWNER_ONLY}`),
-  "welcome-post": refuse(`welcome-post ${OWNER_ONLY}`),
-  inline: refuse(`inline ${OWNER_ONLY}`),
-  "bot-profile": refuse(`bot-profile ${OWNER_ONLY}`),
-  handoff: refuse(`handoff ${OWNER_ONLY}`),
-  "all-watch": refuse(`all-watch ${OWNER_ONLY}`),
-  "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY}`),
+  "guard-decide": refuse(`guard-decide ${OWNER_ONLY2}`),
+  "welcome-post": refuse(`welcome-post ${OWNER_ONLY2}`),
+  inline: refuse(`inline ${OWNER_ONLY2}`),
+  "bot-profile": refuse(`bot-profile ${OWNER_ONLY2}`),
+  handoff: refuse(`handoff ${OWNER_ONLY2}`),
+  "all-watch": refuse(`all-watch ${OWNER_ONLY2}`),
+  "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY2}`),
   // Its own jobs only, owned by the sandbox (its creator): the switchboard scopes them, and the
   // jail and the program rule decide what runs (docs/jobs.md#owners-and-the-jail).
   jobs: allow2,
-  usage: refuse(`usage ${OWNER_ONLY}`),
+  usage: refuse(`usage ${OWNER_ONLY2}`),
   // The file lands in the owner's folders, which a sandbox can't read.
   "one-shot-link": refuse("one-shot links are for the owner's own sessions, not sandboxes"),
-  metrics: refuse(`metrics ${OWNER_ONLY}`),
-  info: refuse(`info ${OWNER_ONLY}`),
-  stickers: refuse(`stickers ${OWNER_ONLY}: the bot's sticker packs are the owner's`),
+  metrics: refuse(`metrics ${OWNER_ONLY2}`),
+  info: refuse(`info ${OWNER_ONLY2}`),
+  stickers: refuse(`stickers ${OWNER_ONLY2}: the bot's sticker packs are the owner's`),
   commands: refuse("commands add to the bot's menu: the owner's"),
   "extension-command": refuse("extension commands are the owner's"),
   widget: refuse("widgets are not for sandbox sessions yet"),
@@ -91148,16 +91254,17 @@ var SwitchboardServer = class {
         if (request.type === "extensions") {
           const listed = hosted?.list() ?? { tools: [], skill: "", extensions: [] };
           const sandboxed = this.#sandboxOf(sessionId) !== void 0 && this.#options.sandboxes !== void 0;
+          const settings = this.settingsRights(sessionId);
           this.#write(connection, {
             type: "response",
             id,
             ok: true,
-            extensions: sandboxed ? {
+            extensions: {
               ...listed,
               tools: listed.tools.filter(
-                (tool) => !this.#sandboxRefusesTool(sessionId, tool.name)
+                (tool) => (ownerLevel || hosted?.ownerTool?.(tool.name) !== true) && (sandboxed ? !this.#sandboxRefusesTool(sessionId, tool.name) : settings || hosted?.settingsTool?.(tool.name) !== true)
               )
-            } : listed
+            }
           });
           return;
         }
@@ -100738,6 +100845,154 @@ var GuardStore = class {
   }
 };
 
+// src/switchboard/inline-cards.ts
+import { randomBytes as randomBytes29 } from "node:crypto";
+var INLINE_CARDS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS inline_buttons (
+    token      TEXT PRIMARY KEY,   -- the callback data, without its prefix
+    command    TEXT NOT NULL,
+    label      TEXT NOT NULL,      -- the handler's label (default its text)
+    text       TEXT NOT NULL,
+    toast      TEXT NOT NULL DEFAULT '',
+    poster     INTEGER NOT NULL,   -- whose query the answer was: who posts the card
+    result     TEXT NOT NULL DEFAULT '', -- the inline result's id ('' for none)
+    created_at INTEGER NOT NULL,
+    used_at    INTEGER NOT NULL    -- last answered with or pressed: kept for the retention from it
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS inline_buttons_by_meaning
+    ON inline_buttons (command, poster, result, label, text, toast);
+  CREATE TABLE IF NOT EXISTS inline_cards (
+    inline_message_id TEXT PRIMARY KEY,
+    command    TEXT NOT NULL,
+    poster     INTEGER NOT NULL,
+    result     TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    used_at    INTEGER NOT NULL
+  );
+`;
+var INLINE_CARD_PREFIX = "ic:";
+var TOKEN_PATTERN2 = /^ic:([A-Za-z0-9_-]{22})$/;
+var InlineCardStore = class {
+  static {
+    __name(this, "InlineCardStore");
+  }
+  #find;
+  #insert;
+  #touchButton;
+  #button;
+  #card;
+  #bind;
+  #touchCard;
+  #pruneButtons;
+  #pruneCards;
+  constructor(db) {
+    this.#find = db.prepare(
+      `SELECT token FROM inline_buttons
+       WHERE command = ? AND poster = ? AND result = ? AND label = ? AND text = ? AND toast = ?`
+    );
+    this.#insert = db.prepare(
+      `INSERT INTO inline_buttons (token, command, label, text, toast, poster, result, created_at,
+                                   used_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    this.#touchButton = db.prepare("UPDATE inline_buttons SET used_at = ? WHERE token = ?");
+    this.#button = db.prepare(
+      "SELECT token, command, label, text, toast, poster, result FROM inline_buttons WHERE token = ?"
+    );
+    this.#card = db.prepare(
+      "SELECT inline_message_id, command, poster, result FROM inline_cards WHERE inline_message_id = ?"
+    );
+    this.#bind = db.prepare(
+      `INSERT INTO inline_cards (inline_message_id, command, poster, result, created_at, used_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (inline_message_id) DO UPDATE SET used_at = excluded.used_at`
+    );
+    this.#touchCard = db.prepare("UPDATE inline_cards SET used_at = ? WHERE inline_message_id = ?");
+    this.#pruneButtons = db.prepare("DELETE FROM inline_buttons WHERE used_at < ?");
+    this.#pruneCards = db.prepare("DELETE FROM inline_cards WHERE used_at < ?");
+  }
+  /**
+   * The callback data for a button: the same token for the same meaning (an
+   * answer is given again on every keystroke), a new random one otherwise.
+   */
+  mint(meaning, at = Date.now()) {
+    const key = [
+      meaning.command,
+      meaning.poster,
+      meaning.result ?? "",
+      meaning.label,
+      meaning.text,
+      meaning.toast ?? ""
+    ];
+    const found = this.#find.get(...key);
+    if (found !== void 0) {
+      this.#touchButton.run(at, found.token);
+      return `${INLINE_CARD_PREFIX}${found.token}`;
+    }
+    const token = randomBytes29(16).toString("base64url");
+    this.#insert.run(
+      token,
+      meaning.command,
+      meaning.label,
+      meaning.text,
+      meaning.toast ?? "",
+      meaning.poster,
+      meaning.result ?? "",
+      at,
+      at
+    );
+    return `${INLINE_CARD_PREFIX}${token}`;
+  }
+  /** The button a press's callback data names; undefined for anything else (data is untrusted). */
+  button(data, at = Date.now()) {
+    const match = TOKEN_PATTERN2.exec(data ?? "");
+    if (match === null) {
+      return void 0;
+    }
+    const row = this.#button.get(match[1]);
+    if (row === void 0) {
+      return void 0;
+    }
+    this.#touchButton.run(at, row.token);
+    return {
+      token: row.token,
+      command: row.command,
+      label: row.label,
+      text: row.text,
+      ...row.toast !== "" && { toast: row.toast },
+      poster: row.poster,
+      ...row.result !== "" && { result: row.result }
+    };
+  }
+  /** A posted card, once tied to its command. */
+  card(inlineMessageId) {
+    const row = this.#card.get(inlineMessageId);
+    return row === void 0 ? void 0 : {
+      inlineMessageId: row.inline_message_id,
+      command: row.command,
+      poster: row.poster,
+      ...row.result !== "" && { result: row.result }
+    };
+  }
+  /**
+   * Ties a card to its command and poster, unless it is tied already (then
+   * only its use is noted); returns the card as kept.
+   */
+  bind(card, at = Date.now()) {
+    this.#bind.run(card.inlineMessageId, card.command, card.poster, card.result ?? "", at, at);
+    return this.card(card.inlineMessageId) ?? card;
+  }
+  /** Notes a card's use, so it is kept for the retention from now. */
+  touch(inlineMessageId, at = Date.now()) {
+    this.#touchCard.run(at, inlineMessageId);
+  }
+  /** Forgets buttons and cards nobody used since `before`. */
+  pruneBefore(before) {
+    this.#pruneButtons.run(before);
+    this.#pruneCards.run(before);
+  }
+};
+
 // src/switchboard/job-store.ts
 var JOB_RUNS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS job_runs (
@@ -103117,7 +103372,7 @@ function storePath(bot, dir = dataDir()) {
   return path29.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 86;
+var SCHEMA_VERSION = 87;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -103486,6 +103741,8 @@ var MessageStore = class _MessageStore {
   jobs;
   /** The jobs made at runtime (docs/jobs.md#jobs-made-at-runtime). */
   storeJobs;
+  /** Callback buttons under code commands' inline cards (docs/inline.md#interactive-cards). */
+  inlineCards;
   /** The timers sessions set (docs/timers.md). */
   timers;
   /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
@@ -103539,6 +103796,7 @@ var MessageStore = class _MessageStore {
     this.stickers = new StickerSetStore(db);
     this.jobs = new JobStore(db);
     this.storeJobs = new StoreJobStore(db);
+    this.inlineCards = new InlineCardStore(db);
     this.timers = new TimerStore(db);
     this.permissionGrants = new GrantStore(db);
     this.planFacts = new PlanFactStore(db);
@@ -103793,6 +104051,9 @@ var MessageStore = class _MessageStore {
     }
     if (version < 86) {
       db.exec(STORE_JOBS_SCHEMA);
+    }
+    if (version < 87) {
+      db.exec(INLINE_CARDS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -105180,6 +105441,7 @@ var MessageStore = class _MessageStore {
     this.sessions.pruneMadeBefore(before);
     this.fanOuts.pruneBefore(before);
     this.sessionMessages.pruneBefore(before);
+    this.inlineCards.pruneBefore(before);
     return Number(result.changes);
   }
   /** Related rows older than `before` whose message is gone (kept messages keep theirs). */
@@ -106506,10 +106768,10 @@ function tagDelivery(match, addressed, forwardedFrom) {
 __name(tagDelivery, "tagDelivery");
 
 // src/switchboard/telegram-webhook.ts
-import { randomBytes as randomBytes29, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { randomBytes as randomBytes30, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 var SECRET_HEADER = "x-telegram-bot-api-secret-token";
 function newWebhookSecret() {
-  return new Secret(randomBytes29(32).toString("base64url"));
+  return new Secret(randomBytes30(32).toString("base64url"));
 }
 __name(newWebhookSecret, "newWebhookSecret");
 function telegramWebhookUrl(publicUrl) {
@@ -108357,6 +108619,7 @@ function recentJoins(events) {
 }
 __name(recentJoins, "recentJoins");
 var BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
+var INLINE_CARD_NOT_YOURS = "Only the person who posted this can press its buttons.";
 var BUTTON_OWNER_ONLY = "Only the bot's owner can do this.";
 var BUTTON_ALREADY_ANSWERED = "This was already answered.";
 function pressUser(from) {
@@ -111916,7 +112179,101 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       press.id
     );
   }, "onExtensionPress");
+  const onInlineCardPress = /* @__PURE__ */ __name(async (press, inlineMessageId) => {
+    const answer2 = /* @__PURE__ */ __name(async (text9) => {
+      try {
+        await telegram.answerCallback(press.id, text9);
+      } catch (error2) {
+        log2(`answering a press on an inline card failed: ${error2.message}`);
+      }
+    }, "answer");
+    const refuse2 = /* @__PURE__ */ __name(async (reason, text9) => {
+      await answer2(text9);
+      events.info("inline.press_refused", "a press on an inline card was refused", {
+        user_id: press.from.id,
+        reason
+      });
+    }, "refuse");
+    const button = store.inlineCards.button(press.data);
+    if (button === void 0) {
+      await refuse2("unknown");
+      return;
+    }
+    if (press.from.is_bot === true) {
+      await refuse2("bot", BUTTON_NOT_ALLOWED);
+      return;
+    }
+    const spec = commands().get(button.command)?.code;
+    if (spec === void 0) {
+      await refuse2("no-command");
+      return;
+    }
+    const card = store.inlineCards.card(inlineMessageId);
+    if (card !== void 0 && (card.command !== button.command || card.poster !== button.poster)) {
+      await refuse2("foreign");
+      return;
+    }
+    const allowed = press.from.id === button.poster || isAllowed(press.from.id) || spec.presses === "any" && spec.access === "any";
+    if (!allowed) {
+      await refuse2("not-allowed", INLINE_CARD_NOT_YOURS);
+      return;
+    }
+    await answer2(button.toast);
+    const bound = store.inlineCards.bind({
+      inlineMessageId,
+      command: button.command,
+      poster: button.poster,
+      ...button.result !== void 0 && { result: button.result }
+    });
+    const running = codeCommands.run(
+      button.command,
+      spec,
+      {
+        kind: "button",
+        args: "",
+        user: {
+          id: press.from.id,
+          ...nameOf2(press.from),
+          ...press.from.username !== void 0 && { username: press.from.username },
+          access: accessOf(press.from.id)
+        },
+        button: { label: button.label, text: button.text },
+        inline: {
+          query: "",
+          inlineMessageId,
+          ...bound.result !== void 0 && { result: bound.result }
+        }
+      },
+      {
+        chatId: 0,
+        threadId: void 0,
+        userId: press.from.id,
+        replyToEphemeral: void 0,
+        card: {
+          inlineMessageId,
+          poster: bound.poster,
+          ...bound.result !== void 0 && { result: bound.result }
+        }
+      },
+      { by: `inline card /${button.command}` }
+    );
+    void running.then((outcome) => {
+      if (!outcome.ok) {
+        events.info("inline.press_refused", "a press on an inline card was refused", {
+          command: button.command,
+          user_id: press.from.id,
+          reason: outcome.refused
+        });
+      }
+    }).catch(
+      (error2) => log2(`a press on a /${button.command} inline card failed: ${error2.message}`)
+    );
+  }, "onInlineCardPress");
   const onCallback = /* @__PURE__ */ __name(async (press) => {
+    if (typeof press.inline_message_id === "string" && press.message === void 0) {
+      await onInlineCardPress(press, press.inline_message_id);
+      return;
+    }
     const message = press.message;
     const ephemeral = message !== void 0 && message.message_id === 0 && message.ephemeral_message_id !== void 0;
     const messageId = ephemeral ? message?.ephemeral_message_id : message?.message_id;
@@ -113479,6 +113836,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       if (spec === void 0) {
         return;
       }
+      const card = chosen2.inlineMessageId === void 0 ? void 0 : store.inlineCards.bind({
+        inlineMessageId: chosen2.inlineMessageId,
+        command: handler.command,
+        poster: chosen2.from.id,
+        result: chosen2.result
+      });
       void codeCommands.run(
         handler.command,
         spec,
@@ -113498,7 +113861,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           chatId: 0,
           threadId: void 0,
           userId: chosen2.from.id,
-          replyToEphemeral: void 0
+          replyToEphemeral: void 0,
+          // Only its own card, and only when the card is this command's.
+          ...card !== void 0 && card.command === handler.command && card.poster === chosen2.from.id && {
+            card: {
+              inlineMessageId: card.inlineMessageId,
+              poster: card.poster,
+              ...card.result !== void 0 && { result: card.result }
+            }
+          }
         }
       ).then((outcome) => {
         if (!outcome.ok) {
@@ -114211,6 +114582,33 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         await sendText(target.chatId, text9, target.threadId, target.by);
       }, "sendAnswer"),
       stickers: /* @__PURE__ */ __name((action, actor) => stickers.run(parseStickersAction(action), actor), "stickers"),
+      // Inline cards (docs/inline.md#interactive-cards): edits go by the inline
+      // message id alone, which needs no membership of the chat it is in.
+      inlineCards: {
+        mint: /* @__PURE__ */ __name((meaning) => store.inlineCards.mint(meaning), "mint"),
+        edit: /* @__PURE__ */ __name(async (inlineMessageId, edit) => {
+          try {
+            if (edit.text !== void 0) {
+              await telegram.callApi("editMessageText", {
+                inline_message_id: inlineMessageId,
+                text: edit.text.text,
+                ...edit.text.entities.length > 0 && { entities: edit.text.entities },
+                ...edit.markup !== void 0 && { reply_markup: edit.markup }
+              });
+            } else {
+              await telegram.callApi("editMessageReplyMarkup", {
+                inline_message_id: inlineMessageId,
+                reply_markup: edit.markup ?? { inline_keyboard: [] }
+              });
+            }
+          } catch (error2) {
+            if (!/message is not modified/i.test(error2.message)) {
+              throw error2;
+            }
+          }
+          store.inlineCards.touch(inlineMessageId);
+        }, "edit")
+      },
       stash: {
         add: /* @__PURE__ */ __name((command, file, as) => stickers.stash(command, { path: file }, as), "add"),
         drop: /* @__PURE__ */ __name((command, id) => stickers.unstash(command, id), "drop"),
@@ -115463,6 +115861,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       call: /* @__PURE__ */ __name((tool, input, caller) => extensions.callTool(tool, input, caller), "call"),
       command: /* @__PURE__ */ __name((extension, line, caller) => extensions.runSessionCommand(extension, line, caller), "command"),
       settingsTool: /* @__PURE__ */ __name((tool) => extensions.settingsTool(tool), "settingsTool"),
+      ownerTool: /* @__PURE__ */ __name((tool) => extensions.ownerTool(tool), "ownerTool"),
       sandboxTool: /* @__PURE__ */ __name((tool) => extensions.sandboxTool(tool), "sandboxTool")
     },
     bots: /* @__PURE__ */ __name((ask) => handleBotsRequest(managed, ask), "bots"),

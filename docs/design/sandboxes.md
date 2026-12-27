@@ -192,7 +192,8 @@ tools it may not call among them. That's only for convenience: the refusal is th
 ### Model tools
 
 An extension opens a tool to sandbox sessions with `sandbox: true` on it
-([Extensions](extensions.md#session-tools)), and then gates it for them itself. The images
+([Extensions](extensions.md#session-tools)), and then gates it for them itself; an owner-only tool
+(`owner: true`) stays refused and hidden, as a sandbox is never the owner's. The images
 extension's `images_generate` is one ([Model tools](model-tools.md#the-session-tool)):
 
 - **Whom a call is for:** in a `per: creator` profile always its creator, whatever its work came
