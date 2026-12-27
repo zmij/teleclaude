@@ -1,5 +1,5 @@
 /**
- * The `CODEX_HOME` of a Codex session on a sign-in plan (`codex-home`; docs/codex.md#on-a-codex-sign-in-plan):
+ * The `CODEX_HOME` of a Codex session on a sign-in plan (`codex-home`; docs/configuration.md#codex-plans):
  * the session's own folder, next to its state file, where Codex keeps its threads, history and
  * caches, with the sign-in linked from the plan's folder. The CLI follows the links: it resolves
  * `auth.json` to the plan's file, locks it there (`auth.json.lock` beside it) and replaces it
