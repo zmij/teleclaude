@@ -4,6 +4,7 @@ teleclaude's GitHub support, as an extension of the switchboard ([the design of
 extensions](../../docs/design/extensions.md)): repository watches, the webhook endpoints
 `<base-path>/webhooks/github` and each App's `<base-path>/webhooks/github/<app>`, the `github` and `github-user` app route types, the Approve button,
 and GitHub access for sessions.
+Its commands are listed in [GitHub commands](../../docs/github-commands.md).
 
 ## Config
 

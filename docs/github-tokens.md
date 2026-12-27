@@ -25,6 +25,9 @@ repositories need no access, and keep working. Adding Apps or a token source to
 `extensions.github` and reloading the config ([`/teleclaude reload`](configuration.md#reloading-the-config))
 gives the extension access at once, and taking them away takes it away, without a restart.
 
+The extension's commands, in a terminal and in Telegram, are listed in
+[GitHub commands](github-commands.md).
+
 ## Setting it up with a token
 
 Without an App, the bot hands sessions a token of yours (a personal access token, say). **The quick
