@@ -18,7 +18,11 @@ Two things, in either order:
 1. **Inline mode itself**, a setting of the bot on Telegram: send `/inline on` to the bot in your
    private chat (or have the attached session use the `inline` tool). `/inline off` turns it off;
    `/inline` shows whether it is on, the placeholder, and the configured keywords. BotFather isn't
-   needed (Bot API 10.5 `setMySettings`).
+   needed (Bot API 10.5 `setMySettings`). Only you switch it: every `setMySettings` call the
+   switchboard makes (the config's placeholder and feedback, turning private-chat topics on) sends
+   the bot's other settings as they are, so none of them turns inline mode off. Off with handlers
+   configured may be on purpose: `/inline`, the `inline` tool, `doctor` and the start-up log say
+   so plainly, and nothing turns it back on by itself.
 2. **The `inline:` block** in the bot's config or settings file, then restart its switchboard
    (`/teleclaude restart`). With it, the switchboard asks Telegram for inline queries; without it,
    `@your_bot` shows nothing even with inline mode on.

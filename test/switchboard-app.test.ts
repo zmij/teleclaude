@@ -83,7 +83,7 @@ import type {
   UpdatesSource,
   WebhookUpdate,
 } from "../src/switchboard/telegram.js";
-import { MissingThreadError } from "../src/switchboard/telegram.js";
+import { MissingThreadError, mySettingsParams } from "../src/switchboard/telegram.js";
 import { SwitchboardTelemetry } from "../src/switchboard/telemetry.js";
 import type { PollUpdate, SendPollArgs, TgPoll } from "../src/switchboard/tg-poll.js";
 import type { CommandResult } from "../src/switchboard/transcriber.js";
@@ -516,19 +516,48 @@ class FakeTelegram implements TelegramPort {
     };
   }
 
+  /**
+   * As the real port: reads getMe, merges the change in and sends it all;
+   * then takes the parameters as a Telegram would that resets what a call
+   * leaves out, so a call that dropped a setting shows.
+   */
   async setMySettings(settings: MySettings) {
     this.mySettings.push(settings);
     const refusal = this.apiErrors.get("setMySettings");
     if (refusal !== undefined) {
       throw new Error(refusal);
     }
-    if (settings.supportsInlineQueries !== undefined) {
-      this.supportsInlineQueries = settings.supportsInlineQueries;
+    const me = {
+      can_join_groups: true,
+      can_read_all_group_messages: this.readsAllGroupMessages,
+      can_manage_bots: this.canManageBots,
+      has_topics_enabled: this.topicsEnabled,
+      supports_inline_queries: this.supportsInlineQueries,
+      ...(this.inlineQueryPlaceholder !== undefined && {
+        inline_query_placeholder: this.inlineQueryPlaceholder,
+      }),
+    };
+    const params = mySettingsParams(me, settings, this.#feedbackSet);
+    this.sentSettings.push(params);
+    if (settings.inlineFeedback !== undefined) {
+      this.#feedbackSet = settings.inlineFeedback;
     }
-    if (settings.inlineQueryPlaceholder !== undefined) {
-      this.inlineQueryPlaceholder = settings.inlineQueryPlaceholder || undefined;
-    }
+    this.readsAllGroupMessages = params.can_read_all_group_messages === true;
+    this.canManageBots = params.can_manage_bots === true;
+    this.topicsEnabled = params.has_topics_enabled === true;
+    this.supportsInlineQueries = params.supports_inline_queries === true;
+    const placeholder = params.inline_query_placeholder;
+    this.inlineQueryPlaceholder =
+      typeof placeholder === "string" && placeholder !== "" ? placeholder : undefined;
+    const feedback = params.inline_feedback_share_denominator;
+    this.inlineFeedback = typeof feedback === "number" ? feedback : undefined;
   }
+
+  /** The full setMySettings parameters sent, as Telegram got them. */
+  readonly sentSettings: Record<string, unknown>[] = [];
+  /** The inline feedback share as Telegram holds it (getMe doesn't report it). */
+  inlineFeedback: number | undefined;
+  #feedbackSet: number | undefined;
 
   async describeGroup(chatId: number) {
     this.describeGroupCalls++;
@@ -4024,7 +4053,88 @@ describe("switchboard with Telegram, store and sessions", () => {
         ...dm(OWNER, "/inline"),
         entities: [{ type: "bot_command", offset: 0, length: 7 }],
       });
-      expect(telegram.sent.at(-1)?.text).toBe("Inline mode is off.\nKeywords: @test_bot link.");
+      expect(telegram.sent.at(-1)?.text).toBe(
+        "Inline mode is off.\nKeywords: @test_bot link.\n1 inline handler configured; /inline on turns it on.",
+      );
+    });
+
+    describe("bot settings: every setMySettings call sends them all", () => {
+      const inlineBot = () => ({
+        ...bot,
+        inline: parseInlineConfig(
+          {
+            placeholder: "link …",
+            feedback: 10,
+            handlers: {
+              link: { type: "static", results: [{ title: "Repository", text: "the repo" }] },
+            },
+          },
+          "inline",
+        ),
+      });
+
+      async function restartWithInline() {
+        await switchboard.stop();
+        switchboard = await startSwitchboard({
+          bot: inlineBot(),
+          telegram,
+          store,
+          socketPath,
+          log: () => {},
+        });
+      }
+
+      it("keeps topics and inline mode on when it sets the configured placeholder and feedback", async () => {
+        telegram.topicsEnabled = true;
+        telegram.supportsInlineQueries = true;
+        await restartWithInline();
+        await vi.waitFor(() =>
+          expect(telegram.mySettings).toContainEqual({
+            inlineQueryPlaceholder: "link …",
+            inlineFeedback: 10,
+          }),
+        );
+        expect(telegram.topicsEnabled).toBe(true);
+        expect(telegram.supportsInlineQueries).toBe(true);
+        expect(telegram.sentSettings.at(-1)).toMatchObject({
+          has_topics_enabled: true,
+          supports_inline_queries: true,
+          inline_query_placeholder: "link …",
+          inline_feedback_share_denominator: 10,
+        });
+      });
+
+      it("keeps inline mode, its placeholder and feedback when it turns private-chat topics on", async () => {
+        telegram.topicsEnabled = false;
+        telegram.supportsInlineQueries = true;
+        await restartWithInline();
+        await vi.waitFor(() => expect(telegram.inlineQueryPlaceholder).toBe("link …"));
+        // A second session: the switchboard turns the private-chat topics on.
+        await attachedSession("a");
+        await attachedSession("b");
+        await vi.waitFor(() => expect(telegram.mySettings).toContainEqual({ hasTopics: true }));
+        expect(telegram.topicsEnabled).toBe(true);
+        expect(telegram.supportsInlineQueries).toBe(true);
+        expect(telegram.inlineQueryPlaceholder).toBe("link …");
+        expect(telegram.inlineFeedback).toBe(10);
+        // Never a raw setMySettings that would leave the rest out.
+        expect(telegram.apiCalls.some((call) => call.method === "setMySettings")).toBe(false);
+      });
+
+      it("keeps topics on and the placeholder when /inline switches inline mode", async () => {
+        telegram.topicsEnabled = true;
+        await restartWithInline();
+        await vi.waitFor(() => expect(telegram.inlineQueryPlaceholder).toBe("link …"));
+        await telegram.receive({
+          ...dm(OWNER, "/inline on"),
+          entities: [{ type: "bot_command", offset: 0, length: 7 }],
+        });
+        expect(telegram.mySettings.at(-1)).toEqual({ supportsInlineQueries: true });
+        expect(telegram.supportsInlineQueries).toBe(true);
+        expect(telegram.topicsEnabled).toBe(true);
+        expect(telegram.inlineQueryPlaceholder).toBe("link …");
+        expect(telegram.inlineFeedback).toBe(10);
+      });
     });
   });
 

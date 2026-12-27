@@ -457,3 +457,74 @@ describe("callRaw", () => {
     }
   });
 });
+
+describe("setMySettings", () => {
+  /** A Telegram that resets what a setMySettings call leaves out, as a bot was seen to. */
+  function resettingTelegram(initial: Record<string, unknown>) {
+    let me: Record<string, unknown> = { ...initial };
+    const sent: Record<string, unknown>[] = [];
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      let result: unknown = true;
+      if (url.endsWith("/getMe")) {
+        result = { id: 900, is_bot: true, first_name: "Test", username: "test_bot", ...me };
+      } else if (url.endsWith("/setMySettings")) {
+        const params = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+        sent.push(params);
+        me = params;
+      }
+      return new Response(JSON.stringify({ ok: true, result }), {
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, { fetch: fetcher });
+    return { telegram, sent, me: () => me };
+  }
+
+  it("keeps inline mode and its placeholder when topics are turned on", async () => {
+    const { telegram, sent, me } = resettingTelegram({
+      can_join_groups: true,
+      can_read_all_group_messages: false,
+      supports_inline_queries: true,
+      inline_query_placeholder: "find …",
+      has_topics_enabled: false,
+    });
+    await telegram.setMySettings({ inlineFeedback: 10 });
+    await telegram.setMySettings({ hasTopics: true });
+    expect(sent.at(-1)).toEqual({
+      can_join_groups: true,
+      can_read_all_group_messages: false,
+      supports_inline_queries: true,
+      inline_query_placeholder: "find …",
+      has_topics_enabled: true,
+      // getMe doesn't report it: what the switchboard last set.
+      inline_feedback_share_denominator: 10,
+    });
+    expect(me()).toMatchObject({ supports_inline_queries: true, has_topics_enabled: true });
+  });
+
+  it("keeps topics and inline mode when the placeholder and feedback are set", async () => {
+    const { telegram, sent } = resettingTelegram({
+      supports_inline_queries: true,
+      has_topics_enabled: true,
+      allows_users_to_create_topics: true,
+    });
+    await telegram.setMySettings({ inlineQueryPlaceholder: "link …", inlineFeedback: 1 });
+    expect(sent.at(-1)).toEqual({
+      supports_inline_queries: true,
+      has_topics_enabled: true,
+      allows_users_to_create_topics: true,
+      inline_query_placeholder: "link …",
+      inline_feedback_share_denominator: 1,
+    });
+  });
+
+  it("makes one change at a time, each over the last", async () => {
+    const { telegram, me } = resettingTelegram({ supports_inline_queries: false });
+    await Promise.all([
+      telegram.setMySettings({ supportsInlineQueries: true }),
+      telegram.setMySettings({ hasTopics: true }),
+    ]);
+    expect(me()).toMatchObject({ supports_inline_queries: true, has_topics_enabled: true });
+  });
+});

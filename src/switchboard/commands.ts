@@ -312,6 +312,10 @@ async function inlineCommand(args: string, context: CommandContext): Promise<str
   }
 }
 
+function handlerCount(count: number): string {
+  return `${count} inline handler${count === 1 ? "" : "s"}`;
+}
+
 function describeInline(
   bot: BotSettings,
   changed: string | undefined,
@@ -332,6 +336,9 @@ function describeInline(
     }
   } else {
     lines.push(`Keywords: ${keywords.map((keyword) => `@${bot.username} ${keyword}`).join(", ")}.`);
+    if (!on) {
+      lines.push(`${handlerCount(keywords.length)} configured; /inline on turns it on.`);
+    }
   }
   return lines.join("\n");
 }

@@ -336,17 +336,8 @@ export function apiCall(
       return { method: "unpinAllGeneralForumTopicMessages", params: chat };
     case "topic-icons":
       return { method: "getForumTopicIconStickers", params: {} };
-    case "bot-topic-settings":
-      return {
-        method: "setMySettings",
-        params: {
-          ...(action.hasTopics !== undefined && { has_topics_enabled: action.hasTopics }),
-          ...(action.usersCreateTopics !== undefined && {
-            allows_users_to_create_topics: action.usersCreateTopics,
-          }),
-          ...(action.sidebar !== undefined && { has_topic_sidebar: action.sidebar }),
-        },
-      };
+    // bot-topic-settings has none here: it goes through TelegramPort.setMySettings,
+    // which sends the bot's other settings with it.
     case "pin":
       return {
         method: "pinChatMessage",

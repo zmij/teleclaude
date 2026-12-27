@@ -443,6 +443,17 @@ export class AdminService {
       await telegram.setChatPhoto(chatId ?? 0, action.path);
       return { summary: "chat photo changed" };
     }
+    if (action.kind === "bot-topic-settings") {
+      // Through setMySettings, which sends the bot's other settings as they are.
+      await telegram.setMySettings({
+        ...(action.hasTopics !== undefined && { hasTopics: action.hasTopics }),
+        ...(action.usersCreateTopics !== undefined && {
+          usersCreateTopics: action.usersCreateTopics,
+        }),
+        ...(action.sidebar !== undefined && { topicSidebar: action.sidebar }),
+      });
+      return { summary: "Change the bot's private-chat topic settings: done" };
+    }
     const call = apiCall(action, chatId ?? 0);
     if (call === undefined) {
       throw new Error(`${action.kind} has no Bot API call`);

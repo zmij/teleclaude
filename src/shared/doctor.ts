@@ -493,6 +493,24 @@ function checkScope(bot: BotConfig, status: StatusResult, deps: DoctorDeps): Doc
 }
 
 /** Routes naming a session (`session:`, #225) that no session goes by. */
+/**
+ * Inline mode against the config's handlers. Off with handlers configured may
+ * be the owner's choice (`/inline off`), so it is stated, never a problem.
+ */
+export function checkInline(bot: BotConfig, me: BotSettings): DoctorCheck {
+  const count = bot.inline?.handlers.size ?? 0;
+  const handlers = `${count} handler${count === 1 ? "" : "s"} configured`;
+  return {
+    name: "inline",
+    status: "pass",
+    bot: bot.name,
+    detail:
+      me.supportsInlineQueries === true
+        ? `on; ${handlers}`
+        : `off; ${handlers}; \`/inline on\` or the inline tool turns it on`,
+  };
+}
+
 export function checkTargets(bot: BotConfig, status: StatusResult): DoctorCheck {
   const name = "target sessions";
   const unknown = status.unknownTargets ?? [];
@@ -614,6 +632,9 @@ async function checkSwitchboard(bot: BotConfig, deps: DoctorDeps): Promise<Docto
       bot: bot.name,
       detail: `getMe: @${answers.bot.username} (id ${answers.bot.id})`,
     });
+    if (bot.inline !== undefined) {
+      checks.push(checkInline(bot, answers.bot));
+    }
   } else if (answers.botError !== undefined) {
     checks.push({
       name: "telegram",
