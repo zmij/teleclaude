@@ -14,6 +14,11 @@
  * page shows, as a secret answer (deleted from the chat at once, never stored). The plan is
  * attached to the bot's list once it is made. No deadline is set: the login waits as long as the
  * provider's flow does, or until ✖ Cancel.
+ *
+ * 🔗 Attach puts a plan a reached custodian has already on the bot's list: it lists the plans
+ * of the custodians reached that the list doesn't name (a list names plans, not custodians, so a
+ * name two custodians have shows once for each, and is attached once), and attaches the one
+ * picked after a confirmation. A plan with a problem may be attached too: its problem is shown.
  */
 import { randomUUID } from "node:crypto";
 import { LOGIN_CODE, PLAN_NAME, type PlanInfo, type PlanProvider } from "../shared/custody.js";
@@ -277,13 +282,18 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
     }
   };
 
-  /** Puts a new plan on the bot's list (making the list when it has none). */
+  /** Puts a plan on the bot's list (making the list when it has none). */
+  const addToList = async (plan: string): Promise<void> => {
+    const list = (await deps.botPlans()) ?? [];
+    if (!list.includes(plan)) {
+      await deps.setBotPlans([...list, plan]);
+    }
+  };
+
+  /** Puts a new plan on the bot's list: what happened, as the end of a done line. */
   const attach = async (plan: string): Promise<string> => {
     try {
-      const list = (await deps.botPlans()) ?? [];
-      if (!list.includes(plan)) {
-        await deps.setBotPlans([...list, plan]);
-      }
+      await addToList(plan);
       return ` It is on this bot's list now.`;
     } catch (error) {
       return ` It couldn't be put on this bot's list: ${esc((error as Error).message)}.`;
@@ -459,6 +469,29 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
     }),
   });
 
+  /** The plans of the custodians reached that the bot's list doesn't name: one per custodian. */
+  const attachable = (state: PlansState): { ref: PlanRef; info: PlanInfo }[] =>
+    state.custodians.flatMap((custodian) =>
+      custodian.plans
+        .filter((plan) => state.list?.includes(plan.name) !== true)
+        .map((info) => ({ ref: { name: info.name, custodian: custodian.key }, info })),
+    );
+
+  const attachButton = (): FormButton<PlansState> => ({
+    text: "🔗 Attach a plan",
+    run: pressed((c) => {
+      if (c.state.custodians.length === 0) {
+        c.note("No runner is attached, so no custodian is reached.");
+        return;
+      }
+      if (attachable(c.state).length === 0) {
+        c.note("Every plan the custodians reached have is on this bot's list.");
+        return;
+      }
+      c.open({ id: "attach-which" });
+    }),
+  });
+
   const infoOf = (state: PlansState, ref: PlanRef): PlanInfo | undefined =>
     ref.custodian === undefined
       ? undefined
@@ -520,6 +553,58 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
   };
 
   const views: Record<string, (ctx: FormContext<PlansState>) => FormView<PlansState>> = {
+    "attach-which": (ctx) => {
+      const plans = attachable(ctx.state);
+      const named = several(ctx.state);
+      const lines = plans.map(({ ref, info }) => {
+        const where = named && ref.custodian !== undefined ? ` · ${esc(ref.custodian)}` : "";
+        const problem = info.problem === undefined ? "" : `\n      ⚠️ ${esc(info.problem)}`;
+        return `${info.problem === undefined ? "▫️" : "⚠️"} <b>${esc(ref.name)}</b>${where} · ${kindText(info)}${problem}`;
+      });
+      return {
+        html: `${head("Attach a plan")}\n\nThe plans the custodians reached have that aren't on this bot's list:${lines.length === 0 ? "\n\n<i>None now.</i>" : `\n\n${lines.join("\n")}`}`,
+        rows: plans.map(({ ref, info }) => [
+          {
+            text: `${info.problem === undefined ? "" : "⚠️ "}${ref.name}${named && ref.custodian !== undefined ? ` · ${ref.custodian}` : ""}`,
+            run: pressed((c) => c.open({ id: "attach", data: ref })),
+          },
+        ]),
+        back: "⬅️ Plans",
+      };
+    },
+    attach: (ctx) => {
+      const ref = ctx.view.data as PlanRef;
+      const info = infoOf(ctx.state, ref);
+      const where =
+        several(ctx.state) && ref.custodian !== undefined ? ` · ${esc(ref.custodian)}` : "";
+      const about = info === undefined ? "" : `\n\n<b>Plan</b>: ${kindText(info)}`;
+      const problem = info?.problem === undefined ? "" : `\n⚠️ <b>State</b>: ${esc(info.problem)}`;
+      const noList =
+        ctx.state.list === undefined
+          ? "\n\nThis bot has no plan list yet: this plan starts one, and the bot's runners then use it instead of their runner config's <code>custody.plans</code>."
+          : "";
+      return {
+        html: `${head(`Attach ${esc(ref.name)}?`)}${where}${about}${problem}\n\nIt goes on this bot's list: the bot's runners may start sessions on it, and its model tools serve the bot (sessions skip a plan their harness can't run on). The list names the plan, not its custodian; the plan stays in its custodian.${noList}`,
+        rows: [
+          [
+            {
+              text: "🔗 Yes, attach it",
+              run: pressed(async (c) => {
+                try {
+                  await addToList(ref.name);
+                  c.state.done = `✅ ${code(ref.name)} is on this bot's list now.`;
+                } catch (error) {
+                  c.note(`Not done: ${esc((error as Error).message)}`);
+                }
+                await reload(c.state);
+                c.home();
+              }),
+            },
+          ],
+        ],
+        back: "⬅️ Back",
+      };
+    },
     "login-where": () => ({
       html: `${head("Log in to a new plan")}\n\nWhose custodian keeps it? (a user and host with a runner attached)`,
       rows: loginCustodians().map((custodian) => [
@@ -811,7 +896,7 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
     title: (state) =>
       `${head("Plans")}\nThe plans this bot's runner sessions run on, with their usage.${doneLine(state)}`,
     fields,
-    extraRows: () => [[loginButton()]],
+    extraRows: () => [[loginButton(), attachButton()]],
     view: (ref: ViewRef, ctx) => {
       const draw = views[ref.id];
       return draw === undefined ? { html: "?", rows: [] } : draw(ctx);
