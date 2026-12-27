@@ -279,7 +279,12 @@ the App's permissions allow them. The App is private (`public: false`).
   (`Telegram.WebApp.openLink`); Copy the link gives it for another browser.
 - A session: the `github_app_create` tool, only for the owner's own sessions (the switchboard's own
   OS user, or one in `share.trusted`); it takes `for` (a role's name) and
-  `repos`, and runs the same name check; with `flow`, it tells where a started flow is.
+  `repos`, and runs the same name check; with `flow`, it tells where a started flow is (with its
+  link again while it waits), and with `flow` and `cancel: true` it cancels one still waiting.
+  Its answer's text carries the link (a session sees only the text); in the exposed mode the
+  owner also gets it in their private chat, with an Open GitHub button to the `/github/app/open`
+  page. A second flow of a name still waiting is refused, except from the owner's form, which
+  takes it over: the waiting flow is cancelled (its watcher told) and its one-shot link dies.
 - The CLI: `teleclaude github-app create --name=<name> [--bot=<bot>] [--preset=a,b] [--org=<org>]
   [--mode=<mode>] [--sign-in-apps=<ids>] [--for=<role>] [--repos=<owner/name,...>]`,
   run in the owner's session; it follows the flow until it ends (`--no-wait` doesn't).

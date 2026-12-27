@@ -30,3 +30,8 @@ repositories ticked, Done to see where it was installed, and a restart to load i
 Its **Use an existing App** (or `/github_app use:<name|link|id>`) takes an App you already have on
 GitHub instead: you confirm it, pick its private key on a one-time private link, and the bot checks
 the key, saves it and adds the App.
+
+If a session of yours started creating an App of the same name and its link still waits,
+`/github_app` takes it over: that flow is cancelled, its link stops working, and the form's own
+flow starts. A session can cancel such a flow itself too (`github_app_create` with `flow` and
+`cancel`).

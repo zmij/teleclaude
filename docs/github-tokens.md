@@ -107,7 +107,11 @@ as the owner:
   `for:<role>`, `repo:<owner/name>`, and `mode:exposed|local|manual`: through the
   bot, in a browser on its machine, or by hand), and goes straight to GitHub when everything is
   clear;
-- in a session of yours: ask it to create the App (the `github_app_create` tool);
+- in a session of yours: ask it to create the App (the `github_app_create` tool). With a public
+  URL the session gets the link, and the bot sends it to your private chat too, with an **Open
+  GitHub** button. The session can cancel a flow that still waits (`flow` with `cancel`), and
+  `/github_app` for the same name takes it over: the waiting flow is cancelled and its link stops
+  working;
 - in a shell, in a session attached to the bot: `teleclaude github-app create --name=my-app
   --bot=my_bot` (with `--for=<role>` and `--repos=<owner/name,...>`).
 

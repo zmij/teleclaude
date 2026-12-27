@@ -11,6 +11,7 @@ import type {
   CreateRequest,
   FlowState,
   Started,
+  StartOptions,
 } from "./app-create.js";
 import {
   type AppFormDeps,
@@ -93,9 +94,11 @@ function setup(
   let watch: ((state: FlowState) => boolean) | undefined;
   const publicUrl = options.publicUrl ?? true;
   const creator: AppFormDeps["creator"] = {
-    start: async (request: CreateRequest, watcher?: (state: FlowState) => boolean) => {
+    start: async (request: CreateRequest, how: StartOptions = {}) => {
       started.push(request);
-      watch = watcher;
+      // The form takes over a flow of the same name still waiting.
+      expect(how.replace).toBe(true);
+      watch = how.watch;
       return {
         flow: "f1",
         mode: request.mode ?? "exposed",
