@@ -243,6 +243,11 @@ export interface CallbackPress {
     message_thread_id?: number;
     is_topic_message?: boolean;
   };
+  /**
+   * Set instead of `message` for a button under a message an inline result
+   * posted (via the bot), in any chat, the bot a member of it or not.
+   */
+  inline_message_id?: string;
   data?: string;
 }
 

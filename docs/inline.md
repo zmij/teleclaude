@@ -95,7 +95,9 @@ With `access: any`, a bot answers anyone's `@your_bot` queries: a games bot's di
 apps. What strangers can reach is exactly those handlers; a `command` handler runs your code for
 every query they type (as data: the person's id and name, the query), within the usual limits (60
 inline runs a minute per person and command, the bot's 8 runs at once). No session and no model
-ever sees their queries. The rest of a public bot, commands and Mini Apps, is in
+ever sees their queries. A command's result may be an [interactive card](#interactive-cards),
+which the friend it is posted to can press too, with `presses: any`. The rest of a public bot,
+commands and Mini Apps, is in
 [Commands: A public bot](commands.md#a-public-bot).
 
 ## Handlers
@@ -179,6 +181,46 @@ handler's; Telegram shows "via @your_bot" on what is posted. When someone posts 
 `feedback` is on, `feedback: 1` for every one), the handler runs again with
 `kind: "inline-chosen"` and the result's id in `invocation.inline.result`: e.g. to drop what was
 posted from a cache. Those runs count against the command's `rate`, and name no chat either.
+
+An article may show a picture beside it in the list: `thumbnail`, an https URL.
+
+### Interactive cards
+
+A result with **callback buttons** (`{text, label?, toast?}`, as `tc.send` takes them, mixed with
+`url` and `switchInline` buttons as you like) posts a **card**: a message people can press, in
+whatever chat it was posted to, the bot a member of it or not. A two-player game on a public bot,
+say: someone posts the board into a private chat with a friend through `@your_bot`, and the friend
+plays by pressing its buttons.
+
+- **A press runs the command again**, as kind `button`: `invocation.button.label` is the
+  button's label, `invocation.user` the presser (with their own `access`, `none` for someone without
+  it), and `invocation.inline.inlineMessageId` names the card: a program keeps a card's state
+  under it, made on its first press. `invocation.inline.result` is the `id` the handler gave the
+  result the card was posted from, exactly as given (as `inline-chosen` runs get it), so what the
+  inline run knew (its `chatType`, say) can travel in it. The run names **no chat**: `send` (but `owner.send`), `reply`,
+  `media`, `edit`, `history` and `chatAction` are refused as in inline runs; its own data, `log`
+  and `owner.send` work.
+- **The button's `toast`** is shown to whoever pressed it.
+- **The run edits the card**: `tc.inline.editText(text, {format, buttons, removeButtons})` and
+  `tc.inline.editMarkup(buttons)` (`null` takes the buttons off). Only that card, never another:
+  there is no message to name. New callback buttons are pressable as the first ones. Telegram drops
+  a card's buttons on a text edit unless it is given `buttons` again; once the buttons are off,
+  nobody can press the card any more.
+- **Cards work with `feedback` off**: a press, its `inlineMessageId` and its `result` come from
+  the button itself, never from `chosen_inline_result`. With `feedback` on, an `inline-chosen`
+  run of a posted card may also edit it, the same way.
+- **Who may press:** the person who posted the card and people with access to the bot; with
+  [`presses: any`](commands.md#a-public-bot) on the command (one open to anyone), anyone with a
+  Telegram account. Never other bots. Everyone else is told the buttons aren't theirs.
+- **Limits** are the presser's own: the command's `rate` (each press is a run), and the bot's 8
+  runs at once.
+- A card nobody pressed or answered with for the bot's `retention` (default a week) stops
+  answering its presses.
+
+The callback data under a card's buttons is an opaque random token: the switchboard keeps what it
+stands for (the command, the label, the poster), so a press can't be made up into running another
+command or another label. A card is tied to its command and poster on its first press (or its
+`inline-chosen` run); a token of another command's or another person's card is refused on it.
 
 **Stickers and photos** need a Telegram file id before a query comes, so a command stashes them
 ahead: `tc.stickers({kind: "stash", op: "add", source: {path}})` makes the picture a sticker (as

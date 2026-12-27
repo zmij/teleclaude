@@ -410,6 +410,35 @@ can't see, mostly as keystrokes; delivering them would be noise and a privacy le
     runs; `log` and `owner.send` work, and the program's own data (`tc.db()`, `tc.kv()`) is in its
     state folder.
 
+### 7.1 Interactive cards (implemented)
+
+An `article` result may carry **callback buttons** (`{text, label, toast}`, as `tc.send`'s) besides
+`url` and `switchInline` ones, and a `thumbnail` (https, sent as `thumbnail_url`). What it posts
+is a **card**: a press on it runs the command as kind `button`, with `invocation.button.label`,
+`invocation.user` (the presser, with their access), `invocation.inline.inlineMessageId` and
+`result`, and no chat; chat calls are refused as in inline runs. The run, and an `inline-chosen`
+run of the card, edit it with `tc.inline.editText(text, {buttons, removeButtons, format})`
+(`editMessageText` with `inline_message_id`) and `tc.inline.editMarkup(buttons | null)`
+(`editMessageReplyMarkup`); only their own card, as no message id is taken. Neither the edits nor
+the presses' answers need the bot in the chat, so a card works in a private chat between two
+people (a two-player game on a public bot).
+
+- **Tokens, not labels.** When the answer is given, the result isn't posted and has no
+  `inline_message_id`; `chosen_inline_result` would tell it, but only with feedback on, and cards
+  must not depend on it. So the callback data names the button by itself: `ic:` and 16 random
+  bytes (base64url), looked up in the store's `inline_buttons` (schema 87), which keeps the
+  command, the label, the text, the toast, the poster (whose query the answer was: answers are
+  personal) and the result's id. The same meaning gets the same token, so an answer given on every
+  keystroke adds no rows. A signed stateless token was rejected: a label alone may be 256
+  characters, and callback data is 64 bytes.
+- **Tying a card.** On its first accepted press, or its `inline-chosen` run, the card's
+  `inline_message_id` is tied to its command and poster (`inline_cards`); a token of another
+  command or poster is refused on it after that, so tokens copied off one card can't drive
+  another. New buttons an edit puts on the card are the poster's, as the first ones.
+- **Who may press:** the poster and people with access; with `presses: any`, anyone but bots. Each
+  press is a run: the command's `rate` per presser, the bot's concurrent runs.
+- **Kept** for the bot's retention after their last use (an answer with them, or a press).
+
 ## 8. Untrusted data and privacy
 
 - **The query is untrusted** (up to 256 characters typed by the user), and so is everything a model
@@ -438,6 +467,7 @@ dance. It is out of scope here; its own design is [Guest mode](guest-mode.md).
 | 0. The switch        | [#189](https://github.com/zmij/teleclaude/pull/189): the owner-only `/inline` command (status, `on [placeholder]`, `off`) over `setMySettings` and `getMe`; then the same as a session tool. No queries answered yet.                                                                                                                                                                                          |
 | 1. Config and access | `inline:` parsing and validation; start-up settings from the config (placeholder, feedback); `inline_query` and `chosen_inline_result` in `allowed_updates`; access rules and the stranger answer; our cache; keyword matching, the optional menu and `discovery: triage`; `static`, `apps` (with `offer`), `stickers` handlers; live test of the results button outside private chats; docs `docs/inline.md`. |
 | 2. Code commands     | Invocation kinds `inline` and `inline-chosen`, `tc.inline.answer` and the edits, the 2.5 s deadline and cancellation, per-user run limits, the result types in section 7; /cat inline (section 3.3, examples repo): first a live test of `uploadStickerFile` file ids in sticker results; run durations in the logs.                                                                                           |
+| 2b. Cards            | **Done**: callback buttons and `thumbnail` on code commands' `article` results, presses on the posted cards (kind `button`, no chat, `presses: any`), `tc.inline.editText` / `editMarkup` in those runs and in `inline-chosen` runs (section 7.1).                                                                                                                                                             |
 | 3. Deferred models   | **Deferred**, not planned (section 6).                                                                                                                                                                                                                                                                                                                                                                         |
 | later                | `switch_inline_query*` buttons in our own messages, guest queries ([Guest mode](guest-mode.md)), location, paid media.                                                                                                                                                                                                                                                                                         |
 
