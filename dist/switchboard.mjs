@@ -36874,12 +36874,18 @@ function parseCommandEntries(value, where, options = {}) {
         // A session's commands arrive parsed already (the project file was read by ctl).
         "access",
         "where",
-        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities"],
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities", "presses"],
         ...options.apps === true ? ["app"] : []
       ],
       at
     );
     const code6 = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (options.wire !== true && map2.presses !== void 0) {
+      const presses = checkPresses(map2.presses, code6?.access, `${at}.presses`);
+      if (code6 !== void 0 && presses !== void 0) {
+        code6.presses = presses;
+      }
+    }
     if (code6 !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
@@ -37007,6 +37013,18 @@ function checkCodeAccess(value, at) {
   throw new ConfigError(`${at} must be access, owner, any or a list of Telegram user ids`);
 }
 __name(checkCodeAccess, "checkCodeAccess");
+function checkPresses(value, access2, at) {
+  if (value !== "any" && value !== "starter") {
+    throw new ConfigError(`${at} must be starter or any`);
+  }
+  if (access2 !== "any") {
+    throw new ConfigError(
+      `${at} is only for commands with a handler (handler: {type: code}) and access: any`
+    );
+  }
+  return value === "any" ? "any" : void 0;
+}
+__name(checkPresses, "checkPresses");
 function parseCodeCommand(map2, at, baseDir) {
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
@@ -37171,7 +37189,7 @@ function checkDialogMode(value, at) {
 __name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value, at) {
   const map2 = expectMap2(value, at);
-  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities"], at);
+  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities", "presses"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path6.isAbsolute(handler.dir)) {
@@ -37189,6 +37207,7 @@ function checkCodeSpec(value, at) {
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
+  const presses = map2.presses === void 0 ? void 0 : checkPresses(map2.presses, access2, `${at}.presses`);
   return {
     handler: { type: "code", dir: handler.dir, run: run4, args, ...env !== void 0 && { env } },
     access: access2,
@@ -37197,7 +37216,8 @@ function checkCodeSpec(value, at) {
       timeoutMs: limits.timeoutMs
     },
     ...dialog !== void 0 && { dialog },
-    ...capabilities !== void 0 && { capabilities }
+    ...capabilities !== void 0 && { capabilities },
+    ...presses !== void 0 && { presses }
   };
 }
 __name(checkCodeSpec, "checkCodeSpec");
@@ -86232,11 +86252,7 @@ var SwitchboardServer = class {
     const creatorInstructions = text9(creator?.instructions);
     const served = creator === void 0 ? [...config.creators.values()].filter((entry) => entry.sandbox === profile.name).map((entry) => ({ id: entry.id, name: entry.name })) : [];
     const answersCommands = profile.frontDesk || this.#heldBy(sessionId).length > 0;
-    const extensions = this.#options.extensions;
-    const settings = this.settingsRights(sessionId);
-    const extensionTools = (extensions?.list().tools ?? []).map((tool) => tool.name).filter(
-      (tool) => tool === GITHUB_TOKEN_TOOL ? false : extensions?.settingsTool?.(tool) === true ? !settings : extensions?.sandboxTool?.(tool) !== true
-    ).map((tool) => `mcp__teleclaude__${tool}`);
+    const extensionTools = (this.#options.extensions?.list().tools ?? []).map((tool) => tool.name).filter((tool) => this.#sandboxRefusesTool(sessionId, tool)).map((tool) => `mcp__teleclaude__${tool}`);
     const denied = [
       ...SANDBOX_DENIED_TOOLS.filter(
         (tool) => !(answersCommands && tool === "mcp__teleclaude__command_answer")
@@ -86260,6 +86276,18 @@ var SwitchboardServer = class {
         ...creatorInstructions !== void 0 && { creatorInstructions }
       }
     };
+  }
+  /**
+   * Whether a sandbox session's policy refuses an extension tool (sandbox-policy.ts), so it is
+   * hidden from it: all but the GitHub token, the ones their extensions open to sandboxes, and
+   * settings tools through a settings role.
+   */
+  #sandboxRefusesTool(sessionId, tool) {
+    if (tool === GITHUB_TOKEN_TOOL) {
+      return false;
+    }
+    const extensions = this.#options.extensions;
+    return extensions?.settingsTool?.(tool) === true ? !this.settingsRights(sessionId) : extensions?.sandboxTool?.(tool) !== true;
   }
   /**
    * Sends each attached session its guidance again where it changed though
@@ -91118,11 +91146,18 @@ var SwitchboardServer = class {
           return;
         }
         if (request.type === "extensions") {
+          const listed = hosted?.list() ?? { tools: [], skill: "", extensions: [] };
+          const sandboxed = this.#sandboxOf(sessionId) !== void 0 && this.#options.sandboxes !== void 0;
           this.#write(connection, {
             type: "response",
             id,
             ok: true,
-            extensions: hosted?.list() ?? { tools: [], skill: "", extensions: [] }
+            extensions: sandboxed ? {
+              ...listed,
+              tools: listed.tools.filter(
+                (tool) => !this.#sandboxRefusesTool(sessionId, tool.name)
+              )
+            } : listed
           });
           return;
         }
@@ -111902,8 +111937,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       return;
     }
     const pressedCode = parseCodeButtonLabel(button.label);
-    const ownRun = pressedCode !== void 0 && openToAnyone(pressedCode.command, message.chat.id > 0 ? "private" : "group") && (button.starter === press.from.id || message.chat.id === press.from.id);
-    const allowed = isAllowed(press.from.id) || ownRun;
+    const openCode = pressedCode !== void 0 && openToAnyone(pressedCode.command, message.chat.id > 0 ? "private" : "group");
+    const ownRun = openCode && (button.starter === press.from.id || message.chat.id === press.from.id);
+    const anyonesPress = openCode && !ephemeral && press.from.is_bot !== true && commands().get(pressedCode.command)?.code?.presses === "any";
+    const allowed = isAllowed(press.from.id) || ownRun || anyonesPress;
     if (!allowed) {
       await answer2(BUTTON_NOT_ALLOWED);
       store.recordPress(button, pressUser(press.from), false);

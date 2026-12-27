@@ -27701,12 +27701,18 @@ function parseCommandEntries(value, where, options = {}) {
         // A session's commands arrive parsed already (the project file was read by ctl).
         "access",
         "where",
-        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities"],
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities", "presses"],
         ...options.apps === true ? ["app"] : []
       ],
       at
     );
     const code = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (options.wire !== true && map2.presses !== void 0) {
+      const presses = checkPresses(map2.presses, code?.access, `${at}.presses`);
+      if (code !== void 0 && presses !== void 0) {
+        code.presses = presses;
+      }
+    }
     if (code !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
@@ -27834,6 +27840,18 @@ function checkCodeAccess(value, at) {
   throw new ConfigError(`${at} must be access, owner, any or a list of Telegram user ids`);
 }
 __name(checkCodeAccess, "checkCodeAccess");
+function checkPresses(value, access2, at) {
+  if (value !== "any" && value !== "starter") {
+    throw new ConfigError(`${at} must be starter or any`);
+  }
+  if (access2 !== "any") {
+    throw new ConfigError(
+      `${at} is only for commands with a handler (handler: {type: code}) and access: any`
+    );
+  }
+  return value === "any" ? "any" : void 0;
+}
+__name(checkPresses, "checkPresses");
 function parseCodeCommand(map2, at, baseDir) {
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
@@ -27998,7 +28016,7 @@ function checkDialogMode(value, at) {
 __name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value, at) {
   const map2 = expectMap2(value, at);
-  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities"], at);
+  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities", "presses"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path6.isAbsolute(handler.dir)) {
@@ -28016,6 +28034,7 @@ function checkCodeSpec(value, at) {
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
+  const presses = map2.presses === void 0 ? void 0 : checkPresses(map2.presses, access2, `${at}.presses`);
   return {
     handler: { type: "code", dir: handler.dir, run: run5, args, ...env !== void 0 && { env } },
     access: access2,
@@ -28024,7 +28043,8 @@ function checkCodeSpec(value, at) {
       timeoutMs: limits.timeoutMs
     },
     ...dialog !== void 0 && { dialog },
-    ...capabilities !== void 0 && { capabilities }
+    ...capabilities !== void 0 && { capabilities },
+    ...presses !== void 0 && { presses }
   };
 }
 __name(checkCodeSpec, "checkCodeSpec");
@@ -38247,6 +38267,155 @@ async function writeLatestChat(file, chat) {
 }
 __name(writeLatestChat, "writeLatestChat");
 
+// src/mcp/extensions.ts
+var PLUGIN_TOOL_NAMES = ["connect", "disconnect", "restart"];
+var BOT_PROPERTY = {
+  type: "string",
+  description: "The bot to ask, when several attached bots have this tool."
+};
+function extensionToolDefinition(tool) {
+  const schema = tool.inputSchema;
+  const properties = typeof schema.properties === "object" && schema.properties !== null ? schema.properties : {};
+  return {
+    name: tool.name,
+    description: `${tool.description} (From the ${tool.extension} extension of the teleclaude bot; load the teleclaude:extensions skill for how to use it.)`,
+    inputSchema: {
+      ...schema,
+      type: "object",
+      properties: { ...properties, bot: BOT_PROPERTY }
+    }
+  };
+}
+__name(extensionToolDefinition, "extensionToolDefinition");
+async function botOffer(ctl, bot) {
+  const reply = await ctl(["extensions"], { bot });
+  const listed = reply.ok ? reply.extensions : void 0;
+  if (listed === void 0 || !Array.isArray(listed.tools)) {
+    return void 0;
+  }
+  return {
+    bot,
+    extensions: Array.isArray(listed.extensions) ? listed.extensions : [],
+    skill: typeof listed.skill === "string" ? listed.skill : "",
+    tools: listed.tools
+  };
+}
+__name(botOffer, "botOffer");
+async function botsToAsk(ctl, named) {
+  if (named !== void 0) {
+    return [...named];
+  }
+  const reply = await ctl(["bots"]);
+  return reply.ok && Array.isArray(reply.bots) ? reply.bots.filter((bot) => typeof bot === "string") : [];
+}
+__name(botsToAsk, "botsToAsk");
+async function attachedOffers(ctl, bots) {
+  const asked = await botsToAsk(ctl, bots);
+  const offers = await Promise.all(asked.map((bot) => botOffer(ctl, bot)));
+  return offers.filter((offer) => offer !== void 0);
+}
+__name(attachedOffers, "attachedOffers");
+function pickBot(tool, offering, named) {
+  if (offering.length === 0) {
+    return { refused: `teleclaude: no bot this session is attached to has ${tool} now` };
+  }
+  if (typeof named === "string" && named !== "") {
+    return offering.includes(named) ? { bot: named } : {
+      refused: `teleclaude: ${named} has no ${tool} (the bots with it: ${offering.join(", ")})`
+    };
+  }
+  if (offering.length === 1) {
+    return { bot: offering[0] };
+  }
+  return {
+    refused: `teleclaude: several bots have ${tool}; name one with bot (${offering.join(", ")})`
+  };
+}
+__name(pickBot, "pickBot");
+async function callExtensionTool(ctl, tool, offering, args) {
+  const { bot: named, ...input } = args;
+  const picked = pickBot(tool, offering, named);
+  if ("refused" in picked) {
+    return { text: picked.refused, isError: true };
+  }
+  const reply = await ctl(["extension-call", `--tool=${tool}`], {
+    bot: picked.bot,
+    stdin: JSON.stringify(input)
+  });
+  const answer = reply.extensionAnswer;
+  if (!reply.ok || answer === void 0) {
+    const message = reply.message ?? reply.error ?? `${tool} failed`;
+    return { text: `teleclaude: ${message.replace(/^(teleclaude: )+/, "")}`, isError: true };
+  }
+  return answer.error === true ? { text: answer.text, isError: true } : { text: answer.text };
+}
+__name(callExtensionTool, "callExtensionTool");
+function extensionTools(offers, ctl, reserved) {
+  const byName = /* @__PURE__ */ new Map();
+  const skipped = /* @__PURE__ */ new Set();
+  for (const offer of offers) {
+    for (const tool of offer.tools) {
+      if (reserved.has(tool.name)) {
+        skipped.add(tool.name);
+        continue;
+      }
+      const known3 = byName.get(tool.name);
+      if (known3 === void 0) {
+        byName.set(tool.name, { definition: extensionToolDefinition(tool), bots: [offer.bot] });
+      } else if (!known3.bots.includes(offer.bot)) {
+        known3.bots.push(offer.bot);
+      }
+    }
+  }
+  const tools2 = [...byName.values()].map(
+    ({ definition, bots }) => ({
+      ...definition,
+      call: /* @__PURE__ */ __name((args) => callExtensionTool(ctl, definition.name, bots, args), "call")
+    })
+  );
+  return { tools: tools2, skipped: [...skipped] };
+}
+__name(extensionTools, "extensionTools");
+var ExtensionToolSet = class {
+  static {
+    __name(this, "ExtensionToolSet");
+  }
+  #ctl;
+  #reserved;
+  #tools = [];
+  #signature = "[]";
+  #attached = false;
+  #pending;
+  constructor(ctl, reserved) {
+    this.#ctl = ctl;
+    this.#reserved = reserved;
+  }
+  current() {
+    return this.#tools;
+  }
+  stale() {
+    return !this.#attached;
+  }
+  refresh() {
+    this.#pending ??= this.#ask().finally(() => {
+      this.#pending = void 0;
+    });
+    return this.#pending;
+  }
+  async #ask() {
+    const offers = await attachedOffers(this.#ctl);
+    this.#attached = offers.length > 0;
+    const { tools: tools2 } = extensionTools(offers, this.#ctl, this.#reserved);
+    const signature = JSON.stringify(
+      tools2.map(({ name, description, inputSchema }) => [name, description, inputSchema])
+    );
+    const changed = signature !== this.#signature;
+    this.#tools = tools2;
+    this.#signature = signature;
+    return changed;
+  }
+};
+
 // src/mcp/server.ts
 function spanMethod(method) {
   return /^[A-Za-z][A-Za-z/_]{0,59}$/.test(method) ? method : "unknown";
@@ -38315,7 +38484,7 @@ var McpServer = class {
     const { id, method, params } = request;
     const fields = params ?? {};
     const meta = fields._meta ?? {};
-    const tool = method === "tools/call" && typeof fields.name === "string" && this.#tools.has(fields.name) ? fields.name : void 0;
+    const tool = method === "tools/call" && typeof fields.name === "string" && this.#tool(fields.name) !== void 0 ? fields.name : void 0;
     const span = tracer.start(tool === void 0 ? spanMethod(method) : `${method} ${tool}`, {
       kind: "server",
       parent: parseTraceContext(meta.traceparent, meta.tracestate) ?? null,
@@ -38339,7 +38508,7 @@ var McpServer = class {
         const asked = params?.protocolVersion;
         this.#result(id, {
           protocolVersion: asked === PROTOCOL_VERSION ? asked : PROTOCOL_VERSION,
-          capabilities: { tools: {} },
+          capabilities: { tools: this.#deps.dynamic === void 0 ? {} : { listChanged: true } },
           serverInfo: this.#deps.info
         });
         return;
@@ -38348,8 +38517,9 @@ var McpServer = class {
         this.#result(id, {});
         return;
       case "tools/list":
+        await this.#refresh();
         this.#result(id, {
-          tools: [...this.#tools.values()].map(({ name, description, inputSchema }) => ({
+          tools: this.#all().map(({ name, description, inputSchema }) => ({
             name,
             description,
             inputSchema
@@ -38358,7 +38528,14 @@ var McpServer = class {
         return;
       case "tools/call": {
         const call = params;
-        const tool = typeof call?.name === "string" ? this.#tools.get(call.name) : void 0;
+        const name = typeof call?.name === "string" ? call.name : void 0;
+        let tool = name === void 0 ? void 0 : this.#tool(name);
+        if (tool === void 0 && name !== void 0 && this.#deps.dynamic !== void 0) {
+          if (await this.#refresh()) {
+            this.#listChanged();
+          }
+          tool = this.#tool(name);
+        }
         if (tool === void 0) {
           this.#error(id, INVALID_PARAMS, `no tool ${JSON.stringify(call?.name ?? null)}`);
           return;
@@ -38382,11 +38559,45 @@ var McpServer = class {
           content: [{ type: "text", text: result.text }],
           ...result.isError === true && { isError: true }
         });
+        if (this.#deps.dynamic?.stale() === true) {
+          if (await this.#refresh()) {
+            this.#listChanged();
+          }
+        }
         return;
       }
       default:
         this.#error(id, METHOD_NOT_FOUND, `no method ${method}`);
     }
+  }
+  /** A tool by name: a fixed one, else a dynamic one. */
+  #tool(name) {
+    return this.#tools.get(name) ?? this.#deps.dynamic?.current().find((tool) => tool.name === name);
+  }
+  /** The fixed tools, then the dynamic ones whose names they don't take. */
+  #all() {
+    const dynamic = (this.#deps.dynamic?.current() ?? []).filter(
+      (tool) => !this.#tools.has(tool.name)
+    );
+    return [...this.#tools.values(), ...dynamic];
+  }
+  /** Asks the dynamic tools again; true when they changed. A failure keeps the last ones. */
+  async #refresh() {
+    const dynamic = this.#deps.dynamic;
+    if (dynamic === void 0) {
+      return false;
+    }
+    try {
+      return await dynamic.refresh();
+    } catch (error) {
+      this.#deps.log(`asking for the extension tools failed: ${error.message}`);
+      return false;
+    }
+  }
+  #listChanged() {
+    this.#deps.write(
+      JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" })
+    );
   }
   #result(id, result) {
     this.#deps.write(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -44689,14 +44900,24 @@ function mcpTools(session, ctl, runtime, meter, latest2) {
   });
 }
 __name(mcpTools, "mcpTools");
+function reservedToolNames() {
+  const none = { id: "", project: "" };
+  return /* @__PURE__ */ new Set([
+    ...mcpTools(none, async () => ({ ok: false })).map((tool) => tool.name),
+    ...PLUGIN_TOOL_NAMES
+  ]);
+}
+__name(reservedToolNames, "reservedToolNames");
 async function mcpCommand(deps) {
   const session = sessionOf(deps.env, deps.cwd);
   const file = deps.env.TELECLAUDE_SESSION_FILE;
   let serverTools;
+  let ctl;
   if (session !== void 0) {
-    serverTools = mcpTools(session, deps.ctl(session));
+    ctl = deps.ctl(session);
+    serverTools = mcpTools(session, ctl);
   } else if (file !== void 0 && file !== "") {
-    serverTools = lazyTools(file, deps);
+    ({ tools: serverTools, ctl } = lazyTools(file, deps));
   } else {
     deps.err(
       "teleclaude mcp: no session to act for (CLAUDE_CODE_SESSION_ID, TELECLAUDE_SESSION_ID or TELECLAUDE_SESSION_FILE); the harness starts it"
@@ -44707,7 +44928,9 @@ async function mcpCommand(deps) {
     write: deps.write,
     log: /* @__PURE__ */ __name((line) => deps.err(`teleclaude mcp: ${line}`), "log"),
     info: { name: "teleclaude", version: deps.version },
-    ...deps.tracer !== void 0 && { tracer: deps.tracer }
+    ...deps.tracer !== void 0 && { tracer: deps.tracer },
+    // The attached bots' extension tools (docs/design/extensions.md#session-tools).
+    dynamic: new ExtensionToolSet(ctl, reservedToolNames())
   });
   const pending = /* @__PURE__ */ new Set();
   for await (const line of createInterface2({
@@ -44723,16 +44946,18 @@ async function mcpCommand(deps) {
 __name(mcpCommand, "mcpCommand");
 function lazyTools(file, deps, runtime) {
   const current = /* @__PURE__ */ __name(() => sessionFromFile(file, deps.cwd, deps.env.TELECLAUDE_NAME), "current");
-  return tools({
-    ctl: /* @__PURE__ */ __name(async (args, options) => {
-      const session = await current();
-      return session === void 0 ? { ok: false, error: "no-session", message: "the session has not started yet" } : deps.ctl(session)(args, options);
-    }, "ctl"),
+  const ctl = /* @__PURE__ */ __name(async (args, options) => {
+    const session = await current();
+    return session === void 0 ? { ok: false, error: "no-session", message: "the session has not started yet" } : deps.ctl(session)(args, options);
+  }, "ctl");
+  const served = tools({
+    ctl,
     latest: /* @__PURE__ */ __name(async () => {
       const session = await current();
       return session === void 0 ? void 0 : readLatestChat(latestChatPath(session.id, runtime));
     }, "latest")
   });
+  return { tools: served, ctl };
 }
 __name(lazyTools, "lazyTools");
 function mcpList(write) {
@@ -44744,6 +44969,49 @@ function mcpList(write) {
   return 0;
 }
 __name(mcpList, "mcpList");
+async function extensionToolOf(name, ctl, bots) {
+  if (reservedToolNames().has(name)) {
+    return void 0;
+  }
+  if (bots !== void 0) {
+    return {
+      name,
+      description: "",
+      inputSchema: { type: "object" },
+      call: /* @__PURE__ */ __name((args) => callExtensionTool(ctl, name, bots, args), "call")
+    };
+  }
+  const offers = await attachedOffers(ctl);
+  return extensionTools(offers, ctl, reservedToolNames()).tools.find((tool) => tool.name === name);
+}
+__name(extensionToolOf, "extensionToolOf");
+async function mcpExtensions(call, deps) {
+  const ctl = deps.ctl(call.session);
+  const offer = await botOffer(ctl, call.bot);
+  if (offer === void 0) {
+    deps.write(
+      JSON.stringify({ ok: false, bot: call.bot, message: `${call.bot} offers no extensions now` })
+    );
+    return 1;
+  }
+  const { tools: tools2, skipped } = extensionTools([offer], ctl, reservedToolNames());
+  deps.write(
+    JSON.stringify({
+      ok: true,
+      bot: call.bot,
+      extensions: offer.extensions,
+      skill: offer.skill,
+      tools: tools2.map(({ name, description, inputSchema }) => ({
+        name,
+        description,
+        inputSchema
+      })),
+      ...skipped.length > 0 && { skipped }
+    })
+  );
+  return 0;
+}
+__name(mcpExtensions, "mcpExtensions");
 async function mcpCall(call, deps) {
   let latest2;
   if (call.latest !== void 0) {
@@ -44758,9 +45026,10 @@ async function mcpCall(call, deps) {
     }
   }
   let metered;
+  const ctl = deps.ctl(call.session);
   const tool = mcpTools(
     call.session,
-    deps.ctl(call.session),
+    ctl,
     void 0,
     {
       ...call.meter !== void 0 && { meter: call.meter },
@@ -44774,7 +45043,7 @@ async function mcpCall(call, deps) {
       }, "onMetered")
     },
     latest2
-  ).find((entry) => entry.name === call.tool);
+  ).find((entry) => entry.name === call.tool) ?? await extensionToolOf(call.tool, ctl, call.bots);
   if (tool === void 0) {
     deps.write(JSON.stringify({ ok: false, message: `no tool ${call.tool}` }));
     return 1;
@@ -49880,15 +50149,22 @@ var MCP_USAGE = `Usage:
       in (CLAUDE_CODE_SESSION_ID, or TELECLAUDE_SESSION_ID from the runner). Not run by hand.
   teleclaude mcp list
       Its tools, as one JSON line: what the plugin registers in Claude Code.
+  teleclaude mcp extensions --bot=<bot> --session=<id> [--project=<dir>] [--name=<name>]
+      What the bot's extensions offer the session, as one JSON line: their tools'
+      definitions as the server lists them, the extensions on and their skill text. The
+      plugin registers the tools in Claude Code when the session attaches to the bot.
   teleclaude mcp call <tool> --session=<id> [--project=<dir>] [--name=<name>] [--meter=<json>]
                       [--by=delegate|agent] [--latest=<json>] [--project-file=<path>]
+                      [--bots=<bot>,...]
       One call of a tool for a session, its arguments as JSON on stdin; prints one JSON line
       ({"ok":true,"text":...,"isError"?:true}). The plugin passes its calls this way; --meter
       is the session's meter, carried by a request that makes a message ("metered" in the
       line says how that request went); --by says whether a helper agent answers a request
       (command_answer, welcome_post) or the session itself; --latest is the latest chat the
       call answers in place of the session's (a helper agent's latest message, for reply);
-      --project-file names the project's teleclaude file when it is not .claude/teleclaude.md.
+      --project-file names the project's teleclaude file when it is not .claude/teleclaude.md;
+      --bots names the bots that offer an extension tool (otherwise the attached bots are
+      asked).
 `;
 function parseMcpArgs(rest) {
   if (rest.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) {
@@ -49902,13 +50178,36 @@ function parseMcpArgs(rest) {
   if (action === "list") {
     return more.length === 0 ? { kind: "mcp", mcp: { action: "list" } } : error("mcp list takes no arguments");
   }
+  if (action === "extensions") {
+    const values2 = {};
+    for (const arg of more) {
+      const match = /^--(session|project|name|bot)=(.*)$/s.exec(arg);
+      if (match === null) {
+        return error(`unexpected argument "${arg}"`);
+      }
+      values2[match[1]] = match[2];
+    }
+    if (!values2.session || !values2.bot) {
+      return error("mcp extensions needs --session=<id> and --bot=<bot>");
+    }
+    return {
+      kind: "mcp",
+      mcp: {
+        action: "extensions",
+        bot: values2.bot,
+        session: values2.session,
+        ...values2.project !== void 0 && values2.project !== "" && { project: values2.project },
+        ...values2.name !== void 0 && values2.name !== "" && { name: values2.name }
+      }
+    };
+  }
   if (action !== "call") {
     return error(`unknown mcp action "${action}"`);
   }
   let tool;
   const values = {};
   for (const arg of more) {
-    const match = /^--(session|project|name|meter|by|latest|project-file)=(.*)$/s.exec(arg);
+    const match = /^--(session|project|name|meter|by|latest|project-file|bots)=(.*)$/s.exec(arg);
     if (match !== null) {
       values[match[1]] = match[2];
     } else if (tool === void 0 && !arg.startsWith("-")) {
@@ -49931,7 +50230,10 @@ function parseMcpArgs(rest) {
       ...values.meter !== void 0 && values.meter !== "" && { meter: values.meter },
       ...(values.by === "delegate" || values.by === "agent") && { by: values.by },
       ...values.latest !== void 0 && values.latest !== "" && { latest: values.latest },
-      ...values["project-file"] !== void 0 && values["project-file"] !== "" && { projectFile: values["project-file"] }
+      ...values["project-file"] !== void 0 && values["project-file"] !== "" && { projectFile: values["project-file"] },
+      ...values.bots !== void 0 && {
+        bots: values.bots.split(",").filter((bot) => bot !== "")
+      }
     }
   };
 }
@@ -64691,7 +64993,7 @@ async function commandTracing(parsed) {
       if (parsed.mcp.action === "list") {
         return void 0;
       }
-      const session = parsed.mcp.action === "call" ? parsed.mcp.session : sessionOf(process.env, process.cwd())?.id ?? process.env.TELECLAUDE_NAME ?? `${process.pid}`;
+      const session = parsed.mcp.action === "call" || parsed.mcp.action === "extensions" ? parsed.mcp.session : sessionOf(process.env, process.cwd())?.id ?? process.env.TELECLAUDE_NAME ?? `${process.pid}`;
       return {
         tracer: processTracer({
           telemetry: await configuredTracing(void 0, log),
@@ -64814,7 +65116,7 @@ ${parsed.usage ?? USAGE}
 `), "out"),
         err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err"),
-        ask: callExtensionTool,
+        ask: callExtensionTool2,
         sleep: /* @__PURE__ */ __name((ms) => new Promise((resolve) => setTimeout(resolve, ms)), "sleep")
       });
     case "settings":
@@ -64855,6 +65157,20 @@ ${parsed.usage ?? USAGE}
       if (parsed.mcp.action === "list") {
         return mcpList(write);
       }
+      if (parsed.mcp.action === "extensions") {
+        const { bot, session, project, name } = parsed.mcp;
+        return mcpExtensions(
+          {
+            bot,
+            session: {
+              id: session,
+              project: project ?? process.cwd(),
+              ...name !== void 0 && { name }
+            }
+          },
+          { ctl, write }
+        );
+      }
       if (parsed.mcp.action === "call") {
         const { tool, session, project, name, projectFile } = parsed.mcp;
         return mcpCall(
@@ -64863,6 +65179,7 @@ ${parsed.usage ?? USAGE}
             ...parsed.mcp.meter !== void 0 && { meter: parsed.mcp.meter },
             ...parsed.mcp.by !== void 0 && { by: parsed.mcp.by },
             ...parsed.mcp.latest !== void 0 && { latest: parsed.mcp.latest },
+            ...parsed.mcp.bots !== void 0 && { bots: parsed.mcp.bots },
             session: {
               id: session,
               project: project ?? process.cwd(),
@@ -65247,7 +65564,7 @@ function credentialDeps() {
     out: /* @__PURE__ */ __name((text6) => process.stdout.write(text6), "out"),
     err: /* @__PURE__ */ __name((line) => process.stderr.write(`${line}
 `), "err"),
-    ask: /* @__PURE__ */ __name((bot, sessionId, input) => callExtensionTool(bot, sessionId, TOKEN_TOOL, input), "ask"),
+    ask: /* @__PURE__ */ __name((bot, sessionId, input) => callExtensionTool2(bot, sessionId, TOKEN_TOOL, input), "ask"),
     readFile: /* @__PURE__ */ __name(async (file) => {
       try {
         return await readFile16(file, "utf8");
@@ -65262,7 +65579,7 @@ function credentialDeps() {
   };
 }
 __name(credentialDeps, "credentialDeps");
-async function callExtensionTool(bot, sessionId, tool, input) {
+async function callExtensionTool2(bot, sessionId, tool, input) {
   const target = await resolveTarget(void 0, bot);
   let connection;
   try {
@@ -65280,7 +65597,7 @@ async function callExtensionTool(bot, sessionId, tool, input) {
     connection.close();
   }
 }
-__name(callExtensionTool, "callExtensionTool");
+__name(callExtensionTool2, "callExtensionTool");
 async function askBotPlans(cwd, bot, tracer) {
   let connection;
   try {

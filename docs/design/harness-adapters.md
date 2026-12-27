@@ -196,8 +196,9 @@ bots, drafts and metering. A server of its own can't read that state, so the spl
 the server needs and where it comes from:
 
 - **The server:** `teleclaude mcp`, a stdio MCP server in the runner's bundle (`src/mcp/`). It
-  implements only the stable core of MCP (`initialize`, `tools/list`, `tools/call`), written here,
-  with no SDK dependency. The harness starts it per session: Codex through the thread's `mcp_servers`,
+  implements only the stable core of MCP (`initialize`, `tools/list`, `tools/call`, and
+  `notifications/tools/list_changed` when its extension tools change), written here, with no SDK
+  dependency. The harness starts it per session: Codex through the thread's `mcp_servers`,
   other harnesses through their own MCP configuration, under the name `teleclaude`. In Claude
   Code the tools keep their names (`mcp__teleclaude__send`, which the skill and users' permission
   rules name) only as the mod's: Claude Code names a plugin's server's tools
@@ -228,6 +229,14 @@ the server needs and where it comes from:
   helper agents, drafts, metering) stays in the mod.
 - **Telegram input stays data:** what a tool returns from Telegram (history, votes, transcripts) is
   marked as untrusted data, as the mod marks it now.
+- **Extension tools** ([extensions](extensions.md#session-tools)) are the server's too, the one
+  part of its list that changes: it asks each attached bot what its extensions offer the session
+  (the switchboard leaves out what the session's policy refuses), and tells the client when that
+  changes (`notifications/tools/list_changed`; its `initialize` says `listChanged`). In Claude Code
+  the mod registers a bot's tools when it attaches (`teleclaude mcp extensions`) and passes each
+  call to the server with the bots that offer it; the server picks the bot (the `bot` argument
+  chooses among several). The mod keeps only what is Claude Code's: registering, the
+  `teleclaude:extensions` skill's text and `/teleclaude <extension>`.
 
 ### Tools tied to the mod's state
 

@@ -11320,12 +11320,18 @@ function parseCommandEntries(value, where, options = {}) {
         // A session's commands arrive parsed already (the project file was read by ctl).
         "access",
         "where",
-        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities"],
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities", "presses"],
         ...options.apps === true ? ["app"] : []
       ],
       at
     );
     const code = options.wire === true ? map2.code === void 0 ? void 0 : checkCodeSpec(map2.code, `${at}.code`) : map2.handler === void 0 ? void 0 : parseCodeCommand(map2, at, options.baseDir);
+    if (options.wire !== true && map2.presses !== void 0) {
+      const presses = checkPresses(map2.presses, code?.access, `${at}.presses`);
+      if (code !== void 0 && presses !== void 0) {
+        code.presses = presses;
+      }
+    }
     if (code !== void 0 && (name === "start" || map2.response !== void 0 || map2.photo !== void 0)) {
       throw new ConfigError(
         `${at}: a command with a handler has no response or photo (and /start has none)`
@@ -11453,6 +11459,18 @@ function checkCodeAccess(value, at) {
   throw new ConfigError(`${at} must be access, owner, any or a list of Telegram user ids`);
 }
 __name(checkCodeAccess, "checkCodeAccess");
+function checkPresses(value, access, at) {
+  if (value !== "any" && value !== "starter") {
+    throw new ConfigError(`${at} must be starter or any`);
+  }
+  if (access !== "any") {
+    throw new ConfigError(
+      `${at} is only for commands with a handler (handler: {type: code}) and access: any`
+    );
+  }
+  return value === "any" ? "any" : void 0;
+}
+__name(checkPresses, "checkPresses");
 function parseCodeCommand(map2, at, baseDir) {
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
@@ -11617,7 +11635,7 @@ function checkDialogMode(value, at) {
 __name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value, at) {
   const map2 = expectMap2(value, at);
-  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities"], at);
+  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities", "presses"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path3.isAbsolute(handler.dir)) {
@@ -11635,6 +11653,7 @@ function checkCodeSpec(value, at) {
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
   const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
+  const presses = map2.presses === void 0 ? void 0 : checkPresses(map2.presses, access, `${at}.presses`);
   return {
     handler: { type: "code", dir: handler.dir, run: run3, args, ...env !== void 0 && { env } },
     access,
@@ -11643,7 +11662,8 @@ function checkCodeSpec(value, at) {
       timeoutMs: limits.timeoutMs
     },
     ...dialog !== void 0 && { dialog },
-    ...capabilities !== void 0 && { capabilities }
+    ...capabilities !== void 0 && { capabilities },
+    ...presses !== void 0 && { presses }
   };
 }
 __name(checkCodeSpec, "checkCodeSpec");
