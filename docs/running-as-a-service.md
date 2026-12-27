@@ -447,8 +447,11 @@ first step (docs/design/harness-adapters.md): you talk to the session in your ch
 while it works and stop it. Its permission requests reach you as Claude Code's do. The runner
 attaches it to its bots as the plugin attaches a Claude Code session, hands it what they deliver
 (group messages and other events, marked as data as the plugin marks them), and gives it
-teleclaude's MCP server for its tools; the tools still served only by the plugin (among them
-`send` and `reply`) come next. Stall checks find and stop a stalled command, as for claude, and
+teleclaude's MCP server for its tools: the same tools a Claude Code session has (`send`, `reply`,
+history, polls, widgets, apps, sessions and the rest), and the extension tools of the bots it is
+attached to (`github_*`, `images_generate`, `knowledge_*` and whatever else they have on). Only
+the plugin's own connection tools (`connect`, `disconnect`, `restart`) are not among them: the
+runner attaches the session for its whole life. Stall checks find and stop a stalled command, as for claude, and
 a usage-limit refusal is checked against Codex's own reading of the account's limits.
 Its thread runs in Codex's `workspace-write` sandbox: it writes in its project without asking,
 and asks you for anything outside it. A `sandbox_mode` in `harness.args`

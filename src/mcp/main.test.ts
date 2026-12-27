@@ -101,8 +101,11 @@ describe("mcpCommand", () => {
       env: { TELECLAUDE_SESSION_FILE: file, TELECLAUDE_NAME: "main" },
       cwd: "/p",
       version: "1.0.0",
-      ctl: (session) => async () => {
-        sessions.push(session);
+      ctl: (session) => async (args) => {
+        // Not the extension tools' asking (`bots`), which follows a call until a bot answers.
+        if (args[0] === "topics") {
+          sessions.push(session);
+        }
         return { ok: true, topics: { chatId: -1, topics: [] } };
       },
       input,

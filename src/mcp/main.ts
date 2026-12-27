@@ -11,6 +11,14 @@ import {
   readLatestChat,
 } from "../shared/latest-chat.js";
 import type { Tracer } from "../shared/telemetry/traces.js";
+import {
+  attachedOffers,
+  botOffer,
+  callExtensionTool,
+  ExtensionToolSet,
+  extensionTools,
+  PLUGIN_TOOL_NAMES,
+} from "./extensions.js";
 import { McpServer, type McpTool } from "./server.js";
 import {
   type CtlRunner,
@@ -39,6 +47,15 @@ export function mcpTools(
   });
 }
 
+/** The names an extension tool may not take: the server's own tools', and the mod's. */
+export function reservedToolNames(): ReadonlySet<string> {
+  const none = { id: "", project: "" };
+  return new Set([
+    ...mcpTools(none, async () => ({ ok: false })).map((tool) => tool.name),
+    ...PLUGIN_TOOL_NAMES,
+  ]);
+}
+
 export interface McpCommandDeps {
   env: Readonly<Record<string, string | undefined>>;
   cwd: string;
@@ -57,10 +74,12 @@ export async function mcpCommand(deps: McpCommandDeps): Promise<number> {
   const session = sessionOf(deps.env, deps.cwd);
   const file = deps.env.TELECLAUDE_SESSION_FILE;
   let serverTools: McpTool[];
+  let ctl: CtlRunner;
   if (session !== undefined) {
-    serverTools = mcpTools(session, deps.ctl(session));
+    ctl = deps.ctl(session);
+    serverTools = mcpTools(session, ctl);
   } else if (file !== undefined && file !== "") {
-    serverTools = lazyTools(file, deps);
+    ({ tools: serverTools, ctl } = lazyTools(file, deps));
   } else {
     deps.err(
       "teleclaude mcp: no session to act for (CLAUDE_CODE_SESSION_ID, TELECLAUDE_SESSION_ID or TELECLAUDE_SESSION_FILE); the harness starts it",
@@ -72,6 +91,8 @@ export async function mcpCommand(deps: McpCommandDeps): Promise<number> {
     log: (line) => deps.err(`teleclaude mcp: ${line}`),
     info: { name: "teleclaude", version: deps.version },
     ...(deps.tracer !== undefined && { tracer: deps.tracer }),
+    // The attached bots' extension tools (docs/design/extensions.md#session-tools).
+    dynamic: new ExtensionToolSet(ctl, reservedToolNames()),
   });
   const pending = new Set<Promise<void>>();
   for await (const line of createInterface({
@@ -91,15 +112,16 @@ function lazyTools(
   file: string,
   deps: Pick<McpCommandDeps, "env" | "cwd" | "ctl">,
   runtime?: string,
-): McpTool[] {
+): { tools: McpTool[]; ctl: CtlRunner } {
   const current = () => sessionFromFile(file, deps.cwd, deps.env.TELECLAUDE_NAME);
-  return tools({
-    ctl: async (args, options) => {
-      const session = await current();
-      return session === undefined
-        ? { ok: false, error: "no-session", message: "the session has not started yet" }
-        : deps.ctl(session)(args, options);
-    },
+  const ctl: CtlRunner = async (args, options) => {
+    const session = await current();
+    return session === undefined
+      ? { ok: false, error: "no-session", message: "the session has not started yet" }
+      : deps.ctl(session)(args, options);
+  };
+  const served = tools({
+    ctl,
     latest: async () => {
       const session = await current();
       return session === undefined
@@ -107,6 +129,7 @@ function lazyTools(
         : readLatestChat(latestChatPath(session.id, runtime));
     },
   });
+  return { tools: served, ctl };
 }
 
 /** `teleclaude mcp list`: the tools' definitions, as one JSON line (the plugin registers them). */
@@ -117,6 +140,67 @@ export function mcpList(write: (line: string) => void): number {
     ({ name, description, inputSchema }) => ({ name, description, inputSchema }),
   );
   write(JSON.stringify({ ok: true, tools: list }));
+  return 0;
+}
+
+/**
+ * An extension tool for one call: among `bots` when the caller names the bots that offer it,
+ * else among what the attached bots offer; undefined when no attached bot offers it (or the name
+ * is one of teleclaude's own tools).
+ */
+async function extensionToolOf(
+  name: string,
+  ctl: CtlRunner,
+  bots: readonly string[] | undefined,
+): Promise<McpTool | undefined> {
+  if (reservedToolNames().has(name)) {
+    return undefined;
+  }
+  if (bots !== undefined) {
+    return {
+      name,
+      description: "",
+      inputSchema: { type: "object" },
+      call: (args) => callExtensionTool(ctl, name, bots, args),
+    };
+  }
+  const offers = await attachedOffers(ctl);
+  return extensionTools(offers, ctl, reservedToolNames()).tools.find((tool) => tool.name === name);
+}
+
+/**
+ * `teleclaude mcp extensions --bot=<bot>`: what the bot's extensions offer the session, for the
+ * plugin's mod to register in Claude Code: the tools' definitions as the server lists them (with
+ * `bot` and where each comes from), the extensions on and their skill text. One JSON line;
+ * `{"ok":false,...}` when the bot offers nothing (not attached, not running).
+ */
+export async function mcpExtensions(
+  call: { session: McpSession; bot: string },
+  deps: Pick<McpCallDeps, "ctl" | "write">,
+): Promise<number> {
+  const ctl = deps.ctl(call.session);
+  const offer = await botOffer(ctl, call.bot);
+  if (offer === undefined) {
+    deps.write(
+      JSON.stringify({ ok: false, bot: call.bot, message: `${call.bot} offers no extensions now` }),
+    );
+    return 1;
+  }
+  const { tools, skipped } = extensionTools([offer], ctl, reservedToolNames());
+  deps.write(
+    JSON.stringify({
+      ok: true,
+      bot: call.bot,
+      extensions: offer.extensions,
+      skill: offer.skill,
+      tools: tools.map(({ name, description, inputSchema }) => ({
+        name,
+        description,
+        inputSchema,
+      })),
+      ...(skipped.length > 0 && { skipped }),
+    }),
+  );
   return 0;
 }
 
@@ -145,6 +229,11 @@ export async function mcpCall(
     meter?: string;
     by?: "delegate" | "agent";
     latest?: string;
+    /**
+     * For an extension tool: the bots that offer it, as the caller knows them (the mod, from
+     * `mcp extensions` at each attach); without it the attached bots are asked.
+     */
+    bots?: string[];
   },
   deps: McpCallDeps,
 ): Promise<number> {
@@ -161,23 +250,26 @@ export async function mcpCall(
     }
   }
   let metered: { bot?: string; error?: string } | undefined;
-  const tool = mcpTools(
-    call.session,
-    deps.ctl(call.session),
-    undefined,
-    {
-      ...(call.meter !== undefined && { meter: call.meter }),
-      ...(call.by !== undefined && { by: call.by }),
-      onMetered: (reply, bot) => {
-        const replyBot = typeof reply.bot === "string" ? reply.bot : bot;
-        metered = {
-          ...(replyBot !== undefined && { bot: replyBot }),
-          ...(!reply.ok && { error: reply.error ?? "failed" }),
-        };
+  const ctl = deps.ctl(call.session);
+  const tool =
+    mcpTools(
+      call.session,
+      ctl,
+      undefined,
+      {
+        ...(call.meter !== undefined && { meter: call.meter }),
+        ...(call.by !== undefined && { by: call.by }),
+        onMetered: (reply, bot) => {
+          const replyBot = typeof reply.bot === "string" ? reply.bot : bot;
+          metered = {
+            ...(replyBot !== undefined && { bot: replyBot }),
+            ...(!reply.ok && { error: reply.error ?? "failed" }),
+          };
+        },
       },
-    },
-    latest,
-  ).find((entry) => entry.name === call.tool);
+      latest,
+    ).find((entry) => entry.name === call.tool) ??
+    (await extensionToolOf(call.tool, ctl, call.bots));
   if (tool === undefined) {
     deps.write(JSON.stringify({ ok: false, message: `no tool ${call.tool}` }));
     return 1;

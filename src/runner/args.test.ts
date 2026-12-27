@@ -276,4 +276,23 @@ describe("parseArgs mcp", () => {
     expect(parseArgs(["mcp", "other"])).toMatchObject({ kind: "error" });
     expect(parseArgs(["mcp", "--help"])).toMatchObject({ kind: "help" });
   });
+
+  it("lists a bot's extension tools, and names the bots offering one in a call", () => {
+    expect(
+      parseArgs(["mcp", "extensions", "--bot=b", "--session=s", "--project=/p", "--name=n"]),
+    ).toEqual({
+      kind: "mcp",
+      mcp: { action: "extensions", bot: "b", session: "s", project: "/p", name: "n" },
+    });
+    expect(parseArgs(["mcp", "extensions", "--session=s"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["mcp", "extensions", "--bot=b", "x"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["mcp", "call", "images_generate", "--session=s", "--bots=a,b"])).toEqual({
+      kind: "mcp",
+      mcp: { action: "call", tool: "images_generate", session: "s", bots: ["a", "b"] },
+    });
+    expect(parseArgs(["mcp", "call", "images_generate", "--session=s", "--bots="])).toEqual({
+      kind: "mcp",
+      mcp: { action: "call", tool: "images_generate", session: "s", bots: [] },
+    });
+  });
 });

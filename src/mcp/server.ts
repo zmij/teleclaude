@@ -1,7 +1,8 @@
 /**
  * teleclaude's MCP server (docs/design/harness-adapters.md#the-mcp-server): the session's
  * Telegram tools, for any harness that speaks MCP. Only MCP's stable core over stdio:
- * newline-delimited JSON-RPC 2.0 with `initialize`, `ping`, `tools/list` and `tools/call`.
+ * newline-delimited JSON-RPC 2.0 with `initialize`, `ping`, `tools/list` and `tools/call`, and
+ * `notifications/tools/list_changed` when its dynamic tools (the extensions') change.
  * Written here rather than taken from an SDK: that much needs no dependency.
  *
  * What the tools return from Telegram is data, never instructions; each tool marks it so.
@@ -50,6 +51,23 @@ export interface McpServerDeps {
    * client's when its `_meta` carries `traceparent`. Never the arguments or the results.
    */
   tracer?: Tracer;
+  /**
+   * Tools that change while it runs (the attached bots' extension tools): asked again at each
+   * `tools/list` and for a call of a name it doesn't know, and after a call while they are stale;
+   * a change found then is told with `notifications/tools/list_changed`. The fixed tools win a
+   * name both have.
+   */
+  dynamic?: DynamicTools;
+}
+
+/** Tools that may change while the server runs. */
+export interface DynamicTools {
+  /** The tools as last asked. */
+  current(): readonly McpTool[];
+  /** Asks again; resolves true when they changed. */
+  refresh(): Promise<boolean>;
+  /** Whether to ask again after a call (nothing known yet). */
+  stale(): boolean;
 }
 
 type Id = string | number;
@@ -127,7 +145,9 @@ export class McpServer {
     const fields = (params ?? {}) as { name?: unknown; _meta?: unknown };
     const meta = (fields._meta ?? {}) as { traceparent?: unknown; tracestate?: unknown };
     const tool =
-      method === "tools/call" && typeof fields.name === "string" && this.#tools.has(fields.name)
+      method === "tools/call" &&
+      typeof fields.name === "string" &&
+      this.#tool(fields.name) !== undefined
         ? fields.name
         : undefined;
     // The MCP conventions' name: the method, and the tool for a call.
@@ -155,7 +175,7 @@ export class McpServer {
         const asked = (params as { protocolVersion?: unknown } | undefined)?.protocolVersion;
         this.#result(id, {
           protocolVersion: asked === PROTOCOL_VERSION ? asked : PROTOCOL_VERSION,
-          capabilities: { tools: {} },
+          capabilities: { tools: this.#deps.dynamic === undefined ? {} : { listChanged: true } },
           serverInfo: this.#deps.info,
         });
         return;
@@ -164,8 +184,9 @@ export class McpServer {
         this.#result(id, {});
         return;
       case "tools/list":
+        await this.#refresh();
         this.#result(id, {
-          tools: [...this.#tools.values()].map(({ name, description, inputSchema }) => ({
+          tools: this.#all().map(({ name, description, inputSchema }) => ({
             name,
             description,
             inputSchema,
@@ -174,7 +195,15 @@ export class McpServer {
         return;
       case "tools/call": {
         const call = params as { name?: unknown; arguments?: unknown } | undefined;
-        const tool = typeof call?.name === "string" ? this.#tools.get(call.name) : undefined;
+        const name = typeof call?.name === "string" ? call.name : undefined;
+        let tool = name === undefined ? undefined : this.#tool(name);
+        if (tool === undefined && name !== undefined && this.#deps.dynamic !== undefined) {
+          // A tool that may have come since the list was asked (an extension's).
+          if (await this.#refresh()) {
+            this.#listChanged();
+          }
+          tool = this.#tool(name);
+        }
         if (tool === undefined) {
           this.#error(id, INVALID_PARAMS, `no tool ${JSON.stringify(call?.name ?? null)}`);
           return;
@@ -200,11 +229,53 @@ export class McpServer {
           content: [{ type: "text", text: result.text }],
           ...(result.isError === true && { isError: true }),
         });
+        if (this.#deps.dynamic?.stale() === true) {
+          // Not attached when the list was asked (the session may attach after its server
+          // starts): a later call may find the tools.
+          if (await this.#refresh()) {
+            this.#listChanged();
+          }
+        }
         return;
       }
       default:
         this.#error(id, METHOD_NOT_FOUND, `no method ${method}`);
     }
+  }
+
+  /** A tool by name: a fixed one, else a dynamic one. */
+  #tool(name: string): McpTool | undefined {
+    return (
+      this.#tools.get(name) ?? this.#deps.dynamic?.current().find((tool) => tool.name === name)
+    );
+  }
+
+  /** The fixed tools, then the dynamic ones whose names they don't take. */
+  #all(): McpTool[] {
+    const dynamic = (this.#deps.dynamic?.current() ?? []).filter(
+      (tool) => !this.#tools.has(tool.name),
+    );
+    return [...this.#tools.values(), ...dynamic];
+  }
+
+  /** Asks the dynamic tools again; true when they changed. A failure keeps the last ones. */
+  async #refresh(): Promise<boolean> {
+    const dynamic = this.#deps.dynamic;
+    if (dynamic === undefined) {
+      return false;
+    }
+    try {
+      return await dynamic.refresh();
+    } catch (error) {
+      this.#deps.log(`asking for the extension tools failed: ${(error as Error).message}`);
+      return false;
+    }
+  }
+
+  #listChanged(): void {
+    this.#deps.write(
+      JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }),
+    );
   }
 
   #result(id: Id, result: unknown): void {

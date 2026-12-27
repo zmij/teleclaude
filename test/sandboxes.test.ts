@@ -936,6 +936,17 @@ describe("sandbox links", () => {
       expect(deny).not.toContain("mcp__teleclaude__github_token");
     });
 
+    it("lists a sandbox only the extension tools its policy lets it call", async () => {
+      await withExtensions();
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      const reply = await alice.connection.request({ type: "extensions", sessionId: "a1" });
+      // No settings role: the settings tool is hidden, as the other extensions' tools.
+      expect(reply.extensions?.tools.map((tool) => tool.name)).toEqual([
+        "images_generate",
+        "github_token",
+      ]);
+    });
+
     it("calls a tool opened to sandboxes as a sandbox, its files as contents; refuses the others", async () => {
       await withExtensions();
       const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
