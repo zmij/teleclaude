@@ -14,7 +14,7 @@ import {
   sessionFilePath,
   writeSessionFile,
 } from "../delivery.js";
-import type { McpServerLaunch } from "./events.js";
+import type { HarnessEvent, McpServerLaunch } from "./events.js";
 
 /**
  * The variables of the runner's environment that teleclaude's MCP server finds the bots,
@@ -84,15 +84,31 @@ export interface RunnerAttachment {
   readonly mcpServers: Readonly<Record<string, McpServerLaunch>>;
   /** The session has its id: named to its MCP server, then attached to the bots. */
   started(sessionId: string): Promise<void>;
+  /**
+   * What the harness says, for the session's facts: its name and version (`codex 0.179.0`) and
+   * the session's model, reported on attach and when the model changes.
+   */
+  observe(event: HarnessEvent): void;
   /** Its registrations close (the session ended). */
   stop(): void;
 }
 
 export function runnerAttachment(options: AttachmentOptions): RunnerAttachment {
   const sessionFile = options.sessionFile ?? sessionFilePath(options.cwd, options.name);
+  // The harness as it named itself: ctl reports it with the session's facts on attach.
+  let harness: string | undefined;
   const events = new SessionDelivery(
     {
-      ctl: (sessionId, args, bot) => options.ctl(sessionId)(args, { bot }),
+      // ctl runs in the runner's environment, not the session's: these say what the session is
+      // (the runner's, so headless, as TELECLAUDE_RUNNER marks claude's).
+      ctl: (sessionId, args, bot) =>
+        options.ctl(sessionId)(args, {
+          bot,
+          env: {
+            TELECLAUDE_RUNNER: "1",
+            ...(harness !== undefined && { TELECLAUDE_HARNESS: harness }),
+          },
+        }),
       deliver: (text) => options.deliver(text),
       keepLatest: (sessionId, chat) => options.keepLatest(sessionId, chat),
       log: options.log,
@@ -118,6 +134,14 @@ export function runnerAttachment(options: AttachmentOptions): RunnerAttachment {
         options.log(`naming the session to its MCP server failed: ${(error as Error).message}`);
       }
       events.start(sessionId);
+    },
+    observe: (event) => {
+      if (event.type === "session" && event.harness !== undefined) {
+        harness = event.harness;
+      }
+      if ((event.type === "session" || event.type === "init") && event.model !== undefined) {
+        events.setModel(event.model);
+      }
     },
     stop: () => events.stop(),
   };

@@ -62,7 +62,16 @@ describe("the Codex connection", () => {
         params: { sandbox: "workspace-write", developerInstructions: "Be brief." },
       },
     ]);
-    expect(events).toEqual([{ type: "session", id: THREAD }]);
+    // "x" names no version: Codex by name alone.
+    expect(events).toEqual([{ type: "session", id: THREAD, harness: "codex", model: "gpt-x" }]);
+  });
+
+  it("names Codex's version, from its user agent, and the thread's model with the session", () => {
+    const { read } = open();
+    read({ id: 1, result: { userAgent: "teleclaude/0.179.0 (Ubuntu 26.4.0; x86_64) xterm" } });
+    expect(read({ id: 2, result: { thread: { id: THREAD }, model: "gpt-5.5-codex" } })).toEqual([
+      { type: "session", id: THREAD, harness: "codex 0.179.0", model: "gpt-5.5-codex" },
+    ]);
   });
 
   it("gives the thread the runner's MCP servers", () => {
@@ -124,7 +133,7 @@ describe("the Codex connection", () => {
     });
     expect(logs).toContain("codex could not resume thread old; starting a new one");
     expect(read({ id: 3, result: { thread: { id: THREAD } } })).toEqual([
-      { type: "session", id: THREAD },
+      { type: "session", id: THREAD, harness: "codex" },
     ]);
   });
 

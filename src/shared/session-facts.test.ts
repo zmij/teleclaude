@@ -49,6 +49,15 @@ describe("collectFacts", () => {
     expect(collectFacts({ ...HOST, env: { CLAUDECODE: "1" } }).harness).toBe("claude-code");
   });
 
+  it("takes the harness the runner names for a session it attaches itself (Codex)", () => {
+    expect(
+      collectFacts({
+        ...HOST,
+        env: { TELECLAUDE_RUNNER: "1", TELECLAUDE_HARNESS: "codex 0.179.0", INVOCATION_ID: "x" },
+      }),
+    ).toMatchObject({ harness: "codex 0.179.0", mode: "headless", service: "systemd" });
+  });
+
   it("knows the runner's sessions as headless, and the service teleclaude service wrote", () => {
     expect(
       collectFacts({

@@ -91,10 +91,10 @@ that gets it later than that, an answer names the sender instead. `sessions` wit
 ### Session facts
 
 Each session reports what it is and where it runs when it attaches: its OS, arch and OS version,
-its harness (`claude-code 2.1.341`), its mode (`interactive`, `headless` under the runner, or
-`remote-control`), the service manager running it (`systemd` or `launchd`, which
-`teleclaude service` writes into the unit), and its model (as [attribution](design/fan-out.md#attribution)
-knows it). The switchboard adds how it connects (`local`, `shared-socket` or `ssh`). Nobody types
+its harness (`claude-code 2.1.341`, or `codex 0.179.0` for a Codex session), its mode
+(`interactive`, `headless` under the runner, or `remote-control`), the service manager running it
+(`systemd` or `launchd`, which `teleclaude service` writes into the unit), and its model (as
+[attribution](design/fan-out.md#attribution) knows it). The switchboard adds how it connects (`local`, `shared-socket` or `ssh`). Nobody types
 them; each attach replaces the last report. With them comes what the instance declares it has at
 hand, its **capabilities** (`codex`, `xcode`): the plugin's `capabilities` option and the runner
 config's `capabilities:` ([configuration](configuration.md#plugin-options)), never probed.

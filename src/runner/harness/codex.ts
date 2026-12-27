@@ -20,6 +20,7 @@ import { tracedLineProcess } from "../../shared/telemetry/jsonrpc.js";
 import type { Tracer } from "../../shared/telemetry/traces.js";
 import type { ApiErrorInfo } from "../api-errors.js";
 import { codexLimits, codexProcesses } from "./codex-host.js";
+import { codexVersionOf } from "./codex-image-access.js";
 import { codexModelCall, codexModelCapabilities } from "./codex-images.js";
 import type {
   ControlAnswer,
@@ -355,6 +356,8 @@ export class CodexConnection implements HarnessConnection {
   /** Codex's requests not answered yet: their method, by id. */
   readonly #requests = new Map<string, { id: number | string; method: string; params: Json }>();
   #threadId: string | undefined;
+  /** Codex's version, from the user agent its `initialize` answered with. */
+  #version: string | undefined;
   #model: string | undefined;
   /** The model for the next turn, when it was changed. */
   #nextModel: string | undefined;
@@ -523,6 +526,8 @@ export class CodexConnection implements HarnessConnection {
           );
           return [];
         }
+        this.#version =
+          typeof result.userAgent === "string" ? codexVersionOf(result.userAgent) : undefined;
         this.#notify("initialized");
         this.#startThread();
         return [];
@@ -543,7 +548,14 @@ export class CodexConnection implements HarnessConnection {
         }
         this.#threadId = threadId;
         this.#model = string(result.model) ?? this.#model;
-        const events: HarnessEvent[] = [{ type: "session", id: threadId }];
+        const events: HarnessEvent[] = [
+          {
+            type: "session",
+            id: threadId,
+            harness: this.#version === undefined ? "codex" : `codex ${this.#version}`,
+            ...(this.#model !== undefined && { model: this.#model }),
+          },
+        ];
         this.#flush();
         return events;
       }

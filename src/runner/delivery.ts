@@ -244,6 +244,10 @@ export class SessionDelivery {
   readonly #label: string;
   #sessionId: string | undefined;
   #controller: AbortController | undefined;
+  /** The session's model, as its harness names it: reported on attach and when it changes. */
+  #model: string | undefined;
+  /** The bots the session is attached to now. */
+  readonly #attached = new Set<string>();
 
   constructor(deps: DeliveryDeps, bots: readonly DeliveryBot[], label: string) {
     this.#deps = deps;
@@ -258,6 +262,7 @@ export class SessionDelivery {
     }
     this.stop();
     this.#sessionId = sessionId;
+    this.#attached.clear();
     const controller = new AbortController();
     this.#controller = controller;
     for (const bot of this.#bots) {
@@ -290,6 +295,30 @@ export class SessionDelivery {
     }
   }
 
+  /**
+   * The session's model (as its harness names it), for its facts and the attribution of its
+   * posts: given with each attach, and told to the bots it is attached to when it changes.
+   */
+  setModel(model: string): void {
+    if (model === "" || model === this.#model) {
+      return;
+    }
+    this.#model = model;
+    const sessionId = this.#sessionId;
+    if (sessionId === undefined) {
+      return;
+    }
+    for (const bot of this.#attached) {
+      void this.#deps.ctl(sessionId, ["session-model", `--model=${model}`], bot).then((answer) => {
+        if (!answer.ok) {
+          this.#deps.debug(
+            `telling ${bot} the session's model failed: ${answer.message ?? answer.error ?? "no reason"}`,
+          );
+        }
+      });
+    }
+  }
+
   /** Stops delivering: the registrations close, and the switchboards see the session gone. */
   stop(): void {
     this.#controller?.abort();
@@ -303,12 +332,14 @@ export class SessionDelivery {
       "attach",
       ...(again ? ["--if-unattached"] : []),
       ...(bot.roles.length > 0 ? [`--roles=${bot.roles.join(",")}`, "--roles-from=launch"] : []),
+      ...(this.#model !== undefined ? [`--model=${this.#model}`] : []),
     ];
     const answer = await this.#deps.ctl(sessionId, args, bot.bot);
     if (sessionId !== this.#sessionId) {
       return;
     }
     if (answer.ok) {
+      this.#attached.add(bot.bot);
       this.#deps.log(`attached the session to ${bot.bot}`);
     } else {
       this.#deps.log(
@@ -326,6 +357,7 @@ export class SessionDelivery {
       return;
     }
     if (event.type === "detached") {
+      this.#attached.delete(bot.bot);
       this.#deps.log(`the session was detached from ${bot.bot} (${event.reason})`);
       return;
     }
