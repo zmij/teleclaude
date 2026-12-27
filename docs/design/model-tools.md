@@ -210,9 +210,11 @@ plans:
   `CODEX_HOME=<folder> codex login`). The custodian checks the folder and the file as it checks a
   token (the user's own, mode 700 and 600, not a link) and gives the runner the folder's path,
   never the sign-in; the runner starts `codex app-server` with it as `CODEX_HOME`, as it starts the
-  check, and the adapter asks it for the token as before. The CLI refreshes the sign-in, and
-  nothing else uses that folder, so it has one refresher, and the user's own `~/.codex` is left
-  alone. A Codex plan of another kind is still not served. Once custody runs a proxy per Codex
+  check, and the adapter asks it for the token as before. The CLI refreshes the sign-in, and the
+  user's own `~/.codex` is left alone. Sessions in Codex's harness run on the same plan, from a
+  Codex home of their own whose `auth.json` and `auth.lock` link to the plan's, so they and the
+  calls refresh the one file under the CLI's locks
+  ([custody adapters](credential-custody.md#custody-adapters)). A Codex plan of another kind is still not served. Once custody runs a proxy per Codex
   plan, its kind can serve the same calls through the proxy.
 
 Nothing else is asked of the owner: no key in the bot config or the runner config turns it on. The bot's

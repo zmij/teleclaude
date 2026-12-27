@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path41) {
-      const ctrl = callVisitor(key, node, visitor, path41);
+    function visit_(key, node, visitor, path42) {
+      const ctrl = callVisitor(key, node, visitor, path42);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path41, ctrl);
-        return visit_(key, ctrl, visitor, path41);
+        replaceNode(key, path42, ctrl);
+        return visit_(key, ctrl, visitor, path42);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path41 = Object.freeze(path41.concat(node));
+          path42 = Object.freeze(path42.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path41);
+            const ci = visit_(i, node.items[i], visitor, path42);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path41 = Object.freeze(path41.concat(node));
-          const ck = visit_("key", node.key, visitor, path41);
+          path42 = Object.freeze(path42.concat(node));
+          const ck = visit_("key", node.key, visitor, path42);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path41);
+          const cv = visit_("value", node.value, visitor, path42);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path41) {
-      const ctrl = await callVisitor(key, node, visitor, path41);
+    async function visitAsync_(key, node, visitor, path42) {
+      const ctrl = await callVisitor(key, node, visitor, path42);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path41, ctrl);
-        return visitAsync_(key, ctrl, visitor, path41);
+        replaceNode(key, path42, ctrl);
+        return visitAsync_(key, ctrl, visitor, path42);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path41 = Object.freeze(path41.concat(node));
+          path42 = Object.freeze(path42.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path41);
+            const ci = await visitAsync_(i, node.items[i], visitor, path42);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path41 = Object.freeze(path41.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path41);
+          path42 = Object.freeze(path42.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path42);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path41);
+          const cv = await visitAsync_("value", node.value, visitor, path42);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path41) {
+    function callVisitor(key, node, visitor, path42) {
       if (typeof visitor === "function")
-        return visitor(key, node, path41);
+        return visitor(key, node, path42);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path41);
+        return visitor.Map?.(key, node, path42);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path41);
+        return visitor.Seq?.(key, node, path42);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path41);
+        return visitor.Pair?.(key, node, path42);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path41);
+        return visitor.Scalar?.(key, node, path42);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path41);
+        return visitor.Alias?.(key, node, path42);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path41, node) {
-      const parent = path41[path41.length - 1];
+    function replaceNode(key, path42, node) {
+      const parent = path42[path42.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path41, value) {
+    function collectionFromPath(schema, path42, value) {
       let v = value;
-      for (let i = path41.length - 1; i >= 0; --i) {
-        const k = path41[i];
+      for (let i = path42.length - 1; i >= 0; --i) {
+        const k = path42[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path41) => path41 == null || typeof path41 === "object" && !!path41[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path42) => path42 == null || typeof path42 === "object" && !!path42[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path41, value) {
-        if (isEmptyPath(path41))
+      addIn(path42, value) {
+        if (isEmptyPath(path42))
           this.add(value);
         else {
-          const [key, ...rest] = path41;
+          const [key, ...rest] = path42;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path41) {
-        const [key, ...rest] = path41;
+      deleteIn(path42) {
+        const [key, ...rest] = path42;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path41, keepScalar) {
-        const [key, ...rest] = path41;
+      getIn(path42, keepScalar) {
+        const [key, ...rest] = path42;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path41) {
-        const [key, ...rest] = path41;
+      hasIn(path42) {
+        const [key, ...rest] = path42;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path41, value) {
-        const [key, ...rest] = path41;
+      setIn(path42, value) {
+        const [key, ...rest] = path42;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path41, value) {
+      addIn(path42, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path41, value);
+          this.contents.addIn(path42, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path41) {
-        if (Collection.isEmptyPath(path41)) {
+      deleteIn(path42) {
+        if (Collection.isEmptyPath(path42)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path41) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path42) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path41, keepScalar) {
-        if (Collection.isEmptyPath(path41))
+      getIn(path42, keepScalar) {
+        if (Collection.isEmptyPath(path42))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path41, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path42, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path41) {
-        if (Collection.isEmptyPath(path41))
+      hasIn(path42) {
+        if (Collection.isEmptyPath(path42))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path41) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path42) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path41, value) {
-        if (Collection.isEmptyPath(path41)) {
+      setIn(path42, value) {
+        if (Collection.isEmptyPath(path42)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path41), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path42), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path41, value);
+          this.contents.setIn(path42, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path41) => {
+    visit.itemAtPath = (cst, path42) => {
       let item = cst;
-      for (const [field, index] of path41) {
+      for (const [field, index] of path42) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path41) => {
-      const parent = visit.itemAtPath(cst, path41.slice(0, -1));
-      const field = path41[path41.length - 1][0];
+    visit.parentCollection = (cst, path42) => {
+      const parent = visit.itemAtPath(cst, path42.slice(0, -1));
+      const field = path42[path42.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path41, item, visitor) {
-      let ctrl = visitor(item, path41);
+    function _visit(path42, item, visitor) {
+      let ctrl = visitor(item, path42);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path41.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path42.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path41);
+            ctrl = ctrl(item, path42);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path41) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path42) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -13810,14 +13810,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path41 = url.path;
-      if (path41.length === 0) {
+      const path42 = url.path;
+      if (path42.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path41.length === 1 && isNormalizedWindowsDriveLetter(path41[0])) {
+      if (url.scheme === "file" && path42.length === 1 && isNormalizedWindowsDriveLetter(path42[0])) {
         return;
       }
-      path41.pop();
+      path42.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -22810,19 +22810,19 @@ import { createHash as createHash8, randomBytes as randomBytes4, randomUUID } fr
 import { accessSync, constants as constants2, existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
 import {
   chmod as chmod6,
-  lstat as lstat6,
-  mkdir as mkdir11,
+  lstat as lstat7,
+  mkdir as mkdir12,
   open as open9,
   readdir as readdir6,
   readFile as readFile16,
   realpath as realpath3,
-  rename as rename8,
-  rm as rm10,
-  stat as stat11,
+  rename as rename9,
+  rm as rm11,
+  stat as stat12,
   writeFile as writeFile7
 } from "node:fs/promises";
 import { homedir as homedir10, hostname as hostname4, userInfo as userInfo4 } from "node:os";
-import path40 from "node:path";
+import path41 from "node:path";
 import { createInterface as createInterface4 } from "node:readline";
 import { text as streamText } from "node:stream/consumers";
 import { setTimeout as delay3 } from "node:timers/promises";
@@ -23610,8 +23610,6 @@ var DEFAULT_MAX_APP_BYTES = 20 * 1024 * 1024;
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
 var MAX_APP_DEPTH = 8;
-var DEFAULT_ROUTE_BODY = 64 * 1024;
-var MAX_ROUTE_BODY = 1024 * 1024;
 var MAX_ANSWER_BYTES = 256 * 1024;
 var ASYNC_ANSWER_TTL_MS = 10 * 60 * 1e3;
 var EVENT_BUFFER_TTL_MS = 10 * 60 * 1e3;
@@ -31134,8 +31132,8 @@ async function planProblem(plan, ask, adapter = CLAUDE_CUSTODY, readings) {
   if (info === void 0) {
     return "custody.yaml has no such plan";
   }
-  if (info.provider !== adapter.provider || adapter.tokenEnv[info.kind] === void 0) {
-    return `it is a ${info.provider} ${info.kind} plan, not one of ${adapter.provider}'s (${Object.keys(adapter.tokenEnv).join(", ")})`;
+  if (!takesPlan(adapter, info)) {
+    return `it is a ${info.provider} ${info.kind} plan, not one of ${adapter.provider}'s (${adapterKinds(adapter).join(", ")})`;
   }
   if (info.problem !== void 0) {
     return info.problem;
@@ -31311,7 +31309,15 @@ var CustodianClient = class {
     }
   }
 };
-async function planCredentials(plan, ask, adapter, harness) {
+function adapterKinds(adapter) {
+  return [...Object.keys(adapter.tokenEnv), ...adapter.signInKinds ?? []];
+}
+__name(adapterKinds, "adapterKinds");
+function takesPlan(adapter, plan) {
+  return adapter !== void 0 && plan.provider === adapter.provider && adapterKinds(adapter).includes(plan.kind);
+}
+__name(takesPlan, "takesPlan");
+async function planCredentials(plan, ask, adapter, harness, signIn) {
   const reply = await ask({ id: nextId++, type: "credentials", plan });
   if (!reply.ok) {
     throw new Error(reply.error);
@@ -31320,15 +31326,20 @@ async function planCredentials(plan, ask, adapter, harness) {
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
   if (!("token" in reply)) {
-    throw new Error(
-      `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}), for model calls: a session in ${harness} doesn't run on it`
+    if (!takesPlan(adapter, { provider: reply.provider, kind: CODEX_HOME_KIND }) || !signIn) {
+      throw new Error(
+        `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}); a session in ${harness} runs on ${adapter.provider} plans (${adapterKinds(adapter).join(", ")})`
+      );
+    }
+    const env2 = await signIn(reply.codexHome);
+    return Object.fromEntries(
+      Object.entries(env2).map(([name, value]) => [name, new Secret(value)])
     );
   }
   const env = reply.provider === adapter.provider ? adapter.tokenEnv[reply.kind] : void 0;
   if (env === void 0) {
-    const kinds = Object.keys(adapter.tokenEnv).join(", ");
     throw new Error(
-      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${kinds})`
+      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${adapterKinds(adapter).join(", ")})`
     );
   }
   return { [env]: new Secret(reply.token) };
@@ -31545,8 +31556,8 @@ function lifetimeOf(value) {
   return value;
 }
 __name(lifetimeOf, "lifetimeOf");
-function plainAbsolute(path41) {
-  return path41.startsWith("/") && path41.length <= 4096 && !path41.includes("\0") && !path41.split("/").includes("..");
+function plainAbsolute(path42) {
+  return path42.startsWith("/") && path42.length <= 4096 && !path42.includes("\0") && !path42.split("/").includes("..");
 }
 __name(plainAbsolute, "plainAbsolute");
 function parseSpawnSpec(value) {
@@ -31556,11 +31567,11 @@ function parseSpawnSpec(value) {
   if (where.kind === "same" || where.kind === "root") {
     folder = { kind: where.kind };
   } else if (where.kind === "path") {
-    const { path: path41 } = where;
-    if (typeof path41 !== "string" || !plainAbsolute(path41)) {
+    const { path: path42 } = where;
+    if (typeof path42 !== "string" || !plainAbsolute(path42)) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
-    folder = { kind: "path", path: path41 };
+    folder = { kind: "path", path: path42 };
   } else if (where.kind === "extension") {
     const { extension } = where;
     if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -33120,9 +33131,9 @@ function systemProcessTable() {
             continue;
           }
           try {
-            const stat12 = parseProcStat(await readFile4(`/proc/${pid}/stat`, "utf8"));
-            if (stat12 !== void 0) {
-              out.push({ pid, ...stat12 });
+            const stat13 = parseProcStat(await readFile4(`/proc/${pid}/stat`, "utf8"));
+            if (stat13 !== void 0) {
+              out.push({ pid, ...stat13 });
             }
           } catch {
           }
@@ -36148,7 +36159,7 @@ function bareCommand(command3) {
   return wrapped?.[1]?.replace(/'\\''/g, "'") ?? command3;
 }
 __name(bareCommand, "bareCommand");
-var baseName = /* @__PURE__ */ __name((path41) => path41.split("/").filter(Boolean).pop() ?? path41, "baseName");
+var baseName = /* @__PURE__ */ __name((path42) => path42.split("/").filter(Boolean).pop() ?? path42, "baseName");
 function toolCallOf2(item) {
   const id = string(item.id);
   switch (item.type) {
@@ -36169,7 +36180,7 @@ function toolCallOf2(item) {
     }
     case "fileChange": {
       const changes = Array.isArray(item.changes) ? item.changes.map(record4) : [];
-      const paths = changes.map((change) => string(change?.path)).filter((path41) => path41 !== void 0);
+      const paths = changes.map((change) => string(change?.path)).filter((path42) => path42 !== void 0);
       const first = paths[0];
       return {
         ...id !== void 0 && { id },
@@ -36779,10 +36790,13 @@ var codexAdapter = {
   provider: "codex",
   processes: codexProcesses,
   limits: codexLimits,
-  // A Codex plan's access token. Which variables Codex takes over it isn't known: none named.
+  // A Codex plan's access token, or a Codex CLI sign-in (`codex-home`), which the session's own
+  // `CODEX_HOME` links to (src/runner/codex-home.ts). Which variables Codex takes over an access
+  // token isn't known: none named.
   custody: {
     provider: "codex",
     tokenEnv: { [ACCESS_TOKEN]: CODEX_ACCESS_TOKEN_ENV },
+    signInKinds: [CODEX_HOME_KIND],
     overridingKeys: [],
     // A sign-in plan's limits, read by the custodian from `codex app-server` (the image
     // endpoint gives none).
@@ -36972,8 +36986,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path41, pid) {
-    this.#path = path41;
+  constructor(path42, pid) {
+    this.#path = path42;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -40829,8 +40843,8 @@ function sendMediaTool(context) {
         return refused8("fan_out must be the fan_out attribute of the @all message (fo-...)");
       }
       const body = {
-        files: paths.map((path41, index) => ({
-          path: path41,
+        files: paths.map((path42, index) => ({
+          path: path42,
           ...typeof kinds[index] === "string" && { kind: kinds[index] }
         })),
         ...typeof input.caption === "string" && input.caption !== "" && { caption: input.caption },
@@ -45749,25 +45763,25 @@ function renameKeys(text6, renames, file) {
     throw new ConfigEditError(`${file} has YAML errors; fix them first`);
   }
   const edits = [];
-  for (const rename9 of renames) {
-    for (const { map: map2, at } of mapsAt(doc.contents, rename9.at, [])) {
+  for (const rename10 of renames) {
+    for (const { map: map2, at } of mapsAt(doc.contents, rename10.at, [])) {
       for (const pair of map2.items) {
         const key = pair.key;
-        if (!(0, import_yaml8.isScalar)(key) || key.value !== rename9.from || !key.range) {
+        if (!(0, import_yaml8.isScalar)(key) || key.value !== rename10.from || !key.range) {
           continue;
         }
-        const where = [...at, rename9.to].join(".");
-        if (map2.items.some((other) => (0, import_yaml8.isScalar)(other.key) && other.key.value === rename9.to)) {
+        const where = [...at, rename10.to].join(".");
+        if (map2.items.some((other) => (0, import_yaml8.isScalar)(other.key) && other.key.value === rename10.to)) {
           throw new ConfigEditError(
-            `${file}: both ${[...at, rename9.from].join(".")} and ${where} are set; merge them by hand`
+            `${file}: both ${[...at, rename10.from].join(".")} and ${where} are set; merge them by hand`
           );
         }
         const [start2, end] = key.range;
         edits.push({
           start: start2,
           end,
-          to: rename9.to,
-          change: { path: where, from: rename9.from, line: lineOf(text6, start2) }
+          to: rename10.to,
+          change: { path: where, from: rename10.from, line: lineOf(text6, start2) }
         });
       }
     }
@@ -50737,6 +50751,62 @@ var BusyFolders = class {
   }
 };
 
+// src/runner/codex-home.ts
+import { lstat as lstat6, mkdir as mkdir6, readlink, rename as rename6, rm as rm8, stat as stat7, symlink } from "node:fs/promises";
+import path25 from "node:path";
+var SIGN_IN_FILES = [CODEX_AUTH_FILE, "auth.lock"];
+var SHARED_FILES = ["config.toml", "AGENTS.md"];
+function sessionCodexHome(stateFile2) {
+  const base = path25.basename(stateFile2, ".json").replace(/^runner-/, "");
+  return path25.join(path25.dirname(stateFile2), `codex-home-${base}`);
+}
+__name(sessionCodexHome, "sessionCodexHome");
+function usualCodexHome(env, home) {
+  return env[CODEX_HOME_ENV] || path25.join(home, ".codex");
+}
+__name(usualCodexHome, "usualCodexHome");
+async function linkCodexHome(home, plan, usual) {
+  await mkdir6(home, { recursive: true, mode: 448 });
+  for (const file of SIGN_IN_FILES) {
+    await pointAt(path25.join(home, file), path25.join(plan, file));
+  }
+  if (path25.resolve(usual) !== path25.resolve(home)) {
+    for (const file of SHARED_FILES) {
+      const link2 = path25.join(home, file);
+      const own = await lstat6(link2).catch(() => void 0);
+      if (own !== void 0 && !own.isSymbolicLink()) {
+        continue;
+      }
+      const target = path25.join(usual, file);
+      if (await stat7(target).then(
+        (found) => found.isFile(),
+        () => false
+      )) {
+        await pointAt(link2, target);
+      } else if (own !== void 0) {
+        await rm8(link2, { force: true });
+      }
+    }
+  }
+  return { [CODEX_HOME_ENV]: home };
+}
+__name(linkCodexHome, "linkCodexHome");
+async function pointAt(link2, target) {
+  const now = await readlink(link2).catch(() => void 0);
+  if (now === target) {
+    return;
+  }
+  const fresh = `${link2}.${process.pid}.${Date.now()}.link`;
+  await symlink(target, fresh);
+  try {
+    await rename6(fresh, link2);
+  } catch (error) {
+    await rm8(fresh, { force: true });
+    throw error;
+  }
+}
+__name(pointAt, "pointAt");
+
 // src/runner/codex-signin.ts
 var PRESS = /^codex:(\d+):(retry)$/;
 var CodexSignIn = class {
@@ -50855,13 +50925,13 @@ async function saveModel(input) {
 __name(saveModel, "saveModel");
 
 // src/runner/conversations.ts
-import { open as open6, readdir as readdir3, stat as stat7 } from "node:fs/promises";
+import { open as open6, readdir as readdir3, stat as stat8 } from "node:fs/promises";
 import { homedir as homedir8 } from "node:os";
-import path25 from "node:path";
+import path26 from "node:path";
 var HEAD_BYTES = 64 * 1024;
 function conversationsDir(folder, configDir) {
-  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path25.join(homedir8(), ".claude");
-  return path25.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
+  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path26.join(homedir8(), ".claude");
+  return path26.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
 }
 __name(conversationsDir, "conversationsDir");
 function openingLine(head) {
@@ -50919,9 +50989,9 @@ async function conversationFiles(folder, deps) {
   }
   const found = await Promise.all(
     names.filter((name) => name.endsWith(".jsonl") && SPAWN_RESUME.test(name.slice(0, -6))).map(async (name) => {
-      const file = path25.join(dir, name);
+      const file = path26.join(dir, name);
       try {
-        const info = await stat7(file);
+        const info = await stat8(file);
         return info.isFile() ? { id: name.slice(0, -6), file, mtime: info.mtimeMs } : void 0;
       } catch {
         return void 0;
@@ -55826,18 +55896,18 @@ function turnErrorText(end, lastText) {
 __name(turnErrorText, "turnErrorText");
 
 // src/runner/git-tokens.ts
-import path26 from "node:path";
+import path27 from "node:path";
 var GIT_TOKENS_ENV = "TELECLAUDE_GIT_TOKENS";
 var TOKEN_FILE = "tokens.json";
 var REFRESH_BEFORE_MS = 4 * 6e4;
 var NO_EXPIRY_REFRESH_MS = 5 * 6e4;
 var RETRY_MS2 = [1e3, 2e3, 5e3, 1e4, 3e4];
 function gitTokensRoot(runtime) {
-  return path26.join(runtime, "sandbox-tokens");
+  return path27.join(runtime, "sandbox-tokens");
 }
 __name(gitTokensRoot, "gitTokensRoot");
 function gitTokensDir(root, profile, key) {
-  return path26.join(root, profile, key);
+  return path27.join(root, profile, key);
 }
 __name(gitTokensDir, "gitTokensDir");
 function tokenFromFile(text6, file, repo, now) {
@@ -55896,7 +55966,7 @@ var GitTokenKeeper = class {
   }
   /** The file git's helper reads. */
   get file() {
-    return path26.join(this.#dir, TOKEN_FILE);
+    return path27.join(this.#dir, TOKEN_FILE);
   }
   /** The token held for `repo` now, if any (the runner's own clone and fetch). */
   token(repo) {
@@ -56028,12 +56098,12 @@ function parseCredentialInput(text6) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path41) {
-  if (path41 === void 0) {
+function repoOfPath(path42) {
+  if (path42 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path41
+    path42
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -56218,7 +56288,7 @@ function botsUseEnvoy(config, bots) {
 __name(botsUseEnvoy, "botsUseEnvoy");
 
 // src/runner/extensions.ts
-import path27 from "node:path";
+import path28 from "node:path";
 import { pathToFileURL } from "node:url";
 function extensionLog(name, log2, debug) {
   const line = /* @__PURE__ */ __name((message, attributes) => {
@@ -56311,7 +56381,7 @@ var RunnerExtensions = class _RunnerExtensions {
       }
       return bundled;
     }
-    const file = path27.join(dir, RUNNER_PART_MODULE);
+    const file = path28.join(dir, RUNNER_PART_MODULE);
     let module;
     try {
       module = await (this.#deps.importPart ?? importDefault)(file);
@@ -56491,23 +56561,23 @@ async function githubApp(args, deps) {
 __name(githubApp, "githubApp");
 
 // src/runner/harness/attachment.ts
-import path29 from "node:path";
+import path30 from "node:path";
 
 // src/runner/delivery.ts
 import { createHash as createHash6 } from "node:crypto";
-import { mkdir as mkdir6, rename as rename6, writeFile as writeFile5 } from "node:fs/promises";
-import path28 from "node:path";
+import { mkdir as mkdir7, rename as rename7, writeFile as writeFile5 } from "node:fs/promises";
+import path29 from "node:path";
 function sessionFilePath(project, name, dir = runtimeDir()) {
   const key = createHash6("sha256").update(`${project}\0${name}`).digest("hex").slice(0, 32);
-  return path28.join(dir, "sessions", `${key}.session.json`);
+  return path29.join(dir, "sessions", `${key}.session.json`);
 }
 __name(sessionFilePath, "sessionFilePath");
 async function writeSessionFile(file, sessionId) {
-  await mkdir6(path28.dirname(file), { recursive: true, mode: 448 });
+  await mkdir7(path29.dirname(file), { recursive: true, mode: 448 });
   const temporary = `${file}.${process.pid}.tmp`;
   await writeFile5(temporary, `${JSON.stringify({ sessionId })}
 `, { mode: 384 });
-  await rename6(temporary, file);
+  await rename7(temporary, file);
 }
 __name(writeSessionFile, "writeSessionFile");
 var MAX_EVENT_JSON = 4e3;
@@ -56774,7 +56844,7 @@ function runnerAttachment(options) {
     mcpServers: {
       teleclaude: {
         command: options.node ?? process.execPath,
-        args: [path29.resolve(options.bundle), "mcp"],
+        args: [path30.resolve(options.bundle), "mcp"],
         env: mcpServerEnv(options.env, sessionFile, options.name),
         trusted: true
       }
@@ -56835,7 +56905,7 @@ async function launchSettings(input) {
 __name(launchSettings, "launchSettings");
 
 // src/runner/leftovers.ts
-import path30 from "node:path";
+import path31 from "node:path";
 function leftoversOf(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -56846,7 +56916,7 @@ function leftoversOf(value) {
       continue;
     }
     const { name, cwd, extension, label, at } = item;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path30.isAbsolute(cwd)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path31.isAbsolute(cwd)) {
       continue;
     }
     let kept;
@@ -56911,7 +56981,7 @@ async function judgeFolder(leftover, files, folders) {
 __name(judgeFolder, "judgeFolder");
 async function userOf(deps, folder) {
   const real = await deps.files.realpath(folder);
-  const within = /* @__PURE__ */ __name((candidate) => candidate === real || candidate === folder || candidate.startsWith(`${real}${path30.sep}`) || candidate.startsWith(`${folder}${path30.sep}`), "within");
+  const within = /* @__PURE__ */ __name((candidate) => candidate === real || candidate === folder || candidate.startsWith(`${real}${path31.sep}`) || candidate.startsWith(`${folder}${path31.sep}`), "within");
   for (const [dir, who] of await deps.inUse()) {
     if (within(dir)) {
       return who;
@@ -58570,7 +58640,7 @@ var RunnerPartChannel = class {
 
 // extensions/github/runner.ts
 import { homedir as homedir9 } from "node:os";
-import path32 from "node:path";
+import path33 from "node:path";
 
 // src/runner-sdk/index.ts
 function defineRunnerExtension(definition) {
@@ -58689,8 +58759,8 @@ function issueBranch(template, values) {
 __name(issueBranch, "issueBranch");
 
 // extensions/github/worktrees.ts
-import { mkdir as mkdir7, readdir as readdir4, realpath as realpath2, rm as rm8, stat as stat8 } from "node:fs/promises";
-import path31 from "node:path";
+import { mkdir as mkdir8, readdir as readdir4, realpath as realpath2, rm as rm9, stat as stat9 } from "node:fs/promises";
+import path32 from "node:path";
 var DEFAULT_BRANCH_TEMPLATE = "{type}/{number}-{slug}";
 var OPTIONS2 = ["ongoing", "issue", "pr", "branch", "existing"];
 function record5(value, what) {
@@ -58816,13 +58886,13 @@ async function resolved(dir) {
   try {
     return await realpath2(dir);
   } catch {
-    return path31.resolve(dir);
+    return path32.resolve(dir);
   }
 }
 __name(resolved, "resolved");
 async function exists(file) {
   try {
-    await stat8(file);
+    await stat9(file);
     return true;
   } catch {
     return false;
@@ -58970,7 +59040,7 @@ var GithubWorktrees = class {
       const unavailable = await this.#unavailable(entry);
       items.push({
         id: entry.path,
-        label: path31.basename(entry.path).slice(0, 64),
+        label: path32.basename(entry.path).slice(0, 64),
         detail: (entry.branch ?? "detached").slice(0, 200),
         path: await resolved(entry.path),
         ...unavailable !== void 0 && { unavailable }
@@ -59004,7 +59074,7 @@ var GithubWorktrees = class {
       const detail = [
         item.draft === true ? "draft" : void 0,
         item.author === void 0 ? void 0 : `by ${item.author}`,
-        there === void 0 ? void 0 : `worktree here: ${path31.basename(there.path)}`
+        there === void 0 ? void 0 : `worktree here: ${path32.basename(there.path)}`
       ].filter((part) => part !== void 0).join(", ");
       items.push({
         id: String(item.number),
@@ -59109,7 +59179,7 @@ var GithubWorktrees = class {
           return {
             spec: { option: "existing", path: entry.path },
             summary: `the worktree ${entry.path}${entry.branch === void 0 ? "" : `, on ${entry.branch}`}`,
-            ...suggest(path31.basename(entry.path)) ?? {}
+            ...suggest(path32.basename(entry.path)) ?? {}
           };
         }
         default:
@@ -59168,7 +59238,7 @@ var GithubWorktrees = class {
     if (!plainAbsolute(spawn7.root)) {
       throw new Error("the spawn root must be an absolute path");
     }
-    const dir = path31.join(spawn7.root, spawn7.name);
+    const dir = path32.join(spawn7.root, spawn7.name);
     if (await exists(dir)) {
       throw new Error(`${dir} is there already; pick another name`);
     }
@@ -59294,13 +59364,13 @@ var GithubWorktrees = class {
    * and a branch it made when nothing is on it), and the error is passed on.
    */
   async #add(top, dir, args, newBranch) {
-    await mkdir7(path31.dirname(dir), { recursive: true });
+    await mkdir8(path32.dirname(dir), { recursive: true });
     try {
       await this.#git(["worktree", "add", "--quiet", ...args], top);
     } catch (error) {
       if (await exists(dir)) {
         await quietly(this.#git(["worktree", "remove", "--force", "--", dir], top));
-        await rm8(dir, { recursive: true, force: true }).catch(() => void 0);
+        await rm9(dir, { recursive: true, force: true }).catch(() => void 0);
       }
       if (newBranch !== void 0) {
         await quietly(this.#git(["branch", "-d", "--", newBranch], top));
@@ -59345,7 +59415,7 @@ var GithubWorktrees = class {
   async remove(kept) {
     const folder = parseKept(kept);
     if (folder.kind === "root") {
-      await rm8(folder.path, { recursive: true, force: true });
+      await rm9(folder.path, { recursive: true, force: true });
       return;
     }
     await this.#deps.git(folder.checkout, ["worktree", "remove", "--", folder.path]);
@@ -59405,7 +59475,7 @@ function parseGithubRunnerSection(section, place, home = homedir9()) {
     fail(`repo must be owner/name, not "${repo}"`);
   }
   const checkoutText = text6("checkout");
-  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path32.join(home, checkoutText.slice(1)) : path32.resolve(place.baseDir ?? process.cwd(), checkoutText);
+  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path33.join(home, checkoutText.slice(1)) : path33.resolve(place.baseDir ?? process.cwd(), checkoutText);
   const branch = text6("branch") ?? DEFAULT_BRANCH_TEMPLATE;
   if (!branch.includes("{number}") || /\{(?!type\}|number\}|slug\})/.test(branch)) {
     fail("branch must hold {number}, and only {type}, {number} and {slug} as placeholders");
@@ -59521,7 +59591,7 @@ function pluginCli(claude, cwd, env, exec = execFile6) {
 __name(pluginCli, "pluginCli");
 
 // src/runner/relay.ts
-import path33 from "node:path";
+import path34 from "node:path";
 async function relay(bot, deps, sandbox) {
   let target;
   try {
@@ -59548,7 +59618,7 @@ async function relay(bot, deps, sandbox) {
     sandboxSocket = sandboxSocketPath(
       target.bot.fileKey,
       profile,
-      path33.dirname(target.paths.socket)
+      path34.dirname(target.paths.socket)
     );
   }
   let connection;
@@ -59594,41 +59664,41 @@ import { execFile as execFile7 } from "node:child_process";
 import { createHash as createHash7 } from "node:crypto";
 import { existsSync as existsSync5, readlinkSync } from "node:fs";
 import {
-  mkdir as mkdir8,
+  mkdir as mkdir9,
   mkdtemp as mkdtemp2,
   readdir as readdir5,
   readFile as readFile14,
-  rename as rename7,
-  rm as rm9,
-  stat as stat9,
-  symlink,
+  rename as rename8,
+  rm as rm10,
+  stat as stat10,
+  symlink as symlink2,
   utimes,
   writeFile as writeFile6
 } from "node:fs/promises";
-import path34 from "node:path";
+import path35 from "node:path";
 import { promisify as promisify3 } from "node:util";
 var RELEASE_CHECK_MS = 6 * 36e5;
 var RELEASES_URL = "https://github.com/zmij/teleclaude/releases";
 function installHome(home, env = process.env) {
-  return env.TELECLAUDE_HOME || path34.join(home, ".local", "share", "teleclaude");
+  return env.TELECLAUDE_HOME || path35.join(home, ".local", "share", "teleclaude");
 }
 __name(installHome, "installHome");
 function ownRelease(ownRoot, installation) {
-  const releases = path34.join(path34.resolve(installation), "releases");
-  const root = path34.resolve(ownRoot);
-  return path34.dirname(root) === releases ? path34.basename(root) : void 0;
+  const releases = path35.join(path35.resolve(installation), "releases");
+  const root = path35.resolve(ownRoot);
+  return path35.dirname(root) === releases ? path35.basename(root) : void 0;
 }
 __name(ownRelease, "ownRelease");
 function currentTarget(ownRoot, installation, files) {
   if (ownRelease(ownRoot, installation) === void 0) {
     return void 0;
   }
-  const link2 = files.readLink(path34.join(installation, "current"));
+  const link2 = files.readLink(path35.join(installation, "current"));
   if (link2 === void 0) {
     return void 0;
   }
-  const target = path34.resolve(installation, link2);
-  if (target === path34.resolve(ownRoot) || !files.exists(path34.join(target, "dist", "teleclaude.mjs"))) {
+  const target = path35.resolve(installation, link2);
+  if (target === path35.resolve(ownRoot) || !files.exists(path35.join(target, "dist", "teleclaude.mjs"))) {
     return void 0;
   }
   return target;
@@ -59684,26 +59754,26 @@ async function installRelease(version, installation, deps) {
     if (expected === void 0 || sha256(archive) !== expected) {
       throw new Error("the download doesn't match its checksum; nothing was installed");
     }
-    const file = path34.join(work, "teleclaude.tar.gz");
+    const file = path35.join(work, "teleclaude.tar.gz");
     await deps.writeFile(file, archive);
-    const unpacked = path34.join(work, "release");
+    const unpacked = path35.join(work, "release");
     await deps.mkdir(unpacked);
     await deps.untar(file, unpacked);
-    if (!deps.exists(path34.join(unpacked, "dist", "teleclaude.mjs"))) {
+    if (!deps.exists(path35.join(unpacked, "dist", "teleclaude.mjs"))) {
       throw new Error("the release holds no dist/teleclaude.mjs");
     }
-    const manifest = await deps.readFile(path34.join(unpacked, ".claude-plugin", "plugin.json"));
+    const manifest = await deps.readFile(path35.join(unpacked, ".claude-plugin", "plugin.json"));
     const named = JSON.parse(manifest ?? "{}").version;
     if (typeof named !== "string" || numbers(named) === void 0) {
       throw new Error("the release names no version");
     }
-    const releases = path34.join(installation, "releases");
+    const releases = path35.join(installation, "releases");
     await deps.mkdir(releases);
-    const target = path34.join(releases, named);
+    const target = path35.join(releases, named);
     await deps.replace(unpacked, target);
-    await deps.link(path34.join("releases", named), path34.join(installation, "current"));
+    await deps.link(path35.join("releases", named), path35.join(installation, "current"));
     for (const old of (await deps.releases(releases)).filter((each) => each !== named).slice(2)) {
-      await deps.remove(path34.join(releases, old));
+      await deps.remove(path35.join(releases, old));
     }
     return named;
   } finally {
@@ -59827,7 +59897,7 @@ async function download(url, fetcher) {
 }
 __name(download, "download");
 var diskInstallParts = {
-  workDir: /* @__PURE__ */ __name((installation) => mkdtemp2(path34.join(installation, ".install-")), "workDir"),
+  workDir: /* @__PURE__ */ __name((installation) => mkdtemp2(path35.join(installation, ".install-")), "workDir"),
   writeFile: /* @__PURE__ */ __name((file, bytes) => writeFile6(file, bytes), "writeFile"),
   readFile: /* @__PURE__ */ __name((file) => readFile14(file, "utf8").catch(() => void 0), "readFile"),
   untar: /* @__PURE__ */ __name(async (archive, dir) => {
@@ -59835,38 +59905,38 @@ var diskInstallParts = {
   }, "untar"),
   exists: /* @__PURE__ */ __name((file) => existsSync5(file), "exists"),
   mkdir: /* @__PURE__ */ __name(async (dir) => {
-    await mkdir8(dir, { recursive: true });
+    await mkdir9(dir, { recursive: true });
   }, "mkdir"),
   replace: /* @__PURE__ */ __name(async (from, to) => {
-    await rm9(to, { recursive: true, force: true });
-    await rename7(from, to);
+    await rm10(to, { recursive: true, force: true });
+    await rename8(from, to);
     const now = /* @__PURE__ */ new Date();
     await utimes(to, now, now);
   }, "replace"),
   link: /* @__PURE__ */ __name(async (target, link2) => {
     const staged = `${link2}.new`;
-    await rm9(staged, { force: true });
-    await symlink(target, staged);
-    await rename7(staged, link2);
+    await rm10(staged, { force: true });
+    await symlink2(target, staged);
+    await rename8(staged, link2);
   }, "link"),
   releases: /* @__PURE__ */ __name(async (dir) => {
     const names = await readdir5(dir).catch(() => []);
     const times = await Promise.all(
       names.map(async (name) => ({
         name,
-        at: (await stat9(path34.join(dir, name)).catch(() => void 0))?.mtimeMs ?? 0
+        at: (await stat10(path35.join(dir, name)).catch(() => void 0))?.mtimeMs ?? 0
       }))
     );
     return times.sort((a, b) => b.at - a.at).map((each) => each.name);
   }, "releases"),
-  remove: /* @__PURE__ */ __name((dir) => rm9(dir, { recursive: true, force: true }), "remove"),
+  remove: /* @__PURE__ */ __name((dir) => rm10(dir, { recursive: true, force: true }), "remove"),
   lock: /* @__PURE__ */ __name(async (installation) => {
-    const file = path34.join(installation, "install.lock");
-    await mkdir8(installation, { recursive: true });
+    const file = path35.join(installation, "install.lock");
+    await mkdir9(installation, { recursive: true });
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await writeFile6(file, String(process.pid), { flag: "wx" });
-        return () => rm9(file, { force: true });
+        return () => rm10(file, { force: true });
       } catch (error) {
         if (error.code !== "EEXIST") {
           throw error;
@@ -59875,7 +59945,7 @@ var diskInstallParts = {
         if (Number.isSafeInteger(holder) && holder > 0 && alive(holder)) {
           return void 0;
         }
-        await rm9(file, { force: true });
+        await rm10(file, { force: true });
       }
     }
     return void 0;
@@ -59883,12 +59953,12 @@ var diskInstallParts = {
 };
 var diskInstallDeps = installDepsWith((input, init) => fetch(input, init));
 async function offeredOnce(installation, version) {
-  const file = path34.join(installation, "offered");
+  const file = path35.join(installation, "offered");
   const before = (await readFile14(file, "utf8").catch(() => "")).trim();
   if (before === version) {
     return true;
   }
-  await mkdir8(installation, { recursive: true });
+  await mkdir9(installation, { recursive: true });
   await writeFile6(file, `${version}
 `);
   return false;
@@ -60109,7 +60179,7 @@ var RunnerLinks = class {
 };
 
 // src/runner/sandbox.ts
-import path35 from "node:path";
+import path36 from "node:path";
 
 // src/runner/sandbox-permissions.ts
 var WAIT_STEP_MS = Math.min(2e4, MAX_WAIT_MS);
@@ -60303,13 +60373,13 @@ function digestCapsOf(profile) {
 }
 __name(digestCapsOf, "digestCapsOf");
 function slotFolder(workspace, creator) {
-  return path35.join(workspace, creator === void 0 ? "profile" : String(creator));
+  return path36.join(workspace, creator === void 0 ? "profile" : String(creator));
 }
 __name(slotFolder, "slotFolder");
 function worktreeLayout(contents, worktrees, creator) {
   const key = creator === void 0 ? "profile" : String(creator);
-  const parent = worktrees ?? path35.join(path35.dirname(contents), `${path35.basename(contents)}.wt`);
-  return { dir: path35.join(parent, key), branch: `${key}/main` };
+  const parent = worktrees ?? path36.join(path36.dirname(contents), `${path36.basename(contents)}.wt`);
+  return { dir: path36.join(parent, key), branch: `${key}/main` };
 }
 __name(worktreeLayout, "worktreeLayout");
 function gitSessionEnv(helper, name, email) {
@@ -60684,10 +60754,10 @@ var SandboxRunner = class {
     const folder = slotFolder(options.workspace, creator?.id);
     const contents = options.contents;
     const tree = contents === void 0 ? void 0 : worktreeLayout(contents.checkout, contents.worktrees, creator?.id);
-    const work = tree?.dir ?? path35.join(folder, "work");
-    const reposDir = tree === void 0 ? work : path35.join(folder, "repos");
-    const configDir = path35.join(folder, "claude");
-    const stateFile2 = path35.join(folder, "runner.json");
+    const work = tree?.dir ?? path36.join(folder, "work");
+    const reposDir = tree === void 0 ? work : path36.join(folder, "repos");
+    const configDir = path36.join(folder, "claude");
+    const stateFile2 = path36.join(folder, "runner.json");
     const slot = {
       key,
       ...creator !== void 0 && { creator },
@@ -60831,7 +60901,7 @@ var SandboxRunner = class {
       debug: deps.debug,
       signal
     });
-    const briefsFile = path35.join(path35.dirname(at.stateFile), "briefs.json");
+    const briefsFile = path36.join(path36.dirname(at.stateFile), "briefs.json");
     let running = false;
     let ownTurns = 0;
     const briefs = new BriefKeeper(
@@ -60927,7 +60997,7 @@ var SandboxRunner = class {
       appendSystemPrompt: SANDBOX_PROMPT,
       configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs, {
         root: options.tokensRoot,
-        own: path35.dirname(at.tokens.file)
+        own: path36.dirname(at.tokens.file)
       }),
       ...permissions !== void 0 && { promptOnStdio: true },
       ...options.stopTimeoutMs !== void 0 && { stopTimeoutMs: options.stopTimeoutMs },
@@ -61048,7 +61118,7 @@ var SandboxRunner = class {
     if (await deps.files.isDirectory(tree.dir)) {
       return;
     }
-    await deps.files.mkdir(path35.dirname(tree.dir));
+    await deps.files.mkdir(path36.dirname(tree.dir));
     const known3 = await deps.git(
       ["rev-parse", "--verify", "--quiet", `refs/heads/${tree.branch}`],
       { cwd: contents }
@@ -61078,14 +61148,14 @@ var SandboxRunner = class {
       if (signal.aborted) {
         return;
       }
-      const dir = path35.join(work, folders.get(repo) ?? repo);
+      const dir = path36.join(work, folders.get(repo) ?? repo);
       const token = tokens.token(repo);
       const withToken = token === void 0 ? [] : TOKEN_HELPER;
       const env = {
         GIT_TERMINAL_PROMPT: "0",
         ...token !== void 0 && { TELECLAUDE_GIT_TOKEN: token }
       };
-      const cloned = await this.#deps.files.isDirectory(path35.join(dir, ".git"));
+      const cloned = await this.#deps.files.isDirectory(path36.join(dir, ".git"));
       const result = cloned ? await this.#deps.git([...withToken, "fetch", "--prune", "origin"], { cwd: dir, env }) : await this.#deps.git([...withToken, "clone", `https://github.com/${repo}.git`, dir], {
         cwd: work,
         env
@@ -61159,8 +61229,8 @@ __name(settings, "settings");
 
 // src/runner/setup-system.ts
 var import_grammy2 = __toESM(require_mod2(), 1);
-import { mkdir as mkdir9, open as open7, readFile as readFile15 } from "node:fs/promises";
-import path36 from "node:path";
+import { mkdir as mkdir10, open as open7, readFile as readFile15 } from "node:fs/promises";
+import path37 from "node:path";
 import { createInterface as createInterface3 } from "node:readline";
 
 // src/switchboard/telegram.ts
@@ -61312,25 +61382,25 @@ var botApi = {
   }, "getUpdates")
 };
 async function claudeTrusts(dir, home, env) {
-  const file = path36.join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
+  const file = path37.join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
   let projects;
   try {
     projects = JSON.parse(await readFile15(file, "utf8")).projects ?? {};
   } catch {
     return false;
   }
-  for (let folder = path36.resolve(dir); ; folder = path36.dirname(folder)) {
+  for (let folder = path37.resolve(dir); ; folder = path37.dirname(folder)) {
     if (projects[folder]?.hasTrustDialogAccepted === true) {
       return true;
     }
-    if (path36.dirname(folder) === folder) {
+    if (path37.dirname(folder) === folder) {
       return false;
     }
   }
 }
 __name(claudeTrusts, "claudeTrusts");
 async function createPrivate(file, text6) {
-  await mkdir9(path36.dirname(file), { recursive: true, mode: 448 });
+  await mkdir10(path37.dirname(file), { recursive: true, mode: 448 });
   const handle = await open7(file, "wx", 384);
   try {
     await handle.writeFile(text6, "utf8");
@@ -61342,8 +61412,8 @@ __name(createPrivate, "createPrivate");
 
 // src/runner/share.ts
 var import_yaml11 = __toESM(require_dist(), 1);
-import { chmod as chmod5, chown, mkdir as mkdir10, open as open8, stat as stat10 } from "node:fs/promises";
-import path37 from "node:path";
+import { chmod as chmod5, chown, mkdir as mkdir11, open as open8, stat as stat11 } from "node:fs/promises";
+import path38 from "node:path";
 var DEFAULT_SHARE_GROUP = "teleclaude";
 var DEFAULT_SHARE_DIR = "/srv/teleclaude";
 function socketName(bot) {
@@ -61373,8 +61443,8 @@ async function share(args, deps) {
     return 1;
   }
   const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path37.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path37.isAbsolute(socket)) {
+  const socket = args.socket ?? bot.share?.socket ?? path38.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path38.isAbsolute(socket)) {
     out("--socket must be an absolute path");
     return 1;
   }
@@ -61382,7 +61452,7 @@ async function share(args, deps) {
     out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
-  const dir = path37.dirname(socket);
+  const dir = path38.dirname(socket);
   const users = args.users ?? bot.share?.users;
   const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
@@ -61419,7 +61489,7 @@ async function share(args, deps) {
   }
   if (facts === void 0) {
     try {
-      await mkdir10(dir, { recursive: true, mode: 448 });
+      await mkdir11(dir, { recursive: true, mode: 448 });
       facts = await factsOf(dir);
     } catch {
       out(`
@@ -61449,8 +61519,8 @@ async function share(args, deps) {
     return 1;
   }
   out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path37.dirname(dir);
-  const parentInfo = await stat10(parent).catch(() => void 0);
+  const parent = path38.dirname(dir);
+  const parentInfo = await stat11(parent).catch(() => void 0);
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
   }
@@ -61535,7 +61605,7 @@ async function join(args, deps) {
       remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
     };
   } else {
-    if (!path37.isAbsolute(args.socket)) {
+    if (!path38.isAbsolute(args.socket)) {
       out("--socket must be an absolute path");
       return 1;
     }
@@ -61627,7 +61697,7 @@ function relayCommandFor(bot, command3) {
 }
 __name(relayCommandFor, "relayCommandFor");
 async function writeNewConfig(file, text6) {
-  await mkdir10(path37.dirname(file), { recursive: true, mode: 448 });
+  await mkdir11(path38.dirname(file), { recursive: true, mode: 448 });
   const handle = await open8(file, "wx", 384);
   try {
     await handle.writeFile(
@@ -61911,7 +61981,7 @@ async function answerSpawnQuery(deps, value) {
 __name(answerSpawnQuery, "answerSpawnQuery");
 
 // src/runner/spawns.ts
-import path38 from "node:path";
+import path39 from "node:path";
 var NO_SPAWN_FOLDERS = {
   provider: /* @__PURE__ */ __name(() => void 0, "provider"),
   claim: /* @__PURE__ */ __name(async () => void 0, "claim"),
@@ -61941,7 +62011,7 @@ function spawnRecordsOf(value) {
       provider,
       spawnId
     } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path38.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path39.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
     records.push({
@@ -62011,7 +62081,7 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
   }
   const name = await spawnName(
     spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path38.join(context.root, candidate))
+    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path39.join(context.root, candidate))
   );
   const refuseBusy = /* @__PURE__ */ __name(async (dir) => {
     const who = folders.busyElsewhere(await files.realpath(dir));
@@ -62028,14 +62098,14 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
       cwd = context.cwd;
       break;
     case "path":
-      cwd = path38.resolve(folder.path);
+      cwd = path39.resolve(folder.path);
       if (!await files.isDirectory(cwd)) {
         throw new Error(`${cwd} is not a folder here`);
       }
       await refuseBusy(cwd);
       break;
     case "root":
-      cwd = path38.join(context.root, name);
+      cwd = path39.join(context.root, name);
       if (await files.exists(cwd)) {
         throw new Error(`${cwd} is there already; pick another name`);
       }
@@ -62687,19 +62757,19 @@ function signalNumber(signal) {
 __name(signalNumber, "signalNumber");
 
 // src/runner/upgrade.ts
-import path39 from "node:path";
+import path40 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_RUNNER_UPDATED_FROM";
 var RUNNER_PID_ENV = "TELECLAUDE_RUNNER_PID";
 var RESTART_SIGNAL = "SIGUSR2";
 function entryOf(root) {
-  return path39.join(root, "dist", "teleclaude.mjs");
+  return path40.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
   let list5;
   try {
-    list5 = JSON.parse(files.read(path39.join(configDir, "plugins", "installed_plugins.json")));
+    list5 = JSON.parse(files.read(path40.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
@@ -62726,8 +62796,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path39.join(configDir, "plugins", "cache") + path39.sep;
-  return path39.resolve(ownRoot).startsWith(cache);
+  const cache = path40.join(configDir, "plugins", "cache") + path40.sep;
+  return path40.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -62735,7 +62805,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path39.resolve(installed) === path39.resolve(ownRoot)) {
+  if (installed === void 0 || path40.resolve(installed) === path40.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -62883,9 +62953,15 @@ function stateFile(cwd, spawned) {
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
     (text6) => createHash8("sha256").update(text6).digest("hex")
   );
-  return path40.join(homedir10(), ".local", "state", "teleclaude", `runner-${key}.json`);
+  return path41.join(homedir10(), ".local", "state", "teleclaude", `runner-${key}.json`);
 }
 __name(stateFile, "stateFile");
+async function removeSpawnState(cwd, name) {
+  const file = stateFile(cwd, name);
+  await rm11(file, { force: true }).catch(() => void 0);
+  await rm11(sessionCodexHome(file), { recursive: true, force: true }).catch(() => void 0);
+}
+__name(removeSpawnState, "removeSpawnState");
 async function folderState(dir) {
   let entries;
   try {
@@ -62903,17 +62979,17 @@ async function resolvedFolder(dir) {
   try {
     return await realpath3(dir);
   } catch {
-    return path40.resolve(dir);
+    return path41.resolve(dir);
   }
 }
 __name(resolvedFolder, "resolvedFolder");
 var spawnFiles = {
-  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat11(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
-  exists: /* @__PURE__ */ __name(async (file) => await lstat6(file).catch(() => void 0) !== void 0, "exists"),
+  isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat12(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
+  exists: /* @__PURE__ */ __name(async (file) => await lstat7(file).catch(() => void 0) !== void 0, "exists"),
   mkdir: /* @__PURE__ */ __name(async (dir) => {
-    await mkdir11(dir, { recursive: true });
+    await mkdir12(dir, { recursive: true });
   }, "mkdir"),
-  remove: /* @__PURE__ */ __name((dir) => rm10(dir, { recursive: true, force: true }), "remove"),
+  remove: /* @__PURE__ */ __name((dir) => rm11(dir, { recursive: true, force: true }), "remove"),
   folderState,
   realpath: resolvedFolder
 };
@@ -62928,6 +63004,10 @@ var StateFile = class {
   constructor(file, cwd) {
     this.#file = file;
     this.#cwd = cwd;
+  }
+  /** Where it is. */
+  get file() {
+    return this.#file;
   }
   /** Reads the file once, at start; missing or unreadable: empty. */
   async load() {
@@ -62969,10 +63049,10 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text6) {
-    await mkdir11(path40.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir12(path41.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
     await writeFile7(temp, text6, { mode: 384 });
-    await rename8(temp, this.#file);
+    await rename9(temp, this.#file);
   }
 };
 function conversationField(state) {
@@ -62981,7 +63061,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path40.join(homedir10(), ".claude");
+  return given !== void 0 && given !== "" ? given : path41.join(homedir10(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -63021,7 +63101,7 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path40.join(homedir10(), ".local", "bin", "claude");
+  const local = path41.join(homedir10(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -63078,7 +63158,7 @@ async function runRunner(run5) {
     log
   });
   const target = await resolveTarget(cwd, bot);
-  const name = run5.name ?? (path40.basename(cwd) || "session");
+  const name = run5.name ?? (path41.basename(cwd) || "session");
   const terminals = [];
   for (const other of others) {
     try {
@@ -63150,9 +63230,7 @@ async function runRunner(run5) {
     try {
       const plans = await custodyPlans((request) => custodianClient.ask(request));
       usable = new Set(
-        plans.filter(
-          (plan) => plan.provider === custodyAdapter?.provider && custodyAdapter.tokenEnv[plan.kind] !== void 0
-        ).map((plan) => plan.name)
+        plans.filter((plan) => takesPlan(custodyAdapter, plan)).map((plan) => plan.name)
       );
     } catch (error) {
       log(`the custodian couldn't list its plans: ${error.message}`);
@@ -63281,11 +63359,17 @@ async function runRunner(run5) {
   ), "makeModelTools");
   const custodyCalls = /* @__PURE__ */ __name(() => ({
     ...custodyAdapter !== void 0 && {
-      credentials: /* @__PURE__ */ __name((plan) => planCredentials(
+      credentials: /* @__PURE__ */ __name((plan, session) => planCredentials(
         plan,
         (request) => custodianClient.ask(request),
         custodyAdapter,
-        effective.harness
+        effective.harness,
+        // A Codex sign-in: the session's own CODEX_HOME, linked to the plan's.
+        (folder) => linkCodexHome(
+          sessionCodexHome(session.stateFile),
+          folder,
+          usualCodexHome(session.env, homedir10())
+        )
       ), "credentials")
     },
     planProblem: /* @__PURE__ */ __name((plan) => planProblem(plan, (request) => custodianClient.ask(request), custodyAdapter, {
@@ -63579,7 +63663,7 @@ async function runRunner(run5) {
       const running = sessions.get(spawn7);
       const removeState = /* @__PURE__ */ __name(async () => {
         spawnStates.delete(spawn7);
-        await rm10(stateFile(record6.cwd, record6.name), { force: true }).catch(() => void 0);
+        await removeSpawnState(record6.cwd, record6.name);
       }, "removeState");
       if (running === void 0) {
         await removeState();
@@ -63601,7 +63685,7 @@ async function runRunner(run5) {
     clean: /* @__PURE__ */ __name((control) => cleanLeftover(leftoverDeps, control), "clean"),
     log
   };
-  const ownRoot = path40.resolve(path40.dirname(fileURLToPath4(import.meta.url)), "..");
+  const ownRoot = path41.resolve(path41.dirname(fileURLToPath4(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   const upgradeFiles = {
     read: /* @__PURE__ */ __name((file) => readFileSync6(file, "utf8"), "read"),
@@ -63910,7 +63994,7 @@ async function runRunner(run5) {
       log(`transient spawn ${record6.name} ended; its folder ${record6.cwd} stays: ${what.why}`);
       await leave(record6);
     }
-    await rm10(stateFile(record6.cwd, record6.name), { force: true }).catch(() => void 0);
+    await removeSpawnState(record6.cwd, record6.name);
   }
   if (revived.length !== records.length) {
     records = revived;
@@ -63988,7 +64072,7 @@ async function runSandbox(run5, config) {
         `${target.bot.name} has no sandbox profile ${profile} here: give its socket (--socket, socket:)`
       );
     }
-    socket = sandboxSocketPath(target.bot.fileKey, entry, path40.dirname(target.paths.socket));
+    socket = sandboxSocketPath(target.bot.fileKey, entry, path41.dirname(target.paths.socket));
   }
   if (ssh !== void 0 && bot === void 0) {
     throw new RunnerConfigError("over ssh, name the bot (bot: in the config, or --bot)");
@@ -64007,7 +64091,7 @@ async function runSandbox(run5, config) {
     if (controller.signal.aborted) {
       return;
     }
-    const ownRoot = path40.resolve(path40.dirname(script), "..");
+    const ownRoot = path41.resolve(path41.dirname(script), "..");
     restartRoot = (run5.updates === false ? void 0 : upgradeTarget(ownRoot, claudeConfigDir(), {
       read: /* @__PURE__ */ __name((file) => readFileSync6(file, "utf8"), "read"),
       exists: /* @__PURE__ */ __name((file) => existsSync6(file), "exists")
@@ -64053,9 +64137,9 @@ async function runSandbox(run5, config) {
       },
       files: {
         mkdir: /* @__PURE__ */ __name(async (dir) => {
-          await mkdir11(dir, { recursive: true, mode: 448 });
+          await mkdir12(dir, { recursive: true, mode: 448 });
         }, "mkdir"),
-        isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat11(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
+        isDirectory: /* @__PURE__ */ __name(async (dir) => (await stat12(dir).catch(() => void 0))?.isDirectory() ?? false, "isDirectory"),
         readJson: /* @__PURE__ */ __name(async (file) => {
           try {
             return JSON.parse(await readFile16(file, "utf8"));
@@ -64067,16 +64151,16 @@ async function runSandbox(run5, config) {
           const temp = `${file}.${process.pid}.tmp`;
           await writeFile7(temp, `${JSON.stringify(value, null, 2)}
 `, { mode: 384 });
-          await rename8(temp, file);
+          await rename9(temp, file);
         }, "writeJson"),
         writeSecret: /* @__PURE__ */ __name(async (file, text6) => {
           const temp = `${file}.${process.pid}.tmp`;
-          await rm10(temp, { force: true });
+          await rm11(temp, { force: true });
           await writeFile7(temp, text6.reveal(), { mode: 384, flag: "wx" });
-          await rename8(temp, file);
+          await rename9(temp, file);
         }, "writeSecret"),
         remove: /* @__PURE__ */ __name(async (dir) => {
-          await rm10(dir, { recursive: true, force: true });
+          await rm11(dir, { recursive: true, force: true });
         }, "remove")
       },
       git: /* @__PURE__ */ __name((args, options) => new Promise((resolve) => {
@@ -64103,7 +64187,7 @@ async function runSandbox(run5, config) {
       profile,
       ...creator !== void 0 && { creator },
       ...bot !== void 0 && { bot },
-      workspace: run5.workspace ?? given?.workspace ?? path40.join(process.cwd(), "workspace"),
+      workspace: run5.workspace ?? given?.workspace ?? path41.join(process.cwd(), "workspace"),
       ...given?.contents !== void 0 && {
         contents: {
           checkout: given.contents,
@@ -64111,7 +64195,7 @@ async function runSandbox(run5, config) {
         }
       },
       claude: resolveClaude(run5.claude ?? config?.claude),
-      pluginDir: path40.resolve(path40.dirname(script), ".."),
+      pluginDir: path41.resolve(path41.dirname(script), ".."),
       credentialHelper: /* @__PURE__ */ __name((name) => `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`, "credentialHelper"),
       tokensRoot: gitTokensRoot(runtimeDir()),
       ...shell !== void 0 && { shell },
@@ -64135,7 +64219,7 @@ async function runSandbox(run5, config) {
 __name(runSandbox, "runSandbox");
 function attachByRunner(common, spec, talk) {
   const bundle = fileURLToPath4(import.meta.url);
-  const ctlScript = path40.join(path40.dirname(bundle), "ctl.mjs");
+  const ctlScript = path41.join(path41.dirname(bundle), "ctl.mjs");
   const botOf4 = /* @__PURE__ */ __name((bot, target, roles2) => ({
     bot,
     roles: roles2,
@@ -64475,7 +64559,13 @@ function startSession(common, spec) {
                 credentials: /* @__PURE__ */ __name(async () => {
                   const launchPlan = plan ?? "";
                   launchedPlan = launchPlan;
-                  return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
+                  return {
+                    plan: launchPlan,
+                    secretEnv: await credentials(launchPlan, {
+                      stateFile: spec.state.file,
+                      env: { ...process.env, ...spec.env }
+                    })
+                  };
                 }, "credentials")
               }
             });
@@ -64689,7 +64779,7 @@ ${parsed.usage ?? USAGE}
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "mcp": {
-      const ctlScript = path40.join(path40.dirname(fileURLToPath4(import.meta.url)), "ctl.mjs");
+      const ctlScript = path41.join(path41.dirname(fileURLToPath4(import.meta.url)), "ctl.mjs");
       const ctl = /* @__PURE__ */ __name((session) => ctlRunner(ctlScript, session, () => tracer.currentContext()), "ctl");
       const write = /* @__PURE__ */ __name((line) => process.stdout.write(`${line}
 `), "write");
@@ -64808,20 +64898,20 @@ function serviceDeps() {
     tailFile: /* @__PURE__ */ __name((file, lines) => tailLines(file, lines), "tailFile"),
     exists: /* @__PURE__ */ __name(async (file) => {
       try {
-        await stat11(file);
+        await stat12(file);
         return true;
       } catch {
         return false;
       }
     }, "exists"),
     writeFile: /* @__PURE__ */ __name(async (file, text6) => {
-      await mkdir11(path40.dirname(file), { recursive: true });
+      await mkdir12(path41.dirname(file), { recursive: true });
       await writeFile7(file, text6, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
-      await mkdir11(dir, { recursive: true });
+      await mkdir12(dir, { recursive: true });
     }, "makeDir"),
-    removeFile: /* @__PURE__ */ __name((file) => rm10(file), "removeFile"),
+    removeFile: /* @__PURE__ */ __name((file) => rm11(file), "removeFile"),
     listDir: /* @__PURE__ */ __name(async (dir) => {
       try {
         return await readdir6(dir);
@@ -64846,10 +64936,10 @@ function serviceDeps() {
       launcherText: await readText(launcherPath(home))
     }), "teleclaudeCommand"),
     claudePath: /* @__PURE__ */ __name(async () => {
-      const local = path40.join(home, ".local", "bin", "claude");
+      const local = path41.join(home, ".local", "bin", "claude");
       return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
     }, "claudePath"),
-    nodeDir: /* @__PURE__ */ __name(async () => path40.dirname(await nodePath()), "nodeDir"),
+    nodeDir: /* @__PURE__ */ __name(async () => path41.dirname(await nodePath()), "nodeDir"),
     loadConfig: /* @__PURE__ */ __name((file) => {
       const config = findRunnerConfig(file, process.cwd(), home, readIfFile);
       return {
@@ -64918,7 +65008,7 @@ async function setupDeps(tracer) {
     readFile: /* @__PURE__ */ __name(async (file) => {
       try {
         const text6 = await readFile16(file, "utf8");
-        return { text: text6, mode: (await stat11(file)).mode };
+        return { text: text6, mode: (await stat12(file)).mode };
       } catch (error) {
         if (error.code === "ENOENT") {
           return void 0;
@@ -64926,7 +65016,7 @@ async function setupDeps(tracer) {
         throw error;
       }
     }, "readFile"),
-    isDir: /* @__PURE__ */ __name(async (dir) => (await stat11(dir).catch(() => void 0))?.isDirectory() === true, "isDir"),
+    isDir: /* @__PURE__ */ __name(async (dir) => (await stat12(dir).catch(() => void 0))?.isDirectory() === true, "isDir"),
     createPrivate,
     editConfig: /* @__PURE__ */ __name((edit) => writeConfigEdit({ ...edit, check: /* @__PURE__ */ __name((text6) => parseConfig(text6, edit.file), "check") }), "editConfig"),
     writeFile: base.writeFile,
@@ -64991,7 +65081,7 @@ function proxyDeps(fetcher = fetch) {
         return found;
       }
       for (const dir of extraDirs) {
-        const candidate = path40.join(dir, name);
+        const candidate = path41.join(dir, name);
         if (isExecutable(candidate)) {
           return candidate;
         }
@@ -65012,12 +65102,12 @@ function proxyDeps(fetcher = fetch) {
     }, "download"),
     sha256: /* @__PURE__ */ __name(async (file) => createHash8("sha256").update(await readFile16(file)).digest("hex"), "sha256"),
     writePrivate: /* @__PURE__ */ __name(async (file, text6) => {
-      await mkdir11(path40.dirname(file), { recursive: true, mode: 448 });
+      await mkdir12(path41.dirname(file), { recursive: true, mode: 448 });
       await writeFile7(file, text6, { mode: 384 });
       await chmod6(file, 384);
     }, "writePrivate"),
     makePrivateDir: /* @__PURE__ */ __name(async (dir) => {
-      await mkdir11(dir, { recursive: true, mode: 448 });
+      await mkdir12(dir, { recursive: true, mode: 448 });
       await chmod6(dir, 448);
     }, "makePrivateDir"),
     chmod: /* @__PURE__ */ __name((file, mode) => chmod6(file, mode), "chmod"),
@@ -65196,7 +65286,7 @@ async function shareDeps() {
     configFile,
     loadConfig: /* @__PURE__ */ __name(async () => {
       try {
-        await stat11(configFile);
+        await stat12(configFile);
       } catch {
         return void 0;
       }

@@ -266,19 +266,38 @@ every harness: it serves the kinds it knows from their own file in the plan's fo
 `credentials` answer names the plan's provider and kind; the runner refuses a plan its harness's
 adapter doesn't take.
 
-| Harness     | Plans                 | The token's file              | Given as                  | Taken over it                               |
-| ----------- | --------------------- | ----------------------------- | ------------------------- | ------------------------------------------- |
-| Claude Code | claude, `setup-token` | `custody/<plan>/setup-token`  | `CLAUDE_CODE_OAUTH_TOKEN` | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` |
-| Codex       | codex, `access-token` | `custody/<plan>/access-token` | `CODEX_ACCESS_TOKEN`      | not known yet                               |
+| Harness     | Plans                 | The token's file              | Given as                                 | Taken over it                               |
+| ----------- | --------------------- | ----------------------------- | ---------------------------------------- | ------------------------------------------- |
+| Claude Code | claude, `setup-token` | `custody/<plan>/setup-token`  | `CLAUDE_CODE_OAUTH_TOKEN`                | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` |
+| Codex       | codex, `access-token` | `custody/<plan>/access-token` | `CODEX_ACCESS_TOKEN`                     | not known yet                               |
+| Codex       | codex, `codex-home`   | `custody/<plan>/auth.json`    | the session's `CODEX_HOME`, linked to it | not known yet                               |
 
 A **Codex access token** follows the Claude pattern: a long-lived token made by the owner (in the
 ChatGPT workspace's settings, for Business and Enterprise workspaces), held by the custodian, given
 to the harness at each launch in its environment, with no refresh and the user's own `~/.codex`
 sign-in untouched. A ChatGPT sign-in (Plus, Pro) needs a refresher; for claude on Codex models it is
 the plan's proxy (step 6). A `codex-home` plan (a Codex CLI sign-in the CLI refreshes itself) is
-served as its folder, for model calls only ([model tools](model-tools.md)); a ChatGPT sign-in for
-Codex's own sessions is a later kind. Not checked
-yet: a real access token through `codex app-server`, and which variables Codex takes over it.
+served as its folder, for model calls ([model tools](model-tools.md)) and for Codex's own sessions.
+Not checked yet: a real access token through `codex app-server`, and which variables Codex takes
+over it.
+
+A **Codex session on a `codex-home` plan** can't take the plan's folder as its `CODEX_HOME`: Codex
+keeps the session's threads, history, caches and settings there too, which don't belong in
+custody. Nor can it take a copy of the sign-in: the CLI rotates the refresh token at each refresh,
+so one copy's refresh signs the others out. So the custody adapter names the kinds it runs on as a
+sign-in (`signInKinds`), and for such a plan the runner gives the session a Codex home of its own
+(`~/.local/state/teleclaude/codex-home-<session>/`, beside its state file, made on its first start
+on such a plan) with `auth.json` and `auth.lock` as symbolic links to the plan's (and
+`config.toml`, `AGENTS.md` linked from the user's usual Codex home, when there). The Codex CLI
+(measured with 0.179) follows them: it reads the link, takes its lock (`flock`) on
+`auth.json.lock` beside the plan's file, writes the new sign-in to a temporary file in the plan's
+folder and renames it over the plan's `auth.json`, leaving the link in place; `auth.lock`, its
+other lock, is opened through its link, so it is the plan's too. Every session on the plan, and
+every model call (whose `CODEX_HOME` is the plan's folder), so reads and refreshes one file under
+the same two locks. The custodian's checks still see a plain file in the plan's folder. A switch
+of plans relinks the same home at the next launch, so the session goes on with its thread; a
+spawn's home goes with its state. Codex has no setting that names the sign-in's file apart from
+`CODEX_HOME` (`cli_auth_credentials_store` chooses a file or the keyring, not where the file is).
 
 ### Reading a plan's limits
 
@@ -486,9 +505,10 @@ calls as a kind of its own, `codex-home`: a Codex CLI sign-in in the plan's fold
 as it checks a token (the folder mode 700, the file 600, both the user's, no link) and answers a
 `credentials` request for it with the folder's path (`codexHome`), never the sign-in. The runner
 starts `codex app-server` with that folder as `CODEX_HOME` for the check and each call; the CLI
-reads and refreshes the sign-in there, and nothing else uses the folder, so the plan has one
-refresher and the user's own `~/.codex` is untouched. Sessions on Codex don't run on such a plan:
-they keep the harness's own login.
+reads and refreshes the sign-in there, and the user's own `~/.codex` is untouched. Sessions in
+Codex's harness run on such a plan too, with a Codex home of their own whose sign-in is a link to
+the plan's ([custody adapters](#custody-adapters)), so the calls and the sessions refresh the one
+file under the CLI's locks.
 
 ## Decided
 

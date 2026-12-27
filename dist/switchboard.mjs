@@ -30241,8 +30241,6 @@ var DEFAULT_UNUSED_AFTER_MS = 7 * DAY_MS;
 var MAX_APP_FILES = 500;
 var MAX_APP_DEPTH = 8;
 var MAX_APP_ROUTES = 50;
-var DEFAULT_ROUTE_BODY = 64 * 1024;
-var MAX_ROUTE_BODY = 1024 * 1024;
 var DEFAULT_ROUTE_RATE = { count: 60, windowMs: 6e4 };
 var DEFAULT_MODEL_ROUTE_RATE = { count: 6, windowMs: 6e4 };
 var DEFAULT_ROUTE_TIMEOUT_MS = 5e3;
@@ -30451,6 +30449,19 @@ function parseBytes(value) {
   return bytes2 > 0 ? bytes2 : void 0;
 }
 __name(parseBytes, "parseBytes");
+function formatSize(bytes2) {
+  for (const [unit, size] of [
+    ["GiB", 1024 ** 3],
+    ["MiB", 1024 ** 2],
+    ["KiB", 1024]
+  ]) {
+    if (bytes2 >= size && bytes2 % size === 0) {
+      return `${bytes2 / size}${unit}`;
+    }
+  }
+  return `${bytes2}B`;
+}
+__name(formatSize, "formatSize");
 function parseAccess(value) {
   if (value === void 0 || value === "owner") {
     return "owner";
@@ -30660,7 +30671,7 @@ function parseAppSpec(manifest, overrides, options) {
       isolation === "origin" ? "isolation origin is not available yet; use path (the default) or sandbox" : "isolation must be path or sandbox"
     );
   }
-  const routes = parseRoutes(map2.routes, errors, options.routeTypes);
+  const routes = parseRoutes(map2.routes, errors, options.routeTypes, options.maxBodyBytes);
   const hasCode = Object.values(routes).some((route2) => route2.handler.type === "code");
   if (isolation === "sandbox" && Object.values(routes).some((route2) => route2.handler.type === "code" && route2.handler.env)) {
     errors.push("an app with sandbox isolation gets no environment variables (a code route's env)");
@@ -30840,9 +30851,8 @@ function parseRouteAccess(value, at, errors) {
   return "owner";
 }
 __name(parseRouteAccess, "parseRouteAccess");
-function parseLimits(value, kind, at, errors) {
+function parseLimits(value, kind, at, errors, maxBodyBytes) {
   const limits = {
-    bodyBytes: DEFAULT_ROUTE_BODY,
     rate: kind === "model" ? DEFAULT_MODEL_ROUTE_RATE : kind === "code" ? DEFAULT_CODE_ROUTE_RATE : DEFAULT_ROUTE_RATE,
     timeoutMs: kind === "model" ? DEFAULT_MODEL_ROUTE_TIMEOUT_MS : kind === "code" ? DEFAULT_CODE_ROUTE_TIMEOUT_MS : DEFAULT_ROUTE_TIMEOUT_MS
   };
@@ -30861,8 +30871,12 @@ function parseLimits(value, kind, at, errors) {
   }
   if (map2.body !== void 0) {
     const bytes2 = parseBytes(map2.body);
-    if (bytes2 === void 0 || bytes2 > MAX_ROUTE_BODY) {
-      errors.push(`${at}.limits.body must be a size of at most 1MiB, such as 8KiB`);
+    if (bytes2 === void 0) {
+      errors.push(`${at}.limits.body must be a size such as 8KiB or 20MiB`);
+    } else if (maxBodyBytes !== void 0 && bytes2 > maxBodyBytes) {
+      errors.push(
+        `${at}.limits.body is at most ${formatSize(maxBodyBytes)} on this bot (apps.links.upload-max-size)`
+      );
     } else {
       limits.bodyBytes = bytes2;
     }
@@ -30984,7 +30998,7 @@ function parseCsp(value, errors) {
 }
 __name(parseCsp, "parseCsp");
 var ROUTE_KEYS = ["method", "handler", "access", "limits", "mode"];
-function parseRoutes(value, errors, routeTypes) {
+function parseRoutes(value, errors, routeTypes, maxBodyBytes) {
   const routes = {};
   if (value === void 0) {
     return routes;
@@ -31035,7 +31049,8 @@ function parseRoutes(value, errors, routeTypes) {
       route2.limits,
       model ? "model" : handler.type === "code" ? "code" : "deterministic",
       at,
-      errors
+      errors,
+      maxBodyBytes
     );
     switch (handler.type) {
       case "static-json": {
@@ -47269,7 +47284,15 @@ async function askCustodian(request, options) {
 }
 __name(askCustodian, "askCustodian");
 var nextId2 = 1;
-async function planCredentials(plan, ask, adapter, harness) {
+function adapterKinds(adapter) {
+  return [...Object.keys(adapter.tokenEnv), ...adapter.signInKinds ?? []];
+}
+__name(adapterKinds, "adapterKinds");
+function takesPlan(adapter, plan) {
+  return adapter !== void 0 && plan.provider === adapter.provider && adapterKinds(adapter).includes(plan.kind);
+}
+__name(takesPlan, "takesPlan");
+async function planCredentials(plan, ask, adapter, harness, signIn) {
   const reply = await ask({ id: nextId2++, type: "credentials", plan });
   if (!reply.ok) {
     throw new Error(reply.error);
@@ -47278,15 +47301,20 @@ async function planCredentials(plan, ask, adapter, harness) {
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
   if (!("token" in reply)) {
-    throw new Error(
-      `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}), for model calls: a session in ${harness} doesn't run on it`
+    if (!takesPlan(adapter, { provider: reply.provider, kind: CODEX_HOME_KIND }) || !signIn) {
+      throw new Error(
+        `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}); a session in ${harness} runs on ${adapter.provider} plans (${adapterKinds(adapter).join(", ")})`
+      );
+    }
+    const env2 = await signIn(reply.codexHome);
+    return Object.fromEntries(
+      Object.entries(env2).map(([name, value]) => [name, new Secret(value)])
     );
   }
   const env = reply.provider === adapter.provider ? adapter.tokenEnv[reply.kind] : void 0;
   if (env === void 0) {
-    const kinds = Object.keys(adapter.tokenEnv).join(", ");
     throw new Error(
-      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${kinds})`
+      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${adapterKinds(adapter).join(", ")})`
     );
   }
   return { [env]: new Secret(reply.token) };
@@ -52288,6 +52316,7 @@ export declare function connect(options?: {
 `;
 
 // src/switchboard/apps-service.ts
+import { constants as bufferConstants } from "node:buffer";
 import { createHash as createHash6, randomBytes as randomBytes11 } from "node:crypto";
 import { readdir as readdir2, rename as rename2, rm as rm4 } from "node:fs/promises";
 import { homedir as homedir3 } from "node:os";
@@ -53950,6 +53979,7 @@ var Relay = class {
 };
 
 // src/switchboard/apps-service.ts
+var MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 var DISCARDED_KEPT_MS = 7 * DAY_MS;
 var SWEEP_INTERVAL_MS = 10 * 60 * 1e3;
 var OLD_VERSION_GRACE_MS = 5e3;
@@ -54042,6 +54072,21 @@ var AppsService = class {
   }
   get config() {
     return this.#deps.config;
+  }
+  /**
+   * The bot's upload limit (`apps.links.upload-max-size`, docs/one-shot-links.md): a route's
+   * body without `limits.body`, and the most `limits.body` may be.
+   */
+  get maxBodyBytes() {
+    return this.#deps.config.links?.uploadMaxBytes ?? DEFAULT_UPLOAD_MAX_BYTES;
+  }
+  /**
+   * The most a route's request body may be: its `limits.body`, within the bot's upload limit,
+   * and within what the JSON body can be read as (MAX_JSON_BODY).
+   */
+  bodyCap(route2) {
+    const max = this.maxBodyBytes;
+    return Math.min(route2.limits.bodyBytes ?? max, max, MAX_JSON_BODY);
   }
   /** The route types the bot's extensions registered, and where their requests go. */
   get extensionRoutes() {
@@ -54562,6 +54607,7 @@ var AppsService = class {
         now,
         allowPublic: false,
         ...this.#routeTypes(),
+        maxBodyBytes: this.maxBodyBytes,
         ...previous !== void 0 && {
           previous: {
             title: previous.spec.title,
@@ -54831,7 +54877,13 @@ var AppsService = class {
     const parsed = parseAppSpec(
       manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
-      { folder: path14.basename(config.dir), now, allowPublic: true, ...this.#routeTypes() }
+      {
+        folder: path14.basename(config.dir),
+        now,
+        allowPublic: true,
+        ...this.#routeTypes(),
+        maxBodyBytes: this.maxBodyBytes
+      }
     );
     if ("errors" in parsed) {
       const patched = config.manifest === void 0 ? "" : " (with the config's manifest: patch)";
@@ -56435,7 +56487,7 @@ var AppsHttp = class {
     }
     let body;
     if (route2.method === "POST") {
-      const read2 = await readJson(req, route2.limits.bodyBytes);
+      const read2 = await readJson(req, this.#apps.bodyCap(route2));
       if (!read2.ok) {
         json(res, read2.status, headers, error(read2.code, read2.message));
         return;
@@ -56496,7 +56548,7 @@ var AppsHttp = class {
     }
     let body;
     if (req.method === "POST") {
-      const read2 = await readJson(req, route2.limits.bodyBytes);
+      const read2 = await readJson(req, this.#apps.bodyCap(route2));
       if (!read2.ok) {
         json(res, read2.status, headers, error(read2.code, read2.message));
         return;
@@ -56671,7 +56723,7 @@ var AppsHttp = class {
     }
     let body;
     if (route2.method === "POST") {
-      const read2 = await readJson(req, route2.limits.bodyBytes);
+      const read2 = await readJson(req, this.#apps.bodyCap(route2));
       if (!read2.ok) {
         json(res, read2.status, headers, error(read2.code, read2.message));
         return;

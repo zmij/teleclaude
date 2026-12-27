@@ -193,13 +193,13 @@ config, so the same folder can be published twice at different mounts under diff
 
 A route:
 
-| Field     | Rules                                                                                                                                                                                                                                    |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `method`  | `GET` or `POST` (default `POST`). Others answer 405.                                                                                                                                                                                     |
-| `handler` | One of the handler types below.                                                                                                                                                                                                          |
-| `access`  | Narrows the app's access for this route: `owner`, a list of user ids, or `app` (default). Never wider than the app's; a `public` app's routes still need an identified person unless `GET static-json`.                                  |
-| `limits`  | `body` (default 64 KiB, at most 1 MiB), `rate` per person (default `60/min`; model routes `6/min`; code routes `10/min`), `timeout` (deterministic 5 s; model routes default 15 s, code routes 60 s, at most 120 s; `async` ignores it). |
-| `mode`    | Model routes only: `sync` (default, the answer is the HTTP response) or `async` (202 at once with a request id; the answer arrives as an event).                                                                                         |
+| Field     | Rules                                                                                                                                                                                                                                                                             |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `method`  | `GET` or `POST` (default `POST`). Others answer 405.                                                                                                                                                                                                                              |
+| `handler` | One of the handler types below.                                                                                                                                                                                                                                                   |
+| `access`  | Narrows the app's access for this route: `owner`, a list of user ids, or `app` (default). Never wider than the app's; a `public` app's routes still need an identified person unless `GET static-json`.                                                                           |
+| `limits`  | `body` (default and most: the bot's upload limit, `apps.links.upload-max-size`), `rate` per person (default `60/min`; model routes `6/min`; code routes `10/min`), `timeout` (deterministic 5 s; model routes default 15 s, code routes 60 s, at most 120 s; `async` ignores it). |
+| `mode`    | Model routes only: `sync` (default, the answer is the HTTP response) or `async` (202 at once with a request id; the answer arrives as an event).                                                                                                                                  |
 
 Handler types:
 
@@ -798,7 +798,7 @@ the owner's machine. Worth a look for permanent apps that must stay up when the 
   per-address rate limits.
 - **`initData` (later).** Exchanged once for a session and never sent again; never logged; 1-hour
   freshness; `start_param` binding for link launches.
-- **Limits.** Body sizes per route (1 MiB cap), per-person rates, 4 streams per person, `max-apps`,
+- **Limits.** Body sizes per route (within the bot's upload limit), per-person rates, 4 streams per person, `max-apps`,
   `max-app-bytes`, `storage-bytes`, request timeouts, the listener's header timeout from #152. Over a
   limit: 413 or 429 with `Retry-After`.
 - **Logging.** Never bodies, tickets, cookies, `initData`, storage values or `start_param`; at `info`
