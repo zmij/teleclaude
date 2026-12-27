@@ -13367,7 +13367,7 @@ function parseTimeout(value) {
   const ms = Number(match[1]) * (match[2] === "s" ? 1e3 : 6e4);
   return ms >= 1e3 && ms <= MAX_CODE_TIMEOUT_MS ? ms : void 0;
 }
-var ENV_NAME, MAX_ENV_NAMES, DIALOG_MODES, DEFAULT_CODE_RATE, DEFAULT_CODE_TIMEOUT_MS, MAX_CODE_TIMEOUT_MS, OWNER_NOTICE_WINDOW_MS, MAX_WIRE_LINE, PUSH_ANSWER_TTL_MS, MAX_PUSH_DATA, MAX_DIALOG_STATE;
+var ENV_NAME, MAX_ENV_NAMES, DIALOG_MODES, DEFAULT_CODE_RATE, DEFAULT_CODE_TIMEOUT_MS, MAX_CODE_TIMEOUT_MS, OWNER_NOTICE_WINDOW_MS, MAX_WIRE_LINE, PUSH_ANSWER_TTL_MS, MAX_PUSH_DATA, MAX_DIALOG_STATE, WIRE_CALLS;
 var init_code_commands = __esm({
   "src/shared/code-commands.ts"() {
     "use strict";
@@ -13383,6 +13383,28 @@ var init_code_commands = __esm({
     PUSH_ANSWER_TTL_MS = 10 * 6e4;
     MAX_PUSH_DATA = 32 * 1024;
     MAX_DIALOG_STATE = 16 * 1024;
+    WIRE_CALLS = [
+      "send",
+      "edit",
+      "react",
+      "media",
+      "delete",
+      "push",
+      "history",
+      "stickers",
+      "chatAction",
+      "log",
+      "inline",
+      "pick",
+      "dialog",
+      "restart",
+      "reloadConfig",
+      "timer",
+      "jobs",
+      "answer",
+      "appPush",
+      "relay"
+    ];
     __name(parseTimeout, "parseTimeout");
   }
 });
@@ -16424,8 +16446,19 @@ function parseConfigBody(text3, source, managed, options) {
           `${where}: permission-relay-timeout`
         );
         const token = bot["api-key"];
-        if (typeof token !== "string" || !TOKEN.test(token.trim())) {
+        if (typeof token !== "string") {
           throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+        }
+        if (TENANT_KEY.test(token.trim())) {
+          if (telegramSettings?.apiRoot === void 0) {
+            throw new ConfigError(
+              `${where}: api-key is a tenant's key; set telegram.api-root to its router's address`
+            );
+          }
+        } else if (!TOKEN.test(token.trim())) {
+          throw new ConfigError(
+            telegramSettings?.apiRoot === void 0 ? `${where}: api-key must be a bot token as issued by BotFather` : `${where}: api-key must be a bot token as issued by BotFather, or a tenant's key from its router (t_<tenant>_<random>)`
+          );
         }
         const ownerId = bot["owner-id"] ?? 0;
         if (bot["owner-id"] !== void 0 && (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0)) {
@@ -16675,7 +16708,7 @@ function parseCommandEntries(value, where, options = {}) {
         // A session's commands arrive parsed already (the project file was read by ctl).
         "access",
         "where",
-        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"],
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -16850,11 +16883,35 @@ function parseCodeCommand(map2, at, baseDir) {
     }
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
+  const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir, run: run2, args, ...env !== void 0 && { env } },
     access,
     limits,
-    ...dialog !== void 0 && { dialog }
+    ...dialog !== void 0 && { dialog },
+    ...capabilities !== void 0 && { capabilities }
+  };
+}
+function checkCapabilities(value, at) {
+  const map2 = expectMap2(value, at);
+  rejectUnknownKeys(map2, ["calls", "chats"], at);
+  const calls = map2.calls;
+  if (!Array.isArray(calls) || !calls.every(
+    (call2) => typeof call2 === "string" && WIRE_CALLS.includes(call2)
+  )) {
+    throw new ConfigError(
+      `${at}.calls must list the SDK calls the program makes, of: ${WIRE_CALLS.filter((call2) => call2 !== "log").join(", ")}`
+    );
+  }
+  const chats = map2.chats;
+  if (chats !== void 0 && (!Array.isArray(chats) || !chats.every(
+    (chat) => chat === "owner" || Number.isSafeInteger(chat) && chat !== 0
+  ))) {
+    throw new ConfigError(`${at}.chats must list chat ids (or owner, your private chat)`);
+  }
+  return {
+    calls: [...new Set(calls)],
+    ...chats !== void 0 && { chats }
   };
 }
 function parseJobs(value, where, baseDir) {
@@ -16867,7 +16924,11 @@ function parseJobs(value, where, baseDir) {
       );
     }
     const map2 = expectMap2(entry, at);
-    rejectUnknownKeys(map2, ["schedule", "timezone", "chat", "thread", "handler", "limits"], at);
+    rejectUnknownKeys(
+      map2,
+      ["schedule", "timezone", "chat", "thread", "handler", "limits", "capabilities", "unjailed"],
+      at
+    );
     if (typeof map2.schedule !== "string") {
       throw new ConfigError(`${at}.schedule is required: a cron expression such as "0 9 * * *"`);
     }
@@ -16893,11 +16954,19 @@ function parseJobs(value, where, baseDir) {
     if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    if (map2.unjailed !== void 0 && typeof map2.unjailed !== "boolean") {
+      throw new ConfigError(`${at}.unjailed must be true or false`);
+    }
+    const code = parseCodeCommand(
+      { handler: map2.handler, limits: map2.limits, capabilities: map2.capabilities },
+      at,
+      baseDir
+    );
     jobs.set(name, {
       schedule,
       ...chat !== void 0 && { chatId: chat },
       ...thread !== void 0 && { threadId: thread },
+      ...map2.unjailed !== void 0 && { unjailed: map2.unjailed },
       code: { ...code, access: "owner" }
     });
   }
@@ -16927,7 +16996,7 @@ function checkDialogMode(value, at) {
 }
 function checkCodeSpec(value, at) {
   const map2 = expectMap2(value, at);
-  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog"], at);
+  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path3.isAbsolute(handler.dir)) {
@@ -16944,6 +17013,7 @@ function checkCodeSpec(value, at) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
+  const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir: handler.dir, run: run2, args, ...env !== void 0 && { env } },
     access,
@@ -16951,7 +17021,8 @@ function checkCodeSpec(value, at) {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs
     },
-    ...dialog !== void 0 && { dialog }
+    ...dialog !== void 0 && { dialog },
+    ...capabilities !== void 0 && { capabilities }
   };
 }
 function checkPhoto(value, where, baseDir) {
@@ -18535,14 +18606,36 @@ function parseWebhooks(value, where) {
 }
 function parseTelegramSettings(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["updates"], where);
+  rejectUnknownKeys(map2, ["updates", "api-root"], where);
   const updates = map2.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
       `${where}.updates must be poll (the long poll, the default) or webhook (Telegram delivers to the webhook listener)`
     );
   }
-  return { updates };
+  const apiRoot = map2["api-root"] === void 0 || map2["api-root"] === null ? void 0 : parseApiRoot(map2["api-root"], `${where}.api-root`);
+  return { updates, ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot } };
+}
+function parseApiRoot(value, where) {
+  const text3 = typeof value === "string" ? value.trim() : void 0;
+  const match = text3 === void 0 ? null : /^(https?):\/\/([A-Za-z0-9.-]+|\[::1\])(:\d{1,5})?((?:\/[A-Za-z0-9._~-]+)*)$/.exec(text3);
+  const segments = match?.[4]?.split("/").slice(1) ?? [];
+  const port = match?.[3] === void 0 ? void 0 : Number(match[3].slice(1));
+  if (text3 === void 0 || match === null || segments.some((segment) => segment === "." || segment === "..") || port !== void 0 && (port < 1 || port > 65535)) {
+    throw new ConfigError(
+      `${where} must be the Bot API's root URL, such as https://router.example.com or http://127.0.0.1:8481 (https, or http to this machine only; no user, query or trailing slash)`
+    );
+  }
+  const host = match[2].toLowerCase();
+  if (match[1] === "http" && !isLoopbackHost(host)) {
+    throw new ConfigError(
+      `${where}: http only to this machine (127.0.0.1, ::1 or localhost, such as an SSH tunnel's end); the bot's key is sent with every call, so use https anywhere else`
+    );
+  }
+  return text3;
+}
+function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.includes(host) || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 }
 function parseRelayLimits(value, where) {
   const limits = { ...DEFAULT_RELAY_LIMITS };
@@ -19269,6 +19362,11 @@ function withSettings(entry, where, source, read) {
     if (SECRET_BOT_KEYS.includes(key)) {
       throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
     }
+    if (key === "telegram" && values.telegram !== null && typeof values.telegram === "object" && Object.hasOwn(values.telegram, "api-root")) {
+      throw new ConfigError(
+        `${file}: telegram.api-root may not be in a settings file (the bot's key is sent there); keep telegram: in ${source}`
+      );
+    }
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);
     }
@@ -19354,7 +19452,7 @@ function checkRouteRoles(bot, where) {
     );
   }
 }
-var import_yaml4, BOT_NAME2, ENVIRONMENT_SECTIONS, TOKEN, DAY_MS3, DEFAULT_STALE_AFTER_MS, DEFAULT_RETENTION_MS, DURATION_UNITS, ConfigError, Secret, STRANGER_ROUTES, DEFAULT_STRANGERS, DEFAULT_STATUS_MESSAGE, DEFAULT_DELIVER_EDITS, DEFAULT_PEER_LIMITS, ALERT_KINDS, DEFAULT_ALERTS, DEFAULT_PERMISSION_RELAY_TIMEOUT_MS, PINS_FROM, DEFAULT_USAGE_RETENTION_MS, DEFAULT_KEEP_REACTION, CONFIRM_POLICIES, DEFAULT_TELEMETRY, LOG_LEVELS, DEFAULT_TRANSCRIBE_VENV, DEFAULT_TRANSCRIBE_MODEL, DEFAULT_TRANSCRIBE_MAX_DURATION_MS, DEFAULT_TRANSCRIBE_TIMEOUT_MS, JOB_NAME, COMMAND_NAME, RESERVED_COMMANDS, DEFAULT_START_DESCRIPTION, DELEGATE_MODES, OLD_DELEGATE_MODES, DEFAULT_TRIAGE_HISTORY, PHOTO_EXTENSIONS, MAX_PHOTO_BYTES, OS_NAME, MAX_SHARED_SOCKET, DEFAULT_FACTS, EXTENSION_SECTION_NAME, SHORT_UNITS, TAG_KEYS, TAG_FILE_KEYS, OLD_TAG_TARGETS, DMS_LEVEL_KEYS, BOOST_RULE_KEYS, BOOST_THANKS_KEYS, WELCOME_RULE_KEYS, WELCOME_ANSWER_KEYS, GUARD_RULE_KEYS, GUARD_ANSWER_KEYS, WATCH_KEYS, GITHUB_WATCH_KEYS, REPO_WATCH_KEYS, REPO_NAME, TOPIC_WATCH_KEYS, TOPIC_WATCH_FILE_KEYS, EVENT_ROUTE_KEYS, ROUTE_DEFINITION_KEYS, WEBHOOKS_KEYS, GITHUB_WEBHOOK_KEYS, APPS_KEYS, RELAY_KEYS, LINKS_KEYS, PERMANENT_APP_KEYS, PERMANENT_OWN_FIELDS, MANAGED_KEYS, BEHAVIOUR_KEYS, RENAMED_KEYS, RUNNER_PROGRESS, RELEASE_MODES, DEFAULT_RUNNER_STALL, ROLE_GITHUB_APP, TOOL_RULE, SECRET_BOT_KEYS;
+var import_yaml4, BOT_NAME2, ENVIRONMENT_SECTIONS, TOKEN, DEFAULT_API_ROOT, TENANT_KEY, DAY_MS3, DEFAULT_STALE_AFTER_MS, DEFAULT_RETENTION_MS, DURATION_UNITS, ConfigError, Secret, STRANGER_ROUTES, DEFAULT_STRANGERS, DEFAULT_STATUS_MESSAGE, DEFAULT_DELIVER_EDITS, DEFAULT_PEER_LIMITS, ALERT_KINDS, DEFAULT_ALERTS, DEFAULT_PERMISSION_RELAY_TIMEOUT_MS, PINS_FROM, DEFAULT_USAGE_RETENTION_MS, DEFAULT_KEEP_REACTION, CONFIRM_POLICIES, DEFAULT_TELEMETRY, LOG_LEVELS, DEFAULT_TRANSCRIBE_VENV, DEFAULT_TRANSCRIBE_MODEL, DEFAULT_TRANSCRIBE_MAX_DURATION_MS, DEFAULT_TRANSCRIBE_TIMEOUT_MS, JOB_NAME, COMMAND_NAME, RESERVED_COMMANDS, DEFAULT_START_DESCRIPTION, DELEGATE_MODES, OLD_DELEGATE_MODES, DEFAULT_TRIAGE_HISTORY, PHOTO_EXTENSIONS, MAX_PHOTO_BYTES, OS_NAME, MAX_SHARED_SOCKET, DEFAULT_FACTS, EXTENSION_SECTION_NAME, SHORT_UNITS, TAG_KEYS, TAG_FILE_KEYS, OLD_TAG_TARGETS, DMS_LEVEL_KEYS, BOOST_RULE_KEYS, BOOST_THANKS_KEYS, WELCOME_RULE_KEYS, WELCOME_ANSWER_KEYS, GUARD_RULE_KEYS, GUARD_ANSWER_KEYS, WATCH_KEYS, GITHUB_WATCH_KEYS, REPO_WATCH_KEYS, REPO_NAME, TOPIC_WATCH_KEYS, TOPIC_WATCH_FILE_KEYS, EVENT_ROUTE_KEYS, ROUTE_DEFINITION_KEYS, WEBHOOKS_KEYS, GITHUB_WEBHOOK_KEYS, APPS_KEYS, RELAY_KEYS, LINKS_KEYS, PERMANENT_APP_KEYS, PERMANENT_OWN_FIELDS, MANAGED_KEYS, BEHAVIOUR_KEYS, RENAMED_KEYS, RUNNER_PROGRESS, RELEASE_MODES, DEFAULT_RUNNER_STALL, ROLE_GITHUB_APP, TOOL_RULE, SECRET_BOT_KEYS;
 var init_config = __esm({
   "src/shared/config.ts"() {
     "use strict";
@@ -19394,6 +19492,8 @@ var init_config = __esm({
     __name(canonicalBotName, "canonicalBotName");
     __name(botFileKey, "botFileKey");
     TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
+    DEFAULT_API_ROOT = "https://api.telegram.org";
+    TENANT_KEY = /^t_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{43,}$/;
     DAY_MS3 = 24 * 60 * 60 * 1e3;
     DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
     DEFAULT_RETENTION_MS = 7 * DAY_MS3;
@@ -19547,6 +19647,7 @@ var init_config = __esm({
     __name(checkHandlerArgs, "checkHandlerArgs");
     __name(checkCodeAccess, "checkCodeAccess");
     __name(parseCodeCommand, "parseCodeCommand");
+    __name(checkCapabilities, "checkCapabilities");
     __name(parseJobs, "parseJobs");
     __name(checkHandlerEnv, "checkHandlerEnv");
     __name(checkDialogMode, "checkDialogMode");
@@ -19684,6 +19785,8 @@ var init_config = __esm({
     __name(parsePublicUrl, "parsePublicUrl");
     __name(parseWebhooks, "parseWebhooks");
     __name(parseTelegramSettings, "parseTelegramSettings");
+    __name(parseApiRoot, "parseApiRoot");
+    __name(isLoopbackHost, "isLoopbackHost");
     APPS_KEYS = [
       "public-url",
       "max-apps",
@@ -20086,6 +20189,15 @@ var init_stickers = __esm({
   }
 });
 
+// src/shared/store-jobs.ts
+var init_store_jobs = __esm({
+  "src/shared/store-jobs.ts"() {
+    "use strict";
+    init_config();
+    init_schedule();
+  }
+});
+
 // src/shared/timers.ts
 var MAX_AHEAD_MS;
 var init_timers = __esm({
@@ -20157,6 +20269,7 @@ var init_protocol = __esm({
     init_spawn();
     init_spawn_query();
     init_stickers();
+    init_store_jobs();
     init_tags();
     init_traces();
     init_timers();

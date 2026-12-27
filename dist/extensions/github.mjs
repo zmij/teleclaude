@@ -8888,6 +8888,28 @@ var MAX_WIRE_LINE = 1024 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;
+var WIRE_CALLS = [
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "push",
+  "history",
+  "stickers",
+  "chatAction",
+  "log",
+  "inline",
+  "pick",
+  "dialog",
+  "restart",
+  "reloadConfig",
+  "timer",
+  "jobs",
+  "answer",
+  "appPush",
+  "relay"
+];
 function parseTimeout(value2) {
   if (typeof value2 !== "string") {
     return void 0;
@@ -11016,6 +11038,8 @@ function botFileKey(environment, name) {
 }
 __name(botFileKey, "botFileKey");
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
+var DEFAULT_API_ROOT = "https://api.telegram.org";
+var TENANT_KEY = /^t_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{43,}$/;
 var DAY_MS3 = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
 var DEFAULT_RETENTION_MS = 7 * DAY_MS3;
@@ -11703,8 +11727,19 @@ function parseConfigBody(text4, source, managed, options) {
           `${where}: permission-relay-timeout`
         );
         const token = bot["api-key"];
-        if (typeof token !== "string" || !TOKEN.test(token.trim())) {
+        if (typeof token !== "string") {
           throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+        }
+        if (TENANT_KEY.test(token.trim())) {
+          if (telegramSettings?.apiRoot === void 0) {
+            throw new ConfigError(
+              `${where}: api-key is a tenant's key; set telegram.api-root to its router's address`
+            );
+          }
+        } else if (!TOKEN.test(token.trim())) {
+          throw new ConfigError(
+            telegramSettings?.apiRoot === void 0 ? `${where}: api-key must be a bot token as issued by BotFather` : `${where}: api-key must be a bot token as issued by BotFather, or a tenant's key from its router (t_<tenant>_<random>)`
+          );
         }
         const ownerId = bot["owner-id"] ?? 0;
         if (bot["owner-id"] !== void 0 && (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0)) {
@@ -11957,7 +11992,7 @@ function parseCommandEntries(value2, where, options = {}) {
         // A session's commands arrive parsed already (the project file was read by ctl).
         "access",
         "where",
-        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"],
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -12136,14 +12171,39 @@ function parseCodeCommand(map2, at, baseDir) {
     }
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
+  const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir, run: run2, args, ...env !== void 0 && { env } },
     access: access2,
     limits,
-    ...dialog !== void 0 && { dialog }
+    ...dialog !== void 0 && { dialog },
+    ...capabilities !== void 0 && { capabilities }
   };
 }
 __name(parseCodeCommand, "parseCodeCommand");
+function checkCapabilities(value2, at) {
+  const map2 = expectMap2(value2, at);
+  rejectUnknownKeys(map2, ["calls", "chats"], at);
+  const calls = map2.calls;
+  if (!Array.isArray(calls) || !calls.every(
+    (call) => typeof call === "string" && WIRE_CALLS.includes(call)
+  )) {
+    throw new ConfigError(
+      `${at}.calls must list the SDK calls the program makes, of: ${WIRE_CALLS.filter((call) => call !== "log").join(", ")}`
+    );
+  }
+  const chats = map2.chats;
+  if (chats !== void 0 && (!Array.isArray(chats) || !chats.every(
+    (chat) => chat === "owner" || Number.isSafeInteger(chat) && chat !== 0
+  ))) {
+    throw new ConfigError(`${at}.chats must list chat ids (or owner, your private chat)`);
+  }
+  return {
+    calls: [...new Set(calls)],
+    ...chats !== void 0 && { chats }
+  };
+}
+__name(checkCapabilities, "checkCapabilities");
 function parseJobs(value2, where, baseDir) {
   const jobs = /* @__PURE__ */ new Map();
   for (const [name, entry] of Object.entries(expectMap2(value2, where))) {
@@ -12154,7 +12214,11 @@ function parseJobs(value2, where, baseDir) {
       );
     }
     const map2 = expectMap2(entry, at);
-    rejectUnknownKeys(map2, ["schedule", "timezone", "chat", "thread", "handler", "limits"], at);
+    rejectUnknownKeys(
+      map2,
+      ["schedule", "timezone", "chat", "thread", "handler", "limits", "capabilities", "unjailed"],
+      at
+    );
     if (typeof map2.schedule !== "string") {
       throw new ConfigError(`${at}.schedule is required: a cron expression such as "0 9 * * *"`);
     }
@@ -12180,11 +12244,19 @@ function parseJobs(value2, where, baseDir) {
     if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code2 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    if (map2.unjailed !== void 0 && typeof map2.unjailed !== "boolean") {
+      throw new ConfigError(`${at}.unjailed must be true or false`);
+    }
+    const code2 = parseCodeCommand(
+      { handler: map2.handler, limits: map2.limits, capabilities: map2.capabilities },
+      at,
+      baseDir
+    );
     jobs.set(name, {
       schedule,
       ...chat !== void 0 && { chatId: chat },
       ...thread !== void 0 && { threadId: thread },
+      ...map2.unjailed !== void 0 && { unjailed: map2.unjailed },
       code: { ...code2, access: "owner" }
     });
   }
@@ -12217,7 +12289,7 @@ function checkDialogMode(value2, at) {
 __name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value2, at) {
   const map2 = expectMap2(value2, at);
-  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog"], at);
+  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path.isAbsolute(handler.dir)) {
@@ -12234,6 +12306,7 @@ function checkCodeSpec(value2, at) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
+  const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir: handler.dir, run: run2, args, ...env !== void 0 && { env } },
     access: access2,
@@ -12241,7 +12314,8 @@ function checkCodeSpec(value2, at) {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs
     },
-    ...dialog !== void 0 && { dialog }
+    ...dialog !== void 0 && { dialog },
+    ...capabilities !== void 0 && { capabilities }
   };
 }
 __name(checkCodeSpec, "checkCodeSpec");
@@ -13958,16 +14032,40 @@ function parseWebhooks(value2, where) {
 __name(parseWebhooks, "parseWebhooks");
 function parseTelegramSettings(value2, where) {
   const map2 = expectMap2(value2, where);
-  rejectUnknownKeys(map2, ["updates"], where);
+  rejectUnknownKeys(map2, ["updates", "api-root"], where);
   const updates = map2.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
       `${where}.updates must be poll (the long poll, the default) or webhook (Telegram delivers to the webhook listener)`
     );
   }
-  return { updates };
+  const apiRoot = map2["api-root"] === void 0 || map2["api-root"] === null ? void 0 : parseApiRoot(map2["api-root"], `${where}.api-root`);
+  return { updates, ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot } };
 }
 __name(parseTelegramSettings, "parseTelegramSettings");
+function parseApiRoot(value2, where) {
+  const text4 = typeof value2 === "string" ? value2.trim() : void 0;
+  const match = text4 === void 0 ? null : /^(https?):\/\/([A-Za-z0-9.-]+|\[::1\])(:\d{1,5})?((?:\/[A-Za-z0-9._~-]+)*)$/.exec(text4);
+  const segments = match?.[4]?.split("/").slice(1) ?? [];
+  const port = match?.[3] === void 0 ? void 0 : Number(match[3].slice(1));
+  if (text4 === void 0 || match === null || segments.some((segment) => segment === "." || segment === "..") || port !== void 0 && (port < 1 || port > 65535)) {
+    throw new ConfigError(
+      `${where} must be the Bot API's root URL, such as https://router.example.com or http://127.0.0.1:8481 (https, or http to this machine only; no user, query or trailing slash)`
+    );
+  }
+  const host = match[2].toLowerCase();
+  if (match[1] === "http" && !isLoopbackHost(host)) {
+    throw new ConfigError(
+      `${where}: http only to this machine (127.0.0.1, ::1 or localhost, such as an SSH tunnel's end); the bot's key is sent with every call, so use https anywhere else`
+    );
+  }
+  return text4;
+}
+__name(parseApiRoot, "parseApiRoot");
+function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.includes(host) || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+__name(isLoopbackHost, "isLoopbackHost");
 var APPS_KEYS = [
   "public-url",
   "max-apps",
@@ -14775,6 +14873,11 @@ function withSettings(entry, where, source, read) {
   for (const key of Object.keys(values)) {
     if (SECRET_BOT_KEYS.includes(key)) {
       throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
+    }
+    if (key === "telegram" && values.telegram !== null && typeof values.telegram === "object" && Object.hasOwn(values.telegram, "api-root")) {
+      throw new ConfigError(
+        `${file}: telegram.api-root may not be in a settings file (the bot's key is sent there); keep telegram: in ${source}`
+      );
     }
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);

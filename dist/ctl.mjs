@@ -25040,6 +25040,28 @@ var MAX_WIRE_LINE = 1024 * 1024;
 var PUSH_ANSWER_TTL_MS = 10 * 6e4;
 var MAX_PUSH_DATA = 32 * 1024;
 var MAX_DIALOG_STATE = 16 * 1024;
+var WIRE_CALLS = [
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "push",
+  "history",
+  "stickers",
+  "chatAction",
+  "log",
+  "inline",
+  "pick",
+  "dialog",
+  "restart",
+  "reloadConfig",
+  "timer",
+  "jobs",
+  "answer",
+  "appPush",
+  "relay"
+];
 function parseCommandAnswer(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("the answer must be an object with request");
@@ -28522,6 +28544,12 @@ function botFileKey(environment, name) {
 }
 __name(botFileKey, "botFileKey");
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
+var DEFAULT_API_ROOT = "https://api.telegram.org";
+var TENANT_KEY = /^t_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{43,}$/;
+function isTenant(bot) {
+  return TENANT_KEY.test(bot.token.reveal());
+}
+__name(isTenant, "isTenant");
 var DAY_MS3 = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
 var DEFAULT_RETENTION_MS = 7 * DAY_MS3;
@@ -29280,8 +29308,19 @@ function parseConfigBody(text5, source, managed, options2) {
           `${where}: permission-relay-timeout`
         );
         const token = bot["api-key"];
-        if (typeof token !== "string" || !TOKEN.test(token.trim())) {
+        if (typeof token !== "string") {
           throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+        }
+        if (TENANT_KEY.test(token.trim())) {
+          if (telegramSettings?.apiRoot === void 0) {
+            throw new ConfigError(
+              `${where}: api-key is a tenant's key; set telegram.api-root to its router's address`
+            );
+          }
+        } else if (!TOKEN.test(token.trim())) {
+          throw new ConfigError(
+            telegramSettings?.apiRoot === void 0 ? `${where}: api-key must be a bot token as issued by BotFather` : `${where}: api-key must be a bot token as issued by BotFather, or a tenant's key from its router (t_<tenant>_<random>)`
+          );
         }
         const ownerId = bot["owner-id"] ?? 0;
         if (bot["owner-id"] !== void 0 && (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0)) {
@@ -29579,7 +29618,7 @@ function parseCommandEntries(value, where, options2 = {}) {
         // A session's commands arrive parsed already (the project file was read by ctl).
         "access",
         "where",
-        ...options2.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"],
+        ...options2.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities"],
         ...options2.apps === true ? ["app"] : []
       ],
       at
@@ -29758,14 +29797,39 @@ function parseCodeCommand(map2, at, baseDir) {
     }
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
+  const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir, run: run2, args, ...env !== void 0 && { env } },
     access: access3,
     limits,
-    ...dialog !== void 0 && { dialog }
+    ...dialog !== void 0 && { dialog },
+    ...capabilities !== void 0 && { capabilities }
   };
 }
 __name(parseCodeCommand, "parseCodeCommand");
+function checkCapabilities(value, at) {
+  const map2 = expectMap2(value, at);
+  rejectUnknownKeys(map2, ["calls", "chats"], at);
+  const calls = map2.calls;
+  if (!Array.isArray(calls) || !calls.every(
+    (call) => typeof call === "string" && WIRE_CALLS.includes(call)
+  )) {
+    throw new ConfigError(
+      `${at}.calls must list the SDK calls the program makes, of: ${WIRE_CALLS.filter((call) => call !== "log").join(", ")}`
+    );
+  }
+  const chats = map2.chats;
+  if (chats !== void 0 && (!Array.isArray(chats) || !chats.every(
+    (chat) => chat === "owner" || Number.isSafeInteger(chat) && chat !== 0
+  ))) {
+    throw new ConfigError(`${at}.chats must list chat ids (or owner, your private chat)`);
+  }
+  return {
+    calls: [...new Set(calls)],
+    ...chats !== void 0 && { chats }
+  };
+}
+__name(checkCapabilities, "checkCapabilities");
 function parseJobs(value, where, baseDir) {
   const jobs = /* @__PURE__ */ new Map();
   for (const [name, entry] of Object.entries(expectMap2(value, where))) {
@@ -29776,7 +29840,11 @@ function parseJobs(value, where, baseDir) {
       );
     }
     const map2 = expectMap2(entry, at);
-    rejectUnknownKeys(map2, ["schedule", "timezone", "chat", "thread", "handler", "limits"], at);
+    rejectUnknownKeys(
+      map2,
+      ["schedule", "timezone", "chat", "thread", "handler", "limits", "capabilities", "unjailed"],
+      at
+    );
     if (typeof map2.schedule !== "string") {
       throw new ConfigError(`${at}.schedule is required: a cron expression such as "0 9 * * *"`);
     }
@@ -29802,11 +29870,19 @@ function parseJobs(value, where, baseDir) {
     if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    if (map2.unjailed !== void 0 && typeof map2.unjailed !== "boolean") {
+      throw new ConfigError(`${at}.unjailed must be true or false`);
+    }
+    const code = parseCodeCommand(
+      { handler: map2.handler, limits: map2.limits, capabilities: map2.capabilities },
+      at,
+      baseDir
+    );
     jobs.set(name, {
       schedule,
       ...chat !== void 0 && { chatId: chat },
       ...thread !== void 0 && { threadId: thread },
+      ...map2.unjailed !== void 0 && { unjailed: map2.unjailed },
       code: { ...code, access: "owner" }
     });
   }
@@ -29839,7 +29915,7 @@ function checkDialogMode(value, at) {
 __name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value, at) {
   const map2 = expectMap2(value, at);
-  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog"], at);
+  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path4.isAbsolute(handler.dir)) {
@@ -29856,6 +29932,7 @@ function checkCodeSpec(value, at) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
+  const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir: handler.dir, run: run2, args, ...env !== void 0 && { env } },
     access: access3,
@@ -29863,7 +29940,8 @@ function checkCodeSpec(value, at) {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs
     },
-    ...dialog !== void 0 && { dialog }
+    ...dialog !== void 0 && { dialog },
+    ...capabilities !== void 0 && { capabilities }
   };
 }
 __name(checkCodeSpec, "checkCodeSpec");
@@ -31620,16 +31698,40 @@ function parseWebhooks(value, where) {
 __name(parseWebhooks, "parseWebhooks");
 function parseTelegramSettings(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["updates"], where);
+  rejectUnknownKeys(map2, ["updates", "api-root"], where);
   const updates = map2.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
       `${where}.updates must be poll (the long poll, the default) or webhook (Telegram delivers to the webhook listener)`
     );
   }
-  return { updates };
+  const apiRoot = map2["api-root"] === void 0 || map2["api-root"] === null ? void 0 : parseApiRoot(map2["api-root"], `${where}.api-root`);
+  return { updates, ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot } };
 }
 __name(parseTelegramSettings, "parseTelegramSettings");
+function parseApiRoot(value, where) {
+  const text5 = typeof value === "string" ? value.trim() : void 0;
+  const match = text5 === void 0 ? null : /^(https?):\/\/([A-Za-z0-9.-]+|\[::1\])(:\d{1,5})?((?:\/[A-Za-z0-9._~-]+)*)$/.exec(text5);
+  const segments = match?.[4]?.split("/").slice(1) ?? [];
+  const port = match?.[3] === void 0 ? void 0 : Number(match[3].slice(1));
+  if (text5 === void 0 || match === null || segments.some((segment) => segment === "." || segment === "..") || port !== void 0 && (port < 1 || port > 65535)) {
+    throw new ConfigError(
+      `${where} must be the Bot API's root URL, such as https://router.example.com or http://127.0.0.1:8481 (https, or http to this machine only; no user, query or trailing slash)`
+    );
+  }
+  const host = match[2].toLowerCase();
+  if (match[1] === "http" && !isLoopbackHost(host)) {
+    throw new ConfigError(
+      `${where}: http only to this machine (127.0.0.1, ::1 or localhost, such as an SSH tunnel's end); the bot's key is sent with every call, so use https anywhere else`
+    );
+  }
+  return text5;
+}
+__name(parseApiRoot, "parseApiRoot");
+function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.includes(host) || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+__name(isLoopbackHost, "isLoopbackHost");
 var APPS_KEYS = [
   "public-url",
   "max-apps",
@@ -32422,6 +32524,11 @@ function withSettings(entry, where, source, read) {
   for (const key of Object.keys(values2)) {
     if (SECRET_BOT_KEYS.includes(key)) {
       throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
+    }
+    if (key === "telegram" && values2.telegram !== null && typeof values2.telegram === "object" && Object.hasOwn(values2.telegram, "api-root")) {
+      throw new ConfigError(
+        `${file}: telegram.api-root may not be in a settings file (the bot's key is sent there); keep telegram: in ${source}`
+      );
     }
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);
@@ -34250,6 +34357,161 @@ function keywordList(value) {
 }
 __name(keywordList, "keywordList");
 
+// src/shared/store-jobs.ts
+var StoreJobError = class extends Error {
+  static {
+    __name(this, "StoreJobError");
+  }
+};
+var PROGRAM_HELP = '"job:<name>" (a job of the config) or "command:<name>" (a code command of the config)';
+function parseJobProgram(value) {
+  if (typeof value !== "string") {
+    throw new StoreJobError(`program is the program to run: ${PROGRAM_HELP}`);
+  }
+  const text5 = value.trim();
+  const match = /^(job|command):(.+)$/.exec(text5);
+  const kind = match !== null ? match[1] : "command";
+  const name = match !== null ? match[2] : text5.startsWith("/") ? text5.slice(1) : "";
+  if (name === "") {
+    throw new StoreJobError(`program "${text5}" is not ${PROGRAM_HELP}`);
+  }
+  if (!(kind === "job" ? JOB_NAME : COMMAND_NAME2).test(name)) {
+    throw new StoreJobError(`program "${text5}": "${name}" is not a ${kind}'s name`);
+  }
+  return { kind, name };
+}
+__name(parseJobProgram, "parseJobProgram");
+function optionalInteger2(record2, key, what, positive2) {
+  const value = record2[key];
+  if (value === void 0) {
+    return void 0;
+  }
+  if (!Number.isSafeInteger(value) || value === 0 || positive2 && value < 0) {
+    throw new StoreJobError(`${key} must be ${what}`);
+  }
+  return value;
+}
+__name(optionalInteger2, "optionalInteger");
+var FIELDS2 = ["name", "schedule", "timezone", "program", "chatId", "threadId", "unjailed"];
+function parseFields(value, partial) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new StoreJobError(`job must be an object: ${FIELDS2.join(", ")}`);
+  }
+  const record2 = value;
+  for (const key of Object.keys(record2)) {
+    if (!FIELDS2.includes(key)) {
+      throw new StoreJobError(`a job has no field "${key}" (it takes ${FIELDS2.join(", ")})`);
+    }
+  }
+  const name = typeof record2.name === "string" ? record2.name.trim() : "";
+  if (!JOB_NAME.test(name)) {
+    throw new StoreJobError(
+      "a job's name is 1 to 32 lowercase letters, digits and dashes, starting with a letter or digit"
+    );
+  }
+  const spec = {};
+  if (record2.schedule !== void 0) {
+    if (typeof record2.schedule !== "string") {
+      throw new StoreJobError('schedule must be a cron expression such as "0 9 * * *"');
+    }
+    spec.schedule = record2.schedule.trim();
+  } else if (!partial) {
+    throw new StoreJobError('schedule is required: a cron expression such as "0 9 * * *"');
+  }
+  if (record2.timezone !== void 0) {
+    if (typeof record2.timezone !== "string" || record2.timezone.trim() === "") {
+      throw new StoreJobError("timezone must be a time zone such as Europe/Paris");
+    }
+    spec.timezone = record2.timezone.trim();
+  }
+  if (record2.program !== void 0) {
+    spec.program = parseJobProgram(record2.program);
+  } else if (!partial) {
+    throw new StoreJobError(`program is required: ${PROGRAM_HELP}`);
+  }
+  const chatId2 = optionalInteger2(record2, "chatId", "a chat's numeric id", false);
+  const threadId = optionalInteger2(record2, "threadId", "a topic's numeric id", true);
+  if (chatId2 !== void 0) {
+    spec.chatId = chatId2;
+  }
+  if (threadId !== void 0) {
+    spec.threadId = threadId;
+  }
+  if (record2.unjailed !== void 0) {
+    if (typeof record2.unjailed !== "boolean") {
+      throw new StoreJobError("unjailed must be true or false");
+    }
+    spec.unjailed = record2.unjailed;
+  }
+  return { name, spec };
+}
+__name(parseFields, "parseFields");
+function checkStoreJobSpec(spec) {
+  try {
+    parseSchedule(spec.schedule, spec.timezone);
+  } catch (error) {
+    throw new StoreJobError(`schedule: ${error.message}`);
+  }
+  if (spec.threadId !== void 0 && spec.chatId === void 0) {
+    throw new StoreJobError("threadId needs chatId: the chat the topic is in");
+  }
+  return spec;
+}
+__name(checkStoreJobSpec, "checkStoreJobSpec");
+function fieldsOf(name, spec) {
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) {
+    return spec;
+  }
+  const { program, ...rest } = spec;
+  const kind = program?.kind;
+  const named = program?.name;
+  return {
+    name,
+    ...rest,
+    ...program !== void 0 && {
+      program: typeof kind === "string" && typeof named === "string" ? `${kind}:${named}` : program
+    }
+  };
+}
+__name(fieldsOf, "fieldsOf");
+function parseJobsAction(value) {
+  if (value === void 0) {
+    return { kind: "list" };
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new StoreJobError("action must be an object with kind list, create, update or remove");
+  }
+  const given = value;
+  const record2 = given.job === void 0 && (given.spec !== void 0 || given.patch !== void 0) ? { kind: given.kind, job: fieldsOf(given.name, given.spec ?? given.patch) } : given;
+  switch (record2.kind) {
+    case "list":
+      return { kind: "list" };
+    case "create": {
+      const { name, spec } = parseFields(record2.job, false);
+      return { kind: "create", name, spec: checkStoreJobSpec(spec) };
+    }
+    case "update": {
+      const { name, spec } = parseFields(record2.job, true);
+      if (Object.keys(spec).length === 0) {
+        throw new StoreJobError(
+          "the update changes nothing: give schedule, timezone, program, chatId, threadId or unjailed"
+        );
+      }
+      return { kind: "update", name, patch: spec };
+    }
+    case "remove": {
+      const name = typeof record2.name === "string" ? record2.name.trim() : "";
+      if (!JOB_NAME.test(name)) {
+        throw new StoreJobError("name the job to remove");
+      }
+      return { kind: "remove", name };
+    }
+    default:
+      throw new StoreJobError("action's kind must be list, create, update or remove");
+  }
+}
+__name(parseJobsAction, "parseJobsAction");
+
 // src/shared/timers.ts
 var TimerError = class extends Error {
   static {
@@ -34769,8 +35031,8 @@ function parseQueuedMessages(value) {
     if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
       throw new ProtocolError("messageId must be a positive integer");
     }
-    const threadId = optionalInteger2(ref, "threadId");
-    const fromId = optionalInteger2(ref, "fromId");
+    const threadId = optionalInteger3(ref, "threadId");
+    const fromId = optionalInteger3(ref, "fromId");
     return {
       chatId: chatId2,
       messageId,
@@ -34867,7 +35129,7 @@ function parseLogsQuery(value) {
   const q = value;
   const out = {};
   for (const key of ["since", "until"]) {
-    const v = optionalInteger2(q, key);
+    const v = optionalInteger3(q, key);
     if (v !== void 0) {
       out[key] = v;
     }
@@ -34895,8 +35157,8 @@ function parseLogsQuery(value) {
       throw new ProtocolError("ids must be an object");
     }
     const ids = q.ids;
-    const chatId2 = optionalInteger2(ids, "chatId");
-    const userId = optionalInteger2(ids, "userId");
+    const chatId2 = optionalInteger3(ids, "chatId");
+    const userId = optionalInteger3(ids, "userId");
     out.ids = {
       ...chatId2 !== void 0 && { chatId: chatId2 },
       ...userId !== void 0 && { userId },
@@ -34910,7 +35172,7 @@ function parseLogsQuery(value) {
     }
     out.text = q.text;
   }
-  const limit = optionalInteger2(q, "limit");
+  const limit = optionalInteger3(q, "limit");
   if (limit !== void 0) {
     if (limit < 1) {
       throw new ProtocolError("limit must be a positive integer");
@@ -34944,7 +35206,7 @@ function parseLogsQuery(value) {
   return out;
 }
 __name(parseLogsQuery, "parseLogsQuery");
-function optionalInteger2(record2, name) {
+function optionalInteger3(record2, name) {
   const value = record2[name];
   if (value === void 0) {
     return void 0;
@@ -34954,7 +35216,7 @@ function optionalInteger2(record2, name) {
   }
   return value;
 }
-__name(optionalInteger2, "optionalInteger");
+__name(optionalInteger3, "optionalInteger");
 var SESSION_FEATURES = ["hand-offs"];
 
 // src/shared/client.ts
@@ -36020,6 +36282,15 @@ async function checkSwitchboard(bot, deps) {
     checks.push(checkScope(bot, status, deps));
     checks.push(checkTargets(bot, status));
   }
+  const tenant = isTenant(bot);
+  if (bot.telegram?.apiRoot !== void 0) {
+    checks.push({
+      name: "api root",
+      status: "pass",
+      bot: bot.name,
+      detail: tenant ? `a tenant: Bot API calls go to its router at ${bot.telegram.apiRoot}` : `Bot API calls go to ${bot.telegram.apiRoot}, not Telegram's own`
+    });
+  }
   if (answers.bot !== void 0) {
     checks.push({
       name: "telegram",
@@ -36033,7 +36304,7 @@ async function checkSwitchboard(bot, deps) {
       status: "fail",
       bot: bot.name,
       detail: `getMe failed: ${redact(answers.botError)}`,
-      hint: /401|unauthorized/i.test(answers.botError) ? `Telegram refused the token: check api-key for ${bot.configName} (BotFather /token)` : `/teleclaude logs ${bot.name}`
+      hint: /401|unauthorized/i.test(answers.botError) ? tenant ? `the router refused the tenant's key: check api-key for ${bot.configName} with the router's administration` : `Telegram refused the token: check api-key for ${bot.configName} (BotFather /token)` : `/teleclaude logs ${bot.name}`
     });
   }
   return checks;
@@ -36268,7 +36539,7 @@ async function checkTranscription(bot, deps) {
 }
 __name(checkTranscription, "checkTranscription");
 function redact(text5) {
-  return text5.replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, "bot<redacted>").replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>");
+  return text5.replace(/bot\d+:[A-Za-z0-9_-]{20,}/g, "bot<redacted>").replace(/bott_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{20,}/g, "bot<redacted>").replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "<redacted>").replace(/\bt_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{20,}/g, "<redacted>");
 }
 __name(redact, "redact");
 function shortAge(ms) {
@@ -36424,11 +36695,29 @@ function duration(ms) {
 }
 __name(duration, "duration");
 function formatJobsReport(report) {
+  const changed = report.changed === void 0 ? [] : [report.changed];
   if (report.jobs.length === 0) {
-    return "No scheduled jobs (jobs: in the bot's config; see docs/jobs.md).";
+    return [
+      ...changed,
+      "No scheduled jobs (jobs: in the bot's config, or made with the jobs tool; see docs/jobs.md)."
+    ].join("\n");
   }
   const blocks = report.jobs.map((job) => {
     const lines = [`\u2022 ${job.name}: ${job.schedule} (${job.timezone})`];
+    if (job.source === "store") {
+      lines.push(
+        `  made at runtime${job.madeBy === void 0 ? "" : ` by ${job.madeBy}`}, runs ${job.program ?? "?"}`
+      );
+    }
+    if (job.owner !== void 0 && job.owner !== "operator") {
+      lines.push(`  owner: ${job.owner}`);
+    }
+    if (job.unjailed !== void 0) {
+      lines.push(`  unjailed: ${job.unjailed} (no effect until there is a jail)`);
+    }
+    if (job.problem !== void 0) {
+      lines.push(`  not running: ${job.problem}`);
+    }
     if (job.chatId !== void 0) {
       lines.push(
         `  posts to chat ${job.chatId}${job.threadId === void 0 ? "" : `, topic ${job.threadId}`}`
@@ -36454,7 +36743,7 @@ function formatJobsReport(report) {
     }
     return lines.join("\n");
   });
-  return [`Scheduled jobs (${report.jobs.length}):`, ...blocks].join("\n");
+  return [...changed, `Scheduled jobs (${report.jobs.length}):`, ...blocks].join("\n");
 }
 __name(formatJobsReport, "formatJobsReport");
 
@@ -38151,6 +38440,8 @@ var options = {
   // Not --name: that is the session's own name, which the plugin passes on every request.
   timer: { type: "string" },
   "timer-name": { type: "string" },
+  // jobs --action=remove: the job made at runtime to remove (not --name, as above).
+  job: { type: "string" },
   // spawn: the new session's name (not --name, the asking session's own).
   "spawn-name": { type: "string" },
   all: { type: "boolean" }
@@ -38868,8 +39159,25 @@ async function request(verb, sessionId) {
         ...reply !== void 0 && { reply }
       };
     }
-    case "jobs":
-      return { type: "jobs", sessionId };
+    case "jobs": {
+      const kind = values.action ?? "list";
+      if (kind === "list") {
+        return { type: "jobs", sessionId };
+      }
+      if (kind === "remove") {
+        return { type: "jobs", sessionId, action: parseJobsAction({ kind, name: values.job }) };
+      }
+      const input = (await readStdin()).trim();
+      let job;
+      try {
+        job = JSON.parse(input === "" ? "null" : input);
+      } catch {
+        throw new Error(
+          `jobs --action=${kind} reads the job as JSON on stdin, such as {"name":"digest","schedule":"0 9 * * *","program":"job:digest"}`
+        );
+      }
+      return { type: "jobs", sessionId, action: parseJobsAction({ kind, job }) };
+    }
     case "info": {
       const chatId2 = integer("chat", values.chat);
       return { type: "info", sessionId, ...chatId2 !== void 0 && { chatId: chatId2 } };

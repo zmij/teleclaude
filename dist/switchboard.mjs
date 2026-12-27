@@ -9470,27 +9470,27 @@ var require_chunkstream = __commonJS({
       this._buffers = null;
       this.emit("close");
     };
-    ChunkStream.prototype._processReadAllowingLess = function(read) {
+    ChunkStream.prototype._processReadAllowingLess = function(read2) {
       this._reads.shift();
       let smallerBuf = this._buffers[0];
-      if (smallerBuf.length > read.length) {
-        this._buffered -= read.length;
-        this._buffers[0] = smallerBuf.slice(read.length);
-        read.func.call(this, smallerBuf.slice(0, read.length));
+      if (smallerBuf.length > read2.length) {
+        this._buffered -= read2.length;
+        this._buffers[0] = smallerBuf.slice(read2.length);
+        read2.func.call(this, smallerBuf.slice(0, read2.length));
       } else {
         this._buffered -= smallerBuf.length;
         this._buffers.shift();
-        read.func.call(this, smallerBuf);
+        read2.func.call(this, smallerBuf);
       }
     };
-    ChunkStream.prototype._processRead = function(read) {
+    ChunkStream.prototype._processRead = function(read2) {
       this._reads.shift();
       let pos = 0;
       let count5 = 0;
-      let data = Buffer.alloc(read.length);
-      while (pos < read.length) {
+      let data = Buffer.alloc(read2.length);
+      while (pos < read2.length) {
         let buf = this._buffers[count5++];
-        let len = Math.min(buf.length, read.length - pos);
+        let len = Math.min(buf.length, read2.length - pos);
         buf.copy(data, pos, 0, len);
         pos += len;
         if (len !== buf.length) {
@@ -9500,17 +9500,17 @@ var require_chunkstream = __commonJS({
       if (count5 > 0) {
         this._buffers.splice(0, count5);
       }
-      this._buffered -= read.length;
-      read.func.call(this, data);
+      this._buffered -= read2.length;
+      read2.func.call(this, data);
     };
     ChunkStream.prototype._process = function() {
       try {
         while (this._buffered > 0 && this._reads && this._reads.length > 0) {
-          let read = this._reads[0];
-          if (read.allowLess) {
-            this._processReadAllowingLess(read);
-          } else if (this._buffered >= read.length) {
-            this._processRead(read);
+          let read2 = this._reads[0];
+          if (read2.allowLess) {
+            this._processReadAllowingLess(read2);
+          } else if (this._buffered >= read2.length) {
+            this._processRead(read2);
           } else {
             break;
           }
@@ -11160,12 +11160,12 @@ var require_sync_reader = __commonJS({
     };
     SyncReader.prototype.process = function() {
       while (this._reads.length > 0 && this._buffer.length) {
-        let read = this._reads[0];
-        if (this._buffer.length && (this._buffer.length >= read.length || read.allowLess)) {
+        let read2 = this._reads[0];
+        if (this._buffer.length && (this._buffer.length >= read2.length || read2.allowLess)) {
           this._reads.shift();
           let buf = this._buffer;
-          this._buffer = buf.slice(read.length);
-          read.func.call(this, buf.slice(0, read.length));
+          this._buffer = buf.slice(read2.length);
+          read2.func.call(this, buf.slice(0, read2.length));
         } else {
           break;
         }
@@ -29680,6 +29680,7 @@ var WIRE_CALLS = [
   "restart",
   "reloadConfig",
   "timer",
+  "jobs",
   "answer",
   "appPush",
   "relay"
@@ -29795,7 +29796,7 @@ var PICK_DEADLINE_MS = 1e4;
 var PICK_TRIAGE_DEADLINE_MS = 3e4;
 var ROLE_RESPONSES = ["each", "collect", "one"];
 var FRONT_DESK_INSTRUCTIONS = "You hold the front desk: whatever no rule routes to a particular session comes to you (General and Status in the owner's private chat, other people's private chats, unaddressed work). Answer what you can yourself. When another attached session is meant for the work (its role or its topic fits better), say so and pass it on with session_send rather than doing that session's job. Keep the owner informed of anything you could not handle.";
-function guidanceFor(held, roles2, read) {
+function guidanceFor(held, roles2, read2) {
   const problems = [];
   const text9 = /* @__PURE__ */ __name((source) => {
     if (source === void 0) {
@@ -29805,7 +29806,7 @@ function guidanceFor(held, roles2, read) {
       return source.text;
     }
     try {
-      return read(source.file);
+      return read2(source.file);
     } catch (error2) {
       problems.push(`${source.file}: ${error2.message}`);
       return void 0;
@@ -29839,14 +29840,14 @@ function guidanceFor(held, roles2, read) {
   };
 }
 __name(guidanceFor, "guidanceFor");
-function roleInstructions(role, roles2, read, problem) {
+function roleInstructions(role, roles2, read2, problem) {
   const source = roles2.defined.get(role)?.instructions;
   if (source !== void 0) {
     if ("text" in source) {
       return source.text;
     }
     try {
-      return read(source.file);
+      return read2(source.file);
     } catch (error2) {
       problem?.(`${source.file}: ${error2.message}`);
       return void 0;
@@ -35793,6 +35794,12 @@ function botFileKey(environment, name) {
 }
 __name(botFileKey, "botFileKey");
 var TOKEN = /^\d+:[A-Za-z0-9_-]{20,}$/;
+var DEFAULT_API_ROOT = "https://api.telegram.org";
+var TENANT_KEY = /^t_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{43,}$/;
+function isTenant(bot) {
+  return TENANT_KEY.test(bot.token.reveal());
+}
+__name(isTenant, "isTenant");
 var DAY_MS3 = 24 * 60 * 60 * 1e3;
 var DEFAULT_STALE_AFTER_MS = 10 * 60 * 1e3;
 var DEFAULT_RETENTION_MS = 7 * DAY_MS3;
@@ -36581,8 +36588,19 @@ function parseConfigBody(text9, source, managed, options) {
           `${where}: permission-relay-timeout`
         );
         const token = bot["api-key"];
-        if (typeof token !== "string" || !TOKEN.test(token.trim())) {
+        if (typeof token !== "string") {
           throw new ConfigError(`${where}: api-key must be a bot token as issued by BotFather`);
+        }
+        if (TENANT_KEY.test(token.trim())) {
+          if (telegramSettings?.apiRoot === void 0) {
+            throw new ConfigError(
+              `${where}: api-key is a tenant's key; set telegram.api-root to its router's address`
+            );
+          }
+        } else if (!TOKEN.test(token.trim())) {
+          throw new ConfigError(
+            telegramSettings?.apiRoot === void 0 ? `${where}: api-key must be a bot token as issued by BotFather` : `${where}: api-key must be a bot token as issued by BotFather, or a tenant's key from its router (t_<tenant>_<random>)`
+          );
         }
         const ownerId = bot["owner-id"] ?? 0;
         if (bot["owner-id"] !== void 0 && (typeof ownerId !== "number" || !Number.isSafeInteger(ownerId) || ownerId <= 0)) {
@@ -36840,7 +36858,7 @@ function parseCommandEntries(value, where, options = {}) {
         // A session's commands arrive parsed already (the project file was read by ctl).
         "access",
         "where",
-        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog"],
+        ...options.wire === true ? ["code"] : ["handler", "limits", "inline", "dialog", "capabilities"],
         ...options.apps === true ? ["app"] : []
       ],
       at
@@ -37019,14 +37037,39 @@ function parseCodeCommand(map2, at, baseDir) {
     }
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
+  const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir, run: run4, args, ...env !== void 0 && { env } },
     access: access2,
     limits,
-    ...dialog !== void 0 && { dialog }
+    ...dialog !== void 0 && { dialog },
+    ...capabilities !== void 0 && { capabilities }
   };
 }
 __name(parseCodeCommand, "parseCodeCommand");
+function checkCapabilities(value, at) {
+  const map2 = expectMap2(value, at);
+  rejectUnknownKeys(map2, ["calls", "chats"], at);
+  const calls = map2.calls;
+  if (!Array.isArray(calls) || !calls.every(
+    (call) => typeof call === "string" && WIRE_CALLS.includes(call)
+  )) {
+    throw new ConfigError(
+      `${at}.calls must list the SDK calls the program makes, of: ${WIRE_CALLS.filter((call) => call !== "log").join(", ")}`
+    );
+  }
+  const chats = map2.chats;
+  if (chats !== void 0 && (!Array.isArray(chats) || !chats.every(
+    (chat) => chat === "owner" || Number.isSafeInteger(chat) && chat !== 0
+  ))) {
+    throw new ConfigError(`${at}.chats must list chat ids (or owner, your private chat)`);
+  }
+  return {
+    calls: [...new Set(calls)],
+    ...chats !== void 0 && { chats }
+  };
+}
+__name(checkCapabilities, "checkCapabilities");
 function parseJobs(value, where, baseDir) {
   const jobs = /* @__PURE__ */ new Map();
   for (const [name, entry] of Object.entries(expectMap2(value, where))) {
@@ -37037,7 +37080,11 @@ function parseJobs(value, where, baseDir) {
       );
     }
     const map2 = expectMap2(entry, at);
-    rejectUnknownKeys(map2, ["schedule", "timezone", "chat", "thread", "handler", "limits"], at);
+    rejectUnknownKeys(
+      map2,
+      ["schedule", "timezone", "chat", "thread", "handler", "limits", "capabilities", "unjailed"],
+      at
+    );
     if (typeof map2.schedule !== "string") {
       throw new ConfigError(`${at}.schedule is required: a cron expression such as "0 9 * * *"`);
     }
@@ -37063,11 +37110,19 @@ function parseJobs(value, where, baseDir) {
     if (map2.limits !== void 0 && expectMap2(map2.limits, `${at}.limits`).rate !== void 0) {
       throw new ConfigError(`${at}.limits.rate: a job runs by its schedule; no rate`);
     }
-    const code6 = parseCodeCommand({ handler: map2.handler, limits: map2.limits }, at, baseDir);
+    if (map2.unjailed !== void 0 && typeof map2.unjailed !== "boolean") {
+      throw new ConfigError(`${at}.unjailed must be true or false`);
+    }
+    const code6 = parseCodeCommand(
+      { handler: map2.handler, limits: map2.limits, capabilities: map2.capabilities },
+      at,
+      baseDir
+    );
     jobs.set(name, {
       schedule,
       ...chat !== void 0 && { chatId: chat },
       ...thread !== void 0 && { threadId: thread },
+      ...map2.unjailed !== void 0 && { unjailed: map2.unjailed },
       code: { ...code6, access: "owner" }
     });
   }
@@ -37100,7 +37155,7 @@ function checkDialogMode(value, at) {
 __name(checkDialogMode, "checkDialogMode");
 function checkCodeSpec(value, at) {
   const map2 = expectMap2(value, at);
-  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog"], at);
+  rejectUnknownKeys(map2, ["handler", "access", "limits", "dialog", "capabilities"], at);
   const handler = expectMap2(map2.handler, `${at}.handler`);
   rejectUnknownKeys(handler, ["type", "dir", "run", "args", "env"], `${at}.handler`);
   if (handler.type !== "code" || typeof handler.dir !== "string" || !path6.isAbsolute(handler.dir)) {
@@ -37117,6 +37172,7 @@ function checkCodeSpec(value, at) {
     throw new ConfigError(`${at}.limits are not valid`);
   }
   const dialog = checkDialogMode(map2.dialog, `${at}.dialog`);
+  const capabilities = map2.capabilities === void 0 ? void 0 : checkCapabilities(map2.capabilities, `${at}.capabilities`);
   return {
     handler: { type: "code", dir: handler.dir, run: run4, args, ...env !== void 0 && { env } },
     access: access2,
@@ -37124,7 +37180,8 @@ function checkCodeSpec(value, at) {
       rate: { count: rate.count, windowMs: rate.windowMs },
       timeoutMs: limits.timeoutMs
     },
-    ...dialog !== void 0 && { dialog }
+    ...dialog !== void 0 && { dialog },
+    ...capabilities !== void 0 && { capabilities }
   };
 }
 __name(checkCodeSpec, "checkCodeSpec");
@@ -38841,16 +38898,40 @@ function parseWebhooks(value, where) {
 __name(parseWebhooks, "parseWebhooks");
 function parseTelegramSettings(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["updates"], where);
+  rejectUnknownKeys(map2, ["updates", "api-root"], where);
   const updates = map2.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
       `${where}.updates must be poll (the long poll, the default) or webhook (Telegram delivers to the webhook listener)`
     );
   }
-  return { updates };
+  const apiRoot = map2["api-root"] === void 0 || map2["api-root"] === null ? void 0 : parseApiRoot(map2["api-root"], `${where}.api-root`);
+  return { updates, ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot } };
 }
 __name(parseTelegramSettings, "parseTelegramSettings");
+function parseApiRoot(value, where) {
+  const text9 = typeof value === "string" ? value.trim() : void 0;
+  const match = text9 === void 0 ? null : /^(https?):\/\/([A-Za-z0-9.-]+|\[::1\])(:\d{1,5})?((?:\/[A-Za-z0-9._~-]+)*)$/.exec(text9);
+  const segments = match?.[4]?.split("/").slice(1) ?? [];
+  const port = match?.[3] === void 0 ? void 0 : Number(match[3].slice(1));
+  if (text9 === void 0 || match === null || segments.some((segment) => segment === "." || segment === "..") || port !== void 0 && (port < 1 || port > 65535)) {
+    throw new ConfigError(
+      `${where} must be the Bot API's root URL, such as https://router.example.com or http://127.0.0.1:8481 (https, or http to this machine only; no user, query or trailing slash)`
+    );
+  }
+  const host = match[2].toLowerCase();
+  if (match[1] === "http" && !isLoopbackHost(host)) {
+    throw new ConfigError(
+      `${where}: http only to this machine (127.0.0.1, ::1 or localhost, such as an SSH tunnel's end); the bot's key is sent with every call, so use https anywhere else`
+    );
+  }
+  return text9;
+}
+__name(parseApiRoot, "parseApiRoot");
+function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.includes(host) || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+__name(isLoopbackHost, "isLoopbackHost");
 var APPS_KEYS = [
   "public-url",
   "max-apps",
@@ -38903,9 +38984,9 @@ function parseRelayLimits(value, where) {
     return raw;
   }, "count");
   const time = /* @__PURE__ */ __name((key) => map2[key] === void 0 ? void 0 : parseShortDuration(map2[key], `${where}.${key}`), "time");
-  const set = /* @__PURE__ */ __name((key, read) => {
-    if (read !== void 0) {
-      limits[key] = read;
+  const set = /* @__PURE__ */ __name((key, read2) => {
+    if (read2 !== void 0) {
+      limits[key] = read2;
     }
   }, "set");
   set("maxMessageBytes", size("max-message", 1024 * 1024));
@@ -39627,7 +39708,7 @@ function readSettingsFile(file) {
   return readFileSync(file, "utf8");
 }
 __name(readSettingsFile, "readSettingsFile");
-function withSettings(entry, where, source, read) {
+function withSettings(entry, where, source, read2) {
   const { settings, ...own } = entry;
   if (settings === void 0) {
     return { bot: own, keys: /* @__PURE__ */ new Set() };
@@ -39643,7 +39724,7 @@ function withSettings(entry, where, source, read) {
   );
   let text9;
   try {
-    text9 = read(file);
+    text9 = read2(file);
   } catch (error2) {
     throw new ConfigError(`${at}: cannot read ${file}: ${error2.message}`);
   }
@@ -39658,6 +39739,11 @@ function withSettings(entry, where, source, read) {
   for (const key of Object.keys(values2)) {
     if (SECRET_BOT_KEYS.includes(key)) {
       throw new ConfigError(`${file}: ${key} may not be in a settings file; keep it in ${source}`);
+    }
+    if (key === "telegram" && values2.telegram !== null && typeof values2.telegram === "object" && Object.hasOwn(values2.telegram, "api-root")) {
+      throw new ConfigError(
+        `${file}: telegram.api-root may not be in a settings file (the bot's key is sent there); keep telegram: in ${source}`
+      );
     }
     if (key === "settings") {
       throw new ConfigError(`${file}: a settings file may not point to another settings file`);
@@ -42541,6 +42627,173 @@ function setUrl(name) {
 }
 __name(setUrl, "setUrl");
 
+// src/shared/store-jobs.ts
+var StoreJobError = class extends Error {
+  static {
+    __name(this, "StoreJobError");
+  }
+};
+function ownerKey(owner) {
+  return owner.kind === "operator" ? "operator" : owner.kind === "os-user" ? `user:${owner.user}${owner.host === void 0 ? "" : `@${owner.host}`}` : `sandbox:${owner.profile}${owner.creator === void 0 ? "" : `:${owner.creator}`}`;
+}
+__name(ownerKey, "ownerKey");
+function programLabel(program) {
+  return `${program.kind}:${program.name}`;
+}
+__name(programLabel, "programLabel");
+function makerLabel(by) {
+  return by.kind === "session" ? `session ${by.name}` : by.kind === "program" ? `program ${programLabel(by.program)}` : "a terminal";
+}
+__name(makerLabel, "makerLabel");
+var PROGRAM_HELP = '"job:<name>" (a job of the config) or "command:<name>" (a code command of the config)';
+function parseJobProgram(value) {
+  if (typeof value !== "string") {
+    throw new StoreJobError(`program is the program to run: ${PROGRAM_HELP}`);
+  }
+  const text9 = value.trim();
+  const match = /^(job|command):(.+)$/.exec(text9);
+  const kind = match !== null ? match[1] : "command";
+  const name = match !== null ? match[2] : text9.startsWith("/") ? text9.slice(1) : "";
+  if (name === "") {
+    throw new StoreJobError(`program "${text9}" is not ${PROGRAM_HELP}`);
+  }
+  if (!(kind === "job" ? JOB_NAME : COMMAND_NAME2).test(name)) {
+    throw new StoreJobError(`program "${text9}": "${name}" is not a ${kind}'s name`);
+  }
+  return { kind, name };
+}
+__name(parseJobProgram, "parseJobProgram");
+function optionalInteger2(record4, key, what, positive) {
+  const value = record4[key];
+  if (value === void 0) {
+    return void 0;
+  }
+  if (!Number.isSafeInteger(value) || value === 0 || positive && value < 0) {
+    throw new StoreJobError(`${key} must be ${what}`);
+  }
+  return value;
+}
+__name(optionalInteger2, "optionalInteger");
+var FIELDS2 = ["name", "schedule", "timezone", "program", "chatId", "threadId", "unjailed"];
+function parseFields(value, partial) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new StoreJobError(`job must be an object: ${FIELDS2.join(", ")}`);
+  }
+  const record4 = value;
+  for (const key of Object.keys(record4)) {
+    if (!FIELDS2.includes(key)) {
+      throw new StoreJobError(`a job has no field "${key}" (it takes ${FIELDS2.join(", ")})`);
+    }
+  }
+  const name = typeof record4.name === "string" ? record4.name.trim() : "";
+  if (!JOB_NAME.test(name)) {
+    throw new StoreJobError(
+      "a job's name is 1 to 32 lowercase letters, digits and dashes, starting with a letter or digit"
+    );
+  }
+  const spec = {};
+  if (record4.schedule !== void 0) {
+    if (typeof record4.schedule !== "string") {
+      throw new StoreJobError('schedule must be a cron expression such as "0 9 * * *"');
+    }
+    spec.schedule = record4.schedule.trim();
+  } else if (!partial) {
+    throw new StoreJobError('schedule is required: a cron expression such as "0 9 * * *"');
+  }
+  if (record4.timezone !== void 0) {
+    if (typeof record4.timezone !== "string" || record4.timezone.trim() === "") {
+      throw new StoreJobError("timezone must be a time zone such as Europe/Paris");
+    }
+    spec.timezone = record4.timezone.trim();
+  }
+  if (record4.program !== void 0) {
+    spec.program = parseJobProgram(record4.program);
+  } else if (!partial) {
+    throw new StoreJobError(`program is required: ${PROGRAM_HELP}`);
+  }
+  const chatId3 = optionalInteger2(record4, "chatId", "a chat's numeric id", false);
+  const threadId = optionalInteger2(record4, "threadId", "a topic's numeric id", true);
+  if (chatId3 !== void 0) {
+    spec.chatId = chatId3;
+  }
+  if (threadId !== void 0) {
+    spec.threadId = threadId;
+  }
+  if (record4.unjailed !== void 0) {
+    if (typeof record4.unjailed !== "boolean") {
+      throw new StoreJobError("unjailed must be true or false");
+    }
+    spec.unjailed = record4.unjailed;
+  }
+  return { name, spec };
+}
+__name(parseFields, "parseFields");
+function checkStoreJobSpec(spec) {
+  try {
+    parseSchedule(spec.schedule, spec.timezone);
+  } catch (error2) {
+    throw new StoreJobError(`schedule: ${error2.message}`);
+  }
+  if (spec.threadId !== void 0 && spec.chatId === void 0) {
+    throw new StoreJobError("threadId needs chatId: the chat the topic is in");
+  }
+  return spec;
+}
+__name(checkStoreJobSpec, "checkStoreJobSpec");
+function fieldsOf(name, spec) {
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) {
+    return spec;
+  }
+  const { program, ...rest } = spec;
+  const kind = program?.kind;
+  const named3 = program?.name;
+  return {
+    name,
+    ...rest,
+    ...program !== void 0 && {
+      program: typeof kind === "string" && typeof named3 === "string" ? `${kind}:${named3}` : program
+    }
+  };
+}
+__name(fieldsOf, "fieldsOf");
+function parseJobsAction(value) {
+  if (value === void 0) {
+    return { kind: "list" };
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new StoreJobError("action must be an object with kind list, create, update or remove");
+  }
+  const given = value;
+  const record4 = given.job === void 0 && (given.spec !== void 0 || given.patch !== void 0) ? { kind: given.kind, job: fieldsOf(given.name, given.spec ?? given.patch) } : given;
+  switch (record4.kind) {
+    case "list":
+      return { kind: "list" };
+    case "create": {
+      const { name, spec } = parseFields(record4.job, false);
+      return { kind: "create", name, spec: checkStoreJobSpec(spec) };
+    }
+    case "update": {
+      const { name, spec } = parseFields(record4.job, true);
+      if (Object.keys(spec).length === 0) {
+        throw new StoreJobError(
+          "the update changes nothing: give schedule, timezone, program, chatId, threadId or unjailed"
+        );
+      }
+      return { kind: "update", name, patch: spec };
+    }
+    case "remove": {
+      const name = typeof record4.name === "string" ? record4.name.trim() : "";
+      if (!JOB_NAME.test(name)) {
+        throw new StoreJobError("name the job to remove");
+      }
+      return { kind: "remove", name };
+    }
+    default:
+      throw new StoreJobError("action's kind must be list, create, update or remove");
+  }
+}
+__name(parseJobsAction, "parseJobsAction");
+
 // src/shared/timers.ts
 var TimerError = class extends Error {
   static {
@@ -44181,8 +44434,8 @@ function parseRequestKind(record4) {
       return { id, type, sessionId, role: role ?? "" };
     }
     case "handoff-refusal": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const messageId = optionalInteger2(record4, "messageId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const messageId = optionalInteger3(record4, "messageId");
       if (chatId3 === void 0 || messageId === void 0) {
         throw new ProtocolError("chatId and messageId are required");
       }
@@ -44199,8 +44452,8 @@ function parseRequestKind(record4) {
       return { id, type, sessionId, chatId: chatId3, messageId, text: text9.trim() };
     }
     case "handoff-message": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const messageId = optionalInteger2(record4, "messageId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const messageId = optionalInteger3(record4, "messageId");
       if (chatId3 === void 0 || messageId === void 0) {
         throw new ProtocolError("chatId and messageId are required");
       }
@@ -44380,12 +44633,12 @@ function parseRequestKind(record4) {
       return { id, type, sessionId, settings };
     }
     case "info": {
-      const chatId3 = optionalInteger2(record4, "chatId");
+      const chatId3 = optionalInteger3(record4, "chatId");
       return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 } };
     }
     case "download": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const messageId = optionalInteger2(record4, "messageId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const messageId = optionalInteger3(record4, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
       }
@@ -44400,8 +44653,8 @@ function parseRequestKind(record4) {
       };
     }
     case "transcribe": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const messageId = optionalInteger2(record4, "messageId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const messageId = optionalInteger3(record4, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
       }
@@ -44448,8 +44701,8 @@ function parseRequestKind(record4) {
           `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`
         );
       }
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const threadId = optionalInteger2(record4, "threadId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const threadId = optionalInteger3(record4, "threadId");
       return {
         id,
         type,
@@ -44484,8 +44737,8 @@ function parseRequestKind(record4) {
         throw error2 instanceof PollSpecError ? new ProtocolError(error2.message) : error2;
       }
     case "react": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const messageId = optionalInteger2(record4, "messageId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const messageId = optionalInteger3(record4, "messageId");
       if (messageId === void 0) {
         throw new ProtocolError("messageId is required");
       }
@@ -44513,8 +44766,8 @@ function parseRequestKind(record4) {
       };
     }
     case "chat-action": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const threadId = optionalInteger2(record4, "threadId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const threadId = optionalInteger3(record4, "threadId");
       if (record4.stop !== void 0 && typeof record4.stop !== "boolean") {
         throw new ProtocolError("stop must be true or false");
       }
@@ -44529,7 +44782,7 @@ function parseRequestKind(record4) {
       if (stop && action !== void 0) {
         throw new ProtocolError("give an action or stop, not both");
       }
-      const durationMs = optionalInteger2(record4, "durationMs");
+      const durationMs = optionalInteger3(record4, "durationMs");
       if (durationMs !== void 0 && (durationMs < 1e3 || durationMs > CHAT_ACTION_MAX_MS)) {
         throw new ProtocolError(
           `durationMs must be between 1000 and ${CHAT_ACTION_MAX_MS} (${CHAT_ACTION_MAX_MS / 6e4} minutes)`
@@ -44548,8 +44801,8 @@ function parseRequestKind(record4) {
     }
     case "reactions-subscribe":
     case "reactions-unsubscribe": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const messageId = optionalInteger2(record4, "messageId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const messageId = optionalInteger3(record4, "messageId");
       return {
         id,
         type,
@@ -44578,8 +44831,8 @@ function parseRequestKind(record4) {
     }
     case "history":
     case "history-count": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const threadId = optionalInteger2(record4, "threadId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const threadId = optionalInteger3(record4, "threadId");
       for (const flag3 of ["unread", "kept", "pinned", "peek"]) {
         if (record4[flag3] !== void 0 && typeof record4[flag3] !== "boolean") {
           throw new ProtocolError(`${flag3} must be true or false`);
@@ -44607,9 +44860,9 @@ function parseRequestKind(record4) {
       };
     }
     case "keep": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const threadId = optionalInteger2(record4, "threadId");
-      const ephemeralId = optionalInteger2(record4, "ephemeralId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const threadId = optionalInteger3(record4, "threadId");
+      const ephemeralId = optionalInteger3(record4, "ephemeralId");
       return {
         id,
         type,
@@ -44626,9 +44879,9 @@ function parseRequestKind(record4) {
       if (typeof action !== "string" || !PINS_ACTIONS.includes(action)) {
         throw new ProtocolError(`action must be one of ${PINS_ACTIONS.join(", ")}`);
       }
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const before = optionalInteger2(record4, "before");
-      const limit = optionalInteger2(record4, "limit");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const before = optionalInteger3(record4, "before");
+      const limit = optionalInteger3(record4, "limit");
       let messageIds;
       if (record4.messageIds !== void 0) {
         if (!Array.isArray(record4.messageIds) || record4.messageIds.length === 0 || record4.messageIds.length > 200 || !record4.messageIds.every((v) => Number.isSafeInteger(v) && v > 0)) {
@@ -44660,7 +44913,7 @@ function parseRequestKind(record4) {
       };
     }
     case "topics": {
-      const chatId3 = optionalInteger2(record4, "chatId");
+      const chatId3 = optionalInteger3(record4, "chatId");
       return { id, type, sessionId, ...chatId3 !== void 0 && { chatId: chatId3 } };
     }
     case "secretary": {
@@ -44670,7 +44923,7 @@ function parseRequestKind(record4) {
           "action must be connections, chats, history, reply, set, transcribe or draft"
         );
       }
-      const chatId3 = optionalInteger2(record4, "chatId");
+      const chatId3 = optionalInteger3(record4, "chatId");
       const chat = record4.chat;
       if (chat !== void 0 && (typeof chat !== "string" || !(/^@[A-Za-z0-9_]{3,64}$/.test(chat) || action === "set" && chat === "*"))) {
         throw new ProtocolError("chat must be an @username (or * for set's default)");
@@ -44693,7 +44946,7 @@ function parseRequestKind(record4) {
           throw new ProtocolError("set needs route or reply");
         }
       }
-      const limit = optionalInteger2(record4, "limit");
+      const limit = optionalInteger3(record4, "limit");
       if (limit !== void 0 && limit < 1) {
         throw new ProtocolError("limit must be a positive integer");
       }
@@ -44706,7 +44959,7 @@ function parseRequestKind(record4) {
       }
       const page2 = {};
       for (const key of ["before", "after", "since", "until"]) {
-        const value = optionalInteger2(record4, key);
+        const value = optionalInteger3(record4, key);
         if (value !== void 0) {
           if (value < 1) {
             throw new ProtocolError(`${key} must be a positive integer`);
@@ -44717,7 +44970,7 @@ function parseRequestKind(record4) {
       if (page2.since !== void 0 && page2.until !== void 0 && page2.since > page2.until) {
         throw new ProtocolError("since must not be later than until");
       }
-      const messageId = optionalInteger2(record4, "messageId");
+      const messageId = optionalInteger3(record4, "messageId");
       if (action === "transcribe" && (messageId === void 0 || messageId < 1)) {
         throw new ProtocolError("transcribe needs messageId");
       }
@@ -44744,7 +44997,7 @@ function parseRequestKind(record4) {
       if (kind !== "users" && kind !== "groups" && kind !== "all") {
         throw new ProtocolError("kind must be users, groups or all");
       }
-      const limit = optionalInteger2(record4, "limit") ?? DEFAULT_CONTACTS;
+      const limit = optionalInteger3(record4, "limit") ?? DEFAULT_CONTACTS;
       if (limit < 1) {
         throw new ProtocolError("limit must be a positive integer");
       }
@@ -44754,8 +45007,8 @@ function parseRequestKind(record4) {
       return { id, type, sessionId, query: parseLogsQuery(record4.query) };
     case "send": {
       const text9 = record4.fanOut !== void 0 && record4.text === "" ? "" : field(record4, "text", LIMITS.text);
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const threadId = optionalInteger2(record4, "threadId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const threadId = optionalInteger3(record4, "threadId");
       return {
         id,
         type,
@@ -44774,9 +45027,9 @@ function parseRequestKind(record4) {
       };
     }
     case "forward": {
-      const fromChatId = optionalInteger2(record4, "fromChatId");
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const threadId = optionalInteger2(record4, "threadId");
+      const fromChatId = optionalInteger3(record4, "fromChatId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const threadId = optionalInteger3(record4, "threadId");
       const ids = record4.messageIds;
       if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_FORWARD || !ids.every((value) => Number.isSafeInteger(value) && value > 0)) {
         throw new ProtocolError(
@@ -44803,8 +45056,8 @@ function parseRequestKind(record4) {
       };
     }
     case "draft": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const threadId = optionalInteger2(record4, "threadId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const threadId = optionalInteger3(record4, "threadId");
       const draftId = record4.draftId;
       if (typeof draftId !== "number" || !Number.isSafeInteger(draftId) || draftId <= 0 || draftId > MAX_DRAFT_ID) {
         throw new ProtocolError("draftId must be a positive 32-bit integer");
@@ -44833,7 +45086,7 @@ function parseRequestKind(record4) {
       };
     }
     case "edit": {
-      const chatId3 = optionalInteger2(record4, "chatId");
+      const chatId3 = optionalInteger3(record4, "chatId");
       const ref = ownMessageRef(record4);
       const text9 = record4.text === void 0 ? void 0 : field(record4, "text", LIMITS.text);
       const caption = record4.caption;
@@ -44873,8 +45126,8 @@ function parseRequestKind(record4) {
       };
     }
     case "delete-own": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const ephemeralId = optionalInteger2(record4, "ephemeralId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const ephemeralId = optionalInteger3(record4, "ephemeralId");
       const ids = record4.messageIds;
       if (ids === void 0 === (ephemeralId === void 0)) {
         throw new ProtocolError("give messageIds or ephemeralId");
@@ -44892,7 +45145,7 @@ function parseRequestKind(record4) {
       };
     }
     case "widget": {
-      const chatId3 = optionalInteger2(record4, "chatId");
+      const chatId3 = optionalInteger3(record4, "chatId");
       try {
         const action = parseWidgetAction(record4.action);
         const reply = replyChoiceOption(record4, false);
@@ -44910,8 +45163,8 @@ function parseRequestKind(record4) {
     case "owner-request":
       return { id, type, sessionId, text: field(record4, "text", MAX_OWNER_REQUEST) };
     case "request-users": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const threadId = optionalInteger2(record4, "threadId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const threadId = optionalInteger3(record4, "threadId");
       if (chatId3 !== void 0 && chatId3 <= 0) {
         throw new ProtocolError("a request-users keyboard works in private chats only");
       }
@@ -44959,7 +45212,7 @@ function parseRequestKind(record4) {
       }
     }
     case "admin": {
-      const chatId3 = optionalInteger2(record4, "chatId");
+      const chatId3 = optionalInteger3(record4, "chatId");
       let action;
       try {
         action = parseAdminAction(record4.action);
@@ -45007,7 +45260,17 @@ function parseRequestKind(record4) {
     case "bots":
       return { id, type, sessionId, ...parseBotsAsk(record4) };
     case "jobs":
-      return { id, type, sessionId };
+      if (record4.action === void 0) {
+        return { id, type, sessionId };
+      }
+      try {
+        return { id, type, sessionId, action: parseJobsAction(record4.action) };
+      } catch (error2) {
+        if (error2 instanceof StoreJobError) {
+          throw new ProtocolError(error2.message);
+        }
+        throw error2;
+      }
     case "claim": {
       const target = record4.target;
       if (typeof target !== "string" || !(FAN_OUT_ID.test(target) || MULTICAST_ID.test(target))) {
@@ -45022,7 +45285,7 @@ function parseRequestKind(record4) {
       if (typeof action !== "string" || !ALL_WATCH_ACTIONS.includes(action)) {
         throw new ProtocolError(`action must be one of ${ALL_WATCH_ACTIONS.join(", ")}`);
       }
-      const chatId3 = optionalInteger2(record4, "chatId");
+      const chatId3 = optionalInteger3(record4, "chatId");
       if (action === "list") {
         if (chatId3 !== void 0) {
           throw new ProtocolError("list takes no chatId");
@@ -45071,7 +45334,7 @@ function parseRequestKind(record4) {
       return { id, type, sessionId, action: "on", placeholder };
     }
     case "welcome-post": {
-      const welcomeId = optionalInteger2(record4, "welcomeId");
+      const welcomeId = optionalInteger3(record4, "welcomeId");
       if (welcomeId === void 0 || welcomeId <= 0) {
         throw new ProtocolError("welcomeId must be the id of a welcome request");
       }
@@ -45180,7 +45443,7 @@ function parseRequestKind(record4) {
       };
     }
     case "guard-decide": {
-      const requestId = optionalInteger2(record4, "requestId");
+      const requestId = optionalInteger3(record4, "requestId");
       if (requestId === void 0 || requestId <= 0) {
         throw new ProtocolError("requestId must be the id of a guard request");
       }
@@ -45201,8 +45464,8 @@ function parseRequestKind(record4) {
       };
     }
     case "button-presses": {
-      const chatId3 = optionalInteger2(record4, "chatId");
-      const messageId = optionalInteger2(record4, "messageId");
+      const chatId3 = optionalInteger3(record4, "chatId");
+      const messageId = optionalInteger3(record4, "messageId");
       if (messageId === void 0 || messageId <= 0) {
         throw new ProtocolError("messageId must be the id of a message with buttons");
       }
@@ -45231,8 +45494,8 @@ function parseQueuedMessages(value) {
     if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) {
       throw new ProtocolError("messageId must be a positive integer");
     }
-    const threadId = optionalInteger2(ref, "threadId");
-    const fromId = optionalInteger2(ref, "fromId");
+    const threadId = optionalInteger3(ref, "threadId");
+    const fromId = optionalInteger3(ref, "fromId");
     return {
       chatId: chatId3,
       messageId,
@@ -45279,7 +45542,7 @@ function parseHistoryRange(value) {
     case "after-instruction":
       return { kind: "after-instruction" };
     case "last": {
-      const count5 = optionalInteger2(range, "count");
+      const count5 = optionalInteger3(range, "count");
       if (count5 === void 0 || count5 < 1) {
         throw new ProtocolError("range.count must be a positive integer");
       }
@@ -45293,16 +45556,16 @@ function parseHistoryRange(value) {
       return { kind: "list", ids: [...new Set(ids)] };
     }
     case "ids": {
-      const from = optionalInteger2(range, "from");
-      const to = optionalInteger2(range, "to");
+      const from = optionalInteger3(range, "from");
+      const to = optionalInteger3(range, "to");
       if (from === void 0 && to === void 0) {
         throw new ProtocolError("an id range needs from, to or both");
       }
       return { kind: "ids", ...from !== void 0 && { from }, ...to !== void 0 && { to } };
     }
     case "time": {
-      const from = optionalInteger2(range, "from");
-      const to = optionalInteger2(range, "to");
+      const from = optionalInteger3(range, "from");
+      const to = optionalInteger3(range, "to");
       if (from === void 0) {
         throw new ProtocolError("a time range needs from");
       }
@@ -45316,8 +45579,8 @@ function parseHistoryRange(value) {
 }
 __name(parseHistoryRange, "parseHistoryRange");
 function ephemeralTarget(record4) {
-  const toUserId = optionalInteger2(record4, "toUserId");
-  const replyToEphemeral = optionalInteger2(record4, "replyToEphemeral");
+  const toUserId = optionalInteger3(record4, "toUserId");
+  const replyToEphemeral = optionalInteger3(record4, "replyToEphemeral");
   if (toUserId !== void 0 && toUserId <= 0) {
     throw new ProtocolError("toUserId must be a user id");
   }
@@ -45498,8 +45761,8 @@ function formattingOption(record4) {
 }
 __name(formattingOption, "formattingOption");
 function ownMessageRef(record4) {
-  const messageId = optionalInteger2(record4, "messageId");
-  const ephemeralId = optionalInteger2(record4, "ephemeralId");
+  const messageId = optionalInteger3(record4, "messageId");
+  const ephemeralId = optionalInteger3(record4, "ephemeralId");
   if (messageId === void 0 === (ephemeralId === void 0)) {
     throw new ProtocolError("give messageId, or ephemeralId for an ephemeral message");
   }
@@ -45541,7 +45804,7 @@ function parseLogsQuery(value) {
   const q = value;
   const out = {};
   for (const key of ["since", "until"]) {
-    const v = optionalInteger2(q, key);
+    const v = optionalInteger3(q, key);
     if (v !== void 0) {
       out[key] = v;
     }
@@ -45569,8 +45832,8 @@ function parseLogsQuery(value) {
       throw new ProtocolError("ids must be an object");
     }
     const ids = q.ids;
-    const chatId3 = optionalInteger2(ids, "chatId");
-    const userId = optionalInteger2(ids, "userId");
+    const chatId3 = optionalInteger3(ids, "chatId");
+    const userId = optionalInteger3(ids, "userId");
     out.ids = {
       ...chatId3 !== void 0 && { chatId: chatId3 },
       ...userId !== void 0 && { userId },
@@ -45584,7 +45847,7 @@ function parseLogsQuery(value) {
     }
     out.text = q.text;
   }
-  const limit = optionalInteger2(q, "limit");
+  const limit = optionalInteger3(q, "limit");
   if (limit !== void 0) {
     if (limit < 1) {
       throw new ProtocolError("limit must be a positive integer");
@@ -45625,7 +45888,7 @@ function parseSandboxRunnerAction(value) {
     throw new ProtocolError("action must be an object");
   }
   const record4 = value;
-  const creator = optionalInteger2(record4, "creator");
+  const creator = optionalInteger3(record4, "creator");
   if (creator !== void 0 && creator <= 0) {
     throw new ProtocolError("creator must be a Telegram user id");
   }
@@ -45653,7 +45916,7 @@ function parseSandboxRunnerAction(value) {
       if (record4.turn !== void 0 && record4.turn !== true) {
         throw new ProtocolError("turn must be true when given");
       }
-      const restarts = optionalInteger2(record4, "restarts");
+      const restarts = optionalInteger3(record4, "restarts");
       if (restarts !== void 0 && restarts < 0) {
         throw new ProtocolError("restarts must be a count");
       }
@@ -45708,7 +45971,7 @@ function parseSandboxRunnerAction(value) {
 }
 __name(parseSandboxRunnerAction, "parseSandboxRunnerAction");
 var MAX_OWNER_REQUEST = 2e3;
-function optionalInteger2(record4, name) {
+function optionalInteger3(record4, name) {
   const value = record4[name];
   if (value === void 0) {
     return void 0;
@@ -45718,7 +45981,7 @@ function optionalInteger2(record4, name) {
   }
   return value;
 }
-__name(optionalInteger2, "optionalInteger");
+__name(optionalInteger3, "optionalInteger");
 var MAX_FEATURES = 32;
 function parseFeatures(value) {
   if (!Array.isArray(value) || value.length > MAX_FEATURES) {
@@ -46474,6 +46737,7 @@ __name(resourceAttributes, "resourceAttributes");
 // src/shared/telemetry/logger.ts
 var TOKEN_PATTERN = /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g;
 var BOT_URL_PATTERN = /\/bot[^/\s"']+/g;
+var TENANT_KEY_PATTERN = /\bt_[A-Za-z0-9-]{1,64}_[A-Za-z0-9_-]{43,}/g;
 var Logger = class _Logger {
   static {
     __name(this, "Logger");
@@ -46550,7 +46814,7 @@ var Logger = class _Logger {
         out = out.split(secret).join("[token]");
       }
     }
-    return out.replace(BOT_URL_PATTERN, "/bot[token]").replace(TOKEN_PATTERN, "[token]");
+    return out.replace(BOT_URL_PATTERN, "/bot[token]").replace(TOKEN_PATTERN, "[token]").replace(TENANT_KEY_PATTERN, "[token]");
   }
   #redactAttributes(attributes) {
     const out = {};
@@ -47060,11 +47324,29 @@ function duration(ms) {
 }
 __name(duration, "duration");
 function formatJobsReport(report) {
+  const changed = report.changed === void 0 ? [] : [report.changed];
   if (report.jobs.length === 0) {
-    return "No scheduled jobs (jobs: in the bot's config; see docs/jobs.md).";
+    return [
+      ...changed,
+      "No scheduled jobs (jobs: in the bot's config, or made with the jobs tool; see docs/jobs.md)."
+    ].join("\n");
   }
   const blocks = report.jobs.map((job) => {
     const lines = [`\u2022 ${job.name}: ${job.schedule} (${job.timezone})`];
+    if (job.source === "store") {
+      lines.push(
+        `  made at runtime${job.madeBy === void 0 ? "" : ` by ${job.madeBy}`}, runs ${job.program ?? "?"}`
+      );
+    }
+    if (job.owner !== void 0 && job.owner !== "operator") {
+      lines.push(`  owner: ${job.owner}`);
+    }
+    if (job.unjailed !== void 0) {
+      lines.push(`  unjailed: ${job.unjailed} (no effect until there is a jail)`);
+    }
+    if (job.problem !== void 0) {
+      lines.push(`  not running: ${job.problem}`);
+    }
     if (job.chatId !== void 0) {
       lines.push(
         `  posts to chat ${job.chatId}${job.threadId === void 0 ? "" : `, topic ${job.threadId}`}`
@@ -47090,7 +47372,7 @@ function formatJobsReport(report) {
     }
     return lines.join("\n");
   });
-  return [`Scheduled jobs (${report.jobs.length}):`, ...blocks].join("\n");
+  return [...changed, `Scheduled jobs (${report.jobs.length}):`, ...blocks].join("\n");
 }
 __name(formatJobsReport, "formatJobsReport");
 
@@ -54251,11 +54533,11 @@ var AppsService = class {
     if (folderError !== void 0) {
       throw new AppsError(folderError);
     }
-    const read = await readManifest(action.dir);
-    if ("error" in read) {
-      throw new AppsError(read.error);
+    const read2 = await readManifest(action.dir);
+    if ("error" in read2) {
+      throw new AppsError(read2.error);
     }
-    const manifest = read.manifest !== null && typeof read.manifest === "object" && !Array.isArray(read.manifest) ? read.manifest : {};
+    const manifest = read2.manifest !== null && typeof read2.manifest === "object" && !Array.isArray(read2.manifest) ? read2.manifest : {};
     const guessedId = action.id ?? (typeof manifest.id === "string" ? manifest.id : idFromFolder(path14.basename(action.dir)));
     const before = guessedId === void 0 ? void 0 : this.#apps.get(guessedId);
     const previous = before !== void 0 && before.kind === "scratch" && before.discardedAt === void 0 ? before : void 0;
@@ -54267,7 +54549,7 @@ var AppsService = class {
       ...previous?.spec.expiresAt !== void 0 && action.expires === void 0 && manifest.expires === void 0 ? ["expiry"] : []
     ];
     const parsed = parseAppSpec(
-      read.manifest,
+      read2.manifest,
       {
         ...action.id !== void 0 && { id: action.id },
         ...action.title !== void 0 && { title: action.title },
@@ -54541,11 +54823,11 @@ var AppsService = class {
     if (folderError !== void 0) {
       throw new Error(folderError);
     }
-    const read = await readManifest(config.dir);
-    if ("error" in read) {
-      throw new Error(read.error);
+    const read2 = await readManifest(config.dir);
+    if ("error" in read2) {
+      throw new Error(read2.error);
     }
-    const manifest = config.manifest === void 0 ? read.manifest : mergePatch(read.manifest, config.manifest);
+    const manifest = config.manifest === void 0 ? read2.manifest : mergePatch(read2.manifest, config.manifest);
     const parsed = parseAppSpec(
       manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
@@ -56153,12 +56435,12 @@ var AppsHttp = class {
     }
     let body;
     if (route2.method === "POST") {
-      const read = await readJson(req, route2.limits.bodyBytes);
-      if (!read.ok) {
-        json(res, read.status, headers, error(read.code, read.message));
+      const read2 = await readJson(req, route2.limits.bodyBytes);
+      if (!read2.ok) {
+        json(res, read2.status, headers, error(read2.code, read2.message));
         return;
       }
-      body = read.value;
+      body = read2.value;
     }
     const query = Object.fromEntries(queryOf(req));
     const request = `r${randomBytes12(12).toString("base64url")}`;
@@ -56214,12 +56496,12 @@ var AppsHttp = class {
     }
     let body;
     if (req.method === "POST") {
-      const read = await readJson(req, route2.limits.bodyBytes);
-      if (!read.ok) {
-        json(res, read.status, headers, error(read.code, read.message));
+      const read2 = await readJson(req, route2.limits.bodyBytes);
+      if (!read2.ok) {
+        json(res, read2.status, headers, error(read2.code, read2.message));
         return;
       }
-      body = read.value;
+      body = read2.value;
     }
     try {
       const answer2 = await routes.handle(handler.routeType, {
@@ -56313,12 +56595,12 @@ var AppsHttp = class {
     let body;
     if (method === "POST") {
       const cap = typeof page2.maxBodyBytes === "function" ? page2.maxBodyBytes() : page2.maxBodyBytes;
-      const read = await readJson(req, cap ?? 4096);
-      if (!read.ok) {
-        json(res, read.status, headers, error(read.code, read.message));
+      const read2 = await readJson(req, cap ?? 4096);
+      if (!read2.ok) {
+        json(res, read2.status, headers, error(read2.code, read2.message));
         return;
       }
-      body = read.value;
+      body = read2.value;
     }
     try {
       const answer2 = await page2.handle({
@@ -56389,12 +56671,12 @@ var AppsHttp = class {
     }
     let body;
     if (route2.method === "POST") {
-      const read = await readJson(req, route2.limits.bodyBytes);
-      if (!read.ok) {
-        json(res, read.status, headers, error(read.code, read.message));
+      const read2 = await readJson(req, route2.limits.bodyBytes);
+      if (!read2.ok) {
+        json(res, read2.status, headers, error(read2.code, read2.message));
         return;
       }
-      body = read.value;
+      body = read2.value;
     }
     const query = Object.fromEntries(queryOf(req));
     let instructions = handler.instructions;
@@ -57644,10 +57926,10 @@ ${html}`));
     chats: /* @__PURE__ */ __name((ref, ctx) => {
       const state = ctx.state;
       const { items, page: page2, pages } = pageOf(state.picked, ref.page ?? 0);
-      const read = new Map(state.backfilled);
+      const read2 = new Map(state.backfilled);
       const lines = items.map((person2) => {
         const username = person2.username === void 0 || person2.name === void 0 ? "" : ` @${escapeHtml2(person2.username)}`;
-        const since = read.get(person2.chatId);
+        const since = read2.get(person2.chatId);
         const done = since === void 0 ? "" : ` \xB7 \u{1F4E5} ${since === null ? "all read" : `read since ${day(since)}`}`;
         return `\u2705 ${escapeHtml2(personText(person2))}${username}${done}`;
       });
@@ -60239,8 +60521,23 @@ var JOB_RUN_CALLS = [
   "stickers",
   "chatAction",
   "log",
-  "timer"
+  "timer",
+  "jobs"
 ];
+var CHAT_CALLS = /* @__PURE__ */ new Set([
+  "send",
+  "edit",
+  "react",
+  "media",
+  "delete",
+  "history",
+  "stickers",
+  "chatAction"
+]);
+function chatDeclared(chats, chatId3, ownerId) {
+  return chats.includes(chatId3) || chatId3 === ownerId && chats.includes("owner");
+}
+__name(chatDeclared, "chatDeclared");
 function jobRunName(job) {
   return `job-${job}`;
 }
@@ -60543,9 +60840,10 @@ var CodeCommands = class {
    * Runs a scheduled job's program (kind job): for the owner, whose config
    * names it, in the job's chat. Resolves when the process ended.
    */
-  job(job, spec, scheduled, call) {
+  job(job, spec, scheduled, call, program) {
+    const runName = program === void 0 ? jobRunName(job) : program.kind === "job" ? jobRunName(program.name) : program.name;
     return this.run(
-      jobRunName(job),
+      runName,
       spec,
       {
         kind: "job",
@@ -61051,6 +61349,22 @@ var CodeCommands = class {
         }
       }
     }
+    const declared = spec.capabilities;
+    if (declared !== void 0 && call !== "log") {
+      if (!declared.calls.includes(call)) {
+        throw new CallError(
+          `${call} is not among the calls the program declares (capabilities.calls)`
+        );
+      }
+      if (declared.chats !== void 0 && CHAT_CALLS.has(call)) {
+        const chatId3 = call === "send" && args.to === "owner" ? this.#deps.ownerId : target.chatId;
+        if (!chatDeclared(declared.chats, chatId3, this.#deps.ownerId)) {
+          throw new CallError(
+            `${call} in chat ${chatId3}: not a chat the program declares (capabilities.chats)`
+          );
+        }
+      }
+    }
     if ((call === "restart" || call === "reloadConfig") && invocation.user.id !== this.#deps.ownerId) {
       throw new CallError(`${call} is only for runs by the bot's owner`);
     }
@@ -61074,6 +61388,18 @@ var CodeCommands = class {
         }
         try {
           return timer(timerSetterOf(name, target), args);
+        } catch (error2) {
+          throw new CallError(error2.message);
+        }
+      }
+      case "jobs": {
+        const jobs = this.#deps.host.jobs;
+        if (jobs === void 0) {
+          throw new CallError("this switchboard keeps no jobs made at runtime");
+        }
+        const { program, name: setterName } = timerSetterOf(name, target);
+        try {
+          return jobs({ kind: program, name: setterName }, args);
         } catch (error2) {
           throw new CallError(error2.message);
         }
@@ -65290,11 +65616,17 @@ var Telegram = class {
   /** Updates handed over from outside the long poll, while a bot runs. */
   #handed;
   #environment;
+  /** Where every call and file download goes (`telegram.api-root`): Telegram's, or a router's. */
+  #apiRoot;
   constructor(token, log2, options = {}) {
     this.#token = token;
     this.#environment = options.environment ?? "production";
+    this.#apiRoot = options.apiRoot ?? DEFAULT_API_ROOT;
     this.#fetch = options.fetch ?? fetch;
-    this.#api = new import_grammy.Api(token.reveal(), clientOptions(this.#environment, options.fetch).client);
+    this.#api = new import_grammy.Api(
+      token.reveal(),
+      clientOptions(this.#environment, options.fetch, this.#apiRoot).client
+    );
     this.#api.config.use(this.#observe);
     this.#log = log2;
     this.#telemetry = options.telemetry;
@@ -65364,7 +65696,7 @@ var Telegram = class {
       throw new Error("the file is larger than the 20 MB bots may download");
     }
     const response = await this.#fetch(
-      fileDownloadUrl(this.#token.reveal(), file.file_path, this.#environment)
+      fileDownloadUrl(this.#token.reveal(), file.file_path, this.#environment, this.#apiRoot)
     ).catch(() => {
       throw new Error("could not reach Telegram to download the file");
     });
@@ -65768,7 +66100,11 @@ var Telegram = class {
     }
     const bot = new import_grammy.Bot(
       this.#token.reveal(),
-      clientOptions(this.#environment, this.#fetch === fetch ? void 0 : this.#fetch)
+      clientOptions(
+        this.#environment,
+        this.#fetch === fetch ? void 0 : this.#fetch,
+        this.#apiRoot
+      )
     );
     bot.api.config.use(this.#observe);
     bot.use((ctx, next) => {
@@ -66175,19 +66511,20 @@ async function callRaw(api, method, params) {
   return call.call(api.raw, params);
 }
 __name(callRaw, "callRaw");
-function clientOptions(environment, customFetch) {
+function clientOptions(environment, customFetch, apiRoot = DEFAULT_API_ROOT) {
   return {
     client: {
       environment: environment === "test" ? "test" : "prod",
+      apiRoot,
       // biome-ignore lint/suspicious/noExplicitAny: grammY types its fetch as node-fetch's; ours is the global one.
       ...customFetch !== void 0 && { fetch: customFetch }
     }
   };
 }
 __name(clientOptions, "clientOptions");
-function fileDownloadUrl(token, filePath, environment) {
+function fileDownloadUrl(token, filePath, environment, apiRoot = DEFAULT_API_ROOT) {
   const prefix2 = environment === "test" ? "test/" : "";
-  return `https://api.telegram.org/file/bot${token}/${prefix2}${filePath}`;
+  return `${apiRoot}/file/bot${token}/${prefix2}${filePath}`;
 }
 __name(fileDownloadUrl, "fileDownloadUrl");
 function withInputFiles(value) {
@@ -70427,10 +70764,10 @@ var SettingsEditor = class {
   /** The bot as the config would load it, with these texts in place of their files. */
   #load(texts) {
     const { configFile, bot: name } = this.#deps;
-    const read = /* @__PURE__ */ __name((file) => texts.get(file) ?? readFileSync4(file, "utf8"), "read");
+    const read2 = /* @__PURE__ */ __name((file) => texts.get(file) ?? readFileSync4(file, "utf8"), "read");
     let bots;
     try {
-      bots = parseConfig(read(configFile), configFile, void 0, { readFile: read });
+      bots = parseConfig(read2(configFile), configFile, void 0, { readFile: read2 });
     } catch (error2) {
       throw new ConfigEditError(`the config wouldn't load: ${error2.message}`);
     }
@@ -74495,6 +74832,10 @@ var JobClock = class {
     this.#stopped = true;
     this.#cancel?.();
   }
+  /** A job made at runtime was removed: one of the same name made later starts afresh. */
+  forget(name) {
+    this.#failing.delete(name);
+  }
   /**
    * The jobs as `jobs` lists them (docs/jobs.md#listing-jobs): each one's
    * schedule, next run, last run and its outcome, last skipped turn.
@@ -74506,7 +74847,7 @@ var JobClock = class {
     for (const [name, job] of this.#deps.jobs) {
       const record4 = this.#deps.runs.record?.(name);
       const lastDue = record4?.due ?? this.#deps.runs.lastRun(name);
-      const due = nextDue(job.schedule, minute);
+      const due = nextDue(job.schedule, Math.max(minute, job.since ?? 0));
       const next = due === minute && lastDue === due ? nextDue(job.schedule, due + MINUTE_MS3) : due;
       const running = this.#running.has(name);
       const view = {
@@ -74516,7 +74857,12 @@ var JobClock = class {
         ...job.chatId !== void 0 && { chatId: job.chatId },
         ...job.threadId !== void 0 && { threadId: job.threadId },
         ...next !== void 0 && { next: iso(next) },
-        ...this.#failing.has(name) && { failing: true }
+        ...this.#failing.has(name) && { failing: true },
+        ...job.source !== void 0 && { source: job.source },
+        ...job.program !== void 0 && { program: job.program },
+        ...job.madeBy !== void 0 && { madeBy: job.madeBy },
+        ...job.owner !== void 0 && { owner: job.owner },
+        ...job.unjailed !== void 0 && { unjailed: job.unjailed }
       };
       if (lastDue !== void 0) {
         view.last = {
@@ -74544,7 +74890,7 @@ var JobClock = class {
       { jobs: names.length }
     );
     for (const [name, job] of this.#deps.jobs) {
-      const due = nextDue(job.schedule, minute);
+      const due = nextDue(job.schedule, Math.max(minute, job.since ?? 0));
       const next = due === minute && this.#deps.runs.lastRun(name) === due ? nextDue(job.schedule, due + MINUTE_MS3) : due;
       this.#deps.events.info("job.scheduled", `job ${name} is scheduled`, {
         job: name,
@@ -74588,7 +74934,7 @@ var JobClock = class {
       this.#seen = minute;
       for (const [name, job] of this.#deps.jobs) {
         const due = this.#latestDue(job.schedule, from, minute);
-        if (due === void 0) {
+        if (due === void 0 || job.since !== void 0 && due < job.since) {
           continue;
         }
         const last = this.#deps.runs.lastRun(name);
@@ -78678,7 +79024,7 @@ var Secretary = class {
       return void 0;
     }
     const connection = this.#current();
-    const read = this.#deps.store.history(connection?.id ?? NO_CONNECTION, chatId3, { limit });
+    const read2 = this.#deps.store.history(connection?.id ?? NO_CONNECTION, chatId3, { limit });
     return {
       type: "secretary-wake",
       role: config.role,
@@ -78688,8 +79034,8 @@ var Secretary = class {
         ...card.username !== void 0 && { username: card.username },
         ...card.bot === true && { bot: true }
       },
-      messages: read?.messages ?? [],
-      ...read?.more === true && { more: true },
+      messages: read2?.messages ?? [],
+      ...read2?.more === true && { more: true },
       ...card.lastIncoming !== void 0 && { lastIncoming: card.lastIncoming },
       replyWindowOpen: card.replyWindowOpen,
       canReply: card.reply && connection?.enabled === true && connection.rights.includes("can_reply")
@@ -78815,8 +79161,8 @@ var Secretary = class {
   history(chatId3, page2) {
     const connectionId = this.#current()?.id ?? NO_CONNECTION;
     const chat = this.#deps.store.chatFacts(connectionId, chatId3);
-    const read = this.#deps.store.history(connectionId, chatId3, page2);
-    if (read === void 0) {
+    const read2 = this.#deps.store.history(connectionId, chatId3, page2);
+    if (read2 === void 0) {
       throw new SecretaryError(
         `message ${page2.before ?? page2.after} is not in the record of chat ${chatId3}`
       );
@@ -78824,16 +79170,16 @@ var Secretary = class {
     const forward = secretaryPageForward(page2);
     this.#deps.log("secretary.history", "the secretary role read a chat's record", {
       chat_id: chatId3,
-      count: read.messages.length,
-      backfilled: read.messages.filter((message) => message.backfilled === true).length,
-      more: read.more,
+      count: read2.messages.length,
+      backfilled: read2.messages.filter((message) => message.backfilled === true).length,
+      more: read2.more,
       forward
     });
     return {
       action: "history",
       chat: chat === void 0 ? void 0 : this.#header(chat),
-      messages: read.messages,
-      ...read.more && { more: true },
+      messages: read2.messages,
+      ...read2.more && { more: true },
       ...forward && { forward: true }
     };
   }
@@ -81354,13 +81700,13 @@ var HandOffs = class {
     }
   }
   async #record(id, indexes, by) {
-    let read;
+    let read2;
     try {
-      read = await this.#read(id);
+      read2 = await this.#read(id);
     } catch {
       return;
     }
-    const { dir, record: record4 } = read;
+    const { dir, record: record4 } = read2;
     const recipients = record4.recipients ?? 1;
     let changed = false;
     if (recipients <= 1) {
@@ -82388,7 +82734,9 @@ var RULES = {
   handoff: refuse(`handoff ${OWNER_ONLY}`),
   "all-watch": refuse(`all-watch ${OWNER_ONLY}`),
   "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY}`),
-  jobs: refuse(`jobs ${OWNER_ONLY}`),
+  // Its own jobs only, owned by the sandbox (its creator): the switchboard scopes them, and the
+  // jail and the program rule decide what runs (docs/jobs.md#owners-and-the-jail).
+  jobs: allow2,
   usage: refuse(`usage ${OWNER_ONLY}`),
   // The file lands in the owner's folders, which a sandbox can't read.
   "one-shot-link": refuse("one-shot links are for the owner's own sessions, not sandboxes"),
@@ -83835,8 +84183,7 @@ var OWNER_ONLY_REQUESTS = /* @__PURE__ */ new Set([
   "bot-profile",
   "handoff",
   "all-watch",
-  "runtime-settings",
-  "jobs"
+  "runtime-settings"
 ]);
 var SANDBOX_DENIED_TOOLS = [
   "access",
@@ -83850,7 +84197,6 @@ var SANDBOX_DENIED_TOOLS = [
   "command_answer",
   "info",
   "inline",
-  "jobs",
   "logs",
   "manage_group",
   "manage_members",
@@ -85311,11 +85657,11 @@ var SwitchboardServer = class {
    * that can't be read is logged and left out.
    */
   #guidance(sessionId) {
-    const read = this.#options.readInstructions ?? ((file) => readFileSync7(file, "utf8"));
+    const read2 = this.#options.readInstructions ?? ((file) => readFileSync7(file, "utf8"));
     const guidance = this.#withSandbox(
       sessionId,
-      guidanceFor(this.#heldBy(sessionId), this.#rolesConfig, read),
-      read
+      guidanceFor(this.#heldBy(sessionId), this.#rolesConfig, read2),
+      read2
     );
     const sent = JSON.stringify(guidance);
     if (this.#sentGuidance.get(sessionId) !== sent) {
@@ -85332,7 +85678,7 @@ var SwitchboardServer = class {
    * its link is refused, so the model isn't tempted (the switchboard refuses
    * them either way).
    */
-  #withSandbox(sessionId, guidance, read) {
+  #withSandbox(sessionId, guidance, read2) {
     const sandbox = this.#sandboxOf(sessionId);
     const config = this.#options.sandboxes;
     if (sandbox === void 0 || config === void 0) {
@@ -85347,7 +85693,7 @@ var SwitchboardServer = class {
         return source.text;
       }
       try {
-        return read(source.file);
+        return read2(source.file);
       } catch (error2) {
         problems.push(`${source.file}: ${error2.message}`);
         return void 0;
@@ -92401,11 +92747,55 @@ var SwitchboardServer = class {
       }
       case "jobs": {
         const jobs = this.#options.jobs;
+        const principal = this.#principalOf(connection);
+        const owner = principal.kind === "shared" ? {
+          kind: "os-user",
+          user: principal.user,
+          ...principal.host !== void 0 && { host: principal.host }
+        } : principal.kind === "sandbox" ? (() => {
+          const creator = this.#sandboxSessions.get(sessionId)?.creator;
+          return {
+            kind: "sandbox",
+            profile: principal.profile,
+            ...creator !== void 0 && { creator }
+          };
+        })() : { kind: "operator" };
+        const operator = principal.kind === "local";
+        const seesAll = operator || principal.kind === "shared" && this.#isTrusted(principal);
+        let changed;
+        if (request.action !== void 0 && request.action.kind !== "list") {
+          const make = this.#options.storeJobs;
+          if (make === void 0) {
+            this.#respond(
+              connection,
+              id,
+              "bad-request",
+              "this switchboard keeps no jobs made at runtime"
+            );
+            return;
+          }
+          const identity = this.#identities.get(sessionId);
+          const by = identity === void 0 ? { kind: "terminal" } : { kind: "session", identity: identity.id, name: identity.name };
+          try {
+            changed = make(request.action, { owner, operator, by });
+          } catch (error2) {
+            if (!(error2 instanceof StoreJobError)) {
+              throw error2;
+            }
+            this.#respond(connection, id, "bad-request", error2.message);
+            return;
+          }
+        }
+        const all = jobs === void 0 ? [] : jobs().jobs;
+        const mine = ownerKey(owner);
         this.#write(connection, {
           type: "response",
           id,
           ok: true,
-          jobs: jobs === void 0 ? { jobs: [] } : jobs()
+          jobs: {
+            jobs: seesAll ? all : all.filter((job) => (job.owner ?? "operator") === mine),
+            ...changed !== void 0 && { changed }
+          }
         });
         return;
       }
@@ -96177,7 +96567,7 @@ var SwitchboardServer = class {
       return event;
     }
     const held = this.#heldBy(sessionId);
-    const read = this.#options.readInstructions ?? ((file) => readFileSync7(file, "utf8"));
+    const read2 = this.#options.readInstructions ?? ((file) => readFileSync7(file, "utf8"));
     const given = {};
     for (const role of roles2) {
       if (held.includes(role)) {
@@ -96186,7 +96576,7 @@ var SwitchboardServer = class {
       const text9 = roleInstructions(
         role,
         this.#rolesConfig,
-        read,
+        read2,
         (problem) => this.#log(`reading role instructions failed: ${problem}`)
       );
       if (text9 !== void 0) {
@@ -99833,6 +100223,10 @@ var JobStore = class {
   skipped(job, at, reason) {
     this.#db.prepare("UPDATE job_runs SET skipped_at = ?, skip_reason = ? WHERE job = ?").run(at, reason, job);
   }
+  /** Forgets a job's runs (a job made at runtime, removed): one made again starts afresh. */
+  forget(job) {
+    this.#db.prepare("DELETE FROM job_runs WHERE job = ?").run(job);
+  }
   /** How the job's last run went; none if it never ran. */
   record(job) {
     const row = this.#db.prepare(
@@ -101742,6 +102136,90 @@ CREATE INDEX made_by_identity ON made_by (identity);
 CREATE INDEX held_messages_identity ON held_messages (identity, id);
 `;
 
+// src/switchboard/store-job-store.ts
+var STORE_JOBS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS store_jobs (
+    name       TEXT PRIMARY KEY,
+    spec       TEXT NOT NULL,     -- JSON: StoreJobSpec
+    owner      TEXT NOT NULL,     -- JSON: JobOwner, set when it is made, never changed
+    made_by    TEXT NOT NULL,     -- JSON: JobMaker, who made it or changed it last
+    created_at INTEGER NOT NULL,  -- ms since epoch
+    updated_at INTEGER NOT NULL
+  );
+`;
+var StoreJobStore = class {
+  static {
+    __name(this, "StoreJobStore");
+  }
+  #all;
+  #get;
+  #upsert;
+  #delete;
+  constructor(db) {
+    this.#all = db.prepare("SELECT * FROM store_jobs ORDER BY name");
+    this.#get = db.prepare("SELECT * FROM store_jobs WHERE name = ?");
+    this.#upsert = db.prepare(`
+      INSERT INTO store_jobs (name, spec, owner, made_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (name) DO UPDATE SET
+        spec = excluded.spec, made_by = excluded.made_by, updated_at = excluded.updated_at
+    `);
+    this.#delete = db.prepare("DELETE FROM store_jobs WHERE name = ?");
+  }
+  /** Every job kept, by name; a row that doesn't read (written by hand, say) is left out. */
+  all() {
+    const jobs = [];
+    for (const row of this.#all.all()) {
+      const job = read(row);
+      if (job !== void 0) {
+        jobs.push(job);
+      }
+    }
+    return jobs;
+  }
+  get(name) {
+    const row = this.#get.get(name);
+    return row === void 0 ? void 0 : read(row);
+  }
+  /** Keeps a job, made or changed (its owner and creation time stay). */
+  put(name, spec, owner, madeBy, now) {
+    this.#upsert.run(
+      name,
+      JSON.stringify(spec),
+      JSON.stringify(owner),
+      JSON.stringify(madeBy),
+      now,
+      now
+    );
+  }
+  /** Drops a job; whether there was one. */
+  remove(name) {
+    return Number(this.#delete.run(name).changes) > 0;
+  }
+};
+var OWNER_KINDS = ["operator", "os-user", "sandbox"];
+function read(row) {
+  try {
+    const spec = JSON.parse(row.spec);
+    const owner = JSON.parse(row.owner);
+    const madeBy = JSON.parse(row.made_by);
+    if (typeof spec?.schedule !== "string" || typeof spec.program?.name !== "string" || !OWNER_KINDS.includes(owner?.kind)) {
+      return void 0;
+    }
+    return {
+      name: row.name,
+      spec,
+      owner,
+      madeBy,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  } catch {
+    return void 0;
+  }
+}
+__name(read, "read");
+
 // src/switchboard/watch-store.ts
 var WATCH_SCHEMA = `
   CREATE TABLE IF NOT EXISTS watch_cursors (
@@ -102077,7 +102555,7 @@ function storePath(bot, dir = dataDir()) {
   return path29.join(dir, `${bot}.sqlite`);
 }
 __name(storePath, "storePath");
-var SCHEMA_VERSION = 85;
+var SCHEMA_VERSION = 86;
 var SPAWN_WORK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS spawn_work (
     spawn TEXT PRIMARY KEY,
@@ -102444,6 +102922,8 @@ var MessageStore = class _MessageStore {
   stickers;
   /** When each scheduled job last ran (docs/jobs.md). */
   jobs;
+  /** The jobs made at runtime (docs/jobs.md#jobs-made-at-runtime). */
+  storeJobs;
   /** The timers sessions set (docs/timers.md). */
   timers;
   /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
@@ -102496,6 +102976,7 @@ var MessageStore = class _MessageStore {
     this.apps = new AppStore(db);
     this.stickers = new StickerSetStore(db);
     this.jobs = new JobStore(db);
+    this.storeJobs = new StoreJobStore(db);
     this.timers = new TimerStore(db);
     this.permissionGrants = new GrantStore(db);
     this.planFacts = new PlanFactStore(db);
@@ -102747,6 +103228,9 @@ var MessageStore = class _MessageStore {
     }
     if (version < 85) {
       db.exec("DROP TABLE IF EXISTS app_storage");
+    }
+    if (version < 86) {
+      db.exec(STORE_JOBS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new _MessageStore(db, file);
@@ -103402,14 +103886,14 @@ var MessageStore = class _MessageStore {
    * An id the store doesn't hold is absent.
    */
   sendersOf(chatId3, messageIds) {
-    const read = this.#db.prepare(
+    const read2 = this.#db.prepare(
       `SELECT sender_id FROM messages
        WHERE chat_id = ? AND message_id = ? AND action != 'sent' AND ephemeral_id IS NULL
        ORDER BY id DESC LIMIT 1`
     );
     const senders = /* @__PURE__ */ new Map();
     for (const messageId of messageIds) {
-      const row = read.get(chatId3, messageId);
+      const row = read2.get(chatId3, messageId);
       if (row !== void 0) {
         senders.set(messageId, row.sender_id ?? void 0);
       }
@@ -104829,6 +105313,264 @@ function upgradeToBaseline(db, version, file) {
   db.exec(GITHUB_DROP);
 }
 __name(upgradeToBaseline, "upgradeToBaseline");
+
+// src/switchboard/store-jobs.ts
+var PROGRAM_GONE = /* @__PURE__ */ __name((program) => `the config has no ${program.kind === "job" ? "job" : "code command"} ${program.name} (its program is named, never a path; see docs/jobs.md#jobs-made-at-runtime)`, "PROGRAM_GONE");
+var NO_PROGRAMS = "a job runs a program its owner may name: the bot owner's are the config's; programs of others (published into a tenant or a sandbox) can't be named by jobs yet (docs/design/program-isolation.md)";
+function idleJobView(name, job, problem, store) {
+  return {
+    name,
+    schedule: job.schedule,
+    timezone: job.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ...job.chatId !== void 0 && { chatId: job.chatId },
+    ...job.threadId !== void 0 && { threadId: job.threadId },
+    owner: ownerKey(job.owner),
+    ...job.unjailed !== void 0 && { unjailed: job.unjailed },
+    ...store !== void 0 && {
+      source: "store",
+      program: programLabel(store.program),
+      madeBy: makerLabel(store.madeBy)
+    },
+    problem
+  };
+}
+__name(idleJobView, "idleJobView");
+var SHADOWED = "the config has a job of the same name, which runs instead; remove this one (and make it again under another name)";
+var StoreJobs = class {
+  static {
+    __name(this, "StoreJobs");
+  }
+  #deps;
+  /** Kept jobs off the clock: the config took their name. */
+  #idle = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Reads the kept jobs into the clock's (before it starts). */
+  load() {
+    for (const job of this.#deps.store.all()) {
+      if (this.#deps.configHas(job.name)) {
+        this.#idle.set(job.name, { job, problem: SHADOWED });
+        this.#deps.events.warn(
+          "job.shadowed",
+          `job ${job.name} made at runtime doesn't run: the config has a job of that name`,
+          { job: job.name, program: programLabel(job.spec.program) }
+        );
+        continue;
+      }
+      try {
+        this.#place(job);
+      } catch (error2) {
+        this.#deps.events.warn("job.unreadable", `job ${job.name}: ${error2.message}`, {
+          job: job.name
+        });
+      }
+    }
+  }
+  /** The kept jobs off the clock, and why, for `jobs`. */
+  idle() {
+    return [...this.#idle.values()].map(
+      ({ job, problem }) => idleJobView(job.name, { ...job.spec, owner: job.owner }, problem, {
+        program: job.spec.program,
+        madeBy: job.madeBy
+      })
+    );
+  }
+  /**
+   * Makes, changes or removes a job (`list`: nothing); returns what it did, in a sentence.
+   * Throws a StoreJobError saying why not.
+   */
+  apply(action, actor) {
+    const scope2 = actor.program;
+    const inScope = /* @__PURE__ */ __name((program) => scope2 === void 0 || program.kind === scope2.kind && program.name === scope2.name, "inScope");
+    const outOfScope = /* @__PURE__ */ __name(() => new StoreJobError(
+      `a program makes and changes only the jobs that run itself (${programLabel(scope2)})`
+    ), "outOfScope");
+    const unjailing = /* @__PURE__ */ __name((spec) => spec.unjailed !== void 0 && !actor.operator, "unjailing");
+    switch (action.kind) {
+      case "list":
+        return void 0;
+      case "create": {
+        const { name, spec } = action;
+        if (this.#deps.configHas(name)) {
+          throw new StoreJobError(
+            `the config has a job named ${name}, and the config's jobs win: choose another name`
+          );
+        }
+        if (this.#idle.has(name) || this.#deps.store.get(name) !== void 0) {
+          throw new StoreJobError(`a job named ${name} exists already: choose another name`);
+        }
+        if (this.#deps.clock.has(name)) {
+          throw new StoreJobError(`${name} is taken`);
+        }
+        if (!inScope(spec.program)) {
+          throw outOfScope();
+        }
+        if (unjailing(spec)) {
+          throw new StoreJobError("only the bot's owner sets unjailed on a job");
+        }
+        this.#check(actor.owner, spec);
+        const now = this.#deps.now();
+        this.#deps.store.put(name, spec, actor.owner, actor.by, now);
+        this.#deps.runs.forget(name);
+        this.#deps.removed?.(name);
+        this.#place({
+          name,
+          spec,
+          owner: actor.owner,
+          madeBy: actor.by,
+          createdAt: now,
+          updatedAt: now
+        });
+        this.#deps.changed();
+        this.#log("job.made", name, spec, actor);
+        return `Made job ${name}: ${spec.schedule}, runs ${programLabel(spec.program)}.`;
+      }
+      case "update": {
+        const { name, patch } = action;
+        const kept = this.#kept(name, actor);
+        if (!inScope(kept.spec.program) || patch.program !== void 0 && !inScope(patch.program)) {
+          throw outOfScope();
+        }
+        if (unjailing(patch)) {
+          throw new StoreJobError("only the bot's owner sets unjailed on a job");
+        }
+        if (this.#idle.get(name)?.problem === SHADOWED) {
+          throw new StoreJobError(
+            `job ${name} doesn't run: the config has a job of that name; remove this one instead`
+          );
+        }
+        const spec = checkStoreJobSpec({ ...kept.spec, ...patch });
+        if (!actor.operator) {
+          delete spec.unjailed;
+        }
+        this.#check(kept.owner, spec);
+        const now = this.#deps.now();
+        this.#deps.store.put(name, spec, kept.owner, actor.by, now);
+        this.#deps.clock.delete(name);
+        this.#idle.delete(name);
+        this.#place({ ...kept, spec, madeBy: actor.by, updatedAt: now });
+        this.#deps.changed();
+        this.#log("job.changed", name, spec, actor);
+        return `Changed job ${name}: ${spec.schedule}, runs ${programLabel(spec.program)}.`;
+      }
+      case "remove": {
+        const { name } = action;
+        const kept = this.#kept(name, actor);
+        if (!inScope(kept.spec.program)) {
+          throw outOfScope();
+        }
+        this.#deps.store.remove(name);
+        this.#idle.delete(name);
+        if (this.#deps.clock.get(name)?.source === "store") {
+          this.#deps.clock.delete(name);
+          this.#deps.runs.forget(name);
+          this.#deps.removed?.(name);
+          this.#deps.changed();
+        }
+        this.#log("job.removed", name, kept.spec, actor);
+        return `Removed job ${name}.`;
+      }
+    }
+  }
+  /**
+   * What a run of the job needs, checked now as when it was made: the
+   * program its owner may name still there, the chat one the bot and the program may use.
+   */
+  resolve(name) {
+    const job = this.#deps.store.get(name);
+    if (job === void 0) {
+      return { refused: `job ${name} is no longer kept` };
+    }
+    let code6;
+    try {
+      code6 = this.#program(job.owner, job.spec.program);
+      this.#checkChat(code6, job.spec.chatId);
+    } catch (error2) {
+      return { refused: error2.message };
+    }
+    const { chatId: chatId3, threadId } = job.spec;
+    return {
+      code: code6,
+      program: job.spec.program,
+      owner: job.owner,
+      ...chatId3 !== void 0 && { chatId: chatId3 },
+      ...threadId !== void 0 && { threadId }
+    };
+  }
+  /** A kept job the actor may change: its owner's, or any for the operator. */
+  #kept(name, actor) {
+    const kept = this.#deps.store.get(name);
+    if (kept === void 0 || !actor.operator && ownerKey(kept.owner) !== ownerKey(actor.owner)) {
+      throw new StoreJobError(
+        this.#deps.configHas(name) ? `${name} is a job of the config: change it there (and restart the switchboard)` : `no job named ${name} of yours was made at runtime`
+      );
+    }
+    return kept;
+  }
+  /** The program the owner names: the config's, for the operator; none for anyone else yet. */
+  #program(owner, program) {
+    if (owner.kind !== "operator") {
+      throw new StoreJobError(NO_PROGRAMS);
+    }
+    const code6 = this.#deps.programOf(program);
+    if (code6 === void 0) {
+      throw new StoreJobError(PROGRAM_GONE(program));
+    }
+    return code6;
+  }
+  /** The chat: one the bot may post in, and among the program's declared chats if it has any. */
+  #checkChat(code6, chatId3) {
+    if (chatId3 !== void 0 && !this.#deps.canSendTo(chatId3)) {
+      throw new StoreJobError(
+        `the bot may not post in chat ${chatId3}: a job posts to the bot owner's private chat, chats where an allowed person addressed the bot, or groups it is in`
+      );
+    }
+    const chats = code6.capabilities?.chats;
+    const chat = chatId3 ?? this.#deps.ownerChatId;
+    if (chats !== void 0 && !chatDeclared(chats, chat, this.#deps.ownerChatId)) {
+      throw new StoreJobError(
+        `chat ${chat} is not among the chats the program declares (capabilities.chats)`
+      );
+    }
+  }
+  #check(owner, spec) {
+    this.#checkChat(this.#program(owner, spec.program), spec.chatId);
+  }
+  /** Puts the job on the clock. */
+  #place(job) {
+    const schedule = parseSchedule(job.spec.schedule, job.spec.timezone);
+    this.#deps.clock.set(job.name, {
+      schedule,
+      ...job.spec.chatId !== void 0 && { chatId: job.spec.chatId },
+      ...job.spec.threadId !== void 0 && { threadId: job.spec.threadId },
+      source: "store",
+      program: programLabel(job.spec.program),
+      madeBy: makerLabel(job.madeBy),
+      owner: ownerKey(job.owner),
+      ...job.spec.unjailed !== void 0 && { unjailed: job.spec.unjailed },
+      since: job.updatedAt
+    });
+  }
+  #log(event, name, spec, actor) {
+    const by = actor.by;
+    this.#deps.events.info(
+      event,
+      `job ${name}: ${event.slice("job.".length)} by ${makerLabel(by)}`,
+      {
+        job: name,
+        schedule: spec.schedule,
+        timezone: spec.timezone,
+        program: programLabel(spec.program),
+        chat_id: spec.chatId,
+        thread_id: spec.threadId,
+        unjailed: spec.unjailed,
+        actor: ownerKey(actor.owner),
+        by: by.kind === "session" ? by.identity : by.kind
+      }
+    );
+  }
+};
 
 // src/switchboard/strangers.ts
 var HOUR_MS2 = 60 * 60 * 1e3;
@@ -106615,7 +107357,7 @@ var WebhookServer = class {
     req.once("end", () => clearTimeout(idle));
     req.once("close", () => clearTimeout(idle));
     const url = new URL(req.url ?? "/", "http://listener");
-    let read = false;
+    let read2 = false;
     try {
       const result = await route2.handle({
         method,
@@ -106624,14 +107366,14 @@ var WebhookServer = class {
         headers: headersOf2(req),
         ...declared !== void 0 && { length: declared },
         body: /* @__PURE__ */ __name((cap) => {
-          if (read) {
+          if (read2) {
             throw new Error("the body is read once");
           }
-          read = true;
+          read2 = true;
           return limitBody(req, cap, declared, touch);
         }, "body"),
         discard: /* @__PURE__ */ __name(() => {
-          read = true;
+          read2 = true;
         }, "discard")
       });
       const unread = !req.complete;
@@ -107682,6 +108424,19 @@ async function startSwitchboard(deps) {
   const build = deps.build ?? readBuild();
   const loopDelay = monitorEventLoopDelay2({ resolution: 20 });
   loopDelay.enable();
+  if (bot.telegram?.apiRoot !== void 0) {
+    events.info(
+      "telegram.api_root",
+      isTenant(bot) ? "a tenant: Bot API calls go to its router, with the tenant's key" : "Bot API calls go to another Bot API server than Telegram's",
+      { api_root: bot.telegram.apiRoot, tenant: isTenant(bot) }
+    );
+    if (isTenant(bot) && bot.apps !== void 0) {
+      events.warn(
+        "apps.tenant_launch_data",
+        "a tenant checks Mini App launch data with its key, and Telegram signs it with the bot token: launches fail until its router signs them again for the tenant (docs/design/tenants.md#mini-apps)"
+      );
+    }
+  }
   const identity = await telegram.identify();
   events.info("telegram.identity", "connected to Telegram", { bot_id: identity.id });
   const lastBotId = store.settings.lastBotId();
@@ -109304,7 +110059,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       await answerIn(message, "/jobs takes no arguments: it lists every scheduled job.");
       return;
     }
-    await answerIn(message, formatJobsReport({ jobs: jobClock.list() }));
+    await answerIn(message, formatJobsReport(jobsReport()));
   }, "jobsCommand");
   const timersCommand = /* @__PURE__ */ __name(async (message, args) => {
     if (args.trim() !== "") {
@@ -112936,11 +113691,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }, "pickPeople"),
       closePickers: closeBackfillPickers,
       backfilled: /* @__PURE__ */ __name((account) => {
-        const read = /* @__PURE__ */ new Map();
+        const read2 = /* @__PURE__ */ new Map();
         for (const chat of store.business.backfilledChats(account)) {
-          read.set(chat, store.business.backfilledSince(account, chat) ?? null);
+          read2.set(chat, store.business.backfilledSince(account, chat) ?? null);
         }
-        return read;
+        return read2;
       }, "backfilled"),
       running: /* @__PURE__ */ __name(() => envoyBackfills.running(), "running"),
       ownRun: /* @__PURE__ */ __name(() => envoyBackfills.ownRun, "ownRun"),
@@ -113051,6 +113806,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       reloadConfig: /* @__PURE__ */ __name(() => reloader.reload(), "reloadConfig"),
       // A program's timers (docs/timers.md#timers-in-code), kept with the sessions'.
       timer: /* @__PURE__ */ __name((setter, args) => server.codeTimer(setter, args), "timer"),
+      // The jobs that run a program, made by it at runtime (docs/jobs.md#jobs-made-at-runtime).
+      jobs: /* @__PURE__ */ __name((program, args) => programJobs(program, args), "jobs"),
       send: /* @__PURE__ */ __name(async (target, text9, options) => {
         if (options.ephemeral === true && target.chatId < 0) {
           const sent = await sendStyled(target.chatId, text9, target.threadId, target.by, options, {
@@ -113851,9 +114608,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   }, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
   const jobs = new Map(bot.setupMode ? [] : bot.jobs ?? []);
-  const clockJobs = new Map(
-    jobs
-  );
+  const OPERATOR = { kind: "operator" };
+  const clockJobs = /* @__PURE__ */ new Map();
+  for (const [name, job] of jobs) {
+    clockJobs.set(name, { ...job, owner: ownerKey(OPERATOR) });
+  }
   const syncDigestJobs = /* @__PURE__ */ __name((sandboxes) => {
     for (const name of [...clockJobs.keys()]) {
       if (name.startsWith(DIGEST_JOB_PREFIX)) {
@@ -113901,6 +114660,30 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         return { ok: true, exitCode: 0, timedOut: false, calls: 0 };
       }
       const job = jobs.get(name);
+      if (job === void 0) {
+        const made = storeJobs.resolve(name);
+        if ("refused" in made) {
+          return { ok: false, refused: made.refused };
+        }
+        if (made.owner.kind !== "operator") {
+          return {
+            ok: false,
+            refused: "runs of a job owned by someone other than the bot's owner aren't possible yet"
+          };
+        }
+        const chatId4 = made.chatId ?? bot.ownerId;
+        return codeCommands.job(
+          name,
+          made.code,
+          scheduled,
+          {
+            user: { id: bot.ownerId, access: "owner" },
+            chat: { id: chatId4, type: chatTypeOf(chatId4) },
+            ...made.threadId !== void 0 && { thread: made.threadId }
+          },
+          made.program
+        );
+      }
       const chatId3 = job.chatId ?? bot.ownerId;
       return codeCommands.job(name, job.code, scheduled, {
         user: { id: bot.ownerId, access: "owner" },
@@ -113909,6 +114692,49 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       });
     }, "run")
   });
+  const storeJobs = new StoreJobs({
+    store: store.storeJobs,
+    runs: store.jobs,
+    configHas: /* @__PURE__ */ __name((name) => jobs.has(name), "configHas"),
+    programOf: /* @__PURE__ */ __name((program) => program.kind === "job" ? jobs.get(program.name)?.code : commands().get(program.name)?.code, "programOf"),
+    canSendTo: /* @__PURE__ */ __name((chatId3) => store.canReplyTo(chatId3, bot.ownerId), "canSendTo"),
+    ownerChatId: bot.ownerId,
+    clock: clockJobs,
+    changed: /* @__PURE__ */ __name(() => jobClock.rescheduled(), "changed"),
+    removed: /* @__PURE__ */ __name((name) => jobClock.forget(name), "removed"),
+    events: events.child("jobs"),
+    now
+  });
+  if (!bot.setupMode) {
+    storeJobs.load();
+  }
+  const jobsReport = /* @__PURE__ */ __name(() => ({
+    jobs: [...jobClock.list(), ...storeJobs.idle()]
+  }), "jobsReport");
+  const programJobs = /* @__PURE__ */ __name((program, args) => {
+    if (bot.setupMode) {
+      throw new Error("no jobs in setup mode");
+    }
+    const { op, job, name } = args;
+    const action = parseJobsAction({
+      kind: op ?? "list",
+      ...job !== void 0 && {
+        job: { ...job, program: programLabel(program) }
+      },
+      ...name !== void 0 && { name }
+    });
+    const changed = storeJobs.apply(action, {
+      owner: OPERATOR,
+      operator: false,
+      by: { kind: "program", program },
+      program
+    });
+    const own = programLabel(program);
+    return {
+      jobs: jobsReport().jobs.filter((view) => view.program === own),
+      ...changed !== void 0 && { changed }
+    };
+  }, "programJobs");
   const timers = new Timers({
     store: store.timers,
     now,
@@ -114009,6 +114835,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     return {
       ...bot.setupMode && { setupMode: true },
       ...bot.environment === "test" && { environment: "test" },
+      ...bot.telegram?.apiRoot !== void 0 && { apiRoot: bot.telegram.apiRoot },
+      ...isTenant(bot) && { tenant: true },
       version: build.version,
       ...build.source !== void 0 && { source: build.source },
       startedAt,
@@ -114457,7 +115285,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     fanOuts: store.fanOuts,
     allWatch: { config: bot.watch?.all ?? [], keeper: store.allWatches },
     groupTitle: /* @__PURE__ */ __name((chatId3) => store.knownGroups().find((group) => group.id === chatId3)?.title, "groupTitle"),
-    jobs: /* @__PURE__ */ __name(() => ({ jobs: jobClock.list() }), "jobs"),
+    jobs: jobsReport,
+    ...!bot.setupMode && {
+      storeJobs: /* @__PURE__ */ __name((action, actor) => storeJobs.apply(action, actor), "storeJobs")
+    },
     // Credential custody: the bot's plan list for its runners, and the plans' usage readings.
     botPlans: readBotPlans,
     planFact: /* @__PURE__ */ __name((fact) => store.planFacts.record(fact), "planFact"),
@@ -115288,6 +116119,7 @@ async function main() {
       bot,
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
         environment: bot.environment,
+        ...bot.telegram?.apiRoot !== void 0 && { apiRoot: bot.telegram.apiRoot },
         telemetry: metrics
       }),
       telemetry: metrics,

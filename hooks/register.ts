@@ -7816,7 +7816,8 @@ const SERVER_TOOLS_DEFERRED: Record<ServerTool, boolean | undefined> = {
  * agents (`helper`), delegate agents (`delegate`) or those and app agents (`delegate-or-app`);
  * through the agent's own bot (`own`; `widget`: a widget agent's too) and, when it names none,
  * the chat (and `thread`) of the message the agent handles; a `deny` with an `action` refuses only
- * the calls with that action; through a delegate agent's bot when
+ * the calls with that action, one with `allowAction` all calls but those with that action (or
+ * none); through a delegate agent's bot when
  * the call names none (`default-bot`); `none`: as the session's own.
  */
 const SERVER_TOOLS_AGENTS: Record<
@@ -7826,6 +7827,8 @@ const SERVER_TOOLS_AGENTS: Record<
       who: "any" | "helper" | "delegate" | "delegate-or-app";
       /** Only calls with this action. */
       action?: string;
+      /** All calls but those with this action, or with none. */
+      allowAction?: string;
     }
   | {
       own: { widget: boolean; chat: boolean; thread: boolean };
@@ -7891,7 +7894,11 @@ const SERVER_TOOLS_AGENTS: Record<
   history: { own: { widget: false, chat: true, thread: true } },
   history_count: { own: { widget: false, chat: true, thread: true } },
   pins: { deny: "only the main session manages pins", who: "any" },
-  jobs: "none",
+  jobs: {
+    deny: "only the main session makes, changes and removes the bot's jobs",
+    who: "any",
+    allowAction: "list",
+  },
   usage: { deny: "only the session itself can read the bot's usage", who: "helper" },
   logs: { deny: "the logs are for the main session", who: "delegate" },
   polls: { own: { widget: true, chat: false, thread: false } },
@@ -8039,6 +8046,8 @@ async function serverCall(
       const delegate = botOfAgent(agentId) !== undefined;
       const denied =
         (policy.action === undefined || input.action === policy.action) &&
+        (policy.allowAction === undefined ||
+          (input.action !== undefined && input.action !== policy.allowAction)) &&
         (policy.who === "any" ||
           (policy.who === "helper" && isHelperAgent(agentId)) ||
           (policy.who === "delegate" && delegate) ||

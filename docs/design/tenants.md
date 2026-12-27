@@ -1,6 +1,7 @@
 # Tenants: the router and the tenants' switchboards
 
-Status: a design for discussion (24 December 2026); nothing is built. It is the implementation
+Status: a design for discussion (24 December 2026); steps 1 and 2 of the
+[order of work](#order-of-work) are built, the router is not. It is the implementation
 design of track B of [trust](trust.md): the router, the tenants' switchboards, and how they talk.
 The model itself (principals, tenancy kinds, keys, templates, accounting) is decided there and not
 repeated; this document decides the mechanics. Track A (plan ownership, pairing, incoming
@@ -257,8 +258,10 @@ Across tenants:
    [Telegram's updates by webhook](../watch.md#telegrams-updates-by-webhook). A switchboard
    handles its updates one at a time, in order; spreading load is the router's, which fans out to
    tenants, and handling updates in parallel within a switchboard is a later topic.
-2. **A tenant**: a switchboard with `telegram.api-root` and its key in place of the token, so the
-   router has something to fan out to.
+2. **A tenant** (done): a switchboard with `telegram.api-root` and its key in place of the token
+   (`api-key: t_<tenant>_<random>`), so the router has something to fan out to; every call, file
+   download and webhook subscription goes to the api root. See
+   [A tenant of a router](../configuration.md#a-tenant-of-a-router).
 3. **The router, with the administration tenant and one tenant**: keys, updates to tenants by long
    poll and by webhook, calls out with the scope check and the limiter, files.
 4. **Routing tenants on the test bot**, all on one machine: the router and a few tenants, compared
@@ -295,9 +298,26 @@ From the owner's review (24 December 2026):
 11. **Order:** webhooks first, then a tenant, then the router to fan out to it, then a local trial
     on the test bot.
 
+From the owner's review of step 2 (26 December 2026):
+
+12. **A tenant's key goes in `api-key:`**, where the token would be: a switchboard doesn't care
+    whether it talks to Telegram or to a router.
+13. **`telegram.api-root` is kept in the central `config.yaml`**, beside `api-key:`, never in a
+    bot's settings file: it decides where the key is sent, and a settings file is written by
+    others too. It is still per bot.
+14. **A managed bot has its own `api-key:` and connection**: its calls never go through its
+    manager or its manager's router, and it may itself be a tenant of a router.
+
 ## Open questions
 
 1. **An offline tenant's queue:** how long and how many updates the router keeps for a tenant that
    isn't connected (Telegram keeps a bot's for 24 hours); to be measured.
 2. **Mini App requests to tenants without an address:** a long poll of requests beside
    `getUpdates`, or one stream for both; decided at step 4.
+3. **What a tenant does without the token** (found at step 2): Mini App launch data and the
+   envoy's login pages are checked with the key, so they wait for the router's re-signing
+   ([Mini Apps](#mini-apps)); the apps' bearer tokens are signed with a key derived from the
+   tenant's key, so rotating it signs everyone out of the apps, as a new token does today.
+   `teleclaude setup` leaves tenants alone.
+4. **The key's shape** is checked as `t_<tenant>_<random>` with at least 43 base64url characters
+   (256 bits), the tenant's name 1 to 64 letters, digits and `-`; the router (step 3) settles it.

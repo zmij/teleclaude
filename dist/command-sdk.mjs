@@ -403,6 +403,15 @@ function roomsOf(host) {
 __name(roomsOf, "roomsOf");
 
 // src/command-sdk/main.ts
+function jobWire(job) {
+  const { chat, thread, ...rest } = job;
+  return {
+    ...rest,
+    ...chat !== void 0 && { chatId: chat },
+    ...thread !== void 0 && { threadId: thread }
+  };
+}
+__name(jobWire, "jobWire");
 var CallFailed = class extends Error {
   static {
     __name(this, "CallFailed");
@@ -571,6 +580,12 @@ function connect(input = process.stdin, output = process.stdout) {
         set: /* @__PURE__ */ __name((timer) => call("timer", { op: "set", timer }), "set"),
         list: /* @__PURE__ */ __name(() => call("timer", { op: "list" }), "list"),
         cancel: /* @__PURE__ */ __name((timer) => call("timer", { op: "cancel", ...timer }), "cancel")
+      },
+      jobs: {
+        list: /* @__PURE__ */ __name(() => call("jobs", { op: "list" }), "list"),
+        create: /* @__PURE__ */ __name((job) => call("jobs", { op: "create", job: jobWire(job) }), "create"),
+        update: /* @__PURE__ */ __name((job) => call("jobs", { op: "update", job: jobWire(job) }), "update"),
+        remove: /* @__PURE__ */ __name((name) => call("jobs", { op: "remove", name }), "remove")
       },
       call,
       settled: /* @__PURE__ */ __name(async () => {
