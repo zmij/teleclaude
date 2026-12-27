@@ -44,7 +44,10 @@ export const BUTTONS_SCHEMA = {
     "label; label defaults to the text; toast: a short notice shown to the presser), " +
     '{"text":"Open PR","url":"https://…"} (a link), {"text":"Copy","copy":"text to copy"}, or ' +
     '{"text":"Open board","app":"board"} (opens that Mini App: inside Telegram in a private ' +
-    "chat; in a group a press sends the presser their own entry link). " +
+    "chat; in a group a press sends the presser their own entry link). Any button may have " +
+    'style ("danger" red, "success" green, "primary" blue) and icon (a custom emoji\'s id, ' +
+    "digits as text, shown before the text: only for bots with a Fragment username, or when " +
+    "the bot's owner has Telegram Premium). " +
     'Only presses by people with access reach you; who:"owner" (on the message or one button) ' +
     "lets only the owner's presses through. Use them for quick choices from the person " +
     "you are talking to; use a poll to collect several people's votes.",
@@ -61,6 +64,8 @@ export const BUTTONS_SCHEMA = {
         url: { type: "string" },
         copy: { type: "string" },
         app: { type: "string" },
+        icon: { type: "string", pattern: "^[0-9]{1,20}$" },
+        style: { type: "string", enum: ["danger", "success", "primary"] },
       },
       required: ["text"],
     },

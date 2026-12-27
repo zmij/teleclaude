@@ -27,6 +27,14 @@ export interface StickerInput {
   keywords?: string[];
 }
 
+/**
+ * A set's kind: `regular` stickers (512 px), or `custom_emoji` (100×100),
+ * which also serve as button icons and custom emoji in text.
+ */
+export type StickerSetType = "regular" | "custom_emoji";
+
+export const STICKER_SET_TYPES: readonly StickerSetType[] = ["regular", "custom_emoji"];
+
 export const PACK_OPS = [
   "create",
   "add",
@@ -60,6 +68,8 @@ export type StickersAction =
       title: string;
       stickers: StickerInput[];
       userId?: number;
+      /** Default regular. */
+      type?: StickerSetType;
     }
   | { kind: "pack"; op: "add"; name: string; sticker: StickerInput }
   | { kind: "pack"; op: "remove"; name: string; position: number }
@@ -100,7 +110,15 @@ export interface StickerSetView {
   /** https://t.me/addstickers/<name> */
   url: string;
   count?: number;
-  stickers?: { position: number; emoji?: string; fileUniqueId: string }[];
+  /** Its kind, as Telegram gives it: regular, mask or custom_emoji. */
+  type?: string;
+  stickers?: {
+    position: number;
+    emoji?: string;
+    fileUniqueId: string;
+    /** A custom emoji set's sticker: the emoji's id, for text and button icons. */
+    customEmojiId?: string;
+  }[];
   /** The user it belongs to (sets the bot created). */
   ownerId?: number;
   /** Ms since epoch (sets the bot created). */
@@ -178,6 +196,14 @@ export function parseStickersAction(value: unknown): StickersAction {
       ) {
         throw new Error("userId must be a Telegram user id");
       }
+      const type = map.type;
+      if (
+        type !== undefined &&
+        type !== null &&
+        (typeof type !== "string" || !(STICKER_SET_TYPES as readonly string[]).includes(type))
+      ) {
+        throw new Error(`type must be ${STICKER_SET_TYPES.join(" or ")}`);
+      }
       return {
         kind,
         op: "create",
@@ -185,6 +211,7 @@ export function parseStickersAction(value: unknown): StickersAction {
         title: title(map),
         stickers: stickers.map(parseInput),
         ...(typeof userId === "number" && { userId }),
+        ...(type === "custom_emoji" && { type: "custom_emoji" as const }),
       };
     }
     case "add":

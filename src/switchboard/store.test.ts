@@ -1080,6 +1080,30 @@ describe("MessageStore", () => {
       expect(store.buttonsOn(OWNER, 55, false)).toBeUndefined();
     });
 
+    it("gives Telegram each button's icon and style, of any kind", () => {
+      const { keyboard, ids } = store.createButtons(
+        OWNER,
+        [
+          [
+            { text: "Hit", label: "hit", icon: "5368324170671202286", style: "success" },
+            { text: "Docs", url: "https://x.dev", style: "primary" },
+            { text: "Code", copy: "abc", icon: "7" },
+          ],
+        ],
+        false,
+      );
+      expect(keyboard.inline_keyboard[0]).toEqual([
+        {
+          text: "Hit",
+          callback_data: `b:${ids[0]}`,
+          icon_custom_emoji_id: "5368324170671202286",
+          style: "success",
+        },
+        { text: "Docs", url: "https://x.dev", style: "primary" },
+        { text: "Code", copy_text: { text: "abc" }, icon_custom_emoji_id: "7" },
+      ]);
+    });
+
     it("forgets buttons whose message was never sent", () => {
       const { ids } = store.createButtons(OWNER, [[{ text: "A" }]], false);
       store.discardButtons(ids);

@@ -533,6 +533,37 @@ describe("the fifth batch", () => {
     });
   });
 
+  it("sticker_pack: makes custom emoji sets and lists the emoji's ids", async () => {
+    const stickers = {
+      summary: "Made the set",
+      set: {
+        name: "e_by_a",
+        title: "E",
+        url: "https://t.me/addstickers/e_by_a",
+        count: 1,
+        type: "custom_emoji",
+        stickers: [{ position: 0, emoji: "🪨", customEmojiId: "5368324170671202286" }],
+      },
+    };
+    const { tool, calls } = setup({ stickers: { ok: true, stickers } }, latest);
+    const got = await tool("sticker_pack").call({
+      op: "create",
+      name: "e",
+      title: "E",
+      type: "custom_emoji",
+      stickers: [{ path: "/p.png", emoji: ["🪨"] }],
+    });
+    expect(got.text).toBe(
+      "Made the set\ne_by_a: E https://t.me/addstickers/e_by_a (1), custom emoji\n" +
+        "  0: 🪨 custom_emoji_id 5368324170671202286",
+    );
+    expect(JSON.parse(calls[0]?.stdin ?? "{}")).toMatchObject({
+      kind: "pack",
+      op: "create",
+      type: "custom_emoji",
+    });
+  });
+
   it("upload_link and secret_link: check the label, size and span", async () => {
     const { tool, calls } = setup(
       { "one-shot-link": { ok: true, oneShotLink: { summary: "Sent", url: "https://x/y" } } },

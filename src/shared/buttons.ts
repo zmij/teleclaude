@@ -5,6 +5,8 @@
  * the session text it did not write.
  */
 
+import { CUSTOM_EMOJI_ID } from "./format.js";
+
 /**
  * Whose presses of a callback button count: `access` (anyone with access to
  * the bot, the default) or `owner` (only the bot's owner; anyone else's press
@@ -37,27 +39,85 @@ export interface ApproveTarget {
 }
 
 /**
- * One button: a callback (the default), a link, a copy-to-clipboard button, or
- * an app button (`app`: an app's id), which opens that Mini App.
+ * A button's colour, as Telegram takes it (Bot API 9.4): `danger` (red),
+ * `success` (green) or `primary` (blue); none leaves the app's own.
  */
-export type ButtonSpec =
-  | {
-      text: string;
-      /** What the session gets back when it is pressed; defaults to the text. */
-      label?: string;
-      /** A short notice shown to the person who pressed it. */
-      toast?: string;
-      /**
-       * A message sent privately (ephemerally) to the person who pressed it,
-       * shown only to them, in any chat (Bot API 10.4).
-       */
-      reply?: string;
-      /** Whose presses count; overrides the message's `who` for this button. */
-      who?: ButtonWho;
+export type ButtonStyle = "danger" | "success" | "primary";
+
+export const BUTTON_STYLES: readonly ButtonStyle[] = ["danger", "success", "primary"];
+
+/**
+ * How a button looks, on any kind of button: a custom emoji shown before its
+ * text (`icon`, the emoji's id) and its colour (`style`). Telegram shows the
+ * icon only for bots with a username bought on Fragment, or in messages the
+ * bot sends itself when its owner has Telegram Premium.
+ */
+export interface ButtonLook {
+  /** A custom emoji's id (digits), shown before the text. */
+  icon?: string;
+  style?: ButtonStyle;
+}
+
+/**
+ * Validates a button's `icon` and `style` (either may be absent); throws an
+ * Error naming what is wrong. `where` names the button.
+ */
+export function parseButtonLook(button: Record<string, unknown>, where: string): ButtonLook {
+  const look: ButtonLook = {};
+  if (button.icon !== undefined) {
+    if (typeof button.icon !== "string" || !CUSTOM_EMOJI_ID.test(button.icon)) {
+      throw new Error(`${where}: icon must be a custom emoji's id, its digits as text`);
     }
-  | { text: string; url: string }
-  | { text: string; copy: string }
-  | { text: string; app: string };
+    look.icon = button.icon;
+  }
+  if (button.style !== undefined) {
+    if (
+      typeof button.style !== "string" ||
+      !(BUTTON_STYLES as readonly string[]).includes(button.style)
+    ) {
+      throw new Error(`${where}: style must be ${BUTTON_STYLES.join(", ")}`);
+    }
+    look.style = button.style as ButtonStyle;
+  }
+  return look;
+}
+
+/** A button's look as Telegram's InlineKeyboardButton fields. */
+export function buttonLookFields(look: ButtonLook): {
+  icon_custom_emoji_id?: string;
+  style?: ButtonStyle;
+} {
+  return {
+    ...(look.icon !== undefined && { icon_custom_emoji_id: look.icon }),
+    ...(look.style !== undefined && { style: look.style }),
+  };
+}
+
+/**
+ * One button: a callback (the default), a link, a copy-to-clipboard button, or
+ * an app button (`app`: an app's id), which opens that Mini App. Any of them
+ * may have an icon and a style.
+ */
+export type ButtonSpec = ButtonLook &
+  (
+    | {
+        text: string;
+        /** What the session gets back when it is pressed; defaults to the text. */
+        label?: string;
+        /** A short notice shown to the person who pressed it. */
+        toast?: string;
+        /**
+         * A message sent privately (ephemerally) to the person who pressed it,
+         * shown only to them, in any chat (Bot API 10.4).
+         */
+        reply?: string;
+        /** Whose presses count; overrides the message's `who` for this button. */
+        who?: ButtonWho;
+      }
+    | { text: string; url: string }
+    | { text: string; copy: string }
+    | { text: string; app: string }
+  );
 
 /** Rows of buttons, top to bottom. */
 export type ButtonRows = ButtonSpec[][];
@@ -122,7 +182,7 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value as Record<string, unknown>;
-  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const known = ["text", "label", "toast", "reply", "who", "url", "copy", "app", "icon", "style"];
   const unknown = Object.keys(button).filter((key) => !known.includes(key));
   if (button.approve !== undefined) {
     throw new Error(`${where}: Approve buttons are posted by the GitHub extension's post_approve`);
@@ -131,6 +191,7 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const look = parseButtonLook(button, where);
   const kinds = ["url", "copy", "app"].filter((key) => button[key] !== undefined);
   if (kinds.length > 1) {
     throw new Error(
@@ -146,7 +207,7 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     if (typeof button.app !== "string" || !APP_ID.test(button.app)) {
       throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
     }
-    return { text, app: button.app };
+    return { text, app: button.app, ...look };
   }
   if (button.url !== undefined) {
     if (callbackOnly(button)) {
@@ -156,7 +217,7 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
       throw new Error(`${where}: url must start with https:// or tg://`);
     }
-    return { text, url };
+    return { text, url, ...look };
   }
   if (button.copy !== undefined) {
     if (callbackOnly(button)) {
@@ -164,7 +225,11 @@ function parseButton(value: unknown, where: string): ButtonSpec {
         `${where}: label, toast, reply and who are for callback buttons, not copy buttons`,
       );
     }
-    return { text, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+    return {
+      text,
+      copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy),
+      ...look,
+    };
   }
   const label =
     button.label === undefined
@@ -185,6 +250,7 @@ function parseButton(value: unknown, where: string): ButtonSpec {
     ...(toast !== undefined && { toast }),
     ...(reply !== undefined && { reply }),
     ...(who !== undefined && { who }),
+    ...look,
   };
 }
 

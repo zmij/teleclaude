@@ -7,13 +7,15 @@
  * Two inputs are accepted:
  * - `markdown`: a small, common subset: **bold**, *italic* or _italic_,
  *   ~~strikethrough~~, ||spoiler||, `code`, ```fenced code``` (with an
- *   optional language), [links](https://…), and `> ` quoted lines. List
+ *   optional language), [links](https://…), custom emoji
+ *   (`![🪨](tg://emoji?id=<digits>)`, as in MarkdownV2), and `> ` quoted lines. List
  *   items (`- `, `* `, `+ ` at a line's start, indented or not) become `• `,
  *   as Telegram has no lists. A backslash makes the next character literal;
  *   markers without a partner stay as they are.
  * - `html`: Telegram's own tag set (b, strong, i, em, u, ins, s, strike, del,
- *   tg-spoiler, span class="tg-spoiler", a href, code, pre, blockquote), with
- *   the usual character references. Anything else is refused.
+ *   tg-spoiler, span class="tg-spoiler", a href, code, pre, blockquote,
+ *   tg-emoji emoji-id), with the usual character references. Other tags are
+ *   left out, their text kept.
  *
  * Offsets and lengths are in UTF-16 code units, as JavaScript strings and
  * Telegram both count.
@@ -32,7 +34,15 @@ export interface TgEntity {
   language?: string;
   /** text_mention: the person it names (by id, so no username is needed). */
   user?: { id: number };
+  /** custom_emoji: the emoji's id. */
+  custom_emoji_id?: string;
 }
+
+/** A custom emoji's id: its digits, as Telegram gives them (a 64-bit number, as text). */
+export const CUSTOM_EMOJI_ID = /^[0-9]{1,20}$/;
+
+/** A custom emoji's link in markdown (`![🪨](tg://emoji?id=…)`), as MarkdownV2 writes it. */
+const EMOJI_URL = /^tg:\/\/emoji\?id=(.*)$/i;
 
 export interface Formatted {
   text: string;
@@ -180,9 +190,22 @@ function inline(source: string, out: Builder): void {
         continue;
       }
     }
+    if (char === "!" && source[i + 1] === "[") {
+      const link = linkAt(source, i + 1);
+      const id = link === undefined ? undefined : EMOJI_URL.exec(link.url)?.[1];
+      if (link !== undefined && id !== undefined && CUSTOM_EMOJI_ID.test(id)) {
+        // The emoji shown where the custom one can't be: as written, no markup inside.
+        const start = out.text.length;
+        out.text += link.label;
+        out.add("custom_emoji", start, { custom_emoji_id: id });
+        i = link.end;
+        continue;
+      }
+    }
     if (char === "[") {
       const link = linkAt(source, i);
-      if (link !== undefined) {
+      // A custom emoji's link that isn't one (no "!", a bad id) stays as written.
+      if (link !== undefined && !EMOJI_URL.test(link.url)) {
         const start = out.text.length;
         inline(link.label, out);
         out.add("text_link", start, { url: link.url });
@@ -394,6 +417,19 @@ function openTag(name: string, attributes: Record<string, string>, start: number
       return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
     }
     return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "tg-emoji") {
+    const id = attributes["emoji-id"] ?? "";
+    if (!CUSTOM_EMOJI_ID.test(id)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<tg-emoji> without an emoji-id of digits",
+      };
+    }
+    return { name, type: "custom_emoji", start, extra: { custom_emoji_id: id } };
   }
   if (name === "blockquote" && "expandable" in attributes) {
     return { name, type: "expandable_blockquote", start, extra: {} };

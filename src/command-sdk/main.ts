@@ -208,11 +208,27 @@ function jobWire(job: Partial<JobOptions>): Record<string, unknown> {
  * or a callback button, whose press runs the command again as kind button
  * (docs/inline.md#interactive-cards): `label` (default its text) comes back in
  * `invocation.button.label`, and `toast` is shown to whoever pressed it.
+ * Any of them may take a {@link ButtonLook}.
  */
-export type InlineButton =
-  | { text: string; url: string }
-  | { text: string; switchInline: string }
-  | { text: string; label?: string; toast?: string };
+export type InlineButton = ButtonLook &
+  (
+    | { text: string; url: string }
+    | { text: string; switchInline: string }
+    | { text: string; label?: string; toast?: string }
+  );
+
+/**
+ * How a button looks (Bot API 9.4): `icon`, a custom emoji's id (its digits,
+ * as text) shown before the text, and `style`, its colour: `danger` (red),
+ * `success` (green) or `primary` (blue). Telegram shows the icon only for bots
+ * with a username bought on Fragment, or in messages the bot sends itself
+ * when its owner has Telegram Premium: not on inline cards, which are the
+ * poster's messages, unless the bot has such a username.
+ */
+export interface ButtonLook {
+  icon?: string;
+  style?: "danger" | "success" | "primary";
+}
 
 /** What `tc.inline.editText` takes besides the text. */
 export interface InlineEditTextOptions {
@@ -268,11 +284,16 @@ export interface InlineAnswerOptions {
   nextOffset?: string;
 }
 
-/** A button under a message: a callback (its press runs the handler again), a link or a copy button. */
-export type Button =
-  | { text: string; label?: string; toast?: string; reply?: string; who?: "owner" | "access" }
-  | { text: string; url: string }
-  | { text: string; copy: string };
+/**
+ * A button under a message: a callback (its press runs the handler again), a
+ * link or a copy button; any of them with a {@link ButtonLook}.
+ */
+export type Button = ButtonLook &
+  (
+    | { text: string; label?: string; toast?: string; reply?: string; who?: "owner" | "access" }
+    | { text: string; url: string }
+    | { text: string; copy: string }
+  );
 
 export interface SendOptions {
   format?: "plain" | "markdown" | "html";

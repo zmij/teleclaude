@@ -128,6 +128,10 @@ export interface InlineKeyboard {
     copy_text?: { text: string };
     /** A Telegram Mini App (private chats only). */
     web_app?: { url: string };
+    /** A custom emoji shown before the text (Bot API 9.4). */
+    icon_custom_emoji_id?: string;
+    /** The button's colour: danger, success or primary (Bot API 9.4). */
+    style?: string;
   }[][];
 }
 

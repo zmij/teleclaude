@@ -7,6 +7,7 @@ import {
   type ButtonPress,
   type ButtonRows,
   type ButtonWho,
+  buttonLookFields,
   isCallbackButton,
   parseApproveLabel,
 } from "../shared/buttons.js";
@@ -2055,19 +2056,21 @@ export class MessageStore {
         );
         const id = Number(result.lastInsertRowid);
         ids.push(id);
+        // The icon and style go to Telegram only: a press never needs them.
+        const look = buttonLookFields(button);
         if ("url" in button) {
-          return { text: button.text, url: button.url };
+          return { text: button.text, url: button.url, ...look };
         }
         if ("copy" in button) {
-          return { text: button.text, copy_text: { text: button.copy } };
+          return { text: button.text, copy_text: { text: button.copy }, ...look };
         }
         if ("app" in button) {
           const target = targets.get(button.app);
           if (target !== undefined && target !== "press") {
-            return { text: button.text, ...target };
+            return { text: button.text, ...target, ...look };
           }
         }
-        return { text: button.text, callback_data: `b:${id}` };
+        return { text: button.text, callback_data: `b:${id}`, ...look };
       }),
     );
     return { keyboard: { inline_keyboard: keyboard }, ids };

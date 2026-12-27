@@ -1,7 +1,7 @@
 /**
  * Video stickers (#163): a GIF or a short video becomes a WebM VP9 sticker as
  * Telegram defines it (512 px on one side, up to 3 s and 30 fps, no audio,
- * at most 256 KB). VP9 encoding needs ffmpeg, an optional external tool: the
+ * at most 256 KB), or a custom emoji (the same, exactly 100×100). VP9 encoding needs ffmpeg, an optional external tool: the
  * plugin ships no encoder. Without it, the reason says so.
  */
 
@@ -28,17 +28,33 @@ export function sniffVideo(bytes: Uint8Array): VideoFormat | undefined {
   return undefined;
 }
 
+/** A custom emoji's side: its video is exactly this square. */
+export const EMOJI_VIDEO_SIDE = 100;
+
 /**
  * Encodes `input` to a WebM VP9 video sticker at `output`, at `bitrate`
- * kbit/s. Throws with the reason (ffmpeg missing, or failing).
+ * kbit/s: 512 on its longest side, or, with `square`, fitted into a
+ * transparent square of that side (a custom emoji's). Throws with the reason
+ * (ffmpeg missing, or failing).
  */
-export type VideoEncoder = (input: string, output: string, bitrate: number) => Promise<void>;
+export type VideoEncoder = (
+  input: string,
+  output: string,
+  bitrate: number,
+  square?: number,
+) => Promise<void>;
 
 /** The ffmpeg to run: TELECLAUDE_FFMPEG, else ffmpeg on the PATH. */
 export function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg"): VideoEncoder {
-  return (input, output, bitrate) =>
+  return (input, output, bitrate, square) =>
     new Promise((resolve, reject) => {
-      // No shell: the paths are arguments. Scale the longest side to 512 (the other even).
+      // No shell: the paths are arguments. Scale the longest side to 512 (the other even),
+      // or fit into a square, padded with transparency.
+      const scale =
+        square === undefined
+          ? "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)':flags=lanczos"
+          : `scale=${square}:${square}:force_original_aspect_ratio=decrease:flags=lanczos,` +
+            `pad=${square}:${square}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`;
       const args = [
         "-hide_banner",
         "-loglevel",
@@ -52,7 +68,7 @@ export function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg"
         String(MAX_VIDEO_STICKER_SECONDS),
         "-an",
         "-vf",
-        "fps=30,scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)':flags=lanczos",
+        `fps=30,${scale}`,
         "-c:v",
         "libvpx-vp9",
         "-pix_fmt",
@@ -93,14 +109,18 @@ export function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg"
     });
 }
 
-/** Encodes at falling bitrates until the sticker fits in 256 KB; returns its size. */
+/**
+ * Encodes at falling bitrates until the sticker fits in 256 KB; returns its
+ * size. With `square`, a custom emoji of that side.
+ */
 export async function encodeVideoSticker(
   encoder: VideoEncoder,
   input: string,
   output: string,
+  square?: number,
 ): Promise<number> {
   for (const bitrate of [600, 400, 250, 150, 90]) {
-    await encoder(input, output, bitrate);
+    await encoder(input, output, bitrate, square);
     const size = (await stat(output)).size;
     if (size <= MAX_VIDEO_STICKER_BYTES) {
       return size;

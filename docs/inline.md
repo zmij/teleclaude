@@ -201,6 +201,12 @@ plays by pressing its buttons.
   `media`, `edit`, `history` and `chatAction` are refused as in inline runs; its own data, `log`
   and `owner.send` work.
 - **The button's `toast`** is shown to whoever pressed it.
+- **`icon` and `style`** work on a card's buttons as on [any button](messages.md#buttons) (a custom
+  emoji's id; `danger`, `success` or `primary`), on links and `switchInline` buttons too, and so
+  do custom emoji in its text. They go with the markup Telegram keeps, not with the button's
+  token, so `tc.inline.editText` and `editMarkup` give them again with the new buttons. An inline
+  card is the poster's message sent through the bot, not the bot's own: Telegram shows the icon
+  and custom emoji there only for a bot that bought an extra username on Fragment.
 - **The run edits the card**: `tc.inline.editText(text, {format, buttons, removeButtons})` and
   `tc.inline.editMarkup(buttons)` (`null` takes the buttons off). Only that card, never another:
   there is no message to name. New callback buttons are pressable as the first ones. Telegram drops

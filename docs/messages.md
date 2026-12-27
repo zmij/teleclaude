@@ -391,6 +391,11 @@ choices: "Deploy now? Yes / No", "Which branch?", a link to a pull request, or a
 - **A private reply:** a callback button can carry `reply`, a message sent privately to whoever
   presses it, shown only to them, in a group or a private chat (Bot API 10.4). Only presses by
   people with access get it; it is recorded like the bot's other messages.
+- **Colour and icon:** any button can take `style`, its colour: `danger` (red), `success` (green)
+  or `primary` (blue); without it the app picks. And `icon`, a custom emoji's id (its digits, as
+  text, such as `"5368324170671202286"`), shown before the text: from a
+  [custom emoji set](stickers.md#custom-emoji-sets) or any custom emoji. Both are Bot API 9.4.
+  Telegram shows the icon only for **bots that bought an extra username on Fragment**, or **in messages the bot sends itself** to private chats, groups and supergroups **when the bot's owner has Telegram Premium**; elsewhere the button shows its text alone.
 
 Buttons suit a quick choice from the person Claude is talking to; a [poll](polls.md) suits
 collecting several people's votes.
@@ -401,13 +406,17 @@ Claude's texts and captions are plain unless it asks for a format (`format` on `
 `send_media` and `edit`):
 
 - **`markdown`:** a small, common subset: `**bold**`, `*italic*` or `_italic_`, `~~strike~~`,
-  `||spoiler||`, `` `code` ``, fenced code blocks (with a language), `[links](https://…)` and
-  `> ` quoted lines. A backslash keeps the next character literal, and markers without a partner
+  `||spoiler||`, `` `code` ``, fenced code blocks (with a language), `[links](https://…)`,
+  custom emoji as Telegram's MarkdownV2 writes them (`![🪨](tg://emoji?id=5368324170671202286)`)
+  and `> ` quoted lines. A backslash keeps the next character literal, and markers without a partner
   stay as they are, so `snake_case` or `2*3` are safe.
 - **`html`:** Telegram's own tags: `b`, `strong`, `i`, `em`, `u`, `ins`, `s`, `strike`, `del`,
   `tg-spoiler`, `span class="tg-spoiler"`, `a href`, `code`, `pre` (with
-  `<code class="language-…">`) and `blockquote`, with the usual `&lt;` and `&amp;`. Anything else
-  is refused.
+  `<code class="language-…">`), `blockquote` and `tg-emoji emoji-id="…"` (a custom emoji), with
+  the usual `&lt;` and `&amp;`. Other tags are left out, their text kept, and the result says so.
+- **Custom emoji** need an id of digits (one that isn't is left out, its plain emoji kept). As
+  with button icons, Telegram shows them only for bots with a Fragment username, or in the bot's
+  own messages when its owner has Telegram Premium; elsewhere the plain emoji shows.
 - **Never broken:** the switchboard turns the text into plain text plus Telegram's formatting entities
   itself, so a stray character can't make Telegram refuse the message. Long texts are split into
   several messages with the formatting cut at the same places. If the formatting isn't valid, or

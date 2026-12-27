@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import jpeg from "jpeg-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { tgs, webm } from "../../test/fixtures/sticker-files.js";
 import { fullSetName, parseStickersAction } from "../shared/stickers.js";
 import {
   cutOut,
@@ -229,10 +230,16 @@ describe("StickerService", () => {
   let set: {
     name: string;
     title: string;
-    stickers: { file_id: string; file_unique_id: string; emoji?: string }[];
+    sticker_type?: string;
+    stickers: {
+      file_id: string;
+      file_unique_id: string;
+      emoji?: string;
+      custom_emoji_id?: string;
+    }[];
   };
   let media: Map<string, MediaInfo>;
-  let encoded: { input: string; bitrate: number }[];
+  let encoded: { input: string; bitrate: number; square?: number }[];
   let service: StickerService;
   let stashVia: "owner" | { chatId: number };
 
@@ -255,9 +262,17 @@ describe("StickerService", () => {
           if (method === "createNewStickerSet" || method === "addStickerToSet") {
             const list =
               method === "createNewStickerSet" ? (params.stickers as unknown[]) : [params.sticker];
+            if (params.sticker_type === "custom_emoji") {
+              set.sticker_type = "custom_emoji";
+            }
             for (const _ of list) {
               const n = set.stickers.length;
-              set.stickers.push({ file_id: `f${n}`, file_unique_id: `u${n}`, emoji: "🐈" });
+              set.stickers.push({
+                file_id: `f${n}`,
+                file_unique_id: `u${n}`,
+                emoji: "🐈",
+                ...(set.sticker_type === "custom_emoji" && { custom_emoji_id: `90000${n}` }),
+              });
             }
           }
           if (method === "getStickerSet") {
@@ -290,8 +305,8 @@ describe("StickerService", () => {
       mediaFor: (chatId, messageId) => media.get(`${chatId}:${messageId}`),
       defaultChat: () => OWNER,
       stash: { store: store.stickerStash, via: () => stashVia },
-      videoEncoder: async (input, output, bitrate) => {
-        encoded.push({ input, bitrate });
+      videoEncoder: async (input, output, bitrate, square) => {
+        encoded.push({ input, bitrate, ...(square !== undefined && { square }) });
         await writeFile(
           output,
           Buffer.concat([
@@ -389,12 +404,14 @@ describe("StickerService", () => {
       fileUniqueId: "y",
       mime: "application/x-tgsticker",
     });
-    await expect(
-      service.run(
-        { kind: "pack", op: "add", name: "cats", sticker: { source: { messageId: 6 } } },
-        owner,
-      ),
-    ).rejects.toThrow(/TGS/);
+    // A received TGS animation goes by its file id too.
+    await service.run(
+      { kind: "pack", op: "add", name: "cats", sticker: { source: { messageId: 6 } } },
+      owner,
+    );
+    expect(calls.at(-2)?.params).toMatchObject({
+      sticker: { sticker: "tgs", format: "animated" },
+    });
   });
 
   it("finds stickers by position, sends them, and keeps deleting for the owner", async () => {
@@ -579,6 +596,161 @@ describe("StickerService", () => {
     await expect(
       service.run({ kind: "create", source: { messageId: 10 }, dir }, owner),
     ).rejects.toThrow(/no stored media/);
+  });
+
+  describe("custom emoji sets", () => {
+    const emojiOf = (call: { params: Record<string, unknown> } | undefined) =>
+      (call?.params.stickers as Record<string, unknown>[] | undefined)?.[0] ??
+      (call?.params.sticker as Record<string, unknown>);
+
+    it("creates one from a picture fitted to 100×100, and lists the emoji's ids", async () => {
+      const picture = path.join(dir, "rock.png");
+      await writeFile(picture, encodePng(disc(300)));
+      const outcome = await service.run(
+        parseStickersAction({
+          kind: "pack",
+          op: "create",
+          name: "rps",
+          title: "Rock paper scissors",
+          type: "custom_emoji",
+          stickers: [{ source: { path: picture }, emoji: ["🪨"] }],
+        }),
+        owner,
+      );
+      const create = calls.find((call) => call.method === "createNewStickerSet");
+      expect(create?.params).toMatchObject({
+        user_id: OWNER,
+        name: "rps_by_tbot",
+        title: "Rock paper scissors",
+        sticker_type: "custom_emoji",
+        stickers: [{ format: "static", emoji_list: ["🪨"] }],
+      });
+      expect(outcome.notes).toEqual(["converted a 300×300 png to a 100×100 PNG"]);
+      expect(outcome.set).toMatchObject({
+        type: "custom_emoji",
+        stickers: [{ position: 0, customEmojiId: "900000" }],
+      });
+    });
+
+    it("adds to it as its type says: a picture made 100×100, a fitting one as it is", async () => {
+      set.sticker_type = "custom_emoji";
+      const big = path.join(dir, "big.png");
+      await writeFile(big, encodePng(disc(512)));
+      const outcome = await service.run(
+        parseStickersAction({
+          kind: "pack",
+          op: "add",
+          name: "rps",
+          sticker: { source: { path: big } },
+        }),
+        owner,
+      );
+      expect(outcome.notes).toEqual(["converted a 512×512 png to a 100×100 PNG"]);
+      const add = calls.find((call) => call.method === "addStickerToSet");
+      const file = (emojiOf(add).sticker as { localFile: string }).localFile;
+      expect(add?.params).toMatchObject({ name: "rps_by_tbot", user_id: OWNER });
+      expect(outcome.set?.stickers?.at(-1)?.customEmojiId).toBe("900000");
+      expect(file).toMatch(/\.png$/);
+
+      calls = [];
+      const exact = path.join(dir, "exact.png");
+      await writeFile(exact, encodePng(disc(100)));
+      const second = await service.run(
+        parseStickersAction({
+          kind: "pack",
+          op: "add",
+          name: "rps",
+          sticker: { source: { path: exact } },
+        }),
+        owner,
+      );
+      expect(second.notes).toBeUndefined();
+      expect(second.set?.stickers?.map((sticker) => sticker.customEmojiId)).toEqual([
+        "900000",
+        "900001",
+      ]);
+    });
+
+    it("takes a 100×100 VP9 WebM as it is, and re-encodes one that won't do", async () => {
+      set.sticker_type = "custom_emoji";
+      const good = path.join(dir, "good.webm");
+      await writeFile(good, webm({ width: 100, height: 100 }));
+      const fine = await service.run(
+        parseStickersAction({
+          kind: "pack",
+          op: "add",
+          name: "rps",
+          sticker: { source: { path: good } },
+        }),
+        owner,
+      );
+      expect(fine.notes).toBeUndefined();
+      expect(encoded).toEqual([]);
+      expect(emojiOf(calls.find((call) => call.method === "addStickerToSet"))).toMatchObject({
+        format: "video",
+      });
+
+      const wrong = path.join(dir, "wrong.webm");
+      await writeFile(wrong, webm({ width: 512, height: 512, audio: true }));
+      const redone = await service.run(
+        parseStickersAction({
+          kind: "pack",
+          op: "add",
+          name: "rps",
+          sticker: { source: { path: wrong } },
+        }),
+        owner,
+      );
+      expect(redone.notes).toEqual([
+        "encoded a WEBM as a 100×100 WebM custom emoji (it is 512×512, not 100×100)",
+      ]);
+      expect(new Set(encoded.map((entry) => entry.square))).toEqual(new Set([100]));
+    });
+
+    it("takes TGS animations that keep Telegram's rules, and refuses the rest", async () => {
+      set.sticker_type = "custom_emoji";
+      const good = path.join(dir, "good.tgs");
+      await writeFile(good, tgs());
+      await service.run(
+        parseStickersAction({
+          kind: "pack",
+          op: "add",
+          name: "rps",
+          sticker: { source: { path: good } },
+        }),
+        owner,
+      );
+      const add = emojiOf(calls.find((call) => call.method === "addStickerToSet"));
+      expect(add.format).toBe("animated");
+      expect((add.sticker as { localFile: string }).localFile).toMatch(/\.tgs$/);
+
+      const long = path.join(dir, "long.tgs");
+      await writeFile(long, tgs({ op: 300 }));
+      await expect(
+        service.run(
+          parseStickersAction({
+            kind: "pack",
+            op: "add",
+            name: "rps",
+            sticker: { source: { path: long } },
+          }),
+          owner,
+        ),
+      ).rejects.toThrow(/lasts 5.0 s; Telegram takes at most 3/);
+    });
+
+    it("refuses a set type Telegram doesn't make here", () => {
+      expect(() =>
+        parseStickersAction({
+          kind: "pack",
+          op: "create",
+          name: "x",
+          title: "X",
+          type: "mask",
+          stickers: [{ source: { path: "/a.png" } }],
+        }),
+      ).toThrow(/type must be regular or custom_emoji/);
+    });
   });
 
   it("passes on Telegram's refusals with the method", async () => {
