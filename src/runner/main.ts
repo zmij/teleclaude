@@ -97,6 +97,7 @@ import { readBuild } from "../shared/version.js";
 import { findOnPath, type Parsed, parseArgs, projectKey, type RunArgs, USAGE } from "./args.js";
 import { BriefKeeper, briefCommand, briefStateOf, briefText } from "./briefs.js";
 import { BusyFolders } from "./busy.js";
+import { linkCodexHome, sessionCodexHome, usualCodexHome } from "./codex-home.js";
 import { CodexSignIn } from "./codex-signin.js";
 import { saveModel } from "./config-model.js";
 import { listConversations, resumeProblem } from "./conversations.js";
@@ -124,6 +125,7 @@ import {
   planProblem,
   plansFor,
   sendReading,
+  takesPlan,
   withBotPlans,
 } from "./custody.js";
 import type { DeliveryBot } from "./delivery.js";
@@ -341,6 +343,22 @@ function stateFile(cwd: string, spawned?: string): string {
   return path.join(homedir(), ".local", "state", "teleclaude", `runner-${key}.json`);
 }
 
+/** Removes a spawn's state: its state file, and its Codex home for sign-in plans, if any. */
+async function removeSpawnState(cwd: string, name: string): Promise<void> {
+  const file = stateFile(cwd, name);
+  await rm(file, { force: true }).catch(() => undefined);
+  // Links into the plan's folder: removed, never followed.
+  await rm(sessionCodexHome(file), { recursive: true, force: true }).catch(() => undefined);
+}
+
+/** Where a session's files are, for the credentials of its launch on a plan. */
+interface SessionPlace {
+  /** Its state file: its Codex home for sign-in plans is beside it. */
+  stateFile: string;
+  /** Its environment (the runner's, with its own), for the Codex home it has without a plan. */
+  env: Readonly<Record<string, string | undefined>>;
+}
+
 /**
  * How a folder stands as far as the core tells, for what a restart does with a
  * transient spawn's: no version control here (an extension's provider judges
@@ -393,6 +411,11 @@ class StateFile {
   constructor(file: string, cwd: string) {
     this.#file = file;
     this.#cwd = cwd;
+  }
+
+  /** Where it is. */
+  get file(): string {
+    return this.#file;
   }
 
   /** Reads the file once, at start; missing or unreadable: empty. */
@@ -656,13 +679,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     try {
       const plans = await custodyPlans((request) => custodianClient.ask(request));
       usable = new Set(
-        plans
-          .filter(
-            (plan) =>
-              plan.provider === custodyAdapter?.provider &&
-              custodyAdapter.tokenEnv[plan.kind] !== undefined,
-          )
-          .map((plan) => plan.name),
+        plans.filter((plan) => takesPlan(custodyAdapter, plan)).map((plan) => plan.name),
       );
     } catch (error) {
       log(`the custodian couldn't list its plans: ${(error as Error).message}`);
@@ -817,12 +834,19 @@ async function runRunner(run: RunArgs): Promise<number> {
   /** A session's way to its plans' credentials and problems, through its harness's custody adapter. */
   const custodyCalls = () => ({
     ...(custodyAdapter !== undefined && {
-      credentials: (plan: string) =>
+      credentials: (plan: string, session: SessionPlace) =>
         planCredentials(
           plan,
           (request) => custodianClient.ask(request),
           custodyAdapter,
           effective.harness,
+          // A Codex sign-in: the session's own CODEX_HOME, linked to the plan's.
+          (folder) =>
+            linkCodexHome(
+              sessionCodexHome(session.stateFile),
+              folder,
+              usualCodexHome(session.env, homedir()),
+            ),
         ),
     }),
     planProblem: (plan: string) =>
@@ -1184,7 +1208,7 @@ async function runRunner(run: RunArgs): Promise<number> {
       const running = sessions.get(spawn);
       const removeState = async (): Promise<void> => {
         spawnStates.delete(spawn);
-        await rm(stateFile(record.cwd, record.name), { force: true }).catch(() => undefined);
+        await removeSpawnState(record.cwd, record.name);
       };
       if (running === undefined) {
         await removeState();
@@ -1563,7 +1587,7 @@ async function runRunner(run: RunArgs): Promise<number> {
       log(`transient spawn ${record.name} ended; its folder ${record.cwd} stays: ${what.why}`);
       await leave(record);
     }
-    await rm(stateFile(record.cwd, record.name), { force: true }).catch(() => undefined);
+    await removeSpawnState(record.cwd, record.name);
   }
   if (revived.length !== records.length) {
     records = revived;
@@ -1883,8 +1907,11 @@ interface SessionCommon {
   chooseModel(model: string, preferred: string): Promise<{ provider: string } | { error: string }>;
   /** The model the config or the command line gives claude (`--model`), if any. */
   defaultModel?: string;
-  /** A custody plan's credentials for claude's environment, from the custodian. */
-  credentials?: (plan: string) => Promise<Readonly<Record<string, Secret>>>;
+  /**
+   * A custody plan's credentials for the harness's environment, from the custodian; for a Codex
+   * sign-in, the session's own Codex home linked to it (`session` says where).
+   */
+  credentials?: (plan: string, session: SessionPlace) => Promise<Readonly<Record<string, Secret>>>;
   /** Why a custody plan can't be switched to now, from the custodian. */
   planProblem?: (plan: string) => Promise<string | undefined>;
   /** The readings of the plans' limits, shared by the runner's sessions and the custodian. */
@@ -2378,7 +2405,13 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
                 credentials: async () => {
                   const launchPlan = plan ?? "";
                   launchedPlan = launchPlan;
-                  return { plan: launchPlan, secretEnv: await credentials(launchPlan) };
+                  return {
+                    plan: launchPlan,
+                    secretEnv: await credentials(launchPlan, {
+                      stateFile: spec.state.file,
+                      env: { ...process.env, ...spec.env },
+                    }),
+                  };
                 },
               }),
             });

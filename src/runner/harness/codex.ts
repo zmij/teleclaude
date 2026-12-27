@@ -789,10 +789,13 @@ export const codexAdapter: HarnessAdapter = {
   provider: "codex",
   processes: codexProcesses,
   limits: codexLimits,
-  // A Codex plan's access token. Which variables Codex takes over it isn't known: none named.
+  // A Codex plan's access token, or a Codex CLI sign-in (`codex-home`), which the session's own
+  // `CODEX_HOME` links to (src/runner/codex-home.ts). Which variables Codex takes over an access
+  // token isn't known: none named.
   custody: {
     provider: "codex",
     tokenEnv: { [ACCESS_TOKEN]: CODEX_ACCESS_TOKEN_ENV },
+    signInKinds: [CODEX_HOME_KIND],
     overridingKeys: [],
     // A sign-in plan's limits, read by the custodian from `codex app-server` (the image
     // endpoint gives none).

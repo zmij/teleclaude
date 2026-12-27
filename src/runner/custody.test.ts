@@ -25,6 +25,7 @@ import {
   planText,
   readPlanLimits,
   sendReading,
+  takesPlan,
   withBotPlans,
 } from "./custody.js";
 import { codexAdapter } from "./harness/codex.js";
@@ -55,7 +56,7 @@ describe("plansFor", () => {
 
   it("takes the bot's list in place of the runner's, its sessions' lists kept to it", () => {
     const bot = withBotPlans(CHOICE, ["max", "work", "chatgpt"], new Set(["max", "work", "sfp"]));
-    // The bot's Codex plan (model tools only) is no plan for sessions.
+    // A plan the sessions' harness doesn't take (a Codex one, for claude) is no plan for sessions.
     expect(bot?.plans).toEqual(["max", "work"]);
     expect(plansFor(bot, "main")).toEqual(["max", "work"]);
     expect(plansFor(bot, "docs")).toEqual(["work"]);
@@ -127,10 +128,10 @@ describe("switching among a session's plans", () => {
       "it is a codex proxy plan, not one of claude's (setup-token)",
     );
     expect(await planProblem("gpt", ask, codexAdapter.custody)).toBe(
-      "it is a codex proxy plan, not one of codex's (access-token)",
+      "it is a codex proxy plan, not one of codex's (access-token, codex-home)",
     );
     expect(await planProblem("sfp", ask, codexAdapter.custody)).toBe(
-      "it is a claude setup-token plan, not one of codex's (access-token)",
+      "it is a claude setup-token plan, not one of codex's (access-token, codex-home)",
     );
     expect(await planProblem("none", ask)).toBe("custody.yaml has no such plan");
     expect(asked.every((request) => request.type === "plans")).toBe(true);
@@ -179,11 +180,61 @@ describe("planCredentials", () => {
     await expect(
       planCredentials("work", reply("claude", "setup-token"), codexCustody(), "codex"),
     ).rejects.toThrow(
-      "plan work is a claude setup-token plan; a session in codex runs on codex plans (access-token)",
+      "plan work is a claude setup-token plan; a session in codex runs on codex plans (access-token, codex-home)",
     );
     await expect(
       planCredentials("work", reply("codex", "access-token"), CLAUDE_CUSTODY, "claude"),
     ).rejects.toThrow(/a session in claude runs on claude plans \(setup-token\)/);
+  });
+
+  const signInReply = async (request: CustodianRequest): Promise<CustodianReply> => ({
+    id: request.id,
+    ok: true,
+    type: "credentials",
+    plan: "work",
+    provider: "codex",
+    codexHome: "/home/u/.config/teleclaude/custody/work",
+  });
+
+  it("gives a session in Codex the environment its sign-in makes for a Codex sign-in plan", async () => {
+    const folders: string[] = [];
+    const env = await planCredentials(
+      "work",
+      signInReply,
+      codexCustody(),
+      "codex",
+      async (folder) => {
+        folders.push(folder);
+        return { CODEX_HOME: "/home/u/.local/state/teleclaude/codex-home-x" };
+      },
+    );
+    expect(folders).toEqual(["/home/u/.config/teleclaude/custody/work"]);
+    expect(Object.keys(env)).toEqual(["CODEX_HOME"]);
+    expect(env.CODEX_HOME?.reveal()).toBe("/home/u/.local/state/teleclaude/codex-home-x");
+  });
+
+  it("refuses a Codex sign-in plan for a session in claude, or with no way to link it", async () => {
+    const signIn = async () => ({ CODEX_HOME: "/nowhere" });
+    await expect(
+      planCredentials("work", signInReply, CLAUDE_CUSTODY, "claude", signIn),
+    ).rejects.toThrow(
+      "plan work is a Codex sign-in (codex-home); a session in claude runs on claude plans (setup-token)",
+    );
+    await expect(planCredentials("work", signInReply, codexCustody(), "codex")).rejects.toThrow(
+      /is a Codex sign-in \(codex-home\)/,
+    );
+  });
+});
+
+describe("takesPlan", () => {
+  it("takes a Codex sign-in or access token for Codex's sessions, neither for claude's", () => {
+    const codex = codexAdapter.custody;
+    expect(takesPlan(codex, { provider: "codex", kind: "codex-home" })).toBe(true);
+    expect(takesPlan(codex, { provider: "codex", kind: "access-token" })).toBe(true);
+    expect(takesPlan(codex, { provider: "claude", kind: "setup-token" })).toBe(false);
+    expect(takesPlan(CLAUDE_CUSTODY, { provider: "codex", kind: "codex-home" })).toBe(false);
+    expect(takesPlan(CLAUDE_CUSTODY, { provider: "claude", kind: "setup-token" })).toBe(true);
+    expect(takesPlan(undefined, { provider: "claude", kind: "setup-token" })).toBe(false);
   });
 });
 
@@ -247,7 +298,7 @@ describe("codexCredentials", () => {
     await expect(
       claudeCredentials("images", async (request) => codexReply(request.id)),
     ).rejects.toThrow(
-      "plan images is a Codex sign-in (codex-home), for model calls: a session in claude doesn't run on it",
+      "plan images is a Codex sign-in (codex-home); a session in claude runs on claude plans (setup-token)",
     );
     await expect(
       codexCredentials("sfp", async (request) => ({

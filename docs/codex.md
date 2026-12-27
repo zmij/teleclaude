@@ -146,7 +146,11 @@ custody plans.
 
 A bot with the [images extension](images.md) on its Codex provider makes pictures at Codex's own
 image endpoints with the **Codex CLI**'s sign-in (`codex login`), where Codex's own image tool
-works; it doesn't use the proxy. No session on Codex models is needed.
+works; it doesn't use the proxy. No session on Codex models is needed. The sign-in it uses is a
+custody plan of kind `codex-home`
+([model tools on a plan](configuration.md#model-tools-on-a-plan)): a full Codex CLI sign-in,
+which sessions in Codex's own harness (`harness.name: codex`, not claude through this proxy) run on
+too ([Codex plans](configuration.md#codex-plans)).
 
 ## Switching models
 

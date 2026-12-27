@@ -317,8 +317,8 @@ export async function planProblem(
   if (info === undefined) {
     return "custody.yaml has no such plan";
   }
-  if (info.provider !== adapter.provider || adapter.tokenEnv[info.kind] === undefined) {
-    return `it is a ${info.provider} ${info.kind} plan, not one of ${adapter.provider}'s (${Object.keys(adapter.tokenEnv).join(", ")})`;
+  if (!takesPlan(adapter, info)) {
+    return `it is a ${info.provider} ${info.kind} plan, not one of ${adapter.provider}'s (${adapterKinds(adapter).join(", ")})`;
   }
   if (info.problem !== undefined) {
     return info.problem;
@@ -575,16 +575,37 @@ export class CustodianClient {
   }
 }
 
+/** The kinds of plan a custody adapter runs its sessions on: token plans, then sign-ins. */
+export function adapterKinds(adapter: CustodyAdapter): string[] {
+  return [...Object.keys(adapter.tokenEnv), ...(adapter.signInKinds ?? [])];
+}
+
+/** Whether a harness's sessions run on a plan: of its provider, and of a kind it takes. */
+export function takesPlan(
+  adapter: CustodyAdapter | undefined,
+  plan: { provider: string; kind: string },
+): boolean {
+  return (
+    adapter !== undefined &&
+    plan.provider === adapter.provider &&
+    adapterKinds(adapter).includes(plan.kind)
+  );
+}
+
 /**
  * A plan's credentials for a harness's environment, as secrets, through its custody adapter:
- * the plan must be of the adapter's provider, and of a kind it takes. Rejects with the
- * custodian's reason, or why the harness can't run on the plan.
+ * the plan must be of the adapter's provider, and of a kind it takes. A sign-in plan (the
+ * custodian gives its folder, `codex-home`) goes through `signIn`, which makes the session's
+ * environment for that folder (src/runner/codex-home.ts); without it, or for an adapter that
+ * doesn't take sign-ins (Claude's), the plan is refused. Rejects with the custodian's reason, or
+ * why the harness can't run on the plan.
  */
 export async function planCredentials(
   plan: string,
   ask: CustodianAsk,
   adapter: CustodyAdapter,
   harness: string,
+  signIn?: (folder: string) => Promise<Record<string, string>>,
 ): Promise<Record<string, Secret>> {
   const reply = await ask({ id: nextId++, type: "credentials", plan });
   if (!reply.ok) {
@@ -594,15 +615,21 @@ export async function planCredentials(
     throw new Error(`the custodian answered with something else than plan ${plan}'s credentials`);
   }
   if (!("token" in reply)) {
-    throw new Error(
-      `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}), for model calls: a session in ${harness} doesn't run on it`,
+    if (!takesPlan(adapter, { provider: reply.provider, kind: CODEX_HOME_KIND }) || !signIn) {
+      throw new Error(
+        `plan ${plan} is a Codex sign-in (${CODEX_HOME_KIND}); a session in ${harness} runs on ${adapter.provider} plans (${adapterKinds(adapter).join(", ")})`,
+      );
+    }
+    // No secret: where the sign-in is. Carried with the plan's credentials, as they are.
+    const env = await signIn(reply.codexHome);
+    return Object.fromEntries(
+      Object.entries(env).map(([name, value]) => [name, new Secret(value)]),
     );
   }
   const env = reply.provider === adapter.provider ? adapter.tokenEnv[reply.kind] : undefined;
   if (env === undefined) {
-    const kinds = Object.keys(adapter.tokenEnv).join(", ");
     throw new Error(
-      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${kinds})`,
+      `plan ${plan} is a ${reply.provider} ${reply.kind} plan; a session in ${harness} runs on ${adapter.provider} plans (${adapterKinds(adapter).join(", ")})`,
     );
   }
   return { [env]: new Secret(reply.token) };
