@@ -14332,9 +14332,20 @@ function inline(source, out2) {
         continue;
       }
     }
+    if (char === "!" && source[i + 1] === "[") {
+      const link = linkAt(source, i + 1);
+      const id = link === void 0 ? void 0 : EMOJI_URL.exec(link.url)?.[1];
+      if (link !== void 0 && id !== void 0 && CUSTOM_EMOJI_ID.test(id)) {
+        const start = out2.text.length;
+        out2.text += link.label;
+        out2.add("custom_emoji", start, { custom_emoji_id: id });
+        i = link.end;
+        continue;
+      }
+    }
     if (char === "[") {
       const link = linkAt(source, i);
-      if (link !== void 0) {
+      if (link !== void 0 && !EMOJI_URL.test(link.url)) {
         const start = out2.text.length;
         inline(link.label, out2);
         out2.add("text_link", start, { url: link.url });
@@ -14497,6 +14508,19 @@ function openTag(name, attributes, start) {
     }
     return { name, type: "spoiler", start, extra: {} };
   }
+  if (name === "tg-emoji") {
+    const id = attributes["emoji-id"] ?? "";
+    if (!CUSTOM_EMOJI_ID.test(id)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<tg-emoji> without an emoji-id of digits"
+      };
+    }
+    return { name, type: "custom_emoji", start, extra: { custom_emoji_id: id } };
+  }
   if (name === "blockquote" && "expandable" in attributes) {
     return { name, type: "expandable_blockquote", start, extra: {} };
   }
@@ -14532,11 +14556,13 @@ function decodeRef(ref) {
 function decodeAll(value) {
   return value.replace(/&([#a-zA-Z0-9]+);/g, (whole, ref) => decodeRef(ref) ?? whole);
 }
-var TEXT_FORMATS, FormatError, SAFE_URL, MARKERS, Builder, SIMPLE_TAGS, NAMED_REFS, VOID_TAGS;
+var TEXT_FORMATS, CUSTOM_EMOJI_ID, EMOJI_URL, FormatError, SAFE_URL, MARKERS, Builder, SIMPLE_TAGS, NAMED_REFS, VOID_TAGS;
 var init_format = __esm({
   "src/shared/format.ts"() {
     "use strict";
     TEXT_FORMATS = ["plain", "markdown", "html"];
+    CUSTOM_EMOJI_ID = /^[0-9]{1,20}$/;
+    EMOJI_URL = /^tg:\/\/emoji\?id=(.*)$/i;
     FormatError = class extends Error {
       static {
         __name(this, "FormatError");
@@ -20084,6 +20110,7 @@ var init_admin = __esm({
 var init_buttons = __esm({
   "src/shared/buttons.ts"() {
     "use strict";
+    init_format();
   }
 });
 

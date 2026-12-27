@@ -26578,6 +26578,8 @@ var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
+var CUSTOM_EMOJI_ID = /^[0-9]{1,20}$/;
+var EMOJI_URL = /^tg:\/\/emoji\?id=(.*)$/i;
 var FormatError = class extends Error {
   static {
     __name(this, "FormatError");
@@ -26698,9 +26700,20 @@ function inline(source, out) {
         continue;
       }
     }
+    if (char === "!" && source[i + 1] === "[") {
+      const link = linkAt(source, i + 1);
+      const id = link === void 0 ? void 0 : EMOJI_URL.exec(link.url)?.[1];
+      if (link !== void 0 && id !== void 0 && CUSTOM_EMOJI_ID.test(id)) {
+        const start = out.text.length;
+        out.text += link.label;
+        out.add("custom_emoji", start, { custom_emoji_id: id });
+        i = link.end;
+        continue;
+      }
+    }
     if (char === "[") {
       const link = linkAt(source, i);
-      if (link !== void 0) {
+      if (link !== void 0 && !EMOJI_URL.test(link.url)) {
         const start = out.text.length;
         inline(link.label, out);
         out.add("text_link", start, { url: link.url });
@@ -26883,6 +26896,19 @@ function openTag(name, attributes, start) {
       return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
     }
     return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "tg-emoji") {
+    const id = attributes["emoji-id"] ?? "";
+    if (!CUSTOM_EMOJI_ID.test(id)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<tg-emoji> without an emoji-id of digits"
+      };
+    }
+    return { name, type: "custom_emoji", start, extra: { custom_emoji_id: id } };
   }
   if (name === "blockquote" && "expandable" in attributes) {
     return { name, type: "expandable_blockquote", start, extra: {} };
@@ -27421,7 +27447,7 @@ function isReactionEmoji(emoji) {
   return REACTION_EMOJI.includes(emoji);
 }
 __name(isReactionEmoji, "isReactionEmoji");
-var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
+var CUSTOM_EMOJI_ID2 = /^\d{1,32}$/;
 
 // src/shared/paths.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -33001,6 +33027,24 @@ function parseButtonWho(value, what = "who") {
   return value;
 }
 __name(parseButtonWho, "parseButtonWho");
+var BUTTON_STYLES = ["danger", "success", "primary"];
+function parseButtonLook(button, where) {
+  const look = {};
+  if (button.icon !== void 0) {
+    if (typeof button.icon !== "string" || !CUSTOM_EMOJI_ID.test(button.icon)) {
+      throw new Error(`${where}: icon must be a custom emoji's id, its digits as text`);
+    }
+    look.icon = button.icon;
+  }
+  if (button.style !== void 0) {
+    if (typeof button.style !== "string" || !BUTTON_STYLES.includes(button.style)) {
+      throw new Error(`${where}: style must be ${BUTTON_STYLES.join(", ")}`);
+    }
+    look.style = button.style;
+  }
+  return look;
+}
+__name(parseButtonLook, "parseButtonLook");
 var BUTTON_LIMITS = {
   /** Buttons in one row. */
   perRow: 8,
@@ -33042,7 +33086,7 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known2 = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const known2 = ["text", "label", "toast", "reply", "who", "url", "copy", "app", "icon", "style"];
   const unknown = Object.keys(button).filter((key) => !known2.includes(key));
   if (button.approve !== void 0) {
     throw new Error(`${where}: Approve buttons are posted by the GitHub extension's post_approve`);
@@ -33051,6 +33095,7 @@ function parseButton(value, where) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text5 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const look = parseButtonLook(button, where);
   const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
     throw new Error(
@@ -33066,7 +33111,7 @@ function parseButton(value, where) {
     if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
       throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
     }
-    return { text: text5, app: button.app };
+    return { text: text5, app: button.app, ...look };
   }
   if (button.url !== void 0) {
     if (callbackOnly(button)) {
@@ -33076,7 +33121,7 @@ function parseButton(value, where) {
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
       throw new Error(`${where}: url must start with https:// or tg://`);
     }
-    return { text: text5, url };
+    return { text: text5, url, ...look };
   }
   if (button.copy !== void 0) {
     if (callbackOnly(button)) {
@@ -33084,7 +33129,11 @@ function parseButton(value, where) {
         `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
       );
     }
-    return { text: text5, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+    return {
+      text: text5,
+      copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy),
+      ...look
+    };
   }
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
@@ -33095,7 +33144,8 @@ function parseButton(value, where) {
     ...label !== void 0 && { label },
     ...toast !== void 0 && { toast },
     ...reply !== void 0 && { reply },
-    ...who !== void 0 && { who }
+    ...who !== void 0 && { who },
+    ...look
   };
 }
 __name(parseButton, "parseButton");
@@ -34135,6 +34185,7 @@ function parseSpawnSpec(value) {
 __name(parseSpawnSpec, "parseSpawnSpec");
 
 // src/shared/stickers.ts
+var STICKER_SET_TYPES = ["regular", "custom_emoji"];
 var PACK_OPS = [
   "create",
   "add",
@@ -34197,13 +34248,18 @@ function parseStickersAction(value) {
       if (userId !== void 0 && userId !== null && (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0)) {
         throw new Error("userId must be a Telegram user id");
       }
+      const type = map2.type;
+      if (type !== void 0 && type !== null && (typeof type !== "string" || !STICKER_SET_TYPES.includes(type))) {
+        throw new Error(`type must be ${STICKER_SET_TYPES.join(" or ")}`);
+      }
       return {
         kind,
         op: "create",
         name,
         title: title(map2),
         stickers: stickers.map(parseInput),
-        ...typeof userId === "number" && { userId }
+        ...typeof userId === "number" && { userId },
+        ...type === "custom_emoji" && { type: "custom_emoji" }
       };
     }
     case "add":
@@ -39212,7 +39268,7 @@ async function request(verb, sessionId) {
       }
       const chatId2 = integer("chat", values.chat);
       const custom = values["custom-emoji"];
-      if (custom !== void 0 && custom !== "" && !CUSTOM_EMOJI_ID.test(custom)) {
+      if (custom !== void 0 && custom !== "" && !CUSTOM_EMOJI_ID2.test(custom)) {
         throw new Error("--custom-emoji must be a custom emoji id (digits)");
       }
       if (custom !== void 0 && custom !== "" && values.emoji !== void 0 && values.emoji !== "") {

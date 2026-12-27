@@ -7547,6 +7547,8 @@ var MAX_CHANNEL_PAYLOAD = 64 * 1024;
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
+var CUSTOM_EMOJI_ID = /^[0-9]{1,20}$/;
+var EMOJI_URL = /^tg:\/\/emoji\?id=(.*)$/i;
 var FormatError = class extends Error {
   static {
     __name(this, "FormatError");
@@ -7667,9 +7669,20 @@ function inline(source, out) {
         continue;
       }
     }
+    if (char === "!" && source[i + 1] === "[") {
+      const link = linkAt(source, i + 1);
+      const id = link === void 0 ? void 0 : EMOJI_URL.exec(link.url)?.[1];
+      if (link !== void 0 && id !== void 0 && CUSTOM_EMOJI_ID.test(id)) {
+        const start = out.text.length;
+        out.text += link.label;
+        out.add("custom_emoji", start, { custom_emoji_id: id });
+        i = link.end;
+        continue;
+      }
+    }
     if (char === "[") {
       const link = linkAt(source, i);
-      if (link !== void 0) {
+      if (link !== void 0 && !EMOJI_URL.test(link.url)) {
         const start = out.text.length;
         inline(link.label, out);
         out.add("text_link", start, { url: link.url });
@@ -7852,6 +7865,19 @@ function openTag(name, attributes, start) {
       return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
     }
     return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "tg-emoji") {
+    const id = attributes["emoji-id"] ?? "";
+    if (!CUSTOM_EMOJI_ID.test(id)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<tg-emoji> without an emoji-id of digits"
+      };
+    }
+    return { name, type: "custom_emoji", start, extra: { custom_emoji_id: id } };
   }
   if (name === "blockquote" && "expandable" in attributes) {
     return { name, type: "expandable_blockquote", start, extra: {} };

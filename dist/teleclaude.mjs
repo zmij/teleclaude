@@ -24989,6 +24989,8 @@ var DEFAULT_GUARD_MAX_PER_MINUTE = 20;
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
+var CUSTOM_EMOJI_ID = /^[0-9]{1,20}$/;
+var EMOJI_URL = /^tg:\/\/emoji\?id=(.*)$/i;
 var FormatError = class extends Error {
   static {
     __name(this, "FormatError");
@@ -25109,9 +25111,20 @@ function inline(source, out) {
         continue;
       }
     }
+    if (char === "!" && source[i + 1] === "[") {
+      const link2 = linkAt(source, i + 1);
+      const id = link2 === void 0 ? void 0 : EMOJI_URL.exec(link2.url)?.[1];
+      if (link2 !== void 0 && id !== void 0 && CUSTOM_EMOJI_ID.test(id)) {
+        const start2 = out.text.length;
+        out.text += link2.label;
+        out.add("custom_emoji", start2, { custom_emoji_id: id });
+        i = link2.end;
+        continue;
+      }
+    }
     if (char === "[") {
       const link2 = linkAt(source, i);
-      if (link2 !== void 0) {
+      if (link2 !== void 0 && !EMOJI_URL.test(link2.url)) {
         const start2 = out.text.length;
         inline(link2.label, out);
         out.add("text_link", start2, { url: link2.url });
@@ -25294,6 +25307,19 @@ function openTag(name, attributes, start2) {
       return { name, type: "", start: start2, extra: {}, note: '<span> other than class="tg-spoiler"' };
     }
     return { name, type: "spoiler", start: start2, extra: {} };
+  }
+  if (name === "tg-emoji") {
+    const id = attributes["emoji-id"] ?? "";
+    if (!CUSTOM_EMOJI_ID.test(id)) {
+      return {
+        name,
+        type: "",
+        start: start2,
+        extra: {},
+        note: "<tg-emoji> without an emoji-id of digits"
+      };
+    }
+    return { name, type: "custom_emoji", start: start2, extra: { custom_emoji_id: id } };
   }
   if (name === "blockquote" && "expandable" in attributes) {
     return { name, type: "expandable_blockquote", start: start2, extra: {} };
@@ -39895,7 +39921,7 @@ var REPLY_TO_SCHEMA = {
 };
 var BUTTONS_SCHEMA = {
   type: "array",
-  description: `Buttons under the message: rows (top to bottom) of buttons (left to right), at most 8 per row and 100 in all. A button is {"text":"Yes","label":"yes"} (pressing it tells you the label; label defaults to the text; toast: a short notice shown to the presser), {"text":"Open PR","url":"https://\u2026"} (a link), {"text":"Copy","copy":"text to copy"}, or {"text":"Open board","app":"board"} (opens that Mini App: inside Telegram in a private chat; in a group a press sends the presser their own entry link). Only presses by people with access reach you; who:"owner" (on the message or one button) lets only the owner's presses through. Use them for quick choices from the person you are talking to; use a poll to collect several people's votes.`,
+  description: `Buttons under the message: rows (top to bottom) of buttons (left to right), at most 8 per row and 100 in all. A button is {"text":"Yes","label":"yes"} (pressing it tells you the label; label defaults to the text; toast: a short notice shown to the presser), {"text":"Open PR","url":"https://\u2026"} (a link), {"text":"Copy","copy":"text to copy"}, or {"text":"Open board","app":"board"} (opens that Mini App: inside Telegram in a private chat; in a group a press sends the presser their own entry link). Any button may have style ("danger" red, "success" green, "primary" blue) and icon (a custom emoji's id, digits as text, shown before the text: only for bots with a Fragment username, or when the bot's owner has Telegram Premium). Only presses by people with access reach you; who:"owner" (on the message or one button) lets only the owner's presses through. Use them for quick choices from the person you are talking to; use a poll to collect several people's votes.`,
   items: {
     type: "array",
     items: {
@@ -39908,7 +39934,9 @@ var BUTTONS_SCHEMA = {
         who: { type: "string", enum: ["owner", "access"] },
         url: { type: "string" },
         copy: { type: "string" },
-        app: { type: "string" }
+        app: { type: "string" },
+        icon: { type: "string", pattern: "^[0-9]{1,20}$" },
+        style: { type: "string", enum: ["danger", "success", "primary"] }
       },
       required: ["text"]
     }
@@ -43600,7 +43628,7 @@ var STICKER_CREATE_DEFINITION = {
 };
 var STICKER_PACK_DEFINITION = {
   name: "sticker_pack",
-  description: "Manage the bot's Telegram sticker sets (names end in _by_<bot>, added for you; sets belong to the owner unless user_id says otherwise). op: create (title and stickers), add, remove, move, replace, emoji, keywords, title, thumbnail, delete (the owner's call only), list (the sets the bot made), info (a set's stickers, 0-based positions), send (a set's sticker to a chat, as a reply with reply_to; the result has the sent message's id). A sticker is {path} or {message_id, chat_id?} with optional emoji (default \u{1F642}) and keywords: a 512 px PNG/WEBP, a WEBM video sticker, a received sticker, or any PNG/JPEG (fitted for you) or GIF/MP4 (encoded with ffmpeg).",
+  description: `Manage the bot's Telegram sticker sets (names end in _by_<bot>, added for you; sets belong to the owner unless user_id says otherwise). op: create (title and stickers), add, remove, move, replace, emoji, keywords, title, thumbnail, delete (the owner's call only), list (the sets the bot made), info (a set's stickers, 0-based positions), send (a set's sticker to a chat, as a reply with reply_to; the result has the sent message's id). A sticker is {path} or {message_id, chat_id?} with optional emoji (default \u{1F642}) and keywords: a 512 px PNG/WEBP, a WEBM video sticker, a TGS animation, a received sticker, or any PNG/JPEG (fitted for you) or GIF/MP4 (encoded with ffmpeg). type "custom_emoji" at create makes a custom emoji set: its emoji are 100\xD7100 (pictures fitted, videos encoded to a 100\xD7100 VP9 WebM), add and replace follow the set's type, and info lists each emoji's custom_emoji_id, for button icons (icon) and custom emoji in text (<tg-emoji emoji-id="\u2026">).`,
   inputSchema: {
     type: "object",
     properties: {
@@ -43651,6 +43679,11 @@ var STICKER_PACK_DEFINITION = {
       user_id: {
         type: "integer",
         description: "create: whose set it is (default the owner)."
+      },
+      type: {
+        type: "string",
+        enum: ["regular", "custom_emoji"],
+        description: "create: the set's kind (default regular)."
       },
       chat_id: { type: "integer", description: "send: the chat (default the latest one)." },
       thread_id: { type: "integer", description: "send: the topic." },
@@ -44347,10 +44380,12 @@ async function stickers(context, input, action) {
   const sets = outcome.sets ?? (outcome.set !== void 0 ? [outcome.set] : []);
   for (const set of sets) {
     lines.push(
-      `${set.name}: ${set.title} ${set.url}${set.count !== void 0 ? ` (${set.count})` : ""}`
+      `${set.name}: ${set.title} ${set.url}${set.count !== void 0 ? ` (${set.count})` : ""}` + (set.type === "custom_emoji" ? ", custom emoji" : "")
     );
     for (const sticker of set.stickers ?? []) {
-      lines.push(`  ${sticker.position}: ${sticker.emoji ?? ""}`);
+      lines.push(
+        `  ${sticker.position}: ${sticker.emoji ?? ""}` + (sticker.customEmojiId !== void 0 ? ` custom_emoji_id ${sticker.customEmojiId}` : "")
+      );
     }
   }
   if (outcome.replyFallback !== void 0) {
@@ -44414,7 +44449,7 @@ function stickerPackTool(context) {
         Object.assign(
           action,
           { title: input.title, stickers: entries },
-          compact6({ userId: input.user_id })
+          compact6({ userId: input.user_id, type: input.type })
         );
       } else if (op === "add" || op === "replace") {
         const entry = sticker(input.sticker);

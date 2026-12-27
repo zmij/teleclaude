@@ -201,6 +201,12 @@ plays by pressing its buttons.
   `media`, `edit`, `history` and `chatAction` are refused as in inline runs; its own data, `log`
   and `owner.send` work.
 - **The button's `toast`** is shown to whoever pressed it.
+- **`icon` and `style`** work on a card's buttons as on [any button](messages.md#buttons) (a custom
+  emoji's id; `danger`, `success` or `primary`), on links and `switchInline` buttons too, and so
+  do custom emoji in its text. They go with the markup Telegram keeps, not with the button's
+  token, so `tc.inline.editText` and `editMarkup` give them again with the new buttons. An inline
+  card is the poster's message sent through the bot, not the bot's own: Telegram shows the icon
+  and custom emoji there only for a bot that bought an extra username on Fragment.
 - **The run edits the card**: `tc.inline.editText(text, {format, buttons, removeButtons})` and
   `tc.inline.editMarkup(buttons)` (`null` takes the buttons off). Only that card, never another:
   there is no message to name. New callback buttons are pressable as the first ones. Telegram drops
@@ -237,6 +243,65 @@ or channel of yours with the bot in it). An `uploadStickerFile` id does not do h
 takes it for sticker sets only and refuses it in inline answers (`STICKER_DOCUMENT_INVALID`), so
 the old `sticker-stash: upload` is ignored with a warning, and stickers an older version stashed are
 forgotten on upgrade: a command stashes them again (`op: "list"` comes back empty).
+
+### Timers on a card
+
+A card's runs (a press, or its `inline-chosen` run) may set [timers](timers.md#timers-in-code)
+with `tc.timers.set({name, in | at, data, note})`, so the card changes by itself: a countdown, a
+result revealed when time is up. When one fires, the command runs again as kind `timer`, as you,
+for that card: no chat, `invocation.inline.inlineMessageId` and `result` the card's,
+`invocation.timer` the timer (with its `data`). It edits that card with `tc.inline.editText` /
+`editMarkup`, and no other; new buttons on it are the poster's, as the first ones. Chat calls
+are refused, as in a press. It may set the next timer.
+
+- Such a timer fires once (`in` or `at`); `cron` and `route` are refused.
+- The command's timers are shared by its runs, as always: put the card in the name
+  (`tick:<inlineMessageId>`) so each card has its own, and setting it again replaces it. A later
+  press can `tc.timers.cancel({name})` it, or list the command's timers.
+- Timers are kept in the bot's store, so a countdown goes on after a switchboard restart; a tick
+  that came due while it was down fires once when it is back, marked `late`.
+- Each fire is a run: a process of its own (starting Node.js with the SDK took about 20 ms and
+  50 MB on a Linux host), one of the bot's 8 runs at once, and a Telegram edit. A fire that comes while 8 runs are
+  going is not run, and a countdown that re-arms itself stops there. A tick every few seconds is
+  kinder to the bot and to Telegram's limits than one every second.
+
+```js
+const tick = (id) => `tick:${id}`;
+await run({
+  inline: async (tc) => {
+    await tc.inline.answer([
+      {
+        type: "article",
+        id: "duel",
+        title: "Duel",
+        text: "Ready?",
+        buttons: [[{ text: "Start", label: "start" }]],
+      },
+    ]);
+  },
+  button: async (tc) => {
+    const id = tc.invocation.inline.inlineMessageId;
+    if (tc.invocation.button.label === "stop") {
+      await tc.timers.cancel({ name: tick(id) }).catch(() => {}); // it may have fired already
+      await tc.inline.editText("Stopped.");
+      return;
+    }
+    await tc.inline.editText("⏳ 0:25", { buttons: [[{ text: "Stop", label: "stop" }]] });
+    await tc.timers.set({ name: tick(id), in: "5s", data: { left: 20 } });
+  },
+  timer: async (tc) => {
+    const { left } = tc.invocation.timer.data;
+    if (left > 0) {
+      await tc.inline.editText(`⏳ 0:${String(left).padStart(2, "0")}`, {
+        buttons: [[{ text: "Stop", label: "stop" }]],
+      });
+      await tc.timers.set({ name: tc.invocation.timer.name, in: "5s", data: { left: left - 5 } });
+    } else {
+      await tc.inline.editText("Time! 🎲 4");
+    }
+  },
+});
+```
 
 ## Mentions in groups
 

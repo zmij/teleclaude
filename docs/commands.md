@@ -241,7 +241,8 @@ proxy's `HTTPS_PROXY`, an API key) it now gets only by naming it in `env`.
 Everything a run does stays in the chat (and thread) it was run in.
 
 - `send(text, options)` and `reply(text, options)`: `format` (`plain`, `markdown`, `html`),
-  `buttons` (rows of `{text, label}` callback buttons, `{text, url}` or `{text, copy}`), `once`,
+  `buttons` (rows of `{text, label, toast}` callback buttons, `{text, url}` or `{text, copy}`,
+  any of them with `icon` and `style`: see [Buttons](messages.md#buttons)), `once`,
   `silent`, `ephemeral` (only the caller sees it, in groups), and for `send`, `reply` (`true` for
   the command's message, or a message id). Returns `{messages}`. With `topic` (a topic's name),
   see [Topics by name](#topics-by-name). `forceReply` (`true` or `{placeholder}`) makes the message
@@ -309,7 +310,12 @@ A failed call rejects with `CallFailed` and the switchboard's reason; the run go
 **Buttons.** A callback button a run sends belongs to its command: a press by someone with access
 (or, for a command open to anyone, by the person in their own private chat with the bot)
 runs the command again with `kind: "button"`, and never reaches the session. The press is answered
-(its `toast` shown) before the run starts. Link and copy buttons work as anywhere else.
+(its `toast` shown) before the run starts. Link and copy buttons work as anywhere else. Any
+button may have a colour (`style`: `danger`, `success` or `primary`) and an `icon`, a custom
+emoji's id shown before its text, such as one from the bot's
+[custom emoji set](stickers.md#custom-emoji-sets): button icons for a game on a public bot, say.
+Telegram's rule for when the icon shows is in [Buttons](messages.md#buttons). Texts take custom
+emoji too (`<tg-emoji emoji-id="…">` in `html`, `![🪨](tg://emoji?id=…)` in `markdown`).
 
 ### Dialogues
 
@@ -443,7 +449,9 @@ still gets every kind. `tc.inline.answer(results, {cacheTime, nextOffset})`:
     PNG or WebP, up to 10 MB, kept as it is);
   - `buttons` on any: rows of `{text, url}`, `{text, switchInline}` (starts another inline
     query in that chat, such as `"cat"`) or `{text, label?, toast?}` callback buttons, which make
-    the posted result a card (below);
+    the posted result a card (below); any of them may take `icon` (a custom emoji's id) and
+    `style` (`danger`, `success` or `primary`), which Telegram shows on a posted result only
+    for a bot with a Fragment username ([Interactive cards](inline.md#interactive-cards));
 - `cacheTime`: seconds this answer may be reused for the same person and query (default 0);
 - `nextOffset`: the next page, which the next run gets as `invocation.inline.offset`.
 
@@ -615,8 +623,12 @@ person behind it, in the chat (and topic) of the run that set it. `tc.invocation
 `late` and `recurring`. A timer run may make the calls a [job](jobs.md#what-a-job-may-do) may: no
 buttons, prompts or dialogues. `tc.timers.list()` and `tc.timers.cancel({id} or {name})` see the
 command's own timers only. A `route` hands the timer to a session or role instead, as a timer
-message. Each answers `{summary, timer, replaced, cancelled, timers}`. Not for inline or pick runs.
-[Timers](timers.md#timers-in-code) has the rest.
+message. Each answers `{summary, timer, replaced, cancelled, timers}`. Inline queries (kind
+`inline`) and pick runs set none, nor an `inline-chosen` run of a result without buttons. The runs
+of an [inline card](inline.md#timers-on-a-card) (a press on it, its `inline-chosen` run, and the
+timer runs of its timers) set one-shot timers (`in` or `at`; no `cron`, no `route`) for that card:
+the timer run has no chat, gets the card's `invocation.inline.inlineMessageId` and `result`, and
+edits that card. [Timers](timers.md#timers-in-code) has the rest.
 
 `tc.jobs` makes [jobs that run the program itself](jobs.md#from-a-program) on a schedule of their
 own, kept in the store: `create({name, schedule, timezone, chat, thread})`, `update`, `remove(name)`

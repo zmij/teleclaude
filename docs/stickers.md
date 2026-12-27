@@ -53,7 +53,7 @@ person must have started the bot).
 
 | op          | What it does                                                                                                  |
 | ----------- | ------------------------------------------------------------------------------------------------------------- |
-| `create`    | A new set: `title` and 1-50 `stickers`                                                                        |
+| `create`    | A new set: `title` and 1-50 `stickers`; `type: "custom_emoji"` for a [custom emoji set](#custom-emoji-sets)   |
 | `add`       | Adds a `sticker` at the end                                                                                   |
 | `remove`    | Removes the sticker at `position`                                                                             |
 | `move`      | Moves the sticker at `position` `to` a new place                                                              |
@@ -64,16 +64,18 @@ person must have started the bot).
 | `thumbnail` | Sets the set's thumbnail from `path` (fitted to 100×100), or clears it                                        |
 | `delete`    | Deletes the set: the owner's call only                                                                        |
 | `list`      | The sets the bot created, with their links                                                                    |
-| `info`      | A set's title, link and stickers, each by position and emoji                                                  |
+| `info`      | A set's title, link, type and stickers, each by position and emoji (and a custom emoji's `custom_emoji_id`)   |
 | `send`      | Sends the sticker at `position` to `chat_id` (default the latest chat), `thread_id`, as a reply to `reply_to` |
 
 A sticker for `create`, `add` and `replace` is `{path}` or `{message_id, chat_id?}`, with optional
 `emoji` (default 🙂) and `keywords`. It can be:
 
 - a sticker-ready file (a 512 px PNG or WebP, or a WebM video sticker);
+- a TGS animation (gzipped Lottie), checked against Telegram's rules: at most 64 KB, a 512×512
+  canvas, 60 fps, at most 3 seconds;
 - any PNG or JPEG, which is fitted to 512 px for you (the result notes it);
 - a GIF or short video, encoded as a video sticker (with ffmpeg);
-- a sticker someone sent, reused as it is. Animated (TGS) stickers can't be added.
+- a sticker someone sent, reused as it is (animated TGS ones too).
 
 `send` answers with the sent message's id. Its `reply_to` is a message id of that chat; without it
 the sticker replies to nothing. If that message is gone, the sticker still goes out, without the
@@ -82,6 +84,42 @@ reply link, and the result says so ([replies](messages.md#replies)).
 Positions start at 0, and negative ones count from the end (-1 is the last sticker). The bot keeps
 the names of the sets it created in its store (schema 35), because Telegram has no call to list
 them. The stickers themselves stay with Telegram.
+
+## Custom emoji sets
+
+A set made with `type: "custom_emoji"` holds custom emoji instead of stickers: small pictures
+used in text and as [button icons](#using-custom-emoji). Everything else works as for a sticker
+set; `add` and `replace` follow the set's type, so they need no `type`.
+
+An emoji is 100×100 (Telegram's size for custom emoji). A sticker for such a set can be:
+
+- a 100×100 PNG or WebP, used as it is;
+- any other PNG or JPEG, fitted into a transparent 100×100 square (the result notes it);
+- a WebM video that is already a custom emoji (100×100, VP9, no sound, at most 3 seconds and
+  256 KB), used as it is;
+- another WebM, a GIF or a short video, encoded with ffmpeg into a 100×100 VP9 WebM, padded with
+  transparency (the result notes why);
+- a TGS animation, checked as above: Telegram's TGS canvas is 512×512 for emoji too.
+
+A sticker someone sent is read and made to fit, but a TGS one goes as it is. An emoji set holds up
+to 200 emoji; a sticker set up to 120 stickers.
+
+`info` lists each emoji's `custom_emoji_id`, the id the rest of Telegram uses for it.
+
+### Using custom emoji
+
+- **In text:** with `format: html`, `<tg-emoji emoji-id="5368324170671202286">🪨</tg-emoji>`;
+  with `format: markdown`, `![🪨](tg://emoji?id=5368324170671202286)`, as Telegram's MarkdownV2
+  writes it. The plain emoji inside is shown where a custom emoji can't be (notifications, a
+  forward by someone without Premium). An id that isn't digits is left out, its emoji kept.
+- **On buttons:** a button's `icon` is a custom emoji's id, shown before its text; see
+  [buttons](messages.md#buttons).
+
+Telegram shows custom emoji in text and button icons only for **bots that bought an extra
+username on Fragment**, or **in messages the bot sends itself** to private chats, groups and
+supergroups **when the bot's owner has Telegram Premium**. An inline result is the poster's
+message, sent through the bot, so it may show the plain emoji and no icon unless the bot has a
+Fragment username.
 
 ## For code commands and apps
 

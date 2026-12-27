@@ -438,6 +438,17 @@ people (a two-player game on a public bot).
 - **Who may press:** the poster and people with access; with `presses: any`, anyone but bots. Each
   press is a run: the command's `rate` per presser, the bot's concurrent runs.
 - **Kept** for the bot's retention after their last use (an answer with them, or a press).
+- **Timers on a card.** A card's runs (a press, its `inline-chosen` run) may set one-shot timers
+  (`tc.timers.set`, `in` or `at`). The setter kept with the timer (the store's `timers.spec`, JSON)
+  names the card (`card`: its `inline_message_id`, poster and result), so no schema change was
+  needed and the timer outlives restarts as any other. Its run is kind `timer`, as the owner, with
+  no chat and the card's `inline.inlineMessageId` and `result`; it may make the card's calls
+  (edits of that card only, its new buttons the poster's) and set the next timer. Before it runs,
+  the card is checked to be still tied to the command and poster. Refused: `cron` (a recurring
+  timer for a card that may be gone; a run re-arms instead) and `route` (it is for the card, not a
+  session). Names stay per command; programs put the card's id in them. Timer runs skip the
+  command's `rate` but count toward the 8 runs at once; a fire refused for that is lost, which
+  stops a self-re-arming countdown.
 
 ## 8. Untrusted data and privacy
 
@@ -467,7 +478,7 @@ dance. It is out of scope here; its own design is [Guest mode](guest-mode.md).
 | 0. The switch        | [#189](https://github.com/zmij/teleclaude/pull/189): the owner-only `/inline` command (status, `on [placeholder]`, `off`) over `setMySettings` and `getMe`; then the same as a session tool. No queries answered yet.                                                                                                                                                                                          |
 | 1. Config and access | `inline:` parsing and validation; start-up settings from the config (placeholder, feedback); `inline_query` and `chosen_inline_result` in `allowed_updates`; access rules and the stranger answer; our cache; keyword matching, the optional menu and `discovery: triage`; `static`, `apps` (with `offer`), `stickers` handlers; live test of the results button outside private chats; docs `docs/inline.md`. |
 | 2. Code commands     | Invocation kinds `inline` and `inline-chosen`, `tc.inline.answer` and the edits, the 2.5 s deadline and cancellation, per-user run limits, the result types in section 7; /cat inline (section 3.3, examples repo): first a live test of `uploadStickerFile` file ids in sticker results; run durations in the logs.                                                                                           |
-| 2b. Cards            | **Done**: callback buttons and `thumbnail` on code commands' `article` results, presses on the posted cards (kind `button`, no chat, `presses: any`), `tc.inline.editText` / `editMarkup` in those runs and in `inline-chosen` runs (section 7.1).                                                                                                                                                             |
+| 2b. Cards            | **Done**: callback buttons and `thumbnail` on code commands' `article` results, presses on the posted cards (kind `button`, no chat, `presses: any`), `tc.inline.editText` / `editMarkup` in those runs and in `inline-chosen` runs, and timers set from them that edit the card (section 7.1).                                                                                                                |
 | 3. Deferred models   | **Deferred**, not planned (section 6).                                                                                                                                                                                                                                                                                                                                                                         |
 | later                | `switch_inline_query*` buttons in our own messages, guest queries ([Guest mode](guest-mode.md)), location, paid media.                                                                                                                                                                                                                                                                                         |
 

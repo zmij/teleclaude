@@ -33188,6 +33188,8 @@ __name(describeGuardRules, "describeGuardRules");
 
 // src/shared/format.ts
 var TEXT_FORMATS = ["plain", "markdown", "html"];
+var CUSTOM_EMOJI_ID = /^[0-9]{1,20}$/;
+var EMOJI_URL = /^tg:\/\/emoji\?id=(.*)$/i;
 var FormatError = class extends Error {
   static {
     __name(this, "FormatError");
@@ -33312,9 +33314,20 @@ function inline(source, out) {
         continue;
       }
     }
+    if (char === "!" && source[i + 1] === "[") {
+      const link = linkAt(source, i + 1);
+      const id = link === void 0 ? void 0 : EMOJI_URL.exec(link.url)?.[1];
+      if (link !== void 0 && id !== void 0 && CUSTOM_EMOJI_ID.test(id)) {
+        const start = out.text.length;
+        out.text += link.label;
+        out.add("custom_emoji", start, { custom_emoji_id: id });
+        i = link.end;
+        continue;
+      }
+    }
     if (char === "[") {
       const link = linkAt(source, i);
-      if (link !== void 0) {
+      if (link !== void 0 && !EMOJI_URL.test(link.url)) {
         const start = out.text.length;
         inline(link.label, out);
         out.add("text_link", start, { url: link.url });
@@ -33497,6 +33510,19 @@ function openTag(name, attributes, start) {
       return { name, type: "", start, extra: {}, note: '<span> other than class="tg-spoiler"' };
     }
     return { name, type: "spoiler", start, extra: {} };
+  }
+  if (name === "tg-emoji") {
+    const id = attributes["emoji-id"] ?? "";
+    if (!CUSTOM_EMOJI_ID.test(id)) {
+      return {
+        name,
+        type: "",
+        start,
+        extra: {},
+        note: "<tg-emoji> without an emoji-id of digits"
+      };
+    }
+    return { name, type: "custom_emoji", start, extra: { custom_emoji_id: id } };
   }
   if (name === "blockquote" && "expandable" in attributes) {
     return { name, type: "expandable_blockquote", start, extra: {} };
@@ -34216,7 +34242,7 @@ function reactionText(reaction) {
   return reaction.type;
 }
 __name(reactionText, "reactionText");
-var CUSTOM_EMOJI_ID = /^\d{1,32}$/;
+var CUSTOM_EMOJI_ID2 = /^\d{1,32}$/;
 var CUSTOM_PREFIX = "custom:";
 function customReaction(id) {
   return `${CUSTOM_PREFIX}${id}`;
@@ -34227,7 +34253,7 @@ function customEmojiIdOf(text9) {
     return void 0;
   }
   const id = text9.slice(CUSTOM_PREFIX.length);
-  return CUSTOM_EMOJI_ID.test(id) ? id : void 0;
+  return CUSTOM_EMOJI_ID2.test(id) ? id : void 0;
 }
 __name(customEmojiIdOf, "customEmojiIdOf");
 function describeReaction(text9, lookup) {
@@ -40586,6 +40612,31 @@ function parseButtonWho(value, what = "who") {
   return value;
 }
 __name(parseButtonWho, "parseButtonWho");
+var BUTTON_STYLES = ["danger", "success", "primary"];
+function parseButtonLook(button, where) {
+  const look = {};
+  if (button.icon !== void 0) {
+    if (typeof button.icon !== "string" || !CUSTOM_EMOJI_ID.test(button.icon)) {
+      throw new Error(`${where}: icon must be a custom emoji's id, its digits as text`);
+    }
+    look.icon = button.icon;
+  }
+  if (button.style !== void 0) {
+    if (typeof button.style !== "string" || !BUTTON_STYLES.includes(button.style)) {
+      throw new Error(`${where}: style must be ${BUTTON_STYLES.join(", ")}`);
+    }
+    look.style = button.style;
+  }
+  return look;
+}
+__name(parseButtonLook, "parseButtonLook");
+function buttonLookFields(look) {
+  return {
+    ...look.icon !== void 0 && { icon_custom_emoji_id: look.icon },
+    ...look.style !== void 0 && { style: look.style }
+  };
+}
+__name(buttonLookFields, "buttonLookFields");
 var BUTTON_LIMITS = {
   /** Buttons in one row. */
   perRow: 8,
@@ -40627,7 +40678,7 @@ function parseButton(value, where) {
     throw new Error(`${where} must be an object with a text`);
   }
   const button = value;
-  const known2 = ["text", "label", "toast", "reply", "who", "url", "copy", "app"];
+  const known2 = ["text", "label", "toast", "reply", "who", "url", "copy", "app", "icon", "style"];
   const unknown = Object.keys(button).filter((key) => !known2.includes(key));
   if (button.approve !== void 0) {
     throw new Error(`${where}: Approve buttons are posted by the GitHub extension's post_approve`);
@@ -40636,6 +40687,7 @@ function parseButton(value, where) {
     throw new Error(`${where}: unknown field(s) ${unknown.join(", ")}`);
   }
   const text9 = textField(button.text, `${where} text`, BUTTON_LIMITS.text);
+  const look = parseButtonLook(button, where);
   const kinds = ["url", "copy", "app"].filter((key) => button[key] !== void 0);
   if (kinds.length > 1) {
     throw new Error(
@@ -40651,7 +40703,7 @@ function parseButton(value, where) {
     if (typeof button.app !== "string" || !APP_ID2.test(button.app)) {
       throw new Error(`${where}: app must be an app's id (3-40 of a-z, 0-9 and -)`);
     }
-    return { text: text9, app: button.app };
+    return { text: text9, app: button.app, ...look };
   }
   if (button.url !== void 0) {
     if (callbackOnly(button)) {
@@ -40661,7 +40713,7 @@ function parseButton(value, where) {
     if (!/^(https:\/\/|tg:\/\/)/i.test(url)) {
       throw new Error(`${where}: url must start with https:// or tg://`);
     }
-    return { text: text9, url };
+    return { text: text9, url, ...look };
   }
   if (button.copy !== void 0) {
     if (callbackOnly(button)) {
@@ -40669,7 +40721,11 @@ function parseButton(value, where) {
         `${where}: label, toast, reply and who are for callback buttons, not copy buttons`
       );
     }
-    return { text: text9, copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy) };
+    return {
+      text: text9,
+      copy: textField(button.copy, `${where} copy`, BUTTON_LIMITS.copy),
+      ...look
+    };
   }
   const label = button.label === void 0 ? void 0 : textField(button.label, `${where} label`, BUTTON_LIMITS.label);
   const toast = button.toast === void 0 ? void 0 : textField(button.toast, `${where} toast`, BUTTON_LIMITS.toast);
@@ -40680,7 +40736,8 @@ function parseButton(value, where) {
     ...label !== void 0 && { label },
     ...toast !== void 0 && { toast },
     ...reply !== void 0 && { reply },
-    ...who2 !== void 0 && { who: who2 }
+    ...who2 !== void 0 && { who: who2 },
+    ...look
   };
 }
 __name(parseButton, "parseButton");
@@ -42399,6 +42456,7 @@ function parseSpawnControlAnswer(value) {
 __name(parseSpawnControlAnswer, "parseSpawnControlAnswer");
 
 // src/shared/stickers.ts
+var STICKER_SET_TYPES = ["regular", "custom_emoji"];
 var PACK_OPS = [
   "create",
   "add",
@@ -42461,13 +42519,18 @@ function parseStickersAction(value) {
       if (userId !== void 0 && userId !== null && (typeof userId !== "number" || !Number.isSafeInteger(userId) || userId <= 0)) {
         throw new Error("userId must be a Telegram user id");
       }
+      const type = map2.type;
+      if (type !== void 0 && type !== null && (typeof type !== "string" || !STICKER_SET_TYPES.includes(type))) {
+        throw new Error(`type must be ${STICKER_SET_TYPES.join(" or ")}`);
+      }
       return {
         kind,
         op: "create",
         name,
         title: title(map2),
         stickers: stickers.map(parseInput),
-        ...typeof userId === "number" && { userId }
+        ...typeof userId === "number" && { userId },
+        ...type === "custom_emoji" && { type: "custom_emoji" }
       };
     }
     case "add":
@@ -44785,7 +44848,7 @@ function parseRequestKind(record4) {
         );
       }
       const customEmojiId = record4.customEmojiId;
-      if (customEmojiId !== void 0 && (typeof customEmojiId !== "string" || !CUSTOM_EMOJI_ID.test(customEmojiId))) {
+      if (customEmojiId !== void 0 && (typeof customEmojiId !== "string" || !CUSTOM_EMOJI_ID2.test(customEmojiId))) {
         throw new ProtocolError("customEmojiId must be a custom emoji id (digits)");
       }
       if (emoji !== void 0 && customEmojiId !== void 0) {
@@ -61023,12 +61086,20 @@ function jobRunName(job) {
 __name(jobRunName, "jobRunName");
 function timerSetterOf(name, target) {
   const job = name.startsWith("job-");
+  const card = target.card;
   return {
     kind: "code",
     program: job ? "job" : "command",
     name: job ? name.slice("job-".length) : name,
     chatId: target.chatId,
-    ...target.threadId !== void 0 && { threadId: target.threadId }
+    ...target.threadId !== void 0 && { threadId: target.threadId },
+    ...card !== void 0 && {
+      card: {
+        inlineMessageId: card.inlineMessageId,
+        poster: card.poster,
+        ...card.result !== void 0 && { result: card.result }
+      }
+    }
   };
 }
 __name(timerSetterOf, "timerSetterOf");
@@ -61342,10 +61413,42 @@ var CodeCommands = class {
   /**
    * A timer a program set fired (docs/timers.md#timers-in-code): the program
    * runs again, as kind timer, like a job: as the owner, in the chat (and
-   * topic) of the run that set it, with no person behind it.
+   * topic) of the run that set it, with no person behind it. One set from a
+   * run of an inline card runs for that card instead, with no chat: it may
+   * edit the card, as the card's runs may (docs/inline.md#timers-on-a-card).
    */
   timer(setter, spec, timer, chatType) {
     const runName = setter.program === "job" ? jobRunName(setter.name) : setter.name;
+    const card = setter.card;
+    if (card !== void 0) {
+      return this.run(
+        runName,
+        spec,
+        {
+          kind: "timer",
+          args: "",
+          user: { id: this.#deps.ownerId, access: "owner" },
+          inline: {
+            query: "",
+            inlineMessageId: card.inlineMessageId,
+            ...card.result !== void 0 && { result: card.result }
+          },
+          timer
+        },
+        {
+          chatId: 0,
+          threadId: void 0,
+          userId: this.#deps.ownerId,
+          replyToEphemeral: void 0,
+          card: {
+            inlineMessageId: card.inlineMessageId,
+            poster: card.poster,
+            ...card.result !== void 0 && { result: card.result }
+          }
+        },
+        { system: true, by: `timer ${timer.name ?? timer.id}` }
+      );
+    }
     return this.run(
       runName,
       spec,
@@ -61835,10 +61938,15 @@ var CodeCommands = class {
     }
     const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen" || target.card !== void 0;
     if (inlineRun) {
-      if (!INLINE_RUN_CALLS.includes(call) || call === "send" && args.to !== "owner" || call === "stickers" && args.op === "send") {
+      if (call === "timer" && target.card === void 0) {
+        throw new CallError(
+          "timer is not for inline runs but those of a posted card: a press on one, or an inline-chosen run of a result with buttons"
+        );
+      }
+      if (!INLINE_RUN_CALLS.includes(call) && call !== "timer" || call === "send" && args.to !== "owner" || call === "stickers" && args.op === "send") {
         const what = call === "send" ? "send (but to the owner)" : call === "stickers" ? "a sticker send" : call;
         throw new CallError(
-          invocation.kind === "button" ? `${what} is not for presses on an inline card: it names no chat` : `${what} is not for inline runs: a query names no chat`
+          invocation.kind === "button" ? `${what} is not for presses on an inline card: it names no chat` : invocation.kind === "timer" ? `${what} is not for an inline card's timer runs: it names no chat` : `${what} is not for inline runs: a query names no chat`
         );
       }
     }
@@ -61853,10 +61961,10 @@ var CodeCommands = class {
     }
     if (invocation.kind === "job" || invocation.kind === "timer") {
       const runs = invocation.kind === "job" ? "jobs" : "timer runs";
-      if (!JOB_RUN_CALLS.includes(call)) {
+      if (target.card === void 0 && !JOB_RUN_CALLS.includes(call)) {
         throw new CallError(`${call} is not for ${runs}: no person started the run`);
       }
-      for (const key of ["buttons", "forceReply", "ephemeral"]) {
+      for (const key of call === "inline" ? [] : ["buttons", "forceReply", "ephemeral"]) {
         if (args[key] !== void 0 && args[key] !== false) {
           throw new CallError(`${key} is not for ${runs}: no person started the run`);
         }
@@ -63004,6 +63112,12 @@ function inlineButtonsOf(value, where, mint) {
       const at = `${where}[${r}][${b}]`;
       const map2 = button ?? {};
       const text9 = requireText(map2.text, `${at}.text`, 64);
+      let look;
+      try {
+        look = buttonLookFields(parseButtonLook(map2, at));
+      } catch (error2) {
+        throw new CallError(error2.message);
+      }
       if (typeof map2.url === "string" && map2.switchInline === void 0) {
         let ok = false;
         try {
@@ -63014,13 +63128,13 @@ function inlineButtonsOf(value, where, mint) {
         if (!ok) {
           throw new CallError(`${at}.url must be an http(s) or tg: link`);
         }
-        return { text: text9, url: map2.url };
+        return { text: text9, url: map2.url, ...look };
       }
       if (typeof map2.switchInline === "string" && map2.url === void 0) {
         if (map2.switchInline.length > 256) {
           throw new CallError(`${at}.switchInline must be at most 256 characters`);
         }
-        return { text: text9, switch_inline_query_current_chat: map2.switchInline };
+        return { text: text9, switch_inline_query_current_chat: map2.switchInline, ...look };
       }
       if (map2.url !== void 0 || map2.switchInline !== void 0 || map2.app !== void 0 || map2.copy !== void 0) {
         throw new CallError(
@@ -63040,7 +63154,8 @@ function inlineButtonsOf(value, where, mint) {
       }
       return {
         text: text9,
-        callback_data: mint({ label, text: text9, ...toast !== void 0 && { toast } })
+        callback_data: mint({ label, text: text9, ...toast !== void 0 && { toast } }),
+        ...look
       };
     });
   });
@@ -94980,6 +95095,18 @@ var SwitchboardServer = class {
     switch (args.op) {
       case "set": {
         const { spec, data } = parseCodeTimerSpec(args.timer);
+        if (setter.card !== void 0) {
+          if (spec.cron !== void 0) {
+            throw new TimerError(
+              "a timer set from an inline card's run fires once (in or at), not on a cron schedule: set the next one from its run"
+            );
+          }
+          if (spec.route !== void 0) {
+            throw new TimerError(
+              "a timer set from an inline card's run takes no route: it runs the program again for the card"
+            );
+          }
+        }
         const route2 = this.#timerRoute(void 0, spec.route);
         if (typeof route2 === "string") {
           throw new TimerError(route2);
@@ -99243,6 +99370,224 @@ import { lstat as lstat9, mkdtemp as mkdtemp3, readFile as readFile12, rm as rm1
 import { tmpdir as tmpdir4 } from "node:os";
 import path28 from "node:path";
 
+// src/switchboard/sticker-files.ts
+import { gunzipSync } from "node:zlib";
+var SEGMENT = 408125543;
+var INFO = 357149030;
+var TRACKS = 374648427;
+var TRACK_ENTRY = 174;
+var VIDEO = 224;
+var CLUSTER = 524531317;
+var TIMECODE_SCALE = 2807729;
+var DURATION = 17545;
+var CODEC_ID = 134;
+var TRACK_TYPE = 131;
+var PIXEL_WIDTH = 176;
+var PIXEL_HEIGHT = 186;
+var EBML = 440786851;
+var MASTERS = /* @__PURE__ */ new Set([SEGMENT, INFO, TRACKS, TRACK_ENTRY, VIDEO]);
+function probeWebm(bytes2) {
+  const b = Buffer.from(bytes2.buffer, bytes2.byteOffset, bytes2.byteLength);
+  if (b.length < 4 || b.readUInt32BE(0) !== EBML) {
+    return void 0;
+  }
+  const info2 = { audio: false };
+  let scale = 1e6;
+  let duration2;
+  let track;
+  const endTrack = /* @__PURE__ */ __name(() => {
+    if (track?.type === 2) {
+      info2.audio = true;
+    }
+    if (track?.type === 1 && info2.codec === void 0) {
+      if (track.codec !== void 0) {
+        info2.codec = track.codec;
+      }
+      if (track.width !== void 0) {
+        info2.width = track.width;
+      }
+      if (track.height !== void 0) {
+        info2.height = track.height;
+      }
+    }
+    track = void 0;
+  }, "endTrack");
+  const ends = [];
+  let at = 0;
+  let steps = 0;
+  while (at < b.length && steps++ < 1e4) {
+    while (ends.length > 0 && at >= ends.at(-1).end) {
+      if (ends.pop().id === TRACK_ENTRY) {
+        endTrack();
+      }
+    }
+    const id = readId(b, at);
+    if (id === void 0) {
+      break;
+    }
+    const size = readSize(b, at + id.length);
+    if (size === void 0) {
+      break;
+    }
+    const start = at + id.length + size.length;
+    const parentEnd = ends.at(-1)?.end ?? b.length;
+    const end = size.value === void 0 ? parentEnd : Math.min(start + size.value, parentEnd);
+    if (id.value === CLUSTER) {
+      break;
+    }
+    if (MASTERS.has(id.value)) {
+      if (id.value === TRACK_ENTRY) {
+        endTrack();
+        track = {};
+      }
+      ends.push({ id: id.value, end });
+      at = start;
+      continue;
+    }
+    const data = b.subarray(start, end);
+    switch (id.value) {
+      case TIMECODE_SCALE:
+        scale = readUint(data) ?? scale;
+        break;
+      case DURATION:
+        duration2 = data.length === 4 ? data.readFloatBE(0) : data.length === 8 ? data.readDoubleBE(0) : 0;
+        break;
+      case CODEC_ID:
+        if (track !== void 0) {
+          track.codec = data.toString("latin1").replace(/\0+$/, "");
+        }
+        break;
+      case TRACK_TYPE:
+        if (track !== void 0) {
+          track.type = readUint(data);
+        }
+        break;
+      case PIXEL_WIDTH:
+        if (track !== void 0) {
+          track.width = readUint(data);
+        }
+        break;
+      case PIXEL_HEIGHT:
+        if (track !== void 0) {
+          track.height = readUint(data);
+        }
+        break;
+    }
+    at = end;
+  }
+  if (ends.some((open11) => open11.id === TRACK_ENTRY)) {
+    endTrack();
+  }
+  if (duration2 !== void 0 && Number.isFinite(duration2) && duration2 > 0) {
+    info2.seconds = duration2 * scale / 1e9;
+  }
+  return info2;
+}
+__name(probeWebm, "probeWebm");
+function readId(b, at) {
+  const first = b[at];
+  if (first === void 0 || first === 0) {
+    return void 0;
+  }
+  const length = Math.clz32(first) - 23;
+  if (length > 4 || at + length > b.length) {
+    return void 0;
+  }
+  return { value: b.readUIntBE(at, length), length };
+}
+__name(readId, "readId");
+function readSize(b, at) {
+  const first = b[at];
+  if (first === void 0 || first === 0) {
+    return void 0;
+  }
+  const length = Math.clz32(first) - 23;
+  if (at + length > b.length) {
+    return void 0;
+  }
+  let value = first & 255 >> length;
+  let unknown = value === 255 >> length;
+  for (let i = 1; i < length; i++) {
+    const byte = b[at + i];
+    unknown &&= byte === 255;
+    value = value * 256 + byte;
+  }
+  return { value: unknown || !Number.isSafeInteger(value) ? void 0 : value, length };
+}
+__name(readSize, "readSize");
+function readUint(data) {
+  if (data.length < 1 || data.length > 6) {
+    return void 0;
+  }
+  return data.readUIntBE(0, data.length);
+}
+__name(readUint, "readUint");
+function webmEmojiProblem(bytes2, side, maxBytes, maxSeconds) {
+  const info2 = probeWebm(bytes2);
+  if (info2 === void 0) {
+    return "it isn't a WebM video";
+  }
+  if (info2.width !== side || info2.height !== side) {
+    return `it is ${info2.width ?? "?"}\xD7${info2.height ?? "?"}, not ${side}\xD7${side}`;
+  }
+  if (info2.codec !== "V_VP9") {
+    return `its codec is ${info2.codec ?? "unknown"}, not VP9`;
+  }
+  if (info2.audio) {
+    return "it has sound";
+  }
+  if (info2.seconds !== void 0 && info2.seconds > maxSeconds) {
+    return `it lasts ${info2.seconds.toFixed(1)} s, more than ${maxSeconds}`;
+  }
+  if (bytes2.length > maxBytes) {
+    return `it is ${Math.ceil(bytes2.length / 1024)} KB, more than ${maxBytes / 1024}`;
+  }
+  return void 0;
+}
+__name(webmEmojiProblem, "webmEmojiProblem");
+var MAX_TGS_BYTES = 64 * 1024;
+var TGS_SIDE = 512;
+var TGS_FPS = 60;
+var MAX_TGS_SECONDS = 3;
+var MAX_LOTTIE_BYTES = 8 * 1024 * 1024;
+function isGzip(bytes2) {
+  return bytes2.length >= 2 && bytes2[0] === 31 && bytes2[1] === 139;
+}
+__name(isGzip, "isGzip");
+function checkTgs(bytes2) {
+  if (!isGzip(bytes2)) {
+    throw new Error("a TGS animation is a gzipped Lottie file");
+  }
+  if (bytes2.length > MAX_TGS_BYTES) {
+    throw new Error(
+      `the TGS animation is ${Math.ceil(bytes2.length / 1024)} KB; Telegram takes at most 64 KB`
+    );
+  }
+  let lottie;
+  try {
+    const json2 = gunzipSync(bytes2, { maxOutputLength: MAX_LOTTIE_BYTES }).toString("utf8");
+    lottie = JSON.parse(json2);
+  } catch (error2) {
+    throw new Error(`the TGS animation can't be read: ${error2.message}`);
+  }
+  const { w, h, fr, ip, op } = lottie;
+  if (typeof w !== "number" || typeof h !== "number" || w !== TGS_SIDE || h !== TGS_SIDE) {
+    throw new Error(`a TGS animation's canvas is ${TGS_SIDE}\xD7${TGS_SIDE}, not ${w}\xD7${h}`);
+  }
+  if (fr !== TGS_FPS) {
+    throw new Error(`a TGS animation runs at ${TGS_FPS} fps, not ${String(fr)}`);
+  }
+  if (typeof ip !== "number" || typeof op !== "number" || op <= ip) {
+    throw new Error("the TGS animation has no frames (ip, op)");
+  }
+  if ((op - ip) / TGS_FPS > MAX_TGS_SECONDS) {
+    throw new Error(
+      `the TGS animation lasts ${((op - ip) / TGS_FPS).toFixed(1)} s; Telegram takes at most ${MAX_TGS_SECONDS}`
+    );
+  }
+}
+__name(checkTgs, "checkTgs");
+
 // src/switchboard/video-sticker.ts
 import { execFile as execFile4 } from "node:child_process";
 import { stat as stat14 } from "node:fs/promises";
@@ -99262,8 +99607,10 @@ function sniffVideo(bytes2) {
   return void 0;
 }
 __name(sniffVideo, "sniffVideo");
+var EMOJI_VIDEO_SIDE = 100;
 function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg") {
-  return (input, output, bitrate) => new Promise((resolve2, reject) => {
+  return (input, output, bitrate, square) => new Promise((resolve2, reject) => {
+    const scale = square === void 0 ? "scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)':flags=lanczos" : `scale=${square}:${square}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${square}:${square}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`;
     const args = [
       "-hide_banner",
       "-loglevel",
@@ -99277,7 +99624,7 @@ function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg") {
       String(MAX_VIDEO_STICKER_SECONDS),
       "-an",
       "-vf",
-      "fps=30,scale='if(gte(iw,ih),512,-2)':'if(gte(iw,ih),-2,512)':flags=lanczos",
+      `fps=30,${scale}`,
       "-c:v",
       "libvpx-vp9",
       "-pix_fmt",
@@ -99318,9 +99665,9 @@ function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg") {
   });
 }
 __name(ffmpegEncoder, "ffmpegEncoder");
-async function encodeVideoSticker(encoder, input, output) {
+async function encodeVideoSticker(encoder, input, output, square) {
   for (const bitrate of [600, 400, 250, 150, 90]) {
-    await encoder(input, output, bitrate);
+    await encoder(input, output, bitrate, square);
     const size = (await stat14(output)).size;
     if (size <= MAX_VIDEO_STICKER_BYTES) {
       return size;
@@ -99337,6 +99684,7 @@ var STICKER_SIDE = 512;
 var MAX_STICKER_BYTES = 512 * 1024;
 var THUMBNAIL_SIDE = 100;
 var MAX_THUMBNAIL_BYTES = 128 * 1024;
+var EMOJI_SIDE = EMOJI_VIDEO_SIDE;
 var DEFAULT_EMOJI = ["\u{1F642}"];
 var STASH_PHOTO_TYPES = [".jpg", ".jpeg", ".png", ".webp"];
 var MAX_STASH_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -99376,16 +99724,20 @@ var StickerService = class {
       case "create":
         return this.#withTemp(async (temp) => {
           const ownerId = action.userId ?? this.#o.ownerId;
+          const emoji = action.type === "custom_emoji";
           const notes = [];
           const stickers = [];
           for (const input of action.stickers) {
-            stickers.push(await this.#inputSticker(input, temp, notes));
+            stickers.push(
+              await this.#inputSticker(input, temp, notes, emoji ? "emoji" : "sticker")
+            );
           }
           await this.#call("createNewStickerSet", {
             user_id: ownerId,
             name,
             title: action.title,
-            stickers
+            stickers,
+            ...emoji && { sticker_type: "custom_emoji" }
           });
           this.#o.store.add({ name, title: action.title, ownerId, createdAt: this.#now() });
           const set = await this.#view(name);
@@ -99401,7 +99753,7 @@ var StickerService = class {
           await this.#call("addStickerToSet", {
             user_id: this.#ownerOf(name),
             name,
-            sticker: await this.#inputSticker(action.sticker, temp, notes)
+            sticker: await this.#inputSticker(action.sticker, temp, notes, await this.#useOf(name))
           });
           const set = await this.#view(name);
           return {
@@ -99437,7 +99789,7 @@ var StickerService = class {
             user_id: this.#ownerOf(name),
             name,
             old_sticker: old.file_id,
-            sticker: await this.#inputSticker(action.sticker, temp, notes)
+            sticker: await this.#inputSticker(action.sticker, temp, notes, await this.#useOf(name))
           });
           return {
             summary: `replaced sticker ${action.position}`,
@@ -99565,16 +99917,20 @@ var StickerService = class {
       if (!("localFile" in prepared)) {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
+      if (prepared.format === "animated") {
+        throw new Error("a stashed sticker is a static or video one, not a TGS animation");
+      }
+      const format = prepared.format;
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
       const id = randomBytes28(9).toString("base64url");
       stash.store.add({
         id,
         command,
         fileId,
-        format: prepared.format,
+        format,
         createdAt: (this.#o.now ?? Date.now)()
       });
-      return { id, format: prepared.format, notes };
+      return { id, format, notes };
     });
   }
   /** Drops a command's stashed sticker; false when it had none by that id. */
@@ -99690,21 +100046,28 @@ var StickerService = class {
       };
     });
   }
-  /** A GIF or video, written to a temporary file, encoded as a video sticker; returns its path. */
-  async #video(bytes2, format, temp) {
+  /**
+   * A GIF or video, written to a temporary file, encoded as a video sticker
+   * (with `square`, a custom emoji of that side); returns its path.
+   */
+  async #video(bytes2, format, temp, square) {
     const input = path28.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
     const output = path28.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
     await writeFile6(input, bytes2);
-    await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
+    await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output, square);
     return output;
+  }
+  /** What a set's new stickers are made into: custom emoji for an emoji set, else stickers. */
+  async #useOf(name) {
+    return (await this.#set(name)).sticker_type === "custom_emoji" ? "emoji" : "sticker";
   }
   async #info(name) {
     const set = await this.#view(name);
     return { summary: `${set.title}: ${set.count} sticker(s), ${set.url}`, set };
   }
   /** The InputSticker for a set call. */
-  async #inputSticker(input, temp, notes) {
-    const prepared = await this.#prepare(input.source, temp, notes, "sticker");
+  async #inputSticker(input, temp, notes, use) {
+    const prepared = await this.#prepare(input.source, temp, notes, use);
     return {
       sticker: "fileId" in prepared ? prepared.fileId : { localFile: prepared.localFile },
       format: prepared.format,
@@ -99713,24 +100076,56 @@ var StickerService = class {
     };
   }
   /**
-   * A picture as Telegram takes it for a sticker (512 on its longest side)
-   * or a thumbnail (100×100): a received sticker by its file id; a file that
-   * already fits as it is; a PNG or JPEG converted to fit, or a GIF or video
-   * encoded as a video sticker (noted).
+   * A picture as Telegram takes it for a sticker (512 on its longest side),
+   * a custom emoji or a thumbnail (100×100): a received sticker by its file
+   * id (an emoji's is read and made to fit, but for TGS); a TGS animation,
+   * checked; a file that already fits as it is; a PNG or JPEG converted to
+   * fit, or a GIF or video encoded as a video sticker (noted).
    */
   async #prepare(source, temp, notes, use) {
     if ("messageId" in source) {
       const media = this.#media(source);
-      if (media.kind === "sticker" && use === "sticker") {
+      if (media.kind === "sticker" && use !== "thumbnail") {
         if (media.mime === "application/x-tgsticker") {
-          throw new Error("animated (TGS) stickers can't be added: only static and video ones");
+          return { fileId: media.fileId, format: "animated" };
         }
-        return { fileId: media.fileId, format: media.mime === "video/webm" ? "video" : "static" };
+        if (use === "sticker") {
+          return {
+            fileId: media.fileId,
+            format: media.mime === "video/webm" ? "video" : "static"
+          };
+        }
       }
     }
     const bytes2 = await this.#read(source, temp);
     const file = path28.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
+    if (isGzip(bytes2)) {
+      if (use === "thumbnail") {
+        throw new Error("a set's thumbnail here is a picture (PNG or JPEG), not a TGS animation");
+      }
+      checkTgs(bytes2);
+      await writeFile6(`${file}.tgs`, bytes2);
+      return { localFile: `${file}.tgs`, format: "animated" };
+    }
     const video = sniffVideo(bytes2);
+    if (use === "emoji" && video !== void 0) {
+      const problem = video === "webm" ? webmEmojiProblem(bytes2, EMOJI_SIDE, MAX_VIDEO_STICKER_BYTES, MAX_VIDEO_STICKER_SECONDS) : `it is a ${video.toUpperCase()}`;
+      if (problem === void 0) {
+        await writeFile6(`${file}.webm`, bytes2);
+        return { localFile: `${file}.webm`, format: "video" };
+      }
+      try {
+        const encoded = await this.#video(bytes2, video, temp, EMOJI_SIDE);
+        notes.push(
+          `encoded a ${video.toUpperCase()} as a ${EMOJI_SIDE}\xD7${EMOJI_SIDE} WebM custom emoji (${problem})`
+        );
+        return { localFile: encoded, format: "video" };
+      } catch (error2) {
+        throw new Error(
+          `the ${video.toUpperCase()} won't do as a custom emoji as it is (${problem}), and re-encoding failed: ${error2.message}`
+        );
+      }
+    }
     if (video === "webm" && bytes2.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)) {
       await writeFile6(`${file}.webm`, bytes2);
       return { localFile: `${file}.webm`, format: "video" };
@@ -99743,7 +100138,7 @@ var StickerService = class {
       return { localFile: await this.#video(bytes2, video, temp), format: "video" };
     }
     const header = sniff(bytes2);
-    const fits = header !== void 0 && (header.format === "png" || header.format === "webp") && (use === "sticker" ? Math.max(header.width, header.height) === STICKER_SIDE && bytes2.length <= MAX_STICKER_BYTES : header.width === THUMBNAIL_SIDE && header.height === THUMBNAIL_SIDE && bytes2.length <= MAX_THUMBNAIL_BYTES);
+    const fits = header !== void 0 && (header.format === "png" || header.format === "webp") && (use === "sticker" ? Math.max(header.width, header.height) === STICKER_SIDE && bytes2.length <= MAX_STICKER_BYTES : use === "emoji" ? header.width === EMOJI_SIDE && header.height === EMOJI_SIDE && bytes2.length <= MAX_STICKER_BYTES : header.width === THUMBNAIL_SIDE && header.height === THUMBNAIL_SIDE && bytes2.length <= MAX_THUMBNAIL_BYTES);
     if (fits) {
       const name = `${file}.${header.format}`;
       await writeFile6(name, bytes2);
@@ -99798,10 +100193,14 @@ var StickerService = class {
       title: set.title,
       url: setUrl(set.name),
       count: set.stickers.length,
+      ...typeof set.sticker_type === "string" && { type: set.sticker_type },
       stickers: set.stickers.map((sticker, position) => ({
         position,
         fileUniqueId: sticker.file_unique_id,
-        ...sticker.emoji !== void 0 && { emoji: sticker.emoji }
+        ...sticker.emoji !== void 0 && { emoji: sticker.emoji },
+        ...typeof sticker.custom_emoji_id === "string" && {
+          customEmojiId: sticker.custom_emoji_id
+        }
       })),
       ...stored !== void 0 && { ownerId: stored.ownerId, createdAt: stored.createdAt }
     };
@@ -104570,19 +104969,20 @@ var MessageStore = class _MessageStore {
         );
         const id = Number(result.lastInsertRowid);
         ids.push(id);
+        const look = buttonLookFields(button);
         if ("url" in button) {
-          return { text: button.text, url: button.url };
+          return { text: button.text, url: button.url, ...look };
         }
         if ("copy" in button) {
-          return { text: button.text, copy_text: { text: button.copy } };
+          return { text: button.text, copy_text: { text: button.copy }, ...look };
         }
         if ("app" in button) {
           const target = targets.get(button.app);
           if (target !== void 0 && target !== "press") {
-            return { text: button.text, ...target };
+            return { text: button.text, ...target, ...look };
           }
         }
-        return { text: button.text, callback_data: `b:${id}` };
+        return { text: button.text, callback_data: `b:${id}`, ...look };
       })
     );
     return { keyboard: { inline_keyboard: keyboard }, ids };
@@ -115456,6 +115856,15 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       });
       return;
     }
+    const card = by.card;
+    if (card !== void 0) {
+      const bound = store.inlineCards.card(card.inlineMessageId);
+      if (bound !== void 0 && (bound.command !== by.name || bound.poster !== card.poster)) {
+        throw new Error(
+          `the timer run of ${label} was refused: its card is no longer the command's`
+        );
+      }
+    }
     const iso3 = /* @__PURE__ */ __name((at) => new Date(at).toISOString(), "iso");
     const { when: when4 } = timer.spec;
     const outcome = await codeCommands.timer(
@@ -115478,7 +115887,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         },
         ...refused2 !== void 0 && { refused: refused2 }
       },
-      chatTypeOf(by.chatId)
+      card === void 0 ? chatTypeOf(by.chatId) : ""
     );
     if (!outcome.ok) {
       throw new Error(`the timer run of ${label} was refused: ${outcome.refused}`);
