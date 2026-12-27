@@ -879,7 +879,13 @@ other people. They are not messages to the bot.
   `teleclaude git-credential --bot=<bot>` as the credential helper rather than putting the token
   in a URL (it asks as your session); for gh, `GH_TOKEN="$(teleclaude github-token --bot=<bot>
   --repo=owner/name)"`. The `teleclaude:extensions` skill has the details
-  (docs/github-tokens.md). Never write a token into files, commits, logs or messages.
+  (docs/github-tokens.md). Never write a token into files, commits, logs or messages. A bot with
+  no GitHub access yet (no App, no token) answers so: offer the owner `github_token_link` or
+  `github_app_create`.
+- `github_token_link` (the GitHub extension's; the owner's own sessions only): sends the owner a
+  one-time private link to enter the bot's GitHub token; the bot sets `extensions.github.token-file`
+  to it and uses it at once. You get only where the link went. Never ask for a token in the chat.
+  The owner's own way is `/github_token` in Telegram.
 - `github_app_create` (the GitHub extension's; the owner's own sessions only): creates a GitHub
   App for the bot. The bot runs the whole flow itself and tells the owner in Telegram; you only
   start it (`name`, `presets`, `org`, `mode`; `for`, a role's name whose `github-app` it becomes,

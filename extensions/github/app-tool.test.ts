@@ -43,7 +43,9 @@ describe("github_app_create, through the extension host", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  async function start() {
+  async function start(
+    access: Record<string, unknown> = { "token-env": "GH", repos: ["zmij/one"] },
+  ) {
     const asked: string[] = [];
     const auth: string[] = [];
     const fetchFake = (async (input: URL | string, init?: RequestInit) => {
@@ -85,7 +87,7 @@ describe("github_app_create, through the extension host", () => {
       sections: [
         {
           name: "github",
-          value: { access: { "token-env": "GH", repos: ["zmij/one"] } },
+          value: { access },
           where: "test",
         },
       ],
@@ -144,5 +146,27 @@ describe("github_app_create, through the extension host", () => {
     expect(handle.creator?.state(flow)).toMatchObject({ status: "waiting", mode: "exposed" });
     const status = await host.callTool("github_app_create", { flow }, OWNER);
     expect(status.text).toMatch(/^waiting for the owner/);
+  });
+
+  it("starts with no access yet (no token, no App), and the flow still starts", async () => {
+    await writeFile(
+      path.join(dir, "config.yaml"),
+      CONFIG.replace(
+        "        repos: [zmij/one]\n        token-env: GH\n",
+        "        repos: [zmij/one]\n",
+      ),
+      { mode: 0o600 },
+    );
+    const { host, handle, asked, auth } = await start({ repos: ["zmij/one"] });
+    expect(host.describe().join("\n")).toMatch(/no GitHub access yet/);
+    const started = await host.callTool("github_app_create", { name: "free-name" }, OWNER);
+    expect(started.error).toBeUndefined();
+    expect(started.data).toMatchObject({ mode: "exposed", flow: expect.any(String) });
+    // The name is checked on GitHub without a token.
+    expect(asked).toContain("/apps/free-name");
+    expect(auth.every((header) => header === "")).toBe(true);
+    expect(handle.creator?.state(String(started.data?.flow))).toMatchObject({
+      status: "waiting",
+    });
   });
 });

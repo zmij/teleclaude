@@ -1598,6 +1598,7 @@ const SANDBOX_DENIED_TOOLS = [
   "widget_update",
   "widgets",
   "github_app_create",
+  "github_token_link",
   "github_post_approve",
 ].map((tool) => `mcp__teleclaude__${tool}`);
 

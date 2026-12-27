@@ -140,6 +140,11 @@ describe("GithubProxy", () => {
       status: 503,
       code: "unavailable",
     });
+    // With access configured but no token and no App yet: the same, saying how to give it one.
+    const empty = new GithubProxy({ config: { apps: [], repos: ["zmij/teleclaude"] } });
+    const answer = await empty.get("zmij/teleclaude", ["issues"], q());
+    expect(answer).toMatchObject({ status: 503, code: "unavailable" });
+    expect(JSON.stringify(answer)).toMatch(/no GitHub access yet/);
   });
 
   it("reads an allowed path with the token, on api.github.com only", async () => {

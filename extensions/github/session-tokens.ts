@@ -25,7 +25,12 @@
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { Secret } from "../../src/shared/config.js";
-import { GITHUB_REPO, type GithubAppConfig, type GithubTokenSource } from "./access.js";
+import {
+  GITHUB_REPO,
+  type GithubAppConfig,
+  type GithubTokenSource,
+  NO_GITHUB_ACCESS,
+} from "./access.js";
 import { GITHUB_API } from "./proxy.js";
 
 /** Who a token acts as. */
@@ -161,8 +166,16 @@ export class SessionTokens {
     return this.#deps.apps.length > 0;
   }
 
+  /** Whether there is any way to GitHub: an App, or a configured token source. */
+  get hasAccess(): boolean {
+    return this.usesApps || this.#deps.ownSource !== undefined;
+  }
+
   /** A status line: whom the sessions act as on GitHub. */
   describe(): string {
+    if (!this.hasAccess) {
+      return `on, but ${NO_GITHUB_ACCESS}; sessions get no GitHub token until then`;
+    }
     if (this.usesApps) {
       const names = this.#deps.apps.map((app) => app.name).join(", ");
       const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}`;
@@ -207,6 +220,9 @@ export class SessionTokens {
     const roleApps = ask.roles ?? [];
     if (repo !== undefined && !GITHUB_REPO.test(repo)) {
       throw new TokenRefusal(`${JSON.stringify(repo)} is not owner/name`);
+    }
+    if (!this.hasAccess) {
+      throw new TokenRefusal(NO_GITHUB_ACCESS);
     }
     if (repo !== undefined && !this.#deps.repos.includes(repo.toLowerCase())) {
       throw new TokenRefusal(

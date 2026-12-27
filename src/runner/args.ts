@@ -56,6 +56,9 @@ export const USAGE = `Usage:
       and tells the owner in Telegram. Waits until the flow ends (asked as the owner's session).
   teleclaude github-app status --flow <id> [--bot <name>]
       Where a started flow is.
+  teleclaude github-app token [--bot <name>]
+      Send the owner a one-time private link to enter the bot's GitHub token: the bot sets
+      extensions.github.token-file to it and uses it at once (asked as the owner's session).
   teleclaude settings [save] [--bot <name>] [--yes]
       The bot's runtime settings (set by its tools and Telegram commands) that
       override its config, next to what the config says; save writes them into
@@ -310,11 +313,11 @@ function parseCredentialArgs(
   return { kind: command, credential };
 }
 
-/** `github-app create|status` and their options (`--key=value` or `--key value`). */
+/** `github-app create|status|token` and their options (`--key=value` or `--key value`). */
 function parseGithubAppArgs(rest: readonly string[]): Parsed {
   const [action, ...more] = rest;
-  if (action !== "create" && action !== "status") {
-    return { kind: "error", message: "github-app takes create or status" };
+  if (action !== "create" && action !== "status" && action !== "token") {
+    return { kind: "error", message: "github-app takes create, status or token" };
   }
   const args: GithubAppArgs = { action };
   const lists = (value: string) => value.split(",").filter((item) => item !== "");
@@ -358,6 +361,12 @@ function parseGithubAppArgs(rest: readonly string[]): Parsed {
   }
   if (action === "create" && args.name === undefined) {
     return { kind: "error", message: "github-app create: --name names the App" };
+  }
+  if (
+    action === "token" &&
+    Object.keys(args).some((key) => !["action", "bot", "session"].includes(key))
+  ) {
+    return { kind: "error", message: "github-app token takes only --bot and --session" };
   }
   if (action === "status" && args.flow === undefined) {
     return { kind: "error", message: "github-app status: --flow names the flow" };

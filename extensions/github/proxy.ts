@@ -10,7 +10,12 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { Secret } from "../../src/shared/config.js";
-import type { GithubAccessConfig, GithubTokenSource } from "./access.js";
+import {
+  type GithubAccessConfig,
+  type GithubTokenSource,
+  hasGithubAccess,
+  NO_GITHUB_ACCESS,
+} from "./access.js";
 
 /** The GitHub API's origin: the only host the proxy ever asks. */
 export const GITHUB_API = "https://api.github.com";
@@ -173,10 +178,10 @@ export class GithubProxy {
     ifNoneMatch?: string,
   ): Promise<GithubAnswer> {
     const config = this.#deps.config;
-    if (config === undefined) {
-      return fail(503, "unavailable", "the bot has no GitHub token configured");
+    if (!hasGithubAccess(config)) {
+      return fail(503, "unavailable", NO_GITHUB_ACCESS);
     }
-    if (!this.allows(repo)) {
+    if (config === undefined || !this.allows(repo)) {
       return fail(403, "forbidden", "the bot doesn't let apps read that repository");
     }
     if (!allowedPath(segments)) {

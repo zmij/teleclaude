@@ -342,6 +342,28 @@ export interface ExtensionSdk<C = unknown> {
       cancel: () => void;
     };
   };
+  /**
+   * One-shot secret links (docs/one-shot-links.md#secret-links) whose secret
+   * the extension takes, for a secret a person hands over (the bot's GitHub
+   * token, say).
+   */
+  readonly links: {
+    /**
+     * Sends a person (default: the owner) a secret link. The secret is written
+     * once, `0600`, to `target` (a plain name) in the bot's secrets folder,
+     * through the same pages and checks as a session's `secret_link`; then
+     * `received` gets the file's path, never the value. The secret goes
+     * nowhere else (no store, log, event or answer); the session named by
+     * `identity`, if any, is told the path as with its own links. Rejects when
+     * the bot has no one-shot links (`apps.public-url`) or the person can't be
+     * sent one. A restart drops `received`: a link used after it writes the
+     * file, and nobody else is told.
+     */
+    secret: (
+      link: ExtensionSecretLink,
+      received: (path: string) => void | Promise<void>,
+    ) => Promise<{ summary: string; expiresAt: number }>;
+  };
   /** How the extension is doing, for status and doctor (called when they are asked). */
   readonly status: (report: () => ExtensionStatus) => void;
   /**
@@ -1250,6 +1272,25 @@ export interface StoredSecretaryMessage {
 export interface HelperAnswer {
   text?: string;
   data?: unknown;
+}
+
+/** A secret link an extension sends ({@link ExtensionSdk.links}). */
+export interface ExtensionSecretLink {
+  /** What the secret is, on the page and the message (1-100 characters). */
+  label: string;
+  /** The file's name in the bot's secrets folder (a plain name); replaced whole when it is there. */
+  target: string;
+  /** The person it is for (default: the owner). */
+  userId?: number;
+  /** A group to send it to ephemerally; otherwise the person's private chat. */
+  chatId?: number;
+  threadId?: number;
+  /** The message with the button (default: a short one naming the label). */
+  text?: string;
+  /** How long it works, in ms (5 minutes to a day; default 30 minutes). */
+  expiresMs?: number;
+  /** The session that asked (a caller's identity): told the path when it comes. */
+  identity?: string;
 }
 
 /** What a {@link ExtensionSdk.telegram} `takeOwnerDocument` takes. */

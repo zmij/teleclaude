@@ -82,7 +82,12 @@ import {
 } from "../shared/extension-channel.js";
 import type { Capability } from "../shared/grants.js";
 import { cleanFailure, type ImageResultEvent, madeImages } from "../shared/model-results.js";
-import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
+import {
+  DEFAULT_UPLOAD_MAX_BYTES,
+  type OneShotLinkOutcome,
+  type OneShotLinkSpec,
+  SECRET_NAME,
+} from "../shared/one-shot-links.js";
 import { parseScreenMark, type ScreenMark } from "../shared/screen.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { Counter, Histogram, MetricsRegistry } from "../shared/telemetry/metrics.js";
@@ -436,6 +441,15 @@ export interface ExtensionHostDeps {
   restart?: (extension: string, reason: string, notice: ExtensionRestartNotice) => Promise<void>;
   /** Reads the bot's config again and applies what can change live (none: refused). */
   reloadConfig?: () => Promise<ReloadOutcome>;
+  /**
+   * Mints a one-shot secret link whose secret goes to `received` (by path),
+   * through the bot's own links (docs/one-shot-links.md); none: refused.
+   */
+  secretLink?: (
+    spec: OneShotLinkSpec,
+    identity: string | undefined,
+    received: (path: string) => void | Promise<void>,
+  ) => Promise<OneShotLinkOutcome>;
   /** The bot's roles as the running config defines them (default: the front desk alone). */
   roles?: () => RoleView[];
   /**
@@ -1052,6 +1066,34 @@ export class ExtensionHost {
             ...(options.format !== undefined && { format: options.format }),
             buttons: prefixed(name, options.buttons ?? []),
           });
+        },
+      },
+      links: {
+        secret: async (link, received) => {
+          if (deps.secretLink === undefined) {
+            throw new Error(
+              "this bot has no one-shot links (they need apps.public-url: docs/one-shot-links.md)",
+            );
+          }
+          // Only a file in the bot's own secrets folder: never a path of the extension's choosing.
+          if (!SECRET_NAME.test(link.target)) {
+            throw new Error("a secret link's target is a plain file name");
+          }
+          const outcome = await deps.secretLink(
+            {
+              kind: "secret",
+              label: link.label,
+              target: link.target,
+              ...(link.userId !== undefined && { userId: link.userId }),
+              ...(link.chatId !== undefined && { chatId: link.chatId }),
+              ...(link.threadId !== undefined && { threadId: link.threadId }),
+              ...(link.text !== undefined && { text: link.text }),
+              ...(link.expiresMs !== undefined && { expiresMs: link.expiresMs }),
+            },
+            link.identity,
+            received,
+          );
+          return { summary: outcome.summary, expiresAt: outcome.expiresAt };
         },
       },
       status: (report) => {

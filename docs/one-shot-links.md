@@ -112,6 +112,12 @@ Anything that prints the file's contents (`cat` on its own, an editor, a test th
 put the value in the session's context and its transcript; the guidance the session gets says not
 to.
 
+**Extensions** send secret links through the same machinery (`sdk.links.secret`): the secret goes
+to a plain name in the bot's secrets folder, and the extension is handed the file's path, never the
+value; no session is told, except the one that asked, if one did. The GitHub extension's
+`/github_token` is one: [the bot's GitHub token](github-tokens.md#setting-it-up-with-a-token) goes to
+`github-token` there, and the extension points its `token-file` at it.
+
 ## Who can use a link
 
 A link is for one person, as an [entry link](apps.md#opening-an-app-entry-links) to a Mini App is:

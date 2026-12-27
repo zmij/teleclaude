@@ -123,6 +123,12 @@ export interface EnvoyPageSpec {
 /** The longest answer an envoy page takes, in bytes (the envoy's own: `LOGIN_ANSWER`). */
 const ENVOY_ANSWER_MAX_BYTES = 256;
 
+/**
+ * Takes a secret link's secret in the switchboard (an extension's): called
+ * with the file's path once it is written; never with the value.
+ */
+export type SecretReceived = (path: string) => void | Promise<void>;
+
 /** Where a link's button went: said to the session, and the message, if it is known. */
 export interface LinkSent {
   where: string;
@@ -163,6 +169,8 @@ export class Drops {
   readonly #ending = new Set<string>();
   /** Failed attempts at an expired link's message, for passing reasons (in memory). */
   readonly #attempts = new Map<string, number>();
+  /** Secret links whose secret a handler in the switchboard takes, by hash (in memory). */
+  readonly #received = new Map<string, { handle: SecretReceived; expiresAt: number }>();
 
   constructor(deps: DropsDeps) {
     this.#deps = deps;
@@ -192,7 +200,14 @@ export class Drops {
    * Mints a link for a session's request and sends it (or hands its URL
    * back). The result never holds the token unless the URL was asked for.
    */
-  async mint(spec: OneShotLinkSpec, identity: string | undefined): Promise<OneShotLinkOutcome> {
+  async mint(
+    spec: OneShotLinkSpec,
+    identity: string | undefined,
+    received?: SecretReceived,
+  ): Promise<OneShotLinkOutcome> {
+    if (received !== undefined && spec.kind !== "secret") {
+      throw new Error("only a secret link takes a handler for its secret");
+    }
     const userId = spec.userId ?? this.#deps.ownerId;
     if (spec.chatId !== undefined && spec.chatId > 0 && spec.chatId !== userId) {
       throw new Error(
@@ -233,10 +248,20 @@ export class Drops {
         maxBytes,
         ...(target !== undefined && { target }),
         ...(spec.returnUrl === true && { handedBack: true }),
+        // Its secret goes to a handler in the switchboard (an extension's), not to sessions.
+        ...(received !== undefined && { handled: true }),
       },
       createdAt: now,
       expiresAt,
     });
+    if (received !== undefined) {
+      for (const [other, entry] of this.#received) {
+        if (entry.expiresAt < now) {
+          this.#received.delete(other);
+        }
+      }
+      this.#received.set(hash, { handle: received, expiresAt });
+    }
     const url = `${this.#deps.publicUrl}${DROP_PATH}/${token}`;
     const lasts = describeSpan(expiresAt - now);
     const what = secret
@@ -272,6 +297,7 @@ export class Drops {
       });
     } catch (error) {
       this.#deps.store.remove(hash);
+      this.#received.delete(hash);
       throw new Error(`the link could not be sent: ${(error as Error).message}`);
     }
     const { where } = sent;
@@ -768,13 +794,36 @@ export class Drops {
         user_id: link.userId,
         replaced,
       });
-      this.#deps.notify(link.identity, {
-        type: "secret-received",
-        ...this.#told(link),
-        path: target,
-        ...(replaced && { replaced: true }),
-        at: this.#now(),
-      });
+      const handler = this.#received.get(hash);
+      this.#received.delete(hash);
+      if (handler !== undefined) {
+        // The handler gets the path, never the value; its failure is its own to report.
+        void Promise.resolve()
+          .then(() => handler.handle(target))
+          .catch((error: unknown) => {
+            this.#deps.events.warn("links.secret_handler_failed", "a secret's handler failed", {
+              link: hash.slice(0, 8),
+              error: (error as Error).message,
+            });
+          });
+      } else if (link.spec.handled === true) {
+        // Made for a handler a restart has since dropped: the file is there, nobody else is told.
+        this.#deps.events.warn(
+          "links.secret_unhandled",
+          "a secret came for a handler that is gone (the switchboard restarted)",
+          { link: hash.slice(0, 8) },
+        );
+      }
+      // A handled link tells only the session that asked for it, if one did; never every session.
+      if (link.spec.handled !== true || link.identity !== undefined) {
+        this.#deps.notify(link.identity, {
+          type: "secret-received",
+          ...this.#told(link),
+          path: target,
+          ...(replaced && { replaced: true }),
+          at: this.#now(),
+        });
+      }
       this.#markUsed(hash, link, `${link.label} — received.`);
       return answerJson(200, { ok: true });
     } catch (error) {

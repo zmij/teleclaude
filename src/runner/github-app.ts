@@ -8,9 +8,11 @@
 import type { ExtensionAnswer } from "../shared/protocol.js";
 
 export const APP_CREATE_TOOL = "github_app_create";
+/** `teleclaude github-app token`: the owner gets a secret link for the bot's GitHub token. */
+export const TOKEN_LINK_TOOL = "github_token_link";
 
 export interface GithubAppArgs {
-  action: "create" | "status";
+  action: "create" | "status" | "token";
   bot?: string;
   session?: string;
   name?: string;
@@ -53,9 +55,12 @@ export async function githubApp(args: GithubAppArgs, deps: GithubAppDeps): Promi
     );
     return 1;
   }
-  const ask = async (input: Record<string, unknown>): Promise<ExtensionAnswer | undefined> => {
+  const ask = async (
+    input: Record<string, unknown>,
+    tool = APP_CREATE_TOOL,
+  ): Promise<ExtensionAnswer | undefined> => {
     try {
-      const answer = await deps.ask(args.bot, sessionId, APP_CREATE_TOOL, input);
+      const answer = await deps.ask(args.bot, sessionId, tool, input);
       if (answer.error === true) {
         deps.err(`teleclaude github-app: ${answer.text}`);
         return undefined;
@@ -66,6 +71,15 @@ export async function githubApp(args: GithubAppArgs, deps: GithubAppDeps): Promi
       return undefined;
     }
   };
+  if (args.action === "token") {
+    // Only where the link went: the token never passes through here.
+    const sent = await ask({}, TOKEN_LINK_TOOL);
+    if (sent === undefined) {
+      return 1;
+    }
+    deps.out(sent.text);
+    return 0;
+  }
   let flow = args.flow;
   if (args.action === "create") {
     const started = await ask({

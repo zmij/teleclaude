@@ -241,12 +241,69 @@ describe("github_token, through the extension host", () => {
     expect(host.describe().join("\n")).toMatch(/newbie/);
     // The same section again changes nothing.
     expect(await host.applySections(sections)).toEqual({ applied: [], restart: [] });
-    // Turning the access off (or on) takes a restart.
+    // Taking the access away takes effect at once too: no restart, and no token after it.
     expect(
       await host.applySections([{ name: "github", value: {}, where: "config: test" }]),
-    ).toEqual({
-      applied: ["extensions.github"],
-      restart: ["extensions.github: its access (repos, apps, a token source) turned on or off"],
+    ).toEqual({ applied: ["extensions.github"], restart: [] });
+    const gone = await host.callTool("github_token", { repo: "zmij/teleclaude" }, CALLER);
+    expect(gone).toMatchObject({ error: true });
+    expect(gone.text).toMatch(/^no GitHub access yet/);
+  });
+
+  describe("with no access yet (no token, no App)", () => {
+    it("starts, says so in status, and answers token calls with the reason", async () => {
+      const { host } = await start({});
+      expect(host.describe().join("\n")).toMatch(/no GitHub access yet/);
+      for (const input of [{}, { repo: "zmij/teleclaude" }, { app: "slave" }]) {
+        const answer = await host.callTool("github_token", input, CALLER);
+        expect(answer).toMatchObject({ error: true });
+        expect(answer.text).toMatch(
+          /^no GitHub access yet: give the bot a token \(\/github_token .*\) or a GitHub App \(\/github_app .*\), or set token-env, token-file or token-command/,
+        );
+      }
+      // The log says so at start.
+      expect(logs.join("\n")).toMatch(/github\.no_access/);
+    });
+
+    it("gains a token source on a config reload, without a restart", async () => {
+      const { host } = await start({ repos: ["zmij/teleclaude"] });
+      const sections = [
+        {
+          name: "github",
+          value: { access: { "token-env": "GH", repos: ["zmij/teleclaude"] } },
+          where: "config: test",
+        },
+      ];
+      host.checkSections(sections);
+      expect(await host.applySections(sections)).toEqual({
+        applied: ["extensions.github"],
+        restart: [],
+      });
+      const answer = await host.callTool("github_token", {}, CALLER);
+      expect(answer.error).toBeUndefined();
+      expect(answer.data).toMatchObject({ token: FAKE_OWN_TOKEN, as: { configured: "token-env" } });
+      expect(host.describe().join("\n")).not.toMatch(/no GitHub access yet/);
+      // The token never reaches the logs.
+      expect(logs.join("\n")).not.toContain(FAKE_OWN_TOKEN);
+    });
+
+    it("gains an App on a config reload, without a restart", async () => {
+      const { host } = await start({});
+      const sections = [
+        {
+          name: "github",
+          value: { access: { apps: [SLAVE], repos: ["zmij/teleclaude"] } },
+          where: "config: test",
+        },
+      ];
+      host.checkSections(sections);
+      expect(await host.applySections(sections)).toEqual({
+        applied: ["extensions.github"],
+        restart: [],
+      });
+      const answer = await host.callTool("github_token", { repo: "zmij/teleclaude" }, CALLER);
+      expect(answer.error).toBeUndefined();
+      expect(answer.data).toMatchObject({ token: FAKE_APP_TOKEN, as: { app: "slave" } });
     });
   });
 

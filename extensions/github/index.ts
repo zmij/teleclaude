@@ -7,7 +7,7 @@ import {
   type ExtensionSdk,
 } from "../../src/extension-sdk/index.js";
 import { watchValues } from "../../src/shared/watch.js";
-import { GITHUB_REPO } from "./access.js";
+import { GITHUB_REPO, hasGithubAccess, NO_GITHUB_ACCESS } from "./access.js";
 import { registerAppCreation } from "./app-commands.js";
 import { AppCreator } from "./app-create.js";
 import { checkAppName } from "./app-name.js";
@@ -32,6 +32,7 @@ import {
   TokenRefusal,
 } from "./session-tokens.js";
 import { GITHUB_CORE_SETTINGS, registerSettingsTools } from "./settings-tools.js";
+import { registerTokenLink } from "./token-link.js";
 import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./user-store.js";
 import { GithubUsers } from "./users.js";
 import { GithubWatch, itemOf, sourceWatchOf } from "./watch.js";
@@ -130,47 +131,44 @@ export function githubExtension(
           sdk.log.debug(event, text, attributes);
         }
       };
-      // Tokens for sessions: the bot's own, or its Apps' installation tokens.
-      let tokens: SessionTokens | undefined;
+      // With no token and no App the parts below run, refusing with NO_GITHUB_ACCESS, until a
+      // config reload adds either (onConfigChanged): no restart either way.
+      if (!hasGithubAccess(access)) {
+        sdk.log.info("github.no_access", NO_GITHUB_ACCESS, {});
+      }
       // Reads for app routes and Approve buttons, with the bot's token (or an App's).
-      const proxy =
-        access === undefined
-          ? undefined
-          : new GithubProxy({
-              config: access,
-              ...(options.fetch !== undefined && { fetch: options.fetch }),
-              ...(options.env !== undefined && { env: options.env }),
-              log: logAt,
-              appToken: async (repo) => (await tokens?.token(repo))?.token,
-            });
-      if (proxy !== undefined) {
-        tokens = new SessionTokens({
-          apps: config.apps,
-          repos: access?.repos ?? [],
-          ownToken: () => proxy.ownToken(),
-          ...(access?.token !== undefined && { ownSource: configuredSource(access.token) }),
-          ...(options.fetch !== undefined && { fetch: options.fetch }),
-          ...(options.now !== undefined && { now: options.now }),
-          ...(options.readKey !== undefined && { readKey: options.readKey }),
-          log: logAt,
-        });
-        handle.tokens = tokens;
-        registerTokenTool(sdk, tokens);
-        // Which configured repositories no App covers, for status; never in the way of starting.
-        void tokens.checkCoverage();
-      }
-      if (access !== undefined) {
-        registerSpawnMethods(
-          sdk,
-          () => access?.repos ?? [],
-          () => access?.slug ?? {},
-          options,
-          (repo) => (tokens === undefined ? Promise.resolve(undefined) : tokenFor(tokens, repo)),
-        );
-      }
+      const proxy = new GithubProxy({
+        config: access,
+        ...(options.fetch !== undefined && { fetch: options.fetch }),
+        ...(options.env !== undefined && { env: options.env }),
+        log: logAt,
+        appToken: async (repo) => (await tokens.token(repo)).token,
+      });
+      // Tokens for sessions: the bot's own, or its Apps' installation tokens.
+      const tokens: SessionTokens = new SessionTokens({
+        apps: config.apps,
+        repos: access.repos,
+        ownToken: () => proxy.ownToken(),
+        ...(access.token !== undefined && { ownSource: configuredSource(access.token) }),
+        ...(options.fetch !== undefined && { fetch: options.fetch }),
+        ...(options.now !== undefined && { now: options.now }),
+        ...(options.readKey !== undefined && { readKey: options.readKey }),
+        log: logAt,
+      });
+      handle.tokens = tokens;
+      registerTokenTool(sdk, tokens);
+      // Which configured repositories no App covers, for status; never in the way of starting.
+      void tokens.checkCoverage();
+      registerSpawnMethods(
+        sdk,
+        () => access.repos,
+        () => access.slug ?? {},
+        options,
+        (repo) => tokenFor(tokens, repo),
+      );
       // People's own sign-ins (user-auth), in a database of the extension's own.
       let users: GithubUsers | undefined;
-      if (access?.userAuth !== undefined) {
+      if (access.userAuth !== undefined) {
         users = new GithubUsers({
           config: access.userAuth,
           store: new GithubUserStore(openUsers()),
@@ -334,7 +332,7 @@ export function githubExtension(
       /** The bot's configured token (no App), as text; undefined without one. */
       const ownToken = async (): Promise<string | undefined> => {
         try {
-          return (await proxy?.ownToken())?.reveal();
+          return (await proxy.ownToken())?.reveal();
         } catch {
           return undefined;
         }
@@ -363,7 +361,7 @@ export function githubExtension(
         botName,
         ...(sdk.bot.config !== undefined && { config: sdk.bot.config }),
         ...(sdk.bot.publicUrl !== undefined && { publicUrl: sdk.bot.publicUrl }),
-        repos: () => access?.repos ?? [],
+        repos: () => access.repos,
         apps: () => config.apps.map((app) => app.name),
         appUrl: (appId) => sdk.apps.get(appId)?.url,
         dataPath: sdk.dataPath,
@@ -376,8 +374,7 @@ export function githubExtension(
         },
         // A repository's id for the install link: with an App's token on it, the bot's, or none.
         repoId: async (repo) => {
-          const token =
-            (tokens === undefined ? undefined : await tokenFor(tokens, repo)) ?? (await ownToken());
+          const token = (await tokenFor(tokens, repo)) ?? (await ownToken());
           const answer = await githubGet(`/repos/${repo}`, token);
           const id = (answer as { id?: unknown } | undefined)?.id;
           return typeof id === "number" && Number.isSafeInteger(id) ? id : undefined;
@@ -385,9 +382,6 @@ export function githubExtension(
         // A new App goes live by reloading the config, and is checked through the bot's own tokens.
         reload: () => sdk.bot.reloadConfig(),
         sessionToken: async (app, repo) => {
-          if (tokens === undefined) {
-            throw new Error("the bot has no GitHub access loaded");
-          }
           const token = await tokens.token(repo, app);
           if (token.as.kind !== "app") {
             throw new Error(token.note ?? "it gave the bot's own token, not the App's");
@@ -448,6 +442,22 @@ export function githubExtension(
             .filter((app) => !app.discarded)
             .map((app) => ({ id: app.id, title: app.title })),
       });
+      // The bot's token, handed over through a one-shot secret link (the owner's).
+      registerTokenLink(sdk, {
+        current: () => (access.token === undefined ? undefined : configuredSource(access.token)),
+        taken: async () => {
+          // The same file again changes no config: a token read before is forgotten here.
+          proxy.update(access);
+          const token = await ownToken();
+          if (token === undefined) {
+            return "but its token couldn't be read (see the extension's status)";
+          }
+          const user = (await githubGet("/user", token)) as { login?: unknown } | undefined;
+          return typeof user?.login === "string"
+            ? `GitHub knows it as @${user.login}`
+            : "GitHub didn't say whose it is (a token of an App's, or GitHub refused it)";
+        },
+      });
       // Binding Apps to roles and the repositories, for sessions holding a settings role.
       registerSettingsTools(sdk, { config: () => config });
       // Back after the form's restart (an App the reload couldn't load): the form's message says so.
@@ -471,39 +481,37 @@ export function githubExtension(
       // A config reload (an App the form just created, say): the new section goes live here.
       sdk.onConfigChanged(async (next) => {
         const restart: string[] = [];
-        const accessToggled = (access === undefined) !== (next.access === undefined);
-        if (accessToggled) {
-          // The proxy, tokens, sign-ins and spawn methods are made at start, with the access.
-          restart.push("its access (repos, apps, a token source) turned on or off");
-        } else if (access !== undefined && next.access !== undefined) {
-          const before = access.userAuth;
-          const after = next.access.userAuth;
-          if ((before === undefined) !== (after === undefined)) {
-            restart.push("user-auth turned on or off");
-          } else if (after !== undefined && users?.update(after) === false) {
-            restart.push("user-auth's key file");
-          }
-          proxy?.update(next.access);
-          tokens?.update({
-            apps: next.apps,
-            repos: next.access.repos,
-            ...(next.access.token !== undefined && {
-              ownSource: configuredSource(next.access.token),
-            }),
-          });
-          access = next.access;
+        // A token source or Apps added (or taken away) take effect here: the proxy and the
+        // session tokens are always there, with the access they are given.
+        const before = access.userAuth;
+        const after = next.access.userAuth;
+        if ((before === undefined) !== (after === undefined)) {
+          restart.push("user-auth turned on or off");
+        } else if (after !== undefined && users?.update(after) === false) {
+          restart.push("user-auth's key file");
         }
-        config = accessToggled
-          ? {
-              ...(next.watch !== undefined && { watch: next.watch }),
-              ...(next.webhook !== undefined && { webhook: next.webhook }),
-              ...(config.access !== undefined && { access: config.access }),
-              apps: config.apps,
-            }
-          : next;
+        const had = hasGithubAccess(access);
+        proxy.update(next.access);
+        tokens.update({
+          apps: next.apps,
+          repos: next.access.repos,
+          ...(next.access.token !== undefined && {
+            ownSource: configuredSource(next.access.token),
+          }),
+        });
+        access = next.access;
+        config = next;
         // A new App's own webhook secret is taken here too.
         await webhook.update(config.webhook, next.apps);
-        void tokens?.checkCoverage();
+        void tokens.checkCoverage();
+        const has = hasGithubAccess(access);
+        if (had !== has) {
+          sdk.log.info(
+            "github.access_changed",
+            has ? "the extension has GitHub access now" : NO_GITHUB_ACCESS,
+            {},
+          );
+        }
         sdk.log.info("github.reconfigured", "took the reloaded config", {
           apps: config.apps.length,
           restart: restart.length,
@@ -519,7 +527,7 @@ export function githubExtension(
         lines: [
           ...(config.webhook !== undefined ? [webhook.describe()] : []),
           ...github.describe(),
-          ...(tokens !== undefined ? [tokens.describe()] : []),
+          tokens.describe(),
         ],
       }));
       watch.start();

@@ -15,6 +15,39 @@ extension hands them out in one of two ways:
   belongs to. Status, doctor and the answers name it by its source, e.g. "the bot's configured
   GitHub token (token-command)".
 
+Neither is needed to turn the extension on: `extensions: { github: {} }` starts it with **no GitHub
+access yet**. It can then create the bot's first App (`/github_app`) or take a token
+([through a private link](#setting-it-up-with-a-token)), and whatever needs access says why it has
+none: `github_token` and `teleclaude git-credential` answer "no GitHub access yet: give the bot a
+token (/github_token ...) or a GitHub App (/github_app ...)", apps' `github` routes answer 503 with
+the same reason, and status and doctor say the extension is on with no access yet. Watches of public
+repositories need no access, and keep working. Adding Apps or a token source to
+`extensions.github` and reloading the config ([`/teleclaude reload`](configuration.md#reloading-the-config))
+gives the extension access at once, and taking them away takes it away, without a restart.
+
+## Setting it up with a token
+
+Without an App, the bot hands sessions a token of yours (a personal access token, say). **The quick
+way: hand it to the bot through a private link.** As the owner, in your private chat with the bot,
+send `/github_token` (or ask a session of yours, its `github_token_link` tool; or, in a shell in a
+session attached to the bot, `teleclaude github-app token --bot=my_bot`). The bot sends you a
+[one-time secret link](one-shot-links.md#secret-links): you enter the token on its page, and it goes
+to the bot's machine only, written once to `github-token` in the bot's secrets folder (mode 600).
+The bot then sets `extensions.github.token-file` to that file in `config.yaml` (after a backup,
+keeping your comments; a `token-env` or `token-command` there goes, as there is one token source),
+reads its config again and uses the token at once, with no restart, and tells you whose it is on
+GitHub. The token never passes through Telegram, the bot's store, its logs, or any session: they get
+the file's path at most. Send `/github_token` again to replace it.
+
+Only the bot's owner hands the bot its token, as only the owner creates its Apps; for a
+[tenant](design/tenants.md), that is the tenant's admin, as each tenant has its own switchboard.
+The link needs the bot's one-shot links (`apps.public-url`).
+
+**By hand:** set one of `token-file` (a file only you can read), `token-env` (an environment
+variable of the switchboard's) or `token-command` (a program that prints it, run again after
+`token-ttl-minutes`) in `extensions.github` ([configuration](configuration.md)), then reload the
+config.
+
 ## Which App
 
 **Apps are bound to roles.** A role's `github-app:` (in [`roles:`](configuration.md#roles)) names
@@ -149,7 +182,8 @@ last resort, sending the bot the key), the permission presets and how the config
    No `token-command` is needed: the extension mints the App's tokens itself. The same entry takes
    `client-id` and `client-secret-file` when people [sign in](apps.md#github-sign-in) through it.
 
-5. **Restart the switchboard.** `/teleclaude status` shows a line saying the sessions act as the App.
+5. **Reload the config** (`/teleclaude reload`), or restart the switchboard. `/teleclaude status`
+   shows a line saying the sessions act as the App.
 
 ## Using it in a session
 

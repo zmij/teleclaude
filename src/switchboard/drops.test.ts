@@ -511,6 +511,44 @@ describe("one-shot links", () => {
     store = MessageStore.open(path.join(dir, "bot.sqlite"));
   });
 
+  it("hands a handled secret's path to its handler, telling no session but the one that asked", async () => {
+    const paths: string[] = [];
+    await drops.mint(
+      parseOneShotLinkSpec({ kind: "secret", label: "GitHub token", target: "github-token" }),
+      undefined,
+      (file) => {
+        paths.push(file);
+      },
+    );
+    const url = String(sent.at(-1)?.url).replace(PUBLIC, base);
+    expect((await sendSecret(url, SECRET)).status).toBe(200);
+    await vi.waitFor(() => expect(paths).toHaveLength(1));
+    const file = path.join(await realpath(path.join(dir, "secrets")), "github-token");
+    expect(paths).toEqual([file]);
+    expect(await readFile(file, "utf8")).toBe(SECRET);
+    // No identity: no session hears of it (not every attached one).
+    expect(told).toEqual([]);
+    // With the asking session's identity, that session is told the path, as with its own links.
+    await drops.mint(
+      parseOneShotLinkSpec({ kind: "secret", label: "GitHub token", target: "github-token" }),
+      "identity-1",
+      (next) => {
+        paths.push(next);
+      },
+    );
+    const again = String(sent.at(-1)?.url).replace(PUBLIC, base);
+    expect((await sendSecret(again, `${SECRET}-2`)).status).toBe(200);
+    await vi.waitFor(() => expect(paths).toHaveLength(2));
+    expect(told).toMatchObject([
+      { identity: "identity-1", event: { type: "secret-received", path: file, replaced: true } },
+    ]);
+    expect(JSON.stringify(records)).not.toContain(SECRET);
+    // Only a secret link takes a handler.
+    await expect(
+      drops.mint(parseOneShotLinkSpec({ kind: "upload", label: "x" }), undefined, () => {}),
+    ).rejects.toThrow(/only a secret link/);
+  });
+
   it("writes a secret to a named target, replacing what was there", async () => {
     const { url } = await mintSecret({ target: "openai.key" });
     expect((await sendSecret(url, "first")).status).toBe(200);
