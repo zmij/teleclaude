@@ -1381,7 +1381,11 @@ const STICKER_PACK_DEFINITION: Definition = {
     "send (a set's sticker to a chat, as a reply with reply_to; the result has the sent " +
     "message's id). A sticker is {path} or {message_id, chat_id?} with " +
     "optional emoji (default 🙂) and keywords: a 512 px PNG/WEBP, a WEBM video sticker, a " +
-    "received sticker, or any PNG/JPEG (fitted for you) or GIF/MP4 (encoded with ffmpeg).",
+    "TGS animation, a received sticker, or any PNG/JPEG (fitted for you) or GIF/MP4 " +
+    '(encoded with ffmpeg). type "custom_emoji" at create makes a custom emoji set: its ' +
+    "emoji are 100×100 (pictures fitted, videos encoded to a 100×100 VP9 WebM), add and " +
+    "replace follow the set's type, and info lists each emoji's custom_emoji_id, for " +
+    'button icons (icon) and custom emoji in text (<tg-emoji emoji-id="…">).',
   inputSchema: {
     type: "object",
     properties: {
@@ -1434,6 +1438,11 @@ const STICKER_PACK_DEFINITION: Definition = {
       user_id: {
         type: "integer",
         description: "create: whose set it is (default the owner).",
+      },
+      type: {
+        type: "string",
+        enum: ["regular", "custom_emoji"],
+        description: "create: the set's kind (default regular).",
       },
       chat_id: { type: "integer", description: "send: the chat (default the latest one)." },
       thread_id: { type: "integer", description: "send: the topic." },
@@ -2308,10 +2317,14 @@ async function stickers(
   const sets = outcome.sets ?? (outcome.set !== undefined ? [outcome.set] : []);
   for (const set of sets) {
     lines.push(
-      `${set.name}: ${set.title} ${set.url}${set.count !== undefined ? ` (${set.count})` : ""}`,
+      `${set.name}: ${set.title} ${set.url}${set.count !== undefined ? ` (${set.count})` : ""}` +
+        (set.type === "custom_emoji" ? ", custom emoji" : ""),
     );
     for (const sticker of set.stickers ?? []) {
-      lines.push(`  ${sticker.position}: ${sticker.emoji ?? ""}`);
+      lines.push(
+        `  ${sticker.position}: ${sticker.emoji ?? ""}` +
+          (sticker.customEmojiId !== undefined ? ` custom_emoji_id ${sticker.customEmojiId}` : ""),
+      );
     }
   }
   if (outcome.replyFallback !== undefined) {
@@ -2378,7 +2391,7 @@ function stickerPackTool(context: ToolContext): McpTool {
         Object.assign(
           action,
           { title: input.title, stickers: entries },
-          compact({ userId: input.user_id }),
+          compact({ userId: input.user_id, type: input.type }),
         );
       } else if (op === "add" || op === "replace") {
         const entry = sticker(input.sticker);

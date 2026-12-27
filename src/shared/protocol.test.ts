@@ -700,6 +700,27 @@ describe("buttons on sends", () => {
     ).toMatchObject({ buttons: [[{ text: "OK" }]] });
   });
 
+  it("takes an icon and a style on buttons, and refuses others", () => {
+    const rows = [[{ text: "Hit", label: "hit", icon: "5368324170671202286", style: "danger" }]];
+    expect(send({ buttons: rows })).toMatchObject({ buttons: rows });
+    expect(
+      parseRequest({
+        id: 2,
+        type: "send-media",
+        sessionId: "s",
+        files: [{ path: "/a.png" }],
+        buttons: rows,
+      }),
+    ).toMatchObject({ buttons: rows });
+    expect(() => send({ buttons: [[{ text: "Hit", style: "green" }]] })).toThrow(
+      /style must be danger, success, primary/,
+    );
+    expect(() => send({ buttons: [[{ text: "Hit", icon: "abc" }]] })).toThrow(/icon/);
+    expect(
+      parseRequest({ id: 3, type: "edit", sessionId: "s", messageId: 9, buttons: rows }),
+    ).toMatchObject({ buttons: rows });
+  });
+
   it("takes app buttons", () => {
     expect(send({ buttons: [[{ text: "Board", app: "board" }]] })).toMatchObject({
       buttons: [[{ text: "Board", app: "board" }]],

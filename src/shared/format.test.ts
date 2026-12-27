@@ -207,3 +207,48 @@ describe("link previews", () => {
     expect(isEntityError(new Error("Bad Request: chat not found"))).toBe(false);
   });
 });
+
+describe("custom emoji in text", () => {
+  const ID = "5368324170671202286";
+
+  it("reads Telegram's tg-emoji tag in html", () => {
+    expect(formatText(`Rock <tg-emoji emoji-id="${ID}">🪨</tg-emoji>!`, "html")).toEqual({
+      text: "Rock 🪨!",
+      entities: [{ type: "custom_emoji", offset: 5, length: 2, custom_emoji_id: ID }],
+    });
+  });
+
+  it("leaves out a tg-emoji without an id of digits, keeping its emoji", () => {
+    expect(formatText('<tg-emoji emoji-id="12ab">🪨</tg-emoji>', "html")).toEqual({
+      text: "🪨",
+      entities: [],
+      dropped: ["<tg-emoji> without an emoji-id of digits"],
+    });
+    expect(formatText("<tg-emoji>🪨</tg-emoji>", "html").entities).toEqual([]);
+  });
+
+  it("reads MarkdownV2's custom emoji form in markdown, inside other markup too", () => {
+    expect(formatText(`**win ![🏆](tg://emoji?id=${ID})**`, "markdown")).toEqual({
+      text: "win 🏆",
+      entities: [
+        { type: "bold", offset: 0, length: 6 },
+        { type: "custom_emoji", offset: 4, length: 2, custom_emoji_id: ID },
+      ],
+    });
+  });
+
+  it("keeps a custom emoji link with a bad id, or without its !, as written", () => {
+    expect(formatText("![🏆](tg://emoji?id=12ab)", "markdown")).toEqual({
+      text: "![🏆](tg://emoji?id=12ab)",
+      entities: [],
+    });
+    expect(formatText(`[🏆](tg://emoji?id=${ID})`, "markdown")).toEqual({
+      text: `[🏆](tg://emoji?id=${ID})`,
+      entities: [],
+    });
+    // Other links after a "!" are links as before.
+    expect(formatText("wow![site](https://x.dev)", "markdown").entities).toEqual([
+      { type: "text_link", offset: 4, length: 4, url: "https://x.dev" },
+    ]);
+  });
+});

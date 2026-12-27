@@ -322,6 +322,26 @@ describe("CodeCommands", () => {
     expect(buttons[0]?.[1]).toEqual({ text: "Docs", url: "https://example.com" });
   });
 
+  it("keeps a button's icon and style, and refuses ones Telegram wouldn't take", async () => {
+    const command = await spec(`
+      await call("send", { text: "pick", buttons: [[
+        { text: "Hit", label: "hit", icon: "5368324170671202286", style: "success" },
+        { text: "Docs", url: "https://example.com", style: "primary" },
+      ]] });
+      const bad = await call("send", { text: "x", buttons: [[{ text: "A", style: "pink" }]] });
+      await call("send", { text: bad.error });
+    `);
+    await commands.run("cat", command, call(), target());
+    const buttons = sent[0]?.options.buttons as Record<string, string>[][];
+    expect(buttons[0]?.[0]).toMatchObject({
+      text: "Hit",
+      icon: "5368324170671202286",
+      style: "success",
+    });
+    expect(buttons[0]?.[1]).toEqual({ text: "Docs", url: "https://example.com", style: "primary" });
+    expect(sent[1]?.text).toMatch(/style must be danger, success, primary/);
+  });
+
   it("refuses people the command is not for, and the owner always may", async () => {
     const command = await spec(`await call("send", { text: "hi" });`, { access: "owner" });
     expect(await commands.run("mine", command, call(FRIEND), target(FRIEND))).toEqual({
@@ -1083,6 +1103,98 @@ describe("CodeCommands", () => {
           toast: "Stopped",
         });
         await vi.waitFor(() => expect(cards.running).toBe(0), { timeout: 10_000 });
+      });
+
+      it("puts icons, styles and custom emoji on an article, and refuses bad ones", async () => {
+        const command = await spec(`
+          const bad = await call("inline", { results: [
+            { type: "article", title: "A", text: "a", buttons: [[{ text: "Go", icon: "x1" }]] },
+          ] });
+          await call("send", { to: "owner", text: bad.error });
+          await call("inline", { results: [
+            { type: "article", id: "r1", title: "A", format: "html",
+              text: 'Rock <tg-emoji emoji-id="5368324170671202286">🪨</tg-emoji>',
+              buttons: [[
+                { text: "Rock", label: "rock", icon: "5368324170671202286", style: "primary" },
+                { text: "Site", url: "https://example.com", style: "danger" },
+                { text: "Again", switchInline: "rps", icon: "42" },
+              ]] },
+          ] });
+        `);
+        const answer = await cards.inline("cat", command, query(FRIEND));
+        expect(sent[0]?.text).toBe(
+          "results[0].buttons[0][0]: icon must be a custom emoji's id, its digits as text",
+        );
+        const result = answer.results[0] as {
+          input_message_content: { message_text: string; entities: unknown[] };
+          reply_markup: { inline_keyboard: Record<string, string>[][] };
+        };
+        expect(result.input_message_content).toMatchObject({
+          message_text: "Rock 🪨",
+          entities: [
+            { type: "custom_emoji", offset: 5, length: 2, custom_emoji_id: "5368324170671202286" },
+          ],
+        });
+        const row = result.reply_markup.inline_keyboard[0];
+        expect(row?.[0]).toMatchObject({
+          text: "Rock",
+          icon_custom_emoji_id: "5368324170671202286",
+          style: "primary",
+        });
+        // The token stands for the press's meaning only: the look goes with the markup.
+        expect(store.inlineCards.button(row?.[0]?.callback_data)).toMatchObject({ label: "rock" });
+        expect(row?.[1]).toEqual({ text: "Site", url: "https://example.com", style: "danger" });
+        expect(row?.[2]).toEqual({
+          text: "Again",
+          switch_inline_query_current_chat: "rps",
+          icon_custom_emoji_id: "42",
+        });
+        await vi.waitFor(() => expect(cards.running).toBe(0), { timeout: 10_000 });
+      });
+
+      it("keeps icons, styles and custom emoji in a card's edits", async () => {
+        const command = await spec(`
+          await call("inline", { op: "editText", text: "won ![🏆](tg://emoji?id=42)",
+            format: "markdown", buttons: [[{ text: "Again", label: "again", style: "success" }]] });
+          await call("inline", { op: "editMarkup",
+            buttons: [[{ text: "Rematch", icon: "7", style: "danger" }]] });
+        `);
+        const outcome = await cards.run(
+          "cat",
+          command,
+          {
+            kind: "button",
+            args: "",
+            user: { id: FRIEND, access: "dm" },
+            button: { label: "go", text: "Go" },
+            inline: { query: "", inlineMessageId: "im-9" },
+          },
+          {
+            chatId: 0,
+            threadId: undefined,
+            userId: FRIEND,
+            replyToEphemeral: undefined,
+            card: { inlineMessageId: "im-9", poster: OWNER, result: "r1" },
+          },
+        );
+        expect(outcome).toMatchObject({ ok: true, exitCode: 0 });
+        expect(edits[0]?.edit.text).toEqual({
+          text: "won 🏆",
+          entities: [{ type: "custom_emoji", offset: 4, length: 2, custom_emoji_id: "42" }],
+        });
+        const markup = (edit: number) =>
+          (edits[edit]?.edit.markup as { inline_keyboard: Record<string, string>[][] } | undefined)
+            ?.inline_keyboard[0]?.[0];
+        expect(markup(0)).toMatchObject({ text: "Again", style: "success" });
+        expect(markup(1)).toMatchObject({
+          text: "Rematch",
+          icon_custom_emoji_id: "7",
+          style: "danger",
+        });
+        expect(store.inlineCards.button(markup(1)?.callback_data)).toMatchObject({
+          label: "Rematch",
+          poster: OWNER,
+        });
       });
 
       it("edits only the run's own card, with fresh pressable buttons", async () => {

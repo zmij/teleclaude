@@ -3,7 +3,13 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { ANSWER_STATUSES, formatSize, MAX_ANSWER_BYTES } from "../shared/apps.js";
-import { BUTTON_LIMITS, type ButtonRows, parseButtons } from "../shared/buttons.js";
+import {
+  BUTTON_LIMITS,
+  type ButtonRows,
+  buttonLookFields,
+  parseButtonLook,
+  parseButtons,
+} from "../shared/buttons.js";
 import {
   CHAT_ACTION_DEFAULT_MS,
   CHAT_ACTION_MAX_MS,
@@ -2872,7 +2878,8 @@ function httpsUrlOf(value: unknown, what: string): string {
  * Buttons under a posted inline result: rows of `{text, url}` links,
  * `{text, switchInline}`, which starts a new query in the same chat, and
  * (with `mint`, for inline cards) `{text, label?, toast?}` callback buttons,
- * whose press runs the command again.
+ * whose press runs the command again. Any of them may take `icon` (a custom
+ * emoji's id) and `style` (danger, success or primary).
  */
 function inlineButtonsOf(
   value: unknown,
@@ -2893,6 +2900,13 @@ function inlineButtonsOf(
       const at = `${where}[${r}][${b}]`;
       const map = (button ?? {}) as Record<string, unknown>;
       const text = requireText(map.text, `${at}.text`, 64);
+      // The icon and style travel with the markup: the card's token never needs them.
+      let look: Record<string, string>;
+      try {
+        look = buttonLookFields(parseButtonLook(map, at));
+      } catch (error) {
+        throw new CallError((error as Error).message);
+      }
       if (typeof map.url === "string" && map.switchInline === undefined) {
         let ok = false;
         try {
@@ -2903,13 +2917,13 @@ function inlineButtonsOf(
         if (!ok) {
           throw new CallError(`${at}.url must be an http(s) or tg: link`);
         }
-        return { text, url: map.url };
+        return { text, url: map.url, ...look };
       }
       if (typeof map.switchInline === "string" && map.url === undefined) {
         if (map.switchInline.length > 256) {
           throw new CallError(`${at}.switchInline must be at most 256 characters`);
         }
-        return { text, switch_inline_query_current_chat: map.switchInline };
+        return { text, switch_inline_query_current_chat: map.switchInline, ...look };
       }
       if (
         map.url !== undefined ||
@@ -2938,6 +2952,7 @@ function inlineButtonsOf(
       return {
         text,
         callback_data: mint({ label, text, ...(toast !== undefined && { toast }) }),
+        ...look,
       };
     });
   });

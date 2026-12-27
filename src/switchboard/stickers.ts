@@ -45,13 +45,16 @@ import {
   trim,
 } from "./image.js";
 import { type MediaInfo, mediaOf, type TgMedia } from "./media.js";
+import { checkTgs, isGzip, webmEmojiProblem } from "./sticker-files.js";
 import type { StashFormat, StickerSetStore, StickerStashStore } from "./sticker-store.js";
 import type { SentMessage } from "./store.js";
 import { checkReplyLink, type TelegramPort } from "./telegram.js";
 import {
+  EMOJI_VIDEO_SIDE,
   encodeVideoSticker,
   ffmpegEncoder,
   MAX_VIDEO_STICKER_BYTES,
+  MAX_VIDEO_STICKER_SECONDS,
   sniffVideo,
   type VideoEncoder,
   type VideoFormat,
@@ -62,6 +65,8 @@ export const STICKER_SIDE = 512;
 export const MAX_STICKER_BYTES = 512 * 1024;
 export const THUMBNAIL_SIDE = 100;
 export const MAX_THUMBNAIL_BYTES = 128 * 1024;
+/** A custom emoji's side: static ones are exactly this square, as video ones. */
+export const EMOJI_SIDE = EMOJI_VIDEO_SIDE;
 const DEFAULT_EMOJI = ["🙂"];
 
 /** Who runs an action: deleting a set is the owner's. */
@@ -108,16 +113,23 @@ interface TgSticker {
   file_id: string;
   file_unique_id: string;
   emoji?: string;
+  custom_emoji_id?: string;
 }
 
 interface TgStickerSet {
   name: string;
   title: string;
+  sticker_type?: string;
   stickers: TgSticker[];
 }
 
 /** A sticker ready to hand Telegram: a local file to upload, or a file id it already has. */
-type Prepared = ({ localFile: string } | { fileId: string }) & { format: "static" | "video" };
+type Prepared = ({ localFile: string } | { fileId: string }) & {
+  format: "static" | "video" | "animated";
+};
+
+/** What a picture is made into: a sticker, a custom emoji, or a set's thumbnail. */
+type Use = "sticker" | "emoji" | "thumbnail";
 
 export class StickerService {
   readonly #o: StickerServiceOptions;
@@ -157,16 +169,20 @@ export class StickerService {
       case "create":
         return this.#withTemp(async (temp) => {
           const ownerId = action.userId ?? this.#o.ownerId;
+          const emoji = action.type === "custom_emoji";
           const notes: string[] = [];
           const stickers = [];
           for (const input of action.stickers) {
-            stickers.push(await this.#inputSticker(input, temp, notes));
+            stickers.push(
+              await this.#inputSticker(input, temp, notes, emoji ? "emoji" : "sticker"),
+            );
           }
           await this.#call("createNewStickerSet", {
             user_id: ownerId,
             name,
             title: action.title,
             stickers,
+            ...(emoji && { sticker_type: "custom_emoji" }),
           });
           this.#o.store.add({ name, title: action.title, ownerId, createdAt: this.#now() });
           const set = await this.#view(name);
@@ -182,7 +198,7 @@ export class StickerService {
           await this.#call("addStickerToSet", {
             user_id: this.#ownerOf(name),
             name,
-            sticker: await this.#inputSticker(action.sticker, temp, notes),
+            sticker: await this.#inputSticker(action.sticker, temp, notes, await this.#useOf(name)),
           });
           const set = await this.#view(name);
           return {
@@ -218,7 +234,7 @@ export class StickerService {
             user_id: this.#ownerOf(name),
             name,
             old_sticker: old.file_id,
-            sticker: await this.#inputSticker(action.sticker, temp, notes),
+            sticker: await this.#inputSticker(action.sticker, temp, notes, await this.#useOf(name)),
           });
           return {
             summary: `replaced sticker ${action.position}`,
@@ -364,16 +380,20 @@ export class StickerService {
       if (!("localFile" in prepared)) {
         throw new Error("a stashed sticker's source is a file: {path}");
       }
+      if (prepared.format === "animated") {
+        throw new Error("a stashed sticker is a static or video one, not a TGS animation");
+      }
+      const format = prepared.format;
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
       const id = randomBytes(9).toString("base64url");
       stash.store.add({
         id,
         command,
         fileId,
-        format: prepared.format,
+        format,
         createdAt: (this.#o.now ?? Date.now)(),
       });
-      return { id, format: prepared.format, notes };
+      return { id, format, notes };
     });
   }
 
@@ -514,13 +534,26 @@ export class StickerService {
     });
   }
 
-  /** A GIF or video, written to a temporary file, encoded as a video sticker; returns its path. */
-  async #video(bytes: Uint8Array, format: VideoFormat, temp: string): Promise<string> {
+  /**
+   * A GIF or video, written to a temporary file, encoded as a video sticker
+   * (with `square`, a custom emoji of that side); returns its path.
+   */
+  async #video(
+    bytes: Uint8Array,
+    format: VideoFormat,
+    temp: string,
+    square?: number,
+  ): Promise<string> {
     const input = path.join(temp, `input-${Math.random().toString(36).slice(2)}.${format}`);
     const output = path.join(temp, `video-${Math.random().toString(36).slice(2)}.webm`);
     await writeFile(input, bytes);
-    await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output);
+    await encodeVideoSticker(this.#o.videoEncoder ?? ffmpegEncoder(), input, output, square);
     return output;
+  }
+
+  /** What a set's new stickers are made into: custom emoji for an emoji set, else stickers. */
+  async #useOf(name: string): Promise<"sticker" | "emoji"> {
+    return (await this.#set(name)).sticker_type === "custom_emoji" ? "emoji" : "sticker";
   }
 
   async #info(name: string): Promise<StickersOutcome> {
@@ -533,8 +566,9 @@ export class StickerService {
     input: StickerInput,
     temp: string,
     notes: string[],
+    use: "sticker" | "emoji",
   ): Promise<Record<string, unknown>> {
-    const prepared = await this.#prepare(input.source, temp, notes, "sticker");
+    const prepared = await this.#prepare(input.source, temp, notes, use);
     return {
       sticker: "fileId" in prepared ? prepared.fileId : { localFile: prepared.localFile },
       format: prepared.format,
@@ -544,29 +578,65 @@ export class StickerService {
   }
 
   /**
-   * A picture as Telegram takes it for a sticker (512 on its longest side)
-   * or a thumbnail (100×100): a received sticker by its file id; a file that
-   * already fits as it is; a PNG or JPEG converted to fit, or a GIF or video
-   * encoded as a video sticker (noted).
+   * A picture as Telegram takes it for a sticker (512 on its longest side),
+   * a custom emoji or a thumbnail (100×100): a received sticker by its file
+   * id (an emoji's is read and made to fit, but for TGS); a TGS animation,
+   * checked; a file that already fits as it is; a PNG or JPEG converted to
+   * fit, or a GIF or video encoded as a video sticker (noted).
    */
   async #prepare(
     source: StickerSource,
     temp: string,
     notes: string[],
-    use: "sticker" | "thumbnail",
+    use: Use,
   ): Promise<Prepared> {
     if ("messageId" in source) {
       const media = this.#media(source);
-      if (media.kind === "sticker" && use === "sticker") {
+      if (media.kind === "sticker" && use !== "thumbnail") {
         if (media.mime === "application/x-tgsticker") {
-          throw new Error("animated (TGS) stickers can't be added: only static and video ones");
+          // TGS animations are on a 512 canvas for stickers and emoji alike.
+          return { fileId: media.fileId, format: "animated" };
         }
-        return { fileId: media.fileId, format: media.mime === "video/webm" ? "video" : "static" };
+        if (use === "sticker") {
+          return {
+            fileId: media.fileId,
+            format: media.mime === "video/webm" ? "video" : "static",
+          };
+        }
       }
     }
     const bytes = await this.#read(source, temp);
     const file = path.join(temp, `${use}-${notes.length}-${Math.random().toString(36).slice(2)}`);
+    if (isGzip(bytes)) {
+      if (use === "thumbnail") {
+        throw new Error("a set's thumbnail here is a picture (PNG or JPEG), not a TGS animation");
+      }
+      checkTgs(bytes);
+      await writeFile(`${file}.tgs`, bytes);
+      return { localFile: `${file}.tgs`, format: "animated" };
+    }
     const video = sniffVideo(bytes);
+    if (use === "emoji" && video !== undefined) {
+      const problem =
+        video === "webm"
+          ? webmEmojiProblem(bytes, EMOJI_SIDE, MAX_VIDEO_STICKER_BYTES, MAX_VIDEO_STICKER_SECONDS)
+          : `it is a ${video.toUpperCase()}`;
+      if (problem === undefined) {
+        await writeFile(`${file}.webm`, bytes);
+        return { localFile: `${file}.webm`, format: "video" };
+      }
+      try {
+        const encoded = await this.#video(bytes, video, temp, EMOJI_SIDE);
+        notes.push(
+          `encoded a ${video.toUpperCase()} as a ${EMOJI_SIDE}×${EMOJI_SIDE} WebM custom emoji (${problem})`,
+        );
+        return { localFile: encoded, format: "video" };
+      } catch (error) {
+        throw new Error(
+          `the ${video.toUpperCase()} won't do as a custom emoji as it is (${problem}), and re-encoding failed: ${(error as Error).message}`,
+        );
+      }
+    }
     if (
       video === "webm" &&
       bytes.length <= (use === "sticker" ? MAX_VIDEO_STICKER_BYTES : MAX_THUMBNAIL_BYTES)
@@ -588,9 +658,13 @@ export class StickerService {
       (use === "sticker"
         ? Math.max(header.width, header.height) === STICKER_SIDE &&
           bytes.length <= MAX_STICKER_BYTES
-        : header.width === THUMBNAIL_SIDE &&
-          header.height === THUMBNAIL_SIDE &&
-          bytes.length <= MAX_THUMBNAIL_BYTES);
+        : use === "emoji"
+          ? header.width === EMOJI_SIDE &&
+            header.height === EMOJI_SIDE &&
+            bytes.length <= MAX_STICKER_BYTES
+          : header.width === THUMBNAIL_SIDE &&
+            header.height === THUMBNAIL_SIDE &&
+            bytes.length <= MAX_THUMBNAIL_BYTES);
     if (fits) {
       const name = `${file}.${header.format}`;
       await writeFile(name, bytes);
@@ -648,10 +722,14 @@ export class StickerService {
       title: set.title,
       url: setUrl(set.name),
       count: set.stickers.length,
+      ...(typeof set.sticker_type === "string" && { type: set.sticker_type }),
       stickers: set.stickers.map((sticker, position) => ({
         position,
         fileUniqueId: sticker.file_unique_id,
         ...(sticker.emoji !== undefined && { emoji: sticker.emoji }),
+        ...(typeof sticker.custom_emoji_id === "string" && {
+          customEmojiId: sticker.custom_emoji_id,
+        }),
       })),
       ...(stored !== undefined && { ownerId: stored.ownerId, createdAt: stored.createdAt }),
     };
@@ -734,7 +812,7 @@ export function makeStickerPng(bytes: Uint8Array, cleanup: StickerCleanup = {}):
   return encodeUnder(resize(image, size.width, size.height), MAX_STICKER_BYTES);
 }
 
-/** A 100×100 thumbnail PNG: fitted, centred on a transparent square. */
+/** A 100×100 PNG, a thumbnail or a custom emoji: fitted, centred on a transparent square. */
 export function makeThumbnailPng(bytes: Uint8Array): Png {
   const header = sniff(bytes);
   const problem = decodeProblem(header, bytes.length);
