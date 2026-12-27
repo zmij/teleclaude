@@ -67,6 +67,8 @@ describe("plansFor", () => {
     expect(plansFor(withBotPlans(undefined, ["max"]), "main")).toEqual(["max"]);
     // The runner's custody.on-limit stays with the bot's list.
     expect(withBotPlans({ ...CHOICE, onLimit: "switch" }, ["max"])?.onLimit).toBe("switch");
+    // A host whose custodian keeps no plans (no custody.yaml): none, so the host's own login.
+    expect(plansFor(withBotPlans(undefined, ["sf-codex"], new Set()), "main")).toEqual([]);
   });
 
   it("runs a session on the first of its plans", () => {
