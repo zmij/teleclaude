@@ -148,6 +148,23 @@ describe("sticker files", () => {
     expect(sniffVideo(encodePng(disc(2)))).toBeUndefined();
   });
 
+  it("decodes a WebM with libvpx, which keeps its alpha; other videos with ffmpeg's own", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "ffmpeg-args-"));
+    try {
+      const fake = path.join(dir, "ffmpeg");
+      const log = path.join(dir, "args");
+      await writeFile(fake, `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });
+      await ffmpegEncoder(fake)("/in.webm", "/out.webm", 300, 100);
+      await ffmpegEncoder(fake)("/in.gif", "/out.webm", 300);
+      const [fromWebm, fromGif] = (await readFile(log, "utf8")).trim().split("\n");
+      expect(fromWebm).toMatch(/-c:v libvpx-vp9 -i \/in\.webm /);
+      expect(fromGif).not.toMatch(/libvpx-vp9 -i/);
+      expect(fromGif).toMatch(/-pix_fmt yuva420p/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("says plainly when ffmpeg isn't there", async () => {
     await expect(ffmpegEncoder("/nonexistent/ffmpeg")("/in.gif", "/out.webm", 300)).rejects.toThrow(
       /need ffmpeg/,

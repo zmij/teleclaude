@@ -62,6 +62,8 @@ export function ffmpegEncoder(binary = process.env.TELECLAUDE_FFMPEG || "ffmpeg"
         "-y",
         "-t",
         String(MAX_VIDEO_STICKER_SECONDS),
+        // ffmpeg's own VP9 decoder drops a WebM's alpha plane: decode with libvpx to keep it.
+        ...(input.toLowerCase().endsWith(".webm") ? ["-c:v", "libvpx-vp9"] : []),
         "-i",
         input,
         "-t",
