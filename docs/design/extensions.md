@@ -122,11 +122,22 @@ Any session attached to the bot may call them. The only gates are the ones every
 passes: `share.users` and `share.trusted` for sessions of other OS users. There is no separate trust
 model for peer sessions ([#258](https://github.com/zmij/teleclaude/issues/258)).
 
-The one exception is **settings tools** (`settings: true` on the tool): they are offered and
-served only to sessions holding a role with `settings: true` ([below](#editing-settings)). The
-caller the handler gets says so (`caller.settings`), with the session's roles (`caller.roles`),
-whether it is a sandbox's (`caller.sandbox`) or the owner's (`caller.owner`), and, for a GitHub
-token asked from a shell outside any session, `caller.outside`.
+There are two exceptions, each a flag on the tool:
+
+- **Settings tools** (`settings: true`) are offered and served only to sessions holding a role
+  with `settings: true` ([below](#editing-settings)).
+- **Owner-only tools** (`owner: true`), the ones that act for the owner, are offered and served
+  only to the owner's own sessions: those of the switchboard's OS user, and of a user in
+  `share.trusted`. Other OS users' sessions and sandbox sessions don't see them in what the
+  switchboard lists for the session, and a call from one is refused before the handler runs. The
+  GitHub extension's `github_app_create`, `github_app_use` and `github_token_link` are such tools.
+
+The caller the handler gets says what it is: the session's roles (`caller.roles`), whether it has
+settings rights (`caller.settings`), whether it is a sandbox's (`caller.sandbox`) or the owner's
+(`caller.owner`), and, for a GitHub token asked from a shell outside any session,
+`caller.outside`. A tool that only needs to tell the owner apart in part of what it does (the
+GitHub token naming an App, say) reads `caller.owner` itself; one that is the owner's as a whole
+says `owner: true`.
 
 **Sandbox sessions** ([Sandboxes](sandboxes.md)) get no extension tool but the GitHub token (and
 settings tools through a settings role) unless the tool says `sandbox: true`. Such a tool is
@@ -159,6 +170,12 @@ An extension defines its own **commands**, on both sides:
   the reserved names stay refused.
 - **Session:** subcommands of `/teleclaude` (for example `/teleclaude github ...`), which the
   session's teleclaude plugin passes to the switchboard and the switchboard hands to the extension.
+  A session command with `owner: true` is the owner's own sessions' only, as an owner-only tool:
+  the switchboard refuses it to the others before the handler runs, and leaves it out of the help
+  it gives them.
+
+A Telegram command says who may run it with `access` (`access`, the chat's usual rules, or `owner`),
+as a code command does.
 
 ### Spawning sessions
 

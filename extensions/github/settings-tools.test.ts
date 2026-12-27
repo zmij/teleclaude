@@ -157,6 +157,20 @@ roles:
     expect(reloads).toBe(0);
   });
 
+  it("marks the tools that act for the owner as owner-only, the others not", async () => {
+    const host = await start();
+    for (const tool of ["github_app_create", "github_app_use", "github_token_link"]) {
+      expect(host.ownerTool(tool)).toBe(true);
+      expect(await host.callTool(tool, {}, PLAIN)).toMatchObject({
+        error: true,
+        text: expect.stringContaining("acts for the owner"),
+      });
+    }
+    for (const tool of ["github_token", "github_app_bind", "github_app_bindings"]) {
+      expect(host.ownerTool(tool)).toBe(false);
+    }
+  });
+
   it("binds an App to a role in the settings file that holds roles:, keeping comments, and reloads", async () => {
     const host = await start();
     const answer = await host.callTool("github_app_bind", { role: "dev", app: "second" }, ADMIN);

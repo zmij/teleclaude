@@ -9529,6 +9529,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       call: (tool, input, caller) => extensions.callTool(tool, input, caller),
       command: (extension, line, caller) => extensions.runSessionCommand(extension, line, caller),
       settingsTool: (tool) => extensions.settingsTool(tool),
+      ownerTool: (tool) => extensions.ownerTool(tool),
       sandboxTool: (tool) => extensions.sandboxTool(tool),
     },
     bots: (ask) => handleBotsRequest(managed, ask),

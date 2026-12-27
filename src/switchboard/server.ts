@@ -723,6 +723,8 @@ export interface SwitchboardServerOptions {
     command: (extension: string, line: string, caller: Caller) => Promise<string>;
     /** Whether a tool (its full name) edits settings: only for sessions holding a settings role. */
     settingsTool?: (tool: string) => boolean;
+    /** Whether a tool (its full name) acts for the owner: only for the owner's own sessions. */
+    ownerTool?: (tool: string) => boolean;
     /** Whether a tool (its full name) is for sandbox sessions too (`sandbox: true`). */
     sandboxTool?: (tool: string) => boolean;
   };
@@ -9244,8 +9246,9 @@ export class SwitchboardServer {
         if (request.type === "extensions") {
           const listed = hosted?.list() ?? { tools: [], skill: "", extensions: [] };
           // A sandbox session is not offered what its policy refuses (its guidance denies it too);
-          // no session is offered the settings tools without a role with settings: true, which
-          // callTool refuses them anyway.
+          // no session is offered the settings tools without a role with settings: true, nor the
+          // owner-only tools (owner: true) unless it is the owner's own, which callTool refuses
+          // them anyway.
           const sandboxed =
             this.#sandboxOf(sessionId) !== undefined && this.#options.sandboxes !== undefined;
           const settings = this.settingsRights(sessionId);
@@ -9255,10 +9258,12 @@ export class SwitchboardServer {
             ok: true,
             extensions: {
               ...listed,
-              tools: listed.tools.filter((tool) =>
-                sandboxed
-                  ? !this.#sandboxRefusesTool(sessionId, tool.name)
-                  : settings || hosted?.settingsTool?.(tool.name) !== true,
+              tools: listed.tools.filter(
+                (tool) =>
+                  (ownerLevel || hosted?.ownerTool?.(tool.name) !== true) &&
+                  (sandboxed
+                    ? !this.#sandboxRefusesTool(sessionId, tool.name)
+                    : settings || hosted?.settingsTool?.(tool.name) !== true),
               ),
             },
           });

@@ -133,6 +133,10 @@ export const EXTENSION_BUTTON_PREFIX = "x:";
 /** Telegram allows 64 bytes of callback data. */
 const MAX_CALLBACK_DATA = 64;
 
+/** Why an owner-only tool or session command refuses a session (`owner: true`). */
+const OWNER_ONLY =
+  "only for the owner's own sessions (the switchboard's OS user's, or a share.trusted user's)";
+
 /** Loads an extension's module by name; undefined when there is none by that name. */
 export type ExtensionLoader = (name: string) => Promise<ExtensionDefinition | undefined>;
 
@@ -2010,6 +2014,11 @@ export class ExtensionHost {
     return this.#toolNamed(fullName)?.tool.settings === true;
   }
 
+  /** Whether a tool (by its full name) acts for the owner: only for the owner's own sessions. */
+  ownerTool(fullName: string): boolean {
+    return this.#toolNamed(fullName)?.tool.owner === true;
+  }
+
   /** Whether a tool (by its full name) is for sandbox sessions too (`sandbox: true`). */
   sandboxTool(fullName: string): boolean {
     return this.#toolNamed(fullName)?.tool.sandbox === true;
@@ -2046,6 +2055,9 @@ export class ExtensionHost {
     const found = this.#toolNamed(fullName);
     if (found !== undefined) {
       const { loaded, tool } = found;
+      if (tool.owner === true && caller.owner !== true) {
+        return { text: `${fullName} acts for the owner: ${OWNER_ONLY}`, error: true };
+      }
       if (tool.settings === true && caller.settings !== true) {
         return {
           text: `${fullName} edits the bot's settings: only for sessions holding a role with settings: true`,
@@ -2121,10 +2133,13 @@ export class ExtensionHost {
     }
     const [command = "", ...rest] = line.trim().split(/\s+/);
     const definition = loaded.sessionCommands.get(command);
+    if (definition?.owner === true && caller.owner !== true) {
+      return `${extension} ${command} acts for the owner: ${OWNER_ONLY}.`;
+    }
     if (definition === undefined) {
-      const known = [...loaded.sessionCommands.values()].map(
-        (c) => `/teleclaude ${extension} ${c.name}: ${c.description}`,
-      );
+      const known = [...loaded.sessionCommands.values()]
+        .filter((c) => c.owner !== true || caller.owner === true)
+        .map((c) => `/teleclaude ${extension} ${c.name}: ${c.description}`);
       return known.length === 0
         ? `${extension} has no session commands.`
         : [`${extension}${command === "" ? "" : ` has no command ${command}`}:`, ...known].join(

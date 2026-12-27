@@ -974,6 +974,36 @@ describe("sandbox links", () => {
       expect(await names()).toEqual(["images_generate", "github_token", "github_app_bind"]);
     });
 
+    it("lists an owner-only tool to the owner's sessions, never to a sandbox, opened to it or not", async () => {
+      await server.close();
+      callers = [];
+      await start(sandboxes(), {
+        extensions: {
+          list: () => ({
+            tools: ["images_generate", "github_token", "github_app_create"].map(tool),
+            skill: "",
+            extensions: ["images", "github"],
+          }),
+          call: async () => ({ text: "started" }),
+          command: async () => "",
+          ownerTool: (name) => name === "github_app_create" || name === "images_generate",
+          sandboxTool: (name) => name === "images_generate",
+        },
+      });
+      const names = async (connection: SwitchboardConnection, sessionId: string) =>
+        (await connection.request({ type: "extensions", sessionId })).extensions?.tools.map(
+          (tool) => tool.name,
+        );
+      const owner = await attach(ownerSocket, "owner-1");
+      expect(await names(owner.connection, "owner-1")).toEqual([
+        "images_generate",
+        "github_token",
+        "github_app_create",
+      ]);
+      const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+      expect(await names(alice.connection, "a1")).toEqual(["github_token"]);
+    });
+
     it("calls a tool opened to sandboxes as a sandbox, its files as contents; refuses the others", async () => {
       await withExtensions();
       const alice = await attach(sandboxSocket, "a1", { creator: ALICE });

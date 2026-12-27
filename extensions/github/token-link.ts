@@ -137,16 +137,11 @@ export function registerTokenLink<C>(sdk: ExtensionSdk<C>, deps: TokenLinkDeps):
   });
   sdk.tools.register({
     name: "token_link",
+    owner: true,
     description:
       "Send the bot's owner a one-time private link to enter the bot's GitHub token (the owner's own sessions only). The token is written to a file only the owner can read, the bot's extensions.github.token-file is set to it and the config reloaded, so the bot uses it at once. The token never reaches you, the chat or the logs; you get only where the link went.",
     inputSchema: { type: "object", properties: {} },
     handle: async (input, caller) => {
-      if (caller.owner !== true) {
-        return {
-          text: "only the owner's own sessions may set the bot's GitHub token",
-          error: true,
-        };
-      }
       if (Object.keys((input ?? {}) as Record<string, unknown>).length > 0) {
         return { text: "github_token_link takes no fields", error: true };
       }
