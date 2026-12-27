@@ -8354,7 +8354,7 @@ __name(parseSlug, "parseSlug");
 
 // extensions/github/app-create.ts
 import { createPrivateKey as createPrivateKey2, randomBytes as randomBytes2 } from "node:crypto";
-import { mkdir, readFile as readFile6, rm as rm2 } from "node:fs/promises";
+import { lstat, mkdir, readFile as readFile6, rm as rm2 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir as homedir2 } from "node:os";
 import path4 from "node:path";
@@ -17289,6 +17289,138 @@ var AppCreator = class {
       ...typeof value2.client_id === "string" && { clientId: value2.client_id }
     };
   }
+  /**
+   * Why an existing App (app-existing.ts) can't be added, before its key is
+   * asked for: no config section, or an App of that name in the config
+   * already (its slug is its name there). Undefined: nothing in the way.
+   */
+  async existingProblem(slug) {
+    const config = this.#deps.config;
+    if (config === void 0) {
+      return "this bot's section isn't in the config file (a managed bot): add the App by hand";
+    }
+    if (slug === void 0) {
+      return void 0;
+    }
+    if (!APP_NAME.test(slug)) {
+      return `its name on GitHub, ${slug}, is longer than an App's name in the config takes (39): add it by hand under another name`;
+    }
+    let written;
+    try {
+      written = await configuredAppNames(config.file, config.section);
+    } catch (error) {
+      return `the config file: ${error.message}`;
+    }
+    return [...written, ...this.#deps.apps()].includes(slug) ? `the bot already has a GitHub App named ${slug}` : void 0;
+  }
+  /**
+   * Adds an existing App (app-existing.ts) from its private key: GitHub's
+   * `GET /app` with a JWT the key signs must answer with the App's id (and
+   * slug, when it is known), else this throws and nothing is written. Then
+   * the key is saved `0600` as `<slug>.pem` beside the config (an identical
+   * file already there is kept; a different one is refused), the App goes in
+   * `extensions.github.apps` (backup, edit, checks as for a created App) and
+   * the config is reloaded. Never logs or answers with the key.
+   */
+  async useExisting(pem, expected, binding) {
+    const config = this.#deps.config;
+    if (config === void 0) {
+      throw new CreateRefusal(
+        "this bot's section isn't in the config file (a managed bot): add the App by hand"
+      );
+    }
+    const app = await this.#fromKey(pem, String(expected.id));
+    if (expected.slug !== void 0 && app.slug !== expected.slug) {
+      throw new CreateRefusal(
+        `that key is of the App ${app.slug}, not ${expected.slug}: generate a key on ${expected.slug}'s page`
+      );
+    }
+    const problem = await this.existingProblem(app.slug);
+    if (problem !== void 0) {
+      throw new CreateRefusal(problem);
+    }
+    const dir = this.keyDir ?? path4.dirname(config.file);
+    const keyFile = path4.join(dir, `${app.slug}.pem`);
+    let kept = false;
+    try {
+      await mkdir(dir, { recursive: true, mode: 448 });
+      const there = await lstat(keyFile).catch((error) => {
+        if (error.code === "ENOENT") {
+          return void 0;
+        }
+        throw error;
+      });
+      if (there !== void 0) {
+        if (!there.isFile()) {
+          throw new CreateRefusal(`${keyFile} is there and isn't a plain file: move it away first`);
+        }
+        if ((await readFile6(keyFile, "utf8")).trim() !== pem.trim()) {
+          throw new CreateRefusal(
+            `${keyFile} is there with another key: move it away first (the bot never replaces a key file)`
+          );
+        }
+        kept = true;
+      } else {
+        await writeExclusive(keyFile, pem);
+      }
+    } catch (error) {
+      if (error instanceof CreateRefusal) {
+        throw error;
+      }
+      throw new CreateRefusal(
+        `the key couldn't be saved in ${dir}: ${error.code ?? error.message}`
+      );
+    }
+    const entry = { name: app.slug, "app-id": app.id, key: tildePath(keyFile) };
+    let edit2;
+    let editError;
+    try {
+      edit2 = await addGithubApp({
+        file: config.file,
+        section: config.section,
+        entry,
+        ...binding !== void 0 && { binding },
+        now: this.#now
+      });
+    } catch (error) {
+      editError = error instanceof ConfigEditError ? error.message : `the config couldn't be written: ${error.code ?? error.message}`;
+    }
+    let loaded;
+    if (edit2 !== void 0 && this.#deps.reload !== void 0) {
+      try {
+        const outcome = await this.#deps.reload();
+        const restart = outcome.restart.filter(
+          (item) => item.startsWith("extensions.github") || item.startsWith("roles")
+        );
+        loaded = { live: restart.length === 0, restart };
+      } catch (error) {
+        loaded = { live: false, restart: [], error: error.message };
+      }
+    }
+    this.#deps.log.info("github.app_use.added", "an existing GitHub App was added", {
+      app: app.slug,
+      app_id: app.id,
+      key: kept ? "kept" : "written",
+      config: edit2 === void 0 ? "not written" : "written",
+      ...loaded !== void 0 && { live: loaded.live }
+    });
+    const lines = [
+      `The GitHub App ${app.name} (${app.slug}, id ${app.id}${app.owner === void 0 ? "" : `, owned by ${app.owner}`}) is the bot's now: GitHub took its key.`,
+      kept ? `Its private key: ${keyFile} (that file was there already, with the same key).` : `Its private key: ${keyFile}.`,
+      edit2 !== void 0 ? `Added it to the bot's extensions.github.apps as ${app.slug} (backup: ${edit2.backup}${edit2.settingsBackup === void 0 ? "" : `, and ${edit2.settingsBackup}`}).${loaded === void 0 ? " Restart the bot's switchboard to load it." : loaded.live ? " The bot uses it now, without a restart." : ` Restart the bot's switchboard to load it${loaded.error !== void 0 ? ` (the config couldn't be reloaded: ${loaded.error})` : loaded.restart.length === 0 ? "" : ` (${loaded.restart.join("; ")})`}.`}` : `The config wasn't changed: ${editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
+      `Sessions get its tokens for the repositories it is installed on and the bot lists (extensions.github.repos); install it on more: ${installLink(app.slug)}.`
+    ];
+    return {
+      name: app.name,
+      slug: app.slug,
+      id: app.id,
+      ...app.owner !== void 0 && { owner: app.owner },
+      keyFile,
+      configWritten: edit2 !== void 0,
+      ...loaded !== void 0 && { loaded },
+      lines
+    };
+  }
   /** The code's exchange: POST /app-manifests/{code}/conversions (no auth; the code is it). */
   async #convert(code2) {
     const answer = await this.#api(
@@ -17715,11 +17847,335 @@ async function githubReason(response) {
 }
 __name(githubReason, "githubReason");
 
+// extensions/github/app-existing.ts
+import { randomBytes as randomBytes3 } from "node:crypto";
+import { readFile as readFile7, rm as rm3 } from "node:fs/promises";
+var SLUG2 = /^[a-z0-9][a-z0-9-]{0,99}$/;
+var ORG2 = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+var APP_ID2 = /^[1-9][0-9]{0,15}$/;
+var MAX_REF = 300;
+var TIMEOUT_MS4 = 15e3;
+function parseAppRef(text4) {
+  const value2 = text4.trim();
+  if (value2 === "") {
+    return "give the App's name, a link to it, or its ID";
+  }
+  if (value2.length > MAX_REF) {
+    return "that is too long for an App's name or link";
+  }
+  if (/^[0-9]+$/.test(value2)) {
+    const id = Number(value2);
+    return APP_ID2.test(value2) && Number.isSafeInteger(id) ? { kind: "id", id } : "that isn't an App's ID";
+  }
+  if (value2.includes("/") || /^[a-z][a-z0-9+.-]*:/i.test(value2)) {
+    return slugOfLink(value2);
+  }
+  const slug = value2.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!SLUG2.test(slug) || /[^\x20-\x7e]/.test(value2)) {
+    return "that isn't a GitHub App's name: give a link to it (github.com/apps/<name>), or its ID";
+  }
+  return { kind: "slug", slug };
+}
+__name(parseAppRef, "parseAppRef");
+function slugOfLink(value2) {
+  const wrong = "that isn't a link to a GitHub App (github.com/apps/<name>, or its settings page on github.com)";
+  if (/\s/.test(value2)) {
+    return wrong;
+  }
+  let url;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value2) ? value2 : `https://${value2}`);
+  } catch {
+    return wrong;
+  }
+  const host = url.hostname.toLowerCase();
+  if (url.protocol !== "https:" && url.protocol !== "http:" || host !== "github.com" && host !== "www.github.com" || url.port !== "" || url.username !== "" || url.password !== "") {
+    return wrong;
+  }
+  let parts;
+  try {
+    parts = url.pathname.split("/").filter((part) => part !== "").map((part) => decodeURIComponent(part));
+  } catch {
+    return wrong;
+  }
+  let slug;
+  if (parts[0] === "apps") {
+    slug = parts[1];
+  } else if (parts[0] === "settings" && parts[1] === "apps") {
+    slug = parts[2];
+  } else if (parts[0] === "organizations" && ORG2.test(parts[1] ?? "") && parts[2] === "settings" && parts[3] === "apps") {
+    slug = parts[4];
+  }
+  const lower = slug?.toLowerCase();
+  return lower !== void 0 && SLUG2.test(lower) ? { kind: "slug", slug: lower } : wrong;
+}
+__name(slugOfLink, "slugOfLink");
+async function lookupPublicApp(slug, fetchFn) {
+  if (!SLUG2.test(slug)) {
+    throw new CreateRefusal("that isn't a GitHub App's name");
+  }
+  let response;
+  try {
+    response = await fetchFn(new URL(`/apps/${encodeURIComponent(slug)}`, GITHUB_API2), {
+      method: "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(TIMEOUT_MS4),
+      headers: {
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        "user-agent": "teleclaude"
+      }
+    });
+  } catch (error) {
+    throw new CreateRefusal(`GitHub couldn't be reached: ${error.name}`);
+  }
+  if (response.status === 404) {
+    throw new CreateRefusal(
+      `GitHub shows no App ${slug}: a private App isn't found by its name, so give its ID (on the App's page on GitHub, under About)`
+    );
+  }
+  if (!response.ok) {
+    throw new CreateRefusal(`GitHub answered ${response.status} for the App ${slug}`);
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new CreateRefusal("GitHub's answer wasn't JSON");
+  }
+  const id = body?.id;
+  const found = body?.slug;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 || typeof found !== "string" || !SLUG2.test(found)) {
+    throw new CreateRefusal("GitHub's answer had no App in it");
+  }
+  const owner = body.owner?.login;
+  return {
+    id,
+    slug: found,
+    name: typeof body.name === "string" && body.name.trim() !== "" ? body.name.trim() : found,
+    ...typeof owner === "string" && ORG2.test(owner) && { owner }
+  };
+}
+__name(lookupPublicApp, "lookupPublicApp");
+function describeTarget(target) {
+  if (target.slug === void 0) {
+    return `the GitHub App with ID ${target.id}`;
+  }
+  const name = target.name ?? target.slug;
+  return `${name} (${name === target.slug ? "" : `${target.slug}, `}ID ${target.id})${target.owner === void 0 ? "" : ` by ${target.owner}`}`;
+}
+__name(describeTarget, "describeTarget");
+var USE_PRESS = "u:";
+var ExistingApps = class {
+  static {
+    __name(this, "ExistingApps");
+  }
+  #deps;
+  /** Confirmations asked of the owner in Telegram, by id (in memory: a restart drops them). */
+  #asked = /* @__PURE__ */ new Map();
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /**
+   * The App the owner named, as GitHub shows it (an ID is taken as it is:
+   * GitHub shows a private App only to its key). Throws a CreateRefusal
+   * saying why it can't be used.
+   */
+  async resolve(text4) {
+    const ref = parseAppRef(text4);
+    if (typeof ref === "string") {
+      throw new CreateRefusal(ref);
+    }
+    const target = ref.kind === "id" ? { id: ref.id } : await lookupPublicApp(ref.slug, this.#fetch);
+    const problem = await this.#deps.creator.existingProblem(target.slug);
+    if (problem !== void 0) {
+      throw new CreateRefusal(problem);
+    }
+    return target;
+  }
+  get #fetch() {
+    return this.#deps.fetch ?? fetch;
+  }
+  /**
+   * Asks the owner in Telegram to confirm the App (a session's request, or
+   * the CLI's); their "Use it" sends the key's link. Says what was asked.
+   */
+  async confirm(target) {
+    const id = randomBytes3(6).toString("base64url");
+    this.#asked.set(id, target);
+    const { callback, url } = this.#deps.buttons;
+    try {
+      await this.#deps.owner.send(
+        [
+          `Use ${describeTarget(target)} as one of the bot's GitHub Apps?`,
+          target.slug === void 0 ? "GitHub shows a private App only to its key: the key you give is checked to be this App's." : "",
+          "Then I send you a one-time private link to pick its private key file on (generate one on the App's page on GitHub, under Private keys). It never goes through Telegram."
+        ].filter((line) => line !== "").join("\n"),
+        [
+          [callback("\u2705 Use it", `${USE_PRESS}${id}:y`), callback("\u2716\uFE0F No", `${USE_PRESS}${id}:n`)],
+          ...target.slug === void 0 ? [] : [[url("Its page on GitHub", `https://github.com/apps/${target.slug}`)]]
+        ]
+      );
+    } catch (error) {
+      this.#asked.delete(id);
+      throw error;
+    }
+    return `Asked the owner in Telegram to confirm ${describeTarget(target)}; once they do, they get a one-time private link for its private key, and the bot adds the App and tells them how it went. The key never reaches you.`;
+  }
+  /** A press of the confirmation's buttons (`u:<id>:y|n`). */
+  async press(press) {
+    if (press.user.id !== this.#deps.owner.id) {
+      return { toast: "Only the bot's owner adds its GitHub Apps.", alert: true };
+    }
+    const match = /^u:([A-Za-z0-9_-]{1,16}):([yn])$/.exec(press.data);
+    const target = match === null ? void 0 : this.#asked.get(match[1]);
+    if (match === null || target === void 0) {
+      return { toast: "This question is too old: ask again.", alert: true, edit: {} };
+    }
+    this.#asked.delete(match[1]);
+    const what = describeTarget(target);
+    if (match[2] === "n") {
+      return { toast: "Not used.", edit: { text: `Not using ${what}.` } };
+    }
+    try {
+      await this.sendLink(target, {
+        chatId: press.chatId,
+        ...press.threadId !== void 0 && { threadId: press.threadId }
+      });
+    } catch (error) {
+      return {
+        toast: `No link: ${error.message}`.slice(0, 190),
+        alert: true,
+        edit: { text: `Using ${what}: no link (${error.message}).` }
+      };
+    }
+    return {
+      toast: "The link is on its way.",
+      edit: { text: `Using ${what}: the link for its private key is below.` }
+    };
+  }
+  /** Sends the owner the link for the App's key; says where it went. */
+  async sendLink(target, ask = {}) {
+    const problem = await this.#deps.creator.existingProblem(target.slug);
+    if (problem !== void 0) {
+      throw new CreateRefusal(problem);
+    }
+    const what = describeTarget(target);
+    const page2 = target.slug === void 0 ? "the App's page" : `https://github.com/apps/${target.slug}`;
+    const sent = await this.#deps.secretLink(
+      {
+        label: `GitHub App ${target.slug ?? target.id}: private key`.slice(0, 100),
+        // Its own name each time: read and removed as soon as it comes.
+        target: `github-app-key-${randomBytes3(6).toString("hex")}`,
+        text: `The private key of ${what}: on its settings page on GitHub (${page2}, then App settings), under Private keys, generate a private key: a .pem file downloads. Tap the button and pick that file on the private page. It goes to the bot's machine only, never through Telegram; the bot checks with GitHub that it is this App's key, saves it, adds the App to its config and uses it at once. The link works once.`,
+        ...ask.chatId !== void 0 && { chatId: ask.chatId },
+        ...ask.threadId !== void 0 && { threadId: ask.threadId }
+      },
+      (file) => this.#received(file, target)
+    );
+    this.#deps.log.info("github.app_use.link_sent", "a key link for an existing App was sent", {
+      app_id: target.id,
+      ...target.slug !== void 0 && { app: target.slug }
+    });
+    return sent.summary;
+  }
+  /** The key's file came: read, removed at once, checked and used; the owner hears how it went. */
+  async #received(file, target) {
+    let pem;
+    let readError;
+    try {
+      const bytes = await readFile7(file);
+      pem = bytes.toString("utf8");
+      bytes.fill(0);
+    } catch (error) {
+      readError = error.code ?? error.message;
+    } finally {
+      await rm3(file, { force: true }).catch((error) => {
+        this.#deps.log.warn("github.app_use.not_removed", "a key's file couldn't be removed", {
+          error: error.code ?? error.message
+        });
+      });
+    }
+    const what = describeTarget(target);
+    if (pem === void 0) {
+      await this.#tell(`The key for ${what} came, but couldn't be read (${readError}).`);
+      return;
+    }
+    let used;
+    try {
+      used = await this.#deps.creator.useExisting(pem, {
+        id: target.id,
+        ...target.slug !== void 0 && { slug: target.slug }
+      });
+    } catch (error) {
+      const why = error.message;
+      this.#deps.log.warn("github.app_use.refused", "an existing App's key wasn't taken", {
+        app_id: target.id,
+        error: why
+      });
+      await this.#tell(
+        `The key for ${what} wasn't taken: ${why}. It was deleted from the bot's machine; nothing was added. Start again with the right key (or App).`
+      );
+      return;
+    }
+    await this.#tell(used.lines.join("\n"));
+  }
+  async #tell(text4) {
+    try {
+      await this.#deps.owner.send(text4);
+    } catch (error) {
+      this.#deps.log.warn("github.app_use.not_told", "couldn't tell the owner", {
+        error: error.message
+      });
+    }
+  }
+};
+function registerExistingApp(sdk, existing) {
+  sdk.tools.register({
+    name: "app_use",
+    description: "Use a GitHub App that already exists as one of the bot's (the owner's own sessions only). `app` is its name, a link to it (github.com/apps/<name>, or its settings page) or its numeric ID (for a private App). The bot looks it up on GitHub, asks the owner in Telegram to confirm, then sends them a one-time private link to pick the App's private key file on; it checks the key with GitHub, saves it, adds the App to extensions.github.apps and reloads, so the bot uses it at once. No key reaches you: you get only what was asked.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        app: {
+          type: "string",
+          description: "The App's name, a link to it on github.com, or its numeric ID."
+        }
+      },
+      required: ["app"]
+    },
+    handle: /* @__PURE__ */ __name(async (input, caller) => {
+      if (caller.owner !== true) {
+        return { text: "only the owner's own sessions may add GitHub Apps", error: true };
+      }
+      const value2 = input ?? {};
+      const unknown = Object.keys(value2).filter((key) => key !== "app");
+      if (unknown.length > 0) {
+        return { text: `unknown field(s) ${unknown.join(", ")}`, error: true };
+      }
+      if (typeof value2.app !== "string") {
+        return { text: "app names the App (its name, a link to it, or its ID)", error: true };
+      }
+      try {
+        const target = await existing.resolve(value2.app);
+        const text4 = await existing.confirm(target);
+        return { text: text4, data: { ...target } };
+      } catch (error) {
+        return { text: error.message, error: true };
+      }
+    }, "handle")
+  });
+  sdk.skills.add(
+    '`github_app_use` adds a GitHub App that already exists to the bot (the owner\'s own sessions only): give its name, a link to it or its numeric ID. The owner confirms it in Telegram and gets a one-time private link to pick its private key file on; the bot checks the key with GitHub, saves it, adds the App to `extensions.github.apps` and uses it at once. Never ask for a key in the chat. The owner can also choose "Use an existing App" in `/github_app`, or run `teleclaude github-app use <name|link|id>` in a shell.'
+  );
+}
+__name(registerExistingApp, "registerExistingApp");
+
 // extensions/github/app-name.ts
 import { access } from "node:fs/promises";
 import path5 from "node:path";
 var APP_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-var TIMEOUT_MS4 = 1e4;
+var TIMEOUT_MS5 = 1e4;
 function nameFormProblem(name) {
   if (name.length === 0) {
     return "Name the App.";
@@ -17780,7 +18236,7 @@ async function checkOnGithub(name, owner, deps) {
   const ask = /* @__PURE__ */ __name(async (apiPath) => {
     const response = await get(new URL(apiPath, GITHUB_API2), {
       redirect: "error",
-      signal: AbortSignal.timeout(TIMEOUT_MS4),
+      signal: AbortSignal.timeout(TIMEOUT_MS5),
       headers: {
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
@@ -17966,6 +18422,8 @@ function parseAppCommand(args) {
       } else {
         prefill.for = { role: value2 };
       }
+    } else if (key === "use") {
+      prefill.use = value2;
     } else if (key === "repo") {
       if (GITHUB_REPO.test(value2)) {
         repos2.push(value2.toLowerCase());
@@ -17973,7 +18431,7 @@ function parseAppCommand(args) {
         prefill.notes.push(`${shown}: a repository is owner/name.`);
       }
     } else {
-      prefill.notes.push(`Unknown ${key.slice(0, 20)}: (org:, mode:, apps:, for:, repo:).`);
+      prefill.notes.push(`Unknown ${key.slice(0, 20)}: (org:, mode:, apps:, for:, repo:, use:).`);
     }
   }
   if (presets.length > 0) {
@@ -18078,6 +18536,23 @@ function appForm(deps) {
       }
       await retarget(ctx.state, resolved);
       ctx.home();
+      return void 0;
+    }, "take")
+  };
+  const typedExisting = {
+    ask: "The existing App: its name, a link to it (`github.com/apps/...`, or its settings page) or its numeric ID (on the App's page, under About; for a private App).",
+    placeholder: "github.com/apps/my-app",
+    stay: true,
+    take: /* @__PURE__ */ __name(async (text4, ctx) => {
+      const existing = deps.existing;
+      if (existing === void 0) {
+        return "This bot can't use an existing App from here.";
+      }
+      try {
+        ctx.state.existing = await existing.resolve(text4);
+      } catch (error) {
+        return error.message;
+      }
       return void 0;
     }, "take")
   };
@@ -18430,6 +18905,48 @@ function appForm(deps) {
         })
       ]
     }), "mode"),
+    existing: /* @__PURE__ */ __name((ctx) => {
+      const target = ctx.state.existing;
+      const ask = {
+        text: target === void 0 ? "\u270D\uFE0F Name, link or ID" : "\u270D\uFE0F Another App",
+        run: /* @__PURE__ */ __name((c) => c.ask(typedExisting), "run")
+      };
+      return {
+        html: [
+          head("Use an existing GitHub App"),
+          "",
+          "An App you already have on GitHub, instead of a new one. Give its name, a link to it, or its ID (a private App is found only by its ID).",
+          "",
+          "Then I send you a one-time private link to pick its private key file on (generate one on the App's page on GitHub, under Private keys): never through Telegram. I check with GitHub that it is this App's key, save it beside the config and add the App, which the bot uses at once.",
+          ...target === void 0 ? [] : ["", `Use <b>${escapeHtml(describeTarget(target))}</b>?`]
+        ].join("\n"),
+        rows: [
+          ...target === void 0 ? [] : [
+            [
+              {
+                text: "\u2705 Use it",
+                run: /* @__PURE__ */ __name(async (c) => {
+                  try {
+                    await deps.existing?.sendLink(target);
+                  } catch (error) {
+                    c.note(error.message);
+                    return;
+                  }
+                  c.finish(
+                    [
+                      head("GitHub App"),
+                      "",
+                      `Using ${escapeHtml(describeTarget(target))}: I sent you a one-time private link for its private key. Once it comes, I check it with GitHub, add the App and tell you how it went.`
+                    ].join("\n")
+                  );
+                }, "run")
+              }
+            ]
+          ],
+          [ask]
+        ]
+      };
+    }, "existing"),
     progress: /* @__PURE__ */ __name((ctx) => progressView(ctx), "progress")
   };
   const nameTaken = /* @__PURE__ */ __name((c, reason) => {
@@ -18602,6 +19119,11 @@ The flow ended without an App.`,
 Cancelled: no App was created.`,
     title: /* @__PURE__ */ __name((state) => [head("Create a GitHub App"), "", signedInAs(state)].join("\n"), "title"),
     fields,
+    ...deps.existing !== void 0 && {
+      extraRows: /* @__PURE__ */ __name(() => [
+        [{ text: "\u{1F517} Use an existing App", run: /* @__PURE__ */ __name((c) => c.open({ id: "existing" }), "run") }]
+      ], "extraRows")
+    },
     missing: /* @__PURE__ */ __name((state) => {
       if (state.name === void 0) {
         return "Name the App.";
@@ -18727,6 +19249,18 @@ This bot's section isn't in the config file (a managed bot): add an App by hand.
             `Couldn't check ${prefill.name} on GitHub (${checked.reason}): press Create if you're sure.`
           );
         }
+      }
+      if (prefill?.use !== void 0 && deps.existing !== void 0) {
+        try {
+          state.existing = await deps.existing.resolve(prefill.use);
+        } catch (error) {
+          notes.push(error.message);
+        }
+        return {
+          state,
+          view: { id: "existing" },
+          ...notes.length > 0 && { note: notes.join("\n") }
+        };
       }
       const clear = prefill?.name !== void 0 && state.nameState?.status === "free" && notes.length === 0;
       return {
@@ -19023,10 +19557,10 @@ function parseAppCreateInput(input) {
 __name(parseAppCreateInput, "parseAppCreateInput");
 
 // extensions/github/approve.ts
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 
 // extensions/github/routes.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 var GITHUB_REPO_ROUTE = { read: "github", user: "github-user" };
 var AUTH_RATE = { count: 20, windowMs: 6e4 };
 var REQUEST_PATH = /^(\/[A-Za-z0-9._~-]+)*\/?$/;
@@ -19227,7 +19761,7 @@ function callbackPage(botName) {
     handle: /* @__PURE__ */ __name(async (request) => {
       const app = request.app;
       const finish = `${app.mountPath}_tc/github/finish`;
-      const nonce = randomBytes3(16).toString("base64");
+      const nonce = randomBytes4(16).toString("base64");
       const script = `<script nonce="${nonce}">(function(){var p=document.getElementById("m"),q=new URLSearchParams(location.search);var body={state:q.get("state")||""};if(q.get("code"))body.code=q.get("code");if(q.get("error"))body.error=q.get("error");try{history.replaceState(null,"",location.pathname);}catch(e){}var home=${JSON.stringify(app.mountPath)};function back(to,reason){location.replace((to||home)+(reason?"#github=failed:"+reason:""));}if(!body.state){back(home,"expired");return;}fetch(${JSON.stringify(finish)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&b.return){back(b.return);}else if(r.status===401){p.textContent="The app's session ended. Open the app again from Telegram and sign in to GitHub once more.";}else{back(b&&b.return,(b&&b.reason)||"github");}});}).catch(function(){p.textContent="Signing in failed; go back to the app and try again.";});})();</script>`;
       const body = layoutPage({
         botName,
@@ -19419,7 +19953,7 @@ var ApproveButtons = class {
         storage.delete(key);
       }
     }
-    const id = randomBytes4(8).toString("base64url");
+    const id = randomBytes5(8).toString("base64url");
     storage.set(`${STORED}${id}`, { ...target, at: now });
     return id;
   }
@@ -20050,7 +20584,7 @@ var OPEN_ITEMS_MAX = 300;
 var PER_PAGE = 100;
 var MAX_TITLE3 = 200;
 var SLUG_ASK_MS = 8e3;
-var SLUG2 = /^[a-z0-9]+(-[a-z0-9]+){0,4}$/;
+var SLUG3 = /^[a-z0-9]+(-[a-z0-9]+){0,4}$/;
 var MAX_SLUG = 30;
 var MAX_PAGE = 20;
 var TYPES = ["feat", "fix", "docs", "refactor", "test", "chore", "ci", "build", "perf", "style"];
@@ -20234,7 +20768,7 @@ var OpenItems = class {
 };
 function slugAnswer(answer) {
   const text4 = (typeof answer.text === "string" ? answer.text : "").trim().toLowerCase();
-  return text4.length <= MAX_SLUG && SLUG2.test(text4) ? text4 : void 0;
+  return text4.length <= MAX_SLUG && SLUG3.test(text4) ? text4 : void 0;
 }
 __name(slugAnswer, "slugAnswer");
 async function issueBranchOf(deps, repo, number) {
@@ -20246,7 +20780,7 @@ async function issueBranchOf(deps, repo, number) {
   const fallback = slugOf2(bareTitle(title));
   const key = `slug:${repo}#${number}`;
   const cached = deps.storage.get(key);
-  if (cached?.title === title && typeof cached.slug === "string" && SLUG2.test(cached.slug)) {
+  if (cached?.title === title && typeof cached.slug === "string" && SLUG3.test(cached.slug)) {
     return { type, slug: cached.slug, title };
   }
   let slug = fallback;
@@ -20792,10 +21326,10 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash as createHash2,
-  randomBytes as randomBytes5,
+  randomBytes as randomBytes6,
   timingSafeEqual as timingSafeEqual2
 } from "node:crypto";
-import { mkdir as mkdir2, readFile as readFile7, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile8, writeFile } from "node:fs/promises";
 import path7 from "node:path";
 var GITHUB_WEB = "https://github.com";
 var GITHUB_API3 = "https://api.github.com";
@@ -20804,7 +21338,7 @@ var REFRESH_AHEAD_MS = 5 * 60 * 1e3;
 var CAN_WRITE_TTL_MS = 5 * 60 * 1e3;
 var MAX_PENDING = 500;
 var MAX_PENDING_PER_USER = 5;
-var TIMEOUT_MS5 = 15e3;
+var TIMEOUT_MS6 = 15e3;
 var SECRET_REREAD_MS = 6e4;
 var KEY_BYTES = 32;
 var WRITE_LIMIT = { count: 10, windowMs: 6e4 };
@@ -20891,8 +21425,8 @@ var GithubUsers = class {
       }
       this.#pending.delete(oldest);
     }
-    const state = randomBytes5(32).toString("base64url");
-    const verifier = randomBytes5(32).toString("base64url");
+    const state = randomBytes6(32).toString("base64url");
+    const verifier = randomBytes6(32).toString("base64url");
     const { githubApp, ...rest } = input;
     this.#pending.set(state, {
       ...rest,
@@ -21064,7 +21598,7 @@ var GithubUsers = class {
           {
             method: "DELETE",
             redirect: "error",
-            signal: AbortSignal.timeout(TIMEOUT_MS5),
+            signal: AbortSignal.timeout(TIMEOUT_MS6),
             headers: {
               ...apiHeaders(),
               authorization: `Basic ${Buffer.from(`${githubApp.clientId}:${secret.reveal()}`).toString("base64")}`,
@@ -21159,7 +21693,7 @@ var GithubUsers = class {
     try {
       const response = await this.#fetch(new URL(pullPath, GITHUB_API3), {
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS5),
+        signal: AbortSignal.timeout(TIMEOUT_MS6),
         headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
       });
       if (response.status === 404) {
@@ -21192,7 +21726,7 @@ var GithubUsers = class {
       const response = await this.#fetch(new URL(`${pullPath}/reviews`, GITHUB_API3), {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS5),
+        signal: AbortSignal.timeout(TIMEOUT_MS6),
         headers: {
           ...apiHeaders(),
           authorization: `Bearer ${token.reveal()}`,
@@ -21290,7 +21824,7 @@ var GithubUsers = class {
         new URL(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, GITHUB_API3),
         {
           redirect: "error",
-          signal: AbortSignal.timeout(TIMEOUT_MS5),
+          signal: AbortSignal.timeout(TIMEOUT_MS6),
           headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
         }
       );
@@ -21322,7 +21856,7 @@ var GithubUsers = class {
       response = await this.#fetch(new URL("/login/oauth/access_token", GITHUB_WEB), {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS5),
+        signal: AbortSignal.timeout(TIMEOUT_MS6),
         headers: {
           accept: "application/json",
           "content-type": "application/x-www-form-urlencoded",
@@ -21372,7 +21906,7 @@ var GithubUsers = class {
     try {
       const response = await this.#fetch(new URL("/user", GITHUB_API3), {
         redirect: "error",
-        signal: AbortSignal.timeout(TIMEOUT_MS5),
+        signal: AbortSignal.timeout(TIMEOUT_MS6),
         headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` }
       });
       if (response.status !== 200) {
@@ -21463,7 +21997,7 @@ var GithubUsers = class {
       return cached.value;
     }
     try {
-      const raw = (await (this.#deps.readFile ?? readFile7)(app.clientSecretFile)).toString("utf8").trim();
+      const raw = (await (this.#deps.readFile ?? readFile8)(app.clientSecretFile)).toString("utf8").trim();
       if (raw === "" || /\s/.test(raw)) {
         throw Object.assign(new Error("empty"), { name: "Empty" });
       }
@@ -21490,7 +22024,7 @@ var GithubUsers = class {
   }
   async #loadKey() {
     const file = this.#deps.config.keyFile;
-    const read = this.#deps.readFile ?? readFile7;
+    const read = this.#deps.readFile ?? readFile8;
     try {
       const key2 = await read(file);
       if (key2.length !== KEY_BYTES) {
@@ -21506,7 +22040,7 @@ var GithubUsers = class {
         return void 0;
       }
     }
-    const key = randomBytes5(KEY_BYTES);
+    const key = randomBytes6(KEY_BYTES);
     try {
       await (this.#deps.createKeyFile ?? createKeyFile)(file, key);
     } catch (cause) {
@@ -21542,7 +22076,7 @@ function sameText(a, b) {
 }
 __name(sameText, "sameText");
 function seal(key, userId, value2) {
-  const nonce = randomBytes5(12);
+  const nonce = randomBytes6(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(Buffer.from(`github-user:${userId}`));
   const data = Buffer.concat([cipher.update(value2.reveal(), "utf8"), cipher.final()]);
@@ -21588,6 +22122,7 @@ function githubExtension(options = {}, handle = {}) {
     activate: /* @__PURE__ */ __name(async (sdk) => {
       const botName = sdk.bot.displayName ?? sdk.bot.name;
       let config = sdk.config;
+      let existing;
       const openUsers = /* @__PURE__ */ __name(() => {
         if (usersDb === void 0) {
           usersDb = new DatabaseSync(sdk.dataPath("users.sqlite"));
@@ -21697,6 +22232,12 @@ function githubExtension(options = {}, handle = {}) {
         ];
       }, "approveRows");
       sdk.buttons.onPress(async (press) => {
+        if (press.data.startsWith(USE_PRESS)) {
+          return await existing?.press(press) ?? {
+            toast: "This question is too old: ask again.",
+            alert: true
+          };
+        }
         const target = press.data.startsWith("a:") ? approve.recall(press.data.slice(2)) : legacyTarget(press.data);
         if (target === void 0) {
           return {
@@ -21869,7 +22410,21 @@ function githubExtension(options = {}, handle = {}) {
       handle.creator = creator;
       const made = creator;
       const botConfig = sdk.bot.config;
+      existing = new ExistingApps({
+        creator,
+        secretLink: /* @__PURE__ */ __name((link, received) => sdk.links.secret(link, received), "secretLink"),
+        owner: {
+          id: sdk.bot.ownerId,
+          send: /* @__PURE__ */ __name((text4, buttons) => sdk.telegram.owner(text4, buttons === void 0 ? {} : { buttons }), "send")
+        },
+        buttons: { callback: sdk.buttons.callback, url: sdk.buttons.url },
+        log: sdk.log,
+        ...options.fetch !== void 0 && { fetch: options.fetch }
+      });
+      handle.existing = existing;
+      registerExistingApp(sdk, existing);
       registerAppCreation(sdk, creator, {
+        existing,
         bot: sdk.bot.name,
         creator,
         setup: /* @__PURE__ */ __name(async () => botConfig === void 0 ? void 0 : readBotSetup(botConfig.file, botConfig.section), "setup"),

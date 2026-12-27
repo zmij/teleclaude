@@ -49265,6 +49265,10 @@ var USAGE = `Usage:
   teleclaude github-app token [--bot <name>]
       Send the owner a one-time private link to enter the bot's GitHub token: the bot sets
       extensions.github.token-file to it and uses it at once (asked as the owner's session).
+  teleclaude github-app use <name|link|id> [--bot=<name>]
+      Use a GitHub App that already exists: the bot looks it up on GitHub, the owner confirms
+      it in Telegram and picks its private key file on a one-time private link; the bot checks
+      the key, saves it and adds the App to its config (asked as the owner's session).
   teleclaude settings [save] [--bot <name>] [--yes]
       The bot's runtime settings (set by its tools and Telegram commands) that
       override its config, next to what the config says; save writes them into
@@ -49453,11 +49457,30 @@ function parseCredentialArgs(command3, rest) {
 }
 __name(parseCredentialArgs, "parseCredentialArgs");
 function parseGithubAppArgs(rest) {
-  const [action, ...more] = rest;
-  if (action !== "create" && action !== "status" && action !== "token") {
-    return { kind: "error", message: "github-app takes create, status or token" };
+  const [action, ...given] = rest;
+  if (action !== "create" && action !== "status" && action !== "token" && action !== "use") {
+    return { kind: "error", message: "github-app takes create, status, token or use" };
   }
   const args = { action };
+  let more = given;
+  if (action === "use") {
+    const apps2 = given.filter((arg) => !arg.startsWith("--"));
+    const [app] = apps2;
+    if (apps2.length !== 1 || app === void 0) {
+      return {
+        kind: "error",
+        message: "github-app use: name the App (its name, a link or its ID)"
+      };
+    }
+    args.app = app;
+    more = given.filter((arg) => arg !== app);
+    if (more.some((arg) => !/^--(bot|session)=./.test(arg))) {
+      return {
+        kind: "error",
+        message: "github-app use takes only --bot=<name> and --session=<id>"
+      };
+    }
+  }
   const lists = /* @__PURE__ */ __name((value) => value.split(",").filter((item) => item !== ""), "lists");
   for (let index = 0; index < more.length; index++) {
     const arg = more[index];
@@ -56386,6 +56409,7 @@ __name(offChannel, "offChannel");
 // src/runner/github-app.ts
 var APP_CREATE_TOOL = "github_app_create";
 var TOKEN_LINK_TOOL = "github_token_link";
+var APP_USE_TOOL = "github_app_use";
 var DONE = /* @__PURE__ */ new Set(["created", "failed", "expired", "cancelled"]);
 async function githubApp(args, deps) {
   const sessionId = args.session ?? deps.env.CLAUDE_CODE_SESSION_ID;
@@ -56414,6 +56438,14 @@ async function githubApp(args, deps) {
       return 1;
     }
     deps.out(sent.text);
+    return 0;
+  }
+  if (args.action === "use") {
+    const asked = await ask({ app: args.app }, APP_USE_TOOL);
+    if (asked === void 0) {
+      return 1;
+    }
+    deps.out(asked.text);
     return 0;
   }
   let flow = args.flow;

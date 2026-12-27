@@ -84278,6 +84278,7 @@ var SANDBOX_DENIED_TOOLS = [
   "widgets",
   "github_app_create",
   "github_token_link",
+  "github_app_use",
   "github_post_approve"
 ].map((tool) => `mcp__teleclaude__${tool}`);
 var SANDBOX_OFFLINE_REPLY = "Your sandbox session is offline right now. Your messages are kept for it and reach it when it is back.";
