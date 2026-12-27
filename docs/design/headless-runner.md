@@ -268,8 +268,19 @@ they change, so a crash or a kill leaves them too.
     messages follow.
   - **Drop** drops the turn and the waiting messages.
   - **A message of the owner's** instead of a press continues, then the message; `/stop` drops.
+  - **claude going on by itself**: input the runner doesn't write (a background task's notice, a
+    delivery through the session's plugin) starts turns of claude's own. When one of them ends
+    while the question waits, the session has gone on without the cut turn: the question is
+    withdrawn ("the session has gone on since") and the waiting messages go. Going on with the
+    cut turn then would take claude back to where it was cut off, and an undecided question would
+    keep the session from ever being idle, so an update would never run. An owner's message that
+    never reached claude stays undecided: it is the owner's to send or drop.
   - There is no timeout: the question waits. Another restart asks again and takes the earlier
     question's buttons off.
+
+  The background work named is what claude hasn't said ended: Claude Code's `task_notification`
+  (or a `task_updated` to an end state) takes a task off the list, and claude exiting with no turn
+  cut forgets it, as it went with claude.
 
   The connection dot comes back with the link: the `runner` request sets 🟢. Question and permission messages
   of the cut turn keep their buttons; a press under them is ignored.

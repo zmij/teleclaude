@@ -201,6 +201,60 @@ describe("ClaudeConnection.events", () => {
     ]);
   });
 
+  it("reads background tasks' starts and ends from Claude Code's task notes", () => {
+    const { claude } = connection();
+    const base = { type: "system", session_id: "s", uuid: "u" };
+    expect(
+      claude.events({
+        ...base,
+        subtype: "task_started",
+        task_id: "t1",
+        tool_use_id: "toolu_1",
+        description: "Survey the docs",
+        task_type: "local_agent",
+        is_backgrounded: true,
+      }),
+    ).toEqual([
+      { type: "note", kind: "other", task: { state: "started", id: "t1", toolUseId: "toolu_1" } },
+    ]);
+    expect(
+      claude.events({
+        ...base,
+        subtype: "task_notification",
+        task_id: "t1",
+        tool_use_id: "toolu_1",
+        status: "completed",
+        output_file: "/tmp/out",
+        summary: "Done",
+      }),
+    ).toEqual([
+      { type: "note", kind: "other", task: { state: "ended", id: "t1", toolUseId: "toolu_1" } },
+    ]);
+    // Without the call's id, and as an update to an end state.
+    expect(
+      claude.events({ ...base, subtype: "task_notification", task_id: "t2", status: "stopped" }),
+    ).toEqual([{ type: "note", kind: "other", task: { state: "ended", id: "t2" } }]);
+    expect(
+      claude.events({
+        ...base,
+        subtype: "task_updated",
+        task_id: "t3",
+        patch: { status: "killed" },
+      }),
+    ).toEqual([{ type: "note", kind: "other", task: { state: "ended", id: "t3" } }]);
+    expect(
+      claude.events({
+        ...base,
+        subtype: "task_updated",
+        task_id: "t3",
+        patch: { status: "running" },
+      }),
+    ).toEqual([{ type: "note", kind: "other" }]);
+    expect(claude.events({ ...base, subtype: "task_progress", task_id: "t1" })).toEqual([
+      { type: "note", kind: "other" },
+    ]);
+  });
+
   it("answers a permission request with the input it asked with", () => {
     const { claude, stdin } = connection();
     const events = claude.events({

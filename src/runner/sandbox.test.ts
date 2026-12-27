@@ -965,7 +965,8 @@ describe("SandboxRunner", () => {
     const reporting = spans.find((span) => contextOf(span) === report?.traceparent);
     expect(reporting).toBeDefined();
     expect(reporting?.parentSpanId).not.toBe(start?.spanId);
-    expect(JSON.stringify(spans)).not.toMatch(/alice|2001|ghs_/i);
+    // Alice's id as a whole number only: random trace and span ids and timestamps may hold "2001".
+    expect(JSON.stringify(spans)).not.toMatch(/alice|\b2001\b|ghs_/i);
   });
 
   it("names the creator on its spans with include-user-ids", async () => {
