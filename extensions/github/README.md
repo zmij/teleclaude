@@ -4,6 +4,7 @@ teleclaude's GitHub support, as an extension of the switchboard ([the design of
 extensions](../../docs/design/extensions.md)): repository watches, the webhook endpoints
 `<base-path>/webhooks/github` and each App's `<base-path>/webhooks/github/<app>`, the `github` and `github-user` app route types, the Approve button,
 and GitHub access for sessions.
+Its commands are listed in [GitHub commands](../../docs/github-commands.md).
 
 ## Config
 
@@ -58,6 +59,10 @@ as](#whom-sessions-act-as); the guide is [GitHub tokens for sessions](../../docs
 - `github_token_link` sends the owner a one-time secret link for the bot's token
   ([A token through a secret link](#a-token-through-a-secret-link)); the owner's own sessions only.
   `/github_token` in Telegram and `teleclaude github-app token` do the same.
+- `github_app_use` adds a GitHub App that already exists, by its name, a link or its ID
+  ([Using an existing App](#using-an-existing-app)); the owner's own sessions only, the owner
+  confirming it in Telegram. "Use an existing App" in `/github_app` and `teleclaude github-app use`
+  do the same.
 - The [settings tools](#settings-tools), `github_app_bind`, `github_app_unbind`, `github_repos` and
   `github_app_bindings`, for sessions holding a role with `settings: true` only.
 
@@ -314,6 +319,40 @@ the bot's `extensions.github.repos`. Unticking a configured repository asks firs
 it out of that list. A bot from
 `managed-bots.yaml` is refused: add the App by hand there. Once written, the config is reloaded
 (see above); an App added by hand is loaded the same way with `/teleclaude reload`.
+
+### Using an existing App
+
+`app-existing.ts`, with `AppCreator.useExisting` in `app-create.ts`: an App that already exists on
+GitHub becomes one of the bot's. The owner names it ("Use an existing App" in the `/github_app`
+form, or `/github_app use:<ref>`; the `github_app_use` tool, the owner's own sessions; `teleclaude
+github-app use <ref>`). The name is untrusted text: `parseAppRef` takes a numeric App ID, a name
+(made a slug as GitHub makes one), or a link on `github.com` only (`/apps/<slug>`,
+`/settings/apps/<slug>`, `/organizations/<org>/settings/apps/<slug>`, with or without the scheme;
+no credentials, port or other host). A slug is looked up with GitHub's public `GET /apps/{slug}`
+(no auth): its id, name and owner. A private App isn't there: the owner gives its ID, and the key
+decides. An App whose name the config already has is refused before anything is asked.
+
+The owner confirms: in the form, its own view; from a session or the CLI, a message in the owner's
+private chat with **Use it** and **No** (callback buttons only the owner's press counts on; the
+question is in memory, so a restart makes it too old). Then the owner gets a one-time secret link
+(`sdk.links.secret`) whose page takes the App's key file (a secret link's file picker, up to 64 KB).
+The key is written once, mode 600, under a random name in the bot's secrets folder; no session is
+told its path. The extension reads it and deletes that file at once, then `useExisting`:
+
+1. signs a JWT with the key for the App's id and asks `GET /app`: GitHub must answer with that id
+   (and the slug looked up, when there was one), else the key is refused, nothing is written, and
+   the owner is told why (GitHub's 401 for a key of another App);
+2. saves the key as `<config folder>/<slug>.pem`, mode 600, created new; a file of that name with
+   the same key is kept, one with another key (or not a plain file) is refused;
+3. adds `{name: <slug>, app-id, key}` to `extensions.github.apps` (`addGithubApp`: the backup,
+   edit and checks of [Editing config.yaml](#editing-configyaml)), and reloads the config, so the
+   bot uses it without a restart;
+4. tells the owner the App, the key's path, the config's backup and the install link.
+
+The key reaches no message, log, store, tool answer or session. The App's webhook secret and client
+secret aren't asked for: an existing App's webhook (`webhook-secret-file`) and sign-ins (`client-id`,
+`client-secret-file`) are set in its entry by hand. Only the bot's owner adds Apps (a tenant's
+admin, for a tenant).
 
 ### A token through a secret link
 

@@ -10,6 +10,7 @@ import { watchValues } from "../../src/shared/watch.js";
 import { GITHUB_REPO, hasGithubAccess, NO_GITHUB_ACCESS } from "./access.js";
 import { registerAppCreation } from "./app-commands.js";
 import { AppCreator } from "./app-create.js";
+import { ExistingApps, registerExistingApp, USE_PRESS } from "./app-existing.js";
 import { checkAppName } from "./app-name.js";
 import { ApproveButtons, type ApproveTarget, watchApproveOf } from "./approve.js";
 import { type GithubConfig, parseGithubSection } from "./config.js";
@@ -75,6 +76,7 @@ export interface GithubExtensionHandle {
   approve?: ApproveButtons;
   tokens?: SessionTokens;
   creator?: AppCreator;
+  existing?: ExistingApps;
 }
 
 export function githubExtension(
@@ -96,6 +98,8 @@ export function githubExtension(
       const botName = sdk.bot.displayName ?? sdk.bot.name;
       // The section as it runs: replaced by a config reload (onConfigChanged below).
       let config = sdk.config;
+      /** Using existing Apps (made with the App creator, below). */
+      let existing: ExistingApps | undefined;
       const openUsers = (): DatabaseSync => {
         if (usersDb === undefined) {
           usersDb = new DatabaseSync(sdk.dataPath("users.sqlite"));
@@ -214,6 +218,15 @@ export function githubExtension(
         ];
       };
       sdk.buttons.onPress(async (press) => {
+        // `u:<id>:y|n`: the owner's confirmation of an existing App (app-existing.ts).
+        if (press.data.startsWith(USE_PRESS)) {
+          return (
+            (await existing?.press(press)) ?? {
+              toast: "This question is too old: ask again.",
+              alert: true,
+            }
+          );
+        }
         // `a:<id>`: a button this extension sent; `approve:…`: one the core sent before.
         const target = press.data.startsWith("a:")
           ? approve.recall(press.data.slice(2))
@@ -395,7 +408,23 @@ export function githubExtension(
       handle.creator = creator;
       const made = creator;
       const botConfig = sdk.bot.config;
+      // Using an App that already exists: its key through a secret link, checked like a created one's.
+      existing = new ExistingApps({
+        creator,
+        secretLink: (link, received) => sdk.links.secret(link, received),
+        owner: {
+          id: sdk.bot.ownerId,
+          send: (text, buttons) =>
+            sdk.telegram.owner(text, buttons === undefined ? {} : { buttons }),
+        },
+        buttons: { callback: sdk.buttons.callback, url: sdk.buttons.url },
+        log: sdk.log,
+        ...(options.fetch !== undefined && { fetch: options.fetch }),
+      });
+      handle.existing = existing;
+      registerExistingApp(sdk, existing);
       registerAppCreation(sdk, creator, {
+        existing,
         bot: sdk.bot.name,
         creator,
         setup: async () =>

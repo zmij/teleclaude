@@ -116,7 +116,10 @@ to.
 to a plain name in the bot's secrets folder, and the extension is handed the file's path, never the
 value; no session is told, except the one that asked, if one did. The GitHub extension's
 `/github_token` is one: [the bot's GitHub token](github-tokens.md#setting-it-up-with-a-token) goes to
-`github-token` there, and the extension points its `token-file` at it.
+`github-token` there, and the extension points its `token-file` at it. Its "Use an existing App"
+takes [an App's private key](github-tokens.md#setting-it-up-with-a-github-app) the same way, as a
+key file on the page; the extension reads it, deletes the link's file and keeps the key only once
+GitHub confirmed it is the App's.
 
 ## Who can use a link
 

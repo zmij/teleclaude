@@ -1,5 +1,5 @@
 /**
- * `teleclaude github-app create|status`: starts creating a GitHub App in the
+ * `teleclaude github-app create|status|token|use`: starts creating a GitHub App in the
  * bot's GitHub extension (its `github_app_create` tool, asked as the session
  * the command runs in, which must be the owner's) and follows the flow until
  * it ends. The flow runs in the switchboard; this only starts it and reports.
@@ -10,9 +10,13 @@ import type { ExtensionAnswer } from "../shared/protocol.js";
 export const APP_CREATE_TOOL = "github_app_create";
 /** `teleclaude github-app token`: the owner gets a secret link for the bot's GitHub token. */
 export const TOKEN_LINK_TOOL = "github_token_link";
+/** `teleclaude github-app use`: an existing App, confirmed by the owner in Telegram. */
+export const APP_USE_TOOL = "github_app_use";
 
 export interface GithubAppArgs {
-  action: "create" | "status" | "token";
+  action: "create" | "status" | "token" | "use";
+  /** `use`: the App's name, a link to it, or its ID. */
+  app?: string;
   bot?: string;
   session?: string;
   name?: string;
@@ -78,6 +82,15 @@ export async function githubApp(args: GithubAppArgs, deps: GithubAppDeps): Promi
       return 1;
     }
     deps.out(sent.text);
+    return 0;
+  }
+  if (args.action === "use") {
+    // What was asked of the owner: the key never passes through here.
+    const asked = await ask({ app: args.app }, APP_USE_TOOL);
+    if (asked === undefined) {
+      return 1;
+    }
+    deps.out(asked.text);
     return 0;
   }
   let flow = args.flow;

@@ -893,6 +893,12 @@ other people. They are not messages to the bot.
   then ask with `flow` how it ended. It refuses a name that is taken (the bot's config, or GitHub).
   No secret reaches you. The bot loads the new App without a restart, where it can, and checks it. The owner's own way is
   `/github_app` in Telegram, a pre-filled form.
+- `github_app_use` (the GitHub extension's; the owner's own sessions only): adds a GitHub App that
+  already exists (`app`: its name, a link to it, or its numeric ID for a private one). The bot
+  looks it up, asks the owner in Telegram to confirm, and sends them a one-time private link to pick
+  the App's private key file on; it checks the key with GitHub, saves it, adds the App and uses it
+  at once, and tells the owner how it went. You get only what was asked; never ask for a key in the
+  chat. The owner's own way is "Use an existing App" in `/github_app`.
 - `github_app_bindings`, `github_app_bind`, `github_app_unbind`, `github_repos` (the GitHub
   extension's settings tools; only when you hold a role with `settings: true`): list the Apps and
   the roles bound to them, bind an App to a role (`create: true` adds a new role), unbind it, and

@@ -134,7 +134,7 @@ const APP_KEYS = [
   "webhook-secret-file",
 ];
 /** An App's name in `apps`: lower-case letters, digits and -. */
-const APP_NAME = /^[a-z0-9][a-z0-9-]{0,38}$/;
+export const APP_NAME = /^[a-z0-9][a-z0-9-]{0,38}$/;
 /** GitHub client ids: an App's (Iv1./Iv23…) or an OAuth app's (hex). */
 const CLIENT_ID = /^[A-Za-z0-9.]{8,64}$/;
 /** The name an older `user-auth` (client id written there) signs in through. */

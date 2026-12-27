@@ -25,6 +25,9 @@ repositories need no access, and keep working. Adding Apps or a token source to
 `extensions.github` and reloading the config ([`/teleclaude reload`](configuration.md#reloading-the-config))
 gives the extension access at once, and taking them away takes it away, without a restart.
 
+The extension's commands, in a terminal and in Telegram, are listed in
+[GitHub commands](github-commands.md).
+
 ## Setting it up with a token
 
 Without an App, the bot hands sessions a token of yours (a personal access token, say). **The quick
@@ -152,6 +155,34 @@ The bot needs the GitHub extension on (`extensions: { github: {} }` is enough to
 (a page the bot serves when it has a public URL, a local file and a 127.0.0.1 listener, or, as a
 last resort, sending the bot the key), the permission presets and how the config is edited are in
 [the extension's README](../extensions/github/README.md#creating-an-app).
+
+**Using an App you already have.** Instead of a new App, give the bot one that exists on GitHub:
+
+- in Telegram: `/github_app`, then **Use an existing App** (or `/github_app use:<name|link|id>`);
+- in a session of yours: the `github_app_use` tool;
+- in a shell, in a session attached to the bot: `teleclaude github-app use <name|link|id> --bot=my_bot`.
+
+Name it by its name, any link to it (`github.com/apps/my-app`, its settings page
+`github.com/settings/apps/my-app`, or an organization's
+`github.com/organizations/<org>/settings/apps/my-app`), or its numeric App ID (on its page, under
+About). The bot looks it up on GitHub (its public page: its ID, name and owner) and asks you to
+confirm: "Use My App (my-app, ID 123456) by you?", in the form, or with buttons in your private chat
+when a session or the shell asked. A private App isn't shown by name: give its ID, and the key
+decides which App it is.
+
+Then the bot sends you a [one-time secret link](one-shot-links.md#secret-links). Generate a private
+key on the App's settings page on GitHub (under Private keys; a `.pem` file downloads) and pick that
+file on the link's page. It goes to the bot's machine only, never through Telegram. The bot reads
+it, deletes the link's file at once, and checks the key with GitHub: it signs a JWT with it and asks
+GitHub for the App (`GET /app`). Only when GitHub answers with that App's ID (and name) does it
+save the key, mode 600, as `<name>.pem` beside `config.yaml` (as a created App's key is; a file of
+that name with another key is never replaced), add the App to `extensions.github.apps` (after a
+backup, under its name on GitHub) and read its config again, so the bot uses it at once. Otherwise
+nothing is written and you're told why. The App must be installed on the repositories, and they
+listed in `extensions.github.repos`, for sessions to get its tokens. Its webhook secret and client
+secret (for a webhook or sign-ins) are set by hand: `webhook-secret-file` and `client-id` with
+`client-secret-file` in its entry. Only the bot's owner adds Apps, and the link needs the bot's
+one-shot links (`apps.public-url`).
 
 **By hand:**
 
