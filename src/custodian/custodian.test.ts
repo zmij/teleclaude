@@ -106,6 +106,22 @@ describe("Custodian", () => {
     });
   });
 
+  it("lists no plans where there is no custody.yaml, and still refuses credentials", async () => {
+    const keeper = custodian(fakeFiles({ facts: { [PATHS.file]: undefined } }));
+    expect(await keeper.handle({ id: 1, type: "plans" })).toEqual({
+      id: 1,
+      ok: true,
+      type: "plans",
+      plans: [],
+      warnings: [],
+    });
+    expect(await keeper.handle({ id: 2, type: "credentials", plan: "sfp" })).toMatchObject({
+      id: 2,
+      ok: false,
+      error: expect.stringContaining("custody has no plans here"),
+    });
+  });
+
   it("gives a Claude plan's token, read from its own file, and logs only the plan's name", async () => {
     const logs: string[] = [];
     const reply = await custodian(fakeFiles(), logs).handle({

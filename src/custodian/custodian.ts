@@ -325,6 +325,11 @@ export class Custodian {
   }
 
   async #plans(id: number): Promise<CustodianReply> {
+    // No custody.yaml: this user keeps no plans here, an answer and not a fault, so a runner
+    // whose bot lists plans runs its sessions on the host's own credentials.
+    if ((await this.#deps.files.facts(this.#deps.paths.file)) === undefined) {
+      return { id, ok: true, type: "plans", plans: [], warnings: [] };
+    }
     const custody = await this.#custody();
     const plans: PlanInfo[] = [];
     for (const plan of custody.plans.values()) {
