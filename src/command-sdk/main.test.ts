@@ -132,6 +132,36 @@ describe("the command SDK", () => {
     client.close();
   });
 
+  it("turns the inline card edits into wire calls", async () => {
+    const { toHandler, fromHandler, written, answer } = pipes();
+    answer(invocation);
+    const client = await connect(toHandler, fromHandler);
+    const text = client.inline.editText("won", {
+      format: "markdown",
+      buttons: [[{ text: "Again", label: "again", toast: "New game" }]],
+    });
+    const markup = client.inline.editMarkup(null);
+    await expect.poll(() => written.length).toBe(2);
+    expect(written).toEqual([
+      {
+        id: 1,
+        call: "inline",
+        args: {
+          op: "editText",
+          text: "won",
+          format: "markdown",
+          buttons: [[{ text: "Again", label: "again", toast: "New game" }]],
+        },
+      },
+      { id: 2, call: "inline", args: { op: "editMarkup", buttons: null } },
+    ]);
+    answer({ id: 1, ok: true, result: {} });
+    answer({ id: 2, ok: false, error: "inline.editMarkup is for runs of an inline card" });
+    await expect(text).resolves.toBeUndefined();
+    await expect(markup).rejects.toThrow(/for runs of an inline card/);
+    client.close();
+  });
+
   it("sends to a topic, and to the owner's chat through owner.send", async () => {
     const { toHandler, fromHandler, written, answer } = pipes();
     answer(invocation);

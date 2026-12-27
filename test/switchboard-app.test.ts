@@ -4098,11 +4098,11 @@ lines.on("line", async (line) => {
         access: "access" | "owner" | "any" = "access",
         inline?: ReturnType<typeof parseInlineConfig>,
         where?: "private" | "groups" | "all",
-        extra: { presses?: "any"; rate?: number } = {},
+        extra: { presses?: "any"; rate?: number; script?: string } = {},
       ) {
         handlerDir = path.join(dir, "cat");
         await mkdir(handlerDir, { recursive: true });
-        await writeFile(path.join(handlerDir, "cat.mjs"), script);
+        await writeFile(path.join(handlerDir, "cat.mjs"), extra.script ?? script);
         await switchboard.stop();
         switchboard = await startSwitchboard({
           bot: {
@@ -4400,6 +4400,296 @@ lines.on("line", async (line) => {
         });
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(telegram.sent.slice(sentBefore)).toEqual([]);
+      });
+
+      describe("interactive inline cards", () => {
+        /** A card game: its inline answer has callback buttons; presses edit the card. */
+        const cardScript = `
+import { createInterface } from "node:readline";
+const lines = createInterface({ input: process.stdin });
+const waiting = new Map();
+let inv; let next = 1;
+const call = (name, args = {}) => new Promise((resolve) => {
+  const id = next++;
+  waiting.set(id, resolve);
+  process.stdout.write(JSON.stringify({ id, call: name, args }) + "\\n");
+});
+const report = (what) => call("send", { to: "owner", text: JSON.stringify(what) });
+lines.on("line", async (line) => {
+  const message = JSON.parse(line);
+  if (inv !== undefined) { waiting.get(message.id)?.(message); return; }
+  inv = message;
+  await null;
+  if (inv.kind === "inline") {
+    await call("inline", { results: [{
+      type: "article", id: "g1", title: "Play", text: "Your move",
+      thumbnail: "https://example.com/rps.png",
+      buttons: [[{ text: "Rock", label: "rock", toast: "Rock!" }, { text: "Rules", url: "https://example.com/rules" }]],
+    }] });
+  } else if (inv.kind === "inline-chosen") {
+    const edit = await call("inline", { op: "editMarkup", buttons: [[{ text: "Start", label: "start" }]] });
+    await report({ kind: inv.kind, edit: edit.ok ? "ok" : edit.error });
+  } else if (inv.kind === "button") {
+    let edit;
+    if (inv.button.label === "rock") {
+      edit = await call("inline", { op: "editText", text: "played by " + inv.user.id, buttons: [[{ text: "Again", label: "again" }]] });
+    } else {
+      edit = await call("inline", { op: "editMarkup", buttons: null });
+    }
+    const chatSend = await call("send", { text: "into the chat" });
+    const history = await call("history", { last: 5 });
+    await report({
+      kind: inv.kind, label: inv.button.label, user: inv.user, inline: inv.inline,
+      chat: inv.chat ?? null, edit: edit.ok ? "ok" : edit.error,
+      chatSend: chatSend.ok ? "sent" : chatSend.error, history: history.ok ? "read" : history.error,
+    });
+  } else {
+    const edit = await call("inline", { op: "editText", text: "not a card" });
+    await call("send", { text: "edit: " + (edit.ok ? "ok" : edit.error) });
+  }
+  lines.close();
+});
+`;
+        const inlineAny = (feedback = 1) =>
+          parseInlineConfig(
+            {
+              feedback,
+              handlers: { cat: { type: "command", command: "cat", access: "any" } },
+            },
+            "inline",
+          );
+        const reports = () =>
+          telegram.sent
+            .filter((one) => one.chatId === OWNER && one.text.startsWith("{"))
+            .map((one) => JSON.parse(one.text) as Record<string, unknown>);
+        const reportsBy = (userId: number) =>
+          reports().filter((one) => (one.user as { id: number } | undefined)?.id === userId);
+        /** Someone's query; returns the callback data of the answer's first button. */
+        const queryCard = async (from: number, id: string): Promise<string> => {
+          await telegram.inline({
+            kind: "query",
+            id,
+            from: { id: from, isBot: false },
+            query: "cat",
+            offset: "",
+            chatType: "private",
+          });
+          let params: Record<string, unknown> | undefined;
+          await vi.waitFor(
+            () => {
+              params = telegram.apiCalls.find(
+                (call) => call.method === "answerInlineQuery" && call.params.inline_query_id === id,
+              )?.params;
+              expect(params).toBeDefined();
+            },
+            { timeout: 10_000 },
+          );
+          const results = params?.results as {
+            reply_markup: { inline_keyboard: Record<string, string>[][] };
+          }[];
+          return results[0]?.reply_markup.inline_keyboard[0]?.[0]?.callback_data ?? "";
+        };
+        /** A press on the posted card, in a chat the bot is not in: no message, only its inline id. */
+        const pressCard = (id: string, from: number, data: string, isBot = false) =>
+          telegram.press({
+            id,
+            from: { id: from, first_name: "someone", ...(isBot && { is_bot: true }) },
+            inline_message_id: "im-1",
+            data,
+          });
+
+        it("answers with callback buttons and a thumbnail; a press on the posted card runs the command", async () => {
+          await restartWithCat("any", inlineAny(), undefined, { script: cardScript });
+          const events = await attachedSession("a");
+          const data = await queryCard(STRANGER, "q-card");
+          expect(
+            telegram.apiCalls.find((call) => call.method === "answerInlineQuery")?.params,
+          ).toEqual({
+            inline_query_id: "q-card",
+            results: [
+              {
+                type: "article",
+                id: "cat:g1",
+                title: "Play",
+                thumbnail_url: "https://example.com/rps.png",
+                input_message_content: { message_text: "Your move" },
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      { text: "Rock", callback_data: data },
+                      { text: "Rules", url: "https://example.com/rules" },
+                    ],
+                  ],
+                },
+              },
+            ],
+            cache_time: 0,
+            is_personal: true,
+          });
+          // An opaque token: neither the command nor the label is in it.
+          expect(data).toMatch(/^ic:[A-Za-z0-9_-]{22}$/);
+          // The same answer again (the next keystroke) gives the same token.
+          expect(await queryCard(STRANGER, "q-card-2")).toBe(data);
+
+          await pressCard("cb-poster", STRANGER, data);
+          expect(telegram.answered.at(-1)).toEqual({ id: "cb-poster", text: "Rock!" });
+          await vi.waitFor(() => expect(reports()).toHaveLength(1), { timeout: 10_000 });
+          expect(reports()[0]).toEqual({
+            kind: "button",
+            label: "rock",
+            user: { id: STRANGER, name: "someone", access: "none" },
+            inline: { query: "", inlineMessageId: "im-1", result: "g1" },
+            chat: null,
+            edit: "ok",
+            chatSend:
+              "send (but to the owner) is not for presses on an inline card: it names no chat",
+            history: "history is not for presses on an inline card: it names no chat",
+          });
+          const edit = telegram.apiCalls.find((call) => call.method === "editMessageText");
+          expect(edit?.params).toMatchObject({
+            inline_message_id: "im-1",
+            text: `played by ${STRANGER}`,
+          });
+          const again = (
+            edit?.params.reply_markup as { inline_keyboard: Record<string, string>[][] } | undefined
+          )?.inline_keyboard[0]?.[0];
+          expect(again?.text).toBe("Again");
+          expect(again?.callback_data).toMatch(/^ic:/);
+          expect(again?.callback_data).not.toBe(data);
+
+          // The new button stays pressable: its press takes the buttons off.
+          await pressCard("cb-again", STRANGER, again?.callback_data ?? "");
+          await vi.waitFor(() => expect(reports()).toHaveLength(2), { timeout: 10_000 });
+          expect(reports()[1]).toMatchObject({ label: "again", edit: "ok" });
+          expect(
+            telegram.apiCalls.find((call) => call.method === "editMessageReplyMarkup")?.params,
+          ).toEqual({ inline_message_id: "im-1", reply_markup: { inline_keyboard: [] } });
+          expect(events.filter((event) => event.type !== "attached")).toEqual([]);
+        });
+
+        it("works with feedback off: no inline-chosen, the result's id still comes with a press", async () => {
+          await restartWithCat("any", inlineAny(0), undefined, { script: cardScript });
+          const data = await queryCard(STRANGER, "q-nofeedback");
+          // Never posted through chosen_inline_result: the first press is the card's first news.
+          await telegram.press({
+            id: "cb-first",
+            from: { id: FRIEND, first_name: "friend" },
+            inline_message_id: "im-new",
+            data,
+          });
+          await vi.waitFor(() => expect(reports()).toHaveLength(1), { timeout: 10_000 });
+          expect(reports()[0]).toMatchObject({
+            kind: "button",
+            label: "rock",
+            user: { id: FRIEND },
+            inline: { inlineMessageId: "im-new", result: "g1" },
+            edit: "ok",
+          });
+          expect(
+            telegram.apiCalls.find((call) => call.method === "editMessageText")?.params,
+          ).toMatchObject({ inline_message_id: "im-new" });
+        });
+
+        it("lets only the poster and people with access press by default; never bots", async () => {
+          await restartWithCat("any", inlineAny(), undefined, { script: cardScript });
+          const data = await queryCard(STRANGER, "q-who");
+          const other = PEN_PAL + 100;
+          await pressCard("cb-other", other, data);
+          expect(telegram.answered.at(-1)).toEqual({
+            id: "cb-other",
+            text: "Only the person who posted this can press its buttons.",
+          });
+          await pressCard("cb-bot", other + 1, data, true);
+          expect(telegram.answered.at(-1)).toEqual({
+            id: "cb-bot",
+            text: "Only people allowed to use this bot can press these buttons.",
+          });
+          // Someone with access may.
+          await pressCard("cb-friend", FRIEND, data);
+          await vi.waitFor(() => expect(reportsBy(FRIEND)).toHaveLength(1), { timeout: 10_000 });
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          expect(reports()).toHaveLength(1);
+        });
+
+        it("lets anyone but bots press with presses: any, at each presser's own rate", async () => {
+          await restartWithCat("any", inlineAny(), undefined, {
+            script: cardScript,
+            presses: "any",
+            rate: 2,
+          });
+          const data = await queryCard(STRANGER, "q-any");
+          const other = PEN_PAL + 100;
+          await pressCard("cb-1", other, data);
+          await vi.waitFor(() => expect(reportsBy(other)).toHaveLength(1), { timeout: 10_000 });
+          await pressCard("cb-2", other, data);
+          await vi.waitFor(() => expect(reportsBy(other)).toHaveLength(2), { timeout: 10_000 });
+          // A third press of theirs runs nothing; the poster's still does.
+          await pressCard("cb-3", other, data);
+          await pressCard("cb-poster", STRANGER, data);
+          await vi.waitFor(() => expect(reportsBy(STRANGER)).toHaveLength(1), {
+            timeout: 10_000,
+          });
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          expect(reportsBy(other)).toHaveLength(2);
+          await pressCard("cb-bot", other + 1, data, true);
+          expect(telegram.answered.at(-1)).toEqual({
+            id: "cb-bot",
+            text: "Only people allowed to use this bot can press these buttons.",
+          });
+        });
+
+        it("refuses unknown and made-up tokens, and another poster's token on a card", async () => {
+          await restartWithCat("any", inlineAny(), undefined, { script: cardScript });
+          const data = await queryCard(STRANGER, "q-forged");
+          for (const forged of ["ic:AAAAAAAAAAAAAAAAAAAAAA", "b:1", "ic:../../x", ""]) {
+            await pressCard(`cb-${forged}`, OWNER, forged);
+            expect(telegram.answered.at(-1)).toEqual({ id: `cb-${forged}` });
+          }
+          // The card is tied to its poster on its first press...
+          await pressCard("cb-first", STRANGER, data);
+          await vi.waitFor(() => expect(reports()).toHaveLength(1), { timeout: 10_000 });
+          // ...so a token of another poster's answer can't drive it.
+          const theirs = await queryCard(FRIEND, "q-friend");
+          expect(theirs).toMatch(/^ic:/);
+          expect(theirs).not.toBe(data);
+          await pressCard("cb-foreign", FRIEND, theirs);
+          expect(telegram.answered.at(-1)).toEqual({ id: "cb-foreign" });
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          expect(reports()).toHaveLength(1);
+        });
+
+        it("lets an inline-chosen run edit its posted card, and refuses the edits elsewhere", async () => {
+          await restartWithCat("any", inlineAny(), undefined, { script: cardScript });
+          await queryCard(STRANGER, "q-chosen");
+          await telegram.inline({
+            kind: "chosen",
+            query: "cat",
+            resultId: "cat:g1",
+            from: { id: STRANGER, isBot: false },
+            inlineMessageId: "im-chosen",
+          });
+          await vi.waitFor(
+            () => expect(reports().at(-1)).toEqual({ kind: "inline-chosen", edit: "ok" }),
+            { timeout: 10_000 },
+          );
+          const markup = telegram.apiCalls.find(
+            (call) => call.method === "editMessageReplyMarkup",
+          )?.params;
+          expect(markup?.inline_message_id).toBe("im-chosen");
+          const start = (
+            markup?.reply_markup as { inline_keyboard: Record<string, string>[][] } | undefined
+          )?.inline_keyboard[0]?.[0];
+          expect(start?.callback_data).toMatch(/^ic:/);
+          // In a run of a chat command, there is no card to edit.
+          await telegram.receive(cmd(dm(OWNER, ""), "/cat"));
+          await vi.waitFor(
+            () =>
+              expect(telegram.sent.at(-1)?.text).toMatch(
+                /^edit: inline\.editText is for runs of an inline card/,
+              ),
+            { timeout: 10_000 },
+          );
+        });
       });
 
       it("keeps a command out of the chats it isn't declared for, and out of their menus", async () => {

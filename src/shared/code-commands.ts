@@ -238,15 +238,21 @@ export interface PickInvocation {
 
 /** The inline query of an `inline` or `inline-chosen` run. People's data. */
 export interface InlineInvocation {
-  /** The query after the keyword. */
+  /** The query after the keyword ("" on a press on an inline card). */
   query: string;
   /** kind inline: the page asked for ("" for the first). */
   offset?: string;
   /** kind inline: the kind of chat it is typed in (private, group, supergroup, channel, sender), when Telegram says. */
   chatType?: string;
-  /** kind inline-chosen: the id the handler gave the posted result. */
+  /**
+   * kind inline-chosen: the id the handler gave the posted result; kind button on an
+   * inline card: the result the card was posted from.
+   */
   result?: string;
-  /** kind inline-chosen: the posted message, when the result had buttons. */
+  /**
+   * kind inline-chosen: the posted message, when the result had buttons; kind button: the
+   * inline card pressed (docs/inline.md#interactive-cards), which the run may edit.
+   */
   inlineMessageId?: string;
 }
 

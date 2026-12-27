@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { ANSWER_STATUSES, formatSize, MAX_ANSWER_BYTES } from "../shared/apps.js";
-import { type ButtonRows, parseButtons } from "../shared/buttons.js";
+import { BUTTON_LIMITS, type ButtonRows, parseButtons } from "../shared/buttons.js";
 import {
   CHAT_ACTION_DEFAULT_MS,
   CHAT_ACTION_MAX_MS,
@@ -50,6 +50,7 @@ import { type Tracer, traceContextOf } from "../shared/telemetry/traces.js";
 import type { TopicChoice } from "./command-topics.js";
 import type { Dialog, DialogKey, Dialogs } from "./dialogs.js";
 import { escapeHtml } from "./form-engine.js";
+import type { InlineButtonMeaning } from "./inline-cards.js";
 import type { CodeTimerSetter } from "./timer-store.js";
 
 /**
@@ -82,6 +83,26 @@ export interface RunTarget {
   prompt?: number;
   /** The dialog the run is in (by id): a message or end run's, or one it opened. */
   dialog?: number;
+  /**
+   * The inline card the run is for (docs/inline.md#interactive-cards): a press
+   * on one, or the inline-chosen run of a posted result that has buttons. Its
+   * `tc.inline.editText` / `editMarkup` act on this card and no other.
+   */
+  card?: InlineCardTarget;
+}
+
+/** A posted inline card, as a run that may edit it knows it. */
+export interface InlineCardTarget {
+  inlineMessageId: string;
+  /** Who posted it: new buttons on it are theirs, as the first ones were. */
+  poster: number;
+  /** The id of the inline result it was posted from, when known. */
+  result?: string;
+}
+
+/** Telegram's markup of an inline card: rows of buttons, as the Bot API takes them. */
+export interface InlineMarkup {
+  inline_keyboard: Record<string, string>[][];
 }
 
 /** An inline run's answer, as answerInlineQuery takes it (ids as the handler gave them). */
@@ -410,6 +431,21 @@ export interface CodeCommandsHost {
    * the topic's thread, made when it may be, or no thread and a note.
    */
   topic?: (chatId: number, name: string, mayCreate: boolean) => Promise<TopicChoice>;
+  /**
+   * Inline cards (docs/inline.md#interactive-cards), when the switchboard keeps
+   * them: `mint` gives a callback button under an inline result its callback
+   * data (an opaque token the switchboard looks up on a press), and `edit`
+   * edits a posted card by its inline message id (editMessageText with
+   * `text`, else editMessageReplyMarkup). None: callback buttons on inline
+   * results, and the edits, are refused.
+   */
+  inlineCards?: {
+    mint(meaning: InlineButtonMeaning): string;
+    edit(
+      inlineMessageId: string,
+      edit: { text?: { text: string; entities: unknown[] }; markup?: InlineMarkup },
+    ): Promise<void>;
+  };
   /**
    * Stickers and photos code commands stash for inline answers, when the
    * switchboard keeps them: kept by an opaque id per command; the file id stays in
@@ -1444,17 +1480,29 @@ export class CodeCommands {
     if (APP_ONLY_CALLS.includes(call)) {
       throw new CallError(`${call} is for an app's server code (kind app-request)`);
     }
-    const inlineRun = invocation.kind === "inline" || invocation.kind === "inline-chosen";
+    const inlineRun =
+      invocation.kind === "inline" ||
+      invocation.kind === "inline-chosen" ||
+      target.card !== undefined;
     if (inlineRun) {
-      // A query names no chat: an inline run may answer it, keep its stash,
-      // log, and tell the owner; nothing that writes to a chat.
+      // A query names no chat, nor does a press on an inline card: an inline
+      // run may answer the query or edit its own card, keep its stash, log,
+      // and tell the owner; nothing that writes to a chat.
       if (
         !INLINE_RUN_CALLS.includes(call) ||
         (call === "send" && args.to !== "owner") ||
         (call === "stickers" && args.op === "send")
       ) {
+        const what =
+          call === "send"
+            ? "send (but to the owner)"
+            : call === "stickers"
+              ? "a sticker send"
+              : call;
         throw new CallError(
-          `${call === "send" ? "send (but to the owner)" : call === "stickers" ? "a sticker send" : call} is not for inline runs: a query names no chat`,
+          invocation.kind === "button"
+            ? `${what} is not for presses on an inline card: it names no chat`
+            : `${what} is not for inline runs: a query names no chat`,
         );
       }
     }
@@ -2323,24 +2371,101 @@ export class CodeCommands {
    * inline-chosen run gets it back) and optional link or switch-inline
    * buttons under what is posted.
    */
-  #inline(
+  async #inline(
     name: string,
     invocation: Invocation,
     target: RunTarget,
     args: Record<string, unknown>,
-  ): unknown {
+  ): Promise<unknown> {
+    const op = args.op ?? "answer";
+    if (op === "editText" || op === "editMarkup") {
+      return this.#editCard(name, target, op, args);
+    }
+    if (op !== "answer") {
+      throw new CallError("op must be answer, editText or editMarkup");
+    }
     if (invocation.kind !== "inline" || target.inline === undefined) {
       throw new CallError("inline is for inline runs (kind inline)");
-    }
-    if (args.op !== undefined && args.op !== "answer") {
-      throw new CallError("op must be answer");
     }
     if (target.inline.settled) {
       throw new CallError("the query was already answered, or the answer came too late");
     }
-    const answer = inlineAnswerOf(args, (id) => this.#deps.host.stash?.file(name, id));
+    const cards = this.#deps.host.inlineCards;
+    const poster = invocation.user.id;
+    const answer = inlineAnswerOf(
+      args,
+      (id) => this.#deps.host.stash?.file(name, id),
+      cards === undefined
+        ? undefined
+        : (result) => (button) => cards.mint({ command: name, poster, result, ...button }),
+    );
     target.inline.deliver(answer);
     return { results: answer.results.length };
+  }
+
+  /**
+   * `inline` with op `editText` or `editMarkup`: edits the run's own inline
+   * card (a press on it, or the inline-chosen run of a posted result with
+   * buttons), never another; new callback buttons are tokens of this command
+   * for the card's poster, pressable as the first ones.
+   */
+  async #editCard(
+    name: string,
+    target: RunTarget,
+    op: "editText" | "editMarkup",
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const card = target.card;
+    if (card === undefined) {
+      throw new CallError(
+        `inline.${op} is for runs of an inline card: a press on one, or an inline-chosen run of a posted result with buttons (feedback on)`,
+      );
+    }
+    const cards = this.#deps.host.inlineCards;
+    if (cards === undefined) {
+      throw new CallError("this switchboard keeps no inline cards");
+    }
+    const mint = (button: { label: string; text: string; toast?: string }): string =>
+      cards.mint({
+        command: name,
+        poster: card.poster,
+        ...(card.result !== undefined && { result: card.result }),
+        ...button,
+      });
+    if (op === "editMarkup") {
+      const buttons = args.buttons;
+      const markup =
+        buttons === null || buttons === undefined
+          ? { inline_keyboard: [] }
+          : (inlineButtonsOf(buttons, "buttons", mint).reply_markup as InlineMarkup);
+      await cards.edit(card.inlineMessageId, { markup });
+      return {};
+    }
+    if (args.buttons !== undefined && args.removeButtons === true) {
+      throw new CallError("give buttons or removeButtons, not both");
+    }
+    const text = requireText(args.text, "text", 4096);
+    const format = formatOf(args).format ?? "plain";
+    let message: { text: string; entities: unknown[] };
+    try {
+      message = formatText(text, format);
+    } catch (error) {
+      throw new CallError(`text: ${(error as Error).message}`);
+    }
+    if (message.text.length > 4096) {
+      throw new CallError("the new text is longer than one Telegram message (4096 characters)");
+    }
+    const markup =
+      args.buttons !== undefined
+        ? (inlineButtonsOf(args.buttons, "buttons", mint).reply_markup as InlineMarkup)
+        : args.removeButtons === true
+          ? { inline_keyboard: [] }
+          : undefined;
+    await cards.edit(card.inlineMessageId, {
+      text: message,
+      ...(markup !== undefined && { markup }),
+    });
+    return {};
   }
 
   #prunePushes(): void {
@@ -2588,6 +2713,11 @@ function replyOf(args: Record<string, unknown>, invocation: Invocation): { reply
 export function inlineAnswerOf(
   args: Record<string, unknown>,
   stashed: (id: string) => { fileId: string; format: string } | undefined,
+  /**
+   * The callback data of a callback button under the result `result`
+   * (inline cards); none: callback buttons are refused.
+   */
+  minter?: (result: string) => CallbackMinter,
 ): InlineRunAnswer {
   const results = args.results;
   if (!Array.isArray(results) || results.length > MAX_INLINE_ANSWER_RESULTS) {
@@ -2612,7 +2742,7 @@ export function inlineAnswerOf(
       throw new CallError(`${at}.id ${id} is given twice`);
     }
     seen.add(id);
-    const markup = inlineButtonsOf(result.buttons, `${at}.buttons`);
+    const markup = inlineButtonsOf(result.buttons, `${at}.buttons`, minter?.(id));
     if (result.type === "sticker") {
       if (typeof result.stash !== "string") {
         throw new CallError(`${at}.stash must be a stashed sticker's id`);
@@ -2671,6 +2801,8 @@ export function inlineAnswerOf(
         ? undefined
         : requireText(result.description, `${at}.description`, 256);
     const text = requireText(result.text, `${at}.text`, 4096);
+    const thumbnail =
+      result.thumbnail === undefined ? undefined : httpsUrlOf(result.thumbnail, `${at}.thumbnail`);
     const format = result.format ?? "plain";
     if (!(TEXT_FORMATS as readonly unknown[]).includes(format)) {
       throw new CallError(`${at}.format must be one of ${TEXT_FORMATS.join(", ")}`);
@@ -2686,6 +2818,7 @@ export function inlineAnswerOf(
       id,
       title,
       ...(description !== undefined && { description }),
+      ...(thumbnail !== undefined && { thumbnail_url: thumbnail }),
       input_message_content: {
         message_text: message.text,
         ...(message.entities.length > 0 && { entities: message.entities }),
@@ -2716,14 +2849,36 @@ export function inlineAnswerOf(
   };
 }
 
+/** Gives a callback button under an inline card its callback data. */
+type CallbackMinter = (button: { label: string; text: string; toast?: string }) => string;
+
+/** An https URL (a result's thumbnail), checked. */
+function httpsUrlOf(value: unknown, what: string): string {
+  let ok = false;
+  if (typeof value === "string" && value.length <= BUTTON_LIMITS.url) {
+    try {
+      ok = new URL(value).protocol === "https:";
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok) {
+    throw new CallError(`${what} must be an https URL of up to ${BUTTON_LIMITS.url} characters`);
+  }
+  return value as string;
+}
+
 /**
- * Buttons under a posted inline result: rows of `{text, url}` links or
- * `{text, switchInline}`, which starts a new query in the same chat.
+ * Buttons under a posted inline result: rows of `{text, url}` links,
+ * `{text, switchInline}`, which starts a new query in the same chat, and
+ * (with `mint`, for inline cards) `{text, label?, toast?}` callback buttons,
+ * whose press runs the command again.
  */
 function inlineButtonsOf(
   value: unknown,
   where: string,
-): { reply_markup?: { inline_keyboard: Record<string, string>[][] } } {
+  mint?: CallbackMinter,
+): { reply_markup?: InlineMarkup } {
   if (value === undefined) {
     return {};
   }
@@ -2756,7 +2911,34 @@ function inlineButtonsOf(
         }
         return { text, switch_inline_query_current_chat: map.switchInline };
       }
-      throw new CallError(`${at} needs url or switchInline`);
+      if (
+        map.url !== undefined ||
+        map.switchInline !== undefined ||
+        map.app !== undefined ||
+        map.copy !== undefined
+      ) {
+        throw new CallError(
+          `${at} must be a link (url), a switchInline button, or a callback button ({text, label, toast})`,
+        );
+      }
+      const label = map.label ?? text;
+      if (typeof label !== "string" || label === "" || label.length > BUTTON_LIMITS.label) {
+        throw new CallError(`${at}.label must be text of 1 to ${BUTTON_LIMITS.label} characters`);
+      }
+      const toast = map.toast;
+      if (
+        toast !== undefined &&
+        (typeof toast !== "string" || toast === "" || toast.length > BUTTON_LIMITS.toast)
+      ) {
+        throw new CallError(`${at}.toast must be text of 1 to ${BUTTON_LIMITS.toast} characters`);
+      }
+      if (mint === undefined) {
+        throw new CallError(`${at}: callback buttons on inline results are not kept here`);
+      }
+      return {
+        text,
+        callback_data: mint({ label, text, ...(toast !== undefined && { toast }) }),
+      };
     });
   });
   return { reply_markup: { inline_keyboard: rows } };

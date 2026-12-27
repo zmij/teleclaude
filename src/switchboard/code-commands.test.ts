@@ -1005,6 +1005,160 @@ describe("CodeCommands", () => {
       expect(await run()).toEqual({ ok: false, refused: expect.stringMatching(/too often/) });
     });
 
+    describe("inline cards", () => {
+      let edits: { inlineMessageId: string; edit: Record<string, unknown> }[];
+      let cards: CodeCommands;
+
+      beforeEach(() => {
+        edits = [];
+        cards = new CodeCommands({
+          host: {
+            ...host(),
+            inlineCards: {
+              mint: (meaning) => store.inlineCards.mint(meaning),
+              edit: async (inlineMessageId, edit) => {
+                edits.push({ inlineMessageId, edit: edit as Record<string, unknown> });
+              },
+            },
+          },
+          ownerId: OWNER,
+          stateRoot: path.join(dir, "state"),
+          events: new Logger({ level: "error", sinks: [] }),
+          now: () => now,
+        });
+      });
+
+      afterEach(() => {
+        cards.stop();
+      });
+
+      it("refuses callback buttons where no inline cards are kept, and checks a thumbnail", async () => {
+        const command = await spec(`
+          const results = [];
+          for (const result of [
+            { type: "article", title: "A", text: "a", buttons: [[{ text: "Go" }]] },
+            { type: "article", title: "A", text: "a", thumbnail: "http://example.com/a.png" },
+            { type: "article", title: "A", text: "a", buttons: [[{ text: "Go", app: "dice" }]] },
+            { type: "article", title: "A", text: "a", buttons: [[{ text: "Go", label: "" }]] },
+          ]) {
+            const got = await call("inline", { results: [result] });
+            results.push(got.ok ? "ok" : got.error);
+          }
+          await call("inline", { results: [] });
+          await call("send", { to: "owner", text: JSON.stringify(results) });
+        `);
+        await commands.inline("cat", command, query());
+        await ended();
+        expect(JSON.parse(sent[0]?.text ?? "[]")).toEqual([
+          "results[0].buttons[0][0]: callback buttons on inline results are not kept here",
+          "results[0].thumbnail must be an https URL of up to 2048 characters",
+          "results[0].buttons[0][0] must be a link (url), a switchInline button, or a callback button ({text, label, toast})",
+          "results[0].buttons[0][0].label must be text of 1 to 256 characters",
+        ]);
+      });
+
+      it("mints a token per callback button, for the querying person and the result", async () => {
+        const command = await spec(`
+          await call("inline", { results: [
+            { type: "article", id: "r1", title: "A", text: "a",
+              buttons: [[{ text: "Go" }, { text: "Stop", label: "stop", toast: "Stopped" }]] },
+          ] });
+        `);
+        const answer = await cards.inline("cat", command, query(FRIEND));
+        const row = (
+          answer.results[0]?.reply_markup as
+            | { inline_keyboard: Record<string, string>[][] }
+            | undefined
+        )?.inline_keyboard[0];
+        expect(row?.map((button) => button.text)).toEqual(["Go", "Stop"]);
+        expect(store.inlineCards.button(row?.[0]?.callback_data)).toMatchObject({
+          command: "cat",
+          label: "Go",
+          text: "Go",
+          poster: FRIEND,
+          result: "r1",
+        });
+        expect(store.inlineCards.button(row?.[1]?.callback_data)).toMatchObject({
+          label: "stop",
+          toast: "Stopped",
+        });
+        await vi.waitFor(() => expect(cards.running).toBe(0), { timeout: 10_000 });
+      });
+
+      it("edits only the run's own card, with fresh pressable buttons", async () => {
+        const command = await spec(`
+          const results = [
+            await call("inline", { op: "editText", text: "**won**", format: "markdown",
+              buttons: [[{ text: "Again", label: "again" }]] }),
+            await call("inline", { op: "editMarkup", buttons: null }),
+            await call("inline", { op: "editText", text: "x", buttons: [[{ text: "A" }]], removeButtons: true }),
+            await call("edit", { message: 5, text: "chat edit" }),
+          ];
+          await call("send", { to: "owner", text: JSON.stringify(results.map((got) => got.ok ? "ok" : got.error)) });
+        `);
+        const outcome = await cards.run(
+          "cat",
+          command,
+          {
+            kind: "button",
+            args: "",
+            user: { id: FRIEND, access: "dm" },
+            button: { label: "go", text: "Go" },
+            inline: { query: "", inlineMessageId: "im-9" },
+          },
+          {
+            chatId: 0,
+            threadId: undefined,
+            userId: FRIEND,
+            replyToEphemeral: undefined,
+            card: { inlineMessageId: "im-9", poster: OWNER, result: "r1" },
+          },
+        );
+        expect(outcome).toMatchObject({ ok: true, exitCode: 0 });
+        expect(JSON.parse(sent[0]?.text ?? "[]")).toEqual([
+          "ok",
+          "ok",
+          "give buttons or removeButtons, not both",
+          "edit is not for presses on an inline card: it names no chat",
+        ]);
+        expect(edits[0]?.inlineMessageId).toBe("im-9");
+        expect(edits[0]?.edit.text).toEqual({
+          text: "won",
+          entities: [{ type: "bold", offset: 0, length: 3 }],
+        });
+        const again = (
+          edits[0]?.edit.markup as { inline_keyboard: Record<string, string>[][] } | undefined
+        )?.inline_keyboard[0]?.[0];
+        // The new button is the card poster's, as the first ones were.
+        expect(store.inlineCards.button(again?.callback_data)).toMatchObject({
+          command: "cat",
+          label: "again",
+          poster: OWNER,
+          result: "r1",
+        });
+        expect(edits[1]).toEqual({
+          inlineMessageId: "im-9",
+          edit: { markup: { inline_keyboard: [] } },
+        });
+      });
+
+      it("refuses the edits outside a card's runs", async () => {
+        const command = await spec(`
+          const got = await call("inline", { op: "editMarkup", buttons: null });
+          await call("send", { to: "owner", text: got.ok ? "ok" : got.error });
+          if (inv.kind === "inline") await call("inline", { results: [] });
+        `);
+        await cards.inline("cat", command, query());
+        await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 10_000 });
+        await cards.run("cat", command, call(), target());
+        await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 10_000 });
+        for (const one of sent) {
+          expect(one.text).toMatch(/^inline\.editMarkup is for runs of an inline card/);
+        }
+        expect(edits).toEqual([]);
+      });
+    });
+
     it("refuses people the command is not for", async () => {
       const fast = await spec(`await call("inline", { results: [] });`);
       await expect(

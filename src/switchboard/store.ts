@@ -74,6 +74,7 @@ import {
   IMAGE_USAGE_SOURCE_STEP,
   ImageUsageStore,
 } from "./image-usage-store.js";
+import { INLINE_CARDS_SCHEMA, InlineCardStore } from "./inline-cards.js";
 import { JOB_RUN_OUTCOME_COLUMNS, JOB_RUNS_SCHEMA, JobStore } from "./job-store.js";
 import { type MediaInfo, type MediaKind, mediaOf, toDescription } from "./media.js";
 import {
@@ -161,7 +162,7 @@ export function storePath(bot: string, dir = dataDir()): string {
 }
 
 /** The newest schema: the baseline, or the last step after it. */
-const SCHEMA_VERSION = 86;
+const SCHEMA_VERSION = 87;
 
 /**
  * Whom each spawn is for (docs/design/multi-session.md#trust-between-sessions),
@@ -916,6 +917,8 @@ export class MessageStore {
   readonly jobs: JobStore;
   /** The jobs made at runtime (docs/jobs.md#jobs-made-at-runtime). */
   readonly storeJobs: StoreJobStore;
+  /** Callback buttons under code commands' inline cards (docs/inline.md#interactive-cards). */
+  readonly inlineCards: InlineCardStore;
   /** The timers sessions set (docs/timers.md). */
   readonly timers: TimerStore;
   /** Per-user grants and denials (docs/design/model-tools.md#grants-and-denials). */
@@ -970,6 +973,7 @@ export class MessageStore {
     this.stickers = new StickerSetStore(db);
     this.jobs = new JobStore(db);
     this.storeJobs = new StoreJobStore(db);
+    this.inlineCards = new InlineCardStore(db);
     this.timers = new TimerStore(db);
     this.permissionGrants = new GrantStore(db);
     this.planFacts = new PlanFactStore(db);
@@ -1297,6 +1301,11 @@ export class MessageStore {
     if (version < 86) {
       // 85 → 86: jobs made at runtime (docs/jobs.md#jobs-made-at-runtime; store-job-store.ts).
       db.exec(STORE_JOBS_SCHEMA);
+    }
+    if (version < 87) {
+      // 86 → 87: callback buttons under code commands' inline cards, and the cards
+      // (docs/inline.md#interactive-cards; inline-cards.ts).
+      db.exec(INLINE_CARDS_SCHEMA);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return new MessageStore(db, file);
@@ -3222,6 +3231,7 @@ export class MessageStore {
     this.sessions.pruneMadeBefore(before);
     this.fanOuts.pruneBefore(before);
     this.sessionMessages.pruneBefore(before);
+    this.inlineCards.pruneBefore(before);
     return Number(result.changes);
   }
 

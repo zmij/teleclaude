@@ -721,7 +721,7 @@ describe("the store", () => {
     });
     upgraded.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 86 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 87 });
     check.close();
   });
 
@@ -779,7 +779,7 @@ describe("the store", () => {
     });
     upgraded.close();
     const check = new DatabaseSync(file, { readOnly: true });
-    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 86 });
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 87 });
     check.close();
   });
 });

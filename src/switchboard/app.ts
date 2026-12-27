@@ -358,6 +358,8 @@ export function recentJoins(events: readonly MemberEvent[]): string[] {
 
 /** What someone without access is told when they press a button. */
 export const BUTTON_NOT_ALLOWED = "Only people allowed to use this bot can press these buttons.";
+/** What someone is told when they press an inline card's button that isn't theirs to press. */
+export const INLINE_CARD_NOT_YOURS = "Only the person who posted this can press its buttons.";
 /** What someone other than the owner is told when they press an owner-only button. */
 export const BUTTON_OWNER_ONLY = "Only the bot's owner can do this.";
 /** What a press on buttons already answered (sent with `once`) is told. */
@@ -5388,7 +5390,115 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     );
   };
 
+  /**
+   * A press on an inline card (docs/inline.md#interactive-cards): a button
+   * under a message a code command's inline result posted, in a chat the bot
+   * may not be in. Only the token in the callback data says what it is; the
+   * press runs that command as kind button, with no chat.
+   */
+  const onInlineCardPress = async (press: CallbackPress, inlineMessageId: string) => {
+    const answer = async (text?: string): Promise<void> => {
+      try {
+        await telegram.answerCallback(press.id, text);
+      } catch (error) {
+        log(`answering a press on an inline card failed: ${(error as Error).message}`);
+      }
+    };
+    const refuse = async (reason: string, text?: string): Promise<void> => {
+      await answer(text);
+      events.info("inline.press_refused", "a press on an inline card was refused", {
+        user_id: press.from.id,
+        reason,
+      });
+    };
+    const button = store.inlineCards.button(press.data);
+    if (button === undefined) {
+      // Unknown, forgotten, or made up: nothing runs.
+      await refuse("unknown");
+      return;
+    }
+    if (press.from.is_bot === true) {
+      await refuse("bot", BUTTON_NOT_ALLOWED);
+      return;
+    }
+    const spec = commands().get(button.command)?.code;
+    if (spec === undefined) {
+      await refuse("no-command");
+      return;
+    }
+    const card = store.inlineCards.card(inlineMessageId);
+    if (card !== undefined && (card.command !== button.command || card.poster !== button.poster)) {
+      // A token from another card (another command's, or another poster's): never this card's.
+      await refuse("foreign");
+      return;
+    }
+    const allowed =
+      press.from.id === button.poster ||
+      isAllowed(press.from.id) ||
+      (spec.presses === "any" && spec.access === "any");
+    if (!allowed) {
+      await refuse("not-allowed", INLINE_CARD_NOT_YOURS);
+      return;
+    }
+    await answer(button.toast);
+    const bound = store.inlineCards.bind({
+      inlineMessageId,
+      command: button.command,
+      poster: button.poster,
+      ...(button.result !== undefined && { result: button.result }),
+    });
+    const running = codeCommands.run(
+      button.command,
+      spec,
+      {
+        kind: "button",
+        args: "",
+        user: {
+          id: press.from.id,
+          ...nameOf(press.from),
+          ...(press.from.username !== undefined && { username: press.from.username }),
+          access: accessOf(press.from.id),
+        },
+        button: { label: button.label, text: button.text },
+        inline: {
+          query: "",
+          inlineMessageId,
+          ...(bound.result !== undefined && { result: bound.result }),
+        },
+      },
+      {
+        chatId: 0,
+        threadId: undefined,
+        userId: press.from.id,
+        replyToEphemeral: undefined,
+        card: {
+          inlineMessageId,
+          poster: bound.poster,
+          ...(bound.result !== undefined && { result: bound.result }),
+        },
+      },
+      { by: `inline card /${button.command}` },
+    );
+    void running
+      .then((outcome) => {
+        if (!outcome.ok) {
+          events.info("inline.press_refused", "a press on an inline card was refused", {
+            command: button.command,
+            user_id: press.from.id,
+            reason: outcome.refused,
+          });
+        }
+      })
+      .catch((error: unknown) =>
+        log(`a press on a /${button.command} inline card failed: ${(error as Error).message}`),
+      );
+  };
+
   const onCallback = async (press: CallbackPress): Promise<void> => {
+    if (typeof press.inline_message_id === "string" && press.message === undefined) {
+      await onInlineCardPress(press, press.inline_message_id);
+      return;
+    }
     const message = press.message;
     const ephemeral =
       message !== undefined &&
@@ -7235,6 +7345,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
             if (spec === undefined) {
               return;
             }
+            // A posted result with buttons is a card: tied to this command and its
+            // poster, and the run may edit it (tc.inline.editText / editMarkup).
+            const card =
+              chosen.inlineMessageId === undefined
+                ? undefined
+                : store.inlineCards.bind({
+                    inlineMessageId: chosen.inlineMessageId,
+                    command: handler.command,
+                    poster: chosen.from.id,
+                    result: chosen.result,
+                  });
             void codeCommands
               .run(
                 handler.command,
@@ -7256,6 +7377,16 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
                   threadId: undefined,
                   userId: chosen.from.id,
                   replyToEphemeral: undefined,
+                  // Only its own card, and only when the card is this command's.
+                  ...(card !== undefined &&
+                    card.command === handler.command &&
+                    card.poster === chosen.from.id && {
+                      card: {
+                        inlineMessageId: card.inlineMessageId,
+                        poster: card.poster,
+                        ...(card.result !== undefined && { result: card.result }),
+                      },
+                    }),
                 },
               )
               .then((outcome) => {
@@ -8056,6 +8187,34 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         await sendText(target.chatId, text, target.threadId, target.by);
       },
       stickers: (action, actor) => stickers.run(parseStickersAction(action), actor),
+      // Inline cards (docs/inline.md#interactive-cards): edits go by the inline
+      // message id alone, which needs no membership of the chat it is in.
+      inlineCards: {
+        mint: (meaning) => store.inlineCards.mint(meaning),
+        edit: async (inlineMessageId, edit) => {
+          try {
+            if (edit.text !== undefined) {
+              await telegram.callApi("editMessageText", {
+                inline_message_id: inlineMessageId,
+                text: edit.text.text,
+                ...(edit.text.entities.length > 0 && { entities: edit.text.entities }),
+                ...(edit.markup !== undefined && { reply_markup: edit.markup }),
+              });
+            } else {
+              await telegram.callApi("editMessageReplyMarkup", {
+                inline_message_id: inlineMessageId,
+                reply_markup: edit.markup ?? { inline_keyboard: [] },
+              });
+            }
+          } catch (error) {
+            // Telegram refuses an edit that changes nothing; that is no failure.
+            if (!/message is not modified/i.test((error as Error).message)) {
+              throw error;
+            }
+          }
+          store.inlineCards.touch(inlineMessageId);
+        },
+      },
       stash: {
         add: (command, file, as) => stickers.stash(command, { path: file }, as),
         drop: (command, id) => stickers.unstash(command, id),

@@ -19,6 +19,20 @@
  *     inlineChosen: async (tc) => { ... },         // someone posted a result
  *   });
  *
+ * An inline result's callback buttons make it a card: a press on one runs the
+ * command as kind button, with `invocation.inline.inlineMessageId` and no chat,
+ * and the run edits that card (docs/inline.md#interactive-cards):
+ *
+ *   await run({
+ *     inline: async (tc) => {
+ *       await tc.inline.answer([{ type: "article", id: "game", title: "Play", text: "Your move",
+ *         buttons: [[{ text: "Rock", label: "rock" }, { text: "Paper", label: "paper" }]] }]);
+ *     },
+ *     button: async (tc) => {
+ *       await tc.inline.editText(`${tc.invocation.user.name} played ${tc.invocation.button.label}`);
+ *     },
+ *   });
+ *
  * A `pick` role's chooser (docs/design/roles.md) names the holder that takes
  * a piece of the role's work:
  *
@@ -189,10 +203,25 @@ function jobWire(job: Partial<JobOptions>): Record<string, unknown> {
 }
 
 /**
- * A button under a posted inline result: a link, or `switchInline`, which
- * starts a new inline query in the same chat (e.g. `"cat"` for another one).
+ * A button under a posted inline result: a link, `switchInline`, which
+ * starts a new inline query in the same chat (e.g. `"cat"` for another one),
+ * or a callback button, whose press runs the command again as kind button
+ * (docs/inline.md#interactive-cards): `label` (default its text) comes back in
+ * `invocation.button.label`, and `toast` is shown to whoever pressed it.
  */
-export type InlineButton = { text: string; url: string } | { text: string; switchInline: string };
+export type InlineButton =
+  | { text: string; url: string }
+  | { text: string; switchInline: string }
+  | { text: string; label?: string; toast?: string };
+
+/** What `tc.inline.editText` takes besides the text. */
+export interface InlineEditTextOptions {
+  format?: "plain" | "markdown" | "html";
+  /** New buttons under the card; without them (or removeButtons), Telegram drops the old ones. */
+  buttons?: InlineButton[][];
+  /** Takes the buttons off the card: nobody can press it after that. */
+  removeButtons?: boolean;
+}
 
 /**
  * One inline result. `id` (1-30 letters, digits, _, - or .; defaults to its
@@ -207,6 +236,8 @@ export type InlineResult =
       /** The message it posts. */
       text: string;
       format?: "plain" | "markdown" | "html";
+      /** A picture shown beside the result in the list: an https URL. */
+      thumbnail?: string;
       buttons?: InlineButton[][];
     }
   | {
@@ -407,6 +438,15 @@ export interface Client {
    */
   inline: {
     answer(results: InlineResult[], options?: InlineAnswerOptions): Promise<{ results: number }>;
+    /**
+     * Edits the run's own inline card: in a press on one (kind button with
+     * `invocation.inline.inlineMessageId`), or in an inline-chosen run of a
+     * posted result with buttons. New callback buttons stay pressable as the
+     * first ones. Anywhere else it fails with the reason.
+     */
+    editText(text: string, options?: InlineEditTextOptions): Promise<void>;
+    /** Replaces the card's buttons (`null`: takes them off), as editText may. */
+    editMarkup(buttons: InlineButton[][] | null): Promise<void>;
   };
   /**
    * Pick runs (kind pick): names the holder (by its name, one of
@@ -710,6 +750,12 @@ export function connect(
       inline: {
         answer: (results, options = {}) =>
           call("inline", { op: "answer", results, ...options }) as Promise<{ results: number }>,
+        editText: async (text, options = {}) => {
+          await call("inline", { op: "editText", text, ...options });
+        },
+        editMarkup: async (buttons) => {
+          await call("inline", { op: "editMarkup", buttons });
+        },
       },
       pick: async (holder) => {
         await call("pick", { holder });
