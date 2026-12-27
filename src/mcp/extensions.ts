@@ -11,11 +11,57 @@
  */
 
 import type { ExtensionAnswer, ExtensionsResult } from "../shared/protocol.js";
+import {
+  callRunnerRestart,
+  RUNNER_RESTART_DEFINITION,
+  RUNNER_RESTART_TOOL,
+} from "./runner-restart.js";
 import type { DynamicTools, McpTool, ToolResult, ToolSchema } from "./server.js";
 import type { CtlReply, CtlRunner } from "./session.js";
 
 /** Tools only the plugin's mod defines: an extension tool never takes their names either. */
 export const PLUGIN_TOOL_NAMES: readonly string[] = ["connect", "disconnect", "restart"];
+
+/**
+ * Teleclaude's own owner-only tools (`ownerTools` in the `extensions` answer): served with the
+ * extensions' tools, to the sessions the switchboard lists them to. An extension tool never takes
+ * their names either.
+ */
+const OWNER_TOOLS: Readonly<
+  Record<
+    string,
+    {
+      definition: Pick<McpTool, "name" | "description" | "inputSchema">;
+      call(ctl: CtlRunner, bot: string, args: Record<string, unknown>): Promise<ToolResult>;
+    }
+  >
+> = {
+  [RUNNER_RESTART_TOOL]: { definition: RUNNER_RESTART_DEFINITION, call: callRunnerRestart },
+};
+
+export const OWNER_TOOL_NAMES: readonly string[] = Object.keys(OWNER_TOOLS);
+
+/** One of teleclaude's owner-only tools, among the bots that list it to this session. */
+export function ownerTool(
+  name: string,
+  ctl: CtlRunner,
+  bots: readonly string[],
+): McpTool | undefined {
+  const tool = Object.hasOwn(OWNER_TOOLS, name) ? OWNER_TOOLS[name] : undefined;
+  if (tool === undefined) {
+    return undefined;
+  }
+  return {
+    ...tool.definition,
+    async call(args) {
+      const { bot, ...input } = args;
+      const picked = pickBot(name, bots, bot);
+      return "refused" in picked
+        ? { text: picked.refused, isError: true }
+        : tool.call(ctl, picked.bot, input);
+    },
+  };
+}
 
 /** What one attached bot's extensions offer this session. */
 export interface BotOffer {
@@ -25,6 +71,8 @@ export interface BotOffer {
   /** Their skill text ("" when none brings one). */
   skill: string;
   tools: ExtensionsResult["tools"];
+  /** Teleclaude's owner-only tools it lists to this session. */
+  ownerTools?: string[];
 }
 
 /** An extension tool's definition, as the session sees it. */
@@ -74,6 +122,9 @@ export async function botOffer(ctl: CtlRunner, bot: string): Promise<BotOffer | 
     extensions: Array.isArray(listed.extensions) ? listed.extensions : [],
     skill: typeof listed.skill === "string" ? listed.skill : "",
     tools: listed.tools,
+    ownerTools: Array.isArray(listed.ownerTools)
+      ? listed.ownerTools.filter((name): name is string => typeof name === "string")
+      : [],
   };
 }
 
@@ -180,6 +231,16 @@ export function extensionTools(
       call: (args) => callExtensionTool(ctl, definition.name, bots, args),
     }),
   );
+  // Teleclaude's own owner-only tools, from the bots that list them to this session.
+  for (const name of OWNER_TOOL_NAMES) {
+    const bots = offers
+      .filter((offer) => offer.ownerTools?.includes(name) === true)
+      .map(({ bot }) => bot);
+    const tool = bots.length === 0 ? undefined : ownerTool(name, ctl, bots);
+    if (tool !== undefined) {
+      tools.push(tool);
+    }
+  }
   return { tools, skipped: [...skipped] };
 }
 

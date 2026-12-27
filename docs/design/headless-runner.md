@@ -633,6 +633,16 @@ owner's messages meanwhile, so the next turn runs after the change.
   which a closed terminal sends. A sandbox runner takes `SIGUSR2` too, without waiting for idle
   (it has no owner's terminal and no view of its sessions' queues): its sessions stop as on
   SIGTERM, then it runs again the same way; its creators' sessions don't get its PID.
+- **The `runner_restart` tool** asks the same through the switchboard, for any session's runner
+  linked to the bot: the request (`runner-restart`, the owner's own sessions only) goes to the
+  link that speaks for that runner process as a `spawn-control` `restart-runner` (spawn protocol
+  9; an older runner is told to be too old, and the answer points to `/restart_runner`), with
+  `when` and who asked, for the runner's log. `idle` is `/restart_runner`'s path; `now` takes the
+  restart at once: it stops every session as on SIGTERM (claude may finish its turn within the
+  stop timeout, then is ended; the cut turn is offered once it is back) a moment after the answer
+  goes out (`setImmediate`), so a session restarting its own runner gets its answer first. The
+  tool is listed with the extensions' tools (`ownerTools` in the `extensions` answer), so only
+  the sessions that may use it see it.
 - **`/clear`** starts claude again without `--resume`: the state's session id is dropped and claude
   starts a new conversation. The session keeps its name, identity, topic (see **Where the
   transcript goes**), roles and folder; what

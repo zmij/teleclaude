@@ -1192,6 +1192,8 @@ async function runRunner(run: RunArgs): Promise<number> {
   // The owner's /sessions dialogue (docs/design/spawning.md#the-owners-control).
   const spawnControl: SpawnControlDeps = {
     ...(ownSession && { own: { name, cwd } }),
+    // The runner_restart tool, through the switchboard: as /restart_runner, or at once.
+    restartRunner: (when, by) => restarts?.ask(by, when === "now") ?? "stopping",
     sessions: () => sessions,
     records: () => records,
     ...(defaultModel !== undefined && { defaultModel }),
@@ -1260,6 +1262,10 @@ async function runRunner(run: RunArgs): Promise<number> {
     idle: () => [...sessions.values()].every((session) => session.conversation.idle),
     stop: () => controller.abort(),
     stopping: () => controller.signal.aborted,
+    // A restart `now` (the runner_restart tool) stops once its answer has gone out.
+    defer: (run) => {
+      setImmediate(run);
+    },
     log,
   });
   restarts = restart;

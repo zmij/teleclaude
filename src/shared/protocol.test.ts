@@ -1062,6 +1062,33 @@ describe("all-watch requests", () => {
   });
 });
 
+describe("runner-restart requests", () => {
+  const restart = (body: Record<string, unknown>) =>
+    parseRequest({ id: 1, type: "runner-restart", sessionId: "s", ...body });
+
+  it("parses when, and the session whose runner restarts", () => {
+    expect(restart({ when: "idle" })).toEqual({
+      id: 1,
+      type: "runner-restart",
+      sessionId: "s",
+      when: "idle",
+    });
+    expect(restart({ when: "now", session: " ops " })).toMatchObject({
+      when: "now",
+      session: "ops",
+    });
+  });
+
+  it.each([
+    [{}, /when must be one of idle, now/],
+    [{ when: "soon" }, /when must be one of/],
+    [{ when: "now", session: "" }, /session must name a session/],
+    [{ when: "now", session: 7 }, /session must name a session/],
+  ])("refuses %j", (body, error) => {
+    expect(() => restart(body)).toThrow(error);
+  });
+});
+
 describe("runtime-settings requests", () => {
   const settings = (body: Record<string, unknown>) =>
     parseRequest({ id: 1, type: "runtime-settings", sessionId: "ctl", ...body });

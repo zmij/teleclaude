@@ -140,6 +140,9 @@ function doneText(entry: SpawnEntry, action: SpawnControlAction, model?: string)
     case "clean":
       // /spawn clean's (clean-form.ts), never this dialogue's.
       return `🧹 ${name}'s folder is removed.`;
+    case "restart-runner":
+      // The runner_restart tool's, never this dialogue's.
+      return `↻ ${name}'s runner restarts.`;
   }
 }
 

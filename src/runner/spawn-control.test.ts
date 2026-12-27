@@ -259,3 +259,60 @@ describe("controlSpawn", () => {
     ).rejects.toThrow(/only with the model action/);
   });
 });
+
+describe("controlSpawn: restart-runner", () => {
+  function restarting(answer: "now" | "later" | "stopping") {
+    const { deps } = setup();
+    const asked: { when: string; by: string }[] = [];
+    const lines: string[] = [];
+    const withRestart: SpawnControlDeps = {
+      ...deps,
+      restartRunner: (when, by) => {
+        asked.push({ when, by });
+        return answer;
+      },
+      log: (line) => lines.push(line),
+    };
+    return { deps: withRestart, asked, lines };
+  }
+
+  it("asks the whole runner to restart, whichever session was named, and logs who asked", async () => {
+    const { deps, asked, lines } = restarting("later");
+    expect(
+      await controlSpawn(deps, {
+        name: "fix-42",
+        action: "restart-runner",
+        when: "idle",
+        by: "session dev",
+      }),
+    ).toEqual({ ok: true, restart: "later" });
+    expect(asked).toEqual([{ when: "idle", by: "session dev" }]);
+    expect(lines).toEqual(["restart asked by session dev through runner_restart (when idle)"]);
+  });
+
+  it("restarts now when asked to, and takes idle when when is left out", async () => {
+    const { deps, asked } = restarting("now");
+    expect(
+      await controlSpawn(deps, { name: "main", action: "restart-runner", when: "now", by: "x" }),
+    ).toEqual({ ok: true, restart: "now" });
+    await controlSpawn(deps, { name: "main", action: "restart-runner" });
+    expect(asked).toEqual([
+      { when: "now", by: "x" },
+      { when: "idle", by: "the owner" },
+    ]);
+  });
+
+  it("refuses without a restart to ask, and checks the control", async () => {
+    const { deps } = setup();
+    expect(await controlSpawn(deps, { name: "main", action: "restart-runner" })).toEqual({
+      ok: false,
+      reason: "this runner can't restart itself on request",
+    });
+    await expect(
+      controlSpawn(deps, { name: "main", action: "restart-runner", when: "soon" }),
+    ).rejects.toThrow(/control.when/);
+    await expect(controlSpawn(deps, { name: "main", action: "stop", when: "now" })).rejects.toThrow(
+      /only with the restart-runner action/,
+    );
+  });
+});

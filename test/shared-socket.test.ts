@@ -608,6 +608,24 @@ describe("a shared socket", () => {
     ]);
   });
 
+  it("lists and lets runner restarts to the owner's and a trusted user's sessions only", async () => {
+    for (const trusted of [undefined, ["alice"]]) {
+      await server.close();
+      await start(undefined, trusted);
+      const alice = await asAlice();
+      await alice.request({ type: "register", sessionId: "a1", label: "alice-proj" });
+      await alice.request({ type: "attach", sessionId: "a1" });
+      const listed = await alice.request({ type: "extensions", sessionId: "a1" });
+      expect(listed.extensions?.ownerTools).toEqual(
+        trusted === undefined ? undefined : ["runner_restart"],
+      );
+      // Untrusted: refused at the gate. Trusted: past it (no runner runs her session).
+      expect(
+        await refusal(alice.request({ type: "runner-restart", sessionId: "a1", when: "now" })),
+      ).toBe(trusted === undefined ? "not-shared" : "runner-restart-failed");
+    }
+  });
+
   describe("paths from another user on this host", () => {
     let pub: string;
 

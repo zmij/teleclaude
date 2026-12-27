@@ -775,6 +775,17 @@ Under the runner, your private chat with the bot is the session's terminal:
   asks the same, from a script or from the session itself: the runner's sessions find its PID in
   `TELECLAUDE_RUNNER_PID`, so you can ask the session to restart its runner. A sandbox runner
   takes `SIGUSR2` too, and restarts once its sessions' current turns end, as on SIGTERM.
+- **The `runner_restart` tool** asks a runner to restart from a session, through the bot: the
+  runner of the session it names (by name or identity, on any host, as long as that runner is
+  linked to the bot), else the session's own. `when: idle` (the default) is `/restart_runner`;
+  `when: now` restarts at once, as a stop does: Claude gets the stop timeout (`--stop-timeout`) to
+  finish a running turn, then is ended, and once the session is back you're asked whether to go
+  on with the cut turn. A session that restarts its own runner `now` answers first, then its own
+  turn is cut. Only your own sessions (and a trusted OS user's, `share.trusted`) see and use it;
+  a sandbox's or an untrusted user's are not offered it, and the switchboard refuses their
+  request. The runner logs who asked ("restart asked by session dev through runner_restart (when
+  now)"). A runner on a teleclaude older than the tool says it can't, and the answer points to
+  `/restart_runner`; a sandbox runner restarts only on `SIGUSR2`.
 - **Stalls.** When a turn gets no output from Claude's API for 2 minutes, or a command runs for
   10 minutes (a read or search for 2), you get one quiet message about it, and the progress line
   shows "⏳ ▶️ pnpm test · 14 m". Its buttons: 🔪 Kill ends that command (and what it started),

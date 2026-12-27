@@ -59,6 +59,12 @@ export interface SpawnControlDeps {
   revive(name: string): Promise<void>;
   /** Removes the folder an ended spawn left (`/spawn clean`; leftovers.ts). */
   clean?(control: SpawnControl): Promise<SpawnControlAnswer>;
+  /**
+   * Restarts the whole runner in its own place (upgrade.ts, RunnerRestart): `idle` once every
+   * session is idle, `now` at once, stopping its sessions as on SIGTERM (a running turn is cut
+   * and offered again). What it did: `now`, `later`, or `stopping` (it was already).
+   */
+  restartRunner?(when: "idle" | "now", by: string): "now" | "later" | "stopping";
   log(line: string): void;
 }
 
@@ -119,6 +125,16 @@ export async function controlSpawn(
 ): Promise<SpawnControlAnswer> {
   const control = parseSpawnControl(value);
   const { name, action } = control;
+  if (action === "restart-runner") {
+    // The whole runner, whichever of its sessions was named.
+    if (deps.restartRunner === undefined) {
+      return { ok: false, reason: "this runner can't restart itself on request" };
+    }
+    const when = control.when ?? "idle";
+    const by = control.by ?? "the owner";
+    deps.log(`restart asked by ${by} through runner_restart (when ${when})`);
+    return { ok: true, restart: deps.restartRunner(when, by) };
+  }
   if (action === "clean") {
     // An ended spawn's folder: no session of the runner's.
     return deps.clean === undefined

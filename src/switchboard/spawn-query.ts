@@ -22,6 +22,7 @@ import {
   SPAWN_CUSTODY_PROTOCOL,
   SPAWN_LOGIN_PROTOCOL,
   SPAWN_QUERY_PROTOCOL,
+  SPAWN_RESTART_PROTOCOL,
   SPAWN_RESUME_PROTOCOL,
   type SpawnLifetime,
 } from "../shared/spawn.js";
@@ -299,9 +300,18 @@ export class SpawnQueries {
 
   /** The owner's control of one of a runner's sessions (protocol 5), and what it did. */
   async control(link: QueryLink, control: SpawnControl): Promise<SpawnControlAnswer> {
-    const needs = control.action === "clean" ? SPAWN_CLEAN_PROTOCOL : SPAWN_CONTROL_PROTOCOL;
+    const needs =
+      control.action === "clean"
+        ? SPAWN_CLEAN_PROTOCOL
+        : control.action === "restart-runner"
+          ? SPAWN_RESTART_PROTOCOL
+          : SPAWN_CONTROL_PROTOCOL;
     if ((link.spawnProtocol ?? 1) < needs) {
-      throw new Error(`${link.name}'s runner is too old for this: update it`);
+      throw new Error(
+        control.action === "restart-runner"
+          ? `${link.name}'s runner runs an older teleclaude, which takes no restart from a tool: send /restart_runner in its topic, or restart its service`
+          : `${link.name}'s runner is too old for this: update it`,
+      );
     }
     // Removing a worktree runs Git: as long as a resolve may take.
     const waitMs =

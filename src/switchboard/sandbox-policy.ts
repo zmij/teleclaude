@@ -184,6 +184,7 @@ const RULES: { [K in Request["type"]]: Rule } = {
   inline: refuse(`inline ${OWNER_ONLY}`),
   "bot-profile": refuse(`bot-profile ${OWNER_ONLY}`),
   handoff: refuse(`handoff ${OWNER_ONLY}`),
+  "runner-restart": refuse(`runner restarts ${OWNER_ONLY}`),
   "all-watch": refuse(`all-watch ${OWNER_ONLY}`),
   "runtime-settings": refuse(`runtime-settings ${OWNER_ONLY}`),
   // Its own jobs only, owned by the sandbox (its creator): the switchboard scopes them, and the
