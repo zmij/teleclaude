@@ -905,7 +905,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         return false;
       }
       try {
-        await deps.telegram.callApi("setMySettings", { has_topics_enabled: true });
+        await deps.telegram.setMySettings({ hasTopics: true });
       } catch (error) {
         enableFailedAt = now();
         log(`turning on topics in private chats failed: ${(error as Error).message}`);
@@ -10353,14 +10353,30 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       }),
       ...(inlineConfig.feedback !== undefined && { inlineFeedback: inlineConfig.feedback }),
     };
-    (Object.keys(settings).length === 0
-      ? Promise.resolve()
-      : telegram.setMySettings(settings)
-    ).catch((error: unknown) => {
-      events.warn("inline.settings_failed", "the inline settings could not be applied", {
-        error: (error as Error).message,
+    const handlers = inlineConfig.handlers.size;
+    (Object.keys(settings).length === 0 ? Promise.resolve() : telegram.setMySettings(settings))
+      .catch((error: unknown) => {
+        events.warn("inline.settings_failed", "the inline settings could not be applied", {
+          error: (error as Error).message,
+        });
+      })
+      // Inline mode may be off on purpose: the state is recorded, not warned about.
+      .then(() => telegram.describeBot())
+      .then((me) => {
+        const on = me.supportsInlineQueries === true;
+        events.info(
+          "inline.state",
+          on
+            ? "inline mode is on"
+            : "inline mode is off; /inline on (or the inline tool) turns it on",
+          { on, handlers },
+        );
+      })
+      .catch((error: unknown) => {
+        events.warn("inline.state_failed", "the inline mode could not be read", {
+          error: (error as Error).message,
+        });
       });
-    });
   }
   // Extensions before the listener and the polls: their endpoints and sources are ready first.
   await extensions.start();

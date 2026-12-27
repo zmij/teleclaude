@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   BUNDLES,
+  checkInline,
   checkTargets,
   type DoctorDeps,
   type DoctorReport,
@@ -458,5 +459,35 @@ describe("checkTargets (#225)", () => {
     });
     expect(check).toMatchObject({ status: "warn", bot: "a" });
     expect(check.detail).toContain('"design"');
+  });
+});
+
+describe("checkInline", () => {
+  const bot = {
+    name: "a",
+    inline: { handlers: new Map([["find", {}]]) },
+  } as unknown as Parameters<typeof checkInline>[0];
+  const me = { id: 1, username: "a_bot", canJoinGroups: true, canReadAllGroupMessages: false };
+  it("states inline mode off with handlers configured, never as a problem", () => {
+    const check = checkInline(bot, {
+      ...me,
+      topicsEnabled: false,
+      canManageBots: false,
+      supportsInlineQueries: false,
+    });
+    expect(check).toMatchObject({ name: "inline", status: "pass", bot: "a" });
+    expect(check.detail).toBe(
+      "off; 1 handler configured; `/inline on` or the inline tool turns it on",
+    );
+    expect(check.hint).toBeUndefined();
+  });
+  it("states it on", () => {
+    const check = checkInline(bot, {
+      ...me,
+      topicsEnabled: true,
+      canManageBots: false,
+      supportsInlineQueries: true,
+    });
+    expect(check).toMatchObject({ status: "pass", detail: "on; 1 handler configured" });
   });
 });

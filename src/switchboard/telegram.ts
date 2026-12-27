@@ -641,7 +641,12 @@ export interface TelegramPort {
   stopPolling(): Promise<void>;
   /** The bot's own settings. */
   describeBot(): Promise<BotSettings>;
-  /** Changes the bot's own settings (setMySettings); settings left out stay as they are. */
+  /**
+   * Changes the bot's own settings (setMySettings), sending them all: the
+   * change merged over what getMe reports and the inline feedback the
+   * switchboard last set ({@link mySettingsParams}), so no setting is reset
+   * by being left out. Every setMySettings call goes through it.
+   */
   setMySettings(settings: MySettings): Promise<void>;
   /** The bot's role and rights in a group, and the group's settings. */
   describeGroup(chatId: number, botId: number): Promise<GroupInfo>;
@@ -673,6 +678,61 @@ export interface TelegramPort {
  * (another process polling the same token) or a rejected token; grammY
  * surfaces both by rejecting `bot.start()`, and the caller decides what next.
  */
+/**
+ * The settings getMe reports (BotFullInfo) that setMySettings also takes. They
+ * are sent back as getMe gave them with every change: a setting is never
+ * left out of a setMySettings call, so none can fall back to its default.
+ */
+const MIRRORED_SETTINGS = [
+  "supports_inline_queries",
+  "inline_query_placeholder",
+  "needs_inline_query_location",
+  "can_join_groups",
+  "can_read_all_group_messages",
+  "can_connect_to_business",
+  "can_manage_bots",
+  "supports_guest_queries",
+  "supports_join_request_queries",
+  "has_topics_enabled",
+  "allows_users_to_create_topics",
+  "has_topic_sidebar",
+] as const;
+
+/**
+ * The full setMySettings parameters for a change: the bot's current settings
+ * as getMe reports them (`me`), the inline feedback share the switchboard
+ * knows (getMe has no field for it), and the change over them.
+ */
+export function mySettingsParams(
+  me: Record<string, unknown>,
+  change: MySettings,
+  inlineFeedback?: number,
+): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  for (const key of MIRRORED_SETTINGS) {
+    const value = me[key];
+    if (typeof value === "boolean" || (typeof value === "string" && value !== "")) {
+      params[key] = value;
+    }
+  }
+  const feedback = change.inlineFeedback ?? inlineFeedback;
+  return {
+    ...params,
+    ...(feedback !== undefined && { inline_feedback_share_denominator: feedback }),
+    ...(change.supportsInlineQueries !== undefined && {
+      supports_inline_queries: change.supportsInlineQueries,
+    }),
+    ...(change.inlineQueryPlaceholder !== undefined && {
+      inline_query_placeholder: change.inlineQueryPlaceholder,
+    }),
+    ...(change.hasTopics !== undefined && { has_topics_enabled: change.hasTopics }),
+    ...(change.usersCreateTopics !== undefined && {
+      allows_users_to_create_topics: change.usersCreateTopics,
+    }),
+    ...(change.topicSidebar !== undefined && { has_topic_sidebar: change.topicSidebar }),
+  };
+}
+
 export class Telegram implements TelegramPort {
   readonly #token: Secret;
   readonly #api: Api;
@@ -686,6 +746,10 @@ export class Telegram implements TelegramPort {
   #webhook: WebhookRun | undefined;
   /** Updates handed over from outside the long poll, while a bot runs. */
   #handed: HandedUpdates | undefined;
+  /** The inline feedback share the switchboard last set: getMe doesn't report it. */
+  #inlineFeedback: number | undefined;
+  /** setMySettings calls, one after another. */
+  #settingsQueue: Promise<void> = Promise.resolve();
 
   readonly #environment: BotEnvironment;
   /** Where every call and file download goes (`telegram.api-root`): Telegram's, or a router's. */
@@ -1173,18 +1237,17 @@ export class Telegram implements TelegramPort {
     };
   }
 
-  async setMySettings(settings: MySettings): Promise<void> {
-    await this.callApi("setMySettings", {
-      ...(settings.supportsInlineQueries !== undefined && {
-        supports_inline_queries: settings.supportsInlineQueries,
-      }),
-      ...(settings.inlineQueryPlaceholder !== undefined && {
-        inline_query_placeholder: settings.inlineQueryPlaceholder,
-      }),
-      ...(settings.inlineFeedback !== undefined && {
-        inline_feedback_share_denominator: settings.inlineFeedback,
-      }),
+  setMySettings(settings: MySettings): Promise<void> {
+    // One at a time: two changes read at once would each send the other's old value.
+    const run = this.#settingsQueue.then(async () => {
+      const me = (await this.#api.getMe()) as unknown as Record<string, unknown>;
+      await this.callApi("setMySettings", mySettingsParams(me, settings, this.#inlineFeedback));
+      if (settings.inlineFeedback !== undefined) {
+        this.#inlineFeedback = settings.inlineFeedback;
+      }
     });
+    this.#settingsQueue = run.catch(() => {});
+    return run;
   }
 
   async describeGroup(chatId: number, botId: number): Promise<GroupInfo> {

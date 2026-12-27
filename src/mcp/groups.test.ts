@@ -75,6 +75,31 @@ describe("inline", () => {
       "Handlers (cache 30s, the empty query runs w, group-only people out, default none):",
     );
   });
+
+  it("says plainly that inline mode is off while handlers are configured", async () => {
+    const h = context(
+      { bot: "b", chatId: 1 },
+      {
+        ok: true,
+        inline: {
+          username: "b",
+          on: false,
+          configured: {
+            handlers: [{ keyword: "w", type: "wiki", access: "all" }],
+            counts: { answered: {}, chosen: {}, people: 0, strangers: 0 },
+            cacheSeconds: 30,
+            menu: false,
+            groupUsers: true,
+          },
+        },
+      },
+    );
+    const result = await inlineTool(h.context).call({ action: "status" });
+    expect(result.text?.split("\n").slice(0, 2)).toEqual([
+      "@b: inline mode off.",
+      "1 inline handler configured; the inline tool (action on) or /inline on turns it on.",
+    ]);
+  });
 });
 
 describe("all_watch", () => {

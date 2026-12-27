@@ -121,6 +121,12 @@ export function formatInline(inline: InlineState): string {
       : `@${inline.username}: inline mode off.`,
   ];
   const configured = inline.configured;
+  if (!inline.on && configured !== undefined) {
+    const count = configured.handlers.length;
+    lines.push(
+      `${count} inline handler${count === 1 ? "" : "s"} configured; the inline tool (action on) or /inline on turns it on.`,
+    );
+  }
   if (configured === undefined) {
     lines.push("No inline: config, so queries are not answered.");
   } else {

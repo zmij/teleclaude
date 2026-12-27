@@ -3539,13 +3539,23 @@ export interface InlineConfigured {
   };
 }
 
-/** Settings the bot may change on itself (Bot API 10.5 setMySettings); left out stays unchanged. */
+/**
+ * A change to the bot's own settings (Bot API 10.5 setMySettings); left out
+ * stays as it is (the switchboard sends the rest as they are, see
+ * `TelegramPort.setMySettings`).
+ */
 export interface MySettings {
   supportsInlineQueries?: boolean;
   /** The inline input hint; "" restores Telegram's default. */
   inlineQueryPlaceholder?: string;
   /** Share of chosen inline results reported back: 1, 10, 100 or 1000; 0 turns it off. */
   inlineFeedback?: number;
+  /** Topics in the bot's private chats. */
+  hasTopics?: boolean;
+  /** Users may create and delete topics in their private chat with the bot. */
+  usersCreateTopics?: boolean;
+  /** Private-chat topics shown in a sidebar. */
+  topicSidebar?: boolean;
 }
 
 export interface GroupRef {
