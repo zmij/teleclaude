@@ -36,7 +36,7 @@ telegram:
     apps:
       public-url: https://example.com/tlc
       links: # optional
-        upload-max-size: 2GiB # the largest file a link takes; default 2GiB, at most 20GiB
+        upload-max-size: 2GiB # the largest file a link takes, and a Mini App route's body; default 2GiB, at most 20GiB
         keep-uploads: 14d # uploaded files are deleted this long after they came; default 14d
         secret-folders: [~/.config/myapp] # folders a secret link may also write into; default none
 ```

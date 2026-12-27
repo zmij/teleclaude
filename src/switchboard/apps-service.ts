@@ -1,3 +1,4 @@
+import { constants as bufferConstants } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 import { readdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -7,6 +8,7 @@ import {
   type AppAccess,
   type AppInfo,
   type AppRequestEvent,
+  type AppRoute,
   type AppSpec,
   type AppsAction,
   type AppsConfig,
@@ -36,6 +38,7 @@ import {
   TICKET_TTL_MS,
 } from "../shared/apps.js";
 import type { CodeCommandSpec } from "../shared/code-commands.js";
+import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { SenderAccess, Standing } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { MetricsRegistry } from "../shared/telemetry/metrics.js";
@@ -73,6 +76,13 @@ import {
 } from "./init-data.js";
 import { Relay, RelayError } from "./relay.js";
 import type { AppButtonTarget } from "./store.js";
+
+/**
+ * A route's JSON body is read as one string, and a code route's goes to its program in one
+ * line: neither may pass the longest string Node.js makes (about 512MiB), less room for the
+ * rest of that line.
+ */
+export const MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 
 /**
  * Mini Apps (#154): scratch apps sessions publish and permanent apps from
@@ -327,6 +337,23 @@ export class AppsService {
 
   get config(): AppsConfig {
     return this.#deps.config;
+  }
+
+  /**
+   * The bot's upload limit (`apps.links.upload-max-size`, docs/one-shot-links.md): a route's
+   * body without `limits.body`, and the most `limits.body` may be.
+   */
+  get maxBodyBytes(): number {
+    return this.#deps.config.links?.uploadMaxBytes ?? DEFAULT_UPLOAD_MAX_BYTES;
+  }
+
+  /**
+   * The most a route's request body may be: its `limits.body`, within the bot's upload limit,
+   * and within what the JSON body can be read as (MAX_JSON_BODY).
+   */
+  bodyCap(route: AppRoute): number {
+    const max = this.maxBodyBytes;
+    return Math.min(route.limits.bodyBytes ?? max, max, MAX_JSON_BODY);
   }
 
   /** The route types the bot's extensions registered, and where their requests go. */
@@ -947,6 +974,7 @@ export class AppsService {
         now,
         allowPublic: false,
         ...this.#routeTypes(),
+        maxBodyBytes: this.maxBodyBytes,
         ...(previous !== undefined && {
           previous: {
             title: previous.spec.title,
@@ -1239,7 +1267,13 @@ export class AppsService {
     const parsed = parseAppSpec(
       manifest,
       { id: config.id, title: config.title ?? config.id, access: config.access },
-      { folder: path.basename(config.dir), now, allowPublic: true, ...this.#routeTypes() },
+      {
+        folder: path.basename(config.dir),
+        now,
+        allowPublic: true,
+        ...this.#routeTypes(),
+        maxBodyBytes: this.maxBodyBytes,
+      },
     );
     if ("errors" in parsed) {
       const patched = config.manifest === undefined ? "" : " (with the config's manifest: patch)";
