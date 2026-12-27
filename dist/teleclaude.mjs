@@ -37669,6 +37669,9 @@ var Custodian = class {
     return limits;
   }
   async #plans(id) {
+    if (await this.#deps.files.facts(this.#deps.paths.file) === void 0) {
+      return { id, ok: true, type: "plans", plans: [], warnings: [] };
+    }
     const custody = await this.#custody();
     const plans = [];
     for (const plan of custody.plans.values()) {
