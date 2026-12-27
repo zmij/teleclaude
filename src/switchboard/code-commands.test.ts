@@ -182,6 +182,49 @@ describe("CodeCommands", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  describe("a program's lines", () => {
+    const MiB = 1024 * 1024;
+    // A call padded with spaces to `size` bytes, written as one line.
+    const padded = (size: number, text: string) => `
+      const head = '{"id":99,"call":"send",';
+      const tail = '"args":{"text":"${text}"}}';
+      process.stdout.write(head + " ".repeat(${size} - head.length - tail.length) + tail + "\\n");
+    `;
+
+    beforeEach(() => {
+      commands.stop();
+      commands = new CodeCommands({
+        host: host(),
+        ownerId: OWNER,
+        stateRoot: path.join(dir, "state"),
+        events: new Logger({ level: "error", sinks: [] }),
+        now: () => now,
+        uploadMaxBytes: () => 3 * MiB,
+      });
+    });
+
+    it("may be as long as the bot's upload limit lets them", async () => {
+      const command = await spec(
+        `${padded(2 * MiB, "long line")} await call("send", { text: "after" });`,
+      );
+      const outcome = await commands.run("long", command, call(), target());
+      expect(outcome).toMatchObject({ ok: true, exitCode: 0, calls: 2 });
+      expect(sent.map((one) => one.text).sort()).toEqual(["after", "long line"]);
+    });
+
+    it("stops the run at a line over it, naming the setting", async () => {
+      const command = await spec(
+        `${padded(4 * MiB, "too long")} await call("send", { text: "after" });`,
+      );
+      const outcome = await commands.run("long", command, call(), target());
+      expect(outcome).toMatchObject({ ok: true, exitCode: null, calls: 0 });
+      expect(outcome.ok && outcome.error).toMatch(
+        /a line over 3MiB \(apps\.links\.upload-max-size\): the run was stopped/,
+      );
+      expect(sent).toEqual([]);
+    });
+  });
+
   it("passes the call on the first line and sends what the handler asks", async () => {
     const command = await spec(`
       const result = await call("send", { text: "args: " + inv.args + " in " + inv.stateDir.endsWith("echo"), reply: true });

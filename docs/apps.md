@@ -553,7 +553,8 @@ Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>
   routes; also `5/s` or `100/h`), `timeout` (how long a sync model route waits: default `15s`; how
   long a code route's run may take: default `60s`; at most `120s`). Over a limit: 413, or 429 with
   `Retry-After`. A body is read whole as one JSON text, so whatever the limits, it can't pass the
-  longest string Node.js makes (about 512MiB), and it must arrive within 30 seconds. A page that
+  longest string Node.js makes (about 512MiB). A large body may take as long as it needs to arrive,
+  as long as it keeps coming: one that stalls (no bytes for 60 seconds) is dropped. A page that
   sends a picture it made (base64 grows it by a third) to its server code, which writes it into
   its folder and sends it with `tc.media`, needs no `body` at all.
 

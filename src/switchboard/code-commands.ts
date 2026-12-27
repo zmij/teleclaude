@@ -2,7 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { ANSWER_STATUSES, MAX_ANSWER_BYTES } from "../shared/apps.js";
+import { ANSWER_STATUSES, formatSize, MAX_ANSWER_BYTES } from "../shared/apps.js";
 import { type ButtonRows, parseButtons } from "../shared/buttons.js";
 import {
   CHAT_ACTION_DEFAULT_MS,
@@ -28,9 +28,9 @@ import {
   MAX_DIALOG_STATE,
   MAX_INLINE_ANSWER_RESULTS,
   MAX_INLINE_RESULT_ID,
+  MAX_JSON_BODY,
   MAX_PLACEHOLDER,
   MAX_PUSH_DATA,
-  MAX_WIRE_LINE,
   OWNER_NOTICE_LIMIT,
   OWNER_NOTICE_WINDOW_MS,
   type PickInvocation,
@@ -43,6 +43,7 @@ import {
 } from "../shared/code-commands.js";
 import { formatText, TEXT_FORMATS, type TextFormat } from "../shared/format.js";
 import { MAX_INLINE_CACHE_MS } from "../shared/inline.js";
+import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { JobProgram } from "../shared/store-jobs.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import { type Tracer, traceContextOf } from "../shared/telemetry/traces.js";
@@ -498,6 +499,12 @@ export interface CodeCommandsDeps {
    * default process.env (tests swap it).
    */
   environment?: NodeJS.ProcessEnv;
+  /**
+   * The bot's upload limit (`apps.links.upload-max-size`, the size of what moves through the
+   * bot): the longest line a program may write back, within MAX_JSON_BODY. Default: the one-shot
+   * links' default.
+   */
+  uploadMaxBytes?: () => number;
   /** How processes are started (tests swap it). */
   spawn?: (
     command: string,
@@ -1119,6 +1126,20 @@ export class CodeCommands {
     }
   }
 
+  /**
+   * The longest line a program may write back (a call, an answer), and how its error names it:
+   * the bot's upload limit, within the longest string the line can be read as.
+   */
+  #maxLine(): { bytes: number; text: string } {
+    const upload = this.#deps.uploadMaxBytes?.() ?? DEFAULT_UPLOAD_MAX_BYTES;
+    return upload <= MAX_JSON_BODY
+      ? { bytes: upload, text: `${formatSize(upload)} (apps.links.upload-max-size)` }
+      : {
+          bytes: MAX_JSON_BODY,
+          text: `${formatSize(MAX_JSON_BODY)} (the longest string Node.js reads)`,
+        };
+  }
+
   #spawn(spec: CodeCommandSpec, env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
     const { dir, run, args } = spec.handler;
     const file = path.join(dir, run);
@@ -1187,7 +1208,11 @@ export class CodeCommands {
       let timedOut = false;
       let calls = 0;
       let stderr = "";
-      let buffer = "";
+      // The line being read, in the chunks it came in so far.
+      const pending: Buffer[] = [];
+      let pendingBytes = 0;
+      let overLong = false;
+      const maxLine = this.#maxLine();
       let spawnError: string | undefined;
       const startedAt = this.#now();
       const write = (value: unknown): void => {
@@ -1209,13 +1234,29 @@ export class CodeCommands {
       child.stderr.on("data", (chunk: string) => {
         stderr = (stderr + chunk).slice(-STDERR_TAIL);
       });
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk: string) => {
-        buffer += chunk;
-        let newline = buffer.indexOf("\n");
+      // Read as bytes and split at newlines (a byte no other UTF-8 character holds), each line's
+      // size checked as its chunks come, so a line over the bound is never kept whole.
+      const tooLong = (): void => {
+        overLong = true;
+        pending.length = 0;
+        stderr += `\n[teleclaude: a line over ${maxLine.text}: the run was stopped]`;
+        child.kill("SIGKILL");
+      };
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (overLong) {
+          return;
+        }
+        let start = 0;
+        let newline = chunk.indexOf(0x0a);
         while (newline >= 0) {
-          const line = buffer.slice(0, newline).trim();
-          buffer = buffer.slice(newline + 1);
+          if (pendingBytes + newline - start > maxLine.bytes) {
+            tooLong();
+            return;
+          }
+          pending.push(chunk.subarray(start, newline));
+          const line = Buffer.concat(pending).toString("utf8").trim();
+          pending.length = 0;
+          pendingBytes = 0;
           if (line !== "") {
             calls += 1;
             void this.#onLine(name, spec, invocation, target, line, write, () => {
@@ -1223,11 +1264,15 @@ export class CodeCommands {
               return Math.max(0, left);
             });
           }
-          newline = buffer.indexOf("\n");
+          start = newline + 1;
+          newline = chunk.indexOf(0x0a, start);
         }
-        if (buffer.length > MAX_WIRE_LINE) {
-          stderr += "\n[teleclaude: a line longer than 1 MiB: the run was stopped]";
-          child.kill("SIGKILL");
+        if (start < chunk.length) {
+          pending.push(chunk.subarray(start));
+          pendingBytes += chunk.length - start;
+          if (pendingBytes > maxLine.bytes) {
+            tooLong();
+          }
         }
       });
       child.on("error", (error) => {

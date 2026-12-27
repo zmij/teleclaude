@@ -13,6 +13,8 @@
  * `tc.kv()`), never the switchboard's.
  */
 
+import { constants as bufferConstants } from "node:buffer";
+
 /**
  * Who may run a code command, narrowing the chat's usual access: owner only,
  * or listed ids (and the owner); or `any`: anyone, people without access too,
@@ -118,8 +120,12 @@ export const OWNER_NOTICE_LIMIT = 20;
 export const OWNER_NOTICE_WINDOW_MS = 60 * 60 * 1000;
 /** How many topics one command may create (in groups and the owner's chat) in that window. */
 export const TOPIC_CREATE_LIMIT = 5;
-/** The longest line either side may write on the pipes. */
-export const MAX_WIRE_LINE = 1024 * 1024;
+/**
+ * A Mini App route's JSON body is read as one string, a code route's goes to its program in one
+ * line, and a line a program writes back is read as one string: none may pass the longest string
+ * Node.js makes (about 512MiB), less room for the rest of that line.
+ */
+export const MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 /** Version of the wire protocol, in the first line the handler reads. */
 export const WIRE_VERSION = 1;
 /** How long a pushed request's answer may come (when the handler does not wait for it). */

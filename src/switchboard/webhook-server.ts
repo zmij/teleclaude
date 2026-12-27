@@ -6,12 +6,27 @@ import type { Logger } from "../shared/telemetry/logger.js";
 import { HEALTH_PATH, MAX_WEBHOOK_BODY_BYTES, type WebhooksConfig } from "../shared/webhooks.js";
 import { type HttpRoutes, limitBody, type StreamRouteDefinition } from "./http-routes.js";
 
-/** How long a request's headers and body may take to arrive (streamed routes: a stall timeout). */
+/**
+ * How long an extension's endpoint's or a core route's body may take to arrive (streamed routes
+ * and the Mini Apps: a stall timeout instead).
+ */
 const REQUEST_TIMEOUT_MS = 30_000;
-/** How long a streamed body may stall, unless its route says. */
+/** How long a streamed body, or a Mini App's, may stall, unless its route says. */
 const STREAM_IDLE_MS = 60_000;
 
-type DeadlineRequest = IncomingMessage & { clearDeadline?: () => void };
+type DeadlineRequest = IncomingMessage & {
+  clearDeadline?: () => void;
+  /** Set while the body is held to a stall timeout: its reader calls it as bytes arrive. */
+  bodyProgress?: () => void;
+};
+
+/**
+ * Tells the listener that a request's body is still arriving, when it is held to a stall
+ * timeout (the Mini Apps' bodies, read in apps-http.ts); nothing otherwise.
+ */
+export function bodyProgress(req: IncomingMessage): void {
+  (req as DeadlineRequest).bodyProgress?.();
+}
 
 /**
  * The webhook listener (`webhooks:`): a small HTTP server in one bot's
@@ -47,6 +62,9 @@ export interface WebhookServerDeps {
   /** Whether an app's mount holds a path: an extension's endpoint is not served there. */
   appHolds?: (path: string) => boolean;
   now?: () => number;
+  /** REQUEST_TIMEOUT_MS and STREAM_IDLE_MS (tests shorten them). */
+  requestTimeoutMs?: number;
+  idleMs?: number;
 }
 
 export class WebhookServer {
@@ -63,7 +81,7 @@ export class WebhookServer {
   async start(): Promise<void> {
     const { host, port } = this.#deps.config;
     const server = createServer((req, res) => {
-      deadline(req, res);
+      deadline(req, res, this.#deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
       this.#handle(req, res).catch((error: unknown) => {
         this.#deps.events.warn("webhook.failed", "handling a webhook request failed", {
           error: (error as Error).message,
@@ -74,8 +92,9 @@ export class WebhookServer {
       });
     });
     // Slow clients don't hold the listener up. The body's deadline is set per
-    // request (deadline below), not here: a streamed upload may take far
-    // longer than 30 s, so it is held to a stall timeout instead.
+    // request (deadline below), not here: a streamed upload, or a Mini App's
+    // large body, may take far longer than 30 s, so it is held to a stall
+    // timeout instead (stall below). The headers' timeout holds for all.
     server.requestTimeout = 0;
     server.headersTimeout = 15_000;
     server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -170,10 +189,14 @@ export class WebhookServer {
       apps !== undefined &&
       path.startsWith(base) &&
       sub.startsWith("/") &&
-      !sub.startsWith("/webhooks/") &&
-      (await apps(req, res, sub))
+      !sub.startsWith("/webhooks/")
     ) {
-      return;
+      // A Mini App's body is as large as the bot lets it be (apps.links.upload-max-size): it
+      // may take long; a stall may not. The watch ends with the body.
+      stall(req, this.#deps.idleMs ?? STREAM_IDLE_MS);
+      if (await apps(req, res, sub)) {
+        return;
+      }
     }
     answer(res, 404, "not found");
   }
@@ -262,19 +285,8 @@ export class WebhookServer {
       return;
     }
     // The body may take long; a stall may not.
-    (req as DeadlineRequest).clearDeadline?.();
-    const idleMs = route.idleMs ?? STREAM_IDLE_MS;
-    let idle: NodeJS.Timeout | undefined;
-    const touch = (): void => {
-      clearTimeout(idle);
-      if (!req.complete) {
-        idle = setTimeout(() => req.socket.destroy(), idleMs);
-        idle.unref?.();
-      }
-    };
-    touch();
-    req.once("end", () => clearTimeout(idle));
-    req.once("close", () => clearTimeout(idle));
+    const clear = stall(req, route.idleMs ?? this.#deps.idleMs ?? STREAM_IDLE_MS);
+    const touch = (): void => bodyProgress(req);
     const url = new URL(req.url ?? "/", "http://listener");
     let read = false;
     try {
@@ -307,16 +319,16 @@ export class WebhookServer {
       }
       await result.after?.();
     } finally {
-      clearTimeout(idle);
+      clear();
     }
   }
 }
 
 /**
  * A request's body must arrive within REQUEST_TIMEOUT_MS, as the server's own
- * requestTimeout did; a streamed route lifts it (`clearDeadline`).
+ * requestTimeout did; a stall timeout (stall) lifts it (`clearDeadline`).
  */
-function deadline(req: IncomingMessage, res: ServerResponse): void {
+function deadline(req: IncomingMessage, res: ServerResponse, timeoutMs: number): void {
   if (req.complete) {
     return;
   }
@@ -324,13 +336,36 @@ function deadline(req: IncomingMessage, res: ServerResponse): void {
     if (!req.complete) {
       req.socket.destroy();
     }
-  }, REQUEST_TIMEOUT_MS);
+  }, timeoutMs);
   timer.unref?.();
   const clear = (): void => clearTimeout(timer);
   req.once("end", clear);
   req.once("close", clear);
   res.once("finish", clear);
   (req as DeadlineRequest).clearDeadline = clear;
+}
+
+/**
+ * Holds a request's body to a stall timeout instead of the deadline: the
+ * connection is dropped only when no bytes came for `idleMs` (its reader
+ * calls bodyProgress as they come). Returns what ends the watch.
+ */
+function stall(req: IncomingMessage, idleMs: number): () => void {
+  const timed = req as DeadlineRequest;
+  timed.clearDeadline?.();
+  let idle: NodeJS.Timeout | undefined;
+  timed.bodyProgress = (): void => {
+    clearTimeout(idle);
+    if (!req.complete) {
+      idle = setTimeout(() => req.socket.destroy(), idleMs);
+      idle.unref?.();
+    }
+  };
+  timed.bodyProgress();
+  const clear = (): void => clearTimeout(idle);
+  req.once("end", clear);
+  req.once("close", clear);
+  return clear;
 }
 
 /** The request's headers: lower-case names, repeated ones joined. */

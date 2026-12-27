@@ -7921,6 +7921,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     events: events.child("commands"),
     tracer: telemetry.tracer,
     now,
+    // A program's lines (its calls, its answers) are bound as the bodies it is given are.
+    uploadMaxBytes: () => bot.apps?.links?.uploadMaxBytes ?? DEFAULT_UPLOAD_MAX_BYTES,
     host: {
       restart: (command, reason, notice) =>
         restartWithNotice({ kind: "command", name: command }, reason, notice),

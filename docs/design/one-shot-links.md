@@ -22,6 +22,8 @@ route**: its handler reads the body itself, as a stream, with a cap it sets per 
   (`limitBody`; a longer body fails with `BodyTooLarge`);
 - that the body doesn't stall (`idleMs`, default 60 s): the server's 30 s request timeout is per
   request now, lifted for streamed routes, so a long upload is held to a stall timeout instead.
+  A Mini App's routes (its JSON bodies, read whole) are held to the same stall timeout; an
+  extension's endpoints and the core's other routes keep the 30 s deadline.
 
 A body the handler leaves unread closes the connection after the answer.
 
@@ -43,8 +45,8 @@ The shape is ready for it; what it would take:
   streamed body can be large.
 - **Mini Apps:** an app's manifest would declare a route with a handler that is a program of the
   owner's or an extension's method, given the stream; apps' requests already carry the person
-  (their app session), so the access check is the app's own. Today an app's routes take at most
-  1 MiB, read whole.
+  (their app session), so the access check is the app's own. Today an app's routes take their
+  `limits.body` (at most the bot's upload limit), read whole.
 - Either way: a per-route rate limit and a per-request byte budget, and the listener's logs never
   showing a path (it may hold a token), as now.
 

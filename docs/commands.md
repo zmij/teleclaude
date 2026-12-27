@@ -817,7 +817,10 @@ can be written in any language:
    ([Its own data](#its-own-data)).
 3. The switchboard answers each, possibly out of order: `{"id": 1, "ok": true, "result": {...}}` or
    `{"id": 1, "ok": false, "error": "..."}`.
-4. The run ends when the program exits. A line over 1 MiB stops it.
+4. The run ends when the program exits. A line the program writes may be as long as the bot's
+   upload limit (`apps.links.upload-max-size` in [one-shot links](one-shot-links.md), 2GiB unless
+   set), and never longer than the longest string Node.js makes (about 512MiB); a longer one stops
+   the run, and its error names the bound.
 
 ## Security
 
