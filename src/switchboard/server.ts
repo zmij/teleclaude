@@ -9243,21 +9243,24 @@ export class SwitchboardServer {
         }
         if (request.type === "extensions") {
           const listed = hosted?.list() ?? { tools: [], skill: "", extensions: [] };
-          // A sandbox session is not offered what its policy refuses (its guidance denies it too).
+          // A sandbox session is not offered what its policy refuses (its guidance denies it too);
+          // no session is offered the settings tools without a role with settings: true, which
+          // callTool refuses them anyway.
           const sandboxed =
             this.#sandboxOf(sessionId) !== undefined && this.#options.sandboxes !== undefined;
+          const settings = this.settingsRights(sessionId);
           this.#write(connection, {
             type: "response",
             id,
             ok: true,
-            extensions: sandboxed
-              ? {
-                  ...listed,
-                  tools: listed.tools.filter(
-                    (tool) => !this.#sandboxRefusesTool(sessionId, tool.name),
-                  ),
-                }
-              : listed,
+            extensions: {
+              ...listed,
+              tools: listed.tools.filter((tool) =>
+                sandboxed
+                  ? !this.#sandboxRefusesTool(sessionId, tool.name)
+                  : settings || hosted?.settingsTool?.(tool.name) !== true,
+              ),
+            },
           });
           return;
         }

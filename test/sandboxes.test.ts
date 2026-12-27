@@ -947,6 +947,33 @@ describe("sandbox links", () => {
       ]);
     });
 
+    it("lists the owner's sessions the settings tools only through a role with settings: true", async () => {
+      await server.close();
+      callers = [];
+      await start(sandboxes(), {
+        roles: ROLES,
+        extensions: {
+          list: () => ({
+            tools: ["images_generate", "github_token", "github_app_bind"].map(tool),
+            skill: "",
+            extensions: ["images", "github"],
+          }),
+          call: async () => ({ text: "started" }),
+          command: async () => "",
+          settingsTool: (name) => name === "github_app_bind",
+          sandboxTool: (name) => name === "images_generate",
+        },
+      });
+      const owner = await attach(ownerSocket, "owner-1");
+      const names = async () =>
+        (
+          await owner.connection.request({ type: "extensions", sessionId: "owner-1" })
+        ).extensions?.tools.map((tool) => tool.name);
+      expect(await names()).toEqual(["images_generate", "github_token"]);
+      await owner.connection.request({ type: "roles", sessionId: "owner-1", roles: ["bob"] });
+      expect(await names()).toEqual(["images_generate", "github_token", "github_app_bind"]);
+    });
+
     it("calls a tool opened to sandboxes as a sandbox, its files as contents; refuses the others", async () => {
       await withExtensions();
       const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
