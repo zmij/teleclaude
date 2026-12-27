@@ -22,6 +22,7 @@ import type {
   HarnessProcesses,
   HarnessSession,
   LimitsReading,
+  TaskNews,
   ToolCall,
   TurnEnd,
 } from "./harness/events.js";
@@ -745,8 +746,13 @@ export class Conversation {
   /** The offer to go on with #cut that is out, by its id. */
   #offer: number | undefined;
   #nextOffer: number;
-  /** Background commands and agents the session started. */
-  #background: string[] = [];
+  /**
+   * Background commands and agents the session started and the harness hasn't said ended: their
+   * lines, and the ids of the tool calls that started them (none for those a previous run left).
+   */
+  #background: { line: string; id?: string }[] = [];
+  /** The harness's background tasks by their ids: the tool calls that started them. */
+  readonly #tasks = new Map<string, string>();
   /** The runner is stopping: nothing more goes to claude. */
   #holding = false;
   /** The stall checks, when on. */
@@ -916,7 +922,7 @@ export class Conversation {
    */
   restore(state: Partial<ConversationState>): void {
     this.#input.restore(state.queue ?? []);
-    this.#background = [...(state.background ?? [])].slice(-MAX_BACKGROUND);
+    this.#background = (state.background ?? []).slice(-MAX_BACKGROUND).map((line) => ({ line }));
     if (state.turn !== undefined) {
       this.#cut = { ...state.turn, lines: [...state.turn.lines] };
       this.#deps.log("the previous run was cut off in a turn: asking the owner whether to go on");
@@ -1063,6 +1069,12 @@ export class Conversation {
       }
       this.#cut = cut;
     }
+    // What ran in the background went with claude: named when the cut turn goes on (the next
+    // process's word that a task of this one ended changes nothing of that), else forgotten.
+    this.#background =
+      this.#cut === undefined ? [] : this.#background.map(({ line }) => ({ line }));
+    // The next process's tasks are its own; those it finds left over it reports by their ids.
+    this.#tasks.clear();
     // An offer that was out goes again to the next process.
     this.#offer = undefined;
     this.#inflight = undefined;
@@ -1122,6 +1134,11 @@ export class Conversation {
       case "model-set":
         this.#onModelSet(event);
         return;
+      case "note":
+        if (event.task !== undefined) {
+          this.#onTask(event.task);
+        }
+        break;
       case "limits": {
         const reading = event.reading;
         this.#usageLimit = reading.limited
@@ -1939,7 +1956,7 @@ export class Conversation {
       // A message keeps its ids only while marked queued: the next run asks before it goes.
       // Those claude has not taken yet go again should it (or the runner) stop first.
       queue: this.#input.saved(),
-      background: [...this.#background],
+      background: this.#background.map(({ line }) => line),
     });
   }
 
@@ -2005,9 +2022,10 @@ export class Conversation {
   /**
    * The owner decided about the cut turn: go on with it (its message again
    * when claude never took it, else a note telling claude to continue), or
-   * drop it with the messages that waited.
+   * drop it with the messages that waited. `superseded`: nobody decided, and the session went
+   * on without it (a turn of its own ran to its end); what waits stays.
    */
-  #resolveCut(choice: "continue" | "drop"): void {
+  #resolveCut(choice: "continue" | "drop" | "superseded"): void {
     const cut = this.#cut;
     if (cut === undefined) {
       return;
@@ -2015,12 +2033,15 @@ export class Conversation {
     this.#cut = undefined;
     this.#offer = undefined;
     const dropped = choice === "drop" ? this.#input.length : 0;
+    // The background work that stopped with the cut turn: named to claude, or done with.
+    const stopped = this.#background.filter((task) => task.id === undefined);
+    this.#background = this.#background.filter((task) => task.id !== undefined);
     if (choice === "continue") {
-      this.#input.first({ text: cut.prompt ?? restartPrompt(cut.cut, this.#background) });
-    } else {
+      const background = stopped.map(({ line }) => line);
+      this.#input.first({ text: cut.prompt ?? restartPrompt(cut.cut, background) });
+    } else if (choice === "drop") {
       this.#input.clear();
     }
-    this.#background = [];
     this.#deps.log(`the cut turn: ${choice}`);
     this.#save();
     this.#enqueue(async () => {
@@ -2033,7 +2054,9 @@ export class Conversation {
         offerId,
         choice === "continue"
           ? "▶️ Going on with the cut turn."
-          : `🗑 Dropped the cut turn${dropped > 0 ? ` and ${dropped} waiting message(s)` : ""}.`,
+          : choice === "superseded"
+            ? "⚠️ A turn was cut off; the session has gone on since."
+            : `🗑 Dropped the cut turn${dropped > 0 ? ` and ${dropped} waiting message(s)` : ""}.`,
         { removeButtons: true },
       );
     });
@@ -2196,6 +2219,14 @@ export class Conversation {
       }
     }
     this.#onTurnEnd?.(end, own);
+    if (!own && this.#offer !== undefined && this.#cut?.prompt === undefined) {
+      // Nobody decided about the cut turn while claude ran a turn of its own to its end (one
+      // that input the runner never saw started: a task's notice, a delivery through the
+      // session's plugin). The session went on without it: going on with it now would take
+      // claude back to where it was cut off, and waiting for a decision keeps it from ever being
+      // idle. An owner's message that never reached claude still waits for the owner.
+      this.#resolveCut("superseded");
+    }
     // A turn boundary: a switch of plans waiting for it goes now, and the owner's change.
     this.#relaunchForSwitch();
     this.#applyChange();
@@ -3460,6 +3491,31 @@ export class Conversation {
   }
 
   /**
+   * The harness said a background task started (by its id and the tool call that started it),
+   * or ended: an ended one is no longer named as stopped by a restart, nor watched as a
+   * background command.
+   */
+  #onTask(task: TaskNews): void {
+    if (task.state === "started") {
+      if (task.toolUseId !== undefined) {
+        this.#tasks.set(task.id, task.toolUseId);
+      }
+      return;
+    }
+    const call = task.toolUseId ?? this.#tasks.get(task.id);
+    this.#tasks.delete(task.id);
+    if (call === undefined) {
+      return;
+    }
+    this.#stall?.backgroundGone(`bg:${call}`);
+    const left = this.#background.filter((entry) => entry.id !== call);
+    if (left.length !== this.#background.length) {
+      this.#background = left;
+      this.#save();
+    }
+  }
+
+  /**
    * One tool call. A main-thread call is a line of the turn's list (an Agent
    * or Task call: its subagent's line); a subagent's own call counts under
    * its subagent's line.
@@ -3468,8 +3524,12 @@ export class Conversation {
     const line = call.title;
     const parent = call.agent;
     if (call.background) {
-      // Stops with claude: a restart tells it so.
-      this.#background = [...this.#background, line].slice(-MAX_BACKGROUND);
+      // Stops with claude: a restart tells it so, unless the harness said it ended (#onTask).
+      this.#background = [
+        ...this.#background,
+        { line, ...(call.id !== undefined && { id: call.id }) },
+      ].slice(-MAX_BACKGROUND);
+      this.#save();
     }
     turn.tools += 1;
     turn.latest = line;

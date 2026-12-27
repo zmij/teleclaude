@@ -29,6 +29,7 @@ import type {
   HarnessLaunch,
   LimitsReading,
   Question,
+  TaskNews,
   ToolCall,
   ToolPace,
   TurnEnd,
@@ -117,6 +118,39 @@ export function turnNoteOf(record: Record<string, unknown>): string | undefined 
     return pick(record.detail);
   }
   return undefined;
+}
+
+/**
+ * A background task's start or end, from Claude Code's `task_started` and `task_notification`
+ * (sent once a task completed, failed or was stopped; a resumed process sends it too for the
+ * tasks the previous one left), or a `task_updated` to an end state.
+ */
+export function taskNewsOf(record: Record<string, unknown>): TaskNews | undefined {
+  if (record.type !== "system" || typeof record.task_id !== "string" || record.task_id === "") {
+    return undefined;
+  }
+  const toolUseId =
+    typeof record.tool_use_id === "string" && record.tool_use_id !== ""
+      ? { toolUseId: record.tool_use_id }
+      : {};
+  switch (record.subtype) {
+    case "task_started":
+      return { state: "started", id: record.task_id, ...toolUseId };
+    case "task_notification":
+      return { state: "ended", id: record.task_id, ...toolUseId };
+    case "task_updated": {
+      const patch = record.patch;
+      const status =
+        typeof patch === "object" && patch !== null
+          ? (patch as Record<string, unknown>).status
+          : undefined;
+      return status === "completed" || status === "failed" || status === "killed"
+        ? { state: "ended", id: record.task_id }
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
 }
 
 /** Claude Code's tools that finish in moments unless something is wrong. */
@@ -608,6 +642,7 @@ export class ClaudeConnection implements HarnessConnection {
         if (record.subtype !== "init") {
           const needsAction = needsActionOf(record);
           const summary = turnNoteOf(record);
+          const task = taskNewsOf(record);
           const kind =
             record.subtype === "post_turn_summary"
               ? "turn"
@@ -620,6 +655,7 @@ export class ClaudeConnection implements HarnessConnection {
               kind,
               ...(needsAction !== undefined && { needsAction }),
               ...(summary !== undefined && { summary }),
+              ...(task !== undefined && { task }),
             },
           ];
         }

@@ -108,6 +108,15 @@ export interface TurnEnd {
   answered: boolean;
 }
 
+/** A background task of the harness's (a command, a subagent) started, or ended. */
+export interface TaskNews {
+  state: "started" | "ended";
+  /** The harness's id of the task. */
+  id: string;
+  /** The tool call that started it, when the harness names it. */
+  toolUseId?: string;
+}
+
 /** What a harness session says, in order. */
 export type HarnessEvent =
   /**
@@ -150,9 +159,16 @@ export type HarnessEvent =
   | { type: "model-set"; ok: boolean; error?: string }
   /**
    * The harness's own notes: on a turn (`turn`: what it did, and what it needs from a person),
-   * on a task (`task`: what it did), or anything else it reports (`other`).
+   * on a task (`task`: what it did), or anything else it reports (`other`). With `task`, it says
+   * a background task started or ended.
    */
-  | { type: "note"; kind: "turn" | "task" | "other"; needsAction?: string; summary?: string }
+  | {
+      type: "note";
+      kind: "turn" | "task" | "other";
+      needsAction?: string;
+      summary?: string;
+      task?: TaskNews;
+    }
   /** The harness's keep-alive: the process is up, nothing more. */
   | { type: "keep-alive" }
   /** Anything else from the harness: it is alive. */

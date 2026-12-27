@@ -2766,6 +2766,158 @@ describe("Conversation across restarts", () => {
     expect(next.stdin[0]).toMatch(/were stopped with it \(▶️ Serve\)/);
   });
 
+  it("leaves the cut turn once claude runs a turn of its own to its end, and is idle", async () => {
+    const { out, stdin, saved, conversation, start } = restored({ turn: cutTurn() });
+    start();
+    await conversation.settled();
+    const offer = out.sent.at(-1);
+    expect(offer?.buttons).toEqual(recoverButtons(FIRST_TURN));
+    // claude takes up input the runner never wrote (a background task's notice, a delivery
+    // through the session's plugin): the cut turn is still undecided while it runs.
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    expect(conversation.idle).toBe(false);
+    expect(saved.at(-1)?.turn).toMatchObject({ startedAt: 1, tools: 2 });
+    feed(conversation, toolResult("r1"));
+    feed(conversation, assistant(text("Answered.")));
+    feed(conversation, result());
+    await conversation.settled();
+    // The session went on without it: no going back to it, and nothing left open.
+    expect(stdin).toEqual([]);
+    expect(saved.at(-1)?.turn).toBeUndefined();
+    expect(conversation.idle).toBe(true);
+    expect(out.edits.find((edit) => edit.id === offer?.id)).toEqual({
+      id: offer?.id,
+      text: "⚠️ A turn was cut off; the session has gone on since.",
+      removeButtons: true,
+    });
+    // A late press under the offer counts for nothing.
+    conversation.onButtonPress(press(offer?.id ?? 0, `recover:${FIRST_TURN}:continue`));
+    expect(stdin).toEqual([]);
+  });
+
+  it("after a cut turn is left, the messages that waited go", async () => {
+    const { stdin, conversation, start } = restored({ turn: cutTurn(), queue: ["later"] });
+    start();
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, assistant(text("Answered.")));
+    feed(conversation, result());
+    expect(stdin).toEqual([userLine("later")]);
+  });
+
+  it("keeps asking about an owner's message that never reached claude", async () => {
+    const { out, stdin, saved, conversation, start } = restored({
+      turn: { startedAt: 1, tools: 0, lines: [], total: 0, prompt: "fix it" },
+    });
+    start();
+    await conversation.settled();
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, assistant(text("Answered.")));
+    feed(conversation, result());
+    await conversation.settled();
+    expect(conversation.idle).toBe(false);
+    expect(saved.at(-1)?.turn).toMatchObject({ prompt: "fix it" });
+    conversation.onButtonPress(press(out.sent[0]?.id ?? 0, `recover:${FIRST_TURN}:continue`));
+    expect(stdin).toEqual([userLine("fix it")]);
+  });
+
+  it("the connect turn doesn't leave the cut turn: only a turn of the session's does", async () => {
+    const { conversation, start } = restored({ turn: cutTurn() });
+    start();
+    await conversation.settled();
+    // The runner's own turn (a recap, say) ends: still undecided.
+    conversation.detach();
+    start();
+    await conversation.settled();
+    expect(conversation.idle).toBe(false);
+  });
+
+  it("forgets a background task once claude says it ended", async () => {
+    const { saved, conversation, start } = restored();
+    start();
+    await conversation.onOwnerMessage(owner("work"));
+    feed(
+      conversation,
+      assistant(
+        tool("Agent", { description: "Survey", prompt: "p", run_in_background: true }, "a1"),
+        tool("Bash", { command: "pnpm dev", description: "Serve", run_in_background: true }, "b1"),
+      ),
+    );
+    feed(conversation, toolResult("a1"));
+    feed(conversation, toolResult("b1"));
+    const task = { type: "system", session_id: "s", uuid: "u" };
+    feed(conversation, { ...task, subtype: "task_started", task_id: "ta", tool_use_id: "a1" });
+    feed(conversation, { ...task, subtype: "task_started", task_id: "tb", tool_use_id: "b1" });
+    feed(conversation, result());
+    expect(saved.at(-1)?.background).toHaveLength(2);
+    // The subagent ended: its notice names the task (its call by the task's start).
+    feed(conversation, {
+      ...task,
+      subtype: "task_notification",
+      task_id: "ta",
+      status: "completed",
+    });
+    expect(saved.at(-1)?.background).toEqual(["▶️ Serve"]);
+    feed(conversation, {
+      ...task,
+      subtype: "task_notification",
+      task_id: "tb",
+      tool_use_id: "b1",
+      status: "failed",
+    });
+    expect(saved.at(-1)?.background).toEqual([]);
+    expect(conversation.idle).toBe(true);
+  });
+
+  it("forgets the background work claude's exit ended when no turn was cut", async () => {
+    const { saved, conversation, start } = restored();
+    start();
+    await conversation.onOwnerMessage(owner("work"));
+    feed(
+      conversation,
+      assistant(
+        tool("Bash", { command: "pnpm dev", description: "Serve", run_in_background: true }, "b1"),
+      ),
+    );
+    feed(conversation, result());
+    expect(saved.at(-1)?.background).toEqual(["▶️ Serve"]);
+    conversation.detach();
+    expect(saved.at(-1)?.background).toEqual([]);
+    expect(saved.at(-1)?.turn).toBeUndefined();
+  });
+
+  it("names what stopped with a cut turn even when the next claude reports it ended", async () => {
+    const { saved, conversation, start } = restored();
+    start();
+    await conversation.onOwnerMessage(owner("work"));
+    feed(
+      conversation,
+      assistant(
+        tool("Bash", { command: "pnpm dev", description: "Serve", run_in_background: true }, "b1"),
+      ),
+    );
+    conversation.hold();
+    conversation.detach();
+    const next = restored(conversationStateOf(JSON.parse(JSON.stringify(saved.at(-1)))));
+    next.start();
+    // The resumed claude closes the task the previous one left.
+    feed(next.conversation, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "tb",
+      tool_use_id: "b1",
+      status: "stopped",
+      reason: "worker_restart",
+    });
+    await next.conversation.settled();
+    next.conversation.onButtonPress(
+      press(next.out.sent.at(-1)?.id ?? 0, `recover:${FIRST_TURN}:continue`),
+    );
+    expect(next.stdin[0]).toBe(userLine(restartPrompt(undefined, ["▶️ Serve"])));
+  });
+
   it("asks in the same run when claude itself stops mid-turn", async () => {
     const { out, stdin, conversation, start } = restored();
     start();
