@@ -33,6 +33,7 @@ import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { AppLaunchChat, AppRecord } from "./app-store.js";
 import { bearerOf } from "./app-tokens.js";
 import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
+import { bodyProgress } from "./webhook-server.js";
 import { checkHandshake, handshakeResponse, refuseUpgrade } from "./websocket.js";
 
 /**
@@ -1591,6 +1592,8 @@ async function readJson(
   let size = 0;
   for await (const chunk of req) {
     const data = chunk as Buffer;
+    // A large body may take long; the listener drops one that stalls (webhook-server.ts).
+    bodyProgress(req);
     size += data.length;
     if (size <= cap) {
       chunks.push(data);

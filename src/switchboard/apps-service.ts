@@ -1,4 +1,3 @@
-import { constants as bufferConstants } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 import { readdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -37,7 +36,7 @@ import {
   TC_SEGMENT,
   TICKET_TTL_MS,
 } from "../shared/apps.js";
-import type { CodeCommandSpec } from "../shared/code-commands.js";
+import { type CodeCommandSpec, MAX_JSON_BODY } from "../shared/code-commands.js";
 import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { SenderAccess, Standing } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
@@ -76,13 +75,6 @@ import {
 } from "./init-data.js";
 import { Relay, RelayError } from "./relay.js";
 import type { AppButtonTarget } from "./store.js";
-
-/**
- * A route's JSON body is read as one string, and a code route's goes to its program in one
- * line: neither may pass the longest string Node.js makes (about 512MiB), less room for the
- * rest of that line.
- */
-export const MAX_JSON_BODY = bufferConstants.MAX_STRING_LENGTH - 1024 * 1024;
 
 /**
  * Mini Apps (#154): scratch apps sessions publish and permanent apps from

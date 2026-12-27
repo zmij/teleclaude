@@ -1,7 +1,8 @@
+import { connect } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, parseConfig } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
-import { WebhookServer } from "./webhook-server.js";
+import { bodyProgress, WebhookServer } from "./webhook-server.js";
 
 const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const SECRET = "a-webhook-secret-for-tests";
@@ -69,6 +70,92 @@ describe("WebhookServer", () => {
     servers.push(second);
     await second.start();
     expect(second.describe()).toMatch(/^webhooks: not listening on 127\.0\.0\.1:\d+ \(/);
+  });
+
+  describe("slow bodies", () => {
+    // The deadline and the stall timeout, shortened: a body trickling in for longer than the
+    // deadline, a byte every 100 ms, never stalls.
+    const DEADLINE_MS = 200;
+    const IDLE_MS = 1000;
+
+    async function slow(): Promise<WebhookServer> {
+      const server = new WebhookServer({
+        config: { host: "127.0.0.1", port: 0, basePath: "/tlc" },
+        events: new Logger({ level: "info", sinks: [] }),
+        requestTimeoutMs: DEADLINE_MS,
+        idleMs: IDLE_MS,
+        endpoint: (path) =>
+          path === "/hook"
+            ? { path, handle: async () => ({ status: 202, body: "got" }) }
+            : undefined,
+        // As apps-http.ts reads a Mini App's body.
+        apps: async (req, res) => {
+          let size = 0;
+          for await (const chunk of req) {
+            bodyProgress(req);
+            size += (chunk as Buffer).length;
+          }
+          res.end(`got ${size}`);
+          return true;
+        },
+      });
+      servers.push(server);
+      await server.start();
+      return server;
+    }
+
+    /** Sends a 10-byte body to `path`, `bytes` of it a byte at a time; the answer, if any. */
+    function trickle(
+      port: number,
+      path: string,
+      bytes: number,
+    ): Promise<{ text: string; ms: number }> {
+      const started = Date.now();
+      return new Promise((resolve) => {
+        const socket = connect(port, "127.0.0.1", () => {
+          socket.write(`POST /tlc${path} HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n`);
+          let sent = 0;
+          const timer = setInterval(() => {
+            if (sent === bytes || socket.destroyed) {
+              clearInterval(timer);
+              return;
+            }
+            sent += 1;
+            socket.write("a");
+          }, 100);
+          socket.on("close", () => clearInterval(timer));
+        });
+        socket.on("error", () => {});
+        let text = "";
+        socket.on("data", (chunk) => {
+          text += chunk.toString();
+          if (/got/.test(text)) {
+            socket.destroy();
+          }
+        });
+        socket.on("close", () => resolve({ text, ms: Date.now() - started }));
+      });
+    }
+
+    it("reads a Mini App's body whole while it keeps coming, past the deadline", async () => {
+      const server = await slow();
+      const { text, ms } = await trickle(server.port as number, "/app/route", 10);
+      expect(text).toMatch(/got 10/);
+      expect(ms).toBeGreaterThan(DEADLINE_MS);
+    });
+
+    it("drops a Mini App's body that stalls, after the stall timeout", async () => {
+      const server = await slow();
+      const { text, ms } = await trickle(server.port as number, "/app/route", 3);
+      expect(text).not.toMatch(/got/);
+      expect(ms).toBeGreaterThanOrEqual(IDLE_MS);
+    });
+
+    it("holds an extension's endpoint to the deadline, as before", async () => {
+      const server = await slow();
+      const { text } = await trickle(server.port as number, "/hook", 10);
+      expect(text).not.toMatch(/got/);
+    });
   });
 });
 
