@@ -546,10 +546,16 @@ Named routes, the app's **app endpoints** (the manifest's `routes`), at `<mount>
   leaves out gets 403 `forbidden` before the handler runs, whatever its type. A model route with
   `members` refuses guests this way before [no AI](#no-ai-for-app-level-people) would (the same
   people either way). `members` is how to keep guests away from [server code](#server-code).
-- `limits`: `body` (default 64KiB, at most 1MiB), `rate` per person (`60/min` by default, `6/min`
-  for model routes, `10/min` for code routes; also `5/s` or `100/h`), `timeout` (how long a sync
-  model route waits: default `15s`; how long a code route's run may take: default `60s`; at most
-  `120s`). Over a limit: 413, or 429 with `Retry-After`.
+- `limits`: `body` (the most a request's JSON body may be, such as `8KiB` or `20MiB`; without it,
+  the bot's upload limit, `apps.links.upload-max-size` in [one-shot links](one-shot-links.md),
+  2GiB unless set, which is also the most `body` may be: a larger one is refused when the app is
+  published), `rate` per person (`60/min` by default, `6/min` for model routes, `10/min` for code
+  routes; also `5/s` or `100/h`), `timeout` (how long a sync model route waits: default `15s`; how
+  long a code route's run may take: default `60s`; at most `120s`). Over a limit: 413, or 429 with
+  `Retry-After`. A body is read whole as one JSON text, so whatever the limits, it can't pass the
+  longest string Node.js makes (about 512MiB), and it must arrive within 30 seconds. A page that
+  sends a picture it made (base64 grows it by a third) to its server code, which writes it into
+  its folder and sends it with `tc.media`, needs no `body` at all.
 
 ## GitHub routes
 

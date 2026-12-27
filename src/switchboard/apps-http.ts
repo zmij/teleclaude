@@ -963,7 +963,7 @@ export class AppsHttp {
     }
     let body: unknown;
     if (route.method === "POST") {
-      const read = await readJson(req, route.limits.bodyBytes);
+      const read = await readJson(req, this.#apps.bodyCap(route));
       if (!read.ok) {
         json(res, read.status, headers, error(read.code, read.message));
         return;
@@ -1038,7 +1038,7 @@ export class AppsHttp {
     }
     let body: unknown;
     if (req.method === "POST") {
-      const read = await readJson(req, route.limits.bodyBytes);
+      const read = await readJson(req, this.#apps.bodyCap(route));
       if (!read.ok) {
         json(res, read.status, headers, error(read.code, read.message));
         return;
@@ -1249,7 +1249,7 @@ export class AppsHttp {
     }
     let body: unknown;
     if (route.method === "POST") {
-      const read = await readJson(req, route.limits.bodyBytes);
+      const read = await readJson(req, this.#apps.bodyCap(route));
       if (!read.ok) {
         json(res, read.status, headers, error(read.code, read.message));
         return;

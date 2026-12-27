@@ -34,6 +34,7 @@ const KEY = webAppKey(new Secret("123456:TEST-not-a-real-token"));
  * A fake handler speaking the wire protocol by hand: `body` runs with `inv`
  * (the invocation) and `call(name, args)` (resolving with the switchboard's reply).
  */
+const UPLOAD_MAX = 3 * 1024 * 1024;
 const handler = (body: string) => `
 import { createInterface } from "node:readline";
 const lines = createInterface({ input: process.stdin });
@@ -118,6 +119,8 @@ beforeEach(async () => {
       unusedAfterMs: 7 * DAY_MS,
       permanent: [],
       directLink: DIRECT_LINK_MAIN,
+      // The bot's upload limit, small here: a route's body without limits.body.
+      links: { uploadMaxBytes: UPLOAD_MAX },
     },
     botUsername: () => "game_bot",
     postShared: async (post) => {
@@ -258,7 +261,7 @@ describe("the manifest's server code", () => {
     expect(ok.routes.draw).toEqual({
       method: "POST",
       access: "app",
-      limits: { bodyBytes: 64 * 1024, rate: { count: 10, windowMs: 60_000 }, timeoutMs: 60_000 },
+      limits: { rate: { count: 10, windowMs: 60_000 }, timeoutMs: 60_000 },
       handler: { type: "code", run: "server/main.mjs" },
     });
     expect(ok.send).toEqual([{ chat: GROUP, topic: TOPIC }, { chat: -5 }]);
@@ -437,6 +440,34 @@ describe("code routes", () => {
     expect(await failed.json()).toEqual({
       error: { code: "internal", message: "the server code failed" },
     });
+  });
+
+  it("takes a body up to the bot's upload limit, past the old 1MiB, and its program gets it whole", async () => {
+    await publish("game", gameManifest(), {
+      "server/main.mjs": handler(`
+        await call("answer", { body: { length: inv.app.body.png.length } });
+      `),
+    });
+    const cookie = await enter("game");
+    // A picture as the page would send it: base64 in JSON, 2MiB of it.
+    const png = "A".repeat(2 * 1024 * 1024);
+    const taken = await api("game", "api/draw", cookie, { png });
+    expect(taken.status).toBe(200);
+    expect(await taken.json()).toEqual({ length: png.length });
+    const over = await api("game", "api/draw", cookie, { png: "A".repeat(UPLOAD_MAX) });
+    expect(over.status).toBe(413);
+    // A route's own limit holds within it, and may not be set above it.
+    await publish("game", gameManifest({}, { body: "1KiB" }), {
+      "server/main.mjs": handler(`await call("answer", { body: {} });`),
+    });
+    expect((await api("game", "api/draw", cookie, { png: "A".repeat(2048) })).status).toBe(413);
+    await expect(
+      publish("game", gameManifest({}, { body: "4MiB" }), {
+        "server/main.mjs": handler(`await call("answer", { body: {} });`),
+      }),
+    ).rejects.toThrow(
+      /routes\.draw\.limits\.body is at most 3MiB on this bot \(apps\.links\.upload-max-size\)/,
+    );
   });
 
   it("answers 504 when the run is stopped before it answers", async () => {

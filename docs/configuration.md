@@ -820,7 +820,7 @@ telegram:
       max-app-bytes: 20MiB # optional: the files of one version; default 20MiB
       unused-after: 7d # optional: scratch apps nobody opened for this long are discarded (you're told a day before); default 7d
       links: # optional: one-shot upload and secret links (upload_link, secret_link) on the same public URL; see docs/one-shot-links.md
-        upload-max-size: 2GiB # optional: the largest file a link takes (a session may ask for less); default 2GiB, at most 20GiB
+        upload-max-size: 2GiB # optional: the largest file a link takes (a session may ask for less), and a Mini App route's body (docs/apps.md); default 2GiB, at most 20GiB
         keep-uploads: 14d # optional: uploaded files are deleted this long after they came; default 14d
         secret-folders: [~/.config/myapp] # optional: folders a secret link (secret_link) may write into besides the bot's secrets folder; absolute or ~/; default none
       relay: # optional: the app rooms' relay (docs/apps.md#rooms); the defaults come from a load test (docs/design/app-rooms.md#as-built)

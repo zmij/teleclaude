@@ -62,8 +62,11 @@ type CspDirective = (typeof CSP_DIRECTIVES)[number];
 export type RouteAccess = "app" | "members" | "owner" | number[];
 
 export interface RouteLimits {
-  /** Bytes of a request body. */
-  bodyBytes: number;
+  /**
+   * Bytes of a request body; absent, the bot's upload limit (`apps.links.upload-max-size`,
+   * docs/one-shot-links.md), which also bounds a size given here.
+   */
+  bodyBytes?: number;
   /** Requests per person in a window. */
   rate: { count: number; windowMs: number };
   /** How long a sync model route waits for its answer; deterministic routes answer at once. */
@@ -310,9 +313,7 @@ export const MAX_APP_DEPTH = 8;
 /** Routes an app may declare. */
 export const MAX_APP_ROUTES = 50;
 
-/** Route limits: body bytes, requests per person, timeouts. */
-export const DEFAULT_ROUTE_BODY = 64 * 1024;
-export const MAX_ROUTE_BODY = 1024 * 1024;
+/** Route limits: requests per person, timeouts (bodies: the bot's upload limit, RouteLimits). */
 export const DEFAULT_ROUTE_RATE = { count: 60, windowMs: 60_000 };
 export const DEFAULT_MODEL_ROUTE_RATE = { count: 6, windowMs: 60_000 };
 export const DEFAULT_ROUTE_TIMEOUT_MS = 5_000;
@@ -579,6 +580,20 @@ export function parseBytes(value: unknown): number | undefined {
   return bytes > 0 ? bytes : undefined;
 }
 
+/** A size as parseBytes reads it: whole GiB, MiB or KiB where it is one, else bytes. */
+export function formatSize(bytes: number): string {
+  for (const [unit, size] of [
+    ["GiB", 1024 ** 3],
+    ["MiB", 1024 ** 2],
+    ["KiB", 1024],
+  ] as const) {
+    if (bytes >= size && bytes % size === 0) {
+      return `${bytes / size}${unit}`;
+    }
+  }
+  return `${bytes}B`;
+}
+
 /** Parses `access` from the config (public allowed) or a session (`public` refused by the caller). */
 export function parseAccess(value: unknown): AppAccess | { error: string } {
   if (value === undefined || value === "owner") {
@@ -746,6 +761,8 @@ export function parseAppSpec(
     previous?: Pick<AppSpec, "title" | "access" | "expiresAt" | "isolation">;
     /** The route types the bot's extensions registered, by name. */
     routeTypes?: ReadonlyMap<string, ExtensionRouteType>;
+    /** The bot's upload limit (`apps.links.upload-max-size`): the most a route's `limits.body` may be. */
+    maxBodyBytes?: number;
   },
 ): AppSpec | { errors: string[] } {
   const errors: string[] = [];
@@ -857,7 +874,7 @@ export function parseAppSpec(
         : "isolation must be path or sandbox",
     );
   }
-  const routes = parseRoutes(map.routes, errors, options.routeTypes);
+  const routes = parseRoutes(map.routes, errors, options.routeTypes, options.maxBodyBytes);
   const hasCode = Object.values(routes).some((route) => route.handler.type === "code");
   if (
     isolation === "sandbox" &&
@@ -1095,9 +1112,9 @@ function parseLimits(
   kind: "deterministic" | "model" | "code",
   at: string,
   errors: string[],
+  maxBodyBytes: number | undefined,
 ): RouteLimits {
   const limits: RouteLimits = {
-    bodyBytes: DEFAULT_ROUTE_BODY,
     rate:
       kind === "model"
         ? DEFAULT_MODEL_ROUTE_RATE
@@ -1126,8 +1143,12 @@ function parseLimits(
   }
   if (map.body !== undefined) {
     const bytes = parseBytes(map.body);
-    if (bytes === undefined || bytes > MAX_ROUTE_BODY) {
-      errors.push(`${at}.limits.body must be a size of at most 1MiB, such as 8KiB`);
+    if (bytes === undefined) {
+      errors.push(`${at}.limits.body must be a size such as 8KiB or 20MiB`);
+    } else if (maxBodyBytes !== undefined && bytes > maxBodyBytes) {
+      errors.push(
+        `${at}.limits.body is at most ${formatSize(maxBodyBytes)} on this bot (apps.links.upload-max-size)`,
+      );
     } else {
       limits.bodyBytes = bytes;
     }
@@ -1277,6 +1298,7 @@ function parseRoutes(
   value: unknown,
   errors: string[],
   routeTypes?: ReadonlyMap<string, ExtensionRouteType>,
+  maxBodyBytes?: number,
 ): Record<string, AppRoute> {
   const routes: Record<string, AppRoute> = {};
   if (value === undefined) {
@@ -1337,6 +1359,7 @@ function parseRoutes(
       model ? "model" : handler.type === "code" ? "code" : "deterministic",
       at,
       errors,
+      maxBodyBytes,
     );
     switch (handler.type) {
       case "static-json": {

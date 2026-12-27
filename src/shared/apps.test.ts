@@ -5,6 +5,7 @@ import {
   checkFilePath,
   checkMount,
   followsTarget,
+  formatSize,
   legacyStorageOf,
   matchesPattern,
   mountsOverlap,
@@ -231,13 +232,13 @@ describe("parseAppSpec", () => {
     expect(spec.routes.data).toEqual({
       method: "GET",
       access: "app",
-      limits: { bodyBytes: 64 * 1024, rate: { count: 60, windowMs: 60_000 }, timeoutMs: 5000 },
+      limits: { rate: { count: 60, windowMs: 60_000 }, timeoutMs: 5000 },
       handler: { type: "static-json", file: "d.json" },
     });
     expect(spec.routes.ask?.method).toBe("POST");
     expect(spec.routes.ask?.handler.type).toBe("triage");
+    // No body size: the bot's upload limit, applied when a request comes.
     expect(spec.routes.ask?.limits).toEqual({
-      bodyBytes: 64 * 1024,
       rate: { count: 6, windowMs: 60_000 },
       timeoutMs: 15_000,
     });
@@ -301,6 +302,25 @@ describe("parseAppSpec", () => {
     expect(STORAGE_GONE).toMatch(/tc\.db\(\)/);
   });
 
+  it("takes any body size up to the bot's upload limit, and refuses one above it", () => {
+    const route = (body: string) => ({
+      routes: { draw: { handler: { type: "code", run: "main.mjs" }, limits: { body } } },
+    });
+    const max = { ...options, maxBodyBytes: 3 * 1024 ** 2 };
+    const big = parseAppSpec(route("3MiB"), {}, max) as AppSpec;
+    expect(big.routes.draw?.limits.bodyBytes).toBe(3 * 1024 ** 2);
+    // Above the old 1MiB, without the bot's limit known: taken.
+    expect(
+      (parseAppSpec(route("20MiB"), {}, options) as AppSpec).routes.draw?.limits.bodyBytes,
+    ).toBe(20 * 1024 ** 2);
+    expect((parseAppSpec(route("4MiB"), {}, max) as { errors: string[] }).errors).toEqual([
+      "routes.draw.limits.body is at most 3MiB on this bot (apps.links.upload-max-size)",
+    ]);
+    expect(formatSize(3 * 1024 ** 2)).toBe("3MiB");
+    expect(formatSize(2 * 1024 ** 3)).toBe("2GiB");
+    expect(formatSize(1500)).toBe("1500B");
+  });
+
   it("parses routes' access and limits, and refuses bad ones", () => {
     const spec = parseAppSpec(
       {
@@ -332,7 +352,7 @@ describe("parseAppSpec", () => {
           d: { handler: { type: "static-json", file: "d.json" }, mode: "async", access: "all" },
           e: {
             handler: { type: "triage", instructions: "x" },
-            limits: { body: "2MiB", rate: "lots", timeout: "5m" },
+            limits: { body: "lots", rate: "lots", timeout: "5m" },
           },
         },
       },
@@ -342,7 +362,7 @@ describe("parseAppSpec", () => {
     expect("errors" in bad && bad.errors).toEqual([
       "routes.d.mode is for model routes (triage, delegate, agent)",
       "routes.d.access must be app, members, owner or a list of Telegram user ids",
-      "routes.e.limits.body must be a size of at most 1MiB, such as 8KiB",
+      "routes.e.limits.body must be a size such as 8KiB or 20MiB",
       "routes.e.limits.rate must be a rate such as 60/min, 5/s or 100/h",
       "routes.e.limits.timeout must be a time such as 15s, at most 120s",
     ]);
@@ -453,7 +473,7 @@ describe("parseAppSpec", () => {
     expect(spec.routes.ask).toEqual({
       method: "POST",
       access: "app",
-      limits: { ...limits, timeoutMs: 30_000 },
+      limits: { rate: limits.rate, timeoutMs: 30_000 },
       handler: { type: "delegate", model: "sonnet", instructions: "Do it.", mode: "async" },
     });
     expect(spec.routes.broken).toBeUndefined();
