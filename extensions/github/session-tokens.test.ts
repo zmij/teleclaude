@@ -235,6 +235,31 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
     );
   });
 
+  it("checks again when an App's installation changes, and says no token without a source", async () => {
+    const installed: Record<string, number> = { "366444116 zmij/teleclaude": 77 };
+    const { tokens } = setUp([SLAVE], installed);
+    await tokens.checkCoverage();
+    expect(tokens.describe()).toMatch(/no App is installed on zmij\/other, zmij\/elsewhere/);
+    // Installed on every repository of the account (the webhook's installation event).
+    installed["366444116 zmij/other"] = 78;
+    installed["366444116 zmij/elsewhere"] = 78;
+    await tokens.installationsChanged();
+    expect(tokens.describe()).not.toMatch(/no App is installed/);
+  });
+
+  it("says no token there when the bot has no configured source, whatever ownToken is", async () => {
+    const tokens = new SessionTokens({
+      apps: [SLAVE],
+      repos: ["zmij/other"],
+      ownToken: async () => undefined,
+      fetch: fakeGithub({}, () => T0).fetch,
+      now: () => T0,
+      readKey: async () => privateKey,
+    });
+    await tokens.checkCoverage();
+    expect(tokens.describe()).toMatch(/sessions get no token there \(install the App\)/);
+  });
+
   it("names each App's own gaps when the bot has several", async () => {
     const { tokens } = setUp([OTHER, SLAVE], {
       "366444116 zmij/teleclaude": 77,
