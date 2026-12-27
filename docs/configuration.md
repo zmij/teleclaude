@@ -1430,9 +1430,16 @@ on this bot's list (a bot without a list gets one, which its runners then use in
 runner config's `custody.plans`). `claude` and `codex` must be on the custodian's `PATH` (the
 runner's that started it).
 
+**🔗 Attach a plan** puts a plan a custodian already has on this bot's list, for example one
+another bot's sessions use: it lists the plans of the custodians the bot reaches that the list
+doesn't name, each with its provider and kind, its custodian when there are several, and its
+problem (⚠️) if it has one. Tap one and confirm, and it is on the list (a bot without a list gets
+one, as above). The list names plans, not custodians: a plan by the same name in two custodians is
+shown once for each and attached once. A Codex plan can be attached too, for model tools; sessions
+skip plans their harness can't run on.
+
 The runners need this version for the dialogue to reach their custodians ("too old to manage plans"
-or "too old to log in to plans" otherwise). Attaching a plan a custodian already has to the bot,
-and a detailed view of a plan's usage, come later.
+or "too old to log in to plans" otherwise). A detailed view of a plan's usage comes later.
 
 ### Switching plans
 

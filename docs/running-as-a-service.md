@@ -478,9 +478,9 @@ runner's own notices (its self-update, the Codex sign-in) go to its own bot's ch
 
 A runner can start with nothing to run: `session: false` in its runner config. It still links to
 every bot under `teleclaude.bots` (or `--bot`'s), and it runs, as a service too, until you stop it.
-On such a bot you add plans with `/plans` (its custodian logs in to new ones), spawn sessions with
-`/spawn` or `/sessions` when you want them, and the bot's pictures can be made on its plans
-([images](images.md)):
+On such a bot you add plans with `/plans` (its custodian logs in to new ones, or you attach ones
+it has), spawn sessions with `/spawn` or `/sessions` when you want them, and the bot's pictures
+can be made on its plans ([images](images.md)):
 
 ```yaml
 # ~/.config/teleclaude/services/home.yaml

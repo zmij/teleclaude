@@ -286,7 +286,7 @@ describe("/plans", () => {
       "<b>chatgpt</b> · codex codex-home · 🧰 images.generate\n      5h 42% (resets in 2h 10m)",
     );
     expect(text).toContain("❔ <b>gone</b> · <i>no custodian reached has it</i>");
-    // Only the bot's plans: another of the custodian's isn't listed (attaching is for later).
+    // Only the bot's plans: another of the custodian's isn't listed (🔗 Attach offers it).
     expect(text).not.toContain("other");
     // One custodian: not named.
     expect(text).not.toContain("me@box");
@@ -296,6 +296,7 @@ describe("/plans", () => {
       "🟢 chatgpt",
       "❔ gone",
       "➕ Log in to a new plan",
+      "🔗 Attach a plan",
       "↻ Refresh",
       "✖️ Cancel",
     ]);
@@ -349,7 +350,13 @@ describe("/plans", () => {
     await plans.press("🔌 Yes, detach it");
     expect(plans.calls).toEqual(["set max"]);
     expect(plans.text()).toContain("🔌 <code>pro</code> is detached from this bot.");
-    expect(plans.buttons()).toEqual(["🟢 max", "➕ Log in to a new plan", "↻ Refresh", "✖️ Cancel"]);
+    expect(plans.buttons()).toEqual([
+      "🟢 max",
+      "➕ Log in to a new plan",
+      "🔗 Attach a plan",
+      "↻ Refresh",
+      "✖️ Cancel",
+    ]);
   });
 
   it("deletes a plan, naming the bots that list it first, and detaches it from them", async () => {
@@ -399,6 +406,79 @@ describe("/plans", () => {
     const empty = setup({ custodians: [{ link: linkOf("main", 1), plans: [] }], list: [] });
     await empty.open();
     expect(empty.text()).toContain("No plans");
+  });
+});
+
+describe("/plans attach", () => {
+  it("attaches a plan a custodian has that isn't on the list, after confirming", async () => {
+    const plans = setup({
+      custodians: [
+        {
+          link: linkOf("main", 1),
+          plans: [
+            claude("max"),
+            claude("pro", { problem: "its token <expired>" }),
+            { name: "chatgpt", provider: "codex", kind: "codex-home" },
+          ],
+        },
+      ],
+      list: ["max"],
+    });
+    await plans.open();
+    await plans.press("🔗 Attach a plan");
+    // Only the plans not on the list; a problem is shown, escaped, and doesn't bar attaching.
+    expect(plans.buttons()).toEqual(["⚠️ pro", "chatgpt", "⬅️ Plans"]);
+    expect(plans.text()).not.toContain("<b>max</b>");
+    expect(plans.text()).toContain("<b>chatgpt</b> · codex codex-home");
+    expect(plans.text()).toContain("⚠️ its token &lt;expired&gt;");
+    await plans.press("chatgpt");
+    expect(plans.text()).toContain("Attach chatgpt?");
+    expect(plans.calls).toEqual([]);
+    await plans.press("🔗 Yes, attach it");
+    expect(plans.calls).toEqual(["set max,chatgpt"]);
+    expect(plans.list()).toEqual(["max", "chatgpt"]);
+    expect(plans.text()).toContain("✅ <code>chatgpt</code> is on this bot's list now.");
+    expect(plans.text()).toContain("<b>chatgpt</b> · codex codex-home");
+    await plans.press("🔗 Attach a plan");
+    await plans.press("⚠️ pro");
+    await plans.press("🔗 Yes, attach it");
+    expect(plans.list()).toEqual(["max", "chatgpt", "pro"]);
+  });
+
+  it("shows a name two custodians have once for each, and attaches the name once", async () => {
+    const plans = setup({
+      custodians: [
+        { link: linkOf("main", 1), plans: [claude("work")] },
+        { link: linkOf("svc", 2, { user: "svc" }), plans: [claude("work")] },
+      ],
+      list: undefined,
+    });
+    await plans.open();
+    await plans.press("🔗 Attach a plan");
+    expect(plans.buttons()).toEqual(["work · me@box", "work · svc@box", "⬅️ Plans"]);
+    await plans.press("work · svc@box");
+    expect(plans.text()).toContain("This bot has no plan list yet");
+    await plans.press("🔗 Yes, attach it");
+    expect(plans.list()).toEqual(["work"]);
+    expect(plans.buttons()).toContain("🟢 work · me@box");
+    expect(plans.buttons()).toContain("🟢 work · svc@box");
+  });
+
+  it("says when no custodian is reached, or every plan is on the list", async () => {
+    const none = setup({ custodians: [], list: ["max"] });
+    await none.open();
+    await none.press("🔗 Attach a plan");
+    expect(none.text()).toContain("No runner is attached, so no custodian is reached.");
+    expect(none.calls).toEqual([]);
+
+    const all = setup({
+      custodians: [{ link: linkOf("main", 1), plans: [claude("max")] }],
+      list: ["max"],
+    });
+    await all.open();
+    await all.press("🔗 Attach a plan");
+    expect(all.text()).toContain("Every plan the custodians reached have is on this bot's list.");
+    expect(all.buttons()).toContain("🔗 Attach a plan");
   });
 });
 
