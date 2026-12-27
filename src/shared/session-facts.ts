@@ -7,11 +7,11 @@ import { type BudgetFact, budgetSummary, budgetText, parseBudgetFact } from "./b
  * it that it then can't do.
  *
  * - `os`, `arch`, `osVersion`: from the session's host (ctl runs there).
- * - `harness`: the agent harness and its version, e.g. `claude-code 2.1.341`.
+ * - `harness`: the agent harness and its version, e.g. `claude-code 2.1.341`, `codex 0.179.0`.
  * - `mode`: `interactive`, `headless` (the teleclaude runner) or
  *   `remote-control`.
  * - `service`: the service manager running it (`systemd`, `launchd`), if any.
- * - `model`: the session's model, as its plugin reports it for attribution.
+ * - `model`: the session's model, as its plugin (the runner, for Codex) reports it for attribution.
  * - `capabilities`: what the running instance has at hand (`codex`, `xcode`),
  *   declared in its config (the plugin's `capabilities` option, the runner
  *   config's `capabilities:`), never probed.
@@ -338,9 +338,14 @@ function capabilitiesOf(env: FactSources["env"], given: string | undefined): str
  * The harness and its version: Claude Code gives its child processes
  * `AI_AGENT=claude-code_<major>-<minor>-<patch>_agent` and
  * `CLAUDE_CODE_EXECPATH=…/versions/<version>`; `CLAUDECODE=1` alone says
- * which harness, not its version.
+ * which harness, not its version. A harness the runner attaches itself (Codex) is named by
+ * the runner in its ctl's `TELECLAUDE_HARNESS` (`codex 0.179.0`).
  */
 function harnessOf(env: FactSources["env"]): string | undefined {
+  const named = env.TELECLAUDE_HARNESS?.trim();
+  if (named !== undefined && named !== "") {
+    return named;
+  }
   const agent = /^claude-code_(\d+)-(\d+)-(\d+)/.exec(env.AI_AGENT ?? "");
   if (agent !== null) {
     return `claude-code ${agent[1]}.${agent[2]}.${agent[3]}`;

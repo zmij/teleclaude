@@ -75,7 +75,7 @@ export type CtlReply = { ok: boolean; error?: string; message?: string } & Recor
 /** Runs a `ctl` verb (values as `--key=value`) as the session; resolves with its JSON line. */
 export type CtlRunner = (
   args: string[],
-  options?: { bot?: string; stdin?: string },
+  options?: { bot?: string; stdin?: string; env?: Readonly<Record<string, string>> },
 ) => Promise<CtlReply>;
 
 /** The argv of a `ctl` call as the session: its id, project and name, and the bot when named. */
@@ -127,7 +127,13 @@ export function ctlRunner(
       const context = trace?.();
       const child = spawn(process.execPath, ctlArgv(ctl, session, args, options.bot), {
         stdio: ["pipe", "pipe", "ignore"],
-        ...(context !== undefined && { env: { ...process.env, ...traceContextEnv(context) } }),
+        ...((context !== undefined || options.env !== undefined) && {
+          env: {
+            ...process.env,
+            ...options.env,
+            ...(context !== undefined && traceContextEnv(context)),
+          },
+        }),
       });
       let stdout = "";
       child.stdout.setEncoding("utf8");

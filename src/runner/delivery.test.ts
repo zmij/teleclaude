@@ -197,6 +197,22 @@ describe("SessionDelivery", () => {
     ]);
   });
 
+  it("attaches with the session's model, and tells the attached bots when it changes", async () => {
+    const h = harness();
+    h.delivery.start("thread-1");
+    h.delivery.setModel("gpt-a");
+    h.emit(0, { type: "ready", bot: "one", reconnect: false });
+    await settle();
+    h.delivery.setModel("gpt-a");
+    h.delivery.setModel("gpt-b");
+    await settle();
+    expect(h.ctl).toEqual([
+      { sessionId: "thread-1", args: ["attach", "--model=gpt-a"], bot: "one" },
+      // Only where it is attached: bot two is not yet.
+      { sessionId: "thread-1", args: ["session-model", "--model=gpt-b"], bot: "one" },
+    ]);
+  });
+
   it("says when attaching failed", async () => {
     const h = harness();
     h.fail({ ok: false, error: "refused", message: "the name is taken" });

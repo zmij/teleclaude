@@ -110,8 +110,12 @@ export interface TurnEnd {
 
 /** What a harness session says, in order. */
 export type HarnessEvent =
-  /** The session's id: the one to resume. It may change (a failed resume starts afresh). */
-  | { type: "session"; id: string }
+  /**
+   * The session's id: the one to resume. It may change (a failed resume starts afresh). A
+   * harness the runner attaches (`attachedByRunner`) also names itself with its version
+   * (`codex 0.179.0`) and the session's model, for the session's facts.
+   */
+  | { type: "session"; id: string; harness?: string; model?: string }
   /** The harness takes up a turn's work: its model, and its commands' names when it lists them. */
   | { type: "init"; model?: string; commands?: string[] }
   /** The model is writing: the text it adds, when this piece is text. */

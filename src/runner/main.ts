@@ -2305,7 +2305,9 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   // The session's output: the brief keeper first, then the conversation that renders it.
   const output = new SessionOutput(log)
     .add("the brief keeper", (event) => briefs.observe(event))
-    .add("the conversation", (event) => talk.onEvent(event));
+    .add("the conversation", (event) => talk.onEvent(event))
+    // Its harness and model, for the facts its attachment reports.
+    .add("the attachment", (event) => delivery?.observe(event));
   const deps: SupervisorDeps = {
     adapter,
     spawn: spawnClaude,

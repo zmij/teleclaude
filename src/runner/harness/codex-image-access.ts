@@ -282,8 +282,8 @@ export function accessOf(answers: AppServerAnswers): CodexImageAccess {
   const userAgent = typeof answers.userAgent === "string" ? answers.userAgent : undefined;
   if (userAgent !== undefined) {
     headers["user-agent"] = userAgent;
-    // The OpenAI provider's `version` header is Codex's own version, which leads its user agent.
-    const version = /^[^/\s]+\/(\S+)/.exec(userAgent)?.[1];
+    // The OpenAI provider's `version` header is Codex's own version.
+    const version = codexVersionOf(userAgent);
     if (version !== undefined) {
       headers.version = version;
     }
@@ -338,4 +338,12 @@ export function authClaimsOf(token: string): Json | undefined {
 function errorText(error: unknown): string {
   const message = record(error)?.message;
   return typeof message === "string" ? message.slice(0, 200) : "an error";
+}
+
+/**
+ * Codex's own version, which leads the user agent its app-server's `initialize` answers with
+ * (`teleclaude/0.179.0 (Ubuntu 26.4.0; x86_64) xterm`); none when it doesn't.
+ */
+export function codexVersionOf(userAgent: string): string | undefined {
+  return /^[^/\s]+\/(\S+)/.exec(userAgent)?.[1];
 }
