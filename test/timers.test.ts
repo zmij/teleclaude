@@ -58,6 +58,8 @@ describe("switchboard IPC: timers", () => {
   let closed: string[];
   let unpinned: { chatId: number; messageId: number }[];
   let codeRuns: { timer: TimerRecord; fire: TimerFire; refused?: string }[];
+  /** What a program's timer run does, besides being counted (a re-arm, say). */
+  let onCodeRun: ((record: TimerRecord) => void) | undefined;
   const poll = (id: string) =>
     ({ id, question: "q", chatId: GROUP, messageId: 5, options: [] }) as never as PollState;
   let logged: LogRecord[];
@@ -130,6 +132,7 @@ describe("switchboard IPC: timers", () => {
     closed = [];
     unpinned = [];
     codeRuns = [];
+    onCodeRun = undefined;
     logged = [];
     await boot();
   });
@@ -194,6 +197,7 @@ describe("switchboard IPC: timers", () => {
       },
       runCodeTimer: async (record, fire, refused) => {
         codeRuns.push({ timer: record, fire, ...(refused !== undefined && { refused }) });
+        onCodeRun?.(record);
       },
       ownerChatId: OWNER_CHAT,
       canSendTo: (chatId) => allowed.has(chatId),
@@ -644,6 +648,106 @@ describe("switchboard IPC: timers", () => {
         }),
       ).toThrow("at most 16384 bytes");
       expect(() => server.codeTimer(remind, { op: "pause" })).toThrow("op must be");
+    });
+
+    describe("set from an inline card's run", () => {
+      const card = (inlineMessageId: string): CodeTimerSetter => ({
+        kind: "code",
+        program: "command",
+        name: "duel",
+        chatId: 0,
+        card: { inlineMessageId, poster: 77, result: "game" },
+      });
+
+      it("fires once for its card, to the second, not late", async () => {
+        server.codeTimer(card("im-1"), {
+          op: "set",
+          timer: { name: "tick:im-1", in: "5s", data: { left: 25 } },
+        });
+        advance(4_999);
+        expect(codeRuns).toEqual([]);
+        advance(1);
+        await vi.waitFor(() => expect(codeRuns).toHaveLength(1));
+        expect(codeRuns[0]?.timer.spec.by).toEqual(card("im-1"));
+        expect(codeRuns[0]?.timer.spec.data).toEqual({ left: 25 });
+        expect(codeRuns[0]?.fire).toMatchObject({ scheduledFor: NOON + 5_000, late: false });
+      });
+
+      it("refuses cron and a route", () => {
+        expect(() =>
+          server.codeTimer(card("im-1"), { op: "set", timer: { cron: "* * * * *" } }),
+        ).toThrow("fires once (in or at), not on a cron schedule");
+        expect(() =>
+          server.codeTimer(card("im-1"), {
+            op: "set",
+            timer: { in: "5s", route: "front-desk" },
+          }),
+        ).toThrow("takes no route");
+      });
+
+      it("replaces by name, and is listed and cancelled from the command's other runs", () => {
+        server.codeTimer(card("im-1"), { op: "set", timer: { name: "tick:im-1", in: "5s" } });
+        const again = server.codeTimer(card("im-1"), {
+          op: "set",
+          timer: { name: "tick:im-1", in: "10s" },
+        });
+        expect(again.replaced?.name).toBe("tick:im-1");
+        server.codeTimer(card("im-2"), { op: "set", timer: { name: "tick:im-2", in: "5s" } });
+        // A later press on the card, or any run of the command, sees them all.
+        expect(
+          server.codeTimer(card("im-1"), { op: "list" }).timers?.map((view) => view.name),
+        ).toEqual(["tick:im-2", "tick:im-1"]);
+        const chatRun: CodeTimerSetter = { ...card("im-1"), chatId: GROUP };
+        delete chatRun.card;
+        expect(server.codeTimer(chatRun, { op: "cancel", name: "tick:im-2" }).cancelled?.name).toBe(
+          "tick:im-2",
+        );
+        expect(
+          server.codeTimer(card("im-1"), { op: "cancel", name: "tick:im-1" }).cancelled?.name,
+        ).toBe("tick:im-1");
+        expect(server.codeTimer(card("im-1"), { op: "list" }).timers).toEqual([]);
+      });
+
+      it("survives a switchboard restart, with its card", async () => {
+        server.codeTimer(card("im-3"), { op: "set", timer: { name: "reveal", in: "25s" } });
+        await shutDown();
+        await boot();
+        advance(25_000);
+        await vi.waitFor(() => expect(codeRuns).toHaveLength(1));
+        expect(codeRuns[0]?.timer.spec.by).toEqual(card("im-3"));
+        expect(codeRuns[0]?.fire.late).toBe(false);
+      });
+
+      it("re-arms every 5 seconds from its own runs, on time", async () => {
+        // The program's timer run sets the next tick, as a countdown does.
+        onCodeRun = (record) => {
+          const left = (record.spec.data as { left: number }).left;
+          if (left > 0) {
+            server.codeTimer(card("im-4"), {
+              op: "set",
+              timer: { name: "tick:im-4", in: "5s", data: { left: left - 5 } },
+            });
+          }
+        };
+        server.codeTimer(card("im-4"), {
+          op: "set",
+          timer: { name: "tick:im-4", in: "5s", data: { left: 25 } },
+        });
+        for (let tick = 1; tick <= 6; tick++) {
+          advance(5_000);
+          await vi.waitFor(() => expect(codeRuns).toHaveLength(tick));
+          expect(codeRuns[tick - 1]?.fire).toEqual({
+            scheduledFor: now,
+            firedAt: now,
+            late: false,
+          });
+        }
+        advance(5_000);
+        expect(codeRuns.map((run) => (run.timer.spec.data as { left: number }).left)).toEqual([
+          25, 20, 15, 10, 5, 0,
+        ]);
+        expect(server.codeTimer(card("im-4"), { op: "list" }).timers).toEqual([]);
+      });
     });
   });
 });

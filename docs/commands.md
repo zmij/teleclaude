@@ -623,8 +623,12 @@ person behind it, in the chat (and topic) of the run that set it. `tc.invocation
 `late` and `recurring`. A timer run may make the calls a [job](jobs.md#what-a-job-may-do) may: no
 buttons, prompts or dialogues. `tc.timers.list()` and `tc.timers.cancel({id} or {name})` see the
 command's own timers only. A `route` hands the timer to a session or role instead, as a timer
-message. Each answers `{summary, timer, replaced, cancelled, timers}`. Not for inline or pick runs.
-[Timers](timers.md#timers-in-code) has the rest.
+message. Each answers `{summary, timer, replaced, cancelled, timers}`. Inline queries (kind
+`inline`) and pick runs set none, nor an `inline-chosen` run of a result without buttons. The runs
+of an [inline card](inline.md#timers-on-a-card) (a press on it, its `inline-chosen` run, and the
+timer runs of its timers) set one-shot timers (`in` or `at`; no `cron`, no `route`) for that card:
+the timer run has no chat, gets the card's `invocation.inline.inlineMessageId` and `result`, and
+edits that card. [Timers](timers.md#timers-in-code) has the rest.
 
 `tc.jobs` makes [jobs that run the program itself](jobs.md#from-a-program) on a schedule of their
 own, kept in the store: `create({name, schedule, timezone, chat, thread})`, `update`, `remove(name)`

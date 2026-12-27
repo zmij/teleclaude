@@ -9240,6 +9240,17 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       });
       return;
     }
+    const card = by.card;
+    if (card !== undefined) {
+      // A card's timer (docs/inline.md#timers-on-a-card) edits its card only while the card is
+      // still this command's and its poster's, as a press on it would be.
+      const bound = store.inlineCards.card(card.inlineMessageId);
+      if (bound !== undefined && (bound.command !== by.name || bound.poster !== card.poster)) {
+        throw new Error(
+          `the timer run of ${label} was refused: its card is no longer the command's`,
+        );
+      }
+    }
     const iso = (at: number): string => new Date(at).toISOString();
     const { when } = timer.spec;
     const outcome = await codeCommands.timer(
@@ -9262,7 +9273,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         }),
         ...(refused !== undefined && { refused }),
       },
-      chatTypeOf(by.chatId),
+      card === undefined ? chatTypeOf(by.chatId) : "",
     );
     if (!outcome.ok) {
       throw new Error(`the timer run of ${label} was refused: ${outcome.refused}`);
