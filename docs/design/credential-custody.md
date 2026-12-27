@@ -438,7 +438,8 @@ private chat, outside a session's topic) opens a form with a brief table of the 
 provider, kind, the model tools allowed, and for Claude plans the usage of the 5-hour and weekly
 windows with their resets, from the plan's facts; a plan with no reading says so, never a guess.
 Tapping a plan opens its details: every window, its model tools as on/off toggles (written into
-the plan's `allow:` through the custodian), 🔌 Detach and 🗑 Delete.
+the plan's `allow:` through the custodian), 🔌 Detach and 🗑 Delete. ➕ Log in makes a new plan,
+🔗 Attach puts one a custodian has already on the bot's list.
 
 - **The bot's plan list** (`custody: { plans: [...] }` in the bot's config, its settings file where
   it has one) is the list a runner's sessions on that bot may use; it replaces the runner config's
@@ -460,6 +461,13 @@ the plan's `allow:` through the custodian), 🔌 Detach and 🗑 Delete.
   plan, then the custodian removes the entry from `custody.yaml` (keeping comments) and the plan's
   folder, and the plan is taken off those bots' lists (unless another reached custodian still has
   a plan of that name: lists name plans, not custodians).
+- **Attach** (🔗 Attach a plan, beside ➕ Log in) puts a plan a reached custodian has already on
+  this bot's list, so plans set up once serve several bots. It lists the plans of the reached
+  custodians (the same ones the dialogue reaches: the owner's runners and trusted users') that the
+  list doesn't name, with their kind and problem, and attaches the one picked after a
+  confirmation. A name two custodians have shows once for each and is attached once (lists name
+  plans). A plan with a problem may be attached: the problem is shown. Codex plans too: the list
+  also serves model tools, and sessions skip plans their harness can't run on.
 - **A plan's model tools:** a toggle writes `allow:` through the custodian; the runner that carried
   it re-checks its model tools at once, the others at their next start or spawn.
 
@@ -532,8 +540,6 @@ The owner's answers:
   switches the sessions of the runner whose notice the owner pressed). A small way: the custodian
   records "plan X ran out, the owner chose Y" with a time, and each runner asks for it at its own
   sessions' next pause on X (or polls while one is paused).
-- **Attach** in the `/plans` dialogue: add a plan a custodian already has to the bot's list. Left
-  for the trust discussion: which users' custodians may offer plans to which bots.
 - **Usage details** in the `/plans` dialogue (TBD; probably an app showing the metrics).
 - Plan lists naming custodians, for plans of the same name on several custodians.
 - Telling every linked runner at once when a plan's `allow:` changes (today the one that carried

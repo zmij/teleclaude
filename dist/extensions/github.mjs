@@ -16214,7 +16214,7 @@ var SessionTokens = class {
       if (uncovered.length === 0) {
         return `${line}${gaps}`;
       }
-      return `${line}${gaps}; no App is installed on ${uncovered.join(", ")}: ${this.#deps.ownToken === void 0 ? "sessions get no token there (install the App)" : `sessions get ${configuredToken(this.#deps.ownSource)} there`}`;
+      return `${line}${gaps}; no App is installed on ${uncovered.join(", ")}: ${this.#deps.ownSource === void 0 ? "sessions get no token there (install the App)" : `sessions get ${configuredToken(this.#deps.ownSource)} there`}`;
     }
     return `sessions get ${configuredToken(this.#deps.ownSource)} as it is (github_token, teleclaude git-credential): they act on GitHub as whoever it belongs to`;
   }
@@ -16386,6 +16386,15 @@ var SessionTokens = class {
         });
       }
     }
+  }
+  /**
+   * An App was installed, or its installation changed (a webhook's `installation` or
+   * `installation_repositories`): forgets where the Apps are installed and checks again, so status
+   * doesn't keep a gap from before the install.
+   */
+  async installationsChanged() {
+    this.#installations.clear();
+    await this.checkCoverage();
   }
   /** The configured repositories an App isn't installed on, as the last check saw. */
   gaps(app) {
@@ -16653,9 +16662,12 @@ var AppCreator = class {
   /**
    * Starts a flow; throws a CreateRefusal saying why it can't. `watch` hears
    * every change of it (the form's progress); while it returns true, the
-   * owner gets no messages of the flow's own.
+   * owner gets no messages of the flow's own. With `replace`, a flow of the
+   * same name still waiting is cancelled (its link dies) rather than refused.
+   * An exposed flow nobody watches sends the owner its link.
    */
-  async start(request, watch) {
+  async start(request, options = {}) {
+    const watch = options.watch;
     const config = this.#deps.config;
     if (config === void 0) {
       throw new CreateRefusal(
@@ -16689,10 +16701,13 @@ var AppCreator = class {
     if ([...written, ...this.#deps.apps()].includes(request.name)) {
       throw new CreateRefusal(`the bot already has a GitHub App named ${request.name}`);
     }
-    for (const other of this.#flows.values()) {
-      if (other.request.name === request.name && other.status.status === "waiting") {
-        throw new CreateRefusal(`an App named ${request.name} is being created already`);
-      }
+    const waiting = [...this.#flows.values()].filter(
+      (other) => other.request.name === request.name && other.status.status === "waiting"
+    );
+    if (waiting.length > 0 && options.replace !== true) {
+      throw new CreateRefusal(
+        `an App named ${request.name} is being created already (flow ${waiting.map((other) => other.id).join(", ")}): cancel that flow first`
+      );
     }
     const callbackUrls = permissions.signIn ? (request.signInApps ?? []).map((id2) => {
       const url = this.#deps.appUrl(id2);
@@ -16723,6 +16738,11 @@ var AppCreator = class {
       ...hook !== void 0 && { publicUrl: hook },
       callbackUrls
     }), "manifestWith");
+    let replaced;
+    for (const other of waiting) {
+      this.cancel(other.id, "replaced");
+      replaced = other.id;
+    }
     let started;
     if (mode === "exposed") {
       const base = this.#deps.publicUrl;
@@ -16734,7 +16754,7 @@ var AppCreator = class {
         link,
         openPage: `${base}${OPEN_APP_PATH}?state=${encodeURIComponent(state)}`,
         expiresAt: flow.status.status === "waiting" ? flow.status.expiresAt : "",
-        text: `Open the link to create the GitHub App ${request.name} on GitHub${request.org === void 0 ? "" : ` for ${request.org}`}; GitHub brings you back to the bot. The link works once, until ${new Date(expiresAt).toISOString()}.`
+        text: `Open ${link} to create the GitHub App ${request.name} on GitHub${request.org === void 0 ? "" : ` for ${request.org}`}; GitHub brings you back to the bot. The link works once, until ${new Date(expiresAt).toISOString()}.`
       };
     } else if (mode === "local") {
       const listener = await this.#listen(flow);
@@ -16762,6 +16782,10 @@ var AppCreator = class {
         text: `The manual mode: nothing can reach teleclaude back, so the owner creates the App from the form file (sent to them in Telegram, and at ${file}), then downloads its private key on GitHub and sends the .pem to the bot in its private chat. The bot deletes that message at once and keeps only the key file.`
       };
     }
+    if (replaced !== void 0) {
+      started.replaced = replaced;
+    }
+    flow.started = started;
     this.#flows.set(id, flow);
     this.#byState.set(state, flow);
     flow.timer = setTimeout(() => this.#expire(flow), expiresAt - this.#now());
@@ -16779,24 +16803,58 @@ var AppCreator = class {
     });
     if (mode === "manual") {
       void this.#manual(flow);
+    } else if (mode === "exposed" && watch === void 0) {
+      started.toldOwner = await this.#sendLink(flow, started);
     }
     return started;
+  }
+  /** Sends the owner an exposed flow's link (started from a session or the CLI); whether it went. */
+  async #sendLink(flow, started) {
+    const link = started.link;
+    try {
+      await this.#deps.owner.send(
+        `Create the GitHub App ${flow.request.name}${flow.request.org === void 0 ? "" : ` for ${flow.request.org}`} on GitHub: open it below (or copy ${link} into a browser where you're signed in to GitHub); GitHub brings you back to the bot. The link works once, until ${started.expiresAt}.`,
+        [[this.#deps.owner.url("\u{1F310} Open GitHub", started.openPage ?? link)]]
+      );
+      return true;
+    } catch (error) {
+      this.#deps.log.warn("github.app_create.link_not_sent", "couldn't send the owner the link", {
+        flow: flow.id,
+        error: error.message
+      });
+      return false;
+    }
   }
   /** Where a flow is; undefined for a flow this switchboard doesn't know. */
   state(id) {
     return this.#flows.get(id)?.status;
   }
-  /** Ends a flow still waiting for GitHub (the form's Cancel, or the name taken there). */
-  cancel(id) {
+  /** A flow still waiting: what its starter was given (its link again); else undefined. */
+  waiting(id) {
+    const flow = this.#flows.get(id);
+    return flow?.status.status === "waiting" ? flow.started : void 0;
+  }
+  /**
+   * Ends a flow still waiting for GitHub, killing its link: the form's Cancel
+   * or the name taken there (`form`: the form says so itself), the tool's
+   * cancel, or a form of the same name taking over (`replaced`). Its watcher
+   * hears it, unless the form cancelled it. Whether it was waiting.
+   */
+  cancel(id, by = "form") {
     const flow = this.#flows.get(id);
     if (flow === void 0 || flow.status.status !== "waiting") {
-      return;
+      return false;
     }
     flow.status = { status: "cancelled" };
     this.#deps.log.info("github.app_create.cancelled", "a GitHub App flow was cancelled", {
-      flow: id
+      flow: id,
+      by
     });
     this.#end(flow);
+    if (by !== "form") {
+      this.#changed(flow);
+    }
+    return true;
   }
   /**
    * The read-only checks of the created App (docs/design/github-app-form.md#checking-the-new-app),
@@ -19153,7 +19211,10 @@ Cancelled: no App was created.`,
         }
         let started;
         try {
-          started = await deps.creator.start(requestOf(state), watcher(live));
+          started = await deps.creator.start(requestOf(state), {
+            watch: watcher(live),
+            replace: true
+          });
         } catch (error) {
           if (error instanceof CreateRefusal) {
             return { retry: error.message };
@@ -19404,7 +19465,7 @@ function registerAppCreation(sdk, creator, deps) {
   }, "start");
   sdk.tools.register({
     name: "app_create",
-    description: "Create a GitHub App for the bot through GitHub's manifest flow, which the bot runs itself (the owner's own sessions only). Starts one (name, presets, org, mode, for, repos) and gives the link or file the owner opens; given `flow`, tells where a started one is. The name is checked first (the bot's config and GitHub). The bot saves the App's key, adds it to the config (with `for`'s binding and the repositories) and tells the owner in Telegram; no secret reaches you.",
+    description: "Create a GitHub App for the bot through GitHub's manifest flow, which the bot runs itself (the owner's own sessions only). Starts one (name, presets, org, mode, for, repos) and gives the link or file the owner opens (the owner also gets the link in their private chat with the bot); given `flow`, tells where a started one is (with its link while it waits), and with `cancel` too, cancels it while it waits (its link stops working). The name is checked first (the bot's config and GitHub). The bot saves the App's key, adds it to the config (with `for`'s binding and the repositories) and tells the owner in Telegram; no secret reaches you.",
     inputSchema: {
       type: "object",
       properties: {
@@ -19440,7 +19501,11 @@ function registerAppCreation(sdk, creator, deps) {
           items: { type: "string" },
           description: "Repositories (owner/name) to install it on: added to the bot's extensions.github.repos."
         },
-        flow: { type: "string", description: "A started flow's id: tells where it is." }
+        flow: { type: "string", description: "A started flow's id: tells where it is." },
+        cancel: {
+          type: "boolean",
+          description: "With flow: cancel it while it waits for GitHub (its link stops working)."
+        }
       }
     },
     handle: /* @__PURE__ */ __name(async (input, caller) => {
@@ -19452,17 +19517,27 @@ function registerAppCreation(sdk, creator, deps) {
         return { text: asked, error: true };
       }
       if ("flow" in asked) {
-        const state = creator.state(asked.flow);
-        if (state === void 0) {
+        if (creator.state(asked.flow) === void 0) {
           return { text: `no flow ${asked.flow} on this switchboard`, error: true };
         }
-        return { text: describeFlow(state), data: { ...state } };
+        if (asked.cancel === true && !creator.cancel(asked.flow, "tool")) {
+          const state2 = creator.state(asked.flow);
+          return {
+            text: `flow ${asked.flow} isn't waiting, so there is nothing to cancel: ${describeFlow(state2)}`,
+            error: true
+          };
+        }
+        const state = creator.state(asked.flow);
+        const waiting = creator.waiting(asked.flow);
+        const link = waiting?.link === void 0 ? "" : `; the link: ${waiting.link}`;
+        return { text: `${describeFlow(state)}${link}`, data: { ...state } };
       }
       try {
         const { flow, note: note2 } = await start(asked);
+        const told = flow.toldOwner === true ? " The owner got the link in their private chat with the bot." : "";
         return {
-          text: `${flow.text}${note2}
-Flow ${flow.flow}: call again with flow to see how it went.`,
+          text: `${flow.text}${told}${note2}
+Flow ${flow.flow}: call again with flow to see how it went, or with flow and cancel to cancel it.`,
           data: {
             flow: flow.flow,
             mode: flow.mode,
@@ -19480,7 +19555,7 @@ Flow ${flow.flow}: call again with flow to see how it went.`,
     }, "handle")
   });
   sdk.skills.add(
-    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it checks the name first, saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. With `for` (a role's name) the App becomes that role's `github-app` (a new role is added to `roles:`), so every session holding the role acts as it; `repos` go to the bot's `extensions.github.repos`. You only start it and pass on the link or file it gives; call it with `flow` to see how it ended. The bot then reads its config again and uses the new App without a restart (unless the answer says one is needed), and checks it on GitHub (read only). The owner can also run `/github_app` in Telegram (a form), or `teleclaude github-app create` in a shell."
+    "`github_app_create` creates a GitHub App for the bot (the owner's own sessions only). The bot runs GitHub's manifest flow itself: it checks the name first, saves the App's key and secrets to files, adds the App to the bot's `extensions.github.apps` in config.yaml (after a backup) and tells the owner in Telegram, with the install link. With `for` (a role's name) the App becomes that role's `github-app` (a new role is added to `roles:`), so every session holding the role acts as it; `repos` go to the bot's `extensions.github.repos`. You only start it and pass on the link or file it gives (the bot also sends the owner the link in its private chat); call it with `flow` to see how it ended, or with `flow` and `cancel: true` to cancel one still waiting (its link stops working). The owner's `/github_app` form for the same name takes over a flow still waiting, cancelling it. The bot then reads its config again and uses the new App without a restart (unless the answer says one is needed), and checks it on GitHub (read only). The owner can also run `/github_app` in Telegram (a form), or `teleclaude github-app create` in a shell."
   );
 }
 __name(registerAppCreation, "registerAppCreation");
@@ -19503,13 +19578,32 @@ function describeFlow(state) {
 __name(describeFlow, "describeFlow");
 function parseAppCreateInput(input) {
   const value2 = input ?? {};
-  const known2 = ["name", "presets", "org", "mode", "sign_in_apps", "for", "repos", "flow"];
+  const known2 = [
+    "name",
+    "presets",
+    "org",
+    "mode",
+    "sign_in_apps",
+    "for",
+    "repos",
+    "flow",
+    "cancel"
+  ];
   const unknown = Object.keys(value2).filter((key) => !known2.includes(key));
   if (unknown.length > 0) {
     return `unknown field(s) ${unknown.join(", ")}`;
   }
+  if (value2.cancel !== void 0 && typeof value2.cancel !== "boolean") {
+    return "cancel must be true or false";
+  }
   if (value2.flow !== void 0) {
-    return typeof value2.flow === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(value2.flow) ? { flow: value2.flow } : "flow must be a flow's id";
+    if (typeof value2.flow !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(value2.flow)) {
+      return "flow must be a flow's id";
+    }
+    return value2.cancel === true ? { flow: value2.flow, cancel: true } : { flow: value2.flow };
+  }
+  if (value2.cancel === true) {
+    return "cancel needs the flow to cancel";
   }
   if (typeof value2.name !== "string") {
     return "name the App";
@@ -22485,7 +22579,10 @@ function githubExtension(options = {}, handle = {}) {
         apps: config.apps,
         log: sdk.log,
         onDelivery: /* @__PURE__ */ __name((event, payload) => github.handleWebhook(event, payload), "onDelivery"),
-        onInstallation: /* @__PURE__ */ __name((event, payload) => made.installationEvent(event, payload), "onInstallation"),
+        onInstallation: /* @__PURE__ */ __name((event, payload) => {
+          made.installationEvent(event, payload);
+          void handle.tokens?.installationsChanged();
+        }, "onInstallation"),
         ...options.now !== void 0 && { now: options.now }
       });
       handle.webhook = webhook;

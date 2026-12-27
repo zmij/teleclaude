@@ -77182,12 +77182,15 @@ function plansForm(deps) {
       });
     }
   }, "cancelActive");
+  const addToList = /* @__PURE__ */ __name(async (plan) => {
+    const list3 = await deps.botPlans() ?? [];
+    if (!list3.includes(plan)) {
+      await deps.setBotPlans([...list3, plan]);
+    }
+  }, "addToList");
   const attach = /* @__PURE__ */ __name(async (plan) => {
     try {
-      const list3 = await deps.botPlans() ?? [];
-      if (!list3.includes(plan)) {
-        await deps.setBotPlans([...list3, plan]);
-      }
+      await addToList(plan);
       return ` It is on this bot's list now.`;
     } catch (error2) {
       return ` It couldn't be put on this bot's list: ${escapeHtml2(error2.message)}.`;
@@ -77345,6 +77348,23 @@ function plansForm(deps) {
       }
     })
   }), "loginButton");
+  const attachable = /* @__PURE__ */ __name((state) => state.custodians.flatMap(
+    (custodian) => custodian.plans.filter((plan) => state.list?.includes(plan.name) !== true).map((info2) => ({ ref: { name: info2.name, custodian: custodian.key }, info: info2 }))
+  ), "attachable");
+  const attachButton = /* @__PURE__ */ __name(() => ({
+    text: "\u{1F517} Attach a plan",
+    run: pressed((c) => {
+      if (c.state.custodians.length === 0) {
+        c.note("No runner is attached, so no custodian is reached.");
+        return;
+      }
+      if (attachable(c.state).length === 0) {
+        c.note("Every plan the custodians reached have is on this bot's list.");
+        return;
+      }
+      c.open({ id: "attach-which" });
+    })
+  }), "attachButton");
   const infoOf = /* @__PURE__ */ __name((state, ref) => ref.custodian === void 0 ? void 0 : state.custodians.find((entry) => entry.key === ref.custodian)?.plans.find((plan) => plan.name === ref.name), "infoOf");
   const rows = /* @__PURE__ */ __name((state) => {
     const out = [];
@@ -77384,6 +77404,64 @@ ${state.done}`, "doneLine");
     await reload(ctx.state);
   }, "toggle");
   const views = {
+    "attach-which": /* @__PURE__ */ __name((ctx) => {
+      const plans = attachable(ctx.state);
+      const named3 = several(ctx.state);
+      const lines = plans.map(({ ref, info: info2 }) => {
+        const where = named3 && ref.custodian !== void 0 ? ` \xB7 ${escapeHtml2(ref.custodian)}` : "";
+        const problem = info2.problem === void 0 ? "" : `
+      \u26A0\uFE0F ${escapeHtml2(info2.problem)}`;
+        return `${info2.problem === void 0 ? "\u25AB\uFE0F" : "\u26A0\uFE0F"} <b>${escapeHtml2(ref.name)}</b>${where} \xB7 ${kindText(info2)}${problem}`;
+      });
+      return {
+        html: `${head6("Attach a plan")}
+
+The plans the custodians reached have that aren't on this bot's list:${lines.length === 0 ? "\n\n<i>None now.</i>" : `
+
+${lines.join("\n")}`}`,
+        rows: plans.map(({ ref, info: info2 }) => [
+          {
+            text: `${info2.problem === void 0 ? "" : "\u26A0\uFE0F "}${ref.name}${named3 && ref.custodian !== void 0 ? ` \xB7 ${ref.custodian}` : ""}`,
+            run: pressed((c) => c.open({ id: "attach", data: ref }))
+          }
+        ]),
+        back: "\u2B05\uFE0F Plans"
+      };
+    }, "attach-which"),
+    attach: /* @__PURE__ */ __name((ctx) => {
+      const ref = ctx.view.data;
+      const info2 = infoOf(ctx.state, ref);
+      const where = several(ctx.state) && ref.custodian !== void 0 ? ` \xB7 ${escapeHtml2(ref.custodian)}` : "";
+      const about = info2 === void 0 ? "" : `
+
+<b>Plan</b>: ${kindText(info2)}`;
+      const problem = info2?.problem === void 0 ? "" : `
+\u26A0\uFE0F <b>State</b>: ${escapeHtml2(info2.problem)}`;
+      const noList = ctx.state.list === void 0 ? "\n\nThis bot has no plan list yet: this plan starts one, and the bot's runners then use it instead of their runner config's <code>custody.plans</code>." : "";
+      return {
+        html: `${head6(`Attach ${escapeHtml2(ref.name)}?`)}${where}${about}${problem}
+
+It goes on this bot's list: the bot's runners may start sessions on it, and its model tools serve the bot (sessions skip a plan their harness can't run on). The list names the plan, not its custodian; the plan stays in its custodian.${noList}`,
+        rows: [
+          [
+            {
+              text: "\u{1F517} Yes, attach it",
+              run: pressed(async (c) => {
+                try {
+                  await addToList(ref.name);
+                  c.state.done = `\u2705 ${code3(ref.name)} is on this bot's list now.`;
+                } catch (error2) {
+                  c.note(`Not done: ${escapeHtml2(error2.message)}`);
+                }
+                await reload(c.state);
+                c.home();
+              })
+            }
+          ]
+        ],
+        back: "\u2B05\uFE0F Back"
+      };
+    }, "attach"),
     "login-where": /* @__PURE__ */ __name(() => ({
       html: `${head6("Log in to a new plan")}
 
@@ -77686,7 +77764,7 @@ ${bots}`,
     title: /* @__PURE__ */ __name((state) => `${head6("Plans")}
 The plans this bot's runner sessions run on, with their usage.${doneLine(state)}`, "title"),
     fields,
-    extraRows: /* @__PURE__ */ __name(() => [[loginButton()]], "extraRows"),
+    extraRows: /* @__PURE__ */ __name(() => [[loginButton(), attachButton()]], "extraRows"),
     view: /* @__PURE__ */ __name((ref, ctx) => {
       const draw = views[ref.id];
       return draw === void 0 ? { html: "?", rows: [] } : draw(ctx);
