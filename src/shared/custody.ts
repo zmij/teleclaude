@@ -9,7 +9,8 @@
  * - `~/.config/teleclaude/custody/<plan>/`: a plan's secret, `setup-token` for a Claude plan,
  *   `access-token` for a Codex plan of that kind; for a Codex plan of kind `codex-home`, a Codex
  *   CLI sign-in (`auth.json`): the folder is the `CODEX_HOME` the runner's model calls run with
- *   (docs/design/model-tools.md#the-opt-in-on-the-plan).
+ *   (docs/design/model-tools.md#the-opt-in-on-the-plan), and the sign-in a Codex session's own
+ *   `CODEX_HOME` links to (src/runner/codex-home.ts).
  *
  * A plan may also say which model tools its account may be spent on (`allow:`, by the grants'
  * capability names); none without it.
@@ -25,8 +26,9 @@ import { type TraceContext, traceContextFields } from "./telemetry/traces.js";
 export const PLAN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
- * The providers a plan may name. A `codex` plan is served as an {@link ACCESS_TOKEN} for sessions
- * in Codex's harness, or as a {@link CODEX_HOME_KIND} for model calls.
+ * The providers a plan may name. A `codex` plan is an {@link ACCESS_TOKEN}, for sessions in
+ * Codex's harness, or a {@link CODEX_HOME_KIND}, a Codex CLI sign-in, for those sessions and for
+ * model calls.
  */
 export const PLAN_PROVIDERS = ["claude", "codex"] as const;
 export type PlanProvider = (typeof PLAN_PROVIDERS)[number];
@@ -36,8 +38,10 @@ export const SETUP_TOKEN = "setup-token";
 
 /**
  * A Codex plan's kind: a Codex CLI sign-in in the plan's folder (`custody/<plan>/auth.json`,
- * made with `CODEX_HOME=<folder> codex login`), which the runner gives `codex app-server` as its
- * `CODEX_HOME` for model calls; the CLI refreshes it, and nothing else uses it.
+ * made with `CODEX_HOME=<folder> codex login`). The runner gives `codex app-server` the folder as
+ * its `CODEX_HOME` for model calls, and a Codex session (`harness.name: codex`) a `CODEX_HOME` of
+ * its own whose `auth.json` and `auth.lock` link to the folder's (src/runner/codex-home.ts): the
+ * CLI follows the links, so every process refreshes the one file, under the same locks.
  */
 export const CODEX_HOME_KIND = "codex-home";
 
@@ -347,7 +351,6 @@ export interface PlanCredentials {
   token: string;
 }
 
-/** What the custodian answers. `token` is only ever in the answer to `credentials`. */
 /**
  * What the custodian answers. `token` is only ever in the answer to `credentials`. A Codex plan's
  * credentials are where its sign-in is (`codexHome`, a folder only its user can enter), never the

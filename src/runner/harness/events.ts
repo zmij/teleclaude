@@ -343,6 +343,12 @@ export interface CustodyAdapter {
   readonly provider: PlanProvider;
   /** The variable of its environment a plan's token goes in, by the plan's kind. */
   readonly tokenEnv: Readonly<Record<string, string>>;
+  /**
+   * The kinds of plan it runs on as a sign-in in the plan's folder (the custodian gives the
+   * folder, not a token): Codex's `codex-home`, which a Codex session's own `CODEX_HOME` links to
+   * (src/runner/codex-home.ts). None: it takes token plans only.
+   */
+  readonly signInKinds?: readonly string[];
   /** Variables the harness takes over the plan's token: set, the session isn't on the plan. */
   readonly overridingKeys: readonly string[];
   /**
