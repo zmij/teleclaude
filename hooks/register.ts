@@ -1433,12 +1433,8 @@ const COMMAND_REFRESH_DELAY_MS = 3000;
 // registered again on the first turn (module state: a reload starts it over).
 let startupHome: string | undefined;
 let commandRefreshed = false;
-const EDIT_TOOL_NAME = "mcp__teleclaude__edit";
-const UNSEND_TOOL_NAME = "mcp__teleclaude__unsend";
-const FORWARD_TOOL_NAME = "mcp__teleclaude__forward";
 const TOOL_NAME = "mcp__teleclaude__send";
 const INFO_TOOL_NAME = "mcp__teleclaude__info";
-const JOBS_TOOL_NAME = "mcp__teleclaude__jobs";
 const MAX_BRIDGE_RESTARTS = 5;
 const READY_TIMEOUT_MS = 20_000;
 /** Where a project keeps its Telegram commands and delegation instructions. */
@@ -1720,27 +1716,19 @@ const ANSWER_TOOL_NAMES = new Set([
   "mcp__teleclaude__poll",
   "mcp__teleclaude__forward",
 ]);
-const DELEGATE_TOOL_NAME = "mcp__teleclaude__delegate";
 const REPLY_TOOL_NAME = "mcp__teleclaude__reply";
 const HISTORY_TOOL_NAME = "mcp__teleclaude__history";
 const HISTORY_COUNT_TOOL_NAME = "mcp__teleclaude__history_count";
 const TRANSCRIBE_TOOL_NAME = "mcp__teleclaude__transcribe";
 const DOWNLOAD_TOOL_NAME = "mcp__teleclaude__download";
 const SEND_MEDIA_TOOL_NAME = "mcp__teleclaude__send_media";
-const KEEP_TOOL_NAME = "mcp__teleclaude__keep";
-const PINS_TOOL_NAME = "mcp__teleclaude__pins";
-const TOPICS_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_topics";
 const GROUP_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_group";
 const MEMBERS_ADMIN_TOOL_NAME = "mcp__teleclaude__manage_members";
-const WIDGET_CREATE_TOOL_NAME = "mcp__teleclaude__widget_create";
 const WIDGET_UPDATE_TOOL_NAME = "mcp__teleclaude__widget_update";
 const WELCOME_POST_TOOL_NAME = "mcp__teleclaude__welcome_post";
 const WIDGET_ANSWER_TOOL_NAME = "mcp__teleclaude__widget_answer";
 const WIDGETS_TOOL_NAME = "mcp__teleclaude__widgets";
-const TAG_WATCH_TOOL_NAME = "mcp__teleclaude__tag_watch";
-const TOPIC_WATCH_TOOL_NAME = "mcp__teleclaude__topic_watch";
 const ACCESS_TOOL_NAME = "mcp__teleclaude__access";
-const INLINE_TOOL_NAME = "mcp__teleclaude__inline";
 
 /** A group of the group watch (`ctl all-watch`, status). */
 interface AllWatchGroupView {
@@ -1757,18 +1745,9 @@ interface AllWatchView {
   off: AllWatchGroupView[];
 }
 
-const ALL_WATCH_TOOL_NAME = "mcp__teleclaude__all_watch";
 const CLAIM_TOOL_NAME = "mcp__teleclaude__claim";
-const BOTS_TOOL_NAME = "mcp__teleclaude__bots";
-const BOT_PROFILE_TOOL_NAME = "mcp__teleclaude__bot_profile";
-const APP_PUBLISH_TOOL_NAME = "mcp__teleclaude__app_publish";
-const APP_LINK_TOOL_NAME = "mcp__teleclaude__app_link";
-const APP_DISCARD_TOOL_NAME = "mcp__teleclaude__app_discard";
-const APPS_TOOL_NAME = "mcp__teleclaude__apps";
 const APP_ANSWER_TOOL_NAME = "mcp__teleclaude__app_answer";
 const APP_PUSH_TOOL_NAME = "mcp__teleclaude__app_push";
-const STICKER_CREATE_TOOL_NAME = "mcp__teleclaude__sticker_create";
-const STICKER_PACK_TOOL_NAME = "mcp__teleclaude__sticker_pack";
 /** Who answers an app's model route (#156), in the shared route vocabulary. */
 type AppRouteType = "triage" | "delegate" | "agent";
 /** The app helper agents' type prefix (they get only app_answer and app_push). */
@@ -1850,25 +1829,15 @@ interface WidgetHandler {
 const BUTTON_PRESSES_TOOL_NAME = "mcp__teleclaude__button_presses";
 const REACT_TOOL_NAME = "mcp__teleclaude__react";
 const SUBSCRIBE_TOOL_NAME = "mcp__teleclaude__subscribe_reactions";
-const REQUEST_USER_TOOL_NAME = "mcp__teleclaude__request_user";
-const SECRET_LINK_TOOL_NAME = "mcp__teleclaude__secret_link";
-const UPLOAD_LINK_TOOL_NAME = "mcp__teleclaude__upload_link";
-const TIMER_TOOL_NAME = "mcp__teleclaude__timer";
 const CHAT_ACTION_TOOL_NAME = "mcp__teleclaude__chat_action";
 const CONTACTS_TOOL_NAME = "mcp__teleclaude__contacts";
-const LOGS_TOOL_NAME = "mcp__teleclaude__logs";
-const USAGE_TOOL_NAME = "mcp__teleclaude__usage";
 const TOPICS_TOOL_NAME = "mcp__teleclaude__topics";
 const SECRETARY_TOOL_NAME = "mcp__teleclaude__secretary";
 const CONNECT_TOOL_NAME = "mcp__teleclaude__connect";
 const DISCONNECT_TOOL_NAME = "mcp__teleclaude__disconnect";
 const RESTART_TOOL_NAME = "mcp__teleclaude__restart";
 const STATUS_TOOL_NAME = "mcp__teleclaude__status";
-const SESSIONS_TOOL_NAME = "mcp__teleclaude__sessions";
 const SESSION_SEND_TOOL_NAME = "mcp__teleclaude__session_send";
-const SPAWN_TOOL_NAME = "mcp__teleclaude__spawn";
-const SESSION_NAME_TOOL_NAME = "mcp__teleclaude__session_name";
-const DOCTOR_TOOL_NAME = "mcp__teleclaude__doctor";
 const ESCALATE_TOOL_NAME = "mcp__teleclaude__escalate";
 const POLL_TOOL_NAME = "mcp__teleclaude__poll";
 const POLL_CLOSE_TOOL_NAME = "mcp__teleclaude__poll_close";
@@ -1880,78 +1849,6 @@ const POLL_TOOL_NAMES = [
   POLL_RESULTS_TOOL_NAME,
   POLLS_TOOL_NAME,
 ];
-
-/**
- * teleclaude's own tools: an extension tool of the same full name is not
- * registered, so it never replaces one of them.
- */
-const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
-  TOOL_NAME,
-  EDIT_TOOL_NAME,
-  UNSEND_TOOL_NAME,
-  FORWARD_TOOL_NAME,
-  INFO_TOOL_NAME,
-  JOBS_TOOL_NAME,
-  DELEGATE_TOOL_NAME,
-  REPLY_TOOL_NAME,
-  HISTORY_TOOL_NAME,
-  HISTORY_COUNT_TOOL_NAME,
-  TRANSCRIBE_TOOL_NAME,
-  DOWNLOAD_TOOL_NAME,
-  SEND_MEDIA_TOOL_NAME,
-  KEEP_TOOL_NAME,
-  PINS_TOOL_NAME,
-  TOPICS_ADMIN_TOOL_NAME,
-  GROUP_ADMIN_TOOL_NAME,
-  MEMBERS_ADMIN_TOOL_NAME,
-  WIDGET_CREATE_TOOL_NAME,
-  WIDGET_UPDATE_TOOL_NAME,
-  WELCOME_POST_TOOL_NAME,
-  WIDGET_ANSWER_TOOL_NAME,
-  WIDGETS_TOOL_NAME,
-  TAG_WATCH_TOOL_NAME,
-  TOPIC_WATCH_TOOL_NAME,
-  ACCESS_TOOL_NAME,
-  INLINE_TOOL_NAME,
-  ALL_WATCH_TOOL_NAME,
-  CLAIM_TOOL_NAME,
-  BOTS_TOOL_NAME,
-  BOT_PROFILE_TOOL_NAME,
-  APP_PUBLISH_TOOL_NAME,
-  APP_LINK_TOOL_NAME,
-  APP_DISCARD_TOOL_NAME,
-  APPS_TOOL_NAME,
-  APP_ANSWER_TOOL_NAME,
-  APP_PUSH_TOOL_NAME,
-  STICKER_CREATE_TOOL_NAME,
-  STICKER_PACK_TOOL_NAME,
-  COMMAND_ANSWER_TOOL_NAME,
-  WIDGET_HANDLER_TOOL_NAME,
-  BUTTON_PRESSES_TOOL_NAME,
-  REACT_TOOL_NAME,
-  SUBSCRIBE_TOOL_NAME,
-  CHAT_ACTION_TOOL_NAME,
-  REQUEST_USER_TOOL_NAME,
-  TIMER_TOOL_NAME,
-  UPLOAD_LINK_TOOL_NAME,
-  SECRET_LINK_TOOL_NAME,
-  CONTACTS_TOOL_NAME,
-  LOGS_TOOL_NAME,
-  USAGE_TOOL_NAME,
-  TOPICS_TOOL_NAME,
-  SECRETARY_TOOL_NAME,
-  CONNECT_TOOL_NAME,
-  DISCONNECT_TOOL_NAME,
-  RESTART_TOOL_NAME,
-  STATUS_TOOL_NAME,
-  SESSIONS_TOOL_NAME,
-  SESSION_SEND_TOOL_NAME,
-  SPAWN_TOOL_NAME,
-  SESSION_NAME_TOOL_NAME,
-  DOCTOR_TOOL_NAME,
-  ESCALATE_TOOL_NAME,
-  ...POLL_TOOL_NAMES,
-]);
 
 /** The fixed skill whose text the attached bots' extensions fill (`teleclaude:extensions`). */
 const EXTENSIONS_SKILL = "extensions";
@@ -2339,59 +2236,15 @@ export const register: Register = (on, options) => {
     return next(e);
   });
 
-  // Extension tools (docs/design/extensions.md#session-tools): registered when
-  // the session attaches to a bot that has the extension on; a call goes
-  // through ctl to the switchboard, which hands it to the extension.
+  // Extension tools (docs/design/extensions.md#session-tools): the MCP server
+  // lists them per attached bot (`teleclaude mcp extensions`, at each attach)
+  // and answers their calls (`teleclaude mcp call`): it picks the bot and
+  // passes the call to its switchboard, which hands it to the extension.
   on("tool.run", { tool: /^mcp__teleclaude__/ }, async ($, e, next) => {
     if (!extensionToolNames.has(e.tool)) {
       return next(e);
     }
-    const bots = [...botExtensions].filter(([, offered]) => offered.tools.includes(e.tool));
-    if (bots.length === 0) {
-      return { deny: `teleclaude: no bot this session is attached to has ${e.tool} now` };
-    }
-    const {
-      tool,
-      tool_use_id,
-      consent,
-      agentId,
-      requestMeta,
-      bot: named,
-      ...input
-    } = e as {
-      tool: string;
-      bot?: unknown;
-    } & Record<string, unknown>;
-    let bot: string | undefined;
-    if (typeof named === "string" && named !== "") {
-      bot = bots.some(([name]) => name === named) ? named : undefined;
-      if (bot === undefined) {
-        return {
-          deny: `teleclaude: ${named} has no ${tool} (the bots with it: ${bots.map(([name]) => name).join(", ")})`,
-        };
-      }
-    } else if (bots.length === 1) {
-      bot = bots[0]?.[0];
-    } else {
-      return {
-        deny: `teleclaude: several bots have ${tool}; name one with bot (${bots.map(([name]) => name).join(", ")})`,
-      };
-    }
-    if (bot === undefined) {
-      return next(e);
-    }
-    const result = await ctl(
-      $,
-      ["extension-call", `--tool=${tool.slice("mcp__teleclaude__".length)}`],
-      bot,
-      JSON.stringify(input),
-    );
-    if (!result.ok || result.extensionAnswer === undefined) {
-      return { deny: failure(result) };
-    }
-    return result.extensionAnswer.error === true
-      ? { deny: result.extensionAnswer.text }
-      : { result: result.extensionAnswer.text };
+    return extensionCall($, e);
   }).catch((_$, e, next) =>
     next.called ? next(e) : { deny: "teleclaude: the extension tool failed" },
   );
@@ -5367,49 +5220,45 @@ async function reportModelChange($: EngineInterface): Promise<void> {
  * set them, so the next attach sends what the switchboard holds.
  */
 /**
- * Asks an attached bot which extensions it has on, and registers their tools
- * in this session (a name registered again is replaced). A switchboard that
- * predates extensions answers with an error: then the bot offers none.
+ * Asks the MCP server what an attached bot's extensions offer this session
+ * (`teleclaude mcp extensions`), and registers their tools as the server
+ * defines them (a name registered again is replaced). A bot that offers none
+ * (a switchboard that predates extensions, say) is forgotten.
  */
 async function loadExtensions($: EngineInterface, bot: string): Promise<void> {
-  const result = await ctl($, ["extensions"], bot);
-  if (!result.ok || result.extensions === undefined) {
+  let listed: ServerExtensions | undefined;
+  try {
+    const run = await $.process.run(
+      serverArgv(
+        "extensions",
+        `--bot=${bot}`,
+        `--session=${sessionId}`,
+        `--project=${projectDir}`,
+        ...(sessionName !== "" ? [`--name=${sessionName}`] : []),
+      ),
+      {},
+    );
+    listed = JSON.parse(String(run.stdout).trim().split("\n").pop() ?? "") as ServerExtensions;
+  } catch {
+    listed = undefined;
+  }
+  if (listed?.ok !== true) {
     botExtensions.delete(bot);
     return;
   }
   const offered: BotExtensions = {
-    names: result.extensions.extensions,
-    skill: result.extensions.skill,
+    names: listed.extensions ?? [],
+    skill: listed.skill ?? "",
     tools: [],
   };
-  const skipped: string[] = [];
-  for (const tool of result.extensions.tools) {
-    if (BUILTIN_TOOL_NAMES.has(`mcp__teleclaude__${tool.name}`)) {
-      skipped.push(tool.name);
-      continue;
-    }
-    const schema = tool.inputSchema;
-    const properties =
-      typeof schema.properties === "object" && schema.properties !== null
-        ? (schema.properties as Record<string, unknown>)
-        : {};
+  // Teleclaude's own tools' names: the server leaves those out.
+  const skipped: string[] = [...(listed.skipped ?? [])];
+  for (const tool of listed.tools ?? []) {
     try {
       const registered = await $.tool.register({
         name: tool.name,
-        description:
-          `${tool.description} (From the ${tool.extension} extension of the teleclaude bot; ` +
-          "load the teleclaude:extensions skill for how to use it.)",
-        inputSchema: {
-          ...schema,
-          type: "object",
-          properties: {
-            ...properties,
-            bot: {
-              type: "string",
-              description: "The bot to ask, when several attached bots have this tool.",
-            },
-          },
-        },
+        description: tool.description,
+        inputSchema: tool.inputSchema as { type: "object" },
       });
       offered.tools.push(registered.tool);
       extensionToolNames.add(registered.tool);
@@ -8115,6 +7964,52 @@ async function serverCall(
     if (pool === mainMeter && metered !== undefined) {
       turnSentBot = metered.bot ?? turnSentBot;
     }
+  }
+  if (reply.ok !== true || typeof reply.text !== "string") {
+    return { deny: `teleclaude: ${reply.message ?? `${name} failed`}` };
+  }
+  return reply.isError === true ? { deny: reply.text } : { result: reply.text };
+}
+
+/** What `teleclaude mcp extensions` answers for a bot. */
+interface ServerExtensions {
+  ok?: boolean;
+  extensions?: string[];
+  skill?: string;
+  tools?: { name: string; description: string; inputSchema: Record<string, unknown> }[];
+  /** Tools left out: they would take the name of one of teleclaude's own. */
+  skipped?: string[];
+}
+
+/**
+ * One call of an extension tool, passed to the MCP server (`teleclaude mcp call`) with the bots
+ * that offer it (as each attach listed them); the server picks the bot (its `bot` argument
+ * chooses among several) and the switchboard hands the call to the extension.
+ */
+async function extensionCall(
+  $: EngineInterface,
+  event: { tool: string },
+): Promise<{ result: string } | { deny: string }> {
+  // The engine's own fields are not the tool's input.
+  const { tool, tool_use_id, consent, agentId, requestMeta, ...input } = event as {
+    tool: string;
+  } & Record<string, unknown>;
+  const name = tool.slice("mcp__teleclaude__".length);
+  const offering = [...botExtensions]
+    .filter(([, offered]) => offered.tools.includes(tool))
+    .map(([bot]) => bot);
+  const argv = serverArgv(
+    "call",
+    name,
+    `--session=${sessionId}`,
+    `--project=${projectDir}`,
+    ...(sessionName !== "" ? [`--name=${sessionName}`] : []),
+    `--bots=${offering.join(",")}`,
+  );
+  const ran = await runServerCall($, argv, JSON.stringify(input), false);
+  const reply = "stdout" in ran ? serverReplyOf(ran.stdout) : undefined;
+  if (reply === undefined) {
+    return { deny: noAnswer(name, "error" in ran ? ran.error : "it ended without one", false) };
   }
   if (reply.ok !== true || typeof reply.text !== "string") {
     return { deny: `teleclaude: ${reply.message ?? `${name} failed`}` };

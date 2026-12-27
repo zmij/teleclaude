@@ -98,11 +98,25 @@ theirs whole, for now.
 
 An extension registers **extension tools** for sessions. Each has a name, a description and an input
 schema. A session attached to a bot that has the extension on sees them as MCP tools, alongside
-teleclaude's own. A call goes from the session's teleclaude plugin through ctl to the switchboard, and
-the switchboard hands it to the extension's handler.
+teleclaude's own. teleclaude's MCP server (`teleclaude mcp`, `src/mcp/extensions.ts`) defines them:
+it asks each attached bot's switchboard what its extensions offer the session, adds a `bot`
+argument (several attached bots may offer the same tool; `bot` picks one) and says which extension
+each comes from. A call goes from the server through ctl to the bot's switchboard, and the
+switchboard hands it to the extension's handler. A tool never takes the name of one of teleclaude's
+own.
 
-The session registers them when it attaches to the bot, not when it starts: the engine accepts a
-tool registered at any time after the session starts, and a name registered again is replaced.
+How the session gets them depends on the harness:
+
+- **Claude Code** (the plugin's mod): when the session attaches to a bot, the mod asks the server
+  for that bot's tools (`teleclaude mcp extensions`) and registers them under their usual names; a
+  call goes to the server (`teleclaude mcp call`) with the bots that offer the tool. The engine
+  accepts a tool registered at any time after the session starts, and a name registered again is
+  replaced.
+- **Other harnesses** (Codex): the server lists them in `tools/list`. Their list changes with the
+  attached bots, and a headless session may attach after its server started, so the server asks the
+  bots again at each `tools/list`, for a call of a name it doesn't know, and after each call until
+  some bot answers for the session; a change found then is told with
+  `notifications/tools/list_changed`.
 
 Any session attached to the bot may call them. The only gates are the ones every request already
 passes: `share.users` and `share.trusted` for sessions of other OS users. There is no separate trust
@@ -117,7 +131,8 @@ token asked from a shell outside any session, `caller.outside`.
 **Sandbox sessions** ([Sandboxes](sandboxes.md)) get no extension tool but the GitHub token (and
 settings tools through a settings role) unless the tool says `sandbox: true`. Such a tool is
 offered to them and their calls reach the handler; the rest are refused by the switchboard and
-hidden from their models. With `sandbox: true` the extension takes on gating the tool for
+hidden from their models: the switchboard leaves them out of what it lists for the session, and
+its guidance denies them. With `sandbox: true` the extension takes on gating the tool for
 sandboxes itself: `caller.sandbox` says a sandbox session is calling, and its files always travel
 as contents (`caller.files` is `contents`: inputs through `caller.readFile`, results handed over,
 never written into its folders). The images extension's `images_generate` is one.

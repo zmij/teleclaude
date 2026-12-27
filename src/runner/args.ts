@@ -724,18 +724,25 @@ export const MCP_USAGE = `Usage:
       in (CLAUDE_CODE_SESSION_ID, or TELECLAUDE_SESSION_ID from the runner). Not run by hand.
   teleclaude mcp list
       Its tools, as one JSON line: what the plugin registers in Claude Code.
+  teleclaude mcp extensions --bot=<bot> --session=<id> [--project=<dir>] [--name=<name>]
+      What the bot's extensions offer the session, as one JSON line: their tools'
+      definitions as the server lists them, the extensions on and their skill text. The
+      plugin registers the tools in Claude Code when the session attaches to the bot.
   teleclaude mcp call <tool> --session=<id> [--project=<dir>] [--name=<name>] [--meter=<json>]
                       [--by=delegate|agent] [--latest=<json>] [--project-file=<path>]
+                      [--bots=<bot>,...]
       One call of a tool for a session, its arguments as JSON on stdin; prints one JSON line
       ({"ok":true,"text":...,"isError"?:true}). The plugin passes its calls this way; --meter
       is the session's meter, carried by a request that makes a message ("metered" in the
       line says how that request went); --by says whether a helper agent answers a request
       (command_answer, welcome_post) or the session itself; --latest is the latest chat the
       call answers in place of the session's (a helper agent's latest message, for reply);
-      --project-file names the project's teleclaude file when it is not .claude/teleclaude.md.
+      --project-file names the project's teleclaude file when it is not .claude/teleclaude.md;
+      --bots names the bots that offer an extension tool (otherwise the attached bots are
+      asked).
 `;
 
-/** \`mcp\`, \`mcp list\`, \`mcp call <tool> ...\`. */
+/** \`mcp\`, \`mcp list\`, \`mcp extensions ...\`, \`mcp call <tool> ...\`. */
 export type McpArgs =
   | { action: "serve" }
   | { action: "list" }
@@ -753,6 +760,15 @@ export type McpArgs =
       by?: "delegate" | "agent";
       /** The latest chat the call answers (JSON), in place of the session's. */
       latest?: string;
+      /** For an extension tool: the bots that offer it (`--bots=a,b`; empty: none). */
+      bots?: string[];
+    }
+  | {
+      action: "extensions";
+      bot: string;
+      session: string;
+      project?: string;
+      name?: string;
     };
 
 function parseMcpArgs(rest: readonly string[]): Parsed {
@@ -769,13 +785,36 @@ function parseMcpArgs(rest: readonly string[]): Parsed {
       ? { kind: "mcp", mcp: { action: "list" } }
       : error("mcp list takes no arguments");
   }
+  if (action === "extensions") {
+    const values: Record<string, string> = {};
+    for (const arg of more) {
+      const match = /^--(session|project|name|bot)=(.*)$/s.exec(arg);
+      if (match === null) {
+        return error(`unexpected argument "${arg}"`);
+      }
+      values[match[1] as string] = match[2] as string;
+    }
+    if (!values.session || !values.bot) {
+      return error("mcp extensions needs --session=<id> and --bot=<bot>");
+    }
+    return {
+      kind: "mcp",
+      mcp: {
+        action: "extensions",
+        bot: values.bot,
+        session: values.session,
+        ...(values.project !== undefined && values.project !== "" && { project: values.project }),
+        ...(values.name !== undefined && values.name !== "" && { name: values.name }),
+      },
+    };
+  }
   if (action !== "call") {
     return error(`unknown mcp action "${action}"`);
   }
   let tool: string | undefined;
   const values: Record<string, string> = {};
   for (const arg of more) {
-    const match = /^--(session|project|name|meter|by|latest|project-file)=(.*)$/s.exec(arg);
+    const match = /^--(session|project|name|meter|by|latest|project-file|bots)=(.*)$/s.exec(arg);
     if (match !== null) {
       values[match[1] as string] = match[2] as string;
     } else if (tool === undefined && !arg.startsWith("-")) {
@@ -800,6 +839,9 @@ function parseMcpArgs(rest: readonly string[]): Parsed {
       ...(values.latest !== undefined && values.latest !== "" && { latest: values.latest }),
       ...(values["project-file"] !== undefined &&
         values["project-file"] !== "" && { projectFile: values["project-file"] }),
+      ...(values.bots !== undefined && {
+        bots: values.bots.split(",").filter((bot) => bot !== ""),
+      }),
     },
   };
 }

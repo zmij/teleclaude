@@ -3474,17 +3474,9 @@ export class SwitchboardServer {
     // the ones their extensions open to sandboxes, and settings tools through a settings role:
     // the policy refuses the others (sandbox-policy.ts), so they are hidden too.
     const answersCommands = profile.frontDesk || this.#heldBy(sessionId).length > 0;
-    const extensions = this.#options.extensions;
-    const settings = this.settingsRights(sessionId);
-    const extensionTools = (extensions?.list().tools ?? [])
+    const extensionTools = (this.#options.extensions?.list().tools ?? [])
       .map((tool) => tool.name)
-      .filter((tool) =>
-        tool === GITHUB_TOKEN_TOOL
-          ? false
-          : extensions?.settingsTool?.(tool) === true
-            ? !settings
-            : extensions?.sandboxTool?.(tool) !== true,
-      )
+      .filter((tool) => this.#sandboxRefusesTool(sessionId, tool))
       .map((tool) => `mcp__teleclaude__${tool}`);
     const denied = [
       ...SANDBOX_DENIED_TOOLS.filter(
@@ -3509,6 +3501,21 @@ export class SwitchboardServer {
         ...(creatorInstructions !== undefined && { creatorInstructions }),
       },
     };
+  }
+
+  /**
+   * Whether a sandbox session's policy refuses an extension tool (sandbox-policy.ts), so it is
+   * hidden from it: all but the GitHub token, the ones their extensions open to sandboxes, and
+   * settings tools through a settings role.
+   */
+  #sandboxRefusesTool(sessionId: string, tool: string): boolean {
+    if (tool === GITHUB_TOKEN_TOOL) {
+      return false;
+    }
+    const extensions = this.#options.extensions;
+    return extensions?.settingsTool?.(tool) === true
+      ? !this.settingsRights(sessionId)
+      : extensions?.sandboxTool?.(tool) !== true;
   }
 
   /**
@@ -9235,11 +9242,22 @@ export class SwitchboardServer {
           return;
         }
         if (request.type === "extensions") {
+          const listed = hosted?.list() ?? { tools: [], skill: "", extensions: [] };
+          // A sandbox session is not offered what its policy refuses (its guidance denies it too).
+          const sandboxed =
+            this.#sandboxOf(sessionId) !== undefined && this.#options.sandboxes !== undefined;
           this.#write(connection, {
             type: "response",
             id,
             ok: true,
-            extensions: hosted?.list() ?? { tools: [], skill: "", extensions: [] },
+            extensions: sandboxed
+              ? {
+                  ...listed,
+                  tools: listed.tools.filter(
+                    (tool) => !this.#sandboxRefusesTool(sessionId, tool.name),
+                  ),
+                }
+              : listed,
           });
           return;
         }

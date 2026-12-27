@@ -26,7 +26,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { REMOTE_RETRY_DELAYS_MS } from "../bridge/bridge.js";
 import { runCustodian } from "../custodian/run.js";
-import { mcpCall, mcpCommand, mcpList } from "../mcp/main.js";
+import { mcpCall, mcpCommand, mcpExtensions, mcpList } from "../mcp/main.js";
 import { ctlRunner, type McpSession, sessionOf } from "../mcp/session.js";
 import {
   installLauncher,
@@ -2483,7 +2483,7 @@ async function commandTracing(
         return undefined;
       }
       const session =
-        parsed.mcp.action === "call"
+        parsed.mcp.action === "call" || parsed.mcp.action === "extensions"
           ? parsed.mcp.session
           : (sessionOf(process.env, process.cwd())?.id ??
             process.env.TELECLAUDE_NAME ??
@@ -2652,6 +2652,20 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
       if (parsed.mcp.action === "list") {
         return mcpList(write);
       }
+      if (parsed.mcp.action === "extensions") {
+        const { bot, session, project, name } = parsed.mcp;
+        return mcpExtensions(
+          {
+            bot,
+            session: {
+              id: session,
+              project: project ?? process.cwd(),
+              ...(name !== undefined && { name }),
+            },
+          },
+          { ctl, write },
+        );
+      }
       if (parsed.mcp.action === "call") {
         const { tool, session, project, name, projectFile } = parsed.mcp;
         return mcpCall(
@@ -2660,6 +2674,7 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
             ...(parsed.mcp.meter !== undefined && { meter: parsed.mcp.meter }),
             ...(parsed.mcp.by !== undefined && { by: parsed.mcp.by }),
             ...(parsed.mcp.latest !== undefined && { latest: parsed.mcp.latest }),
+            ...(parsed.mcp.bots !== undefined && { bots: parsed.mcp.bots }),
             session: {
               id: session,
               project: project ?? process.cwd(),
