@@ -350,6 +350,10 @@ describe("sandbox links", () => {
         creatorInstructions: "Alice likes puzzles.",
       });
       expect(reply.roles?.guidance?.tools.deny).toContain("mcp__teleclaude__spawn");
+      expect(reply.roles?.guidance?.tools.deny).toContain("mcp__teleclaude__runner_restart");
+      // Teleclaude's owner-only tools are not listed to it.
+      const listed = await link.request({ type: "extensions", sessionId: "a1" });
+      expect(listed.extensions?.ownerTools).toBeUndefined();
     });
 
     it("attaches a session whose attach came before its runner linked again and named it", async () => {

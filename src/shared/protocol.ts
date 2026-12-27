@@ -1664,6 +1664,19 @@ type RequestKind =
    * name (or identity). Only an attached session of the owner's asks.
    */
   | { id: number; type: "handoff"; sessionId: string; from: string; to: string }
+  /**
+   * Restart a runner in its own place (the `runner_restart` tool): the runner of the session
+   * `session` names (its name or identity), else of the asking session; `idle` once every
+   * session in it is idle (as `/restart_runner`), `now` at once, cutting any running turn.
+   * Only the owner's own sessions ask, never a sandbox's.
+   */
+  | {
+      id: number;
+      type: "runner-restart";
+      sessionId: string;
+      session?: string;
+      when: RunnerRestartWhen;
+    }
   /** The bot's token roll-up (the owner's and control session's view). */
   | {
       id: number;
@@ -3174,6 +3187,8 @@ export type ErrorCode =
   | "spawn-failed"
   /** A spawn answer to a request that is not waiting for it (unknown, answered, too late). */
   | "spawn-unknown"
+  /** A runner restart was refused: no such session, no runner, or a runner too old for it. */
+  | "runner-restart-failed"
   /** A timer was refused: its time, its route, or one to cancel that is not the session's. */
   | "timer-failed"
   /**
@@ -3616,6 +3631,25 @@ export type InfoResult =
 /** The largest input an extension tool call carries, as JSON text. */
 export const MAX_EXTENSION_INPUT = 256 * 1024;
 
+/** When a runner restarts (`runner-restart`): once every session in it is idle, or at once. */
+export const RUNNER_RESTART_WHEN = ["idle", "now"] as const;
+export type RunnerRestartWhen = (typeof RUNNER_RESTART_WHEN)[number];
+
+/** What a `runner-restart` did. */
+export interface RunnerRestartResult {
+  /** The runner's name, as it linked. */
+  runner: string;
+  /** The session whose runner it is. */
+  session: string;
+  /** The asking session's own runner: a `now` cuts its own turn too. */
+  self: boolean;
+  /**
+   * `now`: it is restarting; `later`: once every session in it is idle; `stopping`: it was
+   * stopping or restarting already.
+   */
+  outcome: "now" | "later" | "stopping";
+}
+
 /** What the bot's extensions offer a session. */
 export interface ExtensionsResult {
   tools: {
@@ -3630,6 +3664,11 @@ export interface ExtensionsResult {
   skill: string;
   /** The extensions on (for `/teleclaude <extension>`). */
   extensions: string[];
+  /**
+   * Teleclaude's own owner-only tools this session may use (`runner_restart`): listed only to
+   * the owner's own sessions, never a sandbox's, so the others don't see them.
+   */
+  ownerTools?: string[];
 }
 
 /** An extension tool's result, or a session command's answer. */
@@ -3699,6 +3738,8 @@ export type Response =
       refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped" | "front-desk";
       /** On a spawn: what the runner started. */
       spawn?: SpawnResult;
+      /** On a runner-restart: whose runner restarts, and when. */
+      runnerRestart?: RunnerRestartResult;
       info?: InfoResult;
       /** On an info request from an attached session: its own facts (docs/design/session-metadata.md). */
       sessionFacts?: { name: string; facts: SessionFacts };
@@ -4933,6 +4974,25 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         }
       }
       return { id, type, sessionId, from: (from as string).trim(), to: (to as string).trim() };
+    }
+    case "runner-restart": {
+      const { session, when } = record;
+      if (
+        session !== undefined &&
+        (typeof session !== "string" || session.trim() === "" || session.length > 128)
+      ) {
+        throw new ProtocolError("session must name a session: its name or identity");
+      }
+      if (!(RUNNER_RESTART_WHEN as readonly unknown[]).includes(when)) {
+        throw new ProtocolError(`when must be one of ${RUNNER_RESTART_WHEN.join(", ")}`);
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        ...(typeof session === "string" && { session: session.trim() }),
+        when: when as RunnerRestartWhen,
+      };
     }
     case "extensions":
       return { id, type, sessionId };

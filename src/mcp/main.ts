@@ -17,6 +17,8 @@ import {
   callExtensionTool,
   ExtensionToolSet,
   extensionTools,
+  OWNER_TOOL_NAMES,
+  ownerTool,
   PLUGIN_TOOL_NAMES,
 } from "./extensions.js";
 import { McpServer, type McpTool } from "./server.js";
@@ -53,6 +55,7 @@ export function reservedToolNames(): ReadonlySet<string> {
   return new Set([
     ...mcpTools(none, async () => ({ ok: false })).map((tool) => tool.name),
     ...PLUGIN_TOOL_NAMES,
+    ...OWNER_TOOL_NAMES,
   ]);
 }
 
@@ -153,6 +156,14 @@ async function extensionToolOf(
   ctl: CtlRunner,
   bots: readonly string[] | undefined,
 ): Promise<McpTool | undefined> {
+  if (OWNER_TOOL_NAMES.includes(name)) {
+    // Teleclaude's own owner-only tool: among the bots named, else those that list it now.
+    return bots !== undefined
+      ? ownerTool(name, ctl, bots)
+      : extensionTools(await attachedOffers(ctl), ctl, reservedToolNames()).tools.find(
+          (tool) => tool.name === name,
+        );
+  }
   if (reservedToolNames().has(name)) {
     return undefined;
   }

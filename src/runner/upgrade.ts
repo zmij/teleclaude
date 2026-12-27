@@ -104,6 +104,11 @@ export interface RunnerRestartDeps {
   stop(): void;
   /** Whether it is stopping already (a signal, or a restart). */
   stopping(): boolean;
+  /**
+   * Runs a restart asked for `now` a moment later: after the request's answer is on its way
+   * (the asking session may be the runner's own). Default: at once.
+   */
+  defer?(run: () => void): void;
   log(line: string): void;
 }
 
@@ -132,12 +137,29 @@ export class RunnerRestart {
   }
 
   /**
-   * A restart asked for by `by`: at once when nothing runs, else once nothing does.
+   * A restart asked for by `by`: at once when nothing runs, else once nothing does; with
+   * `now`, at once either way: its sessions stop as on SIGTERM (claude may finish its turn
+   * within the stop timeout, then is ended; a cut turn is offered once it is back).
    * What it did: `now`, `later` (waits for the sessions), or `stopping` (too late to ask).
    */
-  ask(by: string): "now" | "later" | "stopping" {
+  ask(by: string, now = false): "now" | "later" | "stopping" {
     if (this.#root !== undefined || this.#deps.stopping()) {
       return "stopping";
+    }
+    if (now) {
+      this.#asked ??= by;
+      const target = this.#deps.installed();
+      this.#root = target ?? this.#deps.ownRoot;
+      this.#deps.log(
+        `restarting now, as ${by} asked, cutting any running turn${target === undefined ? "" : `, on the installed plugin version (${target})`}`,
+      );
+      const stop = () => this.#deps.stop();
+      if (this.#deps.defer === undefined) {
+        stop();
+      } else {
+        this.#deps.defer(stop);
+      }
+      return "now";
     }
     if (this.#asked === undefined) {
       this.#asked = by;

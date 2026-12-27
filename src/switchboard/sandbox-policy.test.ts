@@ -70,6 +70,7 @@ describe("the sandbox policy", () => {
     "welcome-post",
     "inline",
     "handoff",
+    "runner-restart",
     "all-watch",
     "runtime-settings",
     "usage",

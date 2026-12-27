@@ -593,8 +593,9 @@ export function parseSpawnEntries(value: unknown): SpawnEntry[] {
 }
 
 /**
- * What the owner can do to a runner's session from the `/sessions` dialogue, and `clean`: remove
- * the folder an ended spawn left (`/spawn clean`, protocol 6).
+ * What the owner can do to a runner's session from the `/sessions` dialogue, `clean`: remove
+ * the folder an ended spawn left (`/spawn clean`, protocol 6), and `restart-runner`: restart the
+ * whole runner (the `runner_restart` tool, protocol 9).
  */
 export const SPAWN_CONTROL_ACTIONS = [
   "end",
@@ -604,6 +605,7 @@ export const SPAWN_CONTROL_ACTIONS = [
   "clear",
   "model",
   "clean",
+  "restart-runner",
 ] as const;
 export type SpawnControlAction = (typeof SPAWN_CONTROL_ACTIONS)[number];
 
@@ -618,6 +620,10 @@ export interface SpawnControl {
   folder?: string;
   /** `clean` only: the owner confirmed removing a dirty or bare folder. */
   force?: true;
+  /** `restart-runner` only: once every session is idle (the default), or at once. */
+  when?: "idle" | "now";
+  /** `restart-runner` only: who asked, for the runner's log ("session dev"). */
+  by?: string;
 }
 
 /** How a leftover folder stands: a provider's or the core's {@link FolderState}, or unknown. */
@@ -677,11 +683,16 @@ export interface SpawnControlEvent {
   deadline: number;
 }
 
-/** What the runner did: `ended` is the id of the spawn an `end` ended, when it had one. */
+/**
+ * What the runner did: `ended` is the id of the spawn an `end` ended, when it had one;
+ * `restart`, what a `restart-runner` did: restarting `now`, `later` once every session is idle,
+ * or it was `stopping` already.
+ */
 export interface SpawnControlAnswer {
   ok: boolean;
   reason?: string;
   ended?: string;
+  restart?: "now" | "later" | "stopping";
 }
 
 /** A control off the wire (the runner checks what the switchboard sends). */
@@ -703,6 +714,24 @@ export function parseSpawnControl(value: unknown): SpawnControl {
   }
   if (control.model !== undefined) {
     throw new Error("control.model goes only with the model action");
+  }
+  if (action === "restart-runner") {
+    if (control.when !== undefined && control.when !== "idle" && control.when !== "now") {
+      throw new Error("control.when must be idle or now");
+    }
+    const by = text(control.by, "control.by", MAX_CHOICE_TEXT, true);
+    if (control.folder !== undefined || control.force !== undefined) {
+      throw new Error("control.folder and control.force go only with the clean action");
+    }
+    return {
+      name,
+      action,
+      when: control.when === "now" ? "now" : "idle",
+      ...(by !== undefined && { by }),
+    };
+  }
+  if (control.when !== undefined || control.by !== undefined) {
+    throw new Error("control.when and control.by go only with the restart-runner action");
   }
   if (action === "clean") {
     if (control.force !== undefined && control.force !== true) {
@@ -732,9 +761,14 @@ export function parseSpawnControlAnswer(value: unknown): SpawnControlAnswer {
   if (ended !== undefined && (typeof ended !== "string" || !SPAWN_ID.test(ended))) {
     throw new Error("ended must be a spawn's id");
   }
+  const restart = answer.restart;
+  if (restart !== undefined && restart !== "now" && restart !== "later" && restart !== "stopping") {
+    throw new Error("restart must be now, later or stopping");
+  }
   return {
     ok: answer.ok,
     ...(reason !== undefined && { reason }),
     ...(ended !== undefined && { ended: ended as string }),
+    ...(restart !== undefined && { restart }),
   };
 }

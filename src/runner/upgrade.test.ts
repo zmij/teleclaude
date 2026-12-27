@@ -138,6 +138,45 @@ describe("RunnerRestart", () => {
     );
   });
 
+  it("restarts now while a turn runs, once the answer is on its way, on the installed version", () => {
+    const seen = { stopped: 0 };
+    const lines: string[] = [];
+    // The stop is deferred (setImmediate in the runner): the answer goes out first.
+    const deferred: (() => void)[] = [];
+    const restart = new RunnerRestart({
+      ownRoot: cache("0.1.1"),
+      installed: () => cache("0.1.2"),
+      idle: () => false,
+      stop: () => {
+        seen.stopped++;
+      },
+      stopping: () => seen.stopped > 0,
+      defer: (run) => deferred.push(run),
+      log: (line) => lines.push(line),
+    });
+    expect(restart.ask("session dev", true)).toBe("now");
+    expect(restart.root).toBe(cache("0.1.2"));
+    expect(seen.stopped).toBe(0);
+    expect(lines).toEqual([
+      `restarting now, as session dev asked, cutting any running turn, on the installed plugin version (${cache("0.1.2")})`,
+    ]);
+    // Asked again before it stopped: it is restarting already.
+    expect(restart.ask("session dev", true)).toBe("stopping");
+    expect(restart.ask("the owner")).toBe("stopping");
+    for (const run of deferred) {
+      run();
+    }
+    expect(seen.stopped).toBe(1);
+  });
+
+  it("restarts now on its own version, stopping at once without a defer", () => {
+    const { seen, restart } = restarting({ idle: false });
+    expect(restart.ask("session dev", true)).toBe("now");
+    expect(seen.stopped).toBe(1);
+    expect(restart.root).toBe(cache("0.1.1"));
+    expect(restart.ask("session dev", true)).toBe("stopping");
+  });
+
   it("is too late to ask once the runner is stopping", () => {
     const { seen, restart } = restarting({ idle: false });
     seen.stopped = 1;

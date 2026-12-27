@@ -42,6 +42,7 @@ import {
   type ReloadResult,
   type RequestBody,
   type RolesResult,
+  type RunnerRestartResult,
   type RunnerResult,
   type SandboxHealth,
   type SandboxRunnerResult,
@@ -99,6 +100,8 @@ export interface Reply {
   refusal?: "sent" | "retrying" | "blocked" | "failed" | "stopped" | "front-desk";
   /** What a spawn started (docs/design/spawning.md). */
   spawn?: SpawnResult;
+  /** What a runner-restart did. */
+  runnerRestart?: RunnerRestartResult;
   health?: HealthReport;
   metrics?: MetricData[];
   tags?: TagsResult;
@@ -327,6 +330,7 @@ export class SwitchboardConnection {
         ...(message.handedOff !== undefined && { handedOff: message.handedOff }),
         ...(message.refusal !== undefined && { refusal: message.refusal }),
         ...(message.spawn !== undefined && { spawn: message.spawn }),
+        ...(message.runnerRestart !== undefined && { runnerRestart: message.runnerRestart }),
         ...(message.health !== undefined && { health: message.health }),
         ...(message.metrics !== undefined && { metrics: message.metrics }),
         ...(message.tags !== undefined && { tags: message.tags }),

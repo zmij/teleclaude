@@ -1562,6 +1562,7 @@ const OWNER_ONLY_REQUESTS: ReadonlySet<string> = new Set([
   "handoff",
   "all-watch",
   "runtime-settings",
+  "runner-restart",
 ]);
 
 /**
@@ -1586,6 +1587,7 @@ const SANDBOX_DENIED_TOOLS = [
   "manage_members",
   "manage_topics",
   "restart",
+  "runner_restart",
   "secret_link",
   "spawn",
   "sticker_create",
@@ -1604,6 +1606,13 @@ const SANDBOX_DENIED_TOOLS = [
   "github_app_use",
   "github_post_approve",
 ].map((tool) => `mcp__teleclaude__${tool}`);
+
+/**
+ * Teleclaude's own tools that only the owner's own sessions see and use (never a sandbox's, nor
+ * an untrusted OS user's): listed with the extensions' tools (`extensions`), so the MCP server
+ * offers them to those sessions alone.
+ */
+const OWNER_TOOLS: readonly string[] = ["runner_restart"];
 
 /** What a creator is told once when their sandbox session is away. */
 export const SANDBOX_OFFLINE_REPLY =
@@ -9252,12 +9261,16 @@ export class SwitchboardServer {
           const sandboxed =
             this.#sandboxOf(sessionId) !== undefined && this.#options.sandboxes !== undefined;
           const settings = this.settingsRights(sessionId);
+          // Teleclaude's own owner-only tools: the owner's own sessions only, no sandbox's.
+          const ownerTools =
+            ownerLevel && this.#sandboxOf(sessionId) === undefined ? [...OWNER_TOOLS] : [];
           this.#write(connection, {
             type: "response",
             id,
             ok: true,
             extensions: {
               ...listed,
+              ...(ownerTools.length > 0 && { ownerTools }),
               tools: listed.tools.filter(
                 (tool) =>
                   (ownerLevel || hosted?.ownerTool?.(tool.name) !== true) &&
@@ -10019,6 +10032,9 @@ export class SwitchboardServer {
         return;
       case "spawn":
         await this.#spawn(connection, request);
+        return;
+      case "runner-restart":
+        await this.#runnerRestart(connection, request);
         return;
       case "part-call": {
         // Answered when the switchboard part has: the link's other requests go on meanwhile
@@ -12468,6 +12484,116 @@ export class SwitchboardServer {
       return;
     }
     this.#write(connection, { type: "response", id, ok: true, spawn: result.spawn });
+  }
+
+  /**
+   * A session asks a runner to restart in its own place (the `runner_restart` tool): the runner
+   * of the session it names, else its own; `idle` as `/restart_runner`, `now` at once. Owner's
+   * own sessions only (#gate refuses untrusted OS users; the sandbox policy, sandboxes); carried
+   * over the runner's link as a `spawn-control` `restart-runner` (spawn protocol 9).
+   */
+  async #runnerRestart(
+    connection: ConnectionId,
+    request: Extract<Request, { type: "runner-restart" }>,
+  ): Promise<void> {
+    const { id, sessionId, when } = request;
+    const refuse = (message: string): void =>
+      this.#respond(connection, id, "runner-restart-failed", message);
+    if (!this.#attachments.canSend(sessionId)) {
+      this.#respond(connection, id, "not-attached", "this session is not attached to the bot");
+      return;
+    }
+    if (!this.#ownerLevel(connection) || this.#sandboxOf(sessionId) !== undefined) {
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "restarting a runner is for the owner's own sessions",
+      );
+      return;
+    }
+    let target: { sessionId: string; name: string };
+    if (request.session === undefined) {
+      target = { sessionId, name: this.#sessionName(sessionId) };
+    } else {
+      const found = this.#findPeer(request.session);
+      if (found.kind === "unknown") {
+        refuse(
+          `no session ${JSON.stringify(request.session)} on this bot; known: ${describeCandidates(found.candidates)}`,
+        );
+        return;
+      }
+      if (found.kind === "ambiguous") {
+        refuse(
+          `more than one session is called ${JSON.stringify(request.session)}; name it by identity: ${describeCandidates(found.candidates)}`,
+        );
+        return;
+      }
+      if (found.kind === "away") {
+        refuse(`${found.target.name} is not attached now: its runner, if it has one, is not known`);
+        return;
+      }
+      target = { sessionId: found.target.sessionId, name: found.target.name };
+    }
+    if (this.#sandboxSessions.has(target.sessionId)) {
+      refuse(
+        `${target.name} is a sandbox session: its runner (teleclaude run --sandbox) restarts on SIGUSR2, not through this tool`,
+      );
+      return;
+    }
+    const link = this.#runnerQueryLink(target.sessionId);
+    if (link === undefined) {
+      refuse(
+        `${target.name} is not run by a runner (teleclaude run), so there is no runner to restart`,
+      );
+      return;
+    }
+    const self = this.#runnerQueryLink(sessionId)?.connection === link.connection;
+    const asker = this.#sessionName(sessionId);
+    let answer: SpawnControlAnswer;
+    try {
+      answer = await this.#queries.control(link, {
+        name: target.name,
+        action: "restart-runner",
+        when,
+        by: `session ${asker}`,
+      });
+    } catch (error) {
+      refuse((error as Error).message.slice(0, 300));
+      return;
+    }
+    if (!answer.ok || answer.restart === undefined) {
+      refuse(answer.reason ?? `${link.name}'s runner did not restart`);
+      return;
+    }
+    this.#log(
+      `session ${sessionId} asked runner ${link.name} to restart (when ${when}): ${answer.restart}`,
+    );
+    this.#write(connection, {
+      type: "response",
+      id,
+      ok: true,
+      runnerRestart: { runner: link.name, session: target.name, self, outcome: answer.restart },
+    });
+  }
+
+  /**
+   * The link a runner's queries and controls go to for a session it runs: the one that speaks
+   * for its runner process (its own session's link, else its own link); none when no runner
+   * runs the session.
+   */
+  #runnerQueryLink(sessionId: string): QueryLink | undefined {
+    if (!this.#runners.has(sessionId)) {
+      return undefined;
+    }
+    const links = this.#channelLinks();
+    const instance = links.find((link) => link.hosted === sessionId)?.instance;
+    return this.spawnQueryLinks().find(
+      (link) =>
+        link.hosted === sessionId ||
+        (instance !== undefined &&
+          links.find((candidate) => candidate.hosted === link.hosted)?.instance === instance),
+    );
   }
 
   /**

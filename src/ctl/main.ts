@@ -157,6 +157,8 @@
 //       (the groups where the owner's @all fans out; add and remove name a group; owner-only)
 //   node ctl.mjs claim --session <id> [--bot <name>] --target=<fo-…|mc-…>
 //       (claims a fan-out or multicast of a role that answers with one holder)
+//   node ctl.mjs runner-restart --session <id> [--bot <name>] [--target=<session>] [--when=idle|now]
+//       (restarts the runner of the session named, else this session's own; owner-only)
 //   node ctl.mjs extensions --session <id> [--bot <name>]   (the bot's extensions' tools,
 //       skill text and names; docs/design/extensions.md)
 //   node ctl.mjs extension-call --session <id> [--bot <name>] --tool=<name>  < input (JSON)
@@ -445,6 +447,8 @@ const options = {
   job: { type: "string" },
   // spawn: the new session's name (not --name, the asking session's own).
   "spawn-name": { type: "string" },
+  // runner-restart: idle (once every session in it is idle) or now.
+  when: { type: "string" },
   all: { type: "boolean" },
 } as const satisfies ParseArgsConfig["options"];
 
@@ -1473,6 +1477,20 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
           ...(values.lifetime !== undefined && { lifetime: values.lifetime }),
           ...(values.model !== undefined && { model: values.model }),
         }),
+      };
+    }
+    case "runner-restart": {
+      // A runner restarts in its own place: the runner of --target's session, else this one's.
+      const when = values.when ?? "idle";
+      if (when !== "idle" && when !== "now") {
+        throw new Error("--when must be idle or now");
+      }
+      return {
+        type: "runner-restart",
+        sessionId,
+        ...(values.target !== undefined &&
+          values.target.trim() !== "" && { session: values.target.trim() }),
+        when,
       };
     }
     case "handoff": {
