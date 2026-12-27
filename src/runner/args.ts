@@ -59,6 +59,10 @@ export const USAGE = `Usage:
   teleclaude github-app token [--bot <name>]
       Send the owner a one-time private link to enter the bot's GitHub token: the bot sets
       extensions.github.token-file to it and uses it at once (asked as the owner's session).
+  teleclaude github-app use <name|link|id> [--bot=<name>]
+      Use a GitHub App that already exists: the bot looks it up on GitHub, the owner confirms
+      it in Telegram and picks its private key file on a one-time private link; the bot checks
+      the key, saves it and adds the App to its config (asked as the owner's session).
   teleclaude settings [save] [--bot <name>] [--yes]
       The bot's runtime settings (set by its tools and Telegram commands) that
       override its config, next to what the config says; save writes them into
@@ -313,13 +317,33 @@ function parseCredentialArgs(
   return { kind: command, credential };
 }
 
-/** `github-app create|status|token` and their options (`--key=value` or `--key value`). */
+/** `github-app create|status|token|use` and their options (`--key=value` or `--key value`). */
 function parseGithubAppArgs(rest: readonly string[]): Parsed {
-  const [action, ...more] = rest;
-  if (action !== "create" && action !== "status" && action !== "token") {
-    return { kind: "error", message: "github-app takes create, status or token" };
+  const [action, ...given] = rest;
+  if (action !== "create" && action !== "status" && action !== "token" && action !== "use") {
+    return { kind: "error", message: "github-app takes create, status, token or use" };
   }
   const args: GithubAppArgs = { action };
+  let more = given;
+  if (action === "use") {
+    // The App: the one word that isn't an option.
+    const apps = given.filter((arg) => !arg.startsWith("--"));
+    const [app] = apps;
+    if (apps.length !== 1 || app === undefined) {
+      return {
+        kind: "error",
+        message: "github-app use: name the App (its name, a link or its ID)",
+      };
+    }
+    args.app = app;
+    more = given.filter((arg) => arg !== app);
+    if (more.some((arg) => !/^--(bot|session)=./.test(arg))) {
+      return {
+        kind: "error",
+        message: "github-app use takes only --bot=<name> and --session=<id>",
+      };
+    }
+  }
   const lists = (value: string) => value.split(",").filter((item) => item !== "");
   for (let index = 0; index < more.length; index++) {
     const arg = more[index] as string;

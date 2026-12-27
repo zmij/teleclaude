@@ -24,7 +24,7 @@
  */
 
 import { createPrivateKey, type KeyObject, randomBytes } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -35,6 +35,7 @@ import type {
   ExtensionLog,
   ReloadOutcome,
 } from "../../src/extension-sdk/index.js";
+import { APP_NAME } from "./access.js";
 import {
   type AppCheck,
   type InstallationSeen,
@@ -242,6 +243,19 @@ interface Conversion {
   clientId?: string;
   clientSecret?: string;
   webhookSecret?: string;
+}
+
+/** An existing App, added (app-existing.ts): what is said of it (never a secret). */
+export interface ExistingSummary {
+  name: string;
+  slug: string;
+  id: number;
+  owner?: string;
+  keyFile: string;
+  configWritten: boolean;
+  loaded?: { live: boolean; restart: string[]; error?: string };
+  /** For the owner. */
+  lines: string[];
 }
 
 /** A refusal to start: the message says why. */
@@ -1008,6 +1022,153 @@ export class AppCreator {
       ...ownerOf(value.owner),
       pem,
       ...(typeof value.client_id === "string" && { clientId: value.client_id }),
+    };
+  }
+
+  /**
+   * Why an existing App (app-existing.ts) can't be added, before its key is
+   * asked for: no config section, or an App of that name in the config
+   * already (its slug is its name there). Undefined: nothing in the way.
+   */
+  async existingProblem(slug?: string): Promise<string | undefined> {
+    const config = this.#deps.config;
+    if (config === undefined) {
+      return "this bot's section isn't in the config file (a managed bot): add the App by hand";
+    }
+    if (slug === undefined) {
+      return undefined;
+    }
+    if (!APP_NAME.test(slug)) {
+      return `its name on GitHub, ${slug}, is longer than an App's name in the config takes (39): add it by hand under another name`;
+    }
+    let written: string[];
+    try {
+      written = await configuredAppNames(config.file, config.section);
+    } catch (error) {
+      return `the config file: ${(error as Error).message}`;
+    }
+    return [...written, ...this.#deps.apps()].includes(slug)
+      ? `the bot already has a GitHub App named ${slug}`
+      : undefined;
+  }
+
+  /**
+   * Adds an existing App (app-existing.ts) from its private key: GitHub's
+   * `GET /app` with a JWT the key signs must answer with the App's id (and
+   * slug, when it is known), else this throws and nothing is written. Then
+   * the key is saved `0600` as `<slug>.pem` beside the config (an identical
+   * file already there is kept; a different one is refused), the App goes in
+   * `extensions.github.apps` (backup, edit, checks as for a created App) and
+   * the config is reloaded. Never logs or answers with the key.
+   */
+  async useExisting(
+    pem: string,
+    expected: { id: number; slug?: string },
+    binding?: AppBinding,
+  ): Promise<ExistingSummary> {
+    const config = this.#deps.config;
+    if (config === undefined) {
+      throw new CreateRefusal(
+        "this bot's section isn't in the config file (a managed bot): add the App by hand",
+      );
+    }
+    const app = await this.#fromKey(pem, String(expected.id));
+    if (expected.slug !== undefined && app.slug !== expected.slug) {
+      throw new CreateRefusal(
+        `that key is of the App ${app.slug}, not ${expected.slug}: generate a key on ${expected.slug}'s page`,
+      );
+    }
+    const problem = await this.existingProblem(app.slug);
+    if (problem !== undefined) {
+      throw new CreateRefusal(problem);
+    }
+    const dir = this.keyDir ?? path.dirname(config.file);
+    const keyFile = path.join(dir, `${app.slug}.pem`);
+    let kept = false;
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const there = await lstat(keyFile).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") {
+          return undefined;
+        }
+        throw error;
+      });
+      if (there !== undefined) {
+        if (!there.isFile()) {
+          throw new CreateRefusal(`${keyFile} is there and isn't a plain file: move it away first`);
+        }
+        if ((await readFile(keyFile, "utf8")).trim() !== pem.trim()) {
+          throw new CreateRefusal(
+            `${keyFile} is there with another key: move it away first (the bot never replaces a key file)`,
+          );
+        }
+        kept = true;
+      } else {
+        await writeExclusive(keyFile, pem);
+      }
+    } catch (error) {
+      if (error instanceof CreateRefusal) {
+        throw error;
+      }
+      throw new CreateRefusal(
+        `the key couldn't be saved in ${dir}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`,
+      );
+    }
+    const entry: AppEntry = { name: app.slug, "app-id": app.id, key: tildePath(keyFile) };
+    let edit: AddAppResult | undefined;
+    let editError: string | undefined;
+    try {
+      edit = await addGithubApp({
+        file: config.file,
+        section: config.section,
+        entry,
+        ...(binding !== undefined && { binding }),
+        now: this.#now,
+      });
+    } catch (error) {
+      editError =
+        error instanceof ConfigEditError
+          ? error.message
+          : `the config couldn't be written: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`;
+    }
+    let loaded: CreatedSummary["loaded"];
+    if (edit !== undefined && this.#deps.reload !== undefined) {
+      try {
+        const outcome = await this.#deps.reload();
+        const restart = outcome.restart.filter(
+          (item) => item.startsWith("extensions.github") || item.startsWith("roles"),
+        );
+        loaded = { live: restart.length === 0, restart };
+      } catch (error) {
+        loaded = { live: false, restart: [], error: (error as Error).message };
+      }
+    }
+    this.#deps.log.info("github.app_use.added", "an existing GitHub App was added", {
+      app: app.slug,
+      app_id: app.id,
+      key: kept ? "kept" : "written",
+      config: edit === undefined ? "not written" : "written",
+      ...(loaded !== undefined && { live: loaded.live }),
+    });
+    const lines = [
+      `The GitHub App ${app.name} (${app.slug}, id ${app.id}${app.owner === undefined ? "" : `, owned by ${app.owner}`}) is the bot's now: GitHub took its key.`,
+      kept
+        ? `Its private key: ${keyFile} (that file was there already, with the same key).`
+        : `Its private key: ${keyFile}.`,
+      edit !== undefined
+        ? `Added it to the bot's extensions.github.apps as ${app.slug} (backup: ${edit.backup}${edit.settingsBackup === undefined ? "" : `, and ${edit.settingsBackup}`}).${loaded === undefined ? " Restart the bot's switchboard to load it." : loaded.live ? " The bot uses it now, without a restart." : ` Restart the bot's switchboard to load it${loaded.error !== undefined ? ` (the config couldn't be reloaded: ${loaded.error})` : loaded.restart.length === 0 ? "" : ` (${loaded.restart.join("; ")})`}.`}`
+        : `The config wasn't changed: ${editError}. Add it to the bot's extensions.github.apps yourself: ${JSON.stringify(entry)}`,
+      `Sessions get its tokens for the repositories it is installed on and the bot lists (extensions.github.repos); install it on more: ${installLink(app.slug)}.`,
+    ];
+    return {
+      name: app.name,
+      slug: app.slug,
+      id: app.id,
+      ...(app.owner !== undefined && { owner: app.owner }),
+      keyFile,
+      configWritten: edit !== undefined,
+      ...(loaded !== undefined && { loaded }),
+      lines,
     };
   }
 

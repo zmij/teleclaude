@@ -32,6 +32,7 @@ import {
   type FlowState,
   type Started,
 } from "./app-create.js";
+import { describeTarget, type ExistingApps, type ExistingTarget } from "./app-existing.js";
 import { DEFAULT_PRESET, PERMISSION_PRESETS } from "./app-manifest.js";
 import { type NameCheck, nameFormProblem, suggestNames } from "./app-name.js";
 import type { AppBinding, BotSetup } from "./config-edit.js";
@@ -78,6 +79,8 @@ export interface AppFormDeps {
   isOrganization: (login: string) => Promise<boolean | undefined>;
   /** The bot's Mini Apps, for sign-in callbacks. */
   miniApps: () => { id: string; title: string }[];
+  /** Using an App that already exists (app-existing.ts); none: the form only creates. */
+  existing?: Pick<ExistingApps, "resolve" | "sendLink">;
 }
 
 /** "For" as `for:<role>` or the tool's `for` names it: a role, defined or new. */
@@ -97,6 +100,8 @@ export interface AppPrefill {
   signInApps?: string[];
   for?: ForSpec;
   repos?: string[];
+  /** `use:<name|link|id>`: an existing App to use instead (the form opens on it). */
+  use?: string;
   /** What couldn't be taken, for the owner. */
   notes: string[];
 }
@@ -135,6 +140,8 @@ export interface AppFormState {
   flowState?: FlowState;
   /** Why the installation couldn't be checked. */
   installError?: string;
+  /** An existing App to use instead (looked up on GitHub), until it is confirmed. */
+  existing?: ExistingTarget;
 }
 
 const head = (title: string): string => `🐙 <b>${title}</b>`;
@@ -249,6 +256,8 @@ export function parseAppCommand(args: string): AppPrefill | undefined {
       } else {
         prefill.for = { role: value };
       }
+    } else if (key === "use") {
+      prefill.use = value;
     } else if (key === "repo") {
       if (GITHUB_REPO.test(value)) {
         repos.push(value.toLowerCase());
@@ -256,7 +265,7 @@ export function parseAppCommand(args: string): AppPrefill | undefined {
         prefill.notes.push(`${shown}: a repository is owner/name.`);
       }
     } else {
-      prefill.notes.push(`Unknown ${key.slice(0, 20)}: (org:, mode:, apps:, for:, repo:).`);
+      prefill.notes.push(`Unknown ${key.slice(0, 20)}: (org:, mode:, apps:, for:, repo:, use:).`);
     }
   }
   if (presets.length > 0) {
@@ -370,6 +379,24 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
       }
       await retarget(ctx.state, resolved);
       ctx.home();
+      return undefined;
+    },
+  };
+
+  const typedExisting: TypedField<AppFormState> = {
+    ask: "The existing App: its name, a link to it (`github.com/apps/...`, or its settings page) or its numeric ID (on the App's page, under About; for a private App).",
+    placeholder: "github.com/apps/my-app",
+    stay: true,
+    take: async (text, ctx) => {
+      const existing = deps.existing;
+      if (existing === undefined) {
+        return "This bot can't use an existing App from here.";
+      }
+      try {
+        ctx.state.existing = await existing.resolve(text);
+      } catch (error) {
+        return (error as Error).message;
+      }
       return undefined;
     },
   };
@@ -754,6 +781,50 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
         }),
       ],
     }),
+    existing: (ctx) => {
+      const target = ctx.state.existing;
+      const ask: FormButton<AppFormState> = {
+        text: target === undefined ? "✍️ Name, link or ID" : "✍️ Another App",
+        run: (c) => c.ask(typedExisting),
+      };
+      return {
+        html: [
+          head("Use an existing GitHub App"),
+          "",
+          "An App you already have on GitHub, instead of a new one. Give its name, a link to it, or its ID (a private App is found only by its ID).",
+          "",
+          "Then I send you a one-time private link to pick its private key file on (generate one on the App's page on GitHub, under Private keys): never through Telegram. I check with GitHub that it is this App's key, save it beside the config and add the App, which the bot uses at once.",
+          ...(target === undefined ? [] : ["", `Use <b>${esc(describeTarget(target))}</b>?`]),
+        ].join("\n"),
+        rows: [
+          ...(target === undefined
+            ? []
+            : [
+                [
+                  {
+                    text: "✅ Use it",
+                    run: async (c: FormContext<AppFormState>) => {
+                      try {
+                        await deps.existing?.sendLink(target);
+                      } catch (error) {
+                        c.note((error as Error).message);
+                        return;
+                      }
+                      c.finish(
+                        [
+                          head("GitHub App"),
+                          "",
+                          `Using ${esc(describeTarget(target))}: I sent you a one-time private link for its private key. Once it comes, I check it with GitHub, add the App and tell you how it went.`,
+                        ].join("\n"),
+                      );
+                    },
+                  },
+                ],
+              ]),
+          [ask],
+        ],
+      };
+    },
     progress: (ctx) => progressView(ctx),
   };
 
@@ -925,6 +996,11 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
     cancelled: `${head("GitHub App")}\n\nCancelled: no App was created.`,
     title: (state) => [head("Create a GitHub App"), "", signedInAs(state)].join("\n"),
     fields,
+    ...(deps.existing !== undefined && {
+      extraRows: (): FormButton<AppFormState>[][] => [
+        [{ text: "🔗 Use an existing App", run: (c) => c.open({ id: "existing" }) }],
+      ],
+    }),
     missing: (state) => {
       if (state.name === undefined) {
         return "Name the App.";
@@ -1044,6 +1120,19 @@ export function appForm(deps: AppFormDeps): FormDefinition<AppFormState, AppForm
             `Couldn't check ${prefill.name} on GitHub (${checked.reason}): press Create if you're sure.`,
           );
         }
+      }
+      // `use:`: the existing App's view, with the App looked up.
+      if (prefill?.use !== undefined && deps.existing !== undefined) {
+        try {
+          state.existing = await deps.existing.resolve(prefill.use);
+        } catch (error) {
+          notes.push((error as Error).message);
+        }
+        return {
+          state,
+          view: { id: "existing" },
+          ...(notes.length > 0 && { note: notes.join("\n") }),
+        };
       }
       // Clear: a name that passed the check, and nothing else to look at.
       const clear =

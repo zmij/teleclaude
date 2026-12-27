@@ -286,6 +286,7 @@ describe("the sandbox policy", () => {
     expect(verdict({ type: "extension-call", tool: "github_app_create", input: {} }).ok).toBe(
       false,
     );
+    expect(verdict({ type: "extension-call", tool: "github_app_use", input: {} }).ok).toBe(false);
   });
 
   it("calls the settings tools only through a role with settings: true", () => {

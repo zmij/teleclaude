@@ -47,7 +47,12 @@ const CREATED: CreatedSummary = {
 };
 
 function setup(
-  options: { names?: Record<string, NameCheck>; publicUrl?: boolean; login?: string } = {},
+  options: {
+    names?: Record<string, NameCheck>;
+    publicUrl?: boolean;
+    login?: string;
+    existing?: AppFormDeps["existing"];
+  } = {},
 ) {
   const messages = new Map<number, FormMessage>();
   let next = 1;
@@ -129,6 +134,7 @@ function setup(
     ownerOrgs: async () => ["zmij-org"],
     isOrganization: async (login) => login.endsWith("-org"),
     miniApps: () => [{ id: "board", title: "Board" }],
+    ...(options.existing !== undefined && { existing: options.existing }),
   };
   const engine = new FormEngine<AppFormState, AppFormInput>(appForm(deps), port);
   const last = (): FormMessage => [...messages.values()].at(-1) as FormMessage;
@@ -177,6 +183,50 @@ function prefilled(args: string): AppFormInput {
   const prefill = parseAppCommand(args);
   return prefill === undefined ? {} : { prefill };
 }
+
+describe("the /github_app form: an existing App", () => {
+  const MY_APP = { id: 42, slug: "my-app", name: "My <App>", owner: "zmij" };
+  const existing = (sent: unknown[]): NonNullable<AppFormDeps["existing"]> => ({
+    resolve: async (text: string) => {
+      if (text.includes("my-app")) {
+        return MY_APP;
+      }
+      throw new Error("GitHub shows no App nope: give its ID");
+    },
+    sendLink: async (target) => {
+      sent.push(target);
+      return "Sent the owner a secret link.";
+    },
+  });
+
+  it("looks the App up, asks to confirm, and sends the key's link", async () => {
+    const sent: unknown[] = [];
+    const t = setup({ existing: existing(sent) });
+    await t.open();
+    expect(t.buttons().map((b) => b.text)).toContain("🔗 Use an existing App");
+    await t.press("🔗 Use an existing App");
+    expect(t.last().html).toContain("Use an existing GitHub App");
+    await t.press("✍️ Name, link or ID");
+    await t.answer("nope");
+    expect(t.prompts.length).toBeGreaterThan(1);
+    await t.answer("https://github.com/apps/my-app");
+    expect(t.last().html).toContain("Use <b>My &lt;App&gt; (my-app, ID 42) by zmij</b>?");
+    expect(sent).toEqual([]);
+    await t.press("✅ Use it");
+    expect(sent).toEqual([MY_APP]);
+    expect(t.last().html).toContain("I sent you a one-time private link for its private key");
+    expect(t.last().rows ?? []).toEqual([]);
+  });
+
+  it("opens on the App with use:, and has no such choice without it", async () => {
+    const t = setup({ existing: existing([]) });
+    await t.open(prefilled("use:github.com/apps/my-app"));
+    expect(t.last().html).toContain("Use <b>My &lt;App&gt; (my-app, ID 42) by zmij</b>?");
+    const plain = setup();
+    await plain.open();
+    expect(plain.buttons().map((b) => b.text)).not.toContain("🔗 Use an existing App");
+  });
+});
 
 describe("the /github_app form", () => {
   it("opens pre-filled: every field with its default", async () => {
@@ -558,7 +608,7 @@ describe("parseAppCommand", () => {
       "mode is one of exposed, local, manual.",
       "for:a/b/c: for:<role>, a role's name (an existing one or a new one).",
       "repo:nope: a repository is owner/name.",
-      "Unknown what: (org:, mode:, apps:, for:, repo:).",
+      "Unknown what: (org:, mode:, apps:, for:, repo:, use:).",
     ]);
   });
 });

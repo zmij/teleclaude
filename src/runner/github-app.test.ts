@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ExtensionAnswer } from "../shared/protocol.js";
 import { parseArgs } from "./args.js";
-import { APP_CREATE_TOOL, type GithubAppArgs, githubApp, TOKEN_LINK_TOOL } from "./github-app.js";
+import {
+  APP_CREATE_TOOL,
+  APP_USE_TOOL,
+  type GithubAppArgs,
+  githubApp,
+  TOKEN_LINK_TOOL,
+} from "./github-app.js";
 
 function io(answers: ExtensionAnswer[]) {
   const out: string[] = [];
@@ -141,6 +147,24 @@ describe("teleclaude github-app", () => {
     expect(run.out).toEqual(["Sent the owner a secret link for GitHub token"]);
     const refused = io([{ text: "only the owner's own sessions", error: true }]);
     expect(await githubApp({ action: "token" }, refused.deps)).toBe(1);
+  });
+
+  it("use: asks the owner to confirm an existing App, printing what was asked", async () => {
+    expect(
+      parseArgs(["github-app", "use", "https://github.com/apps/my-app", "--bot=alpha"]),
+    ).toEqual({
+      kind: "github-app",
+      githubApp: { action: "use", app: "https://github.com/apps/my-app", bot: "alpha" },
+    });
+    expect(parseArgs(["github-app", "use"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["github-app", "use", "a", "b"])).toMatchObject({ kind: "error" });
+    expect(parseArgs(["github-app", "use", "a", "--name=x"])).toMatchObject({ kind: "error" });
+    const run = io([{ text: "Asked the owner in Telegram to confirm My App" }]);
+    expect(await githubApp({ action: "use", app: "42" }, run.deps)).toBe(0);
+    expect(run.asked).toEqual([{ tool: APP_USE_TOOL, input: { app: "42" } }]);
+    expect(run.out).toEqual(["Asked the owner in Telegram to confirm My App"]);
+    const refused = io([{ text: "the bot already has a GitHub App named my-app", error: true }]);
+    expect(await githubApp({ action: "use", app: "my-app" }, refused.deps)).toBe(1);
   });
 
   it("needs a session", async () => {
