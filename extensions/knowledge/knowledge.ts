@@ -1496,6 +1496,14 @@ export class Knowledge {
       where: (record) => this.where(record),
       sweep: (project) => this.#sweep(project),
       spamPage: (project) => this.#deps.spam?.labels.page(project),
+      // The secretary chats' senders marked spam earlier: flagged on the owner's press.
+      spamPast: {
+        offered: (project) =>
+          this.#config.projects.get(project)?.collect.has("secretary") === true &&
+          this.#config.projects.get(project)?.spam?.actions.blockAndReport === "ask",
+        run: async () =>
+          (await this.#deps.spam?.labels.flagPast()) ?? "No project screens for spam.",
+      },
       ...(this.watches !== undefined && {
         watchesPage: (project: string) => this.watches?.page(project) ?? "",
       }),

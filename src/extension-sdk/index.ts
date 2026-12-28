@@ -479,7 +479,8 @@ export interface ExtensionSdk<C = unknown> {
    * screener's only. Nothing here acts without the owner's press: `peerAction` takes the press
    * being handled, and the switchboard checks it against its own record of the callback (who
    * pressed, when, and that no request went for it yet: one request per press), refuses anyone
-   * but the owner, and sends the envoy one request; no tool, command or ctl verb can.
+   * but the owner, and sends the envoy one request; no tool, command or ctl verb can. The one
+   * exception is `autoBlock`, on the owner's own opt-in in the config.
    */
   readonly envoy: {
     /** The owner's login as the bot uses it now: the account bound, linked, its state. */
@@ -489,6 +490,13 @@ export interface ExtensionSdk<C = unknown> {
      * press; it may resolve later, once the envoy answers). Refusals are answers, not throws.
      */
     peerAction: (press: ButtonPress, action: EnvoyPeerAction) => Promise<EnvoyPeerOutcome>;
+    /**
+     * Reports and blocks without a press, on the owner's standing word in the config
+     * (`actions.sure-spam: auto`, spam the filter and the model agree on): only `report-spam`
+     * and `block`, and the switchboard refuses it for someone with access to the bot, the owner
+     * and the bot, and checks the chat, the messages and the login as for a press.
+     */
+    autoBlock: (action: EnvoyPeerAction) => Promise<EnvoyPeerOutcome>;
   };
   /**
    * Metrics of its own (docs/design/spam-filter.md#sdk-additions): names under

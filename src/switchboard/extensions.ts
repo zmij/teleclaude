@@ -345,6 +345,8 @@ export interface ExtensionHostDeps {
       press: PressRecord,
       action: unknown,
     ) => Promise<EnvoyPeerOutcome>;
+    /** A report and block on the owner's standing setting (`actions.sure-spam: auto`); none: refused. */
+    auto?: (extension: string, action: unknown) => Promise<EnvoyPeerOutcome>;
   };
   /** Now, ms (default: the clock); the time a press is recorded at. */
   now?: () => number;
@@ -1225,6 +1227,15 @@ export class ExtensionHost {
           }
           const { used: _used, ...taken } = record;
           return deps.envoy.peerAction(name, taken, action);
+        },
+        autoBlock: (action) => {
+          if (host.#screener() !== loaded) {
+            return Promise.reject(new Error(`${name} is not the bot's screener`));
+          }
+          if (deps.envoy?.auto === undefined) {
+            return Promise.reject(new Error("this bot can't block or report for extensions"));
+          }
+          return deps.envoy.auto(name, action);
         },
       },
       metrics: {

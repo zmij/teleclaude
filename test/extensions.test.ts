@@ -1302,6 +1302,50 @@ describe("ExtensionHost: screening, metrics and spans (docs/design/spam-filter.m
     await extensions.stop();
   });
 
+  it("passes an automatic report and block on only from the screener (sure-spam: auto)", async () => {
+    const asked: unknown[] = [];
+    let sdk: ExtensionSdk | undefined;
+    let other: ExtensionSdk | undefined;
+    const action: EnvoyPeerAction = {
+      chatId: 5,
+      messageIds: [7],
+      actions: ["report-spam", "block"],
+    };
+    const { extensions } = await host(
+      {
+        screener: {
+          name: "screener",
+          activate: (given) => {
+            sdk = given;
+            given.screen.on(() => undefined);
+          },
+        },
+        other: {
+          name: "other",
+          activate: (given) => {
+            other = given;
+          },
+        },
+      },
+      [],
+      undefined,
+      {
+        envoy: {
+          status: async () => ({ linked: false }),
+          peerAction: async () => ({ status: "refused", summary: "no" }),
+          auto: async (extension, given) => {
+            asked.push({ extension, given });
+            return { status: "done", summary: "blocked" };
+          },
+        },
+      },
+    );
+    expect(await sdk?.envoy.autoBlock(action)).toEqual({ status: "done", summary: "blocked" });
+    await expect(other?.envoy.autoBlock(action)).rejects.toThrow(/not the bot's screener/);
+    expect(asked).toEqual([{ extension: "screener", given: action }]);
+    await extensions.stop();
+  });
+
   it("takes one screener per bot, and its checked answers", async () => {
     let answer: unknown = { verdict: "spam", score: 0.9, hold: true };
     let sdk: ExtensionSdk | undefined;

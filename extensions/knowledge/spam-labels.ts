@@ -7,7 +7,10 @@
  * group), which outweighs and replaces the model's. A backfill's labels train and mark, and its
  * disagreements are only counted and listed. A flag's actions (delete, ban, mute, revoke, and
  * in secretary chats block and report through the envoy) go to the switchboard, which checks
- * them, and only for a person's press; nothing here acts by itself.
+ * them, and only for a person's press; nothing here acts by itself, but for the owner's
+ * `actions.sure-spam: auto`: a secretary chat's sender the filter and the model agree is spam
+ * reported and blocked through the envoy, and the owner told after
+ * (docs/design/spam-filter.md#sure-spam-in-secretary-chats).
  */
 
 import { randomBytes } from "node:crypto";
@@ -37,7 +40,7 @@ import type {
   StoredSecretaryMessagesQuery,
 } from "../../src/extension-sdk/index.js";
 import { missingRight, SCREEN_VERDICTS } from "../../src/extension-sdk/index.js";
-import { type ProjectConfig, type SpamConfig, spanWords } from "./config.js";
+import { type ProjectConfig, type SpamConfig, type SureSpamMode, spanWords } from "./config.js";
 import type { Registry } from "./core/registry.js";
 import type { ModelSpamLabel } from "./extractor.js";
 import type { SpamContext, SpamSubject } from "./screening.js";
@@ -94,7 +97,7 @@ export function defineLabelMetrics(metrics: {
       description: "A flag's actions pressed for, by action and outcome",
       unit: "{action}",
       attributes: {
-        action: ["delete", "ban", "mute", "revoke", "block", "undo"],
+        action: ["delete", "ban", "mute", "revoke", "block", "unblock", "undo"],
         outcome: ["asked", "cancelled", "done", "refused", "failed"],
       },
     }),
@@ -185,6 +188,14 @@ interface StoredFlag {
   outcome?: string;
   /** What the actions did, one line each. */
   notes?: string[];
+  /**
+   * Spam the filter and the model agree on, in a secretary chat (`actions.sure-spam`):
+   * `confirm`, ⛔ reports and blocks on one press; `auto`, the bot reported and blocked by
+   * itself (or is doing it) and this is the notice.
+   */
+  sure?: "confirm" | "auto";
+  /** Raised for a sender labelled spam before (the past senders' list), not by a new message. */
+  past?: true;
 }
 
 /**
@@ -340,6 +351,12 @@ const FLAG_OF_PREFIX = "spam-flag-of:";
 const STATS_PREFIX = "spam-stats:";
 const DISAGREEMENTS_PREFIX = "spam-disagreements:";
 const RESET_KEY = "spam-reset";
+/** A secretary chat's other side blocked through a flag: the flag's id (`spam-blocked:<chat>`). */
+const BLOCKED_PREFIX = "spam-blocked:";
+/** A secretary chat's other side the owner unblocked: never blocked automatically again. */
+const UNBLOCKED_PREFIX = "spam-unblocked:";
+/** How many senders labelled spam before one run of the past senders' list flags. */
+const MAX_PAST = 20;
 
 function emptyStats(): SpamStats {
   return {
@@ -412,7 +429,11 @@ export interface SpamLabelsDeps {
   envoy?: {
     status: () => Promise<EnvoyStanding>;
     peerAction: (press: ButtonPress, action: EnvoyPeerAction) => Promise<EnvoyPeerOutcome>;
+    /** A report and block without a press, for `sure-spam: auto` (`sdk.envoy.autoBlock`). */
+    autoBlock?: (action: EnvoyPeerAction) => Promise<EnvoyPeerOutcome>;
   };
+  /** Whether a person has access to the bot now (`sdk.bot.hasAccess`); none: taken as yes. */
+  hasAccess?: (userId: number) => boolean;
   send: (chatId: number, text: string, options?: SendOptions) => Promise<number[]>;
   edit: (
     chatId: number,
@@ -447,10 +468,12 @@ export interface LabelledMessage {
 export class SpamLabels {
   readonly #deps: SpamLabelsDeps;
   /**
-   * Flags whose block and report waits for the envoy's answer (in memory: after a restart the
-   * answer can't come, and the button is offered again), and whether it reports too.
+   * Flags whose block and report (or unblock) waits for the envoy's answer (in memory: after a
+   * restart the answer can't come, and the button is offered again), and what it does.
    */
-  readonly #peerPending = new Map<string, boolean>();
+  readonly #peerPending = new Map<string, "report" | "block" | "unblock">();
+  /** Automatic blocks, one after another: the envoy's flood limits are waited out in turn. */
+  #autoChain: Promise<void> = Promise.resolve();
 
   constructor(deps: SpamLabelsDeps) {
     this.#deps = deps;
@@ -485,7 +508,10 @@ export class SpamLabels {
     }
     const stats = this.#stats(project.name);
     const classifier = this.#deps.classifier();
-    const flags = new Map<string, { reason: FlagReason; items: LabelledMessage[] }>();
+    const flags = new Map<
+      string,
+      { reason: FlagReason; items: LabelledMessage[]; sure: boolean }
+    >();
     for (const item of labelled) {
       const { subject, label } = item;
       stats.model[label.label] += 1;
@@ -542,7 +568,13 @@ export class SpamLabels {
       if (personLabel !== undefined) {
         continue; // a person's word stands: nobody is asked again
       }
-      const reason = flagReason(subject, label, spam.askBelow);
+      let reason = flagReason(subject, label, spam.askBelow);
+      // Spam both agree on, in a secretary chat: asked about (or acted on) only on the owner's
+      // `sure-spam`; a backfill's past is listed on request, never acted on.
+      const sure = reason === undefined && !history && this.#sureCase(spam, subject, label);
+      if (sure) {
+        reason = "agreement";
+      }
       if (reason === undefined) {
         continue;
       }
@@ -567,13 +599,91 @@ export class SpamLabels {
         continue;
       }
       const key = flagOfKey(subject.secretary, subject.chat, subject.sender);
-      const entry = flags.get(key) ?? { reason, items: [] };
+      const entry = flags.get(key) ?? { reason, items: [], sure };
       entry.items.push(item);
       flags.set(key, entry);
     }
     this.#saveStats(project.name, stats);
-    for (const { reason, items } of flags.values()) {
-      await this.#flag(project, reason, items);
+    for (const { reason, items, sure } of flags.values()) {
+      await this.#flag(project, reason, items, sure ? spam.actions.sureSpam : undefined);
+    }
+  }
+
+  /**
+   * Whether a label is sure spam the owner's `sure-spam` acts on: a secretary chat's other side,
+   * the filter's spam and the model's confident spam, and someone {@link #mayAct} allows.
+   */
+  #sureCase(
+    spam: SpamConfig,
+    subject: SpamSubject,
+    label: Pick<ModelSpamLabel, "label" | "confidence">,
+  ): boolean {
+    return (
+      spam.actions.sureSpam !== "off" &&
+      spam.actions.blockAndReport === "ask" &&
+      subject.secretary &&
+      !subject.access &&
+      subject.sender === subject.chat &&
+      subject.verdict === "spam" &&
+      label.label === "spam" &&
+      label.confidence >= spam.askBelow &&
+      this.#mayAct(subject.chat)
+    );
+  }
+
+  /**
+   * Whether a secretary chat's other side may be offered a one-press block, or blocked
+   * automatically, at all: never the owner, never someone with access to the bot (or whose
+   * access can't be told), never a sender the owner labelled not spam there, never one blocked
+   * through a flag already.
+   */
+  #mayAct(chat: number): boolean {
+    return (
+      chat > 0 &&
+      chat !== this.#deps.ownerId &&
+      this.#deps.hasAccess?.(chat) === false &&
+      !this.#deps.classifier().ownerLabelled(chat, chat, "ham") &&
+      this.#deps.storage.get(`${BLOCKED_PREFIX}${chat}`) === undefined
+    );
+  }
+
+  /**
+   * Why an automatic block isn't done for a sure flag, in words; none when it may be: the
+   * envoy's button is offered (the login is up), the owner never unblocked this sender, and
+   * never wrote in the chat (someone they talk with is asked about, never blocked unasked).
+   */
+  #autoWhyNot(flag: StoredFlag): string | undefined {
+    if (this.#deps.envoy?.autoBlock === undefined) {
+      return "this bot can't block through your login by itself";
+    }
+    if (!(flag.offered ?? []).includes("block")) {
+      return "your login can't do it now (below)";
+    }
+    if (this.#deps.storage.get(`${UNBLOCKED_PREFIX}${flag.chat}`) !== undefined) {
+      return "you unblocked them before";
+    }
+    if (this.#ownerWrote(flag.chat)) {
+      return "you have written in this chat";
+    }
+    return undefined;
+  }
+
+  /** Whether the owner ever wrote in a secretary chat, as its record keeps it (unknown: yes). */
+  #ownerWrote(chat: number): boolean {
+    const read = this.#deps.secretary;
+    if (read === undefined) {
+      return true;
+    }
+    let after: StoredSecretaryMessage["cursor"] | undefined;
+    for (;;) {
+      const page = read({ chats: [chat], ...(after !== undefined && { after }), limit: PAGE });
+      if (page.some((message) => message.outgoing)) {
+        return true;
+      }
+      if (page.length < PAGE) {
+        return false;
+      }
+      after = page.at(-1)?.cursor;
     }
   }
 
@@ -599,7 +709,12 @@ export class SpamLabels {
    * Flags a sender's messages in a chat: a new flag, sent silently to the owner's private chat or
    * the group's configured administrators' chat, or the open one edited to count them.
    */
-  async #flag(project: ProjectConfig, reason: FlagReason, items: LabelledMessage[]): Promise<void> {
+  async #flag(
+    project: ProjectConfig,
+    reason: FlagReason,
+    items: LabelledMessage[],
+    sure?: SureSpamMode,
+  ): Promise<void> {
     const first = items[0] as LabelledMessage;
     const subject = first.subject;
     const indexKey = flagOfKey(subject.secretary, subject.chat, subject.sender);
@@ -625,12 +740,16 @@ export class SpamLabels {
         reason,
       });
     }
-    const stats = this.#stats(project.name);
     if (open !== undefined && open.state === "open" && open.flagMessage !== undefined) {
       const known = new Set(open.messages.map((message) => message.id));
       const added = flagged.filter((message) => !known.has(message.id));
       open.messages = [...open.messages, ...added].slice(-MAX_FLAG_MESSAGES);
       open.count += added.length;
+      if (sure !== undefined && sure !== "off" && open.sure === undefined && open.secretary) {
+        // Asked about already: it becomes one press, never an automatic block.
+        open.sure = "confirm";
+        open.reason = "agreement";
+      }
       this.#save(open);
       const text = this.#render(open);
       this.#deps.own(text);
@@ -673,6 +792,37 @@ export class SpamLabels {
       ...(subject.chatUsername !== undefined && { chatUsername: subject.chatUsername }),
       ...(await this.#offers(project, subject)),
     };
+    let auto = false;
+    if (sure !== undefined && sure !== "off") {
+      flag.sure = "confirm";
+      if (sure === "auto") {
+        const why = this.#autoWhyNot(flag);
+        if (why === undefined) {
+          auto = true;
+          flag.sure = "auto";
+          this.#peerPending.set(flag.id, "report");
+        } else {
+          // Never silently nothing: the owner is asked instead, and told why.
+          flag.notes = [`Not reported or blocked automatically: ${why}.`];
+          this.#deps.log.info(
+            "knowledge.spam.auto_skipped",
+            "sure spam was not blocked automatically",
+            { chat_id: subject.chat, reason: why },
+          );
+        }
+      }
+    }
+    if (!(await this.#sendFlag(project.name, flag))) {
+      this.#peerPending.delete(flag.id);
+      return; // nothing is done unasked that the owner couldn't be told of
+    }
+    if (auto) {
+      this.#autoBlock(flag);
+    }
+  }
+
+  /** Sends a new flag, silently, and keeps it as its sender's in that chat; false if it failed. */
+  async #sendFlag(project: string, flag: StoredFlag): Promise<boolean> {
     const text = this.#render(flag);
     this.#deps.own(text);
     try {
@@ -685,15 +835,58 @@ export class SpamLabels {
         flag.flagMessage = messageId;
       }
       this.#save(flag);
-      this.#deps.storage.set(indexKey, flag.id);
+      this.#deps.storage.set(flagOfKey(flag.secretary, flag.chat, flag.sender), flag.id);
+      const stats = this.#stats(project);
       stats.flags += 1;
-      this.#saveStats(project.name, stats);
+      this.#saveStats(project, stats);
+      return true;
     } catch (error) {
       this.#deps.log.warn("knowledge.spam.flag_failed", "a flag could not be sent", {
-        chat_id: subject.chat,
+        chat_id: flag.chat,
         error: (error as Error).message,
       });
+      return false;
     }
+  }
+
+  /**
+   * `sure-spam: auto`: reports and blocks a sure flag's sender through the envoy, after the
+   * automatic blocks before it (one at a time: the envoy waits out its flood limits in turn),
+   * and edits the notice to what was done and what wasn't.
+   */
+  #autoBlock(flag: StoredFlag): void {
+    const autoBlock = this.#deps.envoy?.autoBlock;
+    if (autoBlock === undefined) {
+      return;
+    }
+    const { id, chat } = flag;
+    const messageIds = flag.messages.map((message) => message.id);
+    this.#autoChain = this.#autoChain.then(async () => {
+      let outcome: EnvoyPeerOutcome;
+      try {
+        outcome = await this.#deps.span(
+          "spam action",
+          { "teleclaude.knowledge.spam.action": "block", "teleclaude.knowledge.spam.auto": true },
+          () => autoBlock({ chatId: chat, messageIds, actions: ["report-spam", "block"] }),
+        );
+      } catch (error) {
+        outcome = { status: "failed", summary: (error as Error).message };
+      }
+      try {
+        await this.#blocked(id, undefined, "report", outcome);
+      } catch (error) {
+        this.#deps.log.warn(
+          "knowledge.spam.block_failed",
+          "an automatic block's outcome was lost",
+          { chat_id: chat, error: (error as Error).message },
+        );
+      }
+    });
+  }
+
+  /** Lets the automatic blocks under way finish (tests, and a clean stop). */
+  settled(): Promise<void> {
+    return this.#autoChain;
   }
 
   /** Where a flag's messages are, in words. */
@@ -729,10 +922,31 @@ export class SpamLabels {
         ? "The model is unsure."
         : flag.reason === "disagreement"
           ? "The model and the filter disagree."
-          : "Someone with access: the model and the filter both say spam.";
+          : flag.secretary
+            ? "The filter and the model agree it's spam."
+            : "Someone with access: the model and the filter both say spam.";
+    const count = `${flag.count} message${flag.count === 1 ? "" : "s"}`;
+    const where = `in ${this.#where(flag)} from ${this.#who(flag)}`;
+    const head = flag.past
+      ? `🛡 Spam, not blocked yet: ${where}, ${count} marked spam earlier.`
+      : flag.sure === "auto"
+        ? `🛡 Spam, handled by itself (sure-spam: auto): ${where}, ${count}.`
+        : flag.sure === "confirm"
+          ? `🛡 Spam: ${where}, ${count}.`
+          : `🛡 Spam? In ${this.#where(flag)} from ${this.#who(flag)}, ${count}.`;
+    const views = flag.past
+      ? `The filter: ${verdict}. The model: ${labelWords(latest.model)}.`
+      : `The filter: ${verdict}. The model: ${model}. ${why}`;
+    const ask =
+      flag.sure === "confirm" && this.#open(flag).includes("block")
+        ? [
+            "⛔ Report them to Telegram and block them through your own login? One press does it: the report can't be withdrawn; a block can be undone (↩️ Unblock).",
+          ]
+        : [];
     return [
-      `🛡 Spam? In ${this.#where(flag)} from ${this.#who(flag)}, ${flag.count} message${flag.count === 1 ? "" : "s"}.`,
-      `The filter: ${verdict}. The model: ${model}. ${why}`,
+      head,
+      views,
+      ...ask,
       ...(flag.excerpt === undefined || flag.excerpt === ""
         ? []
         : [`«${flag.excerpt}» (their words)`]),
@@ -857,9 +1071,11 @@ export class SpamLabels {
     const pending = this.#peerPending.get(flag.id);
     if (pending !== undefined) {
       lines.push(
-        pending
+        pending === "report"
           ? "⏳ Reporting and blocking through your login…"
-          : "⏳ Blocking through your login…",
+          : pending === "block"
+            ? "⏳ Blocking through your login…"
+            : "⏳ Unblocking through your login…",
       );
     }
     if (flag.confirm !== undefined) {
@@ -918,13 +1134,27 @@ export class SpamLabels {
       ];
     }
     const rows: ExtensionButton[][] = [];
+    let actions = flag.state === "ham" ? [] : this.#open(flag);
+    // A sure flag's ⛔ is one press, the question being the flag itself.
+    const oneTap = flag.sure !== undefined && actions.includes("block");
+    if (oneTap) {
+      rows.push([
+        this.#deps.button("⛔ Report and block", `s:${flag.id}:y:k`),
+        this.#deps.button("Block only", `s:${flag.id}:y:o`),
+      ]);
+      actions = actions.filter((kind) => kind !== "block");
+    }
     const notSpam = this.#deps.button("✅ Not spam", `s:${flag.id}:h`);
-    if (flag.state === "spam") {
+    // An automatic block under way: its outcome comes first, then Not spam and Unblock.
+    const autoPending = flag.sure === "auto" && this.#peerPending.has(flag.id);
+    if (
+      !autoPending &&
+      (flag.state === "spam" || (flag.state === "open" && (oneTap || flag.sure === "auto")))
+    ) {
       rows.push([notSpam]);
-    } else if (flag.state === "open") {
+    } else if (!autoPending && flag.state === "open") {
       rows.push([notSpam, this.#deps.button("🚫 Spam", `s:${flag.id}:s`)]);
     }
-    const actions = flag.state === "ham" ? [] : this.#open(flag);
     if (actions.length > 0) {
       rows.push(
         actions.map((kind) =>
@@ -932,11 +1162,17 @@ export class SpamLabels {
         ),
       );
     }
-    const undo = (["ban", "mute"] as const).filter((kind) => flag.done?.[kind] !== undefined);
+    const undo = (["ban", "mute", "block"] as const).filter(
+      (kind) =>
+        flag.done?.[kind] !== undefined && !(kind === "block" && this.#peerPending.has(flag.id)),
+    );
     if (undo.length > 0) {
       rows.push(
         undo.map((kind) =>
-          this.#deps.button(`↩️ Undo ${kind}`, `s:${flag.id}:u:${ACTION_LETTER[kind]}`),
+          this.#deps.button(
+            kind === "block" ? "↩️ Unblock" : `↩️ Undo ${kind}`,
+            `s:${flag.id}:u:${ACTION_LETTER[kind]}`,
+          ),
         ),
       );
     }
@@ -965,12 +1201,19 @@ export class SpamLabels {
 
   /**
    * A press on a flag (`s:<flag>:h|s` a label; `s:<flag>:a|y|u:<action>` an action asked for,
-   * confirmed or undone; `s:<flag>:n` a cancel) or on a reset's confirmation (`s:reset:<token>`).
+   * confirmed or undone; `s:<flag>:n` a cancel), on a reset's confirmation (`s:reset:<token>`),
+   * or on the offer of the senders marked spam earlier (`s:past`).
    */
   async onPress(press: ButtonPress): Promise<ButtonAnswer | undefined> {
     const reset = /^s:reset:([A-Za-z0-9_-]{1,16})$/.exec(press.data);
     if (reset !== null) {
       return this.#resetPress(press, reset[1] as string);
+    }
+    if (press.data === "s:past") {
+      if (press.user.id !== this.#deps.ownerId) {
+        return { toast: "Only the bot's owner can do this." };
+      }
+      return { toast: "Done.", edit: { text: await this.flagPast() } };
     }
     const match = /^s:([A-Za-z0-9_-]{1,16}):(h|s|n|[ayu]:[dbmrk]|y:o)$/.exec(press.data);
     if (match === null) {
@@ -1001,7 +1244,7 @@ export class SpamLabels {
           : this.#confirmPress(flag, press, kind);
       default:
         return kind === "block"
-          ? { toast: "There is nothing to undo.", edit: { buttons: this.#buttons(flag) } }
+          ? this.#unblockPress(flag, press)
           : this.#undoPress(flag, press, kind);
     }
   }
@@ -1064,12 +1307,26 @@ export class SpamLabels {
     if (flag.state === label && (source === "admin" || flag.by === "owner")) {
       return { toast: `Already labelled ${label === "ham" ? "not spam" : "spam"}.` };
     }
+    if (flag.sure === "auto" && this.#peerPending.has(flag.id)) {
+      return { toast: "Wait for the block under way, then press again." };
+    }
     if (!this.#label(flag, label, source, press.user.id)) {
       return { toast: "The owner's label stands." };
     }
     this.#save(flag);
+    // Not spam on a sender blocked through a flag unblocks them too (the report stays).
+    const unblocking =
+      label === "ham" && flag.done?.block !== undefined && !this.#peerPending.has(flag.id);
+    if (unblocking) {
+      this.#unblock(flag, press);
+    }
     return {
-      toast: label === "ham" ? "Labelled not spam." : "Labelled spam.",
+      toast:
+        label === "ham"
+          ? unblocking
+            ? "Labelled not spam; unblocking…"
+            : "Labelled not spam."
+          : "Labelled spam.",
       edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
     };
   }
@@ -1216,7 +1473,10 @@ export class SpamLabels {
    * the messages are labelled spam as the owner's, as 🚫 would.
    */
   async #blockPress(flag: StoredFlag, press: ButtonPress, report: boolean): Promise<ButtonAnswer> {
-    if (flag.confirm !== "block" || this.#peerPending.has(flag.id)) {
+    // A sure flag's ⛔ needs no question: the flag asks it, and one press answers.
+    const oneTap =
+      flag.sure !== undefined && flag.state !== "ham" && this.#open(flag).includes("block");
+    if ((flag.confirm !== "block" && !oneTap) || this.#peerPending.has(flag.id)) {
       return { toast: "This was already answered.", edit: { buttons: this.#buttons(flag) } };
     }
     const who = await this.#presser(flag, press, "block");
@@ -1228,21 +1488,43 @@ export class SpamLabels {
       return { toast: "Blocking and reporting need the envoy, which this bot can't reach." };
     }
     delete flag.confirm;
-    this.#peerPending.set(flag.id, report);
+    const kind = report ? "report" : "block";
+    this.#peerPending.set(flag.id, kind);
     this.#save(flag);
     // The flag says it is under way before the request goes, so the outcome's edit comes after.
     await this.#editFlag(press.chatId, press.messageId, flag);
+    this.#envoyRequest(flag, press, report ? ["report-spam", "block"] : ["block"], (outcome) =>
+      this.#blocked(flag.id, press.user.id, kind, outcome),
+    );
+    return {
+      toast: report ? "Reporting and blocking through your login…" : "Blocking through your login…",
+    };
+  }
+
+  /**
+   * Asks the envoy for a press being handled (now: the switchboard takes the press only then),
+   * and hands its outcome on once it comes; a failure to hand it on is logged.
+   */
+  #envoyRequest(
+    flag: StoredFlag,
+    press: ButtonPress,
+    actions: EnvoyPeerAction["actions"],
+    then: (outcome: EnvoyPeerOutcome) => Promise<void>,
+  ): void {
+    const envoy = this.#deps.envoy;
     let pending: Promise<EnvoyPeerOutcome>;
     try {
-      // Asked now, while the press is being handled: the switchboard takes it only then.
+      if (envoy === undefined) {
+        throw new Error("blocking and reporting need the envoy, which this bot can't reach");
+      }
       pending = this.#deps.span(
         "spam action",
-        { "teleclaude.knowledge.spam.action": "block" },
+        { "teleclaude.knowledge.spam.action": actions.includes("unblock") ? "unblock" : "block" },
         () =>
           envoy.peerAction(press, {
             chatId: flag.chat,
             messageIds: flag.messages.map((message) => message.id),
-            actions: report ? ["report-spam", "block"] : ["block"],
+            actions,
           }),
       );
     } catch (error) {
@@ -1255,7 +1537,7 @@ export class SpamLabels {
           summary: (error as Error).message,
         }),
       )
-      .then((outcome) => this.#blocked(flag.id, press, report, outcome))
+      .then(then)
       .catch((error: unknown) =>
         this.#deps.log.warn(
           "knowledge.spam.block_failed",
@@ -1266,16 +1548,18 @@ export class SpamLabels {
           },
         ),
       );
-    return {
-      toast: report ? "Reporting and blocking through your login…" : "Blocking through your login…",
-    };
   }
 
-  /** A block and report's outcome, on its flag. */
+  /**
+   * A block and report's outcome, on its flag: the owner's press (`by`), or the bot's own for
+   * `sure-spam: auto` (none). Blocked, the sender is remembered as blocked through a flag; on the
+   * owner's press the messages are labelled spam as theirs. An automatic block that didn't block
+   * leaves the flag asking, with one press.
+   */
   async #blocked(
     id: string,
-    press: ButtonPress,
-    report: boolean,
+    by: number | undefined,
+    kind: "report" | "block",
     outcome: EnvoyPeerOutcome,
   ): Promise<void> {
     this.#peerPending.delete(id);
@@ -1283,12 +1567,14 @@ export class SpamLabels {
     if (flag === undefined) {
       return;
     }
+    const report = kind === "report";
     const who = this.#who(flag);
     const notes = flag.notes ?? [];
     let counted: string = outcome.status;
+    let didBlock = false;
     if (outcome.status === "refused" && outcome.login !== undefined) {
       // The owner's login can't act now: the button goes, and the flag says why.
-      flag.offered = (flag.offered ?? []).filter((kind) => kind !== "block");
+      flag.offered = (flag.offered ?? []).filter((each) => each !== "block");
       flag.lacking = [...(flag.lacking ?? []), `Block and report: ${outcome.summary}.`];
       notes.push(`⚠️ Block and report was not done: ${outcome.summary}.`);
     } else if (outcome.status === "refused") {
@@ -1300,11 +1586,13 @@ export class SpamLabels {
       const reported = results.find((result) => result.action === "report-spam");
       const blocked = results.find((result) => result.action === "block");
       const didReport = reported?.outcome === "done";
-      const didBlock = blocked?.outcome === "done";
+      didBlock = blocked?.outcome === "done";
       if (didBlock) {
         const done = flag.done ?? {};
         done.block = outcome.actionId ?? 0;
         flag.done = done;
+        this.#deps.storage.set(`${BLOCKED_PREFIX}${flag.chat}`, flag.id);
+        this.#deps.storage.delete(`${UNBLOCKED_PREFIX}${flag.chat}`);
       }
       if (didBlock && (didReport || !report)) {
         notes.push(didReport ? `⛔ Reported as spam and blocked: ${who}.` : `⛔ Blocked: ${who}.`);
@@ -1317,13 +1605,79 @@ export class SpamLabels {
       }
       counted = didBlock || didReport ? "done" : "failed";
       if ((didBlock || didReport) && flag.state !== "spam") {
-        this.#label(flag, "spam", "owner", press.user.id);
+        if (by === undefined) {
+          // The bot's own act: the model's labels stand, no label of the owner's is made up.
+          flag.state = "spam";
+        } else {
+          this.#label(flag, "spam", "owner", by);
+        }
       }
+    }
+    if (by === undefined && !didBlock) {
+      // Not blocked by itself: the notice becomes the question, one press.
+      flag.sure = "confirm";
     }
     flag.notes = notes;
     this.#save(flag);
-    this.#counted(flag, "block", counted, press);
-    await this.#editFlag(press.chatId, press.messageId, flag);
+    this.#counted(flag, "block", counted, by);
+    if (flag.flagMessage !== undefined) {
+      await this.#editFlag(flag.to.chat, flag.flagMessage, flag);
+    }
+  }
+
+  /** ↩️ Unblock: undoes a block done through the flag (a report can't be withdrawn). One press. */
+  async #unblockPress(flag: StoredFlag, press: ButtonPress): Promise<ButtonAnswer> {
+    if (flag.done?.block === undefined || this.#peerPending.has(flag.id)) {
+      return { toast: "There is nothing to undo.", edit: { buttons: this.#buttons(flag) } };
+    }
+    const who = await this.#presser(flag, press, "block");
+    if ("refused" in who) {
+      return who.refused;
+    }
+    this.#unblock(flag, press);
+    return {
+      toast: "Unblocking through your login…",
+      edit: { text: this.#render(flag), buttons: this.#buttons(flag) },
+    };
+  }
+
+  /** Starts an unblock for the owner's press being handled; its outcome edits the flag. */
+  #unblock(flag: StoredFlag, press: ButtonPress): void {
+    this.#peerPending.set(flag.id, "unblock");
+    this.#envoyRequest(flag, press, ["unblock"], (outcome) =>
+      this.#unblocked(flag.id, press.user.id, outcome),
+    );
+  }
+
+  /** An unblock's outcome, on its flag: the bot never blocks that sender by itself again. */
+  async #unblocked(id: string, by: number, outcome: EnvoyPeerOutcome): Promise<void> {
+    this.#peerPending.delete(id);
+    const flag = this.#load(id);
+    if (flag === undefined) {
+      return;
+    }
+    const notes = flag.notes ?? [];
+    const result = outcome.results?.find((each) => each.action === "unblock");
+    let counted: string = outcome.status;
+    if (outcome.status === "done" && result?.outcome === "done") {
+      const done = flag.done ?? {};
+      delete done.block;
+      flag.done = done;
+      this.#deps.storage.delete(`${BLOCKED_PREFIX}${flag.chat}`);
+      this.#deps.storage.set(`${UNBLOCKED_PREFIX}${flag.chat}`, this.#deps.now());
+      notes.push(`↩️ Unblocked: ${this.#who(flag)}. A report, if one was made, can't be withdrawn.`);
+    } else {
+      counted = outcome.status === "done" ? "failed" : outcome.status;
+      notes.push(
+        `⚠️ Unblocking failed: ${outcome.status === "done" ? stepWhy(result) : outcome.summary}.`,
+      );
+    }
+    flag.notes = notes;
+    this.#save(flag);
+    this.#counted(flag, "unblock", counted, by);
+    if (flag.flagMessage !== undefined) {
+      await this.#editFlag(flag.to.chat, flag.flagMessage, flag);
+    }
   }
 
   /** Edits a flag's message to its text and buttons now; a failure is logged. */
@@ -1444,18 +1798,20 @@ export class SpamLabels {
 
   #counted(
     flag: StoredFlag,
-    action: FlagAction | "undo",
+    action: FlagAction | "unblock" | "undo",
     outcome: string,
-    press: ButtonPress,
+    /** The presser (a press, or their id); none: the bot's own act (`sure-spam: auto`). */
+    by: ButtonPress | number | undefined,
     missing?: string,
   ): void {
+    const userId = typeof by === "object" ? by.user.id : by;
     this.#deps.metrics.actions.add(1, { action, outcome });
     this.#deps.log.info("knowledge.spam.action", "a flag's action was pressed", {
       chat_id: flag.chat,
       action,
       outcome,
-      by: press.user.id === this.#deps.ownerId ? "owner" : "admin",
-      user_id: press.user.id,
+      by: userId === undefined ? "auto" : userId === this.#deps.ownerId ? "owner" : "admin",
+      ...(userId !== undefined && { user_id: userId }),
       ...(missing !== undefined && { missing }),
     });
   }
@@ -1620,12 +1976,197 @@ export class SpamLabels {
     return ended;
   }
 
+  // ---- Senders marked spam earlier ---------------------------------------------
+
+  /**
+   * The secretary chats' senders marked spam earlier and not blocked through a flag
+   * (docs/knowledge.md#spam-filter, the past senders): a message of theirs the owner labelled
+   * spam, or the filter and the model both called spam (and nobody labelled not spam), among
+   * those {@link #mayAct} allows, and none whose flag offers ⛔ already or waits for the envoy.
+   * Their messages by chat, the latest last; or why there is no list.
+   */
+  #pastSenders(): Map<number, StoredSecretaryMessage[]> | string {
+    const project = this.#deps.secretaryProject();
+    if (project?.spam === undefined) {
+      return "No project screens the secretary chats.";
+    }
+    if (project.spam.actions.blockAndReport !== "ask") {
+      return "Block and report is off (actions.block-and-report).";
+    }
+    const read = this.#deps.secretary;
+    if (read === undefined) {
+      return "The bot keeps no record of your private chats (secretary mode).";
+    }
+    const found = new Map<number, StoredSecretaryMessage[]>();
+    let after: StoredSecretaryMessage["cursor"] | undefined;
+    for (;;) {
+      const page = read({ ...(after !== undefined && { after }), limit: PAGE });
+      for (const message of page) {
+        const mark = message.screen;
+        if (
+          message.outgoing ||
+          message.from.id !== message.chatId ||
+          mark === undefined ||
+          mark.label === "ham" ||
+          !(mark.label === "spam" || (mark.verdict === "spam" && mark.model === "spam"))
+        ) {
+          continue;
+        }
+        const list = found.get(message.chatId) ?? [];
+        list.push(message);
+        found.set(message.chatId, list);
+      }
+      if (page.length < PAGE) break;
+      after = page.at(-1)?.cursor;
+    }
+    for (const chat of [...found.keys()]) {
+      const flagId = this.#deps.storage.get(flagOfKey(true, chat, chat)) as string | undefined;
+      const flag = flagId === undefined ? undefined : this.#load(flagId);
+      const covered =
+        flag !== undefined &&
+        (this.#peerPending.has(flag.id) ||
+          flag.done?.block !== undefined ||
+          (flag.state !== "ham" && this.#open(flag).includes("block")));
+      if (covered || !this.#mayAct(chat)) {
+        found.delete(chat);
+      }
+    }
+    return found;
+  }
+
+  /** How many senders the past senders' list would flag now (0 when there is no list). */
+  pastCount(): number {
+    const senders = this.#pastSenders();
+    return typeof senders === "string" ? 0 : senders.size;
+  }
+
+  /**
+   * Flags the secretary chats' senders marked spam earlier and not blocked, one sure flag each
+   * (one press: ⛔ Report and block, Block only, ✅ Not spam), the latest first, at most
+   * {@link MAX_PAST} a run. Never automatic, whatever `sure-spam` says: the past is the owner's
+   * to press. What was done, in words.
+   */
+  async flagPast(): Promise<string> {
+    const senders = this.#pastSenders();
+    if (typeof senders === "string") {
+      return senders;
+    }
+    if (senders.size === 0) {
+      return "No sender in your secretary chats marked spam earlier is waiting to be blocked.";
+    }
+    let lacking: string | undefined;
+    try {
+      lacking =
+        this.#deps.envoy === undefined
+          ? "Block and report needs your own Telegram login through the envoy: /envoy."
+          : blockLacking(await this.#deps.envoy.status(), this.#deps.now());
+    } catch (error) {
+      lacking = `Block and report: your login's state could not be read (${(error as Error).message}).`;
+    }
+    if (lacking !== undefined) {
+      return `${senders.size} sender(s) marked spam earlier aren't blocked, but nothing was sent: ${lacking}`;
+    }
+    const project = this.#deps.secretaryProject() as ProjectConfig;
+    const latestFirst = [...senders.values()].sort(
+      (a, b) => (b.at(-1)?.at ?? 0) - (a.at(-1)?.at ?? 0),
+    );
+    let sent = 0;
+    for (const messages of latestFirst.slice(0, MAX_PAST)) {
+      const subjects = messages
+        .slice(-MAX_FLAG_MESSAGES)
+        .map((message) => ({ message, subject: this.#deps.storedSubject(message, true) }))
+        .filter(
+          (each): each is { message: StoredSecretaryMessage; subject: SpamSubject } =>
+            each.subject !== undefined,
+        );
+      const last = subjects.at(-1);
+      if (last === undefined) {
+        continue;
+      }
+      const subject = last.subject;
+      const flag: StoredFlag = {
+        id: randomBytes(6).toString("base64url"),
+        project: project.name,
+        secretary: true,
+        chat: subject.chat,
+        sender: subject.sender,
+        context: subject.context,
+        to: { chat: this.#deps.ownerId },
+        reason: "agreement",
+        messages: subjects.map(
+          ({ message, subject: s }): FlaggedMessage => ({
+            id: s.message,
+            at: s.at,
+            hashes: s.hashes,
+            verdict: s.verdict,
+            score: s.score,
+            model: message.screen?.model ?? "spam",
+            confidence: 1,
+          }),
+        ),
+        count: subjects.length,
+        excerpt: cut(last.message.note?.transcript ?? last.message.text, EXCERPT),
+        state: "open",
+        at: this.#deps.now(),
+        sure: "confirm",
+        past: true,
+        ...(subject.name !== undefined && { name: subject.name }),
+        ...(subject.username !== undefined && { username: subject.username }),
+        ...(subject.chatUsername !== undefined && { chatUsername: subject.chatUsername }),
+        ...(await this.#offers(project, subject)),
+      };
+      if (await this.#sendFlag(project.name, flag)) {
+        sent += 1;
+      }
+    }
+    const more = senders.size - Math.min(senders.size, MAX_PAST);
+    this.#deps.log.info("knowledge.spam.past_flagged", "senders marked spam earlier were flagged", {
+      flagged: sent,
+      more,
+    });
+    return (
+      `Sent ${sent} flag(s) for senders in your secretary chats marked spam earlier and not blocked: ` +
+      "each reports and blocks on one press." +
+      (more > 0 ? ` ${more} more: run it again once you've answered these.` : "")
+    );
+  }
+
+  /**
+   * `sure-spam` turned on (from `off`): when senders marked spam earlier aren't blocked, the
+   * owner is told, silently, with a button that lists them. Nothing is done to them unpressed.
+   */
+  async sureSpamTurnedOn(): Promise<void> {
+    const count = this.pastCount();
+    if (count === 0) {
+      return;
+    }
+    const text =
+      `🛡 sure-spam is on. ${count} sender(s) in your secretary chats were marked spam before and aren't blocked; ` +
+      "nothing is done to them by itself. Flag them to report and block them, one press each?";
+    this.#deps.own(text);
+    try {
+      await this.#deps.send(this.#deps.ownerId, text, {
+        silent: true,
+        buttons: [[this.#deps.button("⛔ Flag them", "s:past")]],
+      });
+    } catch (error) {
+      this.#deps.log.warn(
+        "knowledge.spam.flag_failed",
+        "the past senders' note could not be sent",
+        {
+          error: (error as Error).message,
+        },
+      );
+    }
+  }
+
   // ---- /concerns spam ---------------------------------------------------------
 
   /**
    * `/concerns spam`: the Spam page of each screening project (or one named); `label <chat>
    * <sender> spam|ham` labels a sender's stored messages in a chat (in a secretary chat, the other
-   * side's: `secretary:<chat>`); `forget <chat>` takes a chat's labels out; `reset` drops the
+   * side's: `secretary:<chat>`); `forget <chat>` takes a chat's labels out; `past` flags the
+   * secretary chats' senders marked spam earlier and not blocked ({@link flagPast}); `reset` drops the
    * classifier and its labels, after a confirmation. The owner's only (the command is).
    */
   async command(
@@ -1633,6 +2174,10 @@ export class SpamLabels {
     reply: (text: string, buttons?: ExtensionButton[][]) => Promise<void>,
   ): Promise<void> {
     const verb = words[0]?.toLowerCase();
+    if (verb === "past" && words.length === 1) {
+      await reply(await this.flagPast());
+      return;
+    }
     if (verb === "label") {
       await reply(this.#labelCommand(words.slice(1)));
       return;
@@ -1668,7 +2213,7 @@ export class SpamLabels {
     const named = verb === undefined ? undefined : this.#deps.project(words[0] as string);
     if (verb !== undefined && named === undefined) {
       await reply(
-        "Usage: /concerns spam [project], /concerns spam label <chat> <sender> spam|ham, /concerns spam forget <chat>, /concerns spam reset",
+        "Usage: /concerns spam [project], /concerns spam label <chat> <sender> spam|ham, /concerns spam forget <chat>, /concerns spam past, /concerns spam reset",
       );
       return;
     }

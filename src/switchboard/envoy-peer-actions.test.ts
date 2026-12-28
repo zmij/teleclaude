@@ -259,3 +259,80 @@ describe("a block and report through the envoy", () => {
     expect(h.finished[0]?.status).toBe("failed");
   });
 });
+
+describe("an automatic report and block (sure-spam: auto)", () => {
+  const reportAndBlock = { chatId: SPAMMER, messageIds: [7], actions: ["report-spam", "block"] };
+
+  it("sends one request without a press, for the owner, recorded as automatic", async () => {
+    const h = harness({ hasAccess: () => false });
+    const outcome = h.actions.auto("knowledge", reportAndBlock);
+    await sentThen(h);
+    expect(h.sent).toEqual([
+      {
+        account: "me",
+        event: {
+          type: "envoy-peer-action",
+          account: "me",
+          request: "req-1",
+          chatId: SPAMMER,
+          actions: ["report-spam", "block"],
+          username: "spammer",
+          by: { press: "auto-req-1", userId: OWNER },
+        },
+      },
+    ]);
+    expect(h.records).toEqual([{ chatId: SPAMMER, kind: "envoy-peer-action", status: "running" }]);
+    h.actions.answered("me", "req-1", [
+      { action: "report-spam", outcome: "done" },
+      { action: "block", outcome: "done" },
+    ]);
+    expect((await outcome).status).toBe("done");
+  });
+
+  it("never takes someone with access, or whose access can't be told", async () => {
+    const withAccess = harness({ hasAccess: (userId) => userId === SPAMMER });
+    expect(await withAccess.actions.auto("knowledge", reportAndBlock)).toMatchObject({
+      status: "refused",
+      summary: "someone with access to the bot is never blocked without your press",
+    });
+    const unknown = harness();
+    expect((await unknown.actions.auto("knowledge", reportAndBlock)).status).toBe("refused");
+    expect([...withAccess.sent, ...unknown.sent]).toEqual([]);
+  });
+
+  it("only reports and blocks: never deletes the chat or unblocks by itself", async () => {
+    const h = harness({ hasAccess: () => false });
+    for (const actions of [["delete-history"], ["unblock"], ["block", "delete-history"]]) {
+      expect(
+        await h.actions.auto("knowledge", { chatId: SPAMMER, messageIds: [7], actions }),
+      ).toMatchObject({
+        status: "refused",
+        summary: "only a report and a block are ever done without the owner's press",
+      });
+    }
+    expect(h.sent).toEqual([]);
+  });
+
+  it("checks the chat, the messages and the login as for a press", async () => {
+    const owner = harness({ hasAccess: () => false });
+    expect(
+      (await owner.actions.auto("knowledge", { ...reportAndBlock, chatId: OWNER })).summary,
+    ).toBe("the bot and its owner are never blocked or reported");
+    const notTheirs = harness({ hasAccess: () => false });
+    notTheirs.set.recorded = new Map([
+      [7, { incoming: false, fromId: OWNER, date: 1, deleted: false }],
+    ]);
+    expect((await notTheirs.actions.auto("knowledge", reportAndBlock)).status).toBe("refused");
+    const flood = harness({ hasAccess: () => false });
+    flood.set.link = {
+      linked: true,
+      state: { state: "flood-wait", until: NOW + 60_000 },
+      userId: OWNER,
+    };
+    expect(await flood.actions.auto("knowledge", reportAndBlock)).toMatchObject({
+      status: "refused",
+      login: "flood-wait",
+    });
+    expect([...owner.sent, ...notTheirs.sent, ...flood.sent]).toEqual([]);
+  });
+});

@@ -337,7 +337,8 @@ stands. Without such a project, nothing follows.
 
 A spam flag on a [secretary chat](secretary.md#spam) offers ⛔ Block and report when the knowledge
 extension's `actions.block-and-report` is `ask` (its default) and the bot's account is logged in
-as you. Your second press, Report and block or Block only, has the envoy:
+as you. Your second press (the first, on a sure-spam flag), Report and block or Block only, has
+the envoy:
 
 1. **Report** the person as spam: it asks Telegram what the chat offers
    (`messages.getPeerSettings`) and uses `messages.reportSpam` where Telegram offers a spam
@@ -349,6 +350,15 @@ It never deletes the chat, and does nothing without your press: no tool, session
 ask for it, and the switchboard takes only your own press on the flag, within five minutes, once.
 Only a private chat with a person whose messages the flag is about.
 
+The one exception is yours to turn on: with `actions.sure-spam: auto`
+([Sure spam in secretary chats](knowledge.md#sure-spam-in-secretary-chats)), a secretary chat's
+sender the filter and the model agree is spam is reported and blocked without a press, and you
+are told after, with ↩️ Unblock. The switchboard takes such a request only for a report and a
+block (never deleting the chat or unblocking), never for you, the bot or anyone with access to
+it, and checks the chat, the messages and your login as for a press. In the audit log its press
+is `auto-<request>`, by you; in the admin tools' record it is marked automatic. With
+`sure-spam: confirm` the flag's ⛔ takes one press instead of two.
+
 - **The person's peer** comes from the session's storage, as for the backfill: a chat your login
   has never seen fails, and the flag says to open it in your Telegram app and press again. Where
   secretary mode's record has the person's username, the envoy looks it up once
@@ -358,8 +368,9 @@ Only a private chat with a person whose messages the flag is about.
 - **Recorded:** each call is a line in `audit.jsonl` (the method, the chat, the outcome or
   Telegram's error code, the press it came from); the request is recorded with the
   [admin tools'](admin.md) actions too.
-- **Undoing:** a block can be undone in Telegram (Settings, Privacy and Security, Blocked users); a
-  report can't be withdrawn.
+- **Undoing:** a block can be undone from the flag (↩️ Unblock, or ✅ Not spam, through your
+  login) or in Telegram (Settings, Privacy and Security, Blocked users); a report can't be
+  withdrawn.
 
 ## Running
 

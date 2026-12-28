@@ -72,6 +72,12 @@ export interface ConcernsDialogueDeps {
    */
   spamPage?: (project: string) => string | undefined;
   /**
+   * The secretary chats' senders marked spam earlier and not blocked: whether the Spam page
+   * offers them (the project collecting secretary chats, with block and report on), and flagging
+   * them on the owner's press (one sure flag each), its outcome in words.
+   */
+  spamPast?: { offered: (project: string) => boolean; run: () => Promise<string> };
+  /**
    * A project's concern watches, as plain text (docs/knowledge.md#concern-watches): holder,
    * query, last fired. None: watches aren't kept.
    */
@@ -285,7 +291,21 @@ export function concernsDialogue(
           page === undefined
             ? `${head("Spam")}\n\n<i>Project ${esc(project)} doesn't screen for spam.</i>`
             : esc(page),
-        rows: [[{ text: "↻ Refresh", run: () => {} }]],
+        rows: [
+          [
+            ...(page !== undefined && deps.spamPast?.offered(project) === true
+              ? [
+                  {
+                    text: "⛔ Spam senders not blocked",
+                    run: async (c: FormContext<ConcernsState>) => {
+                      c.note(await (deps.spamPast as NonNullable<typeof deps.spamPast>).run());
+                    },
+                  },
+                ]
+              : []),
+            { text: "↻ Refresh", run: () => {} },
+          ],
+        ],
       };
     },
 
