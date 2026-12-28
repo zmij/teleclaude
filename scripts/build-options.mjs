@@ -40,6 +40,9 @@ export const buildOptions = {
   // once our own code uses the global), and node-fetch, under grammY, accepts a signal only by its
   // constructor's name, so every Telegram call failed.
   keepNames: true,
+  // grammY's node-fetch 2 (through whatwg-url and tr46) requires node's own punycode, which node
+  // deprecates with a warning at every start; the userland package is the same code.
+  alias: { punycode: "punycode/" },
   // Bundled CommonJS dependencies (such as yaml) call require(); give ESM output one.
   banner: {
     js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',

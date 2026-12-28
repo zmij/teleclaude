@@ -2645,8 +2645,6 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
         process.stderr.write("teleclaude setup asks questions: run it in a terminal\n");
         return 2;
       }
-      // grammY's fetch loads node's deprecated punycode: no warning for the person at the terminal.
-      process.noDeprecation = true;
       return setup(parsed.setup, await setupDeps(tracer));
     case "proxy":
       return proxy(parsed.action, parsed.dryRun, proxyDeps());
@@ -2721,8 +2719,6 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
       // Its environment passes on the span it was started for, if any (TRACEPARENT).
       return runEnvoyCommand(parsed.args);
     case "switchboard":
-      // grammY's fetch loads node's deprecated punycode: no warning in the service's log.
-      process.noDeprecation = true;
       return runSwitchboard(parsed.bot);
     case "migrate":
       return migrate(parsed.migrate, migrateDeps());
