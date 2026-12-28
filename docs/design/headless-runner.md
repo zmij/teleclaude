@@ -119,6 +119,7 @@ owner's private chat becomes the session's terminal:
 | owner's `/stop`                      | interrupt the turn                                                                                      |
 | owner's harness commands             | `/reload_plugins`, `/reload_skills` to claude; `/plugin` run by the runner ([below](#harness-commands)) |
 | owner's `/h_<name>`                  | Claude Code's command or skill `/<name>` to claude ([below](#harness-commands))                         |
+| owner's `!<command>`                 | run by the runner in the session's folder; recorded for claude ([below](#shell-commands))               |
 
 **How it is built** (phase 2, first part). The runner links to the bot's switchboard as a client of
 its own and sends `runner` with the session's id once claude reports it. From then on, while that
@@ -683,6 +684,42 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   runners, each name once, in the order they linked. Telegram's menu holds 100 commands: what
   doesn't fit is cut from the end, so the last `h_` commands go first, a backstop now that the list is curated (`runnerMenu` in
   `src/switchboard/app.ts`). They leave the menu with their runner.
+
+## Shell commands
+
+Claude Code's interactive `!` (bash mode), in a runner session's chat (`src/runner/shell.ts`).
+The owner's message that starts with `!` (no command, no media) is a shell command; the runner
+runs it itself, never the model:
+
+- **Where and how:** `$SHELL -c <text>` (the runner's `--shell`, else its own `SHELL`, else
+  `/bin/sh`), the text as the single argument after `-c`, never put into another command line. It
+  runs in the session's folder, with the environment the session's harness gets (the runner's own,
+  the session's variables on top, `TELECLAUDE_*` as the supervisor sets them; a custody plan's
+  token stays the harness's alone), stdin closed, in a process group of its own. The same for
+  Claude Code and Codex sessions.
+- **Owner only:** `mayRunShell` (the access the switchboard reports with the message is `owner`),
+  the one check to widen later. Anyone else's `!` is answered "Only the bot's owner may run shell
+  commands here." and nothing runs; the log says a command was refused, never which.
+- **Beside the turns:** it runs while a turn runs, like a second terminal, and starts no turn.
+  Its message (silent) shows it running, its latest output's tail refreshed every 3 s, with ⏹ Kill
+  (owner-only, as every runner button): SIGTERM to its group, pressed again SIGKILL. No time limit.
+  A stop or restart of the runner (`hold`) kills those still running.
+- **Its output:** the message becomes the output (terminal escapes stripped) in a `<pre>` block
+  with the exit code (or the signal) and how long it ran. Past 3500 characters the message shows
+  the tail and the whole output goes as a document (uploaded as contents, so it works where the
+  switchboard can't read the runner's files), up to Telegram's 50 MB.
+- **Into the context**, as Claude Code records its `!`: the command and its output go with the
+  owner's next message to the session, ahead of it, as
+  `<bash-input>…</bash-input>` and `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>`
+  (each stream's first 30000 characters, Claude Code's own default; a non-zero exit or a kill is
+  added to stderr). Not ahead of a command for claude (`/…`), and kept in memory only: a restart
+  of the runner drops records not yet sent.
+- **The log** has a line that a command started and how it ended (exit, duration), never its text
+  or output.
+- **Sandboxes:** a sandbox runner's sessions (docs/design/sandboxes.md) have no runner terminal:
+  their messages reach them through the plugin, so `!` there is an ordinary message for the
+  session, not run by the runner. A Codex session's own sandbox (`workspace-write`) binds the
+  model's commands, not the owner's, as with Codex's and Claude Code's own `!`.
 
 ## Session control
 

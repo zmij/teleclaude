@@ -190,6 +190,7 @@ import { settings } from "./settings.js";
 import { type SetupDeps, setup, tracedSetupTelegram } from "./setup.js";
 import { botApi, claudeTrusts, createPrivate, terminalIO } from "./setup-system.js";
 import { join, type ShareDeps, share } from "./share.js";
+import { shellEnv, spawnShell } from "./shell.js";
 import { controlSpawn, listSpawns, type SpawnControlDeps } from "./spawn-control.js";
 import { answerSpawnQuery } from "./spawn-query.js";
 import {
@@ -2110,6 +2111,21 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       ...(adapter.processes !== undefined && { processes: adapter.processes() }),
       cancelJob: (job) => Promise.resolve(common.modelCalls.cancel(job)),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
+      // The owner's `!` commands: in the session's folder, with the environment its harness
+      // gets (the plan's token aside, which is the harness's alone), through its SHELL.
+      shell: spawnShell({
+        shell: common.shell ?? process.env.SHELL ?? "/bin/sh",
+        cwd: spec.cwd,
+        env: shellEnv(process.env, {
+          ...spec.env,
+          ...spec.ownEnv,
+          [SPAWN_ID_ENV]: spec.ownEnv?.[SPAWN_ID_ENV] ?? spec.env?.[SPAWN_ID_ENV],
+          ...(common.shell !== undefined && { SHELL: common.shell }),
+          ...(common.bot !== undefined && { TELECLAUDE_BOT: common.bot }),
+          TELECLAUDE_NAME: spec.name,
+          TELECLAUDE_RUNNER: "1",
+        }),
+      }),
       ...(readBudget !== undefined && { readBudget }),
       ...(readLimits !== undefined && { readLimits }),
       ...(onPlans &&

@@ -812,6 +812,17 @@ Under the runner, your private chat with the bot is the session's terminal:
   (`needs_action`) is flagged at once, with a notification: "❗ Needs you: …". `/brief` shows the
   setting; `/brief off` stops them; your choice is kept for the session across restarts and wins
   over the config.
+- **Shell commands**: a message that starts with `!` (`!git status`) is a shell command, as in
+  Claude Code's own `!` mode. The runner runs it itself, not the model, in the session's folder
+  with the session's environment, through its `SHELL` (`$SHELL -c`); it starts no turn. A message
+  shows it running with ⏹ Kill (pressed again, it kills by force), then its output in a code block
+  with the exit code; output past what one message holds goes as a file, its tail in the message.
+  The command and its output go to the session with your next message, as Claude Code's `!`
+  records them, so you can ask about them. Commands run beside the session's turns, like a second
+  terminal, with no time limit; a stop or restart of the runner kills those still running. Only
+  the bot's owner may run them; anyone else's `!` is refused and nothing runs. A bare `!` says how
+  to use it. The log notes that a command ran, its exit and how long it took, never its text or
+  output.
 - **Questions** the session asks (AskUserQuestion) come as a message with a button per option:
   press one, or just type your own answer (a voice note works too); your next message while a
   question waits is its answer. The message then shows what you answered. `/stop` cancels it.

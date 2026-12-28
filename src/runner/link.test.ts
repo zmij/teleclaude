@@ -50,6 +50,9 @@ class FakeConnection implements LinkConnection {
         queue: { released: body.messages.filter((ref) => ref.messageId !== 13) },
       } as Reply;
     }
+    if (body.type === "upload") {
+      return { transfer: { id: "up1", size: body.data.length } };
+    }
     if (body.type === "transcribe") {
       return { transcript: { text: `said in chat ${this.place.chatId}` } } as Reply;
     }
@@ -189,6 +192,31 @@ describe("SwitchboardLink", () => {
       messageId: 2,
       text: "done",
     });
+    controller.abort();
+    await running;
+  });
+
+  it("sends a file as contents to the owner's chat (a shell command's output)", async () => {
+    const { link, connections, controller, running } = setup({ chatId: 7, threadId: 9 });
+    link.setSession("s1");
+    expect(await link.sendFile("shell-1.txt", Buffer.from("output"), "$ ls")).toBe(true);
+    expect(connections[0]?.requests.slice(1)).toEqual([
+      {
+        type: "upload",
+        sessionId: "s1",
+        name: "shell-1.txt",
+        data: Buffer.from("output").toString("base64"),
+      },
+      {
+        type: "send-media",
+        sessionId: "s1",
+        files: [{ upload: "up1", kind: "document" }],
+        caption: "$ ls",
+        chatId: 7,
+        threadId: 9,
+        silent: true,
+      },
+    ]);
     controller.abort();
     await running;
   });

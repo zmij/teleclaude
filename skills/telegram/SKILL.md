@@ -310,7 +310,10 @@ shows) is the runner's too, and takes effect at once, and so is `/brief on|off` 
 work in your topic). For a brief the runner itself writes `/recap` to you when you go idle: that
 `/recap` is the runner's, not the owner's message, and your answer goes to the owner's brief, not
 to the chat as a reply. The owner's `/h_<name>` is Claude Code's command or your
-skill `<name>`: it reaches you as `/<name>`, as if typed in a terminal.
+skill `<name>`: it reaches you as `/<name>`, as if typed in a terminal. The owner's `!<command>`
+is run by the runner in your folder, as Claude Code's `!` mode: the owner sees its output, and it
+reaches you with their next message as `<bash-input>` and `<bash-stdout>`/`<bash-stderr>` blocks.
+Read them as context the owner gave you; don't answer them unless their message asks.
 
 ## On another OS user's switchboard
 

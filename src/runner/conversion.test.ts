@@ -59,6 +59,7 @@ import { MAX_QUEUED } from "./input.js";
 import type { KillOutcome } from "./processes.js";
 import { FRESH_LIMITS_MS, MAX_SUSPECT_RETRIES, SUSPECT_RETRY_MS } from "./refusals.js";
 import type { MenuEntry } from "./session-commands.js";
+import { SHELL_REFUSED, SHELL_UNAVAILABLE, type ShellExit, type ShellSpawn } from "./shell.js";
 import { STALL_CHECK_MS } from "./stall.js";
 
 /** Telegram, recorded. */
@@ -175,7 +176,7 @@ function setup(
   plugins?: PluginCli,
   readBudget?: () => Promise<BudgetFact | undefined>,
   provider?: string,
-  deps: Pick<ConversionDeps, "readLimits"> = {},
+  deps: Pick<ConversionDeps, "readLimits" | "shell"> = {},
 ) {
   const out = new FakeOut();
   const clock = new Clock();
@@ -4410,5 +4411,102 @@ describe("Conversation stall checks of subagents run in the background", () => {
     await conversation.settled();
     expect(stdin.at(-1)).toBe(interruptLine("teleclaude-stop-1"));
     expect(out.edits.at(-1)?.text).toBe("⏹ Stopping the background work.");
+  });
+});
+
+describe("Conversation: the owner's ! shell commands", () => {
+  /** A spawn that records commands; each ends when the test says. */
+  function fakeShell() {
+    const runs: {
+      command: string;
+      write: (stream: "stdout" | "stderr", chunk: string) => void;
+      exit: (exit: ShellExit) => void;
+      kills: string[];
+    }[] = [];
+    const shell: ShellSpawn = (command, write) => {
+      let exit: (value: ShellExit) => void = () => {};
+      const done = new Promise<ShellExit>((resolve) => {
+        exit = resolve;
+      });
+      const run = {
+        command,
+        write,
+        exit: (value: ShellExit) => exit(value),
+        kills: [] as string[],
+      };
+      runs.push(run);
+      return { kill: (signal) => run.kills.push(signal), done };
+    };
+    return { shell, runs };
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const withShell = (shell: ShellSpawn) =>
+    setup("line", false, undefined, undefined, undefined, { shell });
+
+  it("runs the owner's command, not claude, and its record goes with the next message", async () => {
+    const { shell, runs } = fakeShell();
+    const { out, stdin, conversation } = withShell(shell);
+    await conversation.onOwnerMessage(owner("!echo hi"));
+    expect(runs.map((run) => run.command)).toEqual(["echo hi"]);
+    runs[0]?.write("stdout", "hi\n");
+    runs[0]?.exit({ code: 0, signal: null });
+    await tick();
+    await conversation.settled();
+    // No turn of its own.
+    expect(stdin).toEqual([]);
+    expect(out.edits.at(-1)?.text).toBe(
+      "<b>$</b> <code>echo hi</code>\n<pre>hi</pre>\n✅ exit 0 · 0 s",
+    );
+    await conversation.onOwnerMessage(owner("what did it say?"));
+    expect(stdin).toEqual([
+      userLine(
+        "<bash-input>echo hi</bash-input>\n<bash-stdout>hi\n</bash-stdout><bash-stderr></bash-stderr>\nwhat did it say?",
+      ),
+    ]);
+    // Once only.
+    feed(conversation, result());
+    await conversation.onOwnerMessage(owner("and now?"));
+    expect(stdin.at(-1)).toBe(userLine("and now?"));
+  });
+
+  it("runs while a turn runs, and kills on the owner's press", async () => {
+    const { shell, runs } = fakeShell();
+    const { out, stdin, conversation } = withShell(shell);
+    await conversation.onOwnerMessage(owner("work"));
+    await conversation.onOwnerMessage(owner("!sleep 100"));
+    await conversation.settled();
+    expect(stdin).toEqual([userLine("work")]);
+    expect(runs.map((run) => run.command)).toEqual(["sleep 100"]);
+    const running = out.sent.find((m) => m.text.includes("sleep 100"));
+    expect(running?.buttons).toEqual([[{ text: "⏹ Kill", label: "shell:1:kill" }]]);
+    conversation.onButtonPress(press(running?.id ?? 0, "shell:1:kill"));
+    expect(runs[0]?.kills).toEqual(["SIGTERM"]);
+  });
+
+  it("refuses anyone but the owner, and runs nothing", async () => {
+    const { shell, runs } = fakeShell();
+    const { out, stdin, logs, conversation } = withShell(shell);
+    await conversation.onOwnerMessage(owner("!rm -rf ~", { from: { id: 8, access: "dm" } }));
+    await conversation.settled();
+    expect(runs).toEqual([]);
+    expect(stdin).toEqual([]);
+    expect(out.sent.map((m) => m.text)).toEqual([SHELL_REFUSED]);
+    expect(logs.join("\n")).not.toContain("rm -rf");
+  });
+
+  it("refuses where the session can't run commands", async () => {
+    const { out, stdin, conversation } = setup();
+    await conversation.onOwnerMessage(owner("!ls"));
+    await conversation.settled();
+    expect(stdin).toEqual([]);
+    expect(out.sent.map((m) => m.text)).toEqual([SHELL_UNAVAILABLE]);
+  });
+
+  it("leaves a ! that doesn't start the message to the session", async () => {
+    const { shell, runs } = fakeShell();
+    const { stdin, conversation } = withShell(shell);
+    await conversation.onOwnerMessage(owner("not !this"));
+    expect(runs).toEqual([]);
+    expect(stdin).toEqual([userLine("not !this")]);
   });
 });
