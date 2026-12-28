@@ -24,6 +24,7 @@ import {
   systemdUnitPath,
   UNIT_MARKER_KEY,
 } from "../shared/switchboard-service.js";
+import { DEFAULT_STOP_TIMEOUT_MS, KILL_GRACE_MS } from "./supervisor.js";
 
 export {
   launchdLabel,
@@ -37,7 +38,12 @@ export {
 };
 
 export const SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"] as const;
-export type ServiceAction = (typeof SERVICE_ACTIONS)[number];
+/**
+ * `launchd-reload <name>`, hidden: the bootout, bootstrap and kickstart of an installed agent,
+ * run by a detached process when `install` runs inside the agent it replaces.
+ */
+export const LAUNCHD_RELOAD = "launchd-reload";
+export type ServiceAction = (typeof SERVICE_ACTIONS)[number] | typeof LAUNCHD_RELOAD;
 
 export interface ServiceArgs {
   action: ServiceAction;
@@ -51,6 +57,13 @@ export interface ServiceArgs {
   bot?: string;
   /** --path: the service's PATH as given, instead of the one made here. */
   path?: string;
+  /**
+   * --stop-timeout: seconds the runner lets the current turn finish when stopped (`teleclaude
+   * run --stop-timeout`); the service manager waits that long, and a margin, before killing it.
+   */
+  stopTimeout?: number;
+  /** launchd-reload's --wait: seconds the old agent may take to go. */
+  waitSec?: number;
   /** --remote-control: run `claude remote-control` instead of the runner. */
   remoteControl: boolean;
   /**
@@ -93,6 +106,46 @@ export interface ServiceSpec {
   killMainOnly?: boolean;
   /** macOS: the log files. */
   logs?: { out: string; err: string };
+  /**
+   * Seconds the service manager waits for it to exit after SIGTERM before it kills it
+   * (`ExitTimeOut`, `TimeoutStopSec=`); the manager's default when unset.
+   */
+  exitTimeoutSec?: number;
+}
+
+/**
+ * Seconds the runner takes to exit, past the turn's stop timeout and the grace claude then
+ * gets before SIGKILL: the runner's own shutdown (its state written, the link closed).
+ */
+export const RUNNER_EXIT_MARGIN_SEC = 10;
+
+/**
+ * How long a runner may take to stop: the stop timeout (`--stop-timeout`, else the runner's
+ * default), the grace claude gets after it, and the runner's own exit.
+ */
+export function runnerExitTimeoutSec(stopTimeoutSec?: number): number {
+  const stop = stopTimeoutSec ?? DEFAULT_STOP_TIMEOUT_MS / 1000;
+  return Math.ceil(stop + KILL_GRACE_MS / 1000 + RUNNER_EXIT_MARGIN_SEC);
+}
+
+/** The `--stop-timeout` a service's runner command gives (before claude's `--`), if any. */
+export function stopTimeoutOf(argv: readonly string[]): number | undefined {
+  const end = argv.indexOf("--");
+  const own = end === -1 ? argv : argv.slice(0, end);
+  for (let index = 0; index < own.length; index++) {
+    const arg = own[index] as string;
+    const value =
+      arg === "--stop-timeout"
+        ? own[index + 1]
+        : arg.startsWith("--stop-timeout=")
+          ? arg.slice("--stop-timeout=".length)
+          : undefined;
+    if (value !== undefined) {
+      const seconds = Number(value);
+      return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+    }
+  }
+  return undefined;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -173,6 +226,8 @@ export function systemdUnit(spec: ServiceSpec): string {
     // restart (a newer build's handover, /teleclaude restart): always.
     `Restart=${spec.systemdRestartAlways === true ? "always" : "on-failure"}`,
     `RestartSec=${spec.restartSec ?? 15}`,
+    // Past the runner's stop timeout, so a stop lets the current turn finish.
+    ...(spec.exitTimeoutSec !== undefined ? [`TimeoutStopSec=${spec.exitTimeoutSec}`] : []),
     ...(spec.killMainOnly === true ? ["KillMode=mixed"] : []),
     "",
     "[Install]",
@@ -222,6 +277,11 @@ export function launchdPlist(spec: ServiceSpec): string {
       : ["  <dict>", "    <key>SuccessfulExit</key>", "    <false/>", "  </dict>"]),
     "  <key>ThrottleInterval</key>",
     `  <integer>${spec.restartSec ?? 15}</integer>`,
+    // launchd's default is 20 s, then SIGKILL: shorter than the runner's stop timeout, so a
+    // bootout would cut the current turn.
+    ...(spec.exitTimeoutSec !== undefined
+      ? ["  <key>ExitTimeOut</key>", `  <integer>${spec.exitTimeoutSec}</integer>`]
+      : []),
   ];
   if (spec.logs !== undefined) {
     lines.push(
@@ -356,6 +416,17 @@ export interface ServiceDeps {
   tailFile: (file: string, lines: number) => Promise<string[] | undefined>;
   /** Whether a file or folder exists. */
   exists: (file: string) => Promise<boolean>;
+  /**
+   * The launchd job this process runs in, if any (XPC_SERVICE_NAME, which launchd sets to
+   * the job's label; "0" or unset outside one).
+   */
+  launchdJob?: string;
+  /**
+   * Starts `teleclaude <args>` detached from this process (a session and process group of
+   * its own, so a bootout of the job this runs in doesn't take it along), its output
+   * appended to `log`.
+   */
+  detach?: (args: string[], log: string) => Promise<void>;
   /** Writes a file, making its folder. */
   writeFile: (file: string, text: string) => Promise<void>;
   makeDir: (dir: string) => Promise<void>;
@@ -410,6 +481,8 @@ export async function service(args: ServiceArgs, deps: ServiceDeps): Promise<num
         : install(args, manager, deps);
     case "list":
       return list(manager, deps);
+    case LAUNCHD_RELOAD:
+      return launchdReload(args.name as string, args.waitSec, manager, deps);
     case "status":
     case "restart":
     case "uninstall": {
@@ -633,6 +706,12 @@ async function buildSpec(
     if (args.config !== undefined) {
       return { ok: false, message: "--remote-control runs claude, not the runner: no --config" };
     }
+    if (args.stopTimeout !== undefined) {
+      return {
+        ok: false,
+        message: "--remote-control runs claude, not the runner: no --stop-timeout",
+      };
+    }
     workingDir = path.resolve(deps.cwd, args.dir ?? ".");
     name ??= serviceNameOf(workingDir);
     const claude = await deps.claudePath();
@@ -675,6 +754,9 @@ async function buildSpec(
     if (args.bot !== undefined) {
       command.push("--bot", args.bot);
     }
+    if (args.stopTimeout !== undefined) {
+      command.push("--stop-timeout", String(args.stopTimeout));
+    }
     if (args.extraArgs.length > 0) {
       command.push("--", ...args.extraArgs);
     }
@@ -699,6 +781,7 @@ async function buildSpec(
     command,
     env,
     restart: args.remoteControl ? "on-failure" : "always",
+    ...(!args.remoteControl && { exitTimeoutSec: runnerExitTimeoutSec(args.stopTimeout) }),
   };
   if (manager === "launchd") {
     spec.logs = launchdLogs(deps.home, name);
@@ -770,7 +853,7 @@ export async function writeService(
   const ok =
     manager === "systemd"
       ? await installSystemd(spec, deps, dryRun, beforeStart)
-      : await installLaunchd(spec, file, deps, dryRun, beforeStart);
+      : await installLaunchd(spec, file, existing, deps, dryRun, beforeStart);
   if (!ok) {
     return false;
   }
@@ -822,30 +905,108 @@ async function installSystemd(
   return true;
 }
 
-/** How long to wait for launchd to let go of an agent after bootout. */
+/** How long to wait for launchd to let go of an agent after it stopped. */
 const BOOTSTRAP_TRIES = 5;
 const BOOTSTRAP_PAUSE_MS = 1_000;
+/** launchd's ExitTimeOut when a plist sets none: SIGKILL after that long. */
+export const LAUNCHD_DEFAULT_EXIT_TIMEOUT_SEC = 20;
+/** Past an agent's exit timeout, how long launchd may take to unload it. */
+const LAUNCHD_RELEASE_SEC = 5;
+/** How often the old agent is looked for while it stops. */
+const UNLOAD_POLL_MS = 1_000;
+
+/** A plist's ExitTimeOut, if it sets one. */
+function plistExitTimeout(text: string): number | undefined {
+  const value = /<key>\s*ExitTimeOut\s*<\/key>\s*<integer>\s*(\d+)\s*<\/integer>/.exec(text)?.[1];
+  return value === undefined ? undefined : Number(value);
+}
+
+/**
+ * How long, at most, the agent loaded from this plist takes to go after a bootout: launchd
+ * kills it at its ExitTimeOut (20 s when unset), and a runner exits by itself within its
+ * stop timeout and margin; then launchd lets go of it.
+ */
+export function launchdUnloadWaitSec(text: string | undefined): number {
+  if (text === undefined) {
+    return LAUNCHD_DEFAULT_EXIT_TIMEOUT_SEC + LAUNCHD_RELEASE_SEC;
+  }
+  const exit = plistExitTimeout(text) ?? LAUNCHD_DEFAULT_EXIT_TIMEOUT_SEC;
+  const argv = plistProgramArguments(text);
+  const runner = argv.includes("run") ? runnerExitTimeoutSec(stopTimeoutOf(argv)) : 0;
+  return Math.max(exit, runner) + LAUNCHD_RELEASE_SEC;
+}
 
 async function installLaunchd(
   spec: ServiceSpec,
   file: string,
+  /** The plist the loaded agent was started from, if there was one. */
+  previous: string | undefined,
+  deps: ServiceDeps,
+  dryRun: boolean,
+  beforeStart?: () => Promise<void>,
+): Promise<boolean> {
+  if (spec.logs !== undefined && !dryRun) {
+    await deps.makeDir(path.dirname(spec.logs.err));
+  }
+  const waitSec = launchdUnloadWaitSec(previous);
+  const label = launchdLabel(spec.name);
+  if (!dryRun && deps.launchdJob === label && deps.detach !== undefined) {
+    // This runs inside the agent it replaces (the session installed its own runner): the
+    // bootout stops the agent, and this process with it once the agent exits, before the
+    // bootstrap. A process of its own session and process group outlives it and does the rest.
+    const log = (spec.logs ?? launchdLogs(deps.home, spec.name)).err;
+    await beforeStart?.();
+    const args = ["service", LAUNCHD_RELOAD, spec.name, `--wait=${waitSec}`];
+    deps.out(`running detached: ${shellLine(["teleclaude", ...args])}\n`);
+    await deps.detach(args, log);
+    deps.out(
+      `this runs inside ${label}, which the bootout stops: a detached process reloads it instead. The agent stops once its current turn is done (within ${waitSec} s), then starts again from the new plist; the reload's output goes to ${log}\n`,
+    );
+    return true;
+  }
+  return reloadLaunchd(spec.name, file, waitSec, deps, dryRun, beforeStart);
+}
+
+/** `service launchd-reload <name>`: the detached reload `install` hands over (see above). */
+async function launchdReload(
+  name: string,
+  waitSec: number | undefined,
+  manager: Manager,
+  deps: ServiceDeps,
+): Promise<number> {
+  const file = launchdPlistPath(deps.home, name);
+  const text = manager === "launchd" ? await deps.readFile(file) : undefined;
+  if (text === undefined || !isOurs("launchd", name, text)) {
+    deps.err(`teleclaude service ${LAUNCHD_RELOAD}: there is no agent ${name} of ours (${file})`);
+    return 1;
+  }
+  const at = () => new Date().toISOString();
+  deps.out(`${at()} teleclaude service: reloading ${launchdLabel(name)} from ${file}\n`);
+  const ok = await reloadLaunchd(name, file, waitSec ?? launchdUnloadWaitSec(text), deps, false);
+  deps.out(`${at()} teleclaude service: ${ok ? "reloaded" : "the reload failed"} ${name}\n`);
+  return ok ? 0 : 1;
+}
+
+/** Unloads the agent if it is loaded, waits until it is gone, then loads and starts it. */
+async function reloadLaunchd(
+  name: string,
+  file: string,
+  waitSec: number,
   deps: ServiceDeps,
   dryRun: boolean,
   beforeStart?: () => Promise<void>,
 ): Promise<boolean> {
   const domain = `gui/${deps.uid}`;
-  const target = `${domain}/${launchdLabel(spec.name)}`;
-  if (spec.logs !== undefined && !dryRun) {
-    await deps.makeDir(path.dirname(spec.logs.err));
-  }
+  const target = `${domain}/${launchdLabel(name)}`;
   if (dryRun) {
     deps.out(`would run (when it is loaded): ${shellLine(["launchctl", "bootout", target])}\n`);
   } else if ((await deps.run("launchctl", ["print", target])).code === 0) {
     // Loaded: unload it, so the new plist is read; bootout stops it gracefully (SIGTERM).
     await step(deps, dryRun, "launchctl", ["bootout", target]);
+    await untilUnloaded(target, waitSec, deps);
   }
   await beforeStart?.();
-  // bootout returns before launchd has let go of the label; bootstrap fails (5) until then.
+  // Even once it is gone, launchd may not have let go of the label; bootstrap fails (5) until then.
   let result: RunResult = { code: 1, stdout: "", stderr: "" };
   for (let attempt = 0; attempt < BOOTSTRAP_TRIES; attempt++) {
     if (attempt > 0) {
@@ -866,6 +1027,27 @@ async function installLaunchd(
     return false;
   }
   return (await step(deps, dryRun, "launchctl", ["kickstart", target])).code === 0;
+}
+
+/**
+ * Waits until launchd no longer has the agent: bootout returns at once, while a runner lets
+ * its current turn finish first. At most `waitSec`, after which launchd has killed it.
+ */
+async function untilUnloaded(target: string, waitSec: number, deps: ServiceDeps): Promise<void> {
+  let waited = 0;
+  while ((await deps.run("launchctl", ["print", target])).code === 0) {
+    if (waited >= waitSec * 1000) {
+      deps.out(`the old agent is still loaded after ${waitSec} s; loading the new one anyway\n`);
+      return;
+    }
+    if (waited === 0) {
+      deps.out(
+        `waiting for the old agent to stop (it lets its current turn finish; up to ${waitSec} s)\n`,
+      );
+    }
+    await deps.sleep(UNLOAD_POLL_MS);
+    waited += UNLOAD_POLL_MS;
+  }
 }
 
 async function list(manager: Manager, deps: ServiceDeps): Promise<number> {

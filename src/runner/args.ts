@@ -7,7 +7,12 @@ import { CUSTODIAN_ACTIONS, type CustodianAction } from "./custody.js";
 import type { GithubAppArgs } from "./github-app.js";
 import { ownedFlag } from "./harness-args.js";
 import { type MigrateArgs, parseMigrateArgs } from "./migrate.js";
-import { SERVICE_ACTIONS, type ServiceAction, type ServiceArgs } from "./service.js";
+import {
+  LAUNCHD_RELOAD,
+  SERVICE_ACTIONS,
+  type ServiceAction,
+  type ServiceArgs,
+} from "./service.js";
 import type { SettingsArgs } from "./settings.js";
 import { SETUP_ACTIONS, type SetupAction, type SetupArgs } from "./setup.js";
 import type { JoinArgs, ShareArgs } from "./share.js";
@@ -150,12 +155,15 @@ refused.`;
 
 export const SERVICE_USAGE = `Usage:
   teleclaude service install --config <runner config> [--name <name>] [--dir <folder>]
-                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+                     [--bot <name>] [--path <PATH>] [--stop-timeout <seconds>] [--dry-run]
+                     [-- <claude arguments>]
   teleclaude service install --remote-control [--dir <folder>] [--name <name>]
                      [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
       Run the session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS) that runs teleclaude run with the config (or claude remote-control),
       now and at each login. Installing again rewrites the file and restarts it.
+      --stop-timeout goes to teleclaude run (how long a stop lets the turn finish,
+      default 60); the service manager waits that long, and a margin, before it kills it.
   teleclaude service install --switchboard --bot <name> [--path <PATH>] [--dry-run]
       Run the bot's switchboard as a service, named switchboard-<bot>: up from boot (with
       linger) or login whether or not a session is attached, started again when it exits,
@@ -509,6 +517,9 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
   if (help(action) || own.some(help)) {
     return { kind: "help", usage: SERVICE_USAGE };
   }
+  if (action === LAUNCHD_RELOAD) {
+    return parseLaunchdReload(more);
+  }
   if (action === undefined || !(SERVICE_ACTIONS as readonly string[]).includes(action)) {
     return {
       kind: "error",
@@ -529,7 +540,14 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
     "--bot": "bot",
     "--path": "path",
   } as const;
-  const installOnly = new Set(["--config", "--dir", "--bot", "--path", "--remote-control"]);
+  const installOnly = new Set([
+    "--config",
+    "--dir",
+    "--bot",
+    "--path",
+    "--remote-control",
+    "--stop-timeout",
+  ]);
   for (let index = 0; index < more.length; index++) {
     const arg = more[index] as string;
     if (arg === "--") {
@@ -566,12 +584,23 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
       service.switchboard = true;
       continue;
     }
-    if (!(name in keys)) {
+    if (!(name in keys) && name !== "--stop-timeout") {
       return { kind: "error", message: `service ${action}: unknown option "${arg}"` };
     }
     const value = eq === -1 ? more[++index] : arg.slice(eq + 1);
     if (value === undefined || value === "") {
       return { kind: "error", message: `service ${action}: ${name} needs a value` };
+    }
+    if (name === "--stop-timeout") {
+      const seconds = Number(value);
+      if (!Number.isFinite(seconds) || seconds < 0) {
+        return {
+          kind: "error",
+          message: `service ${action}: --stop-timeout takes a number of seconds`,
+        };
+      }
+      service.stopTimeout = seconds;
+      continue;
     }
     service[keys[name as keyof typeof keys]] = value;
   }
@@ -584,6 +613,7 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
       service.config !== undefined && "--config",
       service.dir !== undefined && "--dir",
       service.remoteControl && "--remote-control",
+      service.stopTimeout !== undefined && "--stop-timeout",
       service.extraArgs.length > 0 && "claude's arguments",
     ].filter((one): one is string => typeof one === "string");
     if (other.length > 0) {
@@ -599,6 +629,33 @@ function parseServiceArgs(rest: readonly string[]): Parsed {
   }
   if (service.action !== "install" && service.action !== "list" && service.name === undefined) {
     return { kind: "error", message: `service ${action} takes the service's name` };
+  }
+  return { kind: "service", service };
+}
+
+/** `service launchd-reload <name> [--wait=<seconds>]`: hidden, run by install itself. */
+function parseLaunchdReload(more: readonly string[]): Parsed {
+  const service: ServiceArgs = {
+    action: LAUNCHD_RELOAD,
+    remoteControl: false,
+    dryRun: false,
+    extraArgs: [],
+  };
+  for (const arg of more) {
+    if (arg.startsWith("--wait=")) {
+      const seconds = Number(arg.slice("--wait=".length));
+      if (!Number.isFinite(seconds) || seconds < 0) {
+        return { kind: "error", message: `service ${LAUNCHD_RELOAD}: --wait takes seconds` };
+      }
+      service.waitSec = seconds;
+    } else if (!arg.startsWith("-") && service.name === undefined) {
+      service.name = arg;
+    } else {
+      return { kind: "error", message: `service ${LAUNCHD_RELOAD}: unexpected "${arg}"` };
+    }
+  }
+  if (service.name === undefined) {
+    return { kind: "error", message: `service ${LAUNCHD_RELOAD} takes the service's name` };
   }
   return { kind: "service", service };
 }

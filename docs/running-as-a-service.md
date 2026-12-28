@@ -96,6 +96,18 @@ teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
   claude.
 - **`--dry-run`** prints the file and the commands and changes nothing. Running `install` again
   rewrites the file and restarts the service. `teleclaude service --help` lists the options.
+- **Stopping lets the turn finish.** The runner lets the current turn finish for its stop timeout
+  (60 s, or `--stop-timeout <seconds>` given to `install`, which passes it on to `teleclaude run`);
+  the file tells the service manager to wait that long, plus claude's 10 s grace and a 10 s margin,
+  before it kills the runner (`TimeoutStopSec=` in the unit, `ExitTimeOut` in the plist, whose
+  default of 20 s would cut the turn).
+- **Installing from inside the service.** A session may run `teleclaude service install` for its
+  own runner. On macOS the reinstall waits until the old agent has really gone (its turn
+  finished) before it loads the new one; run from inside that agent, it hands the reload to a
+  detached process, which outlives the agent, and says so; that process's output goes to the
+  agent's `.err.log`. On Linux `systemctl --user restart` finishes in systemd whatever happens
+  to the process that asked for it, so the service comes back even though the install itself
+  is stopped with it.
 - **No sudo.** On Linux it tells you when your user services stop at logout and prints the
   `sudo loginctl enable-linger` to run once yourself.
 
