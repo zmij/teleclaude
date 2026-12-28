@@ -274,6 +274,17 @@ describe("a session on another host, through teleclaude relay", () => {
         owner.request({ type: "send-media", sessionId: "o1", files: [{ path: "/etc/passwd" }] }),
       ),
     ).toBe("not-shared");
+    expect(
+      await refusal(
+        owner.request({
+          type: "secretary",
+          sessionId: "o1",
+          action: "reply-media",
+          chatId: 77,
+          files: [{ path: "/etc/passwd" }],
+        }),
+      ),
+    ).toBe("not-shared");
     // So would a file handed to another session: it uploads the contents instead.
     expect(
       await refusal(

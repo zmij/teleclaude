@@ -124,8 +124,9 @@
 //   node ctl.mjs contacts --session <id> [--bot <name>] [--kind users|groups|all] [--limit N]
 //   node ctl.mjs logs --session <id> [--bot <name>]  < query JSON ({"since":"1h","level":"warn","mode":"summary"}; see src/shared/telemetry/query.ts)
 //   node ctl.mjs topics --session <id> [--bot <name>] [--chat <id>]   (topics the bot has seen, with links)
-//   node ctl.mjs secretary --session <id> [--bot <name>] [--action=connections|chats|history|reply|set|transcribe] [--chat <id>] [--username @name] [--limit <n>] [--before-id <id>] [--after-id <id>] [--since <span|ISO>] [--until <span|ISO>] [--message <id>] [--retry] [--route on|off] [--reply on|off]
-//                                         (secretary mode; a reply's text on stdin)
+//   node ctl.mjs secretary --session <id> [--bot <name>] [--action=connections|chats|history|reply|reply-media|set|transcribe|draft] [--chat <id>] [--username @name] [--limit <n>] [--before-id <id>] [--after-id <id>] [--since <span|ISO>] [--until <span|ISO>] [--message <id>] [--retry] [--route on|off] [--reply on|off]
+//                                         (secretary mode; a reply's text on stdin; reply-media's
+//                                         {"files" or "copy","caption","format"} as JSON on stdin)
 //   node ctl.mjs download --session <id> [--bot <name>] [--chat <id>] --message <id> --dir <absolute dir> [--secretary]
 //   node ctl.mjs transcribe --session <id> [--bot <name>] [--chat <id>] --message <id> [--retry]
 //   node ctl.mjs send-media --session <id> [--bot <name>] [--chat <id>] [--thread <id>]
@@ -1180,12 +1181,13 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         action !== "chats" &&
         action !== "history" &&
         action !== "reply" &&
+        action !== "reply-media" &&
         action !== "set" &&
         action !== "transcribe" &&
         action !== "draft"
       ) {
         throw new Error(
-          "--action must be connections, chats, history, reply, set, transcribe or draft",
+          "--action must be connections, chats, history, reply, reply-media, set, transcribe or draft",
         );
       }
       const now = Date.now();
@@ -1210,6 +1212,26 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
       const reply = onOff("reply", values.reply);
       const limit = integer("limit", values.limit);
       const text = action === "reply" || action === "draft" ? await readStdin() : undefined;
+      // reply-media: {"files":[{"path","kind"}],"copy":[ids],"caption","format"} on stdin; the
+      // switchboard validates it.
+      let media: Record<string, unknown> = {};
+      if (action === "reply-media") {
+        try {
+          media = JSON.parse(await readStdin()) as Record<string, unknown>;
+        } catch {
+          throw new Error("reply-media reads a JSON object on stdin");
+        }
+        if (media === null || typeof media !== "object" || Array.isArray(media)) {
+          throw new Error("reply-media reads a JSON object on stdin");
+        }
+        const { files, copy, caption, format } = media;
+        media = {
+          ...(files !== undefined && { files }),
+          ...(copy !== undefined && { copy }),
+          ...(caption !== undefined && { caption }),
+          ...(format !== undefined && { format }),
+        };
+      }
       return {
         type: "secretary",
         sessionId,
@@ -1226,7 +1248,8 @@ async function request(verb: string, sessionId: string): Promise<RequestBody> {
         ...(text !== undefined && { text }),
         ...(route !== undefined && { route }),
         ...(reply !== undefined && { reply }),
-      };
+        ...media,
+      } as RequestBody;
     }
     case "jobs": {
       const kind = values.action ?? "list";
@@ -2231,7 +2254,8 @@ async function main(): Promise<number> {
         !sameHost ||
         (body.type !== "send-media" &&
           body.type !== "session-send" &&
-          body.type !== "bot-profile") ||
+          body.type !== "bot-profile" &&
+          !(body.type === "secretary" && body.files !== undefined)) ||
         !(error instanceof SwitchboardError) ||
         error.code !== "not-shared"
       ) {
@@ -2346,7 +2370,10 @@ async function asContents(
     const { dir: _dir, ...rest } = body;
     return { ...rest, contents: true };
   }
-  if (body.type === "send-media" && Array.isArray(body.files)) {
+  if (
+    (body.type === "send-media" || (body.type === "secretary" && body.action === "reply-media")) &&
+    Array.isArray(body.files)
+  ) {
     const files = [];
     for (const file of body.files) {
       if (file.path === undefined || (sameHost && (await othersMayRead(file.path)))) {

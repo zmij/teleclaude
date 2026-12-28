@@ -1,6 +1,7 @@
 import type { ObservedEvent, ScreenAnswer, ScreenInput } from "../extension-sdk/index.js";
 import type { DeliverEditsConfig } from "../shared/config.js";
 import { excludedBy } from "../shared/exclude.js";
+import type { TgEntity } from "../shared/format.js";
 import {
   BUSINESS_REPLY_WINDOW_MS,
   type BusinessChatHeader,
@@ -43,8 +44,17 @@ import {
   type BusinessMessageUpdate,
   type BusinessUpdate,
   parseBusinessConnection,
+  parseBusinessMessage,
 } from "./business-updates.js";
 import { EditRelay } from "./edits.js";
+import {
+  albumProblem,
+  MAX_CAPTION_LENGTH,
+  type MediaInfo,
+  type MediaKind,
+  type SendKind,
+} from "./media.js";
+import { checkedFiles } from "./media-service.js";
 import { type HeldHandOver, markOf } from "./screening.js";
 import { isBusinessPeerUsageMissing } from "./telegram.js";
 
@@ -141,7 +151,45 @@ export interface SecretaryDeps {
   /** A timer for the edits' debounce. */
   setTimer?: (ms: number, run: () => void) => { cancel(): void };
   now?: () => number;
+  /**
+   * As callApi, for the methods that upload the session's files (a media reply): a `{ localFile }`
+   * in the parameters is uploaded. Absent: callApi.
+   */
+  callApiWithFiles?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * The file of a message of the owner's private chat with the bot, as the bot's store keeps it
+   * (a media reply's copy re-sends it by its file id). Absent: nothing can be copied.
+   */
+  ownerMedia?: (messageId: number) => Pick<MediaInfo, "kind" | "fileId"> | undefined;
 }
+
+/**
+ * A media reply into a chat (docs/secretary.md#replies-with-files): the session's files (paths
+ * the caller resolved: uploads of other users' sessions are the switchboard's own copies by now),
+ * or copies of messages of the owner's private chat with the bot (by message id); one, or an
+ * album of 2-10. The caption goes as plain text plus its entities.
+ */
+export interface SecretaryMediaReply {
+  files?: { path?: string | undefined; kind?: SendKind | undefined }[];
+  copy?: number[];
+  caption?: string;
+  captionEntities?: TgEntity[];
+}
+
+/** A media reply's file: one of the session's (uploaded), or one Telegram keeps (by its file id). */
+type ReplyFile = { kind: MediaKind; path: string } | { kind: MediaKind; fileId: string };
+
+/** The Bot API method that sends one file of a kind, and its file's parameter. */
+const SEND_METHODS: Record<MediaKind, { method: string; field: string }> = {
+  photo: { method: "sendPhoto", field: "photo" },
+  document: { method: "sendDocument", field: "document" },
+  video: { method: "sendVideo", field: "video" },
+  audio: { method: "sendAudio", field: "audio" },
+  voice: { method: "sendVoice", field: "voice" },
+  animation: { method: "sendAnimation", field: "animation" },
+  sticker: { method: "sendSticker", field: "sticker" },
+  video_note: { method: "sendVideoNote", field: "video_note" },
+};
 
 /** Telegram's limit on a text message. */
 const MAX_TEXT = 4096;
@@ -749,28 +797,7 @@ export class Secretary {
     if (text.length > MAX_TEXT) {
       throw new SecretaryError(`the text is longer than Telegram's ${MAX_TEXT} characters`);
     }
-    const connection = this.#current();
-    if (connection === undefined) {
-      throw new SecretaryError("the owner's account has not connected this bot");
-    }
-    if (!connection.enabled) {
-      throw new SecretaryError("the owner's connection is paused or ended in Telegram");
-    }
-    if (!connection.rights.includes("can_reply")) {
-      throw new SecretaryError(
-        "the owner's connection does not let the bot reply (Telegram's rights)",
-      );
-    }
-    const chat = this.#deps.store.chatFacts(connection.id, chatId);
-    const entry = secretarySwitchesOf(config, {
-      id: chatId,
-      ...(chat?.username !== undefined && { username: chat.username }),
-    });
-    if (!entry.reply) {
-      throw new SecretaryError(
-        "replies are off in this chat (its reply switch: secretary.chats or secretary.default, /secretary reply, or this tool's set)",
-      );
-    }
+    const { connection, chat } = this.#replyTarget(config, chatId);
     let sent: { message_id?: unknown; date?: unknown; chat?: { username?: unknown } } | undefined;
     try {
       sent = (await this.#deps.callApi("sendMessage", {
@@ -822,6 +849,199 @@ export class Secretary {
       message_id: messageId,
     });
     return messageId;
+  }
+
+  /**
+   * The rules every reply into a chat passes, text or files: the owner's connection, enabled
+   * and with the right to reply, and the chat's reply switch on. Telegram judges the 24-hour
+   * window itself (a refusal is explained by #replyWindowClosed).
+   */
+  #replyTarget(
+    config: SecretaryConfig,
+    chatId: number,
+  ): { connection: StoredConnection; chat: BusinessChatFacts | undefined } {
+    const connection = this.#current();
+    if (connection === undefined) {
+      throw new SecretaryError("the owner's account has not connected this bot");
+    }
+    if (!connection.enabled) {
+      throw new SecretaryError("the owner's connection is paused or ended in Telegram");
+    }
+    if (!connection.rights.includes("can_reply")) {
+      throw new SecretaryError(
+        "the owner's connection does not let the bot reply (Telegram's rights)",
+      );
+    }
+    const chat = this.#deps.store.chatFacts(connection.id, chatId);
+    const entry = secretarySwitchesOf(config, {
+      id: chatId,
+      ...(chat?.username !== undefined && { username: chat.username }),
+    });
+    if (!entry.reply) {
+      throw new SecretaryError(
+        "replies are off in this chat (its reply switch: secretary.chats or secretary.default, /secretary reply, or this tool's set)",
+      );
+    }
+    return { connection, chat };
+  }
+
+  /**
+   * Sends files into a chat whose `reply` is on, on the owner's behalf, by the text reply's rules
+   * (docs/secretary.md#replies-with-files): the session's files, or copies of messages of the
+   * owner's private chat with the bot, re-sent by the file ids the bot's store keeps (the Bot
+   * API copies and forwards nothing on a business connection). Returns the sent message ids.
+   */
+  async replyMedia(chatId: number, reply: SecretaryMediaReply): Promise<number[]> {
+    const config = this.#config();
+    if (config === undefined) {
+      throw new SecretaryError("secretary mode is not configured for this bot (secretary:)");
+    }
+    const given = (reply.files?.length ?? 0) + (reply.copy?.length ?? 0);
+    if ((reply.files?.length ?? 0) > 0 && (reply.copy?.length ?? 0) > 0) {
+      throw new SecretaryError("give files or messages to copy, not both");
+    }
+    if (given < 1 || given > 10) {
+      throw new SecretaryError("a media reply sends 1 to 10 files");
+    }
+    if (reply.caption !== undefined && reply.caption.length > MAX_CAPTION_LENGTH) {
+      throw new SecretaryError(`captions are limited to ${MAX_CAPTION_LENGTH} characters`);
+    }
+    const { connection, chat } = this.#replyTarget(config, chatId);
+    const files: ReplyFile[] = [];
+    if (reply.files !== undefined && reply.files.length > 0) {
+      try {
+        files.push(...(await checkedFiles(reply.files)));
+      } catch (error) {
+        throw new SecretaryError((error as Error).message);
+      }
+    }
+    for (const messageId of reply.copy ?? []) {
+      const media = this.#deps.ownerMedia?.(messageId);
+      if (media === undefined) {
+        throw new SecretaryError(
+          `message ${messageId} of the owner's chat with the bot has no file the bot's store keeps (a text, or not stored): only a file can be copied`,
+        );
+      }
+      files.push({ kind: media.kind, fileId: media.fileId });
+    }
+    const captioned = reply.caption !== undefined && reply.caption !== "";
+    const bare = files.find((file) => file.kind === "sticker" || file.kind === "video_note");
+    if (captioned && bare !== undefined) {
+      throw new SecretaryError(
+        `a ${bare.kind.replace("_", " ")} takes no caption: send the text as its own reply`,
+      );
+    }
+    if (files.length > 1) {
+      // A video note goes alone, as a voice message does.
+      const problem = albumProblem(
+        files.map((file) => (file.kind === "video_note" ? "voice" : file.kind)),
+      );
+      if (problem !== undefined) {
+        throw new SecretaryError(problem);
+      }
+    }
+    const entities =
+      reply.captionEntities !== undefined && reply.captionEntities.length > 0
+        ? reply.captionEntities
+        : undefined;
+    const input = (file: ReplyFile): unknown =>
+      "path" in file ? { localFile: file.path } : file.fileId;
+    const caption = {
+      ...(captioned && { caption: reply.caption }),
+      ...(captioned && entities !== undefined && { caption_entities: entities }),
+    };
+    const call = this.#deps.callApiWithFiles ?? this.#deps.callApi;
+    let sent: unknown[];
+    try {
+      const only = files.length === 1 ? files[0] : undefined;
+      if (only !== undefined) {
+        const { method, field } = SEND_METHODS[only.kind];
+        sent = [
+          await call(method, {
+            business_connection_id: connection.id,
+            chat_id: chatId,
+            [field]: input(only),
+            ...caption,
+          }),
+        ];
+      } else {
+        const group = await call("sendMediaGroup", {
+          business_connection_id: connection.id,
+          chat_id: chatId,
+          media: files.map((file, index) => ({
+            type: file.kind,
+            media: input(file),
+            ...(index === 0 && caption),
+            // As the general album's: a document goes as a plain file, never sniffed as another kind.
+            ...(file.kind === "document" && { disable_content_type_detection: true }),
+          })),
+        });
+        sent = Array.isArray(group) ? group : [];
+      }
+    } catch (error) {
+      if (isBusinessPeerUsageMissing(error)) {
+        throw new SecretaryError(this.#replyWindowClosed(connection.id, chatId));
+      }
+      throw error;
+    }
+    const messageIds: number[] = [];
+    for (const [index, raw] of sent.entries()) {
+      const message = raw as {
+        message_id?: unknown;
+        date?: unknown;
+        chat?: { username?: unknown };
+      } | null;
+      const messageId = message?.message_id;
+      if (typeof messageId !== "number") {
+        continue;
+      }
+      messageIds.push(messageId);
+      const file = files[index];
+      // What Telegram says it sent (its kind, caption and file, for the role's download).
+      const parsed = parseBusinessMessage({ business_connection_id: connection.id, ...message });
+      const kind = parsed?.file?.kind ?? parsed?.note?.kind ?? file?.kind ?? "document";
+      const excluded =
+        excludedBy(config.exclude, {
+          chatId,
+          chatUsername:
+            chat?.username ??
+            (typeof message?.chat?.username === "string" ? message.chat.username : undefined),
+          kind,
+        }) !== undefined;
+      if (excluded) {
+        // An excluded chat is never recorded, the bot's own words there either.
+        continue;
+      }
+      const text = parsed?.text ?? (index === 0 && captioned ? reply.caption : undefined);
+      this.#deps.store.record(
+        {
+          connectionId: connection.id,
+          chatId,
+          messageId,
+          chatName: chat?.name,
+          chatUsername: chat?.username,
+          outgoing: true,
+          byBot: true,
+          from: { id: connection.userId },
+          kind,
+          ...(text !== undefined && { text }),
+          ...(parsed?.note !== undefined && { note: parsed.note }),
+          ...(parsed?.file !== undefined && { file: parsed.file }),
+          date: typeof message?.date === "number" ? message.date * 1000 : this.#now(),
+        },
+        this.#now(),
+      );
+    }
+    if (messageIds.length === 0) {
+      throw new SecretaryError("Telegram returned no message id");
+    }
+    this.#deps.log("secretary.replied", "the secretary answered on the owner's behalf", {
+      chat_id: chatId,
+      message_id: messageIds[0] as number,
+      files: files.length,
+      copied: (reply.copy?.length ?? 0) > 0,
+    });
+    return messageIds;
   }
 
   /** With `secretary.deletions: notify`, deletions in a routed chat reach the role. */

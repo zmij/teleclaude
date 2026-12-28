@@ -421,8 +421,19 @@ describe("ctl command line", () => {
     });
     expect(run(["secretary", "--session=s", "--action=forget"]).out).toMatchObject({
       ok: false,
-      message: "--action must be connections, chats, history, reply, set, transcribe or draft",
+      message:
+        "--action must be connections, chats, history, reply, reply-media, set, transcribe or draft",
     });
+    // reply-media's files or copies as JSON on stdin.
+    expect(
+      run(["secretary", "--session=s", "--action=reply-media", "--chat=7"], "not json").out,
+    ).toMatchObject({ ok: false, message: "reply-media reads a JSON object on stdin" });
+    expect(
+      run(
+        ["secretary", "--session=s", "--action=reply-media", "--chat=7"],
+        JSON.stringify({ copy: [5] }),
+      ).out,
+    ).toMatchObject({ ok: false, error: "not-running" });
     // history's window: a span back or an ISO time, read before the switchboard is asked.
     expect(
       run(["secretary", "--session=s", "--action=history", "--chat=7", "--since=yesterday"]).out,

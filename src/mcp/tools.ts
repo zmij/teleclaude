@@ -59,7 +59,7 @@ import {
   welcomePostTool,
   widgetAnswerTool,
 } from "./requests.js";
-import { type SendContext, sendTool } from "./send.js";
+import { FORMAT_SCHEMA, type SendContext, sendTool } from "./send.js";
 import type { McpTool, ToolResult } from "./server.js";
 import type { CtlReply, CtlRunner, ProjectFile } from "./session.js";
 import {
@@ -1860,7 +1860,10 @@ const SECRETARY_DEFINITION: Definition = {
     "can be transcribed; transcribe gets a recorded note's text (chat_id, message_id), live or " +
     "backfilled, by the bot's transcriber, kept in the record (a photo's, document's or other " +
     "file of a recorded message comes with the download tool, by the same ids); reply sends text into a chat " +
-    "whose reply switch is on, on the owner's behalf, as the owner; draft answers the owner's " +
+    "whose reply switch is on, on the owner's behalf, as the owner; reply_media sends files there by the same " +
+    "rules (chat_id with paths, one or an album of 2-10, the kinds as send_media's, or copy_ids: " +
+    "messages of the owner's private chat with the bot whose files it re-sends, such as a picture " +
+    "the bot posted there; caption and format optional); draft answers the owner's " +
     "Compose reply (a secretary-draft-request event) with a reply draft for that chat (chat_id, " +
     "text), shown to the owner to send, correct or copy: only while their request is open, once; set changes a chat's two " +
     "independent switches (chat_id or chat as @username; route: its messages come to you as " +
@@ -1874,13 +1877,50 @@ const SECRETARY_DEFINITION: Definition = {
       bot: { type: "string", description: "The bot; defaults to the latest one." },
       action: {
         type: "string",
-        enum: ["connections", "chats", "history", "transcribe", "reply", "set", "draft"],
+        enum: [
+          "connections",
+          "chats",
+          "history",
+          "transcribe",
+          "reply",
+          "reply_media",
+          "set",
+          "draft",
+        ],
         description: "Default connections.",
       },
       chat_id: {
         type: "integer",
         description:
-          "history, transcribe, reply, draft and set: the chat (the other person's user id).",
+          "history, transcribe, reply, reply_media, draft and set: the chat (the other person's user id).",
+      },
+      paths: {
+        type: "array",
+        items: { type: "string" },
+        description: "reply_media: absolute paths of the files, in order (1-10).",
+      },
+      kinds: {
+        type: "array",
+        items: {
+          type: "string",
+          enum: ["photo", "document", "video", "audio", "voice", "animation", "sticker"],
+        },
+        description:
+          "reply_media: optional kind per path, in the same order (else guessed from the extension, as send_media does).",
+      },
+      copy_ids: {
+        type: "array",
+        items: { type: "integer" },
+        description:
+          "reply_media, instead of paths: message ids of the owner's private chat with the bot whose files are re-sent (1-10).",
+      },
+      caption: {
+        type: "string",
+        description: "reply_media: the caption (on the first file of an album).",
+      },
+      format: {
+        ...FORMAT_SCHEMA,
+        description: `reply_media: the caption's format. ${FORMAT_SCHEMA.description}`,
       },
       before: {
         type: "integer",
@@ -2594,16 +2634,59 @@ function keepTool(context: ToolContext): McpTool {
   };
 }
 
+/** The secretary tool's reply_media as the request's body: the files (or the copies), caption and format. */
+function secretaryMediaBody(
+  input: Record<string, unknown>,
+): { body: Record<string, unknown> } | { refused: string } {
+  const paths = Array.isArray(input.paths)
+    ? input.paths.filter((value): value is string => typeof value === "string")
+    : [];
+  const copies = Array.isArray(input.copy_ids) ? input.copy_ids.filter(isId) : [];
+  if (paths.length > 0 === copies.length > 0) {
+    return {
+      refused:
+        "reply_media needs paths (1-10 absolute file paths) or copy_ids (message ids of the owner's chat with the bot), not both",
+    };
+  }
+  if (paths.length > 10 || copies.length > 10) {
+    return { refused: "reply_media sends 1 to 10 files" };
+  }
+  const kinds: unknown[] = Array.isArray(input.kinds) ? input.kinds : [];
+  return {
+    body: {
+      ...(paths.length > 0
+        ? {
+            files: paths.map((path, index) => ({
+              path,
+              ...(typeof kinds[index] === "string" && { kind: kinds[index] }),
+            })),
+          }
+        : { copy: copies }),
+      ...(typeof input.caption === "string" && input.caption !== "" && { caption: input.caption }),
+      ...(typeof input.format === "string" && input.format !== "plain" && { format: input.format }),
+    },
+  };
+}
+
 function secretaryTool(context: ToolContext): McpTool {
   return {
     ...SECRETARY_DEFINITION,
     async call(input) {
       const action = typeof input.action === "string" ? input.action : "connections";
       if (
-        !["connections", "chats", "history", "reply", "set", "transcribe", "draft"].includes(action)
+        ![
+          "connections",
+          "chats",
+          "history",
+          "reply",
+          "reply_media",
+          "set",
+          "transcribe",
+          "draft",
+        ].includes(action)
       ) {
         return refused(
-          "action must be connections, chats, history, transcribe, reply, set or draft",
+          "action must be connections, chats, history, transcribe, reply, reply_media, set or draft",
         );
       }
       const { bot } = await targetOf(context, input.bot);
@@ -2614,11 +2697,25 @@ function secretaryTool(context: ToolContext): McpTool {
       if (
         (action === "history" ||
           action === "reply" ||
+          action === "reply_media" ||
           action === "transcribe" ||
           action === "draft") &&
         chatId === undefined
       ) {
         return refused(`${action} needs chat_id`);
+      }
+      if (action === "reply_media") {
+        const media = secretaryMediaBody(input);
+        if ("refused" in media) {
+          return refused(media.refused);
+        }
+        const sent = await context.ctl(["secretary", "--action=reply-media", `--chat=${chatId}`], {
+          bot,
+          stdin: JSON.stringify(media.body),
+        });
+        return sent.ok && sent.secretary !== undefined
+          ? { text: formatSecretary(bot, sent.secretary as SecretaryResult) }
+          : failed(sent);
       }
       if (action === "transcribe" && !isId(input.message_id)) {
         return refused("transcribe needs message_id, the voice or video note's");

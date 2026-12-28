@@ -279,6 +279,18 @@ describe("a shared socket", () => {
         alice.request({ type: "send-media", sessionId: "a1", files: [{ path: privateFile }] }),
       ),
     ).toBe("not-shared");
+    // A secretary reply's files keep the same path rules.
+    expect(
+      await refusal(
+        alice.request({
+          type: "secretary",
+          sessionId: "a1",
+          action: "reply-media",
+          chatId: 77,
+          files: [{ path: privateFile }],
+        }),
+      ),
+    ).toBe("not-shared");
     expect(sent).toEqual([]);
   });
 

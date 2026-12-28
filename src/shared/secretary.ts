@@ -334,6 +334,7 @@ export type SecretaryAction =
   | "chats"
   | "history"
   | "reply"
+  | "reply-media"
   | "set"
   | "transcribe"
   | "draft";
@@ -343,6 +344,7 @@ export const SECRETARY_ACTIONS: readonly SecretaryAction[] = [
   "chats",
   "history",
   "reply",
+  "reply-media",
   "set",
   "transcribe",
   "draft",
@@ -388,6 +390,8 @@ export type SecretaryResult =
       forward?: boolean;
     }
   | { action: "reply"; messageId: number }
+  /** Files sent on the owner's behalf: their message ids; why the caption went out plain, if it did. */
+  | { action: "reply-media"; messageIds: number[]; formatFallback?: string }
   /**
    * A reply draft the owner asked for with Compose reply, shown to them with Send and Edit; with
    * `sendable` false it came without Send (reply off, or the window closed by the record).

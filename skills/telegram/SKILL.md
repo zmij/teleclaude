@@ -814,6 +814,11 @@ other people. They are not messages to the bot.
   `can_reply="true"`; a chat may allow answers without being routed), and only as the role's
   instructions say: `secretary` with `action: reply`, `chat_id` and `text` sends it **as the
   owner**.
+- Files go there the same way, by the same rules: `secretary` with `action: reply_media`,
+  `chat_id` and `paths` (absolute paths, one file or an album of 2-10; `kinds` as in
+  `send_media`), or `copy_ids` instead: message ids of the owner's private chat with the bot whose
+  files it re-sends (a picture the bot posted there, say). `caption` and `format` are optional.
+  Telegram has the files once it returns: delete your copies.
 - Telegram lets the bot answer only in chats where the other person wrote in the last 24 hours.
   `action: chats` shows that window as open or closed by the record (an estimate); out of it a
   reply is refused, and the error says so: tell the owner they can answer themselves.

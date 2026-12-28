@@ -916,6 +916,7 @@ type SecretaryResult =
       forward?: boolean;
     }
   | { action: "reply"; messageId: number }
+  | { action: "reply-media"; messageIds: number[]; formatFallback?: string }
   | {
       action: "set";
       chat: string;
