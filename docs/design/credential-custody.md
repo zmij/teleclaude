@@ -8,17 +8,16 @@ sixth pass. The owner's brief and answers are under
 [Decided](#decided), deferred work under [Follow-ups](#follow-ups); what this sketch chooses on
 its own is under [Assumptions for review](#assumptions-for-review), and what is still open under
 [Open questions](#open-questions). Builds on [the runner](headless-runner.md),
-[spawning](spawning.md), [Codex models](../codex.md) and the
+[spawning](spawning.md), [harness adapters](harness-adapters.md) and the
 [budget fact](session-metadata.md#the-budget).
 
 Today each harness signs in by itself: Claude Code holds its claude.ai login in
-`~/.claude/.credentials.json` (or the macOS Keychain), the Codex proxy holds one ChatGPT sign-in in
-its auth folder. One OS user has one account per provider, and a session out of usage pauses until
+`~/.claude/.credentials.json` (or the macOS Keychain), the Codex CLI holds one ChatGPT sign-in in
+`~/.codex`. One OS user has one account per provider, and a session out of usage pauses until
 the window resets.
 
 **Credential custody** (opt-in) gives each OS user a **custodian**: its own process, outside the
-switchboard and the runners, that holds that user's **plans** (accounts) and runs a Codex proxy per
-Codex plan. A Claude plan is a **`setup-token`**: the runner gets it from the custodian and starts
+switchboard and the runners, that holds that user's **plans** (accounts). A Claude plan is a **`setup-token`**: the runner gets it from the custodian and starts
 its harness with it. Switching a session to another plan is a restart with `--resume` and the other
 plan's token, confirmed by the owner in Telegram. The user's own `/login` and interactive sessions
 are untouched.
@@ -114,46 +113,21 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   account id and `last_refresh`; Codex refreshes when `last_refresh` is older than about 8 days, and
   on a 401; the refresh token rotates, and a reused one fails for good
   ([CI/CD auth](https://developers.openai.com/codex/auth/ci-cd-auth); `codex-rs/login/src/auth/manager.rs`).
-- **CLIProxyAPI refreshes its own sign-ins** when the access token expires
-  ([`internal/auth/codex`](https://pkg.go.dev/github.com/router-for-me/CLIProxyAPI/v6/internal/auth/codex)),
-  and round-robins across all sign-ins in its auth folder.
-- **So a Codex plan has one refresher, its proxy;** the session sees only the proxy's address and
-  local key.
+- **So a Codex sign-in has one refresher, the Codex CLI,** working on one file: a `codex-home`
+  plan's sessions and model calls all link to it ([custody adapters](#custody-adapters)).
 - **Usage:** teleclaude already reads it (the budget fact, [#332](https://github.com/zmij/teleclaude/pull/332),
   `readCodexRateLimits` in `src/bridge/budget.ts`): `codex app-server` over JSON-RPC on stdio,
   `initialize`, `initialized`, then `account/rateLimits/read` only (never
   `account/rateLimitResetCredit/consume`, which spends a credit). It returns a five-hour primary
   and a one-week secondary window, and credits. It reads the Codex CLI's own sign-in
   (`$CODEX_HOME/auth.json`).
-- **The proxy's sign-in file** (CLIProxyAPI's `internal/auth/codex/token.go`): `codex-<…>.json`
-  (the name from the account's e-mail and plan), mode 600, written by a temporary file and a rename,
-  holding `id_token`, `access_token`, `refresh_token`, `account_id`, `last_refresh`, `email`,
-  `type: codex`, `expired` (the access token's expiry), and `plan_type`. Codex's `auth.json` holds
-  `tokens.{id_token, access_token, refresh_token, account_id}` and `last_refresh`. The two map
-  field for field; `email` and `plan_type` are claims in the id token, `expired` the access token's
-  `exp`.
-- **Device login:** CLIProxyAPI's `-codex-device-login` (what `teleclaude proxy login` runs today)
-  and Codex's `codex login --device-auth`, both once turned on in ChatGPT's security settings.
-- **Tried on macOS (2026-12-16; codex-cli 0.172.0, CLIProxyAPI 8.1.25 from Homebrew):**
-  - **Device login** (`cliproxyapi -config <throwaway> -codex-device-login -no-browser`) prints
-    "Codex device URL: https://auth.openai.com/codex/device" and "Codex device code: XXXX-XXXXX" on
-    stdout without a terminal, waits, then "Codex device authentication successful!". It writes
-    `codex-<8 hex>-<email>-<plan>.json` (mode 600); the access token lasts 10 days. The printed path
-    holds the e-mail: mask it before relaying. A second sign-in coexists with the user's own proxy.
-  - **Conversion** of a Codex-format `auth.json` (built from that device login, not the CLI's own)
-    into the proxy's file works as mapped above: the proxy loaded it and served a request. On load it
-    rewrites the file, adding `disabled: false` (tokens and `last_refresh` unchanged): write it in the
-    conversion, and judge a refresh by `last_refresh` or the tokens, not by the file changing. The
-    file name is free. The auth folder also holds `<name>.json.lock` and `kv.db`: list only sign-ins.
-  - **The proxy refreshes in the background** ("core auth auto-refresh started (interval=15m0s)"),
-    not only on requests; when it refreshes wasn't seen.
-  - **`codex app-server` without a refresh token:** with `refresh_token` left out,
-    `account/rateLimits/read` answers "codex account authentication required to read rate limits";
-    with `refresh_token: ""` it answers the windows (5h primary, 1-week secondary, credits, plan)
-    and leaves `auth.json` byte for byte as it was. Not tried: an expired access token or an old
-    `last_refresh`.
-  - **Version:** the release pin (8.1.27) is Linux-only; on macOS `teleclaude proxy install` takes
-    Homebrew's version (8.1.25 there), so the proxy's version isn't pinned on macOS.
+- **Device login:** Codex's `codex login --device-auth`, once turned on in ChatGPT's security
+  settings.
+- **Tried on macOS (2026-12-16; codex-cli 0.172.0):** `codex app-server` without a refresh token:
+  with `refresh_token` left out, `account/rateLimits/read` answers "codex account authentication
+  required to read rate limits"; with `refresh_token: ""` it answers the windows (5h primary,
+  1-week secondary, credits, plan) and leaves `auth.json` byte for byte as it was. Not tried: an
+  expired access token or an old `last_refresh`.
 
 ## What runner sessions lose on a `setup-token`
 
@@ -163,8 +137,8 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   Google Drive, Calendar, Sentry and the like). Claude Code loads them into sessions signed in with
   that claude.ai account, where they appear as `claude.ai <name>` MCP servers
   ([MCP](https://code.claude.com/docs/en/mcp#use-mcp-servers-from-claude-ai)). A `setup-token`'s
-  inference-only scope can't fetch them, so a runner session on a plan goes without them; sessions
-  on Codex already do. Custody is opt-in: a runner session that needs them runs without custody, on
+  inference-only scope can't fetch them, so a runner session on a plan goes without them. Custody
+  is opt-in: a runner session that needs them runs without custody, on
   the account-wide login, and has them as now. MCP servers configured locally (in Claude Code's own settings or a project)
   and plugins, teleclaude among them, still work.
 - **Account details** in `/status` and `claude auth status`: no e-mail or plan.
@@ -179,13 +153,13 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   in the user's runtime folder). It connects to the switchboard of every bot the user's config names as
   a client (as the bridge does), to report plan facts and to talk to the owner; no custody logic
   runs in the switchboard.
-- **Plans:** the owner's own accounts: a Claude `setup-token`, or a Codex subscription behind its
-  proxy, each with a name.
+- **Plans:** the owner's own accounts: a Claude `setup-token`, or a Codex sign-in or access token,
+  each with a name.
 - **Custody files**, mode 600 in a folder of mode 700, YAML for teleclaude's own:
   - `~/.config/teleclaude/custody.yaml`: the plans (name, provider, kind, when made), no secret,
     editable by hand (the owner edits in vim) and by the custodian, which keeps comments and layout;
   - `~/.config/teleclaude/custody/<plan>/`: a plan's secret: `setup-token` for a Claude plan (the
-    token alone), a Codex plan's proxy auth folder (CLIProxyAPI's own format).
+    token alone), a Codex plan's `auth.json` (the Codex CLI's sign-in) or `access-token`.
 - **A runner's plans:** its YAML config lists the plans its sessions may use, with optional
   per-session overrides. A spawned session inherits the plans of the session it was spawned from
   (the topic it was asked in), or the runner's when spawned outside a session.
@@ -204,27 +178,26 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
    host A, user alice                                                        │
    ┌─────────────────────────────────────────────────────────────────────────┴┐
    │ custodian alice@A ── custody.yaml, custody/<plan>/                          │
-   │    │  runs: claude setup-token (adding), one CLIProxyAPI per Codex plan     │
+   │    │  runs: claude setup-token, codex login (adding)                        │
    │    │ socket in alice's runtime folder                                       │
-   │ runner ── claude with CLAUDE_CODE_OAUTH_TOKEN, or with the plan's proxy     │
+   │ runner ── claude with CLAUDE_CODE_OAUTH_TOKEN, codex with the plan's sign-in│
    └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - **Runner ↔ custodian:** at each launch the runner asks for a session's plan credentials: a
-  Claude `setup-token`, or a Codex proxy's address and local key. It starts claude with them in
-  the harness's environment (`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_BASE_URL` and the proxy key as
-  today), and reports each session's plan and its `rate_limit_event` readings.
+  Claude `setup-token`, a Codex access token, or a Codex sign-in's folder. It starts the harness
+  with them in its environment ([custody adapters](#custody-adapters)), and reports each session's
+  plan and its usage readings.
 - **Custodian ↔ switchboards:** plan facts, and the owner's commands, prompts and replies, routed by
   the switchboard like any client's. The switchboard never holds a credential.
-- **Proxies:** one CLIProxyAPI per Codex plan, run by the custodian, with that plan's sign-in
-  alone, on its own loopback port and key. This replaces the user-wide `proxy` service.
 
 ## Lifetimes
 
 - **Claude:** a `setup-token` lasts a year, with no refresh and no restarts for it. The custodian
   warns the owner ahead of the end and offers to make a new one; the runner takes the new token at
   each session's next launch.
-- **Codex:** the plan's proxy refreshes; the custodian keeps it running.
+- **Codex:** a `codex-home` plan's sign-in is refreshed by the Codex CLI, in its one file; an access
+  token expires, and the owner makes a new one.
 
 ## Switching
 
@@ -249,12 +222,9 @@ completing a login and never touching the real `~/.claude`; the rest is cited.
   made elsewhere can be put into `custody.yaml` by hand.
 - **On another OS user's account:** the same, with that user's custodian: they are the owner's
   service accounts, the subscriptions his.
-- **Codex, from an existing sign-in:** the custodian converts the user's `~/.codex/auth.json` into a
-  CLIProxyAPI sign-in file in the new plan's proxy folder (the mapping above) and removes the
-  original, so the proxy is its only refresher; the user's own `codex` is then signed out.
-- **Codex, otherwise** (or when the conversion fails): the device login, CLIProxyAPI's
-  `-codex-device-login` into the plan's proxy folder, as `teleclaude proxy login` does today
-  (through Telegram: a follow-up).
+- **Codex:** the device login, `codex login --device-auth` with the new plan's folder as
+  `CODEX_HOME`, from [the `/plans` dialogue](#the-plans-dialogue) (step 5); an access token is put
+  in by hand.
 
 ## Custody adapters
 
@@ -275,9 +245,8 @@ adapter doesn't take.
 A **Codex access token** follows the Claude pattern: a long-lived token made by the owner (in the
 ChatGPT workspace's settings, for Business and Enterprise workspaces), held by the custodian, given
 to the harness at each launch in its environment, with no refresh and the user's own `~/.codex`
-sign-in untouched. A ChatGPT sign-in (Plus, Pro) needs a refresher; for claude on Codex models it is
-the plan's proxy (step 6). A `codex-home` plan (a Codex CLI sign-in the CLI refreshes itself) is
-served as its folder, for model calls ([model tools](model-tools.md)) and for Codex's own sessions.
+sign-in untouched. A ChatGPT sign-in (Plus, Pro) needs a refresher: a `codex-home` plan (a Codex
+CLI sign-in the CLI refreshes itself) is served as its folder, for model calls ([model tools](model-tools.md)) and for Codex's own sessions.
 Not checked yet: a real access token through `codex app-server`, and which variables Codex takes
 over it.
 
@@ -346,18 +315,16 @@ restarts a custodian of another version anyway.
   may be in use elsewhere.
 - **Claude plans:** a minimal model request with the plan's token and its `rate_limit_event`
   (`/usage` can't read a `setup-token`'s usage; [above](#claude-code-usage-with-a-setup-token)).
-- **Codex plans:** `codex app-server` and `account/rateLimits/read`, as the budget poll does today,
-  run with a throwaway `CODEX_HOME` whose `auth.json` the custodian writes from the proxy's current
-  sign-in with an **empty refresh token** (`refresh_token: ""`; left out, the read is refused) and
-  `last_refresh` now, so it can't refresh and become a
-  second refresher. If the access token has just expired, the read fails and the next poll, after
-  the proxy refreshed, succeeds. Whether `codex app-server` accepts such a file is to check.
+- **Codex plans:** `codex app-server` and `account/rateLimits/read`, as the budget poll does,
+  with a `codex-home` plan's folder as its `CODEX_HOME` (the CLI refreshes the one sign-in there,
+  under its locks). An access-token plan's sessions report their own readings.
 - The bridge's own budget poll is skipped for a session on a plan.
 
 ## Security
 
-- **Never leaves the user's account and host:** `setup-token`s, the proxies' sign-ins. They live in
-  the custody files; a session gets only its token (or a proxy key) in its harness's environment.
+- **Never leaves the user's account and host:** `setup-token`s, Codex sign-ins and access tokens.
+  They live in the custody files; a session gets only its token (or a link to its sign-in) in its
+  harness's environment.
 - **The switchboard sees:** custodians, plan names and their facts; while adding a plan, the URL it
   shows the owner, and the owner's reply with a code in transit, deleted from Telegram at once.
 - **The model sees:** at most a plan's name and facts.
@@ -372,10 +339,10 @@ restarts a custodian of another version anyway.
    arrive as a paste and nothing is submitted), and the token is parsed from its output; `/usage`
    can't read a `setup-token`'s usage (`user:profile` scope), a minimal request's
    `rate_limit_event` can. Done for Codex on macOS (2026-12-16,
-   [above](#codex-chatgpt)): the device login, the conversion, `codex app-server` with an empty
-   refresh token. On macOS a session started with only `CLAUDE_CODE_OAUTH_TOKEN` (fake token) wrote
-   no Keychain item and no credentials file. Left: a real `setup-token` turn on macOS; Codex usage
-   with an expired access token; the conversion on the Linux-pinned CLIProxyAPI (8.1.27).
+   [above](#codex-chatgpt)): `codex app-server` with an empty refresh token. On macOS a session
+   started with only `CLAUDE_CODE_OAUTH_TOKEN` (fake token) wrote no Keychain item and no
+   credentials file. Left: a real `setup-token` turn on macOS; Codex usage with an expired access
+   token.
 2. **The custodian:** opt-in service, `custody.yaml`, the runner's launch with a plan's token,
    plans in the runner config. Built: `teleclaude custodian` (`src/custodian/`), started on
    demand by the first runner that needs it, as clients start the switchboard (detached, in a
@@ -446,8 +413,8 @@ restarts a custodian of another version anyway.
    plan's folder), which makes a `codex-home` plan. A login has no deadline; it ends with the plan,
    the process's failure, ✖ Cancel, a new `/plans`, the custodian stopping, or the connection
    waiting for it closing (its runner gone).
-6. **Codex proxies per plan** under the custodian, their settings in `custody.yaml` (today's
-   `proxy.json` goes), the conversion of an existing sign-in, the device login.
+6. Dropped: Codex proxies per plan (the Codex proxy was retired; Codex plans run in Codex's own
+   harness).
 7. Then the [follow-ups](#follow-ups).
 
 ## The `/plans` dialogue
@@ -499,8 +466,7 @@ none (as built, unless its bot has a plan list: the list turns custody on, when 
 or, for a runner that started without one, once the bot gets one in `/plans`). A runner checks its user's plans (all of them, not only its sessions' lists) when it starts
 and when it spawns a session, and reports what its harnesses can serve on them.
 
-Codex plans weren't served, and their proxies (step 6) aren't built, so a Codex plan serves model
-calls as a kind of its own, `codex-home`: a Codex CLI sign-in in the plan's folder
+Codex plans weren't served, so a Codex plan serves model calls as a kind of its own, `codex-home`: a Codex CLI sign-in in the plan's folder
 (`custody/<plan>/auth.json`, made with `CODEX_HOME=<folder> codex login`). The custodian checks it
 as it checks a token (the folder mode 700, the file 600, both the user's, no link) and answers a
 `credentials` request for it with the folder's path (`codexHome`), never the sign-in. The runner
@@ -516,7 +482,7 @@ The brief: a private per-user configuration of plans, mode 600, maintained autom
 is stored credentials for an account; runner sessions get a list of plans they can use and switch
 among; a custodian per user (`user@host`), outside the runners, reporting usage and limits to the
 switchboard, the rendezvous; the runner gets credentials from it to start or restart harnesses;
-running the proxy for each proxied plan is the custodian's job; login through Telegram; adding a
+login through Telegram; adding a
 plan chooses the custodian, the provider and the confirmation method.
 
 The owner's answers:
@@ -534,7 +500,8 @@ The owner's answers:
 6. **The user-wide login stays independent** of runner sessions.
 7. **Plans in the runner's config**, for all its sessions, with per-session overrides; spawned
    sessions inherit from the session they were spawned from, or from the runner.
-8. **Codex:** proxy and custodian, one proxy per plan.
+8. **Codex:** plans under the custodian too (first decided as one proxy per plan; the proxy was
+   since retired, and Codex plans run in Codex's own harness).
 9. **Other OS users** are the owner's service accounts with his subscriptions: he can add plans to
    their custodians; managing plans outside Telegram, in an editable config, is welcome.
 10. **Opt-in:** without custody, sessions start on the existing auth, as now.
@@ -546,11 +513,9 @@ The owner's answers:
     to check first.
 14. **Codex usage:** the custodian checks it, the way the budget poll does (`codex app-server`,
     `account/rateLimits/read`).
-15. **An existing Codex sign-in:** converted into the proxy's format where possible; otherwise the
-    device login.
-16. **claude.ai connectors:** runner sessions on a plan go without them; a session that needs them
+15. **claude.ai connectors:** runner sessions on a plan go without them; a session that needs them
     runs without custody, on the account-wide login, as now. No `/login` plan kind.
-17. **Usage readings:** usage and limits a turn brings (`rate_limit_event`) are recorded as the
+16. **Usage readings:** usage and limits a turn brings (`rate_limit_event`) are recorded as the
     plan's facts; plans with no turn reading them are polled, all on one configurable interval.
 
 ## Follow-ups
@@ -567,16 +532,12 @@ The owner's answers:
 - `/plans` in the chat's command menu: the menu is the switchboard's, one list for every runner
   session, and `/plans` means something only in sessions on plans.
 - Logins through the switchboard (callback, paste page).
-- Codex sign-in through Telegram for a proxy plan (step 6); the `codex-home` device login is built.
 - API-key plans.
 - Logins started by sessions.
 - Moving and sharing plans between custodians.
 - macOS: a real `setup-token` turn (the environment token wrote nothing to the Keychain with a
-  fake token); pinning the proxy's version there.
+  fake token).
 - Sessions without a runner.
-- Model tools on a plan's proxy: once a Codex plan has its proxy (step 6), its model calls can go
-  through it, as the `codex-home` plans' go through their own sign-in now
-  ([below](#model-tools-on-a-plan)).
 
 ## Assumptions for review
 
@@ -603,13 +564,9 @@ The owner's answers:
 11. The custodian warns a few weeks before a `setup-token`'s year ends.
 12. Removing a plan deletes its token from custody; revoking it is the owner's, in his claude.ai
     settings (the CLI prints "You can revoke it later at" a claude.ai page).
-13. One CLIProxyAPI per Codex plan replaces the user-wide `proxy` service and `teleclaude proxy`.
-14. Credentials never cross hosts; one account on several hosts is a token (or proxy sign-in) on
-    each.
-15. The Codex usage read runs on a throwaway `CODEX_HOME` with the access token and an empty refresh
-    token.
-16. Converting `~/.codex/auth.json` removes the original (the user's `codex` signed out), so the
-    proxy is the only refresher.
+13. Credentials never cross hosts; one account on several hosts is a token (or sign-in) on each.
+14. The Codex usage read runs on a `codex-home` plan's own folder, so the CLI stays its one
+    refresher.
 
 ## Open questions
 

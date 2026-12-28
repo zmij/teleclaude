@@ -54,9 +54,6 @@ takes requests to start sessions, and the switchboard treats it as a [runner](#r
 for each use, with an SDK to send messages, hear button presses, keep data and hand tasks to a
 model ([Commands handled by code](commands.md)).
 
-**Codex proxy.** A local service (`teleclaude proxy`) through which a runner session uses Codex
-(OpenAI) models on your ChatGPT account ([Codex](codex.md#the-proxy)).
-
 <a id="concern"></a>**Concern.** One coherent thing a conversation is about, as the
 [knowledge](knowledge.md) extension keeps it: a kind from the project's vocabulary, a short
 self-contained text and optional references (an issue, a file, a symbol, ...), with the parties

@@ -40,7 +40,9 @@ There is no fallback: when no runner can make a call, it is refused with the rea
 The pictures are made on a custody plan that allows them: `allow: [images.generate]` on a Codex
 plan of kind `codex-home` in `custody.yaml`
 ([Model tools on a plan](configuration.md#model-tools-on-a-plan)), on the machine of a runner
-linked to the bot.
+linked to the bot. Such a plan is a full Codex CLI sign-in (`codex login`), the kind sessions in
+Codex's own harness (`harness.name: codex`) run on too ([Codex plans](configuration.md#codex-plans));
+no Codex session is needed for pictures.
 
 ## Where the calls run
 
@@ -60,7 +62,7 @@ fails that call alone: it isn't given to another.
 ## The Codex provider
 
 `codex` makes pictures the way Codex's built-in image tool does, with the
-[Codex CLI](https://github.com/openai/codex)'s sign-in, and no proxy in between: it calls the
+[Codex CLI](https://github.com/openai/codex)'s sign-in: it calls the
 model provider's `<base>/images/generations` for a new picture and `<base>/images/edits` to change
 given ones, `<base>` being `https://chatgpt.com/backend-api/codex` unless Codex's config moves it.
 The pictures count against the signed-in ChatGPT plan.

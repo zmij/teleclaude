@@ -16708,9 +16708,6 @@ function errorText(error) {
 }
 __name(errorText, "errorText");
 function budgetSourceOf(env) {
-  if (env.TELECLAUDE_PROVIDER === "codex") {
-    return "codex";
-  }
   if ((env.ANTHROPIC_API_KEY ?? "") !== "" || (env.ANTHROPIC_BASE_URL ?? "") !== "") {
     return void 0;
   }

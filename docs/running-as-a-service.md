@@ -53,8 +53,7 @@ claude plugin install teleclaude@teleclaude
 
 Then write to your bot. Running it again changes nothing that is already right, and asks before
 replacing anything (another token for the same bot, a session config or a service it finds). It
-never prints the token. Codex models are left out; `teleclaude service install --codex` adds them
-later.
+never prints the token.
 
 ```sh
 teleclaude setup status               # the config's bots (never a token), the plugin, the services
@@ -80,7 +79,9 @@ teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
 
 - **What it writes:** `~/.config/systemd/user/teleclaude-<name>.service` or
   `~/Library/LaunchAgents/com.teleclaude.<name>.plist`, nothing else, and it lists the file. The
-  name is the config's folder (or `--dir`'s) unless `--name` gives one. It runs the
+  name is the config's folder (or `--dir`'s) unless `--name` gives one; a `--name` names the
+  session too (`teleclaude run --name`), else the session takes the config's `name:` or its
+  folder's. It runs the
   `~/.local/bin/teleclaude` launcher, which follows plugin updates, never the plugin's versioned
   folder.
 - **The service's `PATH`** is made small on purpose, not copied from your shell (whose `PATH`
@@ -97,11 +98,6 @@ teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
   rewrites the file and restarts the service. `teleclaude service --help` lists the options.
 - **No sudo.** On Linux it tells you when your user services stop at logout and prints the
   `sudo loginctl enable-linger` to run once yourself.
-- **Codex models:** on a terminal it asks whether the session should use Codex (OpenAI) models
-  instead of Anthropic's (`--codex` or `--no-codex` answer without asking). With yes it installs
-  the Codex proxy, signs it in to your ChatGPT account and runs the session with `--codex`; a
-  sign-in that doesn't complete is a warning, and the session asks you through Telegram.
-  [Codex models](codex.md).
 
 Then:
 
@@ -381,6 +377,7 @@ folder the runner starts in, read when it is there, or any file you name with `-
 
 ```yaml
 dir: ~/src/project # the session's working folder; default: the folder the runner starts in
+name: myproject # the session's name (and its topic's); default: its folder's; --name wins
 session: true # false: no session of its own; it serves /plans, /sessions and spawns only (below)
 add-dirs: [~/src/shared-lib] # more folders the session may access (claude's --add-dir)
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (as --claude)
@@ -393,8 +390,6 @@ harness:
 model:
   name: opus # claude's --model
   effort: high # claude's --effort: low, medium, high, xhigh or max
-  provider: anthropic # or codex: Codex models through the Codex proxy (docs/codex.md), with
-  # Codex's model names in name: and, optionally, tiers: { opus, sonnet, haiku }
 capabilities: [codex, xcode] # what this instance has at hand, reported with its sessions' facts (roles' require:/prefer: check them)
 commands: # the Claude Code commands and skills your menu offers as /h_ entries; none without it
   menu: [compact, code-review] # in this order; a session's own list under sessions: <name>: [...]
@@ -403,9 +398,8 @@ custody: # opt-in: run the sessions on plans the custodian holds (credential cus
 spawn: # sessions this runner starts on request (below)
   root: ~/work/spawns # where spawns get new folders; default: spawns/ next to the session's folder
   default: persistent # or transient: a spawn's lifetime when the request names none
-  models: # optional filters on the models spawns may name, per provider (below); none: all
+  models: # optional filters on the Claude models spawns may name (below); none: all
     anthropic: { allow: ["*"], deny: ["*haiku*"] } # globs (* and ?); deny wins
-    codex: { allow: ["gpt-6*"] }
 extensions: # the extensions whose runner parts this runner runs (below); none without it
   github: # Git worktrees for spawns; every key optional
     repo: owner/repo # else from the origin remote (a github.com URL)
@@ -460,7 +454,7 @@ Codex plans (a Codex access token; [custody](configuration.md#codex-plans)).
 `harness.args` then go to
 `codex app-server`. The keys only claude takes (`add-dirs`, `claude`, `harness.plugins`,
 `harness.settings`, `harness.tools`, `model`, `commands`) are refused with it, rather
-than left out unseen; so is `--codex`, which runs claude on Codex models through the proxy instead.
+than left out unseen.
 
 The session attaches to every bot under `teleclaude.bots`, each with its roles. One of them is the
 runner's own: `--bot` picks it, else it is the first listed (without bots in the config, the
@@ -475,7 +469,7 @@ topic in each). A permission request is answered by the first press, in whicheve
 request then shows the answer, without its buttons, in all of them. Each bot's `runner: drafts:`
 holds in its own chat ("typing…" there when it is off); the other `runner:` settings (`progress`,
 `stall`, `updates`, `brief`) act on the session itself and are the runner's own bot's. The
-runner's own notices (its self-update, the Codex sign-in) go to its own bot's chat only.
+runner's own notices (its self-update, say) go to its own bot's chat only.
 
 #### A runner with no session of its own
 
@@ -598,25 +592,17 @@ listed.
 
 #### Models for spawned sessions
 
-A spawned session may ask for its own model. The runner offers what its providers list now, never
-a stored list:
-
-- **Anthropic:** the models Claude Code itself lists (its answer to the runner's `initialize`
-  request, the one that also brings the `/h_` menu's commands), from a session on Anthropic
-  models; until one has answered, the built-in `opus`, `sonnet` and `haiku`.
-- **Codex:** the Codex proxy's model list (`/v1/models`), where the proxy is installed, answering
-  and signed in ([Codex models](codex.md)); otherwise Codex is listed as unavailable, with the
-  reason. When the list can't be had, the models the tiers stand for.
+A spawned session may ask for its own model. The runner offers what Claude Code lists now, never
+a stored list: the models Claude Code itself lists (its answer to the runner's `initialize`
+request, the one that also brings the `/h_` menu's commands); until a session has answered, the
+built-in `opus`, `sonnet` and `haiku`.
 
 The runner asks at start and about once a day. A list that falls back to the built-in one is
-marked as such. `spawn.models` filters each provider's list with glob patterns (`*` and `?`, case
-matters): `allow` keeps only the matches, `deny` takes matches out, and deny wins; a provider
-without a filter offers everything it lists, and a key other than `anthropic` or `codex` is an
-error. A spawn whose model the filters take out, or that no available provider offers, is refused
-with the reason. A model only the other provider offers runs there: a Codex model in an Anthropic
-runner's spawn runs through the proxy (without custody plans, which are Claude plans), and a
-Claude model in a Codex runner's spawn runs on Anthropic. The runner tells the switchboard the list,
-grouped by provider, for the spawn form.
+marked as such. `spawn.models.anthropic` filters the list with glob patterns (`*` and `?`, case
+matters): `allow` keeps only the matches, `deny` takes matches out, and deny wins; without a
+filter it offers everything listed, and a key other than `anthropic` is an error. A spawn whose
+model the filter takes out, or that the list doesn't offer, is refused with the reason. The runner
+tells the switchboard the list, for the spawn form.
 
 #### Runner extensions
 
@@ -727,13 +713,12 @@ Under the runner, your private chat with the bot is the session's terminal:
   message of yours, ends the wait. A plain rate limit (a 429 from the API) is retried the same
   way. When the error says when its limit lifts (OpenAI's "try again in 20s", a `resets_at`), the
   runner waits for that once instead ("going on at 14:05 (in 20 s), when it lifts"), without
-  spending attempts; one that lifts more than 5 minutes off, or a usage limit through the
-  [Codex proxy](codex.md), pauses the session until then (below), and one more than 7 days off is
-  only reported. Such a refusal is first checked against a fresh reading of the account's limits:
-  when they show room, the runner takes it as stale and tries again in 30 s (restarting the Codex
-  proxy first), twice at most, and says so with both sides
-  ([details](codex.md#usage-budget)). The status names who refused (Claude's API, or OpenAI's for a session on Codex
-  models), the limit when the error names it (requests or tokens per minute, the plan's usage
+  spending attempts; one that lifts more than 5 minutes off, or a plan's usage limit, pauses the
+  session until then (below), and one more than 7 days off is only reported. Such a refusal is
+  first checked against a fresh reading of the account's limits (at most 2 minutes old): when they
+  show room, the runner takes it as stale and tries again in 30 s, twice at most, and says so with
+  both sides; the third refusal in a row is believed. Without a reading, the refusal is believed.
+  The status names who refused (Claude's API, or OpenAI's for a Codex session), the limit when the error names it (requests or tokens per minute, the plan's usage
   limit), and the error's own message, cut to a line. Errors retrying can't fix (sign-in,
   billing) are reported and left to you.
 - **Usage limits** (the subscription's five-hour or weekly window) pause the session: a silent
@@ -748,7 +733,7 @@ Under the runner, your private chat with the bot is the session's terminal:
   early on that reading (it is the account-wide login's, not the plan's); its notice names the plan
   and, when the session has another, offers 🔀 Switch to it: your press moves the session, and the
   runner's other sessions on that plan, to the next plan, and they go on there. A pause for a
-  limit an API error named (a usage limit of OpenAI's through the Codex proxy, say) ends with a
+  limit an API error named (a Codex session's usage limit, say) ends with a
   message of yours, which tries at once: the plan may have changed meanwhile. A turn that goes
   through ends any usage limit the runner remembered, whatever its reset said. The runner also reports the session's usage to the switchboard, so with
   several sessions the front desk fails over to one with headroom (below).
@@ -814,7 +799,8 @@ Under the runner, your private chat with the bot is the session's terminal:
   counts. A request waits until you answer; `/stop` cancels it.
 
 When the bot's private chats have topics (threaded mode), the session gets a topic of its own in
-your chat, named after the project folder (`--name` sets another name), and only that topic is its
+your chat, named after the project folder (`--name` or the runner config's `name:` sets another
+name), and only that topic is its
 terminal; your other topics stay as they are. Everything else (groups, other people, your messages
 while the runner is down) reaches the session as in any other session, and it answers those with
 the teleclaude tools. The topic's name ends with a connection dot: 🟢 while the runner runs, ⏳ while a
@@ -998,8 +984,8 @@ front-desk`, or your `/role add front-desk` in a session's topic) to let them ta
 session keeps its own watches, delegation and widget handlers. Where each message goes, and how
 to steer it, is in [Routing](routing.md).
 
-Each session has an identity with the bot, kept per project and name (the runner's `--name`, or
-the project folder) in `~/.local/state/teleclaude/identities/`. The watches, delegation and widget
+Each session has an identity with the bot, kept per project and name (the runner's `--name`, its
+config's `name:`, or the project folder) in `~/.local/state/teleclaude/identities/`. The watches, delegation and widget
 handlers a session sets belong to that identity: a session that comes back (a restart, a crash, a
 new session in the same project) gets them back, and after `/clear` the model is told what it
 still holds. A second live session under the same identity is refused unless you run

@@ -95,12 +95,12 @@ Three sources, the newest reading wins:
    "/usage"`,** run by the bridge (execFile, no shell) at attach and every `budget-every`: a local
    command, no model turn and no cost. Its synthetic message carries the `usage_report` (Claude
    Code calls it experimental, so it is read leniently).
-3. **`codex app-server`** for a session on Codex models (the runner marks them
-   `TELECLAUDE_PROVIDER=codex`) when the `codex` CLI is installed: JSON-RPC on stdio, `initialize`,
+3. **`codex app-server`** for a Codex session (`harness.name: codex`), run by the runner
+   (`src/runner/harness/codex-host.ts`) through the same cache: JSON-RPC on stdio, `initialize`,
    `initialized`, then `account/rateLimits/read` only (never `account/rateLimitResetCredit/consume`,
-   which spends a credit). The primary window is the five hours, the secondary the week. Through
-   the proxy, this is the **Codex CLI's** account: right only when the CLI is signed in to the
-   same ChatGPT account as the proxy.
+   which spends a credit). The primary window is the five hours, the secondary the week. Not on a
+   custody plan: the sign-in in `CODEX_HOME` is not the plan's, and the session's own turns report
+   its limits.
 
 The poll runs once per account and machine: each bridge of the OS user reads a cache file per
 source and account (the CLI's config directory) in the runtime directory, polls only when it is

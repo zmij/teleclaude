@@ -9,7 +9,7 @@ As built, it differs from the proposal below in these points: it is the runner's
 `setup.mjs`; it waits for the owner's `/start` until it comes or Ctrl-C, with no two-minute limit;
 it sets up the runner variant only (Remote Control stays `teleclaude service install
 --remote-control`); it writes the session's runner config to
-`~/.config/teleclaude/services/<name>.yaml`; it doesn't ask about Codex models; and there is no
+`~/.config/teleclaude/services/<name>.yaml`; and there is no
 `setup restart`, `setup update` or "running" message to the owner yet (`teleclaude service
 restart`, `claude plugin update` and the bot's status board serve).
 

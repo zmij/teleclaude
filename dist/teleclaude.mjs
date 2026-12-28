@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path42) {
-      const ctrl = callVisitor(key, node, visitor, path42);
+    function visit_(key, node, visitor, path41) {
+      const ctrl = callVisitor(key, node, visitor, path41);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path42, ctrl);
-        return visit_(key, ctrl, visitor, path42);
+        replaceNode(key, path41, ctrl);
+        return visit_(key, ctrl, visitor, path41);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path42 = Object.freeze(path42.concat(node));
+          path41 = Object.freeze(path41.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path42);
+            const ci = visit_(i, node.items[i], visitor, path41);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path42 = Object.freeze(path42.concat(node));
-          const ck = visit_("key", node.key, visitor, path42);
+          path41 = Object.freeze(path41.concat(node));
+          const ck = visit_("key", node.key, visitor, path41);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path42);
+          const cv = visit_("value", node.value, visitor, path41);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path42) {
-      const ctrl = await callVisitor(key, node, visitor, path42);
+    async function visitAsync_(key, node, visitor, path41) {
+      const ctrl = await callVisitor(key, node, visitor, path41);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path42, ctrl);
-        return visitAsync_(key, ctrl, visitor, path42);
+        replaceNode(key, path41, ctrl);
+        return visitAsync_(key, ctrl, visitor, path41);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path42 = Object.freeze(path42.concat(node));
+          path41 = Object.freeze(path41.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path42);
+            const ci = await visitAsync_(i, node.items[i], visitor, path41);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path42 = Object.freeze(path42.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path42);
+          path41 = Object.freeze(path41.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path41);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path42);
+          const cv = await visitAsync_("value", node.value, visitor, path41);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path42) {
+    function callVisitor(key, node, visitor, path41) {
       if (typeof visitor === "function")
-        return visitor(key, node, path42);
+        return visitor(key, node, path41);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path42);
+        return visitor.Map?.(key, node, path41);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path42);
+        return visitor.Seq?.(key, node, path41);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path42);
+        return visitor.Pair?.(key, node, path41);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path42);
+        return visitor.Scalar?.(key, node, path41);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path42);
+        return visitor.Alias?.(key, node, path41);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path42, node) {
-      const parent = path42[path42.length - 1];
+    function replaceNode(key, path41, node) {
+      const parent = path41[path41.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path42, value) {
+    function collectionFromPath(schema, path41, value) {
       let v = value;
-      for (let i = path42.length - 1; i >= 0; --i) {
-        const k = path42[i];
+      for (let i = path41.length - 1; i >= 0; --i) {
+        const k = path41[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path42) => path42 == null || typeof path42 === "object" && !!path42[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path41) => path41 == null || typeof path41 === "object" && !!path41[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path42, value) {
-        if (isEmptyPath(path42))
+      addIn(path41, value) {
+        if (isEmptyPath(path41))
           this.add(value);
         else {
-          const [key, ...rest] = path42;
+          const [key, ...rest] = path41;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path42) {
-        const [key, ...rest] = path42;
+      deleteIn(path41) {
+        const [key, ...rest] = path41;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path42, keepScalar) {
-        const [key, ...rest] = path42;
+      getIn(path41, keepScalar) {
+        const [key, ...rest] = path41;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path42) {
-        const [key, ...rest] = path42;
+      hasIn(path41) {
+        const [key, ...rest] = path41;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path42, value) {
-        const [key, ...rest] = path42;
+      setIn(path41, value) {
+        const [key, ...rest] = path41;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -1018,13 +1018,13 @@ var require_stringifyComment = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/stringify/stringifyComment.js"(exports) {
     "use strict";
     var stringifyComment = /* @__PURE__ */ __name((str) => str.replace(/^(?!$)(?: $)?/gm, "#"), "stringifyComment");
-    function indentComment(comment, indent2) {
+    function indentComment(comment, indent) {
       if (/^\n+$/.test(comment))
         return comment.substring(1);
-      return indent2 ? comment.replace(/^(?! *$)/gm, indent2) : comment;
+      return indent ? comment.replace(/^(?! *$)/gm, indent) : comment;
     }
     __name(indentComment, "indentComment");
-    var lineComment = /* @__PURE__ */ __name((str, indent2, comment) => str.endsWith("\n") ? indentComment(comment, indent2) : comment.includes("\n") ? "\n" + indentComment(comment, indent2) : (str.endsWith(" ") ? "" : " ") + comment, "lineComment");
+    var lineComment = /* @__PURE__ */ __name((str, indent, comment) => str.endsWith("\n") ? indentComment(comment, indent) : comment.includes("\n") ? "\n" + indentComment(comment, indent) : (str.endsWith(" ") ? "" : " ") + comment, "lineComment");
     exports.indentComment = indentComment;
     exports.lineComment = lineComment;
     exports.stringifyComment = stringifyComment;
@@ -1038,17 +1038,17 @@ var require_foldFlowLines = __commonJS({
     var FOLD_FLOW = "flow";
     var FOLD_BLOCK = "block";
     var FOLD_QUOTED = "quoted";
-    function foldFlowLines(text6, indent2, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
+    function foldFlowLines(text6, indent, mode = "flow", { indentAtStart, lineWidth = 80, minContentWidth = 20, onFold, onOverflow } = {}) {
       if (!lineWidth || lineWidth < 0)
         return text6;
       if (lineWidth < minContentWidth)
         minContentWidth = 0;
-      const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent2.length);
+      const endStep = Math.max(1 + minContentWidth, 1 + lineWidth - indent.length);
       if (text6.length <= endStep)
         return text6;
       const folds = [];
       const escapedFolds = {};
-      let end = lineWidth - indent2.length;
+      let end = lineWidth - indent.length;
       if (typeof indentAtStart === "number") {
         if (indentAtStart > lineWidth - Math.max(2, minContentWidth))
           folds.push(0);
@@ -1062,7 +1062,7 @@ var require_foldFlowLines = __commonJS({
       let escStart = -1;
       let escEnd = -1;
       if (mode === FOLD_BLOCK) {
-        i = consumeMoreIndentedLines(text6, i, indent2.length);
+        i = consumeMoreIndentedLines(text6, i, indent.length);
         if (i !== -1)
           end = i + endStep;
       }
@@ -1086,8 +1086,8 @@ var require_foldFlowLines = __commonJS({
         }
         if (ch === "\n") {
           if (mode === FOLD_BLOCK)
-            i = consumeMoreIndentedLines(text6, i, indent2.length);
-          end = i + indent2.length + endStep;
+            i = consumeMoreIndentedLines(text6, i, indent.length);
+          end = i + indent.length + endStep;
           split = void 0;
         } else {
           if (ch === " " && prev && prev !== " " && prev !== "\n" && prev !== "	") {
@@ -1132,23 +1132,23 @@ var require_foldFlowLines = __commonJS({
         const end2 = folds[i2 + 1] || text6.length;
         if (fold === 0)
           res = `
-${indent2}${text6.slice(0, end2)}`;
+${indent}${text6.slice(0, end2)}`;
         else {
           if (mode === FOLD_QUOTED && escapedFolds[fold])
             res += `${text6[fold]}\\`;
           res += `
-${indent2}${text6.slice(fold + 1, end2)}`;
+${indent}${text6.slice(fold + 1, end2)}`;
         }
       }
       return res;
     }
     __name(foldFlowLines, "foldFlowLines");
-    function consumeMoreIndentedLines(text6, i, indent2) {
+    function consumeMoreIndentedLines(text6, i, indent) {
       let end = i;
       let start2 = i + 1;
       let ch = text6[start2];
       while (ch === " " || ch === "	") {
-        if (i < start2 + indent2) {
+        if (i < start2 + indent) {
           ch = text6[++i];
         } else {
           do {
@@ -1206,7 +1206,7 @@ var require_stringifyString = __commonJS({
         return json;
       const { implicitKey } = ctx;
       const minMultiLineLength = ctx.options.doubleQuotedMinMultiLineLength;
-      const indent2 = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
+      const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
       let str = "";
       let start2 = 0;
       for (let i = 0, ch = json[i]; ch; ch = json[++i]) {
@@ -1266,7 +1266,7 @@ var require_stringifyString = __commonJS({
                   str += "\n";
                   i += 2;
                 }
-                str += indent2;
+                str += indent;
                 if (json[i + 2] === " ")
                   str += "\\";
                 i += 1;
@@ -1278,16 +1278,16 @@ var require_stringifyString = __commonJS({
           }
       }
       str = start2 ? str + json.slice(start2) : json;
-      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent2, foldFlowLines.FOLD_QUOTED, getFoldOptions(ctx, false));
+      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent, foldFlowLines.FOLD_QUOTED, getFoldOptions(ctx, false));
     }
     __name(doubleQuotedString, "doubleQuotedString");
     function singleQuotedString(value, ctx) {
       if (ctx.options.singleQuote === false || ctx.implicitKey && value.includes("\n") || /[ \t]\n|\n[ \t]/.test(value))
         return doubleQuotedString(value, ctx);
-      const indent2 = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
+      const indent = ctx.indent || (containsDocumentMarker(value) ? "  " : "");
       const res = "'" + value.replace(/'/g, "''").replace(/\n+/g, `$&
-${indent2}`) + "'";
-      return ctx.implicitKey ? res : foldFlowLines.foldFlowLines(res, indent2, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
+${indent}`) + "'";
+      return ctx.implicitKey ? res : foldFlowLines.foldFlowLines(res, indent, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
     }
     __name(singleQuotedString, "singleQuotedString");
     function quotedString(value, ctx) {
@@ -1319,8 +1319,8 @@ ${indent2}`) + "'";
       if (!blockQuote || /\n[\t ]+$/.test(value)) {
         return quotedString(value, ctx);
       }
-      const indent2 = ctx.indent || (ctx.forceBlockIndent || containsDocumentMarker(value) ? "  " : "");
-      const literal = blockQuote === "literal" ? true : blockQuote === "folded" || type === Scalar2.Scalar.BLOCK_FOLDED ? false : type === Scalar2.Scalar.BLOCK_LITERAL ? true : !lineLengthOverLimit(value, lineWidth, indent2.length);
+      const indent = ctx.indent || (ctx.forceBlockIndent || containsDocumentMarker(value) ? "  " : "");
+      const literal = blockQuote === "literal" ? true : blockQuote === "folded" || type === Scalar2.Scalar.BLOCK_FOLDED ? false : type === Scalar2.Scalar.BLOCK_LITERAL ? true : !lineLengthOverLimit(value, lineWidth, indent.length);
       if (!value)
         return literal ? "|\n" : ">\n";
       let chomp;
@@ -1345,7 +1345,7 @@ ${indent2}`) + "'";
         value = value.slice(0, -end.length);
         if (end[end.length - 1] === "\n")
           end = end.slice(0, -1);
-        end = end.replace(blockEndNewlines, `$&${indent2}`);
+        end = end.replace(blockEndNewlines, `$&${indent}`);
       }
       let startWithSpace = false;
       let startEnd;
@@ -1362,9 +1362,9 @@ ${indent2}`) + "'";
       let start2 = value.substring(0, startNlPos < startEnd ? startNlPos + 1 : startEnd);
       if (start2) {
         value = value.substring(start2.length);
-        start2 = start2.replace(/\n+/g, `$&${indent2}`);
+        start2 = start2.replace(/\n+/g, `$&${indent}`);
       }
-      const indentSize = indent2 ? "2" : "1";
+      const indentSize = indent ? "2" : "1";
       let header2 = (startWithSpace ? indentSize : "") + chomp;
       if (comment) {
         header2 += " " + commentString(comment.replace(/ ?[\r\n]+/g, " "));
@@ -1372,7 +1372,7 @@ ${indent2}`) + "'";
           onComment();
       }
       if (!literal) {
-        const foldedValue = value.replace(/\n+/g, "\n$&").replace(/(?:^|\n)([\t ].*)(?:([\n\t ]*)\n(?![\n\t ]))?/g, "$1$2").replace(/\n+/g, `$&${indent2}`);
+        const foldedValue = value.replace(/\n+/g, "\n$&").replace(/(?:^|\n)([\t ].*)(?:([\n\t ]*)\n(?![\n\t ]))?/g, "$1$2").replace(/\n+/g, `$&${indent}`);
         let literalFallback = false;
         const foldOptions = getFoldOptions(ctx, true);
         if (blockQuote !== "folded" && type !== Scalar2.Scalar.BLOCK_FOLDED) {
@@ -1380,19 +1380,19 @@ ${indent2}`) + "'";
             literalFallback = true;
           };
         }
-        const body = foldFlowLines.foldFlowLines(`${start2}${foldedValue}${end}`, indent2, foldFlowLines.FOLD_BLOCK, foldOptions);
+        const body = foldFlowLines.foldFlowLines(`${start2}${foldedValue}${end}`, indent, foldFlowLines.FOLD_BLOCK, foldOptions);
         if (!literalFallback)
           return `>${header2}
-${indent2}${body}`;
+${indent}${body}`;
       }
-      value = value.replace(/\n+/g, `$&${indent2}`);
+      value = value.replace(/\n+/g, `$&${indent}`);
       return `|${header2}
-${indent2}${start2}${value}${end}`;
+${indent}${start2}${value}${end}`;
     }
     __name(blockString, "blockString");
     function plainString(item, ctx, onComment, onChompKeep) {
       const { type, value } = item;
-      const { actualString, implicitKey, indent: indent2, indentStep, inFlow } = ctx;
+      const { actualString, implicitKey, indent, indentStep, inFlow } = ctx;
       if (implicitKey && value.includes("\n") || inFlow && /[[\]{},]/.test(value)) {
         return quotedString(value, ctx);
       }
@@ -1403,22 +1403,22 @@ ${indent2}${start2}${value}${end}`;
         return blockString(item, ctx, onComment, onChompKeep);
       }
       if (containsDocumentMarker(value)) {
-        if (indent2 === "") {
+        if (indent === "") {
           ctx.forceBlockIndent = true;
           return blockString(item, ctx, onComment, onChompKeep);
-        } else if (implicitKey && indent2 === indentStep) {
+        } else if (implicitKey && indent === indentStep) {
           return quotedString(value, ctx);
         }
       }
       const str = value.replace(/\n+/g, `$&
-${indent2}`);
+${indent}`);
       if (actualString) {
         const test = /* @__PURE__ */ __name((tag) => tag.default && tag.tag !== "tag:yaml.org,2002:str" && tag.test?.test(str), "test");
         const { compat, tags } = ctx.doc.schema;
         if (tags.some(test) || compat?.some(test))
           return quotedString(value, ctx);
       }
-      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent2, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
+      return implicitKey ? str : foldFlowLines.foldFlowLines(str, indent, foldFlowLines.FOLD_FLOW, getFoldOptions(ctx, false));
     }
     __name(plainString, "plainString");
     function stringifyString(item, ctx, onComment, onChompKeep) {
@@ -1596,7 +1596,7 @@ var require_stringifyPair = __commonJS({
     var stringify3 = require_stringify();
     var stringifyComment = require_stringifyComment();
     function stringifyPair({ key, value }, ctx, onComment, onChompKeep) {
-      const { allNullValues, doc, indent: indent2, indentStep, options: { commentString, indentSeq, simpleKeys } } = ctx;
+      const { allNullValues, doc, indent, indentStep, options: { commentString, indentSeq, simpleKeys } } = ctx;
       let keyComment = identity.isNode(key) && key.comment || null;
       if (simpleKeys) {
         if (keyComment) {
@@ -1611,7 +1611,7 @@ var require_stringifyPair = __commonJS({
       ctx = Object.assign({}, ctx, {
         allNullValues: false,
         implicitKey: !explicitKey && (simpleKeys || !allNullValues),
-        indent: indent2 + indentStep
+        indent: indent + indentStep
       });
       let keyCommentDone = false;
       let chompKeep = false;
@@ -1641,7 +1641,7 @@ var require_stringifyPair = __commonJS({
         if (keyComment)
           str += stringifyComment.lineComment(str, ctx.indent, commentString(keyComment));
         str = `? ${str}
-${indent2}:`;
+${indent}:`;
       } else {
         str = `${str}:`;
         if (keyComment)
@@ -1932,7 +1932,7 @@ var require_stringifyCollection = __commonJS({
     }
     __name(stringifyCollection, "stringifyCollection");
     function stringifyBlockCollection({ comment, items }, ctx, { blockItemPrefix, flowChars, itemIndent, onChompKeep, onComment }) {
-      const { indent: indent2, options: { commentString } } = ctx;
+      const { indent, options: { commentString } } = ctx;
       const itemCtx = Object.assign({}, ctx, { indent: itemIndent, type: null });
       let chompKeep = false;
       const lines = [];
@@ -1969,11 +1969,11 @@ var require_stringifyCollection = __commonJS({
         for (let i = 1; i < lines.length; ++i) {
           const line = lines[i];
           str += line ? `
-${indent2}${line}` : "\n";
+${indent}${line}` : "\n";
         }
       }
       if (comment) {
-        str += "\n" + stringifyComment.indentComment(commentString(comment), indent2);
+        str += "\n" + stringifyComment.indentComment(commentString(comment), indent);
         if (onComment)
           onComment();
       } else if (chompKeep && onChompKeep)
@@ -1982,7 +1982,7 @@ ${indent2}${line}` : "\n";
     }
     __name(stringifyBlockCollection, "stringifyBlockCollection");
     function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
-      const { indent: indent2, indentStep, flowCollectionPadding: fcPadding, options: { commentString } } = ctx;
+      const { indent, indentStep, flowCollectionPadding: fcPadding, options: { commentString } } = ctx;
       itemIndent += indentStep;
       const itemCtx = Object.assign({}, ctx, {
         indent: itemIndent,
@@ -2051,20 +2051,20 @@ ${indent2}${line}` : "\n";
           let str = start2;
           for (const line of lines)
             str += line ? `
-${indentStep}${indent2}${line}` : "\n";
+${indentStep}${indent}${line}` : "\n";
           return `${str}
-${indent2}${end}`;
+${indent}${end}`;
         } else {
           return `${start2}${fcPadding}${lines.join(" ")}${fcPadding}${end}`;
         }
       }
     }
     __name(stringifyFlowCollection, "stringifyFlowCollection");
-    function addCommentBefore({ indent: indent2, options: { commentString } }, lines, comment, chompKeep) {
+    function addCommentBefore({ indent, options: { commentString } }, lines, comment, chompKeep) {
       if (comment && chompKeep)
         comment = comment.replace(/^\n+/, "");
       if (comment) {
-        const ic = stringifyComment.indentComment(commentString(comment), indent2);
+        const ic = stringifyComment.indentComment(commentString(comment), indent);
         lines.push(ic.trimStart());
       }
     }
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path42, value) {
+      addIn(path41, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path42, value);
+          this.contents.addIn(path41, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path42) {
-        if (Collection.isEmptyPath(path42)) {
+      deleteIn(path41) {
+        if (Collection.isEmptyPath(path41)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path42) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path41) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path42, keepScalar) {
-        if (Collection.isEmptyPath(path42))
+      getIn(path41, keepScalar) {
+        if (Collection.isEmptyPath(path41))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path42, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path41, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path42) {
-        if (Collection.isEmptyPath(path42))
+      hasIn(path41) {
+        if (Collection.isEmptyPath(path41))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path42) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path41) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path42, value) {
-        if (Collection.isEmptyPath(path42)) {
+      setIn(path41, value) {
+        if (Collection.isEmptyPath(path41)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path42), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path41), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path42, value);
+          this.contents.setIn(path41, value);
         }
       }
       /**
@@ -4059,10 +4059,10 @@ var require_util_flow_indent_check = __commonJS({
   "node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/compose/util-flow-indent-check.js"(exports) {
     "use strict";
     var utilContainsNewline = require_util_contains_newline();
-    function flowIndentCheck(indent2, fc, onError) {
+    function flowIndentCheck(indent, fc, onError) {
       if (fc?.type === "flow-collection") {
         const end = fc.end[0];
-        if (end.indent === indent2 && (end.source === "]" || end.source === "}") && utilContainsNewline.containsNewline(fc)) {
+        if (end.indent === indent && (end.source === "]" || end.source === "}") && utilContainsNewline.containsNewline(fc)) {
           const msg = "Flow end indicator should be more indented than parent";
           onError(end, "BAD_INDENT", msg, true);
         }
@@ -4588,17 +4588,17 @@ var require_resolve_block_scalar = __commonJS({
       let offset = scalar.offset + header2.length;
       let contentStart = 0;
       for (let i = 0; i < chompStart; ++i) {
-        const [indent2, content] = lines[i];
+        const [indent, content] = lines[i];
         if (content === "" || content === "\r") {
-          if (header2.indent === 0 && indent2.length > trimIndent)
-            trimIndent = indent2.length;
+          if (header2.indent === 0 && indent.length > trimIndent)
+            trimIndent = indent.length;
         } else {
-          if (indent2.length < trimIndent) {
+          if (indent.length < trimIndent) {
             const message = "Block scalars with more-indented leading empty lines must use an explicit indentation indicator";
-            onError(offset + indent2.length, "MISSING_CHAR", message);
+            onError(offset + indent.length, "MISSING_CHAR", message);
           }
           if (header2.indent === 0)
-            trimIndent = indent2.length;
+            trimIndent = indent.length;
           contentStart = i;
           if (trimIndent === 0 && !ctx.atRoot) {
             const message = "Block scalar values in collections must be indented";
@@ -4606,7 +4606,7 @@ var require_resolve_block_scalar = __commonJS({
           }
           break;
         }
-        offset += indent2.length + content.length + 1;
+        offset += indent.length + content.length + 1;
       }
       for (let i = lines.length - 1; i >= chompStart; --i) {
         if (lines[i][0].length > trimIndent)
@@ -4618,26 +4618,26 @@ var require_resolve_block_scalar = __commonJS({
       for (let i = 0; i < contentStart; ++i)
         value += lines[i][0].slice(trimIndent) + "\n";
       for (let i = contentStart; i < chompStart; ++i) {
-        let [indent2, content] = lines[i];
-        offset += indent2.length + content.length + 1;
+        let [indent, content] = lines[i];
+        offset += indent.length + content.length + 1;
         const crlf = content[content.length - 1] === "\r";
         if (crlf)
           content = content.slice(0, -1);
-        if (content && indent2.length < trimIndent) {
+        if (content && indent.length < trimIndent) {
           const src = header2.indent ? "explicit indentation indicator" : "first line";
           const message = `Block scalar lines must not be less indented than their ${src}`;
           onError(offset - content.length - (crlf ? 2 : 1), "BAD_INDENT", message);
-          indent2 = "";
+          indent = "";
         }
         if (type === Scalar2.Scalar.BLOCK_LITERAL) {
-          value += sep + indent2.slice(trimIndent) + content;
+          value += sep + indent.slice(trimIndent) + content;
           sep = "\n";
-        } else if (indent2.length > trimIndent || content[0] === "	") {
+        } else if (indent.length > trimIndent || content[0] === "	") {
           if (sep === " ")
             sep = "\n";
           else if (!prevMoreIndented && sep === "\n")
             sep = "\n\n";
-          value += sep + indent2.slice(trimIndent) + content;
+          value += sep + indent.slice(trimIndent) + content;
           sep = "\n";
           prevMoreIndented = true;
         } else if (content === "") {
@@ -4674,7 +4674,7 @@ var require_resolve_block_scalar = __commonJS({
       }
       const { source } = props[0];
       const mode = source[0];
-      let indent2 = 0;
+      let indent = 0;
       let chomp = "";
       let error = -1;
       for (let i = 1; i < source.length; ++i) {
@@ -4683,8 +4683,8 @@ var require_resolve_block_scalar = __commonJS({
           chomp = ch;
         else {
           const n = Number(ch);
-          if (!indent2 && n)
-            indent2 = n;
+          if (!indent && n)
+            indent = n;
           else if (error === -1)
             error = offset + i;
         }
@@ -4725,7 +4725,7 @@ var require_resolve_block_scalar = __commonJS({
           }
         }
       }
-      return { mode, indent: indent2, chomp, comment, length };
+      return { mode, indent, chomp, comment, length };
     }
     __name(parseBlockScalarHeader, "parseBlockScalarHeader");
     function splitLines(source) {
@@ -5482,15 +5482,15 @@ var require_cst_scalar = __commonJS({
     }
     __name(resolveAsScalar, "resolveAsScalar");
     function createScalarToken(value, context) {
-      const { implicitKey = false, indent: indent2, inFlow = false, offset = -1, type = "PLAIN" } = context;
+      const { implicitKey = false, indent, inFlow = false, offset = -1, type = "PLAIN" } = context;
       const source = stringifyString.stringifyString({ type, value }, {
         implicitKey,
-        indent: indent2 > 0 ? " ".repeat(indent2) : "",
+        indent: indent > 0 ? " ".repeat(indent) : "",
         inFlow,
         options: { blockQuote: true, lineWidth: -1 }
       });
       const end = context.end ?? [
-        { type: "newline", offset: -1, indent: indent2, source: "\n" }
+        { type: "newline", offset: -1, indent, source: "\n" }
       ];
       switch (source[0]) {
         case "|":
@@ -5499,26 +5499,26 @@ var require_cst_scalar = __commonJS({
           const head = source.substring(0, he);
           const body = source.substring(he + 1) + "\n";
           const props = [
-            { type: "block-scalar-header", offset, indent: indent2, source: head }
+            { type: "block-scalar-header", offset, indent, source: head }
           ];
           if (!addEndtoBlockProps(props, end))
-            props.push({ type: "newline", offset: -1, indent: indent2, source: "\n" });
-          return { type: "block-scalar", offset, indent: indent2, props, source: body };
+            props.push({ type: "newline", offset: -1, indent, source: "\n" });
+          return { type: "block-scalar", offset, indent, props, source: body };
         }
         case '"':
-          return { type: "double-quoted-scalar", offset, indent: indent2, source, end };
+          return { type: "double-quoted-scalar", offset, indent, source, end };
         case "'":
-          return { type: "single-quoted-scalar", offset, indent: indent2, source, end };
+          return { type: "single-quoted-scalar", offset, indent, source, end };
         default:
-          return { type: "scalar", offset, indent: indent2, source, end };
+          return { type: "scalar", offset, indent, source, end };
       }
     }
     __name(createScalarToken, "createScalarToken");
     function setScalarValue(token, value, context = {}) {
       let { afterKey = false, implicitKey = false, inFlow = false, type } = context;
-      let indent2 = "indent" in token ? token.indent : null;
-      if (afterKey && typeof indent2 === "number")
-        indent2 += 2;
+      let indent = "indent" in token ? token.indent : null;
+      if (afterKey && typeof indent === "number")
+        indent += 2;
       if (!type)
         switch (token.type) {
           case "single-quoted-scalar":
@@ -5538,8 +5538,8 @@ var require_cst_scalar = __commonJS({
             type = "PLAIN";
         }
       const source = stringifyString.stringifyString({ type, value }, {
-        implicitKey: implicitKey || indent2 === null,
-        indent: indent2 !== null && indent2 > 0 ? " ".repeat(indent2) : "",
+        implicitKey: implicitKey || indent === null,
+        indent: indent !== null && indent > 0 ? " ".repeat(indent) : "",
         inFlow,
         options: { blockQuote: true, lineWidth: -1 }
       });
@@ -5571,16 +5571,16 @@ var require_cst_scalar = __commonJS({
         token.source = body;
       } else {
         const { offset } = token;
-        const indent2 = "indent" in token ? token.indent : -1;
+        const indent = "indent" in token ? token.indent : -1;
         const props = [
-          { type: "block-scalar-header", offset, indent: indent2, source: head }
+          { type: "block-scalar-header", offset, indent, source: head }
         ];
         if (!addEndtoBlockProps(props, "end" in token ? token.end : void 0))
-          props.push({ type: "newline", offset: -1, indent: indent2, source: "\n" });
+          props.push({ type: "newline", offset: -1, indent, source: "\n" });
         for (const key of Object.keys(token))
           if (key !== "type" && key !== "offset")
             delete token[key];
-        Object.assign(token, { type: "block-scalar", indent: indent2, props, source: body });
+        Object.assign(token, { type: "block-scalar", indent, props, source: body });
       }
     }
     __name(setBlockScalarValue, "setBlockScalarValue");
@@ -5627,12 +5627,12 @@ var require_cst_scalar = __commonJS({
           break;
         }
         default: {
-          const indent2 = "indent" in token ? token.indent : -1;
+          const indent = "indent" in token ? token.indent : -1;
           const end = "end" in token && Array.isArray(token.end) ? token.end.filter((st) => st.type === "space" || st.type === "comment" || st.type === "newline") : [];
           for (const key of Object.keys(token))
             if (key !== "type" && key !== "offset")
               delete token[key];
-          Object.assign(token, { type, indent: indent2, source, end });
+          Object.assign(token, { type, indent, source, end });
         }
       }
     }
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path42) => {
+    visit.itemAtPath = (cst, path41) => {
       let item = cst;
-      for (const [field, index] of path42) {
+      for (const [field, index] of path41) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path42) => {
-      const parent = visit.itemAtPath(cst, path42.slice(0, -1));
-      const field = path42[path42.length - 1][0];
+    visit.parentCollection = (cst, path41) => {
+      const parent = visit.itemAtPath(cst, path41.slice(0, -1));
+      const field = path41[path41.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path42, item, visitor) {
-      let ctrl = visitor(item, path42);
+    function _visit(path41, item, visitor) {
+      let ctrl = visitor(item, path41);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path42.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path41.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path42);
+            ctrl = ctrl(item, path41);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path42) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path41) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -5949,15 +5949,15 @@ var require_lexer = __commonJS({
       continueScalar(offset) {
         let ch = this.buffer[offset];
         if (this.indentNext > 0) {
-          let indent2 = 0;
+          let indent = 0;
           while (ch === " ")
-            ch = this.buffer[++indent2 + offset];
+            ch = this.buffer[++indent + offset];
           if (ch === "\r") {
-            const next = this.buffer[indent2 + offset + 1];
+            const next = this.buffer[indent + offset + 1];
             if (next === "\n" || !next && !this.atEnd)
-              return offset + indent2 + 1;
+              return offset + indent + 1;
           }
-          return ch === "\n" || indent2 >= this.indentNext || !ch && !this.atEnd ? offset + indent2 : -1;
+          return ch === "\n" || indent >= this.indentNext || !ch && !this.atEnd ? offset + indent : -1;
         }
         if (ch === "-" || ch === ".") {
           const dt = this.buffer.substr(offset, 3);
@@ -6126,12 +6126,12 @@ var require_lexer = __commonJS({
       }
       *parseFlowCollection() {
         let nl, sp;
-        let indent2 = -1;
+        let indent = -1;
         do {
           nl = yield* this.pushNewline();
           if (nl > 0) {
             sp = yield* this.pushSpaces(false);
-            this.indentValue = indent2 = sp;
+            this.indentValue = indent = sp;
           } else {
             sp = 0;
           }
@@ -6140,8 +6140,8 @@ var require_lexer = __commonJS({
         const line = this.getLine();
         if (line === null)
           return this.setNext("flow");
-        if (indent2 !== -1 && indent2 < this.indentNext && line[0] !== "#" || indent2 === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty(line[3])) {
-          const atFlowEndMarker = indent2 === this.indentNext - 1 && this.flowLevel === 1 && (line[0] === "]" || line[0] === "}");
+        if (indent !== -1 && indent < this.indentNext && line[0] !== "#" || indent === 0 && (line.startsWith("---") || line.startsWith("...")) && isEmpty(line[3])) {
+          const atFlowEndMarker = indent === this.indentNext - 1 && this.flowLevel === 1 && (line[0] === "]" || line[0] === "}");
           if (!atFlowEndMarker) {
             this.flowLevel = 0;
             yield cst.FLOW_END;
@@ -6249,16 +6249,16 @@ var require_lexer = __commonJS({
       }
       *parseBlockScalar() {
         let nl = this.pos - 1;
-        let indent2 = 0;
+        let indent = 0;
         let ch;
         loop: for (let i2 = this.pos; ch = this.buffer[i2]; ++i2) {
           switch (ch) {
             case " ":
-              indent2 += 1;
+              indent += 1;
               break;
             case "\n":
               nl = i2;
-              indent2 = 0;
+              indent = 0;
               break;
             case "\r": {
               const next = this.buffer[i2 + 1];
@@ -6274,9 +6274,9 @@ var require_lexer = __commonJS({
         }
         if (!ch && !this.atEnd)
           return this.setNext("block-scalar");
-        if (indent2 >= this.indentNext) {
+        if (indent >= this.indentNext) {
           if (this.blockScalarIndent === -1)
-            this.indentNext = indent2;
+            this.indentNext = indent;
           else {
             this.indentNext = this.blockScalarIndent + (this.indentNext === 0 ? 1 : this.indentNext);
           }
@@ -6309,7 +6309,7 @@ var require_lexer = __commonJS({
             const lastChar = i2;
             while (ch2 === " ")
               ch2 = this.buffer[--i2];
-            if (ch2 === "\n" && i2 >= this.pos && i2 + 1 + indent2 > lastChar)
+            if (ch2 === "\n" && i2 >= this.pos && i2 + 1 + indent > lastChar)
               nl = i2;
             else
               break;
@@ -7338,10 +7338,10 @@ var require_parser = __commonJS({
         }
         return null;
       }
-      atIndentedComment(start2, indent2) {
+      atIndentedComment(start2, indent) {
         if (this.type !== "comment")
           return false;
-        if (this.indent <= indent2)
+        if (this.indent <= indent)
           return false;
         return start2.every((st) => st.type === "newline" || st.type === "space");
       }
@@ -7467,8 +7467,8 @@ var require_public_api = __commonJS({
       if (typeof options === "string")
         options = options.length;
       if (typeof options === "number") {
-        const indent2 = Math.round(options);
-        options = indent2 < 1 ? void 0 : indent2 > 8 ? { indent: 8 } : { indent: indent2 };
+        const indent = Math.round(options);
+        options = indent < 1 ? void 0 : indent > 8 ? { indent: 8 } : { indent };
       }
       if (value === void 0) {
         const { keepUndefined } = options ?? replacer ?? {};
@@ -13212,6 +13212,249 @@ var require_utils = __commonJS({
   }
 });
 
+// node_modules/.pnpm/punycode@2.3.1/node_modules/punycode/punycode.js
+var require_punycode = __commonJS({
+  "node_modules/.pnpm/punycode@2.3.1/node_modules/punycode/punycode.js"(exports, module) {
+    "use strict";
+    var maxInt = 2147483647;
+    var base = 36;
+    var tMin = 1;
+    var tMax = 26;
+    var skew = 38;
+    var damp = 700;
+    var initialBias = 72;
+    var initialN = 128;
+    var delimiter = "-";
+    var regexPunycode = /^xn--/;
+    var regexNonASCII = /[^\0-\x7F]/;
+    var regexSeparators = /[\x2E\u3002\uFF0E\uFF61]/g;
+    var errors = {
+      "overflow": "Overflow: input needs wider integers to process",
+      "not-basic": "Illegal input >= 0x80 (not a basic code point)",
+      "invalid-input": "Invalid input"
+    };
+    var baseMinusTMin = base - tMin;
+    var floor = Math.floor;
+    var stringFromCharCode = String.fromCharCode;
+    function error(type) {
+      throw new RangeError(errors[type]);
+    }
+    __name(error, "error");
+    function map2(array, callback) {
+      const result = [];
+      let length = array.length;
+      while (length--) {
+        result[length] = callback(array[length]);
+      }
+      return result;
+    }
+    __name(map2, "map");
+    function mapDomain(domain, callback) {
+      const parts = domain.split("@");
+      let result = "";
+      if (parts.length > 1) {
+        result = parts[0] + "@";
+        domain = parts[1];
+      }
+      domain = domain.replace(regexSeparators, ".");
+      const labels = domain.split(".");
+      const encoded = map2(labels, callback).join(".");
+      return result + encoded;
+    }
+    __name(mapDomain, "mapDomain");
+    function ucs2decode(string2) {
+      const output = [];
+      let counter = 0;
+      const length = string2.length;
+      while (counter < length) {
+        const value = string2.charCodeAt(counter++);
+        if (value >= 55296 && value <= 56319 && counter < length) {
+          const extra = string2.charCodeAt(counter++);
+          if ((extra & 64512) == 56320) {
+            output.push(((value & 1023) << 10) + (extra & 1023) + 65536);
+          } else {
+            output.push(value);
+            counter--;
+          }
+        } else {
+          output.push(value);
+        }
+      }
+      return output;
+    }
+    __name(ucs2decode, "ucs2decode");
+    var ucs2encode = /* @__PURE__ */ __name((codePoints) => String.fromCodePoint(...codePoints), "ucs2encode");
+    var basicToDigit = /* @__PURE__ */ __name(function(codePoint) {
+      if (codePoint >= 48 && codePoint < 58) {
+        return 26 + (codePoint - 48);
+      }
+      if (codePoint >= 65 && codePoint < 91) {
+        return codePoint - 65;
+      }
+      if (codePoint >= 97 && codePoint < 123) {
+        return codePoint - 97;
+      }
+      return base;
+    }, "basicToDigit");
+    var digitToBasic = /* @__PURE__ */ __name(function(digit, flag3) {
+      return digit + 22 + 75 * (digit < 26) - ((flag3 != 0) << 5);
+    }, "digitToBasic");
+    var adapt = /* @__PURE__ */ __name(function(delta, numPoints, firstTime) {
+      let k = 0;
+      delta = firstTime ? floor(delta / damp) : delta >> 1;
+      delta += floor(delta / numPoints);
+      for (; delta > baseMinusTMin * tMax >> 1; k += base) {
+        delta = floor(delta / baseMinusTMin);
+      }
+      return floor(k + (baseMinusTMin + 1) * delta / (delta + skew));
+    }, "adapt");
+    var decode = /* @__PURE__ */ __name(function(input) {
+      const output = [];
+      const inputLength = input.length;
+      let i = 0;
+      let n = initialN;
+      let bias = initialBias;
+      let basic = input.lastIndexOf(delimiter);
+      if (basic < 0) {
+        basic = 0;
+      }
+      for (let j = 0; j < basic; ++j) {
+        if (input.charCodeAt(j) >= 128) {
+          error("not-basic");
+        }
+        output.push(input.charCodeAt(j));
+      }
+      for (let index = basic > 0 ? basic + 1 : 0; index < inputLength; ) {
+        const oldi = i;
+        for (let w = 1, k = base; ; k += base) {
+          if (index >= inputLength) {
+            error("invalid-input");
+          }
+          const digit = basicToDigit(input.charCodeAt(index++));
+          if (digit >= base) {
+            error("invalid-input");
+          }
+          if (digit > floor((maxInt - i) / w)) {
+            error("overflow");
+          }
+          i += digit * w;
+          const t = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias;
+          if (digit < t) {
+            break;
+          }
+          const baseMinusT = base - t;
+          if (w > floor(maxInt / baseMinusT)) {
+            error("overflow");
+          }
+          w *= baseMinusT;
+        }
+        const out = output.length + 1;
+        bias = adapt(i - oldi, out, oldi == 0);
+        if (floor(i / out) > maxInt - n) {
+          error("overflow");
+        }
+        n += floor(i / out);
+        i %= out;
+        output.splice(i++, 0, n);
+      }
+      return String.fromCodePoint(...output);
+    }, "decode");
+    var encode2 = /* @__PURE__ */ __name(function(input) {
+      const output = [];
+      input = ucs2decode(input);
+      const inputLength = input.length;
+      let n = initialN;
+      let delta = 0;
+      let bias = initialBias;
+      for (const currentValue of input) {
+        if (currentValue < 128) {
+          output.push(stringFromCharCode(currentValue));
+        }
+      }
+      const basicLength = output.length;
+      let handledCPCount = basicLength;
+      if (basicLength) {
+        output.push(delimiter);
+      }
+      while (handledCPCount < inputLength) {
+        let m = maxInt;
+        for (const currentValue of input) {
+          if (currentValue >= n && currentValue < m) {
+            m = currentValue;
+          }
+        }
+        const handledCPCountPlusOne = handledCPCount + 1;
+        if (m - n > floor((maxInt - delta) / handledCPCountPlusOne)) {
+          error("overflow");
+        }
+        delta += (m - n) * handledCPCountPlusOne;
+        n = m;
+        for (const currentValue of input) {
+          if (currentValue < n && ++delta > maxInt) {
+            error("overflow");
+          }
+          if (currentValue === n) {
+            let q = delta;
+            for (let k = base; ; k += base) {
+              const t = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias;
+              if (q < t) {
+                break;
+              }
+              const qMinusT = q - t;
+              const baseMinusT = base - t;
+              output.push(
+                stringFromCharCode(digitToBasic(t + qMinusT % baseMinusT, 0))
+              );
+              q = floor(qMinusT / baseMinusT);
+            }
+            output.push(stringFromCharCode(digitToBasic(q, 0)));
+            bias = adapt(delta, handledCPCountPlusOne, handledCPCount === basicLength);
+            delta = 0;
+            ++handledCPCount;
+          }
+        }
+        ++delta;
+        ++n;
+      }
+      return output.join("");
+    }, "encode");
+    var toUnicode = /* @__PURE__ */ __name(function(input) {
+      return mapDomain(input, function(string2) {
+        return regexPunycode.test(string2) ? decode(string2.slice(4).toLowerCase()) : string2;
+      });
+    }, "toUnicode");
+    var toASCII = /* @__PURE__ */ __name(function(input) {
+      return mapDomain(input, function(string2) {
+        return regexNonASCII.test(string2) ? "xn--" + encode2(string2) : string2;
+      });
+    }, "toASCII");
+    var punycode = {
+      /**
+       * A string representing the current Punycode.js version number.
+       * @memberOf punycode
+       * @type String
+       */
+      "version": "2.3.1",
+      /**
+       * An object of methods to convert from JavaScript's internal character
+       * representation (UCS-2) to Unicode code points, and back.
+       * @see <https://mathiasbynens.be/notes/javascript-encoding>
+       * @memberOf punycode
+       * @type Object
+       */
+      "ucs2": {
+        "decode": ucs2decode,
+        "encode": ucs2encode
+      },
+      "decode": decode,
+      "encode": encode2,
+      "toASCII": toASCII,
+      "toUnicode": toUnicode
+    };
+    module.exports = punycode;
+  }
+});
+
 // node_modules/.pnpm/tr46@0.0.3/node_modules/tr46/lib/mappingTable.json
 var require_mappingTable = __commonJS({
   "node_modules/.pnpm/tr46@0.0.3/node_modules/tr46/lib/mappingTable.json"(exports, module) {
@@ -13223,7 +13466,7 @@ var require_mappingTable = __commonJS({
 var require_tr46 = __commonJS({
   "node_modules/.pnpm/tr46@0.0.3/node_modules/tr46/index.js"(exports, module) {
     "use strict";
-    var punycode = __require("punycode");
+    var punycode = require_punycode();
     var mappingTable = require_mappingTable();
     var PROCESSING_OPTIONS = {
       TRANSITIONAL: 0,
@@ -13390,7 +13633,7 @@ var require_tr46 = __commonJS({
 var require_url_state_machine = __commonJS({
   "node_modules/.pnpm/whatwg-url@5.0.0/node_modules/whatwg-url/lib/url-state-machine.js"(exports, module) {
     "use strict";
-    var punycode = __require("punycode");
+    var punycode = require_punycode();
     var tr46 = require_tr46();
     var specialSchemes = {
       ftp: 21,
@@ -13810,14 +14053,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path42 = url.path;
-      if (path42.length === 0) {
+      const path41 = url.path;
+      if (path41.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path42.length === 1 && isNormalizedWindowsDriveLetter(path42[0])) {
+      if (url.scheme === "file" && path41.length === 1 && isNormalizedWindowsDriveLetter(path41[0])) {
         return;
       }
-      path42.pop();
+      path41.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -22822,7 +23065,7 @@ import {
   writeFile as writeFile7
 } from "node:fs/promises";
 import { homedir as homedir10, hostname as hostname4, userInfo as userInfo4 } from "node:os";
-import path41 from "node:path";
+import path40 from "node:path";
 import { createInterface as createInterface4 } from "node:readline";
 import { text as streamText } from "node:stream/consumers";
 import { setTimeout as delay3 } from "node:timers/promises";
@@ -22888,7 +23131,7 @@ import { chmod as chmod3, lstat as lstat3, mkdir as mkdir3, readFile as readFile
 import { homedir as homedir4, hostname as hostname2, userInfo as userInfo2 } from "node:os";
 
 // src/runner/api-errors.ts
-var USAGE_LIMIT = /usage_limit_reached|insufficient_quota|cooling down via provider/i;
+var USAGE_LIMIT = /usage_limit_reached|insufficient_quota/i;
 var MAX_ERROR_MESSAGE = 200;
 var MAX_READ = 8e3;
 var MAX_RESET_MS = 366 * 24 * 60 * 60 * 1e3;
@@ -23106,7 +23349,7 @@ var HINTS = {
   cloud_credential_error: "the cloud credentials were refused."
 };
 var CODEX_HINTS = {
-  authentication_failed: "the Codex proxy's ChatGPT sign-in was refused: sign it in again on this machine (teleclaude proxy login).",
+  authentication_failed: "Codex's ChatGPT sign-in was refused: sign in again on this machine (codex login).",
   account_on_hold: "the ChatGPT account is on hold.",
   verification_required: "the ChatGPT account needs verification.",
   billing_error: "a billing problem with the ChatGPT account.",
@@ -24690,8 +24933,8 @@ function render(_doc, value, style) {
   return out.toString(OPTIONS).replace(/\n$/, "");
 }
 __name(render, "render");
-function indented(text6, indent2) {
-  const pad = " ".repeat(indent2);
+function indented(text6, indent) {
+  const pad = " ".repeat(indent);
   return text6.split("\n").map((line) => line === "" ? line : `${pad}${line}`).join("\n");
 }
 __name(indented, "indented");
@@ -24742,8 +24985,8 @@ function replace(text6, before, after, splices) {
   }
   if ((0, import_yaml2.isCollection)(after) && (0, import_yaml2.isScalar)(before) && after.flow !== true && after.items.length > 0) {
     const key = lineStart(text6, start2);
-    const indent2 = (text6.slice(key).match(/^ */)?.[0].length ?? 0) + 2;
-    const body = indented(render(new import_yaml2.Document(), after, "block"), indent2);
+    const indent = (text6.slice(key).match(/^ */)?.[0].length ?? 0) + 2;
+    const body = indented(render(new import_yaml2.Document(), after, "block"), indent);
     splices.push({ start: start2, end, text: `
 ${body}` });
     if (text6[start2 - 1] === " ") {
@@ -24810,14 +25053,14 @@ function diffMap(text6, before, after, splices) {
   if (first === void 0 || last === void 0 || !(0, import_yaml2.isNode)(first.key)) {
     throw new Unsupported("a map without keys in place");
   }
-  const indent2 = column(text6, rangeOf(first.key)[0]);
+  const indent = column(text6, rangeOf(first.key)[0]);
   const lastEnd = (0, import_yaml2.isNode)(last.value) ? rangeOf(last.value)[1] : rangeOf(last.key)[1];
   const at = nextLine(text6, lastEnd);
   const map2 = doc.createNode({});
   for (const pair of added) {
     map2.items.push(pair);
   }
-  const body = indented(render(doc, map2, "block"), indent2);
+  const body = indented(render(doc, map2, "block"), indent);
   splices.push({
     start: at,
     end: at,
@@ -24873,13 +25116,13 @@ function diffSeq(text6, before, after, splices) {
     return;
   }
   const [start2, end] = rangeOf(before);
-  const indent2 = column(text6, start2);
+  const indent = column(text6, start2);
   const at = nextLine(text6, end);
   const list5 = doc.createNode([]);
   for (const item of added) {
     list5.items.push(item);
   }
-  const body = indented(render(doc, list5, "block"), indent2);
+  const body = indented(render(doc, list5, "block"), indent);
   splices.push({
     start: at,
     end: at,
@@ -31603,8 +31846,8 @@ function lifetimeOf(value) {
   return value;
 }
 __name(lifetimeOf, "lifetimeOf");
-function plainAbsolute(path42) {
-  return path42.startsWith("/") && path42.length <= 4096 && !path42.includes("\0") && !path42.split("/").includes("..");
+function plainAbsolute(path41) {
+  return path41.startsWith("/") && path41.length <= 4096 && !path41.includes("\0") && !path41.split("/").includes("..");
 }
 __name(plainAbsolute, "plainAbsolute");
 function parseSpawnSpec(value) {
@@ -31614,11 +31857,11 @@ function parseSpawnSpec(value) {
   if (where.kind === "same" || where.kind === "root") {
     folder = { kind: where.kind };
   } else if (where.kind === "path") {
-    const { path: path42 } = where;
-    if (typeof path42 !== "string" || !plainAbsolute(path42)) {
+    const { path: path41 } = where;
+    if (typeof path41 !== "string" || !plainAbsolute(path41)) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
-    folder = { kind: "path", path: path42 };
+    folder = { kind: "path", path: path41 };
   } else if (where.kind === "extension") {
     const { extension } = where;
     if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -31734,14 +31977,6 @@ function claudeModelsOf(record6) {
   return cleanModels(names);
 }
 __name(claudeModelsOf, "claudeModelsOf");
-function openAiModelsOf(body) {
-  const data = body?.data;
-  if (!Array.isArray(data)) {
-    throw new Error("the model list is not {data: [...]}");
-  }
-  return cleanModels(data.map((item) => item?.id));
-}
-__name(openAiModelsOf, "openAiModelsOf");
 var ClaudeModelSource = class {
   static {
     __name(this, "ClaudeModelSource");
@@ -31764,24 +31999,6 @@ var ClaudeModelSource = class {
       throw new Error("no session here has listed Claude's models yet");
     }
     return this.#latest;
-  }
-};
-var CodexModelSource = class {
-  static {
-    __name(this, "CodexModelSource");
-  }
-  name = "codex";
-  fallback;
-  #deps;
-  constructor(deps) {
-    this.#deps = deps;
-    this.fallback = deps.fallback;
-  }
-  available() {
-    return this.#deps.ready();
-  }
-  models() {
-    return this.#deps.list();
   }
 };
 var ModelCatalog = class {
@@ -31908,42 +32125,6 @@ var ModelCatalog = class {
     return { error: `no available provider here offers the model ${model} (${offered})` };
   }
 };
-function proxyReason(health) {
-  switch (health.state) {
-    case "not-installed":
-      return "the Codex proxy isn't installed (teleclaude proxy install)";
-    case "down":
-      return `the Codex proxy isn't answering (${health.why})`;
-    case "signed-out":
-      return "the Codex proxy isn't signed in to ChatGPT (teleclaude proxy login)";
-    case "ready":
-      return void 0;
-  }
-}
-__name(proxyReason, "proxyReason");
-function proxyModelSource(deps, fallback) {
-  return new CodexModelSource({
-    ready: /* @__PURE__ */ __name(async () => {
-      const reason = proxyReason(await deps.health());
-      return reason === void 0 ? { ok: true } : { ok: false, reason };
-    }, "ready"),
-    list: /* @__PURE__ */ __name(async () => {
-      const settings2 = await deps.settings();
-      if (settings2 === void 0) {
-        throw new Error("the Codex proxy isn't installed");
-      }
-      const answer = await deps.get(`http://127.0.0.1:${settings2.port}/v1/models`, {
-        "x-api-key": settings2.key
-      });
-      if (answer.status < 200 || answer.status > 299) {
-        throw new Error(`the Codex proxy's model list: HTTP ${answer.status}`);
-      }
-      return openAiModelsOf(answer.body);
-    }, "list"),
-    fallback
-  });
-}
-__name(proxyModelSource, "proxyModelSource");
 
 // src/runner/session-commands.ts
 var HARNESS_PREFIX = "h_";
@@ -32952,9 +33133,6 @@ function errorText2(error) {
 }
 __name(errorText2, "errorText");
 function budgetSourceOf(env) {
-  if (env.TELECLAUDE_PROVIDER === "codex") {
-    return "codex";
-  }
   if ((env.ANTHROPIC_API_KEY ?? "") !== "" || (env.ANTHROPIC_BASE_URL ?? "") !== "") {
     return void 0;
   }
@@ -34870,22 +35048,10 @@ function budgetReader(env, everyMs, log2, tracer) {
   };
 }
 __name(budgetReader, "budgetReader");
-var CODEX_ONLY_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "TELECLAUDE_PROVIDER"];
 function limitsReader(env, everyMs, log2, tracer) {
   const pollers = /* @__PURE__ */ new Map();
   return async (source, maxAgeMs) => {
-    const base = env();
-    let sourceEnv;
-    if (source === "codex") {
-      sourceEnv = { ...base, TELECLAUDE_PROVIDER: "codex" };
-    } else {
-      sourceEnv = { ...base };
-      if (base.TELECLAUDE_PROVIDER === "codex") {
-        for (const key2 of CODEX_ONLY_ENV) {
-          delete sourceEnv[key2];
-        }
-      }
-    }
+    const sourceEnv = env();
     if (budgetSourceOf(sourceEnv) !== source) {
       return void 0;
     }
@@ -36252,7 +36418,7 @@ function bareCommand(command3) {
   return wrapped?.[1]?.replace(/'\\''/g, "'") ?? command3;
 }
 __name(bareCommand, "bareCommand");
-var baseName = /* @__PURE__ */ __name((path42) => path42.split("/").filter(Boolean).pop() ?? path42, "baseName");
+var baseName = /* @__PURE__ */ __name((path41) => path41.split("/").filter(Boolean).pop() ?? path41, "baseName");
 function toolCallOf2(item) {
   const id = string(item.id);
   switch (item.type) {
@@ -36273,7 +36439,7 @@ function toolCallOf2(item) {
     }
     case "fileChange": {
       const changes = Array.isArray(item.changes) ? item.changes.map(record4) : [];
-      const paths = changes.map((change) => string(change?.path)).filter((path42) => path42 !== void 0);
+      const paths = changes.map((change) => string(change?.path)).filter((path41) => path41 !== void 0);
       const first = paths[0];
       return {
         ...id !== void 0 && { id },
@@ -37089,8 +37255,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path42, pid) {
-    this.#path = path42;
+  constructor(path41, pid) {
+    this.#path = path41;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -41243,8 +41409,8 @@ function sendMediaTool(context) {
         return refused8("fan_out must be the fan_out attribute of the @all message (fo-...)");
       }
       const body = {
-        files: paths.map((path42, index) => ({
-          path: path42,
+        files: paths.map((path41, index) => ({
+          path: path41,
           ...typeof kinds[index] === "string" && { kind: kinds[index] }
         })),
         ...typeof input.caption === "string" && input.caption !== "" && { caption: input.caption },
@@ -41781,7 +41947,7 @@ var SPAWN_DEFINITION = {
       },
       model: {
         type: "string",
-        description: "claude's model for it (such as opus, sonnet or a full model name); else the runner's. It must be one the runner offers: what its providers (Anthropic, and Codex where its proxy is set up) list, after the runner config's spawn.models filters; the runner refuses another, saying what it offers. Needs an up-to-date runner."
+        description: "claude's model for it (such as opus, sonnet or a full model name); else the runner's. It must be one the runner offers: what its providers (Anthropic) list, after the runner config's spawn.models filters; the runner refuses another, saying what it offers. Needs an up-to-date runner."
       },
       roles: {
         type: "array",
@@ -46581,12 +46747,8 @@ function migrateDeps() {
 }
 __name(migrateDeps, "migrateDeps");
 
-// src/runner/proxy.ts
-import path22 from "node:path";
-
 // src/runner/service.ts
 import path21 from "node:path";
-var PROXY_SERVICE_NAME = "proxy";
 var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
 var NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function validServiceName(name) {
@@ -46960,7 +47122,6 @@ async function buildSpec(args, manager, deps) {
   let command3;
   let name = args.name;
   let description;
-  let codexInConfig = false;
   if (args.remoteControl) {
     if (args.config !== void 0) {
       return { ok: false, message: "--remote-control runs claude, not the runner: no --config" };
@@ -46989,9 +47150,7 @@ async function buildSpec(args, manager, deps) {
     const configFile = path21.resolve(deps.cwd, args.config);
     let configDir;
     try {
-      const loaded = deps.loadConfig(configFile);
-      configDir = loaded.dir;
-      codexInConfig = loaded.provider === "codex";
+      configDir = deps.loadConfig(configFile).dir;
     } catch (error) {
       return { ok: false, message: error.message };
     }
@@ -47002,6 +47161,9 @@ async function buildSpec(args, manager, deps) {
       return { ok: false, message: teleclaude.message };
     }
     command3 = [...teleclaude.argv, "run", "--config", configFile];
+    if (args.name !== void 0) {
+      command3.push("--name", args.name);
+    }
     if (args.bot !== void 0) {
       command3.push("--bot", args.bot);
     }
@@ -47022,12 +47184,6 @@ async function buildSpec(args, manager, deps) {
       message: `"${name}": names starting with ${SWITCHBOARD_SERVICE_PREFIX} are switchboards' (--switchboard); give the session another --name`
     };
   }
-  if (name === PROXY_SERVICE_NAME) {
-    return {
-      ok: false,
-      message: `"${name}" is the Codex proxy's service; give the session another --name`
-    };
-  }
   const spec = {
     name,
     description,
@@ -47039,7 +47195,7 @@ async function buildSpec(args, manager, deps) {
   if (manager === "launchd") {
     spec.logs = launchdLogs(deps.home, name);
   }
-  return { ok: true, spec, codexInConfig };
+  return { ok: true, spec };
 }
 __name(buildSpec, "buildSpec");
 async function step(deps, dryRun, program, args, options = {}) {
@@ -47058,35 +47214,13 @@ async function step(deps, dryRun, program, args, options = {}) {
   return result;
 }
 __name(step, "step");
-var CODEX_QUESTION = "Use Codex (OpenAI) models for this session, through a local CLIProxyAPI proxy signed in to your ChatGPT account? [y/N] ";
 async function install(args, manager, deps) {
   const built = await buildSpec(args, manager, deps);
   if (!built.ok) {
     deps.err(`teleclaude service install: ${built.message}`);
     return 2;
   }
-  const { spec } = built;
-  if (args.remoteControl && args.codex === true) {
-    deps.err("teleclaude service install: Codex models need the runner: --codex takes --config");
-    return 2;
-  }
-  let codex = args.codex ?? (built.codexInConfig ? true : void 0);
-  if (codex === void 0 && !args.remoteControl && deps.ask !== void 0) {
-    codex = await deps.ask(CODEX_QUESTION);
-  }
-  if (codex === true) {
-    if (!await deps.setUpCodex(args.dryRun)) {
-      deps.err(
-        "teleclaude service install: the Codex proxy could not be set up (above); the session isn't installed"
-      );
-      return 1;
-    }
-    if (!built.codexInConfig) {
-      const dashes = spec.command.indexOf("--");
-      spec.command.splice(dashes === -1 ? spec.command.length : dashes, 0, "--codex");
-    }
-  }
-  if (!await writeService(spec, manager, deps, args.dryRun)) {
+  if (!await writeService(built.spec, manager, deps, args.dryRun)) {
     return 1;
   }
   return 0;
@@ -47363,556 +47497,9 @@ async function uninstall(name, file, manager, deps, dryRun) {
 }
 __name(uninstall, "uninstall");
 
-// src/runner/proxy.ts
-var PROXY_PORT = 8317;
-var PINNED_RELEASE = {
-  version: "8.1.27",
-  sha256: {
-    amd64: "ea650c0354225ad82502e95175d5c78eb03cb5ab50136b196b06cbaa3ee5a549",
-    aarch64: "95752c449c7dc7d7c25ffd32ec1930e6e693b906db568c04920ab6134edc56d9"
-  }
-};
-var BREW_BINARY = "cliproxyapi";
-var RELEASE_BINARY = "cli-proxy-api";
-var CODEX_DEFAULTS = {
-  main: "gpt-6.3-astra",
-  opus: "gpt-6.3-astra",
-  sonnet: "gpt-6.2-sol",
-  haiku: "gpt-6-luna"
-};
-function proxyPaths(home) {
-  const dir = path22.join(home, ".config", "teleclaude", "proxy");
-  return {
-    dir,
-    config: path22.join(dir, "config.yaml"),
-    settings: path22.join(dir, "proxy.json"),
-    auth: path22.join(dir, "auth"),
-    install: path22.join(home, ".local", "share", "teleclaude", "proxy")
-  };
-}
-__name(proxyPaths, "proxyPaths");
-function parseProxySettings(text6) {
-  let value;
-  try {
-    value = JSON.parse(text6);
-  } catch {
-    return void 0;
-  }
-  if (typeof value !== "object" || value === null) {
-    return void 0;
-  }
-  const { binary, port, key } = value;
-  if (typeof binary !== "string" || !path22.isAbsolute(binary) || typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535 || typeof key !== "string" || !/^[A-Za-z0-9_-]{16,}$/.test(key)) {
-    return void 0;
-  }
-  return { binary, port, key };
-}
-__name(parseProxySettings, "parseProxySettings");
-function yamlString(value) {
-  return JSON.stringify(value);
-}
-__name(yamlString, "yamlString");
-function proxyConfigText(options) {
-  return [
-    "# written by teleclaude proxy install (docs/codex.md); installing again rewrites it",
-    "config-version: 8",
-    "disable-cooling: true",
-    "server:",
-    '  host: "127.0.0.1"',
-    `  port: ${options.port}`,
-    "management:",
-    "  allow-remote: false",
-    '  secret-key: ""',
-    "  disable-control-panel: true",
-    "access:",
-    "  api-keys:",
-    `    - ${yamlString(options.key)}`,
-    "client:",
-    "  claude:",
-    "    show-codex-commentary: true",
-    "multimedia:",
-    '  disable-image-generation: "passthrough"',
-    "oauth:",
-    `  auth-dir: ${yamlString(options.auth)}`,
-    "observability:",
-    "  logs:",
-    "    debug: false",
-    "    logging-to-file: false",
-    "    request-log: false",
-    ""
-  ].join("\n");
-}
-__name(proxyConfigText, "proxyConfigText");
-function releaseAsset(platform, arch) {
-  if (platform !== "linux") {
-    return void 0;
-  }
-  const machine = arch === "x64" ? "amd64" : arch === "arm64" ? "aarch64" : void 0;
-  if (machine === void 0) {
-    return void 0;
-  }
-  const { version } = PINNED_RELEASE;
-  const name = `CLIProxyAPI_${version}_linux_${machine}.tar.gz`;
-  return {
-    name,
-    url: `https://github.com/router-for-me/CLIProxyAPI/releases/download/v${version}/${name}`,
-    sha256: PINNED_RELEASE.sha256[machine]
-  };
-}
-__name(releaseAsset, "releaseAsset");
-function codexModels(model, tiers) {
-  return {
-    main: model ?? CODEX_DEFAULTS.main,
-    opus: tiers?.opus ?? CODEX_DEFAULTS.opus,
-    sonnet: tiers?.sonnet ?? CODEX_DEFAULTS.sonnet,
-    haiku: tiers?.haiku ?? CODEX_DEFAULTS.haiku
-  };
-}
-__name(codexModels, "codexModels");
-function codexEnv(settings2, models) {
-  return {
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${settings2.port}`,
-    ANTHROPIC_AUTH_TOKEN: settings2.key,
-    ANTHROPIC_API_KEY: void 0,
-    ANTHROPIC_MODEL: models.main,
-    ANTHROPIC_DEFAULT_OPUS_MODEL: models.opus,
-    ANTHROPIC_DEFAULT_SONNET_MODEL: models.sonnet,
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: models.haiku,
-    CLAUDE_CODE_SUBAGENT_MODEL: models.sonnet,
-    // Tells the session's bridge to read the budget from the Codex CLI (src/bridge/budget.ts).
-    TELECLAUDE_PROVIDER: "codex"
-  };
-}
-__name(codexEnv, "codexEnv");
-var DEVICE_CODE_HINT = "If ChatGPT refuses the code, turn on device code sign-in for Codex in your ChatGPT account's security settings first: it is off by default.";
-function parseLoginLine(line) {
-  const url = /device URL:\s*(https:\/\/\S+)/i.exec(line)?.[1];
-  if (url !== void 0) {
-    return { url };
-  }
-  const code = /device code:\s*([A-Z0-9-]{4,})/i.exec(line)?.[1];
-  if (code !== void 0) {
-    return { code };
-  }
-  if (/device authentication successful/i.test(line)) {
-    return { done: true };
-  }
-  return void 0;
-}
-__name(parseLoginLine, "parseLoginLine");
-function isCodexSignIn(file) {
-  return /^codex-.+\.json$/.test(file);
-}
-__name(isCodexSignIn, "isCodexSignIn");
-async function probeProxy(port, key, fetcher = fetch) {
-  try {
-    const response = await fetcher(`http://127.0.0.1:${port}/v1/models`, {
-      headers: { "x-api-key": key },
-      signal: AbortSignal.timeout(5e3)
-    });
-    return response.ok ? { ok: true } : { ok: false, why: `HTTP ${response.status}` };
-  } catch (error) {
-    const cause = error.cause?.code;
-    return { ok: false, why: cause ?? error.message };
-  }
-}
-__name(probeProxy, "probeProxy");
-async function readProxySettings(deps, paths) {
-  const text6 = await deps.readFile(paths.settings);
-  return text6 === void 0 ? void 0 : parseProxySettings(text6);
-}
-__name(readProxySettings, "readProxySettings");
-async function proxyHealth(deps, paths) {
-  const settings2 = await readProxySettings(deps, paths);
-  if (settings2 === void 0) {
-    return { state: "not-installed" };
-  }
-  const probe = await deps.probe(settings2.port, settings2.key);
-  if (!probe.ok) {
-    return { state: "down", why: probe.why };
-  }
-  const signedIn = (await deps.listDir(paths.auth)).some(isCodexSignIn);
-  return signedIn ? { state: "ready" } : { state: "signed-out" };
-}
-__name(proxyHealth, "proxyHealth");
-async function ensureBinary(deps, paths, dryRun) {
-  const found = deps.findProgram(BREW_BINARY) ?? deps.findProgram(RELEASE_BINARY);
-  if (found !== void 0) {
-    deps.out(`CLIProxyAPI: ${found}
-`);
-    return found;
-  }
-  if (deps.platform === "darwin") {
-    const brew = deps.findProgram("brew");
-    if (brew === void 0) {
-      deps.err(
-        "teleclaude proxy: CLIProxyAPI isn't installed and Homebrew isn't either; install Homebrew (https://brew.sh) or put cliproxyapi on PATH"
-      );
-      return void 0;
-    }
-    deps.out(`${dryRun ? "would run" : "running"}: ${shellLine([brew, "install", BREW_BINARY])}
-`);
-    if (dryRun) {
-      return path22.join(path22.dirname(brew), BREW_BINARY);
-    }
-    const result = await deps.runLong(brew, ["install", BREW_BINARY]);
-    const installed = deps.findProgram(BREW_BINARY);
-    if (result.code !== 0 || installed === void 0) {
-      deps.err(`teleclaude proxy: brew install ${BREW_BINARY} failed (exit ${result.code})`);
-      return void 0;
-    }
-    return installed;
-  }
-  const asset = releaseAsset(deps.platform, deps.arch);
-  if (asset === void 0) {
-    deps.err(
-      `teleclaude proxy: no CLIProxyAPI release is pinned for ${deps.platform} ${deps.arch}; put cliproxyapi on PATH`
-    );
-    return void 0;
-  }
-  const dir = path22.join(paths.install, PINNED_RELEASE.version);
-  const binary = path22.join(dir, RELEASE_BINARY);
-  if (await deps.exists(binary)) {
-    deps.out(`CLIProxyAPI: ${binary}
-`);
-    return binary;
-  }
-  deps.out(`${dryRun ? "would download" : "downloading"} ${asset.url}
-`);
-  if (dryRun) {
-    return binary;
-  }
-  await deps.makeDir(dir);
-  const tarball = path22.join(dir, asset.name);
-  try {
-    await deps.download(asset.url, tarball);
-    const sum = await deps.sha256(tarball);
-    if (sum !== asset.sha256) {
-      deps.err(
-        `teleclaude proxy: ${asset.name} doesn't match its pinned checksum (got ${sum}); not installed`
-      );
-      return void 0;
-    }
-    const untar = await deps.run("tar", ["-xzf", tarball, "-C", dir, RELEASE_BINARY]);
-    if (untar.code !== 0) {
-      deps.err(`teleclaude proxy: unpacking ${asset.name} failed: ${untar.stderr.trim()}`);
-      return void 0;
-    }
-    await deps.chmod(binary, 493);
-  } catch (error) {
-    deps.err(`teleclaude proxy: downloading CLIProxyAPI failed: ${error.message}`);
-    return void 0;
-  } finally {
-    await deps.removeFile(tarball).catch(() => void 0);
-  }
-  deps.out(`installed CLIProxyAPI ${PINNED_RELEASE.version}: ${binary}
-`);
-  return binary;
-}
-__name(ensureBinary, "ensureBinary");
-async function proxyServiceSpec(deps, manager, paths, binary) {
-  const existing = /* @__PURE__ */ new Set();
-  for (const dir of servicePathCandidates(deps.home, deps.platform)) {
-    if (await deps.exists(dir)) {
-      existing.add(dir);
-    }
-  }
-  const spec = {
-    name: PROXY_SERVICE_NAME,
-    description: "teleclaude: the Codex proxy (CLIProxyAPI)",
-    workingDir: paths.dir,
-    command: [binary, "-config", paths.config],
-    env: [
-      [
-        "PATH",
-        servicePath({
-          home: deps.home,
-          platform: deps.platform,
-          nodeDir: void 0,
-          claudeDir: void 0,
-          exists: /* @__PURE__ */ __name((dir) => existing.has(dir), "exists")
-        })
-      ]
-    ],
-    restart: "always"
-  };
-  if (manager === "launchd") {
-    spec.logs = launchdLogs(deps.home, PROXY_SERVICE_NAME);
-  }
-  return spec;
-}
-__name(proxyServiceSpec, "proxyServiceSpec");
-var UP_TRIES = 20;
-var UP_PAUSE_MS = 500;
-async function restartProxyService(deps) {
-  const manager = managerOf(deps.platform);
-  if (manager === void 0) {
-    return { ok: false, why: `${deps.platform} isn't supported` };
-  }
-  const settings2 = await readProxySettings(deps, proxyPaths(deps.home));
-  if (settings2 === void 0) {
-    return { ok: false, why: "the proxy isn't installed" };
-  }
-  const result = manager === "systemd" ? await deps.run("systemctl", ["--user", "restart", systemdUnitName(PROXY_SERVICE_NAME)]) : await deps.run("launchctl", [
-    "kickstart",
-    "-k",
-    `gui/${deps.uid}/${launchdLabel(PROXY_SERVICE_NAME)}`
-  ]);
-  if (result.code !== 0) {
-    const why2 = result.stderr.trim().split("\n")[0] ?? "";
-    return { ok: false, why: why2 === "" ? `exit ${result.code}` : why2.slice(0, 200) };
-  }
-  let why = "it doesn't answer";
-  for (let attempt = 0; attempt < UP_TRIES; attempt++) {
-    const probe = await deps.probe(settings2.port, settings2.key);
-    if (probe.ok) {
-      return { ok: true };
-    }
-    why = probe.why;
-    await deps.sleep(UP_PAUSE_MS);
-  }
-  return { ok: false, why: `restarted, but ${why}` };
-}
-__name(restartProxyService, "restartProxyService");
-function errorLogsDir(paths) {
-  return path22.join(paths.auth, "logs");
-}
-__name(errorLogsDir, "errorLogsDir");
-var ERROR_LOG = /^error-.*\.log$/;
-async function muteErrorLogs(deps, paths) {
-  const dir = errorLogsDir(paths);
-  await deps.makePrivateDir(dir);
-  let removed = 0;
-  for (const name of await deps.listDir(dir)) {
-    if (ERROR_LOG.test(name)) {
-      await deps.removeFile(path22.join(dir, name));
-      removed += 1;
-    }
-  }
-  await deps.chmod(dir, 320);
-  return removed;
-}
-__name(muteErrorLogs, "muteErrorLogs");
-async function installProxy(deps, dryRun) {
-  const manager = managerOf(deps.platform);
-  if (manager === void 0) {
-    deps.err(`teleclaude proxy: ${deps.platform} isn't supported (Linux and macOS are)`);
-    return false;
-  }
-  const paths = proxyPaths(deps.home);
-  const binary = await ensureBinary(deps, paths, dryRun);
-  if (binary === void 0) {
-    return false;
-  }
-  const previous = await readProxySettings(deps, paths);
-  const settings2 = {
-    binary,
-    port: previous?.port ?? PROXY_PORT,
-    key: previous?.key ?? deps.randomKey()
-  };
-  if (dryRun) {
-    deps.out(`would write ${paths.config} and ${paths.settings} (readable by you only)
-`);
-  } else {
-    await deps.makePrivateDir(paths.dir);
-    await deps.makePrivateDir(paths.auth);
-    await muteErrorLogs(deps, paths);
-    await deps.writePrivate(paths.config, proxyConfigText({ ...settings2, auth: paths.auth }));
-    await deps.writePrivate(paths.settings, `${JSON.stringify(settings2, null, 2)}
-`);
-    deps.out(`wrote ${paths.config} and ${paths.settings}
-`);
-  }
-  const spec = await proxyServiceSpec(deps, manager, paths, binary);
-  if (!await writeService(spec, manager, deps, dryRun)) {
-    return false;
-  }
-  if (dryRun) {
-    return true;
-  }
-  for (let attempt = 0; attempt < UP_TRIES; attempt++) {
-    const probe = await deps.probe(settings2.port, settings2.key);
-    if (probe.ok) {
-      deps.out(`the Codex proxy answers on 127.0.0.1:${settings2.port}
-`);
-      return true;
-    }
-    await deps.sleep(UP_PAUSE_MS);
-  }
-  deps.err(
-    `teleclaude proxy: the service started, but nothing answers on 127.0.0.1:${settings2.port} yet; \`teleclaude proxy status\` shows its logs`
-  );
-  return false;
-}
-__name(installProxy, "installProxy");
-async function signInCodex(deps, progress, signal) {
-  const paths = proxyPaths(deps.home);
-  const settings2 = await readProxySettings(deps, paths);
-  if (settings2 === void 0) {
-    return { ok: false, why: "the Codex proxy isn't installed (teleclaude proxy install)" };
-  }
-  let url;
-  let code;
-  let told = false;
-  let done = false;
-  const last = [];
-  let exit;
-  try {
-    exit = await deps.login(
-      settings2.binary,
-      paths.config,
-      (line) => {
-        const parsed = parseLoginLine(line);
-        if (parsed === void 0) {
-          if (line.trim() !== "") {
-            last.push(line.trim());
-            last.splice(0, Math.max(0, last.length - 3));
-          }
-          return;
-        }
-        if ("url" in parsed) {
-          url = parsed.url;
-        } else if ("code" in parsed) {
-          code = parsed.code;
-        } else {
-          done = true;
-        }
-        if (!told && url !== void 0 && code !== void 0) {
-          told = true;
-          progress.onCode(url, code);
-        }
-      },
-      signal
-    );
-  } catch (error) {
-    return { ok: false, why: error.message };
-  }
-  if (exit === 0 && done) {
-    return { ok: true };
-  }
-  const detail = last.at(-1);
-  return {
-    ok: false,
-    why: `the sign-in ended (exit ${exit})${detail === void 0 ? "" : `: ${detail}`}`
-  };
-}
-__name(signInCodex, "signInCodex");
-var PROXY_ACTIONS = ["install", "login", "status", "uninstall"];
-async function proxy(action, dryRun, deps) {
-  switch (action) {
-    case "install": {
-      if (!await installProxy(deps, dryRun)) {
-        return 1;
-      }
-      if (!dryRun) {
-        await loginOnTerminal(deps);
-      }
-      return 0;
-    }
-    case "login":
-      return await loginOnTerminal(deps, true) ? 0 : 1;
-    case "status":
-      return proxyStatus(deps);
-    case "uninstall": {
-      const code = await service(
-        {
-          action: "uninstall",
-          name: PROXY_SERVICE_NAME,
-          remoteControl: false,
-          dryRun,
-          extraArgs: []
-        },
-        deps
-      );
-      const paths = proxyPaths(deps.home);
-      deps.out(
-        `its config and ChatGPT sign-in stay in ${paths.dir}; delete that folder to forget them
-`
-      );
-      return code;
-    }
-  }
-}
-__name(proxy, "proxy");
-async function loginOnTerminal(deps, again = false) {
-  const paths = proxyPaths(deps.home);
-  if (!again && (await deps.listDir(paths.auth)).some(isCodexSignIn)) {
-    deps.out(
-      "the Codex proxy is already signed in to ChatGPT (teleclaude proxy login signs in again)\n"
-    );
-    return true;
-  }
-  if (!again && !deps.terminal) {
-    deps.err(
-      "warning: the Codex proxy isn't signed in to ChatGPT, and there is no terminal here to do it: a session using Codex will ask you to sign in through Telegram; or run teleclaude proxy login"
-    );
-    return false;
-  }
-  deps.out("Signing the Codex proxy in to your ChatGPT account:\n");
-  const result = await signInCodex(deps, {
-    onCode: /* @__PURE__ */ __name((url, code) => deps.out(`  open ${url}
-  and enter the code ${code}
-  (${DEVICE_CODE_HINT})
-`), "onCode")
-  });
-  if (result.ok) {
-    deps.out("signed in to ChatGPT\n");
-    return true;
-  }
-  deps.err(
-    `warning: the Codex sign-in didn't complete (${result.why}). A session using Codex will ask you to sign in through Telegram; or run teleclaude proxy login`
-  );
-  return false;
-}
-__name(loginOnTerminal, "loginOnTerminal");
-async function proxyStatus(deps) {
-  const paths = proxyPaths(deps.home);
-  const settings2 = await readProxySettings(deps, paths);
-  if (settings2 === void 0) {
-    deps.out(`the Codex proxy isn't installed (no ${paths.settings}): teleclaude proxy install
-`);
-    return 1;
-  }
-  deps.out(`CLIProxyAPI: ${settings2.binary}
-`);
-  deps.out(`address: http://127.0.0.1:${settings2.port}
-`);
-  deps.out(`config: ${paths.config}
-`);
-  const health = await proxyHealth(deps, paths);
-  deps.out(
-    `state: ${health.state === "ready" ? "answering, signed in to ChatGPT" : health.state === "signed-out" ? "answering, not signed in (teleclaude proxy login)" : health.state === "down" ? `not answering (${health.why})` : "not installed"}
-
-`
-  );
-  return service(
-    {
-      action: "status",
-      name: PROXY_SERVICE_NAME,
-      remoteControl: false,
-      dryRun: false,
-      extraArgs: []
-    },
-    deps
-  );
-}
-__name(proxyStatus, "proxyStatus");
-async function setUpCodex(deps, dryRun) {
-  deps.out("Setting up the Codex proxy (teleclaude proxy install):\n");
-  if (!await installProxy(deps, dryRun)) {
-    return false;
-  }
-  if (!dryRun) {
-    await loginOnTerminal(deps);
-  }
-  deps.out("\n");
-  return true;
-}
-__name(setUpCodex, "setUpCodex");
-
 // src/runner/setup.ts
 var import_yaml10 = __toESM(require_dist(), 1);
-import path24 from "node:path";
+import path23 from "node:path";
 
 // src/runner/harness-commands.ts
 var INSTALL_SCOPES = ["user", "project", "local"];
@@ -48416,11 +48003,12 @@ __name(failure2, "failure");
 
 // src/runner/runner-config.ts
 var import_yaml9 = __toESM(require_dist(), 1);
-import path23 from "node:path";
+import path22 from "node:path";
 var DEFAULT_RUNNER_CONFIG = ".teleclaude.yaml";
 var EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 var HARNESSES = ["claude", "codex"];
-var MODEL_PROVIDERS = ["anthropic", "codex"];
+var MODEL_PROVIDERS = ["anthropic"];
+var CODEX_PROXY_RETIRED = "the Codex proxy was retired: run the session on Codex's own harness instead (harness.name: codex)";
 var RunnerConfigError = class extends Error {
   static {
     __name(this, "RunnerConfigError");
@@ -48428,6 +48016,7 @@ var RunnerConfigError = class extends Error {
 };
 var TOP_KEYS = [
   "dir",
+  "name",
   "session",
   "add-dirs",
   "claude",
@@ -48477,10 +48066,17 @@ function parseRunnerConfig(text6, file, home) {
   }
   const top = mapping2(raw, "the file", fail);
   known2(top, TOP_KEYS, "", fail);
-  const base = path23.dirname(file);
+  const base = path22.dirname(file);
   const place = /* @__PURE__ */ __name((value, where) => resolvePlace(text_(value, where, fail), base, home), "place");
   if (top.dir !== void 0) {
     config.dir = place(top.dir, "dir");
+  }
+  if (top.name !== void 0) {
+    const name = text_(top.name, "name", fail).trim();
+    if (name === "" || /[\n\r\0]/.test(name)) {
+      fail("name must be a name on one line");
+    }
+    config.name = name;
   }
   if (top.session !== void 0) {
     if (typeof top.session !== "boolean") {
@@ -48625,24 +48221,15 @@ function parseRunnerConfig(text6, file, home) {
     }
     if (model.provider !== void 0) {
       const provider = text_(model.provider, "model.provider", fail);
-      if (!MODEL_PROVIDERS.includes(provider)) {
-        fail(`model.provider takes ${MODEL_PROVIDERS.join(", ")}, not "${provider}"`);
+      if (provider === "codex") {
+        fail(`model.provider: codex: ${CODEX_PROXY_RETIRED}`);
       }
-      config.provider = provider;
+      if (provider !== "anthropic") {
+        fail(`model.provider: "${provider}" is not a provider; leave model.provider out`);
+      }
     }
     if (model.tiers !== void 0) {
-      const tiers = mapping2(model.tiers, "model.tiers", fail);
-      known2(tiers, ["opus", "sonnet", "haiku"], "model.tiers.", fail);
-      const parsed = {};
-      for (const tier of ["opus", "sonnet", "haiku"]) {
-        if (tiers[tier] !== void 0) {
-          parsed[tier] = text_(tiers[tier], `model.tiers.${tier}`, fail);
-        }
-      }
-      if (config.provider !== "codex") {
-        fail("model.tiers is for model.provider: codex");
-      }
-      config.tiers = parsed;
+      fail(`model.tiers: ${CODEX_PROXY_RETIRED}`);
     }
   }
   if (top.spawn !== void 0) {
@@ -48660,6 +48247,9 @@ function parseRunnerConfig(text6, file, home) {
     }
     if (spawn7.models !== void 0 && spawn7.models !== null) {
       const providers = mapping2(spawn7.models, "spawn.models", fail);
+      if (providers.codex !== void 0) {
+        fail(`spawn.models.codex: ${CODEX_PROXY_RETIRED}`);
+      }
       known2(providers, MODEL_PROVIDERS, "spawn.models.", fail);
       for (const [provider, value] of Object.entries(providers)) {
         const where = `spawn.models.${provider}`;
@@ -48814,7 +48404,6 @@ function parseRunnerConfig(text6, file, home) {
       ["harness.settings", config.settings !== void 0],
       ["harness.tools", config.allowTools.length > 0 || config.denyTools.length > 0],
       ["model", config.model !== void 0 || config.effort !== void 0],
-      ["model.provider", config.provider !== void 0],
       ["commands", config.menu !== void 0]
     ];
     for (const [key, given] of claudeOnly) {
@@ -48835,7 +48424,7 @@ function findRunnerConfig(given, launchDir, home, read) {
     }
     return parseRunnerConfig(text7, file2, home);
   }
-  const file = path23.join(launchDir, DEFAULT_RUNNER_CONFIG);
+  const file = path22.join(launchDir, DEFAULT_RUNNER_CONFIG);
   const text6 = read(file);
   return text6 === void 0 ? void 0 : parseRunnerConfig(text6, file, home);
 }
@@ -48846,9 +48435,8 @@ function effectiveRun(run5, config, launchDir) {
   const bot = run5.bot ?? listed[0]?.[0];
   const configured = bot === void 0 ? void 0 : config?.bots.get(bot);
   const roles2 = run5.roles.length > 0 ? run5.roles : configured?.roles ?? [];
-  const others = listed.filter(([name]) => name !== bot).map(([name, entry]) => ({ bot: name, roles: entry.roles }));
+  const others = listed.filter(([name2]) => name2 !== bot).map(([name2, entry]) => ({ bot: name2, roles: entry.roles }));
   const claude = run5.claude ?? config?.claude;
-  const provider = run5.codex ? "codex" : config?.provider ?? "anthropic";
   const given = flagNames(run5.extraArgs);
   const configArgs = [];
   if (config !== void 0) {
@@ -48879,8 +48467,10 @@ function effectiveRun(run5, config, launchDir) {
     }
     configArgs.push(...withoutFlags(config.args, given));
   }
+  const name = run5.name ?? config?.name;
   return {
     cwd,
+    ...name !== void 0 && { name },
     session: config?.session ?? true,
     ...claude !== void 0 && { claude },
     ...bot !== void 0 && { bot },
@@ -48888,14 +48478,11 @@ function effectiveRun(run5, config, launchDir) {
     others,
     configArgs,
     spawn: {
-      root: config?.spawnRoot ?? path23.join(path23.dirname(cwd), "spawns"),
+      root: config?.spawnRoot ?? path22.join(path22.dirname(cwd), "spawns"),
       lifetime: config?.spawnDefault ?? "persistent",
       models: config?.spawnModels ?? /* @__PURE__ */ new Map()
     },
-    provider,
     harness: config?.harness ?? "claude",
-    ...config?.model !== void 0 && { model: config.model },
-    ...config?.tiers !== void 0 && { tiers: config.tiers },
     ...config?.capabilities !== void 0 && { capabilities: config.capabilities },
     ...config?.custody !== void 0 && { custody: config.custody },
     ...config?.menu !== void 0 && { menu: config.menu },
@@ -48906,9 +48493,9 @@ function effectiveRun(run5, config, launchDir) {
 __name(effectiveRun, "effectiveRun");
 function resolvePlace(value, base, home) {
   if (value === "~" || value.startsWith("~/")) {
-    return path23.join(home, value.slice(1));
+    return path22.join(home, value.slice(1));
   }
-  return path23.resolve(base, value);
+  return path22.resolve(base, value);
 }
 __name(resolvePlace, "resolvePlace");
 function mapping2(value, where, fail) {
@@ -49012,11 +48599,11 @@ async function confirm(io, question, byDefault) {
 }
 __name(confirm, "confirm");
 function runnerConfigDir(configFile) {
-  return path24.join(path24.dirname(configFile), "services");
+  return path23.join(path23.dirname(configFile), "services");
 }
 __name(runnerConfigDir, "runnerConfigDir");
 function runnerConfigPath(configFile, name) {
-  return path24.join(runnerConfigDir(configFile), `${name}.yaml`);
+  return path23.join(runnerConfigDir(configFile), `${name}.yaml`);
 }
 __name(runnerConfigPath, "runnerConfigPath");
 function runnerConfigText(options) {
@@ -49410,15 +48997,15 @@ async function ensureLauncher(deps) {
     return false;
   }
   io.out(
-    `Wrote ${result.path}.${result.onPath ? "" : ` Its folder isn't on your PATH; add ${path24.dirname(result.path)} to use it by name.`}
+    `Wrote ${result.path}.${result.onPath ? "" : ` Its folder isn't on your PATH; add ${path23.dirname(result.path)} to use it by name.`}
 `
   );
   return result.path;
 }
 __name(ensureLauncher, "ensureLauncher");
 function expandHome3(value, home, cwd) {
-  const expanded = value === "~" ? home : value.startsWith("~/") ? path24.join(home, value.slice(2)) : value;
-  return path24.resolve(cwd, expanded);
+  const expanded = value === "~" ? home : value.startsWith("~/") ? path23.join(home, value.slice(2)) : value;
+  return path23.resolve(cwd, expanded);
 }
 __name(expandHome3, "expandHome");
 async function chooseProject(args, bot, deps) {
@@ -49442,7 +49029,7 @@ async function chooseProject(args, bot, deps) {
     io.err(`"${name}" can't be a service name: letters, digits, ".", "_" and "-".`);
     return void 0;
   }
-  const own = path24.join(dir, DEFAULT_RUNNER_CONFIG);
+  const own = path23.join(dir, DEFAULT_RUNNER_CONFIG);
   if (await deps.readFile(own) !== void 0) {
     if (await confirm(io, `Use the project's runner config ${own}?`, true)) {
       return { name, dir, config: own, written: false };
@@ -49564,8 +49151,6 @@ async function installService(name, config, deps) {
     config,
     remoteControl: false,
     dryRun: false,
-    // Codex models are `teleclaude service install --codex`'s: not a first-setup question.
-    codex: false,
     extraArgs: []
   });
   return code === 0 ? file : void 0;
@@ -49645,7 +49230,7 @@ async function setupConfigs(deps) {
     if (!entry.endsWith(".yaml")) {
       continue;
     }
-    const read = await deps.readFile(path24.join(dir, entry));
+    const read = await deps.readFile(path23.join(dir, entry));
     if (read?.text.startsWith(SETUP_MARKER) === true) {
       names.push(entry.slice(0, -".yaml".length));
     }
@@ -49781,9 +49366,6 @@ var USAGE = `Usage:
   teleclaude switchboard --bot <name>
       Run the bot's switchboard in the foreground, of this version: what the service
       teleclaude service install --switchboard installs runs.
-  teleclaude proxy install|login|status|uninstall [--dry-run]
-      The Codex proxy (CLIProxyAPI) that lets sessions use Codex (OpenAI) models
-      through your ChatGPT account, as a service; teleclaude proxy --help tells more.
   teleclaude custodian status|stop|run
       The custodian that holds this OS user's plans (credential custody, opt-in);
       teleclaude custodian --help tells more.
@@ -49827,8 +49409,6 @@ Options of run:
                             (repeatable; front-desk makes it eligible for the front desk);
                             a person's /role or /teleclaude role wins over it
   --debug                   log each event type claude emits (never message text)
-  --codex                   Codex (OpenAI) models through the Codex proxy, whatever the
-                            config's model.provider says (docs/codex.md)
   --sandbox <profile>       run the bot's sandbox profile: its sessions, not one of the
                             owner's (docs/sandboxes.md); the config's sandbox:
   --socket <path>           with --sandbox: the profile's socket (default: the config's
@@ -49849,8 +49429,7 @@ the same flag of the config's harness.args, and the flags the runner sets itself
 refused.`;
 var SERVICE_USAGE = `Usage:
   teleclaude service install --config <runner config> [--name <name>] [--dir <folder>]
-                     [--bot <name>] [--path <PATH>] [--codex|--no-codex] [--dry-run]
-                     [-- <claude arguments>]
+                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
   teleclaude service install --remote-control [--dir <folder>] [--name <name>]
                      [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
       Run the session as a service: a systemd user unit (Linux) or a launchd agent
@@ -49882,11 +49461,6 @@ Options of install:
   --path <PATH>     the service's PATH as given (default: node's and claude's folders,
                     ~/.local/bin, /opt/homebrew/bin and /usr/local/bin when they exist,
                     and the system folders; never this shell's whole PATH)
-  --codex           the session uses Codex (OpenAI) models: installs the Codex proxy
-                    (teleclaude proxy install), signs it in to ChatGPT, and runs the
-                    session with teleclaude run --codex (docs/codex.md)
-  --no-codex        Anthropic's models, without asking
-                    (default: the config's model.provider; else, in a terminal, it asks)
   --dry-run         print the file and the commands, change nothing
 
 It touches only the files it wrote (marked by a comment and a TeleclaudeService key in a
@@ -50153,15 +49727,7 @@ function parseServiceArgs(rest) {
     "--bot": "bot",
     "--path": "path"
   };
-  const installOnly = /* @__PURE__ */ new Set([
-    "--config",
-    "--dir",
-    "--bot",
-    "--path",
-    "--remote-control",
-    "--codex",
-    "--no-codex"
-  ]);
+  const installOnly = /* @__PURE__ */ new Set(["--config", "--dir", "--bot", "--path", "--remote-control"]);
   for (let index = 0; index < more.length; index++) {
     const arg = more[index];
     if (arg === "--") {
@@ -50198,16 +49764,6 @@ function parseServiceArgs(rest) {
       service2.switchboard = true;
       continue;
     }
-    if (arg === "--codex" || arg === "--no-codex") {
-      if (service2.codex !== void 0 && service2.codex !== (arg === "--codex")) {
-        return {
-          kind: "error",
-          message: `service ${action}: --codex and --no-codex exclude each other`
-        };
-      }
-      service2.codex = arg === "--codex";
-      continue;
-    }
     if (!(name in keys)) {
       return { kind: "error", message: `service ${action}: unknown option "${arg}"` };
     }
@@ -50226,7 +49782,6 @@ function parseServiceArgs(rest) {
       service2.config !== void 0 && "--config",
       service2.dir !== void 0 && "--dir",
       service2.remoteControl && "--remote-control",
-      service2.codex !== void 0 && (service2.codex ? "--codex" : "--no-codex"),
       service2.extraArgs.length > 0 && "claude's arguments"
     ].filter((one) => typeof one === "string");
     if (other.length > 0) {
@@ -50419,21 +49974,6 @@ function parseMcpArgs(rest) {
   };
 }
 __name(parseMcpArgs, "parseMcpArgs");
-var PROXY_USAGE = `Usage:
-  teleclaude proxy install [--dry-run]
-      Install the Codex proxy (CLIProxyAPI) if it isn't there (Homebrew on macOS; on Linux
-      a release pinned by teleclaude, into ~/.local/share/teleclaude/proxy), write its
-      config to ~/.config/teleclaude/proxy (loopback only, a random local key, readable by
-      you only), run it as the service "proxy", and sign it in to ChatGPT.
-  teleclaude proxy login
-      Sign it in to your ChatGPT account (again) with a device code.
-  teleclaude proxy status
-      Where it is, whether it answers and is signed in, and its service's state and logs.
-  teleclaude proxy uninstall [--dry-run]
-      Stop and remove its service; its config and sign-in stay.
-
-One proxy serves every session of this OS user that uses Codex models: teleclaude run
---codex, or model.provider: codex in the runner config (docs/codex.md).`;
 var CUSTODIAN_USAGE = `Usage:
   teleclaude custodian status
       Whether this OS user's custodian runs, and its plans (from
@@ -50470,30 +50010,6 @@ function parseCustodianArgs(rest) {
   return { kind: "custodian", action };
 }
 __name(parseCustodianArgs, "parseCustodianArgs");
-function parseProxyArgs(rest) {
-  const [action, ...more] = rest;
-  const help = /* @__PURE__ */ __name((arg) => arg === "--help" || arg === "-h" || arg === "help", "help");
-  if (help(action) || more.some(help)) {
-    return { kind: "help", usage: PROXY_USAGE };
-  }
-  if (action === void 0 || !PROXY_ACTIONS.includes(action)) {
-    return {
-      kind: "error",
-      message: `proxy takes ${PROXY_ACTIONS.join(", ")}`,
-      usage: PROXY_USAGE
-    };
-  }
-  let dryRun = false;
-  for (const arg of more) {
-    if (arg === "--dry-run" && (action === "install" || action === "uninstall")) {
-      dryRun = true;
-      continue;
-    }
-    return { kind: "error", message: `proxy ${action}: unexpected "${arg}"`, usage: PROXY_USAGE };
-  }
-  return { kind: "proxy", action, dryRun };
-}
-__name(parseProxyArgs, "parseProxyArgs");
 function parseArgs(argv) {
   const [command3, ...rest] = argv;
   if (command3 === void 0 || command3 === "--help" || command3 === "-h" || command3 === "help") {
@@ -50534,9 +50050,6 @@ function parseArgs(argv) {
   if (command3 === "jobs") {
     return parseJobsArgs(rest);
   }
-  if (command3 === "proxy") {
-    return parseProxyArgs(rest);
-  }
   if (command3 === "custodian") {
     return parseCustodianArgs(rest);
   }
@@ -50566,7 +50079,6 @@ function parseArgs(argv) {
     keepShell: false,
     roles: [],
     debug: false,
-    codex: false,
     extraArgs: []
   };
   for (let index = 0; index < rest.length; index++) {
@@ -50591,10 +50103,6 @@ function parseArgs(argv) {
     }
     if (arg === "--debug") {
       run5.debug = true;
-      continue;
-    }
-    if (arg === "--codex") {
-      run5.codex = true;
       continue;
     }
     if (arg === "--no-drafts") {
@@ -51257,31 +50765,31 @@ var BusyFolders = class {
 
 // src/runner/codex-home.ts
 import { lstat as lstat6, mkdir as mkdir6, readlink, rename as rename6, rm as rm8, stat as stat7, symlink } from "node:fs/promises";
-import path25 from "node:path";
+import path24 from "node:path";
 var SIGN_IN_FILES = [CODEX_AUTH_FILE, "auth.lock"];
 var SHARED_FILES = ["config.toml", "AGENTS.md"];
 function sessionCodexHome(stateFile2) {
-  const base = path25.basename(stateFile2, ".json").replace(/^runner-/, "");
-  return path25.join(path25.dirname(stateFile2), `codex-home-${base}`);
+  const base = path24.basename(stateFile2, ".json").replace(/^runner-/, "");
+  return path24.join(path24.dirname(stateFile2), `codex-home-${base}`);
 }
 __name(sessionCodexHome, "sessionCodexHome");
 function usualCodexHome(env, home) {
-  return env[CODEX_HOME_ENV] || path25.join(home, ".codex");
+  return env[CODEX_HOME_ENV] || path24.join(home, ".codex");
 }
 __name(usualCodexHome, "usualCodexHome");
 async function linkCodexHome(home, plan, usual) {
   await mkdir6(home, { recursive: true, mode: 448 });
   for (const file of SIGN_IN_FILES) {
-    await pointAt(path25.join(home, file), path25.join(plan, file));
+    await pointAt(path24.join(home, file), path24.join(plan, file));
   }
-  if (path25.resolve(usual) !== path25.resolve(home)) {
+  if (path24.resolve(usual) !== path24.resolve(home)) {
     for (const file of SHARED_FILES) {
-      const link2 = path25.join(home, file);
+      const link2 = path24.join(home, file);
       const own = await lstat6(link2).catch(() => void 0);
       if (own !== void 0 && !own.isSymbolicLink()) {
         continue;
       }
-      const target = path25.join(usual, file);
+      const target = path24.join(usual, file);
       if (await stat7(target).then(
         (found) => found.isFile(),
         () => false
@@ -51311,103 +50819,11 @@ async function pointAt(link2, target) {
 }
 __name(pointAt, "pointAt");
 
-// src/runner/codex-signin.ts
-var PRESS = /^codex:(\d+):(retry)$/;
-var CodexSignIn = class {
-  static {
-    __name(this, "CodexSignIn");
-  }
-  #deps;
-  /** Numbers the messages with a button, so only the latest one's press counts. */
-  #offer = 0;
-  #busy = false;
-  constructor(deps) {
-    this.#deps = deps;
-  }
-  /** Whether a press is one of these messages' (handled, then). */
-  onPress(label) {
-    const match = PRESS.exec(label);
-    if (match === null) {
-      return false;
-    }
-    if (Number(match[1]) !== this.#offer) {
-      this.#deps.log("a press under an earlier Codex message; ignored");
-      return true;
-    }
-    void this.check();
-    return true;
-  }
-  /** Checks the proxy and signs it in if it has to; never throws. */
-  async check() {
-    if (this.#busy) {
-      return;
-    }
-    this.#busy = true;
-    try {
-      await this.#check();
-    } catch (error) {
-      this.#deps.log(`checking the Codex proxy failed: ${error.message}`);
-    } finally {
-      this.#busy = false;
-    }
-  }
-  async #check() {
-    const health = await this.#deps.health();
-    switch (health.state) {
-      case "ready":
-        this.#deps.log("the Codex proxy answers and is signed in");
-        return;
-      case "not-installed":
-        await this.#warn(
-          "\u26A0 This session uses Codex models, but the Codex proxy isn't installed. On this machine, run:\n`teleclaude proxy install`"
-        );
-        return;
-      case "down":
-        this.#deps.log(`the Codex proxy doesn't answer: ${health.why}`);
-        await this.#warn(
-          `\u26A0 This session uses Codex models, but the Codex proxy doesn't answer (${health.why}). On this machine: \`teleclaude proxy status\``
-        );
-        return;
-      case "signed-out":
-        await this.#signIn();
-        return;
-    }
-  }
-  async #signIn() {
-    this.#deps.log("the Codex proxy isn't signed in: asking the owner to sign in");
-    const result = await this.#deps.signIn((url, code) => {
-      void this.#deps.send(
-        `\u{1F511} This session uses Codex models: sign the Codex proxy in to your ChatGPT account.
-Open ${url} and enter the code \`${code}\`
-${DEVICE_CODE_HINT}`,
-        { markdown: true }
-      );
-    });
-    if (result.ok) {
-      this.#deps.log("the Codex proxy signed in");
-      await this.#deps.send("\u2713 Codex proxy signed in to ChatGPT.", { silent: true });
-      return;
-    }
-    this.#deps.log(`the Codex sign-in failed: ${result.why}`);
-    await this.#warn(`\u26A0 The Codex sign-in didn't complete: ${result.why}`);
-  }
-  async #warn(text6) {
-    this.#offer += 1;
-    await this.#deps.send(text6, {
-      markdown: true,
-      buttons: [[{ text: "Try again", label: `codex:${this.#offer}:retry` }]]
-    });
-  }
-};
-
 // src/runner/config-model.ts
 async function saveModel(input) {
-  const { file, home, model, provider } = input;
+  const { file, home, model } = input;
   const { original, mode, doc } = await readConfigDocument(file);
   doc.setIn(["model", "name"], model);
-  if (provider !== "anthropic" || doc.hasIn(["model", "provider"])) {
-    doc.setIn(["model", "provider"], provider);
-  }
   const text6 = documentText(doc, original);
   const check = /* @__PURE__ */ __name((written) => {
     try {
@@ -51431,11 +50847,11 @@ __name(saveModel, "saveModel");
 // src/runner/conversations.ts
 import { open as open6, readdir as readdir3, stat as stat8 } from "node:fs/promises";
 import { homedir as homedir8 } from "node:os";
-import path26 from "node:path";
+import path25 from "node:path";
 var HEAD_BYTES = 64 * 1024;
 function conversationsDir(folder, configDir) {
-  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path26.join(homedir8(), ".claude");
-  return path26.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
+  const base = configDir ?? process.env.CLAUDE_CONFIG_DIR ?? path25.join(homedir8(), ".claude");
+  return path25.join(base, "projects", folder.replace(/[^A-Za-z0-9]/g, "-"));
 }
 __name(conversationsDir, "conversationsDir");
 function openingLine(head) {
@@ -51493,7 +50909,7 @@ async function conversationFiles(folder, deps) {
   }
   const found = await Promise.all(
     names.filter((name) => name.endsWith(".jsonl") && SPAWN_RESUME.test(name.slice(0, -6))).map(async (name) => {
-      const file = path26.join(dir, name);
+      const file = path25.join(dir, name);
       try {
         const info = await stat8(file);
         return info.isFile() ? { id: name.slice(0, -6), file, mtime: info.mtimeMs } : void 0;
@@ -53080,7 +52496,6 @@ function limitsResetOf(fact) {
   return latest2;
 }
 __name(limitsResetOf, "limitsResetOf");
-var CODEX_READING_NOTE = "the Codex CLI's sign-in, which can be another account than the proxy's";
 
 // src/runner/stall.ts
 var STALL_CHECK_MS = 15e3;
@@ -53624,7 +53039,7 @@ var Conversation = class {
   #retryAfterWaits = 0;
   /** Refusals in a row that the account's limits contradicted, tried again (refusals.ts). */
   #suspectRefusals = 0;
-  /** Who answers the running claude: `codex` through the Codex proxy, else Anthropic. */
+  /** Who answers the running harness: `codex` in Codex's own, else Anthropic. */
   #provider;
   /** The wait before going on after an API error. */
   #retryTimer;
@@ -54995,8 +54410,7 @@ The session sees the change once its plugins are reloaded.` : text6,
    *
    * - The reading confirms it: a pause, until the reading's reset when the error gives none or
    *   another.
-   * - It contradicts it: a stale refusal (a proxy's remembered one): the Codex proxy is
-   *   restarted, and the turn goes on after {@link SUSPECT_RETRY_MS}; past
+   * - It contradicts it: a stale refusal: the turn goes on after {@link SUSPECT_RETRY_MS}; past
    *   {@link MAX_SUSPECT_RETRIES} such in a row, the refusal is believed, the mismatch named.
    * - None (no CLI, a failed poll, no subscription to read): the refusal is believed.
    */
@@ -55024,8 +54438,6 @@ The session sees the change once its plugins are reloaded.` : text6,
       }
       const now = this.#deps.now();
       const check = checkRefusal(fact, source, now);
-      const viaProxy = source === "codex" && this.#deps.restartProxy !== void 0;
-      const codexNote = viaProxy ? ` (${CODEX_READING_NOTE})` : "";
       if (check.verdict === "none") {
         this.#retryTimer = void 0;
         this.#deps.log(`the ${source} limits: ${check.why}; believing the refusal`);
@@ -55049,7 +54461,7 @@ The session sees the change once its plugins are reloaded.` : text6,
           ...refusal,
           retryAt: reset.at,
           note: `
-The account's limits agree: ${check.shows}${codexNote}.${resetNote}`
+The account's limits agree: ${check.shows}.${resetNote}`
         });
         return;
       }
@@ -55058,11 +54470,10 @@ The account's limits agree: ${check.shows}${codexNote}.${resetNote}`
         this.#deps.log(
           `the ${source} limits contradict the refusal again (${limitsSide}), after ${MAX_SUSPECT_RETRIES} tries: believing it`
         );
-        const proxy2 = viaProxy ? " the proxy's sign-in (teleclaude proxy status) and" : "";
         this.#believeRefusal({
           ...refusal,
           note: `
-The account's limits still show ${check.shows}${codexNote}, but ${refusal.api} refused ${MAX_SUSPECT_RETRIES + 1} times in a row: believing it. They disagree: check${proxy2} the account.`
+The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX_SUSPECT_RETRIES + 1} times in a row: believing it. They disagree: check the account.`
         });
         return;
       }
@@ -55071,28 +54482,12 @@ The account's limits still show ${check.shows}${codexNote}, but ${refusal.api} r
       this.#deps.log(
         `the ${source} limits contradict the refusal (${limitsSide}): a stale refusal, trying again (${attempt} of ${MAX_SUSPECT_RETRIES})`
       );
-      let restarted = "";
-      if (source === "codex" && this.#deps.restartProxy !== void 0) {
-        try {
-          const result = await this.#deps.restartProxy();
-          restarted = result.ok ? "restarted the proxy, " : `restarting the proxy failed (${result.why}), `;
-          this.#deps.log(
-            result.ok ? "restarted the Codex proxy" : `restarting the Codex proxy failed: ${result.why}`
-          );
-        } catch (error) {
-          restarted = "restarting the proxy failed, ";
-          this.#deps.log(`restarting the Codex proxy failed: ${error.message}`);
-        }
-        if (dropped || this.#retryTimer !== hold) {
-          return;
-        }
-      }
       this.#retryTimer = void 0;
       const after = this.#deps.now();
       const errorSays = refusal.retryAt === void 0 ? "" : `, retry after ${formatSpan(Math.max(0, refusal.retryAt - after))}`;
       this.#goOnAfter(
         SUSPECT_RETRY_MS,
-        `\u26A0\uFE0F ${capitalized(refusal.what)}${errorSays}. But the account's limits show ${check.shows}${codexNote}. Treating it as a stale refusal: ${restarted}trying again in ${formatSpan(SUSPECT_RETRY_MS)} (${attempt} of ${MAX_SUSPECT_RETRIES}). /stop to leave it.${refusal.said}`
+        `\u26A0\uFE0F ${capitalized(refusal.what)}${errorSays}. But the account's limits show ${check.shows}. Treating it as a stale refusal: trying again in ${formatSpan(SUSPECT_RETRY_MS)} (${attempt} of ${MAX_SUSPECT_RETRIES}). /stop to leave it.${refusal.said}`
       );
     })();
   }
@@ -55140,8 +54535,8 @@ The account's limits still show ${check.shows}${codexNote}, but ${refusal.api} r
    * notice with Resume now and Cancel; the owner's messages wait. At the
    * reset (or on Resume), claude is told to go on, then the messages follow.
    *
-   * `refused`: the limit is what an API error said (a usage limit through the Codex proxy, a
-   * retry-after too long to retry inside): named by who refused, and a message of the owner's
+   * `refused`: the limit is what an API error said (a usage limit, a retry-after too long to
+   * retry inside): named by who refused, and a message of the owner's
    * tries again at once, since the plan may have changed (an upgrade) since.
    */
   #startPause(until, refused15) {
@@ -56446,18 +55841,18 @@ function turnErrorText(end, lastText) {
 __name(turnErrorText, "turnErrorText");
 
 // src/runner/git-tokens.ts
-import path27 from "node:path";
+import path26 from "node:path";
 var GIT_TOKENS_ENV = "TELECLAUDE_GIT_TOKENS";
 var TOKEN_FILE = "tokens.json";
 var REFRESH_BEFORE_MS = 4 * 6e4;
 var NO_EXPIRY_REFRESH_MS = 5 * 6e4;
 var RETRY_MS2 = [1e3, 2e3, 5e3, 1e4, 3e4];
 function gitTokensRoot(runtime) {
-  return path27.join(runtime, "sandbox-tokens");
+  return path26.join(runtime, "sandbox-tokens");
 }
 __name(gitTokensRoot, "gitTokensRoot");
 function gitTokensDir(root, profile, key) {
-  return path27.join(root, profile, key);
+  return path26.join(root, profile, key);
 }
 __name(gitTokensDir, "gitTokensDir");
 function tokenFromFile(text6, file, repo, now) {
@@ -56516,7 +55911,7 @@ var GitTokenKeeper = class {
   }
   /** The file git's helper reads. */
   get file() {
-    return path27.join(this.#dir, TOKEN_FILE);
+    return path26.join(this.#dir, TOKEN_FILE);
   }
   /** The token held for `repo` now, if any (the runner's own clone and fetch). */
   token(repo) {
@@ -56648,12 +56043,12 @@ function parseCredentialInput(text6) {
   return attributes;
 }
 __name(parseCredentialInput, "parseCredentialInput");
-function repoOfPath(path42) {
-  if (path42 === void 0) {
+function repoOfPath(path41) {
+  if (path41 === void 0) {
     return void 0;
   }
   const match = /^\/?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(
-    path42
+    path41
   );
   return match === null ? void 0 : `${match[1]}/${match[2]}`;
 }
@@ -56838,7 +56233,7 @@ function botsUseEnvoy(config, bots) {
 __name(botsUseEnvoy, "botsUseEnvoy");
 
 // src/runner/extensions.ts
-import path28 from "node:path";
+import path27 from "node:path";
 import { pathToFileURL } from "node:url";
 function extensionLog(name, log2, debug) {
   const line = /* @__PURE__ */ __name((message, attributes) => {
@@ -56931,7 +56326,7 @@ var RunnerExtensions = class _RunnerExtensions {
       }
       return bundled;
     }
-    const file = path28.join(dir, RUNNER_PART_MODULE);
+    const file = path27.join(dir, RUNNER_PART_MODULE);
     let module;
     try {
       module = await (this.#deps.importPart ?? importDefault)(file);
@@ -57111,19 +56506,19 @@ async function githubApp(args, deps) {
 __name(githubApp, "githubApp");
 
 // src/runner/harness/attachment.ts
-import path30 from "node:path";
+import path29 from "node:path";
 
 // src/runner/delivery.ts
 import { createHash as createHash6 } from "node:crypto";
 import { mkdir as mkdir7, rename as rename7, writeFile as writeFile5 } from "node:fs/promises";
-import path29 from "node:path";
+import path28 from "node:path";
 function sessionFilePath(project, name, dir = runtimeDir()) {
   const key = createHash6("sha256").update(`${project}\0${name}`).digest("hex").slice(0, 32);
-  return path29.join(dir, "sessions", `${key}.session.json`);
+  return path28.join(dir, "sessions", `${key}.session.json`);
 }
 __name(sessionFilePath, "sessionFilePath");
 async function writeSessionFile(file, sessionId) {
-  await mkdir7(path29.dirname(file), { recursive: true, mode: 448 });
+  await mkdir7(path28.dirname(file), { recursive: true, mode: 448 });
   const temporary = `${file}.${process.pid}.tmp`;
   await writeFile5(temporary, `${JSON.stringify({ sessionId })}
 `, { mode: 384 });
@@ -57434,7 +56829,7 @@ function runnerAttachment(options) {
     mcpServers: {
       teleclaude: {
         command: options.node ?? process.execPath,
-        args: [path30.resolve(options.bundle), "mcp"],
+        args: [path29.resolve(options.bundle), "mcp"],
         env: mcpServerEnv(options.env, sessionFile, options.name),
         trusted: true
       }
@@ -57487,9 +56882,8 @@ function modelOf(args) {
 __name(modelOf, "modelOf");
 async function launchSettings(input) {
   const { plan } = input;
-  const provided = await input.providerEnv(plan.provider, plan.model);
-  const env = { ...provided, ...input.own };
-  const credentials = plan.provider === "codex" || input.credentials === void 0 ? void 0 : await input.credentials().catch((error) => {
+  const env = { ...input.env, ...input.own };
+  const credentials = input.credentials === void 0 ? void 0 : await input.credentials().catch((error) => {
     throw new Error(`no credentials: ${error.message}`);
   });
   return {
@@ -57503,7 +56897,7 @@ async function launchSettings(input) {
 __name(launchSettings, "launchSettings");
 
 // src/runner/leftovers.ts
-import path31 from "node:path";
+import path30 from "node:path";
 function leftoversOf(value) {
   if (!Array.isArray(value)) {
     return [];
@@ -57514,7 +56908,7 @@ function leftoversOf(value) {
       continue;
     }
     const { name, cwd, extension, label, at } = item;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path31.isAbsolute(cwd)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path30.isAbsolute(cwd)) {
       continue;
     }
     let kept;
@@ -57579,7 +56973,7 @@ async function judgeFolder(leftover, files, folders) {
 __name(judgeFolder, "judgeFolder");
 async function userOf(deps, folder) {
   const real = await deps.files.realpath(folder);
-  const within = /* @__PURE__ */ __name((candidate) => candidate === real || candidate === folder || candidate.startsWith(`${real}${path31.sep}`) || candidate.startsWith(`${folder}${path31.sep}`), "within");
+  const within = /* @__PURE__ */ __name((candidate) => candidate === real || candidate === folder || candidate.startsWith(`${real}${path30.sep}`) || candidate.startsWith(`${folder}${path30.sep}`), "within");
   for (const [dir, who] of await deps.inUse()) {
     if (within(dir)) {
       return who;
@@ -59238,7 +58632,7 @@ var RunnerPartChannel = class {
 
 // extensions/github/runner.ts
 import { homedir as homedir9 } from "node:os";
-import path33 from "node:path";
+import path32 from "node:path";
 
 // src/runner-sdk/index.ts
 function defineRunnerExtension(definition) {
@@ -59358,7 +58752,7 @@ __name(issueBranch, "issueBranch");
 
 // extensions/github/worktrees.ts
 import { mkdir as mkdir8, readdir as readdir4, realpath as realpath2, rm as rm9, stat as stat9 } from "node:fs/promises";
-import path32 from "node:path";
+import path31 from "node:path";
 var DEFAULT_BRANCH_TEMPLATE = "{type}/{number}-{slug}";
 var OPTIONS2 = ["ongoing", "issue", "pr", "branch", "existing"];
 function record5(value, what) {
@@ -59484,7 +58878,7 @@ async function resolved(dir) {
   try {
     return await realpath2(dir);
   } catch {
-    return path32.resolve(dir);
+    return path31.resolve(dir);
   }
 }
 __name(resolved, "resolved");
@@ -59638,7 +59032,7 @@ var GithubWorktrees = class {
       const unavailable = await this.#unavailable(entry);
       items.push({
         id: entry.path,
-        label: path32.basename(entry.path).slice(0, 64),
+        label: path31.basename(entry.path).slice(0, 64),
         detail: (entry.branch ?? "detached").slice(0, 200),
         path: await resolved(entry.path),
         ...unavailable !== void 0 && { unavailable }
@@ -59672,7 +59066,7 @@ var GithubWorktrees = class {
       const detail = [
         item.draft === true ? "draft" : void 0,
         item.author === void 0 ? void 0 : `by ${item.author}`,
-        there === void 0 ? void 0 : `worktree here: ${path32.basename(there.path)}`
+        there === void 0 ? void 0 : `worktree here: ${path31.basename(there.path)}`
       ].filter((part) => part !== void 0).join(", ");
       items.push({
         id: String(item.number),
@@ -59777,7 +59171,7 @@ var GithubWorktrees = class {
           return {
             spec: { option: "existing", path: entry.path },
             summary: `the worktree ${entry.path}${entry.branch === void 0 ? "" : `, on ${entry.branch}`}`,
-            ...suggest(path32.basename(entry.path)) ?? {}
+            ...suggest(path31.basename(entry.path)) ?? {}
           };
         }
         default:
@@ -59836,7 +59230,7 @@ var GithubWorktrees = class {
     if (!plainAbsolute(spawn7.root)) {
       throw new Error("the spawn root must be an absolute path");
     }
-    const dir = path32.join(spawn7.root, spawn7.name);
+    const dir = path31.join(spawn7.root, spawn7.name);
     if (await exists(dir)) {
       throw new Error(`${dir} is there already; pick another name`);
     }
@@ -59962,7 +59356,7 @@ var GithubWorktrees = class {
    * and a branch it made when nothing is on it), and the error is passed on.
    */
   async #add(top, dir, args, newBranch) {
-    await mkdir8(path32.dirname(dir), { recursive: true });
+    await mkdir8(path31.dirname(dir), { recursive: true });
     try {
       await this.#git(["worktree", "add", "--quiet", ...args], top);
     } catch (error) {
@@ -60073,7 +59467,7 @@ function parseGithubRunnerSection(section, place, home = homedir9()) {
     fail(`repo must be owner/name, not "${repo}"`);
   }
   const checkoutText = text6("checkout");
-  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path33.join(home, checkoutText.slice(1)) : path33.resolve(place.baseDir ?? process.cwd(), checkoutText);
+  const checkout = checkoutText === void 0 ? void 0 : checkoutText === "~" || checkoutText.startsWith("~/") ? path32.join(home, checkoutText.slice(1)) : path32.resolve(place.baseDir ?? process.cwd(), checkoutText);
   const branch = text6("branch") ?? DEFAULT_BRANCH_TEMPLATE;
   if (!branch.includes("{number}") || /\{(?!type\}|number\}|slug\})/.test(branch)) {
     fail("branch must hold {number}, and only {type}, {number} and {slug} as placeholders");
@@ -60189,7 +59583,7 @@ function pluginCli(claude, cwd, env, exec = execFile6) {
 __name(pluginCli, "pluginCli");
 
 // src/runner/relay.ts
-import path34 from "node:path";
+import path33 from "node:path";
 async function relay(bot, deps, sandbox) {
   let target;
   try {
@@ -60216,7 +59610,7 @@ async function relay(bot, deps, sandbox) {
     sandboxSocket = sandboxSocketPath(
       target.bot.fileKey,
       profile,
-      path34.dirname(target.paths.socket)
+      path33.dirname(target.paths.socket)
     );
   }
   let connection;
@@ -60273,30 +59667,30 @@ import {
   utimes,
   writeFile as writeFile6
 } from "node:fs/promises";
-import path35 from "node:path";
+import path34 from "node:path";
 import { promisify as promisify3 } from "node:util";
 var RELEASE_CHECK_MS = 6 * 36e5;
 var RELEASES_URL = "https://github.com/zmij/teleclaude/releases";
 function installHome(home, env = process.env) {
-  return env.TELECLAUDE_HOME || path35.join(home, ".local", "share", "teleclaude");
+  return env.TELECLAUDE_HOME || path34.join(home, ".local", "share", "teleclaude");
 }
 __name(installHome, "installHome");
 function ownRelease(ownRoot, installation) {
-  const releases = path35.join(path35.resolve(installation), "releases");
-  const root = path35.resolve(ownRoot);
-  return path35.dirname(root) === releases ? path35.basename(root) : void 0;
+  const releases = path34.join(path34.resolve(installation), "releases");
+  const root = path34.resolve(ownRoot);
+  return path34.dirname(root) === releases ? path34.basename(root) : void 0;
 }
 __name(ownRelease, "ownRelease");
 function currentTarget(ownRoot, installation, files) {
   if (ownRelease(ownRoot, installation) === void 0) {
     return void 0;
   }
-  const link2 = files.readLink(path35.join(installation, "current"));
+  const link2 = files.readLink(path34.join(installation, "current"));
   if (link2 === void 0) {
     return void 0;
   }
-  const target = path35.resolve(installation, link2);
-  if (target === path35.resolve(ownRoot) || !files.exists(path35.join(target, "dist", "teleclaude.mjs"))) {
+  const target = path34.resolve(installation, link2);
+  if (target === path34.resolve(ownRoot) || !files.exists(path34.join(target, "dist", "teleclaude.mjs"))) {
     return void 0;
   }
   return target;
@@ -60352,26 +59746,26 @@ async function installRelease(version, installation, deps) {
     if (expected === void 0 || sha256(archive) !== expected) {
       throw new Error("the download doesn't match its checksum; nothing was installed");
     }
-    const file = path35.join(work, "teleclaude.tar.gz");
+    const file = path34.join(work, "teleclaude.tar.gz");
     await deps.writeFile(file, archive);
-    const unpacked = path35.join(work, "release");
+    const unpacked = path34.join(work, "release");
     await deps.mkdir(unpacked);
     await deps.untar(file, unpacked);
-    if (!deps.exists(path35.join(unpacked, "dist", "teleclaude.mjs"))) {
+    if (!deps.exists(path34.join(unpacked, "dist", "teleclaude.mjs"))) {
       throw new Error("the release holds no dist/teleclaude.mjs");
     }
-    const manifest = await deps.readFile(path35.join(unpacked, ".claude-plugin", "plugin.json"));
+    const manifest = await deps.readFile(path34.join(unpacked, ".claude-plugin", "plugin.json"));
     const named = JSON.parse(manifest ?? "{}").version;
     if (typeof named !== "string" || numbers(named) === void 0) {
       throw new Error("the release names no version");
     }
-    const releases = path35.join(installation, "releases");
+    const releases = path34.join(installation, "releases");
     await deps.mkdir(releases);
-    const target = path35.join(releases, named);
+    const target = path34.join(releases, named);
     await deps.replace(unpacked, target);
-    await deps.link(path35.join("releases", named), path35.join(installation, "current"));
+    await deps.link(path34.join("releases", named), path34.join(installation, "current"));
     for (const old of (await deps.releases(releases)).filter((each) => each !== named).slice(2)) {
-      await deps.remove(path35.join(releases, old));
+      await deps.remove(path34.join(releases, old));
     }
     return named;
   } finally {
@@ -60382,7 +59776,7 @@ async function installRelease(version, installation, deps) {
   }
 }
 __name(installRelease, "installRelease");
-var PRESS2 = /^release:(\d+\.\d+\.\d+):(install)$/;
+var PRESS = /^release:(\d+\.\d+\.\d+):(install)$/;
 var ReleaseWatch = class {
   static {
     __name(this, "ReleaseWatch");
@@ -60394,7 +59788,7 @@ var ReleaseWatch = class {
   }
   /** Whether a press is one of these messages' (handled, then). */
   onPress(label) {
-    const match = PRESS2.exec(label);
+    const match = PRESS.exec(label);
     if (match?.[1] === void 0) {
       return false;
     }
@@ -60495,7 +59889,7 @@ async function download(url, fetcher) {
 }
 __name(download, "download");
 var diskInstallParts = {
-  workDir: /* @__PURE__ */ __name((installation) => mkdtemp2(path35.join(installation, ".install-")), "workDir"),
+  workDir: /* @__PURE__ */ __name((installation) => mkdtemp2(path34.join(installation, ".install-")), "workDir"),
   writeFile: /* @__PURE__ */ __name((file, bytes) => writeFile6(file, bytes), "writeFile"),
   readFile: /* @__PURE__ */ __name((file) => readFile14(file, "utf8").catch(() => void 0), "readFile"),
   untar: /* @__PURE__ */ __name(async (archive, dir) => {
@@ -60522,14 +59916,14 @@ var diskInstallParts = {
     const times = await Promise.all(
       names.map(async (name) => ({
         name,
-        at: (await stat10(path35.join(dir, name)).catch(() => void 0))?.mtimeMs ?? 0
+        at: (await stat10(path34.join(dir, name)).catch(() => void 0))?.mtimeMs ?? 0
       }))
     );
     return times.sort((a, b) => b.at - a.at).map((each) => each.name);
   }, "releases"),
   remove: /* @__PURE__ */ __name((dir) => rm10(dir, { recursive: true, force: true }), "remove"),
   lock: /* @__PURE__ */ __name(async (installation) => {
-    const file = path35.join(installation, "install.lock");
+    const file = path34.join(installation, "install.lock");
     await mkdir9(installation, { recursive: true });
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -60551,7 +59945,7 @@ var diskInstallParts = {
 };
 var diskInstallDeps = installDepsWith((input, init) => fetch(input, init));
 async function offeredOnce(installation, version) {
-  const file = path35.join(installation, "offered");
+  const file = path34.join(installation, "offered");
   const before = (await readFile14(file, "utf8").catch(() => "")).trim();
   if (before === version) {
     return true;
@@ -60777,7 +60171,7 @@ var RunnerLinks = class {
 };
 
 // src/runner/sandbox.ts
-import path36 from "node:path";
+import path35 from "node:path";
 
 // src/runner/sandbox-permissions.ts
 var WAIT_STEP_MS = Math.min(2e4, MAX_WAIT_MS);
@@ -60971,13 +60365,13 @@ function digestCapsOf(profile) {
 }
 __name(digestCapsOf, "digestCapsOf");
 function slotFolder(workspace, creator) {
-  return path36.join(workspace, creator === void 0 ? "profile" : String(creator));
+  return path35.join(workspace, creator === void 0 ? "profile" : String(creator));
 }
 __name(slotFolder, "slotFolder");
 function worktreeLayout(contents, worktrees, creator) {
   const key = creator === void 0 ? "profile" : String(creator);
-  const parent = worktrees ?? path36.join(path36.dirname(contents), `${path36.basename(contents)}.wt`);
-  return { dir: path36.join(parent, key), branch: `${key}/main` };
+  const parent = worktrees ?? path35.join(path35.dirname(contents), `${path35.basename(contents)}.wt`);
+  return { dir: path35.join(parent, key), branch: `${key}/main` };
 }
 __name(worktreeLayout, "worktreeLayout");
 function gitSessionEnv(helper, name, email) {
@@ -61352,10 +60746,10 @@ var SandboxRunner = class {
     const folder = slotFolder(options.workspace, creator?.id);
     const contents = options.contents;
     const tree = contents === void 0 ? void 0 : worktreeLayout(contents.checkout, contents.worktrees, creator?.id);
-    const work = tree?.dir ?? path36.join(folder, "work");
-    const reposDir = tree === void 0 ? work : path36.join(folder, "repos");
-    const configDir = path36.join(folder, "claude");
-    const stateFile2 = path36.join(folder, "runner.json");
+    const work = tree?.dir ?? path35.join(folder, "work");
+    const reposDir = tree === void 0 ? work : path35.join(folder, "repos");
+    const configDir = path35.join(folder, "claude");
+    const stateFile2 = path35.join(folder, "runner.json");
     const slot = {
       key,
       ...creator !== void 0 && { creator },
@@ -61499,7 +60893,7 @@ var SandboxRunner = class {
       debug: deps.debug,
       signal
     });
-    const briefsFile = path36.join(path36.dirname(at.stateFile), "briefs.json");
+    const briefsFile = path35.join(path35.dirname(at.stateFile), "briefs.json");
     let running = false;
     let ownTurns = 0;
     const briefs = new BriefKeeper(
@@ -61595,7 +60989,7 @@ var SandboxRunner = class {
       appendSystemPrompt: SANDBOX_PROMPT,
       configArgs: sandboxClaudeArgs(profile, options.pluginDir, at.addDirs, {
         root: options.tokensRoot,
-        own: path36.dirname(at.tokens.file)
+        own: path35.dirname(at.tokens.file)
       }),
       ...permissions !== void 0 && { promptOnStdio: true },
       ...options.stopTimeoutMs !== void 0 && { stopTimeoutMs: options.stopTimeoutMs },
@@ -61716,7 +61110,7 @@ var SandboxRunner = class {
     if (await deps.files.isDirectory(tree.dir)) {
       return;
     }
-    await deps.files.mkdir(path36.dirname(tree.dir));
+    await deps.files.mkdir(path35.dirname(tree.dir));
     const known3 = await deps.git(
       ["rev-parse", "--verify", "--quiet", `refs/heads/${tree.branch}`],
       { cwd: contents }
@@ -61746,14 +61140,14 @@ var SandboxRunner = class {
       if (signal.aborted) {
         return;
       }
-      const dir = path36.join(work, folders.get(repo) ?? repo);
+      const dir = path35.join(work, folders.get(repo) ?? repo);
       const token = tokens.token(repo);
       const withToken = token === void 0 ? [] : TOKEN_HELPER;
       const env = {
         GIT_TERMINAL_PROMPT: "0",
         ...token !== void 0 && { TELECLAUDE_GIT_TOKEN: token }
       };
-      const cloned = await this.#deps.files.isDirectory(path36.join(dir, ".git"));
+      const cloned = await this.#deps.files.isDirectory(path35.join(dir, ".git"));
       const result = cloned ? await this.#deps.git([...withToken, "fetch", "--prune", "origin"], { cwd: dir, env }) : await this.#deps.git([...withToken, "clone", `https://github.com/${repo}.git`, dir], {
         cwd: work,
         env
@@ -61828,7 +61222,7 @@ __name(settings, "settings");
 // src/runner/setup-system.ts
 var import_grammy2 = __toESM(require_mod2(), 1);
 import { mkdir as mkdir10, open as open7, readFile as readFile15 } from "node:fs/promises";
-import path37 from "node:path";
+import path36 from "node:path";
 import { createInterface as createInterface3 } from "node:readline";
 
 // src/switchboard/telegram.ts
@@ -61980,25 +61374,25 @@ var botApi = {
   }, "getUpdates")
 };
 async function claudeTrusts(dir, home, env) {
-  const file = path37.join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
+  const file = path36.join(env.CLAUDE_CONFIG_DIR || home, ".claude.json");
   let projects;
   try {
     projects = JSON.parse(await readFile15(file, "utf8")).projects ?? {};
   } catch {
     return false;
   }
-  for (let folder = path37.resolve(dir); ; folder = path37.dirname(folder)) {
+  for (let folder = path36.resolve(dir); ; folder = path36.dirname(folder)) {
     if (projects[folder]?.hasTrustDialogAccepted === true) {
       return true;
     }
-    if (path37.dirname(folder) === folder) {
+    if (path36.dirname(folder) === folder) {
       return false;
     }
   }
 }
 __name(claudeTrusts, "claudeTrusts");
 async function createPrivate(file, text6) {
-  await mkdir10(path37.dirname(file), { recursive: true, mode: 448 });
+  await mkdir10(path36.dirname(file), { recursive: true, mode: 448 });
   const handle = await open7(file, "wx", 384);
   try {
     await handle.writeFile(text6, "utf8");
@@ -62011,7 +61405,7 @@ __name(createPrivate, "createPrivate");
 // src/runner/share.ts
 var import_yaml11 = __toESM(require_dist(), 1);
 import { chmod as chmod5, chown, mkdir as mkdir11, open as open8, stat as stat11 } from "node:fs/promises";
-import path38 from "node:path";
+import path37 from "node:path";
 var DEFAULT_SHARE_GROUP = "teleclaude";
 var DEFAULT_SHARE_DIR = "/srv/teleclaude";
 function socketName(bot) {
@@ -62041,8 +61435,8 @@ async function share(args, deps) {
     return 1;
   }
   const group = args.group ?? bot.share?.group ?? DEFAULT_SHARE_GROUP;
-  const socket = args.socket ?? bot.share?.socket ?? path38.join(DEFAULT_SHARE_DIR, socketName(bot));
-  if (!path38.isAbsolute(socket)) {
+  const socket = args.socket ?? bot.share?.socket ?? path37.join(DEFAULT_SHARE_DIR, socketName(bot));
+  if (!path37.isAbsolute(socket)) {
     out("--socket must be an absolute path");
     return 1;
   }
@@ -62050,7 +61444,7 @@ async function share(args, deps) {
     out("--socket: the path is longer than 100 bytes, too long for a Unix socket");
     return 1;
   }
-  const dir = path38.dirname(socket);
+  const dir = path37.dirname(socket);
   const users = args.users ?? bot.share?.users;
   const trusted = args.trusted?.includes("*") === true ? "*" : args.trusted ?? bot.share?.trusted;
   let todo = 0;
@@ -62117,7 +61511,7 @@ async function share(args, deps) {
     return 1;
   }
   out(`\u2713 ${dir} is ${deps.userName}'s and ${group}'s, closed to others, sticky`);
-  const parent = path38.dirname(dir);
+  const parent = path37.dirname(dir);
   const parentInfo = await stat11(parent).catch(() => void 0);
   if (parentInfo !== void 0 && (parentInfo.mode & 1) === 0 && parentInfo.uid !== deps.uid) {
     out(`! ${parent} may not let other users through: they need to enter it to reach ${dir}`);
@@ -62130,12 +61524,16 @@ async function share(args, deps) {
   };
   const configured = bot.share !== void 0 && bot.share.socket === socket && bot.share.group === group && (bot.share.users ?? []).join(",") === (users ?? []).join(",") && String(bot.share.trusted ?? "") === String(trusted ?? "");
   if (!configured) {
-    todo++;
-    out(`
-\u2192 Add share: to ${bot.configName} in ${deps.configFile}:
-`);
-    out(indent(snippet(bot, { share: wanted })));
-    out("  (merge it into the bot's section: teleclaude does not rewrite your config)");
+    try {
+      const backup = await setBotKey(deps.configFile, bot, "share", wanted);
+      out(`\u2713 set share: on ${bot.configName} in ${deps.configFile} (backup ${backup})`);
+    } catch (error) {
+      if (!(error instanceof ConfigEditError)) {
+        throw error;
+      }
+      todo++;
+      out(`\u2717 couldn't set share: on ${bot.configName} in ${deps.configFile}: ${error.message}`);
+    }
   } else {
     out("\u2713 the config shares the bot (share:)");
   }
@@ -62203,7 +61601,7 @@ async function join(args, deps) {
       remote: { ssh: args.ssh, ...args.command !== void 0 && { command: args.command } }
     };
   } else {
-    if (!path38.isAbsolute(args.socket)) {
+    if (!path37.isAbsolute(args.socket)) {
       out("--socket must be an absolute path");
       return 1;
     }
@@ -62236,13 +61634,23 @@ async function join(args, deps) {
     const same = args.ssh !== void 0 ? existing?.remote?.ssh?.destination === args.ssh && existing.remote.ssh.command === (args.command ?? DEFAULT_RELAY_COMMAND) : existing?.remote?.socket === args.socket;
     if (same) {
       out(`\u2713 ${deps.configFile} has ${bot.name} as a remote bot`);
-    } else {
-      out(
-        `\u2192 Add ${bot.name} to ${deps.configFile}` + (existing === void 0 ? "" : ` (replacing its section there)`) + ":\n"
-      );
-      out(indent(snippet(bot, entry)));
-      out("  (teleclaude does not rewrite your config); then run this again.");
+    } else if (existing !== void 0 && existing.remote === void 0) {
+      out(`\u2717 ${deps.configFile} has ${bot.name} as a bot of your own (with its token).`);
+      out("  Remove its section there first if this user should use the shared one instead.");
       return 1;
+    } else {
+      try {
+        const backup = await setBotKey(deps.configFile, bot, "remote", entry.remote);
+        out(
+          `\u2713 ${existing === void 0 ? "added" : "updated"} ${bot.name} as a remote bot in ${deps.configFile} (backup ${backup})`
+        );
+      } catch (error) {
+        if (!(error instanceof ConfigEditError)) {
+          throw error;
+        }
+        out(`\u2717 ${error.message}`);
+        return 1;
+      }
     }
   }
   let user;
@@ -62294,8 +61702,27 @@ function relayCommandFor(bot, command3) {
   return relayCommand({ destination: "", command: command3 ?? DEFAULT_RELAY_COMMAND }, bot.name);
 }
 __name(relayCommandFor, "relayCommandFor");
+async function setBotKey(file, bot, name, value) {
+  const { original, mode, doc } = await readConfigDocument(file);
+  const key = [bot.environment === "test" ? "telegram-test" : "telegram", bot.configName, name];
+  if (doc.hasIn(key)) {
+    doc.deleteIn(key);
+  }
+  doc.setIn(key, doc.createNode(value));
+  const text6 = documentText(doc, original);
+  const check = /* @__PURE__ */ __name((written) => {
+    try {
+      parseConfig(written, file);
+    } catch (error) {
+      throw new ConfigEditError(`the edited config doesn't load: ${error.message}`);
+    }
+  }, "check");
+  check(text6);
+  return writeConfigEdit({ file, original, mode, text: text6, check });
+}
+__name(setBotKey, "setBotKey");
 async function writeNewConfig(file, text6) {
-  await mkdir11(path38.dirname(file), { recursive: true, mode: 448 });
+  await mkdir11(path37.dirname(file), { recursive: true, mode: 448 });
   const handle = await open8(file, "wx", 384);
   try {
     await handle.writeFile(
@@ -62307,10 +61734,6 @@ ${text6}`
   }
 }
 __name(writeNewConfig, "writeNewConfig");
-function indent(text6) {
-  return text6.trimEnd().split("\n").map((line) => `    ${line}`).join("\n");
-}
-__name(indent, "indent");
 
 // src/runner/spawn-control.ts
 function listSpawns(deps) {
@@ -62588,7 +62011,7 @@ async function answerSpawnQuery(deps, value) {
 __name(answerSpawnQuery, "answerSpawnQuery");
 
 // src/runner/spawns.ts
-import path39 from "node:path";
+import path38 from "node:path";
 var NO_SPAWN_FOLDERS = {
   provider: /* @__PURE__ */ __name(() => void 0, "provider"),
   claim: /* @__PURE__ */ __name(async () => void 0, "claim"),
@@ -62618,7 +62041,7 @@ function spawnRecordsOf(value) {
       provider,
       spawnId
     } = raw;
-    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path39.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
+    if (typeof name !== "string" || !SPAWN_NAME.test(name) || typeof cwd !== "string" || !path38.isAbsolute(cwd) || !SPAWN_LIFETIMES.includes(lifetime)) {
       continue;
     }
     records.push({
@@ -62634,7 +62057,7 @@ function spawnRecordsOf(value) {
       ...keptExtension(extension) ?? {},
       ...typeof label === "string" && label.length <= 200 && { label },
       ...typeof model === "string" && SPAWN_MODEL.test(model) && { model },
-      ...(provider === "anthropic" || provider === "codex") && { provider },
+      ...provider === "codex" && { provider },
       ...typeof spawnId === "string" && SPAWN_ID.test(spawnId) && { spawnId }
     });
   }
@@ -62688,7 +62111,7 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
   }
   const name = await spawnName(
     spec,
-    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path39.join(context.root, candidate))
+    async (candidate) => running.has(candidate) || candidate === context.name || (folder.kind === "root" || folder.kind === "extension") && await files.exists(path38.join(context.root, candidate))
   );
   const refuseBusy = /* @__PURE__ */ __name(async (dir) => {
     const who = folders.busyElsewhere(await files.realpath(dir));
@@ -62705,14 +62128,14 @@ async function prepareSpawn(spec, context, running, files, now, folders = NO_SPA
       cwd = context.cwd;
       break;
     case "path":
-      cwd = path39.resolve(folder.path);
+      cwd = path38.resolve(folder.path);
       if (!await files.isDirectory(cwd)) {
         throw new Error(`${cwd} is not a folder here`);
       }
       await refuseBusy(cwd);
       break;
     case "root":
-      cwd = path39.join(context.root, name);
+      cwd = path38.join(context.root, name);
       if (await files.exists(cwd)) {
         throw new Error(`${cwd} is there already; pick another name`);
       }
@@ -63364,19 +62787,19 @@ function signalNumber(signal) {
 __name(signalNumber, "signalNumber");
 
 // src/runner/upgrade.ts
-import path40 from "node:path";
+import path39 from "node:path";
 var UPGRADE_CHECK_MS = 6e4;
 var UPDATED_FROM_ENV = "TELECLAUDE_RUNNER_UPDATED_FROM";
 var RUNNER_PID_ENV = "TELECLAUDE_RUNNER_PID";
 var RESTART_SIGNAL = "SIGUSR2";
 function entryOf(root) {
-  return path40.join(root, "dist", "teleclaude.mjs");
+  return path39.join(root, "dist", "teleclaude.mjs");
 }
 __name(entryOf, "entryOf");
 function installedRoot(configDir, files) {
   let list5;
   try {
-    list5 = JSON.parse(files.read(path40.join(configDir, "plugins", "installed_plugins.json")));
+    list5 = JSON.parse(files.read(path39.join(configDir, "plugins", "installed_plugins.json")));
   } catch {
     return void 0;
   }
@@ -63403,8 +62826,8 @@ function installedRoot(configDir, files) {
 }
 __name(installedRoot, "installedRoot");
 function followsUpdates(ownRoot, configDir) {
-  const cache = path40.join(configDir, "plugins", "cache") + path40.sep;
-  return path40.resolve(ownRoot).startsWith(cache);
+  const cache = path39.join(configDir, "plugins", "cache") + path39.sep;
+  return path39.resolve(ownRoot).startsWith(cache);
 }
 __name(followsUpdates, "followsUpdates");
 function upgradeTarget(ownRoot, configDir, files) {
@@ -63412,7 +62835,7 @@ function upgradeTarget(ownRoot, configDir, files) {
     return void 0;
   }
   const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path40.resolve(installed) === path40.resolve(ownRoot)) {
+  if (installed === void 0 || path39.resolve(installed) === path39.resolve(ownRoot)) {
     return void 0;
   }
   return installed;
@@ -63577,7 +63000,7 @@ function stateFile(cwd, spawned) {
     spawned === void 0 ? cwd : `${cwd}#${spawned}`,
     (text6) => createHash8("sha256").update(text6).digest("hex")
   );
-  return path41.join(homedir10(), ".local", "state", "teleclaude", `runner-${key}.json`);
+  return path40.join(homedir10(), ".local", "state", "teleclaude", `runner-${key}.json`);
 }
 __name(stateFile, "stateFile");
 async function removeSpawnState(cwd, name) {
@@ -63603,7 +63026,7 @@ async function resolvedFolder(dir) {
   try {
     return await realpath3(dir);
   } catch {
-    return path41.resolve(dir);
+    return path40.resolve(dir);
   }
 }
 __name(resolvedFolder, "resolvedFolder");
@@ -63673,7 +63096,7 @@ var StateFile = class {
     return this.#writing;
   }
   async #write(text6) {
-    await mkdir12(path41.dirname(this.#file), { recursive: true, mode: 448 });
+    await mkdir12(path40.dirname(this.#file), { recursive: true, mode: 448 });
     const temp = `${this.#file}.${process.pid}.tmp`;
     await writeFile7(temp, text6, { mode: 384 });
     await rename9(temp, this.#file);
@@ -63685,7 +63108,7 @@ function conversationField(state) {
 __name(conversationField, "conversationField");
 function claudeConfigDir() {
   const given = process.env.CLAUDE_CONFIG_DIR;
-  return given !== void 0 && given !== "" ? given : path41.join(homedir10(), ".claude");
+  return given !== void 0 && given !== "" ? given : path40.join(homedir10(), ".claude");
 }
 __name(claudeConfigDir, "claudeConfigDir");
 async function restartOn(root) {
@@ -63725,7 +63148,7 @@ function resolveClaude(given) {
   if (given !== void 0) {
     return given;
   }
-  const local = path41.join(homedir10(), ".local", "bin", "claude");
+  const local = path40.join(homedir10(), ".local", "bin", "claude");
   return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : "claude");
 }
 __name(resolveClaude, "resolveClaude");
@@ -63758,12 +63181,6 @@ async function runRunner(run5) {
     throw error;
   }
   const { cwd, bot, roles: roles2, others } = effective;
-  if (effective.harness === "codex" && effective.provider === "codex") {
-    process.stderr.write(
-      "teleclaude: --codex runs claude on Codex models through the proxy; with harness.name: codex the session is Codex's own (leave --codex out)\n"
-    );
-    return 2;
-  }
   let tracer = new Tracer({ enabled: false });
   const traces = /* @__PURE__ */ __name(() => tracer, "traces");
   const runnerFetch = /* @__PURE__ */ __name((input, init) => tracedFetch(tracer, (each, options) => fetch(each, options))(input, init), "runnerFetch");
@@ -63782,7 +63199,7 @@ async function runRunner(run5) {
     log
   });
   const target = await resolveTarget(cwd, bot);
-  const name = run5.name ?? (path41.basename(cwd) || "session");
+  const name = effective.name ?? (path40.basename(cwd) || "session");
   const terminals = [];
   for (const other of others) {
     try {
@@ -63865,62 +63282,12 @@ async function runRunner(run5) {
   if (botList2 !== void 0) {
     log(`the bot's plans: ${custody?.plans.join(", ") || "none its sessions can run on"}`);
   }
-  if (effective.provider === "codex" && effective.custody !== void 0 && (effective.custody.plans.length > 0 || [...effective.custody.sessions.values()].some((list5) => list5.length > 0))) {
-    process.stderr.write(
-      "teleclaude: custody plans are Claude plans; a session on Codex models runs without them (leave custody: out)\n"
-    );
-    return 2;
-  }
-  const readSettings = /* @__PURE__ */ __name(() => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir10())), "readSettings");
-  let codexEnvironment;
   const ownSession = effective.session;
-  if (effective.provider === "codex" && ownSession) {
-    const settings2 = await readSettings();
-    if (settings2 === void 0) {
-      process.stderr.write(
-        "teleclaude: this session uses Codex models, but the Codex proxy isn't installed: run teleclaude proxy install\n"
-      );
-      return 2;
-    }
-    codexEnvironment = codexEnv(settings2, codexModels(effective.model, effective.tiers));
-  }
   const capabilitiesEnv = effective.capabilities === void 0 ? void 0 : { TELECLAUDE_CAPABILITIES: effective.capabilities.join(",") };
-  const spawnEnv = /* @__PURE__ */ __name(async (provider, model) => {
-    if (provider !== "codex") {
-      return capabilitiesEnv;
-    }
-    const settings2 = await readSettings();
-    if (settings2 === void 0) {
-      throw new Error("the Codex proxy isn't installed here (teleclaude proxy install)");
-    }
-    return {
-      ...codexEnv(settings2, codexModels(model ?? effective.model, effective.tiers)),
-      ...capabilitiesEnv
-    };
-  }, "spawnEnv");
   const anthropicModels = new ClaudeModelSource();
-  const modelsProxy = proxyDeps(runnerFetch);
+  const ownProvider = HARNESS_ADAPTERS[effective.harness].provider ?? "anthropic";
   const catalog = new ModelCatalog({
-    sources: [
-      anthropicModels,
-      proxyModelSource(
-        {
-          health: /* @__PURE__ */ __name(() => proxyHealth(modelsProxy, proxyPaths(modelsProxy.home)), "health"),
-          settings: readSettings,
-          get: /* @__PURE__ */ __name(async (url, headers) => {
-            const response = await runnerFetch(url, {
-              headers,
-              signal: AbortSignal.timeout(1e4)
-            });
-            return {
-              status: response.status,
-              body: response.ok ? await response.json() : void 0
-            };
-          }, "get")
-        },
-        [...new Set(Object.values(codexModels(void 0, effective.tiers)))]
-      )
-    ],
+    sources: [anthropicModels],
     filters: effective.spawn.models,
     log,
     onChange: /* @__PURE__ */ __name(() => {
@@ -64168,28 +63535,23 @@ async function runRunner(run5) {
       await spawnState.update({ sessionId: resume });
     }
     const prefixed = /* @__PURE__ */ __name((line) => log(`[${record6.name}] ${line}`), "prefixed");
-    const provider = record6.provider ?? effective.provider ?? "anthropic";
-    const plans = provider === "codex" ? void 0 : plansFor(custody, record6.name, record6.plans);
-    const providerEnv = await spawnEnv(provider, record6.model);
+    if (record6.provider === "codex") {
+      throw new Error(`${CODEX_PROXY_RETIRED}; end it with /sessions`);
+    }
+    const plans = plansFor(custody, record6.name, record6.plans);
     const ownEnv = record6.spawnId === void 0 ? void 0 : { [SPAWN_ID_ENV]: record6.spawnId };
-    const env = ownEnv === void 0 ? providerEnv : { ...providerEnv, ...ownEnv };
+    const env = ownEnv === void 0 ? capabilitiesEnv : { ...capabilitiesEnv, ...ownEnv };
     await markBusy(record6.name, record6.cwd);
     const running = startSession(common, {
       name: record6.name,
       cwd: record6.cwd,
       roles: record6.roles ?? roles2,
-      provider,
       ...env !== void 0 && { env },
       ...ownEnv !== void 0 && { ownEnv },
       ...record6.model !== void 0 && { model: record6.model },
       // Its record is its config: the model the owner picks is kept there.
-      keepModel: /* @__PURE__ */ __name(async (model, provider2) => {
+      keepModel: /* @__PURE__ */ __name(async (model) => {
         record6.model = model;
-        if (provider2 === (effective.provider ?? "anthropic")) {
-          delete record6.provider;
-        } else {
-          record6.provider = provider2;
-        }
         await keepRecords();
         return void 0;
       }, "keepModel"),
@@ -64210,17 +63572,14 @@ async function runRunner(run5) {
         throw new Error("the runner is stopping");
       }
       const spec = parseSpawnSpec(event.spec);
-      const own2 = effective.provider ?? "anthropic";
-      let provider = own2;
       if (spec.model !== void 0) {
         if (!catalog.checked) {
           await catalog.refresh();
         }
-        const chosen = catalog.choose(spec.model, own2);
+        const chosen = catalog.choose(spec.model, ownProvider);
         if ("error" in chosen) {
           throw new Error(chosen.error);
         }
-        provider = chosen.provider;
       }
       const prepared = await prepareSpawn(
         spec,
@@ -64239,7 +63598,7 @@ async function runRunner(run5) {
         }
       }
       await askAgainForPlans();
-      const plans = provider === "codex" ? void 0 : plansFor(
+      const plans = plansFor(
         custody,
         prepared.record.name,
         from === void 0 ? void 0 : sessions.get(from)?.plans
@@ -64247,7 +63606,6 @@ async function runRunner(run5) {
       const record6 = {
         ...prepared.record,
         ...plans !== void 0 && { plans },
-        ...provider !== own2 && { provider },
         ...event.spawnId !== void 0 && SPAWN_ID.test(event.spawnId) && { spawnId: event.spawnId }
       };
       records.push(record6);
@@ -64276,7 +63634,7 @@ async function runRunner(run5) {
     sessions: /* @__PURE__ */ __name(() => sessions, "sessions"),
     records: /* @__PURE__ */ __name(() => records, "records"),
     ...defaultModel !== void 0 && { defaultModel },
-    defaultProvider: effective.provider ?? "anthropic",
+    defaultProvider: ownProvider,
     // Its record goes and its claude ends; its folder stays, for /spawn clean when the runner made it.
     end: /* @__PURE__ */ __name(async (spawn7) => {
       const record6 = records.find((candidate) => candidate.name === spawn7);
@@ -64311,7 +63669,7 @@ async function runRunner(run5) {
     clean: /* @__PURE__ */ __name((control) => cleanLeftover(leftoverDeps, control), "clean"),
     log
   };
-  const ownRoot = path41.resolve(path41.dirname(fileURLToPath4(import.meta.url)), "..");
+  const ownRoot = path40.resolve(path40.dirname(fileURLToPath4(import.meta.url)), "..");
   const configDir = claudeConfigDir();
   const upgradeFiles = {
     read: /* @__PURE__ */ __name((file) => readFileSync6(file, "utf8"), "read"),
@@ -64381,7 +63739,6 @@ async function runRunner(run5) {
     ranOut: /* @__PURE__ */ __name((origin, from, to) => [...sessions].filter(
       ([session, running]) => session !== origin && running.followSwitch?.(from, to) === true
     ).map(([session]) => session), "ranOut"),
-    providerEnv: spawnEnv,
     chooseModel: /* @__PURE__ */ __name(async (model, preferred) => {
       if (!catalog.checked) {
         await catalog.refresh();
@@ -64391,7 +63748,7 @@ async function runRunner(run5) {
     ...defaultModel !== void 0 && { defaultModel },
     spawnDefault: effective.spawn.lifetime,
     menu: /* @__PURE__ */ __name((session) => menuFor(effective.menu, session), "menu"),
-    onPress: /* @__PURE__ */ __name((label) => codex?.onPress(label) === true || releaseWatch?.onPress(label) === true, "onPress"),
+    onPress: /* @__PURE__ */ __name((label) => releaseWatch?.onPress(label) === true, "onPress"),
     ended: /* @__PURE__ */ __name((session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
@@ -64414,10 +63771,10 @@ async function runRunner(run5) {
         // The own session's model now: the owner may have switched it.
         model: (() => {
           const launch = sessions.get(name)?.launch;
-          const model = launch?.model ?? effective.model;
+          const model = launch?.model ?? defaultModel;
           return {
             ...model !== void 0 && { name: model },
-            provider: launch?.provider ?? effective.provider ?? "anthropic"
+            provider: launch?.provider ?? ownProvider
           };
         })(),
         models: /* @__PURE__ */ __name(() => catalog.list(), "models"),
@@ -64450,7 +63807,6 @@ async function runRunner(run5) {
     modelCalls,
     onClaudeModels
   };
-  let codex;
   runnerLinks = new RunnerLinks(
     {
       bots: [
@@ -64489,36 +63845,27 @@ async function runRunner(run5) {
   const runnerLinking = runnerLinks.run(controller.signal);
   let own;
   if (ownSession) {
-    const ownPlans = effective.provider === "codex" ? void 0 : plansFor(custody, name);
+    const ownPlans = plansFor(custody, name);
     await markBusy(name, cwd);
-    const ownEnv = codexEnvironment === void 0 && capabilitiesEnv === void 0 ? void 0 : { ...codexEnvironment, ...capabilitiesEnv };
     own = startSession(common, {
       name,
       cwd,
       roles: roles2,
-      provider: effective.provider ?? "anthropic",
-      ...ownEnv !== void 0 && { env: ownEnv },
+      ...capabilitiesEnv !== void 0 && { env: capabilitiesEnv },
       ...ownPlans !== void 0 && { plans: ownPlans },
-      // Custody plans are Claude plans, and the config refuses Codex beside them.
-      ...custody !== void 0 && {
-        modelProblem: /* @__PURE__ */ __name((provider) => provider === "codex" ? "custody plans are Claude plans: this session stays on Anthropic's models (custody: in the runner config)" : void 0, "modelProblem")
-      },
       // The runner config is its config: the model the owner picks is written there.
-      keepModel: /* @__PURE__ */ __name(async (model, provider) => {
+      keepModel: /* @__PURE__ */ __name(async (model) => {
         if (configFile === void 0) {
           return "there is no runner config to keep it in: it holds until the runner restarts";
         }
         try {
-          await saveModel({ file: configFile, home: homedir10(), model, provider });
+          await saveModel({ file: configFile, home: homedir10(), model });
         } catch (error) {
           return `not kept in ${configFile}: ${error.message}`;
         }
-        log(`model ${model} (${provider}) written into ${configFile}`);
+        log(`model ${model} written into ${configFile}`);
         if (modelOf(run5.extraArgs) !== void 0) {
           return "kept in the runner config, but the command line's --model wins when the runner starts again";
-        }
-        if (run5.codex && provider !== "codex") {
-          return "kept in the runner config, but the command line's --codex wins when the runner starts again";
         }
         return void 0;
       }, "keepModel"),
@@ -64555,37 +63902,6 @@ async function runRunner(run5) {
     log(`runner config: ${configFile}`);
   }
   void modelTools?.check("start");
-  if (codexEnvironment !== void 0 && own !== void 0) {
-    const ownLink = own.link;
-    log(
-      `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`
-    );
-    const deps = proxyDeps(runnerFetch);
-    const paths = proxyPaths(deps.home);
-    void readProxySettings(deps, paths).then(async (settings2) => {
-      if (settings2 !== void 0) {
-        const removed = await muteErrorLogs(deps, paths);
-        if (removed > 0) {
-          log(`removed ${removed} error logs of the Codex proxy (they held whole requests)`);
-        }
-      }
-    }).catch(
-      (error) => log(`stopping the Codex proxy's error logs failed: ${error.message}`)
-    );
-    codex = new CodexSignIn({
-      health: /* @__PURE__ */ __name(() => proxyHealth(deps, proxyPaths(deps.home)), "health"),
-      // The device login's process in a client span of its own, while tracing.
-      signIn: /* @__PURE__ */ __name((onCode) => tracer.withSpan(
-        "sign-in codex",
-        { kind: "client", parent: null, attributes: { "teleclaude.provider": "codex" } },
-        () => signInCodex(deps, { onCode }, controller.signal)
-      ), "signIn"),
-      // The runner's own matters: in its own bot's chat only (#287).
-      send: /* @__PURE__ */ __name((text6, options) => ownLink.send(text6, { ...options, own: true }), "send"),
-      log
-    });
-    void codex.check();
-  }
   if (releaseWatch !== void 0) {
     void releaseWatch.check();
     const timer = setInterval(() => void releaseWatch.check(), RELEASE_CHECK_MS);
@@ -64679,9 +63995,9 @@ async function runSandbox(run5, config) {
   if (profile === void 0) {
     throw new RunnerConfigError("name the sandbox profile: --sandbox, or sandbox: in the config");
   }
-  if (run5.extraArgs.length > 0 || run5.roles.length > 0 || run5.codex) {
+  if (run5.extraArgs.length > 0 || run5.roles.length > 0) {
     throw new RunnerConfigError(
-      "a sandbox's sessions run as its profile says: no claude arguments, --role or --codex"
+      "a sandbox's sessions run as its profile says: no claude arguments or --role"
     );
   }
   if (config !== void 0 && (config.dir !== void 0 || config.addDirs.length > 0 || config.plugins.length > 0 || config.settings !== void 0 || config.allowTools.length > 0 || config.denyTools.length > 0 || config.args.length > 0 || config.model !== void 0 || config.bots.size > 0 || config.custody !== void 0 || config.extensions.size > 0 || config.menu !== void 0)) {
@@ -64702,7 +64018,7 @@ async function runSandbox(run5, config) {
         `${target.bot.name} has no sandbox profile ${profile} here: give its socket (--socket, socket:)`
       );
     }
-    socket = sandboxSocketPath(target.bot.fileKey, entry, path41.dirname(target.paths.socket));
+    socket = sandboxSocketPath(target.bot.fileKey, entry, path40.dirname(target.paths.socket));
   }
   if (ssh !== void 0 && bot === void 0) {
     throw new RunnerConfigError("over ssh, name the bot (bot: in the config, or --bot)");
@@ -64721,7 +64037,7 @@ async function runSandbox(run5, config) {
     if (controller.signal.aborted) {
       return;
     }
-    const ownRoot = path41.resolve(path41.dirname(script), "..");
+    const ownRoot = path40.resolve(path40.dirname(script), "..");
     restartRoot = (run5.updates === false ? void 0 : upgradeTarget(ownRoot, claudeConfigDir(), {
       read: /* @__PURE__ */ __name((file) => readFileSync6(file, "utf8"), "read"),
       exists: /* @__PURE__ */ __name((file) => existsSync6(file), "exists")
@@ -64817,7 +64133,7 @@ async function runSandbox(run5, config) {
       profile,
       ...creator !== void 0 && { creator },
       ...bot !== void 0 && { bot },
-      workspace: run5.workspace ?? given?.workspace ?? path41.join(process.cwd(), "workspace"),
+      workspace: run5.workspace ?? given?.workspace ?? path40.join(process.cwd(), "workspace"),
       ...given?.contents !== void 0 && {
         contents: {
           checkout: given.contents,
@@ -64825,7 +64141,7 @@ async function runSandbox(run5, config) {
         }
       },
       claude: resolveClaude(run5.claude ?? config?.claude),
-      pluginDir: path41.resolve(path41.dirname(script), ".."),
+      pluginDir: path40.resolve(path40.dirname(script), ".."),
       credentialHelper: /* @__PURE__ */ __name((name) => `!${shellWord(process.execPath)} ${shellWord(script)} git-credential --bot=${shellWord(name)}`, "credentialHelper"),
       tokensRoot: gitTokensRoot(runtimeDir()),
       ...shell !== void 0 && { shell },
@@ -64849,7 +64165,7 @@ async function runSandbox(run5, config) {
 __name(runSandbox, "runSandbox");
 function attachByRunner(common, spec, talk) {
   const bundle = fileURLToPath4(import.meta.url);
-  const ctlScript = path41.join(path41.dirname(bundle), "ctl.mjs");
+  const ctlScript = path40.join(path40.dirname(bundle), "ctl.mjs");
   const botOf4 = /* @__PURE__ */ __name((bot, target, roles2) => ({
     bot,
     roles: roles2,
@@ -64940,12 +64256,12 @@ function startSession(common, spec) {
   let plan = currentPlan(spec.plans, spec.saved.plan);
   let launchedPlan;
   const relaunch = new Relaunch();
+  const adapter = HARNESS_ADAPTERS[common.harness];
   const launch = {
-    provider: spec.provider,
+    provider: adapter.provider ?? "anthropic",
     ...spec.model !== void 0 && { model: spec.model }
   };
   const stopSwitch = new StopSwitch(spec.saved.stopped === true);
-  const adapter = HARNESS_ADAPTERS[common.harness];
   const limits = adapter.limits?.(
     () => ({
       ...process.env,
@@ -64992,10 +64308,6 @@ function startSession(common, spec) {
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...readBudget !== void 0 && { readBudget },
       ...readLimits !== void 0 && { readLimits },
-      // Only a harness whose provider is the launch's (claude) goes through the proxy.
-      ...adapter.provider === void 0 && {
-        restartProxy: /* @__PURE__ */ __name(() => restartProxyService(proxyDeps()), "restartProxy")
-      },
       ...onPlans && spec.plans !== void 0 && plan !== void 0 && {
         plans: {
           list: /* @__PURE__ */ __name(() => spec.plans ?? [], "list"),
@@ -65025,15 +64337,10 @@ function startSession(common, spec) {
           return { provider: launch.provider, ...name !== void 0 && { name } };
         }, "model"),
         models: /* @__PURE__ */ __name(() => common.models(), "models"),
-        choose: /* @__PURE__ */ __name(async (model) => {
-          const chosen = await common.chooseModel(model, launch.provider);
-          const problem = "provider" in chosen ? spec.modelProblem?.(chosen.provider) : void 0;
-          return problem === void 0 ? chosen : { error: problem };
-        }, "choose"),
-        setModel: /* @__PURE__ */ __name(async (model, provider) => {
+        choose: /* @__PURE__ */ __name((model) => common.chooseModel(model, launch.provider), "choose"),
+        setModel: /* @__PURE__ */ __name(async (model) => {
           launch.model = model;
-          launch.provider = provider;
-          return spec.keepModel?.(model, provider);
+          return spec.keepModel?.(model);
         }, "setModel"),
         relaunch: /* @__PURE__ */ __name((fresh) => {
           if (fresh) {
@@ -65064,7 +64371,7 @@ function startSession(common, spec) {
         onPlans && launchedPlan !== void 0 ? { ...reading, plan: launchedPlan } : reading
       ), "onLimits"),
       onMenu: /* @__PURE__ */ __name((menu) => link2.reportMenu(menu), "onMenu"),
-      // Claude's models, from a session on Anthropic only: one on Codex lists Claude's too.
+      // Claude's models, from a session in claude only.
       onModels: /* @__PURE__ */ __name((models) => {
         if (launch.provider === "anthropic") {
           common.onClaudeModels(models);
@@ -65176,14 +64483,14 @@ function startSession(common, spec) {
           ]),
           ...common.shell !== void 0 && { shell: common.shell },
           ...spec.env !== void 0 && { env: spec.env },
-          // Asked at each launch: its model and provider by then, the provider's environment,
-          // the plan chosen by then with its token as it is now.
+          // Asked at each launch: its model by then, the plan chosen by then with its token as it
+          // is now.
           launch: /* @__PURE__ */ __name(async () => {
             const settings2 = await launchSettings({
               plan: launch,
               configArgs: common.configArgs,
               extraArgs: common.extraArgs,
-              providerEnv: common.providerEnv,
+              ...spec.env !== void 0 && { env: spec.env },
               ...spec.ownEnv !== void 0 && { own: spec.ownEnv },
               ...onPlans && {
                 credentials: /* @__PURE__ */ __name(async () => {
@@ -65404,12 +64711,9 @@ ${parsed.usage ?? USAGE}
         process.stderr.write("teleclaude setup asks questions: run it in a terminal\n");
         return 2;
       }
-      process.noDeprecation = true;
       return setup(parsed.setup, await setupDeps(tracer));
-    case "proxy":
-      return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "mcp": {
-      const ctlScript = path41.join(path41.dirname(fileURLToPath4(import.meta.url)), "ctl.mjs");
+      const ctlScript = path40.join(path40.dirname(fileURLToPath4(import.meta.url)), "ctl.mjs");
       const ctl = /* @__PURE__ */ __name((session) => ctlRunner(ctlScript, session, () => tracer.currentContext()), "ctl");
       const write = /* @__PURE__ */ __name((line) => process.stdout.write(`${line}
 `), "write");
@@ -65478,7 +64782,6 @@ ${parsed.usage ?? USAGE}
     case "envoy":
       return runEnvoyCommand(parsed.args);
     case "switchboard":
-      process.noDeprecation = true;
       return runSwitchboard(parsed.bot);
     case "migrate":
       return migrate(parsed.migrate, migrateDeps());
@@ -65550,7 +64853,7 @@ function serviceDeps() {
       }
     }, "exists"),
     writeFile: /* @__PURE__ */ __name(async (file, text6) => {
-      await mkdir12(path41.dirname(file), { recursive: true });
+      await mkdir12(path40.dirname(file), { recursive: true });
       await writeFile7(file, text6, { mode: 420 });
     }, "writeFile"),
     makeDir: /* @__PURE__ */ __name(async (dir) => {
@@ -65581,19 +64884,14 @@ function serviceDeps() {
       launcherText: await readText(launcherPath(home))
     }), "teleclaudeCommand"),
     claudePath: /* @__PURE__ */ __name(async () => {
-      const local = path41.join(home, ".local", "bin", "claude");
+      const local = path40.join(home, ".local", "bin", "claude");
       return findOnPath("claude", process.env.PATH, isExecutable) ?? (isExecutable(local) ? local : void 0);
     }, "claudePath"),
-    nodeDir: /* @__PURE__ */ __name(async () => path41.dirname(await nodePath()), "nodeDir"),
+    nodeDir: /* @__PURE__ */ __name(async () => path40.dirname(await nodePath()), "nodeDir"),
     loadConfig: /* @__PURE__ */ __name((file) => {
       const config = findRunnerConfig(file, process.cwd(), home, readIfFile);
-      return {
-        ...config?.dir !== void 0 && { dir: config.dir },
-        ...config?.provider !== void 0 && { provider: config.provider }
-      };
+      return config?.dir !== void 0 ? { dir: config.dir } : {};
     }, "loadConfig"),
-    ...process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo },
-    setUpCodex: /* @__PURE__ */ __name((dryRun) => setUpCodex(proxyDeps(), dryRun), "setUpCodex"),
     switchboardBot: /* @__PURE__ */ __name(async (name) => {
       const config = await loadConfig(defaultConfigPath());
       const invalid = invalidBotError(config, name);
@@ -65683,7 +64981,6 @@ async function setupDeps(tracer) {
       return text6 === void 0 ? "missing" : !text6.includes(LAUNCHER_MARKER) ? "foreign" : text6 === launcherScript(nodePath) ? "current" : "outdated";
     }, "launcherState"),
     installLauncher: /* @__PURE__ */ __name(() => installLauncher({ home, nodePath, pathList: process.env.PATH }), "installLauncher"),
-    // No Codex question here: setup installs without it (service install --codex adds it).
     service: /* @__PURE__ */ __name((args) => service(args, serviceDeps()), "service"),
     telegram: tracedSetupTelegram(() => tracer, botApi),
     sleep: /* @__PURE__ */ __name((ms) => delay3(ms), "sleep"),
@@ -65712,78 +65009,6 @@ async function readIfMissing(file) {
   }
 }
 __name(readIfMissing, "readIfMissing");
-var LOGIN_TIMEOUT_MS = 20 * 6e4;
-function proxyDeps(fetcher = fetch) {
-  const base = serviceDeps();
-  const home = base.home;
-  const extraDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
-  return {
-    ...base,
-    arch: process.arch,
-    findProgram: /* @__PURE__ */ __name((name) => {
-      const found = findOnPath(name, process.env.PATH, isExecutable);
-      if (found !== void 0) {
-        return found;
-      }
-      for (const dir of extraDirs) {
-        const candidate = path41.join(dir, name);
-        if (isExecutable(candidate)) {
-          return candidate;
-        }
-      }
-      return void 0;
-    }, "findProgram"),
-    runLong: /* @__PURE__ */ __name((program, args) => new Promise((resolve) => {
-      const child = spawn6(program, args, { stdio: "inherit" });
-      child.on("error", (error) => resolve({ code: 127, stdout: "", stderr: error.message }));
-      child.on("exit", (code) => resolve({ code: code ?? 1, stdout: "", stderr: "" }));
-    }), "runLong"),
-    download: /* @__PURE__ */ __name(async (url, file) => {
-      const response = await fetcher(url, { redirect: "follow" });
-      if (!response.ok) {
-        throw new Error(`${url}: HTTP ${response.status}`);
-      }
-      await writeFile7(file, Buffer.from(await response.arrayBuffer()), { mode: 384 });
-    }, "download"),
-    sha256: /* @__PURE__ */ __name(async (file) => createHash8("sha256").update(await readFile16(file)).digest("hex"), "sha256"),
-    writePrivate: /* @__PURE__ */ __name(async (file, text6) => {
-      await mkdir12(path41.dirname(file), { recursive: true, mode: 448 });
-      await writeFile7(file, text6, { mode: 384 });
-      await chmod6(file, 384);
-    }, "writePrivate"),
-    makePrivateDir: /* @__PURE__ */ __name(async (dir) => {
-      await mkdir12(dir, { recursive: true, mode: 448 });
-      await chmod6(dir, 448);
-    }, "makePrivateDir"),
-    chmod: /* @__PURE__ */ __name((file, mode) => chmod6(file, mode), "chmod"),
-    randomKey: /* @__PURE__ */ __name(() => `tc-${randomBytes4(24).toString("hex")}`, "randomKey"),
-    terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
-    probe: /* @__PURE__ */ __name((port, key) => probeProxy(port, key, fetcher), "probe"),
-    login: /* @__PURE__ */ __name((binary, config, onLine, signal) => new Promise((resolve, reject) => {
-      const child = spawn6(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
-        cwd: home,
-        stdio: ["ignore", "pipe", "pipe"],
-        ...signal !== void 0 && { signal }
-      });
-      const timer = setTimeout(() => child.kill("SIGTERM"), LOGIN_TIMEOUT_MS);
-      for (const stream of [child.stdout, child.stderr]) {
-        createInterface4({ input: stream, crlfDelay: Number.POSITIVE_INFINITY }).on(
-          "line",
-          onLine
-        );
-      }
-      child.on("error", (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-      child.on("exit", (code) => {
-        clearTimeout(timer);
-        resolve(code ?? 1);
-      });
-    }), "login")
-  };
-}
-__name(proxyDeps, "proxyDeps");
 async function tailLines(file, lines) {
   let handle;
   try {
