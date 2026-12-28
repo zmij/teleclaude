@@ -236,7 +236,16 @@ arguments, never output.
 With `line`, the first line shows the latest call and how many others came ("⚙️ ▶️ Run tests + 3
 tools"). From the second call on, every call is listed under it in an expandable quote (Telegram's
 `<blockquote expandable>`), the last 40 with "… N earlier" above them. A subagent is one line of
-that list, "🤖 its description · N tools"; while it is the only subagent running, its own latest
+that list, "🤖 its description · N tools", led by the Agent call's `name` when it gives one and by
+its `subagent_type` unless that is `general-purpose` ("🤖 researcher (Explore): Survey the docs");
+a SendMessage is "✉️ its recipient". The runner keeps each subagent's line for as long as claude
+runs, by the Agent call that started it and by its id (the Agent result's "agentId: …", and a
+SendMessage result's `resumedAgentId` with its `pin`'s name): a subagent continued in a later turn
+writes under the `parent_tool_use_id` of the Agent call that first started it (measured with
+Claude Code 2.1.341; its task's notes carry the SendMessage's id instead), so its line keeps its
+name, and a message to it by id names it. One the runner never saw start is named from its own
+records (`subagent_type`, `task_description`), and "🤖 an agent" only with neither. While it is
+the only subagent running, its own latest
 call shows on the first line ("🤖 Find the formatter › 📖 format.ts"). "Latest" means the latest
 started: the runner reads subagents' results only, to know which are done. At the end the first
 line becomes the summary ("✓ 3 tools · 13 s", or the stop or error status) and the list stays as

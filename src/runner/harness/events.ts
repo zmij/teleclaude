@@ -51,6 +51,25 @@ export interface ToolCall {
   command?: string;
   /** The subagent that made the call, by the call that started it; absent on the main thread. */
   agent?: string;
+  /**
+   * The subagent that made the call as the harness names it: its own id, and its line for the
+   * progress when the harness gives what it needs ("🤖 Survey the docs").
+   */
+  subagent?: { id: string; title?: string };
+  /** A call that starts a subagent: the name it gives it, when it gives one. */
+  agentName?: string;
+  /** A message to a subagent (Claude Code's SendMessage): the recipient, a name or an id. */
+  to?: string;
+}
+
+/**
+ * A subagent a tool call's result names: started by an Agent call, or continued by a message
+ * (`call`), with its id and the name it goes by, when the harness says them.
+ */
+export interface AgentNews {
+  call: string;
+  id: string;
+  name?: string;
 }
 
 /** One question of a question request, with its options. */
@@ -137,8 +156,11 @@ export type HarnessEvent =
   | { type: "text"; text: string; agent?: string }
   /** A tool call. */
   | { type: "tool"; call: ToolCall }
-  /** Tool calls' results came back (none, for any other input the harness took). */
-  | { type: "results"; ids: string[]; agent?: string }
+  /**
+   * Tool calls' results came back (none, for any other input the harness took); `agents`: the
+   * subagents their results name.
+   */
+  | { type: "results"; ids: string[]; agent?: string; agents?: AgentNews[] }
   /** A user message the runner wrote, taken in by the harness as it is. */
   | { type: "taken"; text: string }
   /** The model's API failed the turn's answer: its kind, and what the error says. */

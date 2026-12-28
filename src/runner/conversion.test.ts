@@ -1359,6 +1359,33 @@ describe("describeTool", () => {
     expect(describeTool("mcp__other__thing", {})).toBe("🔧 mcp__other__thing");
     expect(describeTool("Grep", { pattern: "x".repeat(100) })).toHaveLength(63);
   });
+
+  it("names a subagent by its name first, and its type unless it is the general one", () => {
+    expect(describeTool("Agent", { description: "Survey the docs" })).toBe("🤖 Survey the docs");
+    expect(
+      describeTool("Agent", {
+        name: "researcher",
+        subagent_type: "general-purpose",
+        description: "Survey the docs",
+      }),
+    ).toBe("🤖 researcher: Survey the docs");
+    expect(
+      describeTool("Agent", {
+        name: "researcher",
+        subagent_type: "Explore",
+        description: "Survey the docs",
+      }),
+    ).toBe("🤖 researcher (Explore): Survey the docs");
+    expect(describeTool("Agent", { subagent_type: "Explore", description: "Look" })).toBe(
+      "🤖 Explore: Look",
+    );
+    expect(describeTool("Agent", { name: "researcher" })).toBe("🤖 researcher");
+    expect(describeTool("Agent", {})).toBe("🤖 an agent");
+    expect(describeTool("SendMessage", { to: "researcher", message: "secret" })).toBe(
+      "✉️ researcher",
+    );
+    expect(describeTool("SendMessage", {})).toBe("✉️ a message");
+  });
 });
 
 describe("formatSpan", () => {
@@ -4410,5 +4437,86 @@ describe("Conversation stall checks of subagents run in the background", () => {
     await conversation.settled();
     expect(stdin.at(-1)).toBe(interruptLine("teleclaude-stop-1"));
     expect(out.edits.at(-1)?.text).toBe("⏹ Stopping the background work.");
+  });
+});
+
+describe("Conversation: subagents by name", () => {
+  const agentResult = (call: string, text: string) => ({
+    type: "user",
+    parent_tool_use_id: null,
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: call, content: [{ type: "text", text }] }],
+    },
+  });
+  /** A subagent's message as Claude Code writes it: its id, type and task on the record. */
+  const named = (parent: string, ...content: unknown[]) => ({
+    ...sub(parent, ...content),
+    agent_id: "a9a9",
+    subagent_type: "general-purpose",
+    task_description: "Survey the docs",
+  });
+  const quote = (out: FakeOut) => out.edits.at(-1)?.text.split("<blockquote expandable>")[1] ?? "";
+
+  it("shows a continued subagent by its name in a later turn, and a message to it by its name", async () => {
+    const { out, clock, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("research"));
+    const input = {
+      name: "researcher",
+      description: "Survey the docs",
+      run_in_background: true,
+      prompt: "p",
+    };
+    feed(conversation, assistant(tool("Agent", input, "a1")));
+    feed(
+      conversation,
+      agentResult("a1", "Async agent launched successfully.\nagentId: a9a9 (internal ID)"),
+    );
+    feed(conversation, result());
+    // The next turn continues it, by its id; its messages come under the first Agent call.
+    await conversation.onOwnerMessage(owner("more"));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    feed(conversation, assistant(tool("SendMessage", { to: "a9a9", message: "again" }, "m1")));
+    feed(
+      conversation,
+      agentResult(
+        "m1",
+        JSON.stringify({
+          success: true,
+          resumedAgentId: "a9a9",
+          pin: { id: "a9a9", name: "researcher" },
+        }),
+      ),
+    );
+    feed(conversation, named("a1", tool("Bash", { command: "ls", description: "List" }, "s1")));
+    clock.advance(PROGRESS_INTERVAL_MS);
+    await conversation.settled();
+    expect(quote(out)).toBe(
+      "📖 a.ts\n✉️ researcher\n🤖 researcher: Survey the docs · 1 tool</blockquote>",
+    );
+    feed(conversation, result());
+    await conversation.settled();
+  });
+
+  it('names a subagent the runner didn\'t see start by its own record, not "an agent"', async () => {
+    const { out, clock, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("go on"));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    feed(conversation, named("a0", tool("Read", { file_path: "b.ts" }, "s1")));
+    clock.advance(PROGRESS_INTERVAL_MS);
+    await conversation.settled();
+    expect(quote(out)).toBe("📖 a.ts\n🤖 Survey the docs · 1 tool</blockquote>");
+  });
+
+  it("takes subagent ids only from its own Agent and SendMessage calls' results", async () => {
+    const { out, clock, conversation } = setup("line");
+    await conversation.onOwnerMessage(owner("read"));
+    feed(conversation, assistant(tool("Read", { file_path: "notes.md" }, "r1")));
+    // A file that only looks like an Agent call's result.
+    feed(conversation, agentResult("r1", "agentId: zz"));
+    feed(conversation, assistant(tool("SendMessage", { to: "zz" }, "m1")));
+    clock.advance(PROGRESS_INTERVAL_MS);
+    await conversation.settled();
+    expect(quote(out)).toBe("📖 notes.md\n✉️ zz</blockquote>");
   });
 });

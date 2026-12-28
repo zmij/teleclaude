@@ -18,6 +18,7 @@ import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks
 import { nextPlan, nextPlans, type OnLimit, planButtons, planText } from "./custody.js";
 import type { DraftSlots } from "./draft-budget.js";
 import type {
+  AgentNews,
   HarnessEvent,
   HarnessProcesses,
   HarnessSession,
@@ -789,6 +790,16 @@ export class Conversation {
    * the runner waits for it.
    */
   readonly #backgroundWork = new Set<string>();
+  /**
+   * Subagents' lines for the progress ("🤖 researcher: Survey the docs"), by the Agent call that
+   * started each and by its own id, for as long as claude runs: a subagent continued in a later
+   * turn (SendMessage) writes under the call that first started it, and keeps its name.
+   */
+  readonly #agentLines = new Map<string, string>();
+  /** What a message to a subagent names it by: its name, else its description; by its id. */
+  readonly #agentLabels = new Map<string, string>();
+  /** Agent calls (their label) and SendMessage calls (none) whose results may name a subagent. */
+  readonly #agentCalls = new Map<string, string | undefined>();
   /** The runner is stopping: nothing more goes to claude. */
   #holding = false;
   /**
@@ -1251,6 +1262,10 @@ export class Conversation {
     // The next process's tasks are its own; those it finds left over it reports by their ids.
     this.#tasks.clear();
     this.#backgroundWork.clear();
+    // Its subagents went with it.
+    this.#agentLines.clear();
+    this.#agentLabels.clear();
+    this.#agentCalls.clear();
     // An offer that was out goes again to the next process.
     this.#offer = undefined;
     this.#inflight = undefined;
@@ -1416,7 +1431,11 @@ export class Conversation {
         return;
       case "results": {
         const turn = turnOf();
+        for (const news of event.agents ?? []) {
+          this.#onAgentNews(news);
+        }
         for (const id of event.ids) {
+          this.#agentCalls.delete(id);
           this.#stall?.toolDone(this.#deps.now(), id);
           if (agent === undefined && turn !== undefined) {
             this.#running.delete(id);
@@ -3715,6 +3734,56 @@ export class Conversation {
   }
 
   /**
+   * A call's line for the progress, with what the runner knows of subagents: an Agent call's is
+   * kept for its subagent; a message to a subagent by its id names it; a subagent's first call
+   * seen names the subagent, by what the runner knows of it or by its own record.
+   */
+  #titleOf(call: ToolCall): string {
+    if (call.pace === "agent" && call.id !== undefined && call.agent === undefined) {
+      this.#agentLines.set(call.id, call.title);
+      this.#agentCalls.set(call.id, call.agentName ?? call.title.replace(/^🤖 /, ""));
+      return call.title;
+    }
+    if (call.to !== undefined) {
+      if (call.id !== undefined) {
+        this.#agentCalls.set(call.id, undefined);
+      }
+      const label = this.#agentLabels.get(call.to);
+      return label === undefined ? call.title : `✉️ ${label}`;
+    }
+    const parent = call.agent;
+    if (parent !== undefined && !this.#agentLines.has(parent)) {
+      const subagent = call.subagent;
+      const known = subagent === undefined ? undefined : this.#agentLines.get(subagent.id);
+      const line = known ?? subagent?.title;
+      if (line !== undefined) {
+        this.#agentLines.set(parent, line);
+      }
+    }
+    return call.title;
+  }
+
+  /** A result named a subagent: its id is tied to the line and label its call gave it. */
+  #onAgentNews(news: AgentNews): void {
+    if (!this.#agentCalls.has(news.call)) {
+      // Not an Agent or SendMessage call of this session's: text that only looks like one.
+      return;
+    }
+    const label = this.#agentCalls.get(news.call);
+    const line = this.#agentLines.get(news.call);
+    if (line !== undefined) {
+      this.#agentLines.set(news.id, line);
+    }
+    const name = news.name ?? label;
+    if (name !== undefined) {
+      this.#agentLabels.set(news.id, name);
+      if (!this.#agentLines.has(news.id)) {
+        this.#agentLines.set(news.id, `🤖 ${name}`);
+      }
+    }
+  }
+
+  /**
    * The harness's background work changed: its whole list of the tasks that run now (`list`),
    * a task's start or end (`task`), or both. A restart waiting for it may go once none runs.
    */
@@ -3747,7 +3816,7 @@ export class Conversation {
    * (`turn` none): they are watched, and no turn's.
    */
   #onTool(turn: Turn | undefined, call: ToolCall): void {
-    const line = call.title;
+    const line = this.#titleOf(call);
     const parent = call.agent;
     if (call.background) {
       // Stops with claude: a restart tells it so, unless the harness said it ended (#onTask).
@@ -3786,8 +3855,15 @@ export class Conversation {
     } else {
       let agent = agentEntry(turn, parent);
       if (agent === undefined) {
-        // A subagent whose start wasn't seen: a line of its own.
-        agent = { kind: "agent", id: parent, line: "🤖 an agent", tools: 0, done: false };
+        // A subagent this turn didn't start (one continued, or started before): a line of its
+        // own, by its name when the runner knows it.
+        agent = {
+          kind: "agent",
+          id: parent,
+          line: this.#agentLines.get(parent) ?? "🤖 an agent",
+          tools: 0,
+          done: false,
+        };
         turn.entries.push(agent);
       }
       agent.tools += 1;

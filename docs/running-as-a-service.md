@@ -702,7 +702,9 @@ Under the runner, your private chat with the bot is the session's terminal:
 - **Tool activity** shows as one line per turn, edited in place ("⚙️ ✏️ app.ts · 4 tools") and
   turned into a summary when the turn ends ("✓ 4 tools · 1 m 20 s"). Only tool names and short
   arguments (a file's name, a search pattern, a command's own description), never output or whole
-  command lines. `--progress none` shows only the answers, `--progress each` a line per tool call;
+  command lines. A subagent is one line, by its name when it has one and its type unless it is
+  the general one ("🤖 researcher (Explore): Survey the docs · 3 tools"); a message to one names
+  it ("✉️ researcher"), and one continued in a later turn keeps its name. `--progress none` shows only the answers, `--progress each` a line per tool call;
   the bot's config sets the default, and `/progress none|line|each` in a session's topic switches
   that session's until the runner restarts:
 

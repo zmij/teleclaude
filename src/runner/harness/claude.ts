@@ -20,6 +20,7 @@ import {
 import { initModelOf, SET_MODEL_REQUEST, setModelLine } from "../session-control.js";
 import { claudeLimits, claudeProcesses } from "./claude-host.js";
 import type {
+  AgentNews,
   ControlAnswer,
   ControlRequest,
   HarnessAdapter,
@@ -451,9 +452,11 @@ export function describeTool(name: string, input: unknown): string {
     case "WebSearch":
       return "🌐 web search";
     case "Task":
-    case "Agent": {
-      const description = str("description");
-      return `🤖 ${description !== undefined ? short(description) : "an agent"}`;
+    case "Agent":
+      return agentTitle(str("name"), str("subagent_type"), str("description"));
+    case "SendMessage": {
+      const to = str("to") ?? str("recipient");
+      return `✉️ ${to !== undefined ? short(to) : "a message"}`;
     }
     case "TodoWrite":
       return "📝 todo list";
@@ -462,17 +465,138 @@ export function describeTool(name: string, input: unknown): string {
   }
 }
 
-/** A `tool_use` block as a neutral tool call. */
+/** Claude Code's general subagent type: not shown. */
+const GENERAL_AGENT = "general-purpose";
+
+/**
+ * A subagent's line: its name first when it has one, its type when it isn't the general one,
+ * then its description ("🤖 researcher (Explore): Survey the docs"); "🤖 an agent" with none.
+ */
+export function agentTitle(
+  name: string | undefined,
+  type: string | undefined,
+  description: string | undefined,
+): string {
+  const short = (text: string): string => {
+    const line = text.split("\n")[0]?.trim() ?? "";
+    return line.length > MAX_ARG ? `${line.slice(0, MAX_ARG - 1)}…` : line;
+  };
+  const clean = (text: string | undefined): string | undefined =>
+    text === undefined || text.trim() === "" ? undefined : short(text);
+  const own = clean(name);
+  const kind = type === GENERAL_AGENT ? undefined : clean(type);
+  const what = clean(description);
+  const head = own !== undefined && kind !== undefined ? `${own} (${kind})` : (own ?? kind);
+  if (head === undefined) {
+    return `🤖 ${what ?? "an agent"}`;
+  }
+  return what === undefined ? `🤖 ${head}` : `🤖 ${head}: ${what}`;
+}
+
+/** A subagent's own record (`agent_id`, `subagent_type`, `task_description`) as its id and line. */
+export function subagentOf(
+  record: Record<string, unknown>,
+): { id: string; title?: string } | undefined {
+  const id = record.agent_id;
+  if (typeof id !== "string" || id === "") {
+    return undefined;
+  }
+  const str = (value: unknown): string | undefined =>
+    typeof value === "string" && value.trim() !== "" ? value : undefined;
+  const type = str(record.subagent_type);
+  const description = str(record.task_description);
+  return {
+    id,
+    ...((type !== undefined || description !== undefined) && {
+      title: agentTitle(undefined, type, description),
+    }),
+  };
+}
+
+/**
+ * The subagents tool results name: an Agent call's result ("agentId: <id>"), and a SendMessage's
+ * that continued one (`resumedAgentId`, and its `pin`'s name). The conversation takes only those
+ * of its own Agent and SendMessage calls.
+ */
+export function agentNewsOf(record: Record<string, unknown>): AgentNews[] {
+  const news: AgentNews[] = [];
+  for (const block of contentBlocks(record)) {
+    if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") {
+      continue;
+    }
+    const content = block.content;
+    const texts =
+      typeof content === "string"
+        ? [content]
+        : Array.isArray(content)
+          ? content.flatMap((part: unknown) =>
+              typeof part === "object" &&
+              part !== null &&
+              typeof (part as Record<string, unknown>).text === "string"
+                ? [(part as Record<string, unknown>).text as string]
+                : [],
+            )
+          : [];
+    for (const text of texts) {
+      const started = /^agentId: ([\w-]+)/m.exec(text);
+      if (started?.[1] !== undefined) {
+        news.push({ call: block.tool_use_id, id: started[1] });
+        break;
+      }
+      const resumed = resumedAgentOf(text);
+      if (resumed !== undefined) {
+        news.push({ call: block.tool_use_id, ...resumed });
+        break;
+      }
+    }
+  }
+  return news;
+}
+
+/** A SendMessage result that continued a subagent: its id, and its name when pinned. */
+function resumedAgentOf(text: string): { id: string; name?: string } | undefined {
+  if (!text.trimStart().startsWith("{")) {
+    return undefined;
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const id = record.resumedAgentId;
+  if (typeof id !== "string" || id === "") {
+    return undefined;
+  }
+  const pin = record.pin;
+  const name =
+    typeof pin === "object" && pin !== null ? (pin as Record<string, unknown>).name : undefined;
+  return { id, ...(typeof name === "string" && name !== "" && { name }) };
+}
+
+/** A `tool_use` block as a neutral tool call; `subagent`: the subagent's own record's names. */
 export function toolCallOf(
   name: string,
   id: string | undefined,
   input: unknown,
   agent: string | undefined,
+  subagent?: { id: string; title?: string },
 ): ToolCall {
   const args = (input !== null && typeof input === "object" ? input : {}) as {
     command?: unknown;
     run_in_background?: unknown;
+    name?: unknown;
+    to?: unknown;
+    recipient?: unknown;
   };
+  const text = (value: unknown): string | undefined =>
+    typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+  const agentName = name === "Agent" || name === "Task" ? text(args.name) : undefined;
+  const to = name === "SendMessage" ? (text(args.to) ?? text(args.recipient)) : undefined;
   const pace: ToolPace =
     name === "Agent" || name === "Task" ? "agent" : QUICK_TOOLS.has(name) ? "quick" : "slow";
   return {
@@ -485,6 +609,9 @@ export function toolCallOf(
       typeof args.command === "string" &&
       args.command.trim() !== "" && { command: args.command }),
     ...(agent !== undefined && { agent }),
+    ...(agent !== undefined && subagent !== undefined && { subagent }),
+    ...(agentName !== undefined && { agentName }),
+    ...(to !== undefined && { to }),
   };
 }
 
@@ -572,6 +699,8 @@ interface ContentBlock {
   id?: unknown;
   /** tool_result: the call it answers. */
   tool_use_id?: unknown;
+  /** tool_result: what came back, text or text parts. */
+  content?: unknown;
 }
 
 export function contentBlocks(record: Record<string, unknown>): ContentBlock[] {
@@ -784,7 +913,8 @@ export class ClaudeConnection implements HarnessConnection {
         const ids = contentBlocks(record)
           .filter((block) => block.type === "tool_result" && typeof block.tool_use_id === "string")
           .map((block) => block.tool_use_id as string);
-        events.push({ type: "results", ids, ...under });
+        const agents = agentNewsOf(record);
+        events.push({ type: "results", ids, ...under, ...(agents.length > 0 && { agents }) });
         return events;
       }
       default:
@@ -818,7 +948,10 @@ export class ClaudeConnection implements HarnessConnection {
         events.push({ type: "text", text: block.text, ...under });
       } else if (block.type === "tool_use" && typeof block.name === "string") {
         const id = typeof block.id === "string" ? block.id : undefined;
-        events.push({ type: "tool", call: toolCallOf(block.name, id, block.input, agent) });
+        events.push({
+          type: "tool",
+          call: toolCallOf(block.name, id, block.input, agent, subagentOf(record)),
+        });
       }
     }
     return events;
