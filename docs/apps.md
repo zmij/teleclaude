@@ -227,8 +227,9 @@ test-server bot can't offer it (`/telegram_login` says so, and the switchboard i
 with the bot. The dialogue shows:
 
 - the **callback URL**, `<public-url>/_tc/auth/telegram/callback`, with 📋 to copy it, and what to
-  do in @BotFather: open the bot, then **Login Widget**, add the callback URL to the **Allowed
-  URLs** (one for every app of the bot) and copy the **Client Secret** it shows;
+  do in @BotFather: open the bot, then **Login Widget**, press **Switch to OpenID Connect Login**,
+  add the callback URL under **Redirect URIs** and copy the **Client Secret** it shows (the steps
+  are those of **Setup by hand** below);
 - 🔑 **Enter the client secret**: a one-time private page (a [secret link](one-shot-links.md),
   in the dialogue's button, for 30 minutes) to paste it into. It goes to the bot's machine only,
   never through Telegram, a session or the model. The switchboard checks it is one word (8 to 512
@@ -248,11 +249,20 @@ says to set the key by hand.
 
 **Setup by hand**, the same in the config:
 
-1. In @BotFather, open the bot, then **Login Widget**. Add the allowed URL
+1. In @BotFather, open the bot, then **Login Widget**. By default the page shows the legacy
+   Login Widget (a domain field); press **Switch to OpenID Connect Login**. The switch replaces
+   the bot's legacy Login Widget, which teleclaude doesn't use (a site of yours that embeds that
+   widget for the same bot stops working with it).
+2. Under **Redirect URIs**, **Add a Redirect URI**:
    `<public-url>/_tc/auth/telegram/callback`, for example
-   `https://example.com/tlc/_tc/auth/telegram/callback` (one for every app of the bot). BotFather
-   shows the **Client ID** (the bot's id) and the **Client Secret**.
-2. Save the client secret in a file (`chmod 600`) and point `apps.telegram-login` at it, then
+   `https://example.com/tlc/_tc/auth/telegram/callback`. It must match exactly; one callback
+   serves every app of the bot. The other sections aren't needed: **Trusted Origins** is for
+   tokens asked for from a browser and **Native Login** for mobile apps, while teleclaude
+   exchanges the code from the switchboard, server to server. Leave **Advanced ›
+   Signing Algorithm** at RS256, its default (the switchboard also checks ES256, ES256K and EdDSA
+   tokens, the other algorithms Telegram lists).
+3. BotFather shows the **Client ID** (the bot's id) and the **Client Secret**.
+4. Save the client secret in a file (`chmod 600`) and point `apps.telegram-login` at it, then
    `/reload_config` (it applies live when nothing else under `apps:` changed) or restart the
    switchboard:
 
@@ -316,9 +326,14 @@ const user = await signIn.telegram({ popup: true }); // { id, access, standing, 
   10 minutes) or `unavailable` (not offered). A blocked popup, or a sandboxed app, falls back to
   the redirect.
 - `signIn.onSignIn(callback)` hears popup sign-ins to the app ending, in any of its windows.
-- `signIn.telegramButton(element, { popup, returnTo, text, onSignIn })` is the default button
-  (class `tc-telegram-login`; an error goes in the `tc-telegram-login-error` paragraph after it),
-  hidden while the bot doesn't offer the login.
+- `signIn.telegramButton(element, { popup, returnTo, text, style, onSignIn })` is the default
+  button (class `tc-telegram-login`; an error goes in the `tc-telegram-login-error` paragraph after
+  it), hidden while the bot doesn't offer the login. It sets no inline styles: its default look is
+  a stylesheet the library adds to the page once, with zero-specificity selectors
+  (`:where(.tc-telegram-login)`), so any rule of the page's own on those classes wins, without
+  `!important`. `style: false` leaves the default look out, only the classes. (The stylesheet is
+  a constructed one, which the app's CSP doesn't restrict; where the browser has none, a
+  `<style data-tc-telegram-login>` element, which needs `inline-styles`, on by default.)
 
 These work without `connect()`, which needs a session. Outside Telegram and without a session,
 `connect()` rejects with `unauthorized`: that is the moment to offer `signIn`.

@@ -834,7 +834,8 @@ with step 3, which makes it the bot's `/spawn` at once rather than behind a name
   that answer a press with their reason); typed fields through a ForceReply prompt inside a
   dialogue, each checked by the definition (asynchronously too: a runner's `resolve`), a refusal
   asking again with the reason, and the form coming back at the bottom of the chat afterwards;
-  Back (a stack of pickers), ✖️ Cancel and the action's button; the action's progress shown in the
+  Back (a stack of pickers), ✖️ Cancel (✖️ Close on a status or settings page with nothing pending
+  to discard, the definition's `dismiss`) and the action's button; the action's progress shown in the
   form's message, then its outcome, or the form again with the reason when the owner can fix it;
   and a start that pre-fills the fields from the command's arguments and decides whether to act
   at once, show a short view first, or open the form. Buttons carry closures; the callback data

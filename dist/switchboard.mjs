@@ -51601,6 +51601,36 @@ function signInMethods() {
   return signInInfo;
 }
 
+/**
+ * The default button's look, with zero specificity (:where), so any rule of
+ * the page's own wins without !important.
+ */
+const TELEGRAM_LOGIN_CSS =
+  ":where(.tc-telegram-login) { font: 500 16px system-ui, sans-serif; color: #fff; background: #2AABEE; border: 0; border-radius: 22px; padding: 10px 22px; cursor: pointer; }\\n" +
+  ":where(.tc-telegram-login-error) { color: #c62828; font: 14px system-ui, sans-serif; }";
+let telegramLoginStyled = false;
+/**
+ * Adds the default look to the document once: a constructed stylesheet, which
+ * the app's CSP doesn't govern (its style-src may refuse inline styles), else
+ * a <style data-tc-telegram-login> element.
+ */
+function styleTelegramLogin() {
+  if (telegramLoginStyled) return;
+  telegramLoginStyled = true;
+  if (typeof CSSStyleSheet === "function" && "adoptedStyleSheets" in document) {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(TELEGRAM_LOGIN_CSS);
+      document.adoptedStyleSheets = [sheet, ...document.adoptedStyleSheets];
+      return;
+    } catch {}
+  }
+  const style = document.createElement("style");
+  style.setAttribute("data-tc-telegram-login", "");
+  style.textContent = TELEGRAM_LOGIN_CSS;
+  (document.head || document.documentElement).prepend(style);
+}
+
 /** Hears popup sign-ins to this page's app (any window of it); returns a function that stops. */
 function hearSignIns(app, callback) {
   if (typeof BroadcastChannel !== "function") return () => {};
@@ -51665,23 +51695,20 @@ export const signIn = {
   },
   /**
    * The default "Log In with Telegram" button, put in element (replacing what
-   * it holds); returns the button. options: popup, returnTo, text, and
-   * onSignIn(user) for a popup sign-in (default: reload the page). An app
-   * with its own look calls signIn.telegram from its own element instead.
+   * it holds); returns the button. options: popup, returnTo, text, style
+   * (false: no default look, only the classes), and onSignIn(user) for a
+   * popup sign-in (default: reload the page). It sets no inline styles: its
+   * look is a zero-specificity stylesheet on the classes tc-telegram-login and
+   * tc-telegram-login-error, which the page's own CSS overrides.
    */
   telegramButton(element, options = {}) {
+    if (options.style !== false) styleTelegramLogin();
     const button = document.createElement("button");
     button.type = "button";
     button.className = "tc-telegram-login";
     button.textContent = options.text || "Log in with Telegram";
-    Object.assign(button.style, {
-      font: "500 16px system-ui, sans-serif", color: "#fff", background: "#2AABEE", border: "0",
-      borderRadius: "22px", padding: "10px 22px", cursor: "pointer",
-    });
     const note = document.createElement("p");
     note.className = "tc-telegram-login-error";
-    note.style.color = "#c62828";
-    note.style.font = "14px system-ui, sans-serif";
     button.addEventListener("click", () => {
       note.textContent = "";
       button.disabled = true;
@@ -52925,10 +52952,18 @@ export interface SignIn {
   telegram(options?: SignInOptions): Promise<AppUser>;
   /** Hears popup sign-ins to this app ending, in any of its windows. */
   onSignIn(callback: (result: { ok: boolean; message?: string }) => void): Promise<() => void>;
-  /** The default button, in element; onSignIn defaults to reloading the page. */
+  /**
+   * The default button, in element; onSignIn defaults to reloading the page.
+   * Its look has zero specificity: the page's own CSS on its classes wins.
+   */
   telegramButton(
     element: Element,
-    options?: SignInOptions & { text?: string; onSignIn?: (user: AppUser) => void },
+    options?: SignInOptions & {
+      text?: string;
+      /** false: no default look, only the classes tc-telegram-login and tc-telegram-login-error. */
+      style?: boolean;
+      onSignIn?: (user: AppUser) => void;
+    },
   ): HTMLButtonElement;
 }
 
@@ -59382,7 +59417,7 @@ ${RESTARTING_LINE}` });
 \u26A0\uFE0F ${escapeHtml2(live.note)}`;
     await this.#update(live, { html: `${built.html}${note2}`, rows });
   }
-  /** The form: the title, a line per field, a button per field, the action and Cancel. */
+  /** The form: the title, a line per field, a button per field, the action and Cancel (or Close). */
   #form(live) {
     const definition = this.#definition;
     const fields = definition.fields(live.state);
@@ -59413,7 +59448,7 @@ ${RESTARTING_LINE}` });
         ...definition.extraRows?.(live.state) ?? [],
         [
           { text: definition.action.button, run: /* @__PURE__ */ __name((ctx) => ctx.act(), "run") },
-          { text: "\u2716\uFE0F Cancel", run: /* @__PURE__ */ __name((ctx) => ctx.cancel(), "run") }
+          { text: definition.dismiss ?? "\u2716\uFE0F Cancel", run: /* @__PURE__ */ __name((ctx) => ctx.cancel(), "run") }
         ]
       ],
       back: false
@@ -62055,6 +62090,7 @@ ${why} What is in it is lost.`,
 
 <i>Asking the runners\u2026</i>`,
     cancelled: "\u{1F9F9} Clean-up closed: the folders stay.",
+    dismiss: "\u2716\uFE0F Close",
     title: /* @__PURE__ */ __name((state) => `${head2("Clean up")}
 The folders ended spawns left. \u2728 goes at a press; \u26A0\uFE0F and \u2754 ask first.${state.done === void 0 ? "" : `
 
@@ -71789,6 +71825,7 @@ ${secretsLine(deps.pages !== void 0)}`}`,
 
 <i>Looking\u2026</i>`,
     cancelled: "\u{1F464} Closed: the account stays as it is.",
+    dismiss: "\u2716\uFE0F Close",
     title: /* @__PURE__ */ __name((state) => `${head3("Telegram account")}
 The account of yours the envoy logs in to for this bot (docs/envoy.md).${state.done === void 0 ? "" : `
 
@@ -75668,6 +75705,7 @@ function grantsForm(deps) {
   return {
     name: "grants",
     cancelled: "\u{1F511} Grants closed: they stay as they are.",
+    dismiss: "\u2716\uFE0F Close",
     title: /* @__PURE__ */ __name((state) => `${head4("Grants")}
 Who may use model tools without a prompt, and who is denied without one. \u{1F5D1} revokes one at once.${state.done === void 0 ? "" : `
 
@@ -77409,6 +77447,7 @@ function manageBotForm(deps) {
 
 <i>Opening\u2026</i>`,
     cancelled: "\u{1F5C2} Closed.",
+    dismiss: "\u2716\uFE0F Close",
     title: /* @__PURE__ */ __name((state) => {
       const card = state.card;
       const lines = [head5(chatTitle(state))];
@@ -79699,6 +79738,7 @@ ${bots}`,
 
 <i>Asking the custodians\u2026</i>`,
     cancelled: "\u{1F3AB} Plans closed: they stay as they are.",
+    dismiss: "\u2716\uFE0F Close",
     title: /* @__PURE__ */ __name((state) => `${head6("Plans")}
 The plans this bot's runner sessions run on, with their usage.${doneLine(state)}`, "title"),
     fields,
@@ -100319,6 +100359,7 @@ ${name} starts a new conversation${entry === void 0 ? "" : when2(entry)}; it kee
 
 <i>Asking the runners\u2026</i>`,
     cancelled: "\u{1F5C2} Sessions closed: they go on as they are.",
+    dismiss: "\u2716\uFE0F Close",
     title: /* @__PURE__ */ __name((state) => `${head7("Sessions")}${state.done === void 0 ? "" : `
 
 ${state.done}`}`, "title"),
@@ -109013,7 +109054,7 @@ ${done}`).catch((error2) => {
     return lines;
   }, "statusLines");
   const steps = /* @__PURE__ */ __name((status) => [
-    "<b>In @BotFather</b>: open the bot, then <b>Login Widget</b>. Add the callback URL above to the <b>Allowed URLs</b> (\u{1F4CB} copies it), then copy the <b>Client Secret</b> it shows.",
+    "<b>In @BotFather</b>: open the bot, then <b>Login Widget</b>, and press <b>Switch to OpenID Connect Login</b> (it replaces the bot's legacy Login Widget, which teleclaude doesn't use). Under <b>Redirect URIs</b>, <b>Add a Redirect URI</b>: the callback URL above, exactly (\u{1F4CB} copies it). Leave Trusted Origins, Native Login and the signing algorithm (RS256) as they are. Then copy the <b>Client Secret</b> it shows.",
     `Then \u{1F511} below gives you a one-time private page for it: the secret goes to the bot's machine only (${escapeHtml2(
       new URL(status.publicUrl).host
     )}), never through Telegram.`
@@ -109065,6 +109106,7 @@ ${done}`).catch((error2) => {
   return {
     name: "telegram_login",
     cancelled: "\u{1F510} Log In with Telegram: closed, nothing changed.",
+    dismiss: "\u2716\uFE0F Close",
     loading: "\u{1F510} Looking at Log In with Telegram\u2026",
     title: /* @__PURE__ */ __name((state) => `${TITLE}
 People sign in to the apps' pages in a browser with their Telegram account.${state.done === void 0 ? "" : `
