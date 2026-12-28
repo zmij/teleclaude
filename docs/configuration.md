@@ -148,7 +148,7 @@ A bot entry with `remote:` names a switchboard that isn't yours to run.
 
 - **A shared bot**, whose switchboard another OS user runs, has only `remote:` (and optionally `runner:`) in
   your config, no `api-key`: `my_bot: { remote: { socket: /srv/teleclaude/my_bot.sock } }`.
-  `teleclaude join my_bot --socket <path>` writes it; instead of a config, `TELECLAUDE_SOCKET` with
+  `teleclaude join my_bot --socket <path>` writes it (into a config that exists, with a backup); instead of a config, `TELECLAUDE_SOCKET` with
   `TELECLAUDE_BOT` name one. See [Sharing a switchboard](multi-user-and-hosts.md).
 - **A bot whose switchboard runs on another host** names it for ssh instead of a socket, and its
   sessions are **sessions over SSH**, dialling in through the relay:

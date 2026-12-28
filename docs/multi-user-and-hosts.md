@@ -118,10 +118,10 @@ teleclaude share my_bot                        # or: --group <name> --socket <pa
 ```
 
 It checks the group and your membership, makes the folder the group's with the right mode if it is
-yours, and prints:
+yours, and:
 
-- the `share:` lines to add to the bot's section of your config (teleclaude never rewrites your
-  `config.yaml`):
+- sets `share:` in the bot's section of your config, keeping its comments and layout, with a
+  backup (`config.yaml.bak-<time>`) next to it:
 
   ```yaml
   telegram:
@@ -161,7 +161,9 @@ telegram:
     remote: { socket: /srv/teleclaude/my_bot.sock }
 ```
 
-With a config already there, it prints those lines to add. Then it connects and says who the
+With a config already there, it adds them to it, keeping its comments and layout, with a backup
+(`config.yaml.bak-<time>`) next to it; a bot of the user's own by that name is left alone. Then it
+connects and says who the
 switchboard takes them for. Then, in their sessions:
 
 ```text
@@ -252,7 +254,7 @@ On the other machine, as the user whose sessions use the bot, with the plugin in
 teleclaude join my_bot --ssh you@your-host
 ```
 
-It writes (or prints, for a config that exists) the bot's entry:
+It writes the bot's entry (into a config that exists, with a backup):
 
 ```yaml
 telegram:

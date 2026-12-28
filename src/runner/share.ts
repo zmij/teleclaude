@@ -7,9 +7,16 @@ import {
   type Config,
   ConfigError,
   invalidBotError,
+  parseConfig,
   remoteBot,
   withRemoteFromEnv,
 } from "../shared/config.js";
+import {
+  ConfigEditError,
+  documentText,
+  readConfigDocument,
+  writeConfigEdit,
+} from "../shared/config-edit.js";
 import type { StatusResult } from "../shared/protocol.js";
 import {
   DEFAULT_RELAY_COMMAND,
@@ -200,10 +207,16 @@ export async function share(args: ShareArgs, deps: ShareDeps): Promise<number> {
     (bot.share.users ?? []).join(",") === (users ?? []).join(",") &&
     String(bot.share.trusted ?? "") === String(trusted ?? "");
   if (!configured) {
-    todo++;
-    out(`\n→ Add share: to ${bot.configName} in ${deps.configFile}:\n`);
-    out(indent(snippet(bot, { share: wanted })));
-    out("  (merge it into the bot's section: teleclaude does not rewrite your config)");
+    try {
+      const backup = await setBotKey(deps.configFile, bot, "share", wanted);
+      out(`✓ set share: on ${bot.configName} in ${deps.configFile} (backup ${backup})`);
+    } catch (error) {
+      if (!(error instanceof ConfigEditError)) {
+        throw error;
+      }
+      todo++;
+      out(`✗ couldn't set share: on ${bot.configName} in ${deps.configFile}: ${error.message}`);
+    }
   } else {
     out("✓ the config shares the bot (share:)");
   }
@@ -333,15 +346,23 @@ export async function join(
         : existing?.remote?.socket === args.socket;
     if (same) {
       out(`✓ ${deps.configFile} has ${bot.name} as a remote bot`);
-    } else {
-      out(
-        `→ Add ${bot.name} to ${deps.configFile}` +
-          (existing === undefined ? "" : ` (replacing its section there)`) +
-          ":\n",
-      );
-      out(indent(snippet(bot, entry)));
-      out("  (teleclaude does not rewrite your config); then run this again.");
+    } else if (existing !== undefined && existing.remote === undefined) {
+      out(`✗ ${deps.configFile} has ${bot.name} as a bot of your own (with its token).`);
+      out("  Remove its section there first if this user should use the shared one instead.");
       return 1;
+    } else {
+      try {
+        const backup = await setBotKey(deps.configFile, bot, "remote", entry.remote);
+        out(
+          `✓ ${existing === undefined ? "added" : "updated"} ${bot.name} as a remote bot in ${deps.configFile} (backup ${backup})`,
+        );
+      } catch (error) {
+        if (!(error instanceof ConfigEditError)) {
+          throw error;
+        }
+        out(`✗ ${error.message}`);
+        return 1;
+      }
     }
   }
   let user: string | undefined;
@@ -401,6 +422,36 @@ function relayCommandFor(bot: BotConfig, command: string | undefined): string {
   return relayCommand({ destination: "", command: command ?? DEFAULT_RELAY_COMMAND }, bot.name);
 }
 
+/**
+ * Sets one key of a bot's section (`remote:`, `share:`) in the config that exists, carefully:
+ * comments and layout stay, a backup is written first, and the file is put back if the result
+ * doesn't load (src/shared/config-edit.ts). Returns the backup's path.
+ */
+async function setBotKey(
+  file: string,
+  bot: BotConfig,
+  name: "remote" | "share",
+  value: Record<string, unknown>,
+): Promise<string> {
+  const { original, mode, doc } = await readConfigDocument(file);
+  const key = [bot.environment === "test" ? "telegram-test" : "telegram", bot.configName, name];
+  // The key goes as a whole: a remote: of another kind (socket or ssh), share: lists.
+  if (doc.hasIn(key)) {
+    doc.deleteIn(key);
+  }
+  doc.setIn(key, doc.createNode(value));
+  const text = documentText(doc, original);
+  const check = (written: string): void => {
+    try {
+      parseConfig(written, file);
+    } catch (error) {
+      throw new ConfigEditError(`the edited config doesn't load: ${(error as Error).message}`);
+    }
+  };
+  check(text);
+  return writeConfigEdit({ file, original, mode, text, check });
+}
+
 /** A new config file: private, in a private folder. */
 async function writeNewConfig(file: string, text: string): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -412,12 +463,4 @@ async function writeNewConfig(file: string, text: string): Promise<void> {
   } finally {
     await handle.close();
   }
-}
-
-function indent(text: string): string {
-  return text
-    .trimEnd()
-    .split("\n")
-    .map((line) => `    ${line}`)
-    .join("\n");
 }
