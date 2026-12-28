@@ -191,6 +191,7 @@ export class TurnTraces {
  */
 export function tracedSession(session: HarnessSession, traces: TurnTraces): HarnessSession {
   const recap = session.recap;
+  const pass = session.pass;
   return {
     send: (text) => {
       traces.sent();
@@ -206,5 +207,8 @@ export function tracedSession(session: HarnessSession, traces: TurnTraces): Harn
         recap.call(session);
       },
     }),
+    // The gate's answer goes through, or every gated tool call waits for it forever.
+    ...(session.gatesTools !== undefined && { gatesTools: session.gatesTools }),
+    ...(pass !== undefined && { pass: (id: string) => pass.call(session, id) }),
   };
 }
