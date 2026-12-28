@@ -25,6 +25,7 @@ link; and an app can run **sandboxed**, out of the other apps' reach. The design
 - [Opening an app: entry links](#opening-an-app-entry-links)
 - [Opening an app inside Telegram](#opening-an-app-inside-telegram)
   - [App buttons and the menu button](#app-buttons-and-the-menu-button)
+- [Log In with Telegram](#log-in-with-telegram)
 - [Direct links: apps in groups](#direct-links-apps-in-groups)
   - [An app's own direct link](#an-apps-own-direct-link)
 - [Sandboxed apps](#sandboxed-apps)
@@ -129,8 +130,9 @@ command goes.
 
 ## Opening an app: entry links
 
-An app's URL alone opens nothing but a short page saying to ask for a link. People get in through
-an **entry link** the bot sends them:
+An app's URL alone opens nothing but a short page saying to ask for a link (and, where the bot has
+it set up, offering to [log in with Telegram](#log-in-with-telegram)). People get in through an
+**entry link** the bot sends them:
 
 - the session asks with `app_link` (`user_id` defaults to the owner); the switchboard sends a button to
   the person's private chat, or ephemerally in a group when `chat_id` names one. The link **never
@@ -204,6 +206,114 @@ unless it was given one of its own (with `user`; those keep theirs until reset).
   checked when it opens, and someone who may not open it sees the apps they may open instead;
 - `list: true`: the launcher (`<public-url>/_tc/launch`), which lists the apps each person may open;
 - neither: Telegram's default menu (the bot's commands).
+
+## Log In with Telegram
+
+A person who opens an app's address in an ordinary browser, with no entry link and outside
+Telegram, can sign in with their Telegram account
+([#289](https://github.com/zmij/teleclaude/issues/289)). It is Telegram's current login, the
+OpenID Connect flow of [Log In With Telegram](https://core.telegram.org/bots/telegram-login): the
+browser goes to Telegram, the person confirms there (in the Telegram app or on the web), and comes
+back signed in. The older iframe widget (`telegram-widget.js`), which Telegram has archived, is
+not used: it can't be restyled and needs third-party cookies for `oauth.telegram.org`, which many
+browsers block.
+
+**Setup** (the owner, once per bot):
+
+1. In @BotFather, open the bot, then **Login Widget**. Add the allowed URL
+   `<public-url>/_tc/auth/telegram/callback`, for example
+   `https://example.com/tlc/_tc/auth/telegram/callback` (one for every app of the bot). BotFather
+   shows the **Client ID** (the bot's id) and the **Client Secret**.
+2. Save the client secret in a file (`chmod 600`) and point `apps.telegram-login` at it, then
+   restart the switchboard:
+
+```yaml
+telegram:
+  my_bot:
+    apps:
+      public-url: https://example.com/tlc
+      telegram-login:
+        client-secret-file: ~/.config/teleclaude/telegram-login-secret # chmod 600
+```
+
+The switchboard can't ask Telegram whether the URL is registered, so a mistake shows only when
+someone signs in: Telegram refuses the redirect. To test, open an app's address in a private
+browser window (no session), press **Log in with Telegram**, confirm in Telegram, and check that
+the app opens; `logs` show `apps.telegram_login` with the app and your id.
+
+**What happens:**
+
+- `<base-path>/_tc/auth/telegram?app=<id>` starts it: the switchboard remembers the sign-in
+  (state, a PKCE verifier and a nonce, for 10 minutes, as long as an entry link lasts), binds it to
+  the browser with a short `HttpOnly; Secure; SameSite=Lax` cookie that only the callback gets, and
+  sends the browser to Telegram.
+- Telegram sends it back to `<base-path>/_tc/auth/telegram/callback` with a code. The sign-in is
+  taken by its state, once (a replayed callback finds nothing), and only in the browser that
+  started it; the switchboard exchanges the code (with the client secret, server to server) for an
+  ID token and checks it against Telegram's published keys: its signature, the issuer, that it is
+  for this bot, that it hasn't expired (5 minutes of clock skew, as for launch data), the nonce, and
+  the person's Telegram id.
+- **Access is decided as for an entry link**: the app's `access` and the person's access to the
+  bot, app-level access and the app's own lists included. People who may not open the app are
+  refused. An app with `access: any` takes any Telegram user who signs in, as it does from a Mini
+  App launch.
+- The session is the same as an entry link's: a cookie scoped to the app's path,
+  `HttpOnly; Secure; SameSite=Strict`, 24 hours since last use and at most 7 days. A sandboxed app
+  gets its session's page with the token in the fragment, as from an entry link.
+- Sign-ins are limited to 20 a minute per address. The log has the app and the person's id; never
+  the code, the tokens or the client secret.
+
+**The default look.** An app's address without a session shows the switchboard's page: it asks
+for an entry link and, with `telegram-login` set, has a **Log in with Telegram** button. Inside
+Telegram the page signs in with the launch data instead, as before.
+
+**Your own look.** The button is only one user of the client library's `signIn`, which any element
+of yours can call:
+
+```js
+import { signIn } from "/tlc/_tc/sdk/teleclaude.js";
+
+const { telegram } = await signIn.methods(); // whether the bot offers it here
+myButton.onclick = () => signIn.telegram(); // to Telegram and back to this page, signed in
+// or in a popup, staying on the page:
+const user = await signIn.telegram({ popup: true }); // { id, access, standing, firstName, ... }
+```
+
+- `signIn.telegram({ returnTo })` leaves the page and comes back to `returnTo` (a path under the
+  app's mount; default the current page); the promise never settles.
+- `signIn.telegram({ popup: true })` opens Telegram in a window and resolves with the person once
+  they signed in there (the window tells the page over a `BroadcastChannel`, then closes), or
+  rejects with an `AppError`: `unauthorized` (refused, with the reason), `timeout` (nothing back in
+  10 minutes) or `unavailable` (not offered). A blocked popup, or a sandboxed app, falls back to
+  the redirect.
+- `signIn.onSignIn(callback)` hears popup sign-ins to the app ending, in any of its windows.
+- `signIn.telegramButton(element, { popup, returnTo, text, onSignIn })` is the default button
+  (class `tc-telegram-login`; an error goes in the `tc-telegram-login-error` paragraph after it),
+  hidden while the bot doesn't offer the login.
+
+These work without `connect()`, which needs a session. Outside Telegram and without a session,
+`connect()` rejects with `unauthorized`: that is the moment to offer `signIn`.
+
+**Your own sign-in page.** An app (not a public or sandboxed one) can replace the switchboard's
+page with its own in the manifest:
+
+```json
+{
+  "sign-in": { "page": "login.html", "files": ["login.js", "login.css", "img/logo.svg"] }
+}
+```
+
+People without a session then get `page` (with status 401) at any page of the app, and the
+`files` (paths or patterns) it needs; nothing else of the app is served to them. The page loads
+the client library and calls `signIn.telegram()` from its own markup. To sign in from a Mini App
+launch there too, have it call `connect()` inside Telegram (it signs in with the launch data) and
+reload. `"sign-in": { "telegram": false }` keeps Log In with Telegram off for the app: no button,
+and its sign-ins are refused.
+
+**Public apps** serve every visitor without a session; one who signs in is known to the app
+(`user.id` in `whoami`). Nothing is offered by itself: call `signIn` or put the button where you
+want it. A visitor with no access to the bot gets nothing more than an anonymous one, since
+`public` admits only people with access.
 
 ## Direct links: apps in groups
 
@@ -463,6 +573,8 @@ An optional `app.json` in the folder:
 - `images`: `true` lets the app make pictures with `app.images.generate`: see [Images](#images).
 - `server-files`, `send`: the files of the app's server code, and the chats it may post to: see
   [Server code](#server-code).
+- `sign-in`: the app's own sign-in page and its files, or `telegram: false`: see
+  [Log In with Telegram](#log-in-with-telegram).
 
 A publish is refused with every reason listed: unknown fields, a bad id or mount, a missing entry,
 a file outside the folder or a symlink it lists, a refused CSP origin, too many files or bytes, a
@@ -1434,6 +1546,9 @@ const diff = await app.api.call("diff");
 - `ui.ready()` tells Telegram the page is ready (Telegram's `ready()`; nothing outside Telegram).
   `ui.theme()` gives the colours: Telegram's theme inside Telegram, else the system's.
   `ui.onTheme(callback)` calls back when they change, and returns a function that stops it.
+- `signIn` (a separate export, usable before `connect()`): "Log In with Telegram" from any
+  element, by redirect or in a popup, and the default button; see
+  [Log In with Telegram](#log-in-with-telegram).
 - `github(route)` signs the person in to GitHub through a `github-user` route; see
   [GitHub sign-in](#github-sign-in).
 - `images.generate(options)` makes pictures, for apps that declare `"images": true`; see
@@ -1469,6 +1584,10 @@ is.
   exist in plain form only for a request to GitHub, and never reach a page, the session, a model
   or the logs. The client secret is read from its file and never logged. A sign-in completes only
   in the app session that started it (state, PKCE, the session cookie).
+- **Log In with Telegram**: the client secret is read from its file at each sign-in and goes only
+  to Telegram's token endpoint; the code, the ID token and the PKCE verifier stay in the
+  switchboard and are never logged. A sign-in completes once, in the browser that started it, and
+  comes back only to a page of its own app.
 - **Telegram launch data** is checked with a key derived from the bot token, which stays in the
   switchboard; the data itself is never stored or logged, only why it was refused. The session it
   starts keeps where the app was opened from (the chat and topic its link's token names, or the

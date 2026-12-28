@@ -5018,7 +5018,9 @@ const APPS_KEYS = [
   "permanent",
   "links",
   "relay",
+  "telegram-login",
 ];
+const TELEGRAM_LOGIN_KEYS = ["client-secret-file"];
 const RELAY_KEYS = [
   "max-message",
   "rate",
@@ -5281,6 +5283,34 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
     ...(map.links !== undefined &&
       map.links !== null && { links: parseLinksConfig(map.links, `${where}.links`) }),
     relay: parseRelayLimits(map.relay, `${where}.relay`),
+    ...(map["telegram-login"] !== undefined &&
+      map["telegram-login"] !== null && {
+        telegramLogin: parseTelegramLogin(
+          map["telegram-login"],
+          `${where}.telegram-login`,
+          baseDir,
+        ),
+      }),
+  };
+}
+
+/**
+ * `apps.telegram-login`: "Log In with Telegram" on the apps' pages (docs/apps.md#log-in-with-telegram):
+ * the client secret BotFather's Login Widget gives, in a file of its own.
+ */
+function parseTelegramLogin(
+  value: unknown,
+  where: string,
+  baseDir: string | undefined,
+): { clientSecretFile: string } {
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, TELEGRAM_LOGIN_KEYS, where);
+  return {
+    clientSecretFile: resolvePath(
+      map["client-secret-file"],
+      `${where}.client-secret-file`,
+      baseDir,
+    ),
   };
 }
 

@@ -185,6 +185,31 @@ export interface AppSpec {
   serverFiles?: string[];
   /** Chats and topics its server code may post to (`send`), besides the one it was opened from. */
   send?: AppSendTarget[];
+  /** How people without an app session sign in (`sign-in`, docs/apps.md#log-in-with-telegram). */
+  signIn?: AppSignIn;
+}
+
+/**
+ * An app's sign-in (`sign-in` in the manifest): its own page for people without a session
+ * instead of the switchboard's, the files that page needs (served without a session too), and
+ * `telegram: false` to keep "Log In with Telegram" off for this app.
+ */
+export interface AppSignIn {
+  page?: string;
+  files?: string[];
+  telegram?: false;
+}
+
+/** Whether a file is one of the app's sign-in files, served to people without a session. */
+export function isSignInFile(spec: { signIn?: AppSignIn | undefined }, file: string): boolean {
+  const signIn = spec.signIn;
+  if (signIn === undefined) {
+    return false;
+  }
+  return (
+    signIn.page === file ||
+    (signIn.files?.some((pattern) => matchesPattern(pattern, file)) ?? false)
+  );
 }
 
 /** What an app follows of one event source: its targets (every one when absent). */
@@ -232,6 +257,11 @@ export interface AppsConfig {
   links?: OneShotLinksConfig;
   /** The app rooms' relay's limits (`relay:`, docs/configuration.md); defaults when absent. */
   relay?: RelayLimits;
+  /**
+   * "Log In with Telegram" (`telegram-login:`, docs/apps.md#log-in-with-telegram): Telegram's
+   * OpenID Connect flow, with the client secret from BotFather's Login Widget in its file.
+   */
+  telegramLogin?: { clientSecretFile: string };
 }
 
 /** The relay's limits (`apps.relay` in the config; docs/configuration.md). */
@@ -730,6 +760,7 @@ const MANIFEST_KEYS = [
   "images",
   "server-files",
   "send",
+  "sign-in",
 ];
 
 /** What a publish (or a permanent app's config) sets over the manifest. */
@@ -892,6 +923,22 @@ export function parseAppSpec(
     errors.push("the entry can't be a server file: those are never served");
   }
   const follow = parseFollow(map.follow, errors);
+  const signIn = parseSignIn(map["sign-in"], errors);
+  if (signIn?.page !== undefined && isolation === "sandbox") {
+    errors.push("sign-in: a sandboxed app can't have its own sign-in page (its pages run apart)");
+  }
+  if (signIn?.page !== undefined && access === "public") {
+    errors.push("sign-in: a public app's pages are open to everyone; it has no sign-in page");
+  }
+  if (
+    signIn !== undefined &&
+    [signIn.page, ...(signIn.files ?? [])].some(
+      (file) =>
+        file !== undefined && !file.includes("*") && isServerFile({ routes, serverFiles }, file),
+    )
+  ) {
+    errors.push("sign-in: a server file is never served, so it can't be a sign-in file");
+  }
   if (map.images !== undefined && typeof map.images !== "boolean") {
     errors.push("images must be true or false");
   }
@@ -928,7 +975,63 @@ export function parseAppSpec(
     ...(images && { images: true as const }),
     ...(serverFiles !== undefined && { serverFiles }),
     ...(send !== undefined && { send }),
+    ...(signIn !== undefined && { signIn }),
   };
+}
+
+/** `sign-in`: `{page?, files?, telegram?}` (AppSignIn). */
+function parseSignIn(value: unknown, errors: string[]): AppSignIn | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push("sign-in must be an object: {page?, files?, telegram?}");
+    return undefined;
+  }
+  const map = value as Record<string, unknown>;
+  const signIn: AppSignIn = {};
+  for (const key of Object.keys(map)) {
+    if (!["page", "files", "telegram"].includes(key)) {
+      errors.push(`sign-in: unknown field ${key} (page, files, telegram)`);
+    }
+  }
+  if (map.page !== undefined) {
+    if (
+      typeof map.page !== "string" ||
+      checkFilePath(map.page) !== undefined ||
+      !map.page.endsWith(".html")
+    ) {
+      errors.push("sign-in.page must be an .html file of the app");
+    } else {
+      signIn.page = map.page;
+    }
+  }
+  if (map.files !== undefined) {
+    if (
+      !Array.isArray(map.files) ||
+      map.files.length === 0 ||
+      map.files.length > MAX_APP_FILES ||
+      !map.files.every((file) => typeof file === "string")
+    ) {
+      errors.push(`sign-in.files must be a list of 1-${MAX_APP_FILES} relative paths or patterns`);
+    } else {
+      for (const pattern of map.files as string[]) {
+        const why = checkPattern(pattern);
+        if (why !== undefined) {
+          errors.push(`sign-in: ${why}`);
+        }
+      }
+      signIn.files = map.files as string[];
+    }
+  }
+  if (map.telegram !== undefined) {
+    if (typeof map.telegram !== "boolean") {
+      errors.push("sign-in.telegram must be true or false");
+    } else if (!map.telegram) {
+      signIn.telegram = false;
+    }
+  }
+  return signIn;
 }
 
 /**

@@ -75,6 +75,7 @@ import {
 } from "./init-data.js";
 import { Relay, RelayError } from "./relay.js";
 import type { AppButtonTarget } from "./store.js";
+import type { TelegramLogin, TelegramLoginUser } from "./telegram-login.js";
 
 /**
  * Mini Apps (#154): scratch apps sessions publish and permanent apps from
@@ -182,6 +183,11 @@ export interface AppsDeps {
    * bot's key); without it, Mini App launches are refused.
    */
   checkInitData?: (raw: string, now: number) => InitDataCheck;
+  /**
+   * "Log In with Telegram" (telegram-login.ts), when `apps.telegram-login` is set;
+   * without it, the apps' pages offer no such sign-in.
+   */
+  telegramLogin?: TelegramLogin;
   /**
    * Signs sandboxed apps' bearer tokens and file capabilities (app-tokens.ts,
    * from the bot token); without it a random key, so they end with the switchboard.
@@ -1771,6 +1777,62 @@ export class AppsService {
     this.#deps.events.info("apps.entered", "an entry link was used", {
       app: app.id,
       user_id: taken.userId,
+    });
+    return { app, token };
+  }
+
+  /** "Log In with Telegram", when the bot has it set up. */
+  get telegramLogin(): TelegramLogin | undefined {
+    return this.#deps.telegramLogin;
+  }
+
+  /** Whether an app's pages offer "Log In with Telegram" (set up for the bot, not off for the app). */
+  offersTelegramLogin(app: AppRecord): boolean {
+    return this.#deps.telegramLogin !== undefined && app.spec.signIn?.telegram !== false;
+  }
+
+  /**
+   * Signs a person in from "Log In with Telegram" (the ID token is already
+   * verified): access is decided as for an entry link, and the session is the
+   * same kind. The app may have gone, or the person's access, since the
+   * sign-in started.
+   */
+  async signInWithTelegram(
+    appId: string,
+    user: TelegramLoginUser,
+  ): Promise<{ app: AppRecord; token: string } | { status: number; message: string }> {
+    const app = this.#apps.get(appId);
+    if (app === undefined || app.discardedAt !== undefined) {
+      return { status: 410, message: "This app isn't available any more." };
+    }
+    if (!this.offersTelegramLogin(app)) {
+      return { status: 404, message: "This app doesn't offer signing in with Telegram." };
+    }
+    this.noteUser({
+      id: user.userId,
+      ...(user.name !== undefined && { firstName: user.name }),
+      ...(user.username !== undefined && { username: user.username }),
+    });
+    if ((await this.openerAccess(app.spec.access, user.userId)) === undefined) {
+      this.#deps.events.info("apps.telegram_login_refused", "a Telegram sign-in was refused", {
+        app: app.id,
+        user_id: user.userId,
+        reason: "no access",
+      });
+      return { status: 403, message: `You may not open ${app.title}.` };
+    }
+    const token = newToken();
+    const now = this.#now();
+    this.#deps.store.addSession(hashToken(token), {
+      app: app.id,
+      userId: user.userId,
+      createdAt: now,
+      lastAt: now,
+    });
+    this.touch(app);
+    this.#deps.events.info("apps.telegram_login", "a person signed in with Telegram", {
+      app: app.id,
+      user_id: user.userId,
     });
     return { app, token };
   }

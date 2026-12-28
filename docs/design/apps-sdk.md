@@ -326,9 +326,17 @@ and people with app-level access or none get no model calls through an app (`ai_
    from loopback, i.e. the tunnel).
 3. **Telegram launch data** (`initData`), later, section 10: opening the app as a Mini App identifies
    the person with Telegram's signature and gives the same session as an entry link.
-4. **Telegram Login Widget**: a "Log in with Telegram" button on a page. It needs the domain set in
-   BotFather (`/setdomain`, one domain per bot) and shows Telegram's consent page; useful later for a
-   permanent public site with sign-in, not needed for scratch apps.
+4. **Log In with Telegram** (as built, [#289](https://github.com/zmij/teleclaude/issues/289)):
+   Telegram's OpenID Connect flow, not the archived iframe widget (which can't be restyled and
+   needs third-party cookies). The switchboard is the OIDC client (the bot's id is the client id,
+   the secret from BotFather's Login Widget in a file): `/_tc/auth/telegram?app=<id>` starts the
+   code flow with PKCE, state and nonce, bound to the browser by a `SameSite=Lax` cookie scoped to
+   the callback; `/_tc/auth/telegram/callback` takes the flow once, exchanges the code, verifies the
+   ID token against Telegram's JWKS, decides access as for an entry link and sets the same session.
+   The look is the app's: the client library's `signIn.telegram()` (redirect or popup, the popup
+   answering over a `BroadcastChannel` since `Cross-Origin-Opener-Policy` cuts the opener off) works
+   from any element, `signIn.telegramButton` is the default, and the manifest's `sign-in.page`
+   replaces the switchboard's sign-in page. See docs/apps.md#log-in-with-telegram.
 
 **Chosen default:** owner-only apps reached through entry links. Sharing an app is `access` plus an
 `app_link` to each person.
@@ -547,11 +555,12 @@ export function connect(options?: {
 
 Global, under `<base>`:
 
-| Path                     | What                                                                             |
-| ------------------------ | -------------------------------------------------------------------------------- |
-| `/_tc/sdk/teleclaude.js` | the client library (and `.d.ts`)                                                 |
-| `/_tc/enter/<ticket>`    | redeems an entry link: sets the app's session, then navigates to its mount       |
-| `/_tc/launch`            | later: the Telegram launcher, which maps a `startapp` id to its app (section 10) |
+| Path                     | What                                                                              |
+| ------------------------ | --------------------------------------------------------------------------------- |
+| `/_tc/sdk/teleclaude.js` | the client library (and `.d.ts`)                                                  |
+| `/_tc/enter/<ticket>`    | redeems an entry link: sets the app's session, then navigates to its mount        |
+| `/_tc/auth/telegram`     | starts Log In with Telegram (`?app=`, `return`, `popup`); `/callback` finishes it |
+| `/_tc/launch`            | later: the Telegram launcher, which maps a `startapp` id to its app (section 10)  |
 
 Per app, under `<mount>`:
 
