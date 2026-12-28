@@ -354,9 +354,109 @@ Telegram's window and recognisably to the owner as the bot's. The argument:
 
 ## Media
 
-Out of scope: the business reply is text only today, and so is this. A media reply (a photo, a
-voice note) would need the file carried to the envoy and shown to the owner on the notice; it
-follows if the business reply gains media.
+The business reply has files too: the `secretary` request's `reply-media` (the tool's
+`reply_media`; [replies with files](../secretary.md#replies-with-files)) sends the session's files,
+or copies of messages of the owner's private chat with the bot, through chat automation
+(`sendPhoto`, `sendMediaGroup` and so on with `business_connection_id`), by the text reply's
+rules. Out of the window Telegram refuses it with the same `BUSINESS_PEER_USAGE_MISSING`, and today
+the role gets the same `SecretaryError`. The fallback for it follows the text's flow, with the
+same config, checks, press and automatic path; what differs is where the files live until the
+press, how they reach the envoy, and how the owner sees them. Not built, with the rest of this
+design.
+
+### The flow for files
+
+```
+role: secretary reply-media(chat, files | copy[, caption, format][, on-request])
+  switchboard: the reply checks (as the text's) and the files' (1-10, kinds, album, 50 MB)
+  business bot: sendPhoto / sendMediaGroup / ... (business_connection_id)
+    sent                                  -> recorded, the role gets the message ids
+    refused for the window, fallback off  -> SecretaryError, as today
+    refused for the window, fallback on   -> a media draft: the files kept, the owner shown them;
+                                             on-request valid -> envoy-send now, else the press
+```
+
+- **The business bot first,** as for a text: the envoy only after Telegram refused it for the
+  window. A refusal for anything else (a file too large, a wrong kind) stays an error.
+- **One draft for the whole reply:** an album is one draft, one press, one notice; it goes as one
+  album or not at all.
+
+### Keeping the files for the press
+
+The press may come hours later, after the session deleted its files (the tool tells it to, once
+it returns) and after a restart, so a draft keeps its own copies:
+
+- **The session's files** are copied, when the draft is made, into a private folder of the
+  switchboard's (`0700`, under its state directory, one folder per draft). Files of another OS
+  user's session or of another host arrive as uploads, already the switchboard's own copies; they
+  are moved there. The copy is the draft's: what the owner is shown and what goes are the same
+  bytes, and each file's SHA-256 is stored with the draft and checked again before the send (a
+  file that changed or went is "Not sent: the file is gone", without a retry).
+- **A copy from the owner's chat with the bot** is kept by its Bot API file id only: the file is
+  Telegram's, nothing to store. The envoy can't use a Bot API file id, so at the send the
+  switchboard downloads it (`getFile`, Telegram's 20 MB limit for bots) into the draft's folder
+  and hands it on as a session's file. A forward from the owner's own side of that chat
+  (MTProto `messages.forwardMessages` with `drop_author`, no download, no limit) would be better,
+  but needs the owner's message id of it, which is not the bot's in a private chat: an
+  assumption for the live check (step 1). Until then, the download.
+- **Removed when the draft ends** (sent, discarded, expired, superseded) and with the secretary
+  record's retention, whichever comes first; the folder goes with them. The draft table's row
+  keeps the files' names, kinds, sizes and hashes, never their bytes.
+- **Limits:** the business path's 50 MB a file stays the limit (a reply the business bot couldn't
+  take wasn't refused for its size); 10 files.
+
+### The notice with files
+
+The owner sees exactly what goes: the bot posts the draft's files into the owner's private chat
+with the bot first (one file, or the album, with the caption as it would go), then the notice as
+a reply to them: who it is for, why it wasn't sent, and `📨 Send as me` and `✖ Discard`. The
+outcome is edited onto the notice; the posted files stay as the owner's record of what was
+offered (the owner may delete them). Superseding, expiry and the press's checks are the text
+draft's.
+
+### The envoy request for files
+
+`envoy-send` carries `files` instead of `text`: each with its kind, and its caption on the first,
+with the caption's entities (the format's, as the business path sent them; MTProto's
+`MessageEntity` types map one to one); and a `randomId` per file, stored with the draft, so a
+repeated send of an album is refused as a duplicate rather than delivered twice.
+
+- **How the bytes reach the envoy:** the envoy runs as an OS user's process and links to its
+  bots' switchboards as a client. When it runs as the switchboard's user it opens the draft's
+  file by its path, which it may read (checked as `peer-paths.ts` checks a path); otherwise the
+  switchboard streams the contents over the link in chunks, as a session's `upload` does, and the
+  envoy keeps them in a private temporary folder until the send ends. Never a path the envoy
+  can't read.
+- **The upload:** MTProto `upload.saveFilePart` (`upload.saveBigFilePart` past 10 MB), through
+  mtcute's upload; then one `messages.sendMedia` for a single file, or one
+  `messages.sendMultiMedia` for an album (each item uploaded first, through
+  `messages.uploadMedia`, as MTProto albums need). The kinds map to `inputMediaUploadedPhoto`
+  (photo) and `inputMediaUploadedDocument` with the attributes of its kind: video
+  (`documentAttributeVideo`), audio (`documentAttributeAudio`), voice (`documentAttributeAudio`
+  with `voice`), GIF (`documentAttributeAnimated`), sticker (`documentAttributeSticker`),
+  document (the file name only). A user account's own limit (2 GB) is never reached under the
+  business path's 50 MB.
+- **Flood waits** on an upload are answered as for a text (`flood-wait`, a fresh press after it);
+  the envoy doesn't sleep through them. A send whose upload failed halfway sends nothing: the
+  `sendMedia` call comes after every part is up.
+- **`account-send`** answers with every sent message's id (an album's, in order); never the bytes.
+- **Audit:** one entry per send, with the number of files, their kinds and sizes; never names,
+  captions or contents.
+
+### Recording the sent files
+
+As the text's ([recording the sent message](#recording-the-sent-message)): each message of the
+send recorded in `business_messages`, `outgoing`, `byBot`, `via: envoy`, its kind and caption; its
+file kept the way a backfill keeps a file (the envoy account's reference), as the business
+path keeps its Bot API file id.
+
+### Build
+
+A step after the text's ([build steps](#build-steps), step 6): the draft's files and their
+folder, the notice with the files, `files` on `envoy-send` and the envoy's upload and
+`sendMedia`/`sendMultiMedia`, the copy's download, tests with the fake client and a fake
+`TelegramPort`; and in the live check (step 1), an album past the window and whether the owner's
+id of a message in their chat with the bot can be found for a forward.
 
 ## Build steps
 
@@ -380,7 +480,8 @@ follows if the business reply gains media.
 5. **Config and docs:** `secretary.envoy-send` and its runtime setting, `/secretary`, `doctor`;
    [Secretary mode](../secretary.md), [the envoy](../envoy.md), the skill (when to pass
    `on-request`, what "held" means).
-6. **Later, if the owner wants it:** a 🗑 Delete for both button on the "sent" notices (the
+6. **Media drafts:** the files' fallback, as [Media](#media) describes, after the text's.
+7. **Later, if the owner wants it:** a 🗑 Delete for both button on the "sent" notices (the
    envoy's `messages.deleteMessages` with `revoke`, on the owner's press).
 
 ## Open questions

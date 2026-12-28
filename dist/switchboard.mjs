@@ -116,17 +116,17 @@ var require_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    function visit_(key, node, visitor, path34) {
-      const ctrl = callVisitor(key, node, visitor, path34);
+    function visit_(key, node, visitor, path35) {
+      const ctrl = callVisitor(key, node, visitor, path35);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path34, ctrl);
-        return visit_(key, ctrl, visitor, path34);
+        replaceNode(key, path35, ctrl);
+        return visit_(key, ctrl, visitor, path35);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path34 = Object.freeze(path34.concat(node));
+          path35 = Object.freeze(path35.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = visit_(i, node.items[i], visitor, path34);
+            const ci = visit_(i, node.items[i], visitor, path35);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -137,13 +137,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path34 = Object.freeze(path34.concat(node));
-          const ck = visit_("key", node.key, visitor, path34);
+          path35 = Object.freeze(path35.concat(node));
+          const ck = visit_("key", node.key, visitor, path35);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = visit_("value", node.value, visitor, path34);
+          const cv = visit_("value", node.value, visitor, path35);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node, visitor, path34) {
-      const ctrl = await callVisitor(key, node, visitor, path34);
+    async function visitAsync_(key, node, visitor, path35) {
+      const ctrl = await callVisitor(key, node, visitor, path35);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path34, ctrl);
-        return visitAsync_(key, ctrl, visitor, path34);
+        replaceNode(key, path35, ctrl);
+        return visitAsync_(key, ctrl, visitor, path35);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node)) {
-          path34 = Object.freeze(path34.concat(node));
+          path35 = Object.freeze(path35.concat(node));
           for (let i = 0; i < node.items.length; ++i) {
-            const ci = await visitAsync_(i, node.items[i], visitor, path34);
+            const ci = await visitAsync_(i, node.items[i], visitor, path35);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node)) {
-          path34 = Object.freeze(path34.concat(node));
-          const ck = await visitAsync_("key", node.key, visitor, path34);
+          path35 = Object.freeze(path35.concat(node));
+          const ck = await visitAsync_("key", node.key, visitor, path35);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node.key = null;
-          const cv = await visitAsync_("value", node.value, visitor, path34);
+          const cv = await visitAsync_("value", node.value, visitor, path35);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -222,24 +222,24 @@ var require_visit = __commonJS({
       return visitor;
     }
     __name(initVisitor, "initVisitor");
-    function callVisitor(key, node, visitor, path34) {
+    function callVisitor(key, node, visitor, path35) {
       if (typeof visitor === "function")
-        return visitor(key, node, path34);
+        return visitor(key, node, path35);
       if (identity.isMap(node))
-        return visitor.Map?.(key, node, path34);
+        return visitor.Map?.(key, node, path35);
       if (identity.isSeq(node))
-        return visitor.Seq?.(key, node, path34);
+        return visitor.Seq?.(key, node, path35);
       if (identity.isPair(node))
-        return visitor.Pair?.(key, node, path34);
+        return visitor.Pair?.(key, node, path35);
       if (identity.isScalar(node))
-        return visitor.Scalar?.(key, node, path34);
+        return visitor.Scalar?.(key, node, path35);
       if (identity.isAlias(node))
-        return visitor.Alias?.(key, node, path34);
+        return visitor.Alias?.(key, node, path35);
       return void 0;
     }
     __name(callVisitor, "callVisitor");
-    function replaceNode(key, path34, node) {
-      const parent = path34[path34.length - 1];
+    function replaceNode(key, path35, node) {
+      const parent = path35[path35.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node;
       } else if (identity.isPair(parent)) {
@@ -873,10 +873,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path34, value) {
+    function collectionFromPath(schema, path35, value) {
       let v = value;
-      for (let i = path34.length - 1; i >= 0; --i) {
-        const k = path34[i];
+      for (let i = path35.length - 1; i >= 0; --i) {
+        const k = path35[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -896,7 +896,7 @@ var require_Collection = __commonJS({
       });
     }
     __name(collectionFromPath, "collectionFromPath");
-    var isEmptyPath = /* @__PURE__ */ __name((path34) => path34 == null || typeof path34 === "object" && !!path34[Symbol.iterator]().next().done, "isEmptyPath");
+    var isEmptyPath = /* @__PURE__ */ __name((path35) => path35 == null || typeof path35 === "object" && !!path35[Symbol.iterator]().next().done, "isEmptyPath");
     var Collection2 = class extends Node.NodeBase {
       static {
         __name(this, "Collection");
@@ -929,11 +929,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path34, value) {
-        if (isEmptyPath(path34))
+      addIn(path35, value) {
+        if (isEmptyPath(path35))
           this.add(value);
         else {
-          const [key, ...rest] = path34;
+          const [key, ...rest] = path35;
           const node = this.get(key, true);
           if (identity.isCollection(node))
             node.addIn(rest, value);
@@ -947,8 +947,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path34) {
-        const [key, ...rest] = path34;
+      deleteIn(path35) {
+        const [key, ...rest] = path35;
         if (rest.length === 0)
           return this.delete(key);
         const node = this.get(key, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path34, keepScalar) {
-        const [key, ...rest] = path34;
+      getIn(path35, keepScalar) {
+        const [key, ...rest] = path35;
         const node = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node) ? node.value : node;
@@ -981,8 +981,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path34) {
-        const [key, ...rest] = path34;
+      hasIn(path35) {
+        const [key, ...rest] = path35;
         if (rest.length === 0)
           return this.has(key);
         const node = this.get(key, true);
@@ -992,8 +992,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path34, value) {
-        const [key, ...rest] = path34;
+      setIn(path35, value) {
+        const [key, ...rest] = path35;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3570,9 +3570,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path34, value) {
+      addIn(path35, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path34, value);
+          this.contents.addIn(path35, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3647,14 +3647,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path34) {
-        if (Collection2.isEmptyPath(path34)) {
+      deleteIn(path35) {
+        if (Collection2.isEmptyPath(path35)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path34) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path35) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3669,10 +3669,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path34, keepScalar) {
-        if (Collection2.isEmptyPath(path34))
+      getIn(path35, keepScalar) {
+        if (Collection2.isEmptyPath(path35))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path34, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path35, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3683,10 +3683,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path34) {
-        if (Collection2.isEmptyPath(path34))
+      hasIn(path35) {
+        if (Collection2.isEmptyPath(path35))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path34) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path35) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3703,13 +3703,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path34, value) {
-        if (Collection2.isEmptyPath(path34)) {
+      setIn(path35, value) {
+        if (Collection2.isEmptyPath(path35)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path34), value);
+          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path35), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path34, value);
+          this.contents.setIn(path35, value);
         }
       }
       /**
@@ -5722,9 +5722,9 @@ var require_cst_visit = __commonJS({
     visit.BREAK = BREAK;
     visit.SKIP = SKIP;
     visit.REMOVE = REMOVE;
-    visit.itemAtPath = (cst, path34) => {
+    visit.itemAtPath = (cst, path35) => {
       let item = cst;
-      for (const [field2, index] of path34) {
+      for (const [field2, index] of path35) {
         const tok = item?.[field2];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5733,23 +5733,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit.parentCollection = (cst, path34) => {
-      const parent = visit.itemAtPath(cst, path34.slice(0, -1));
-      const field2 = path34[path34.length - 1][0];
+    visit.parentCollection = (cst, path35) => {
+      const parent = visit.itemAtPath(cst, path35.slice(0, -1));
+      const field2 = path35[path35.length - 1][0];
       const coll = parent?.[field2];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path34, item, visitor) {
-      let ctrl = visitor(item, path34);
+    function _visit(path35, item, visitor) {
+      let ctrl = visitor(item, path35);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field2 of ["key", "value"]) {
         const token = item[field2];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path34.concat([[field2, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path35.concat([[field2, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5760,10 +5760,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field2 === "key")
-            ctrl = ctrl(item, path34);
+            ctrl = ctrl(item, path35);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path34) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path35) : ctrl;
     }
     __name(_visit, "_visit");
     exports.visit = visit;
@@ -9102,10 +9102,10 @@ var require_segments = __commonJS({
       const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
       const nodes = buildNodes(segs);
       const graph = buildGraph(nodes, version);
-      const path34 = dijkstra.find_path(graph.map, "start", "end");
+      const path35 = dijkstra.find_path(graph.map, "start", "end");
       const optimizedSegs = [];
-      for (let i = 1; i < path34.length - 1; i++) {
-        optimizedSegs.push(graph.table[path34[i]].node);
+      for (let i = 1; i < path35.length - 1; i++) {
+        optimizedSegs.push(graph.table[path35[i]].node);
       }
       return exports.fromArray(mergeSegments(optimizedSegs));
     }, "fromString");
@@ -11624,7 +11624,7 @@ var require_png2 = __commonJS({
       });
       png.pack();
     }, "renderToBuffer");
-    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path34, qrData, options, cb) {
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path35, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -11635,7 +11635,7 @@ var require_png2 = __commonJS({
         called = true;
         cb.apply(null, args);
       }, "done");
-      const stream = fs.createWriteStream(path34);
+      const stream = fs.createWriteStream(path35);
       stream.on("error", done);
       stream.on("close", done);
       exports.renderToFileStream(stream, qrData, options);
@@ -11698,14 +11698,14 @@ var require_utf8 = __commonJS({
       }
       return output;
     };
-    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path34, qrData, options, cb) {
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path35, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
       }
       const fs = __require("fs");
       const utf8 = exports.render(qrData, options);
-      fs.writeFile(path34, utf8, cb);
+      fs.writeFile(path35, utf8, cb);
     }, "renderToFile");
   }
 });
@@ -11828,7 +11828,7 @@ var require_svg_tag = __commonJS({
     }
     __name(svgCmd, "svgCmd");
     function qrToPath(data, size, margin) {
-      let path34 = "";
+      let path35 = "";
       let moveBy = 0;
       let newRow = false;
       let lineLength = 0;
@@ -11839,19 +11839,19 @@ var require_svg_tag = __commonJS({
         if (data[i]) {
           lineLength++;
           if (!(i > 0 && col > 0 && data[i - 1])) {
-            path34 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            path35 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
             moveBy = 0;
             newRow = false;
           }
           if (!(col + 1 < size && data[i + 1])) {
-            path34 += svgCmd("h", lineLength);
+            path35 += svgCmd("h", lineLength);
             lineLength = 0;
           }
         } else {
           moveBy++;
         }
       }
-      return path34;
+      return path35;
     }
     __name(qrToPath, "qrToPath");
     exports.render = /* @__PURE__ */ __name(function render2(qrData, options, cb) {
@@ -11860,10 +11860,10 @@ var require_svg_tag = __commonJS({
       const data = qrData.modules.data;
       const qrcodesize = size + opts.margin * 2;
       const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
-      const path34 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const path35 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
       const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
       const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
-      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path34 + "</svg>\n";
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path35 + "</svg>\n";
       if (typeof cb === "function") {
         cb(null, svgTag);
       }
@@ -11877,7 +11877,7 @@ var require_svg = __commonJS({
   "node_modules/.pnpm/qrcode@1.5.4/node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
-    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path34, qrData, options, cb) {
+    exports.renderToFile = /* @__PURE__ */ __name(function renderToFile(path35, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -11885,7 +11885,7 @@ var require_svg = __commonJS({
       const fs = __require("fs");
       const svgTag = exports.render(qrData, options);
       const xmlStr = '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svgTag;
-      fs.writeFile(path34, xmlStr, cb);
+      fs.writeFile(path35, xmlStr, cb);
     }, "renderToFile");
   }
 });
@@ -12047,8 +12047,8 @@ var require_server = __commonJS({
       };
     }
     __name(checkParams, "checkParams");
-    function getTypeFromFilename(path34) {
-      return path34.slice((path34.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
+    function getTypeFromFilename(path35) {
+      return path35.slice((path35.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
     }
     __name(getTypeFromFilename, "getTypeFromFilename");
     function getRendererFromType(type) {
@@ -12116,17 +12116,17 @@ var require_server = __commonJS({
       const renderer = getRendererFromType(params.opts.type);
       return render2(renderer.renderToBuffer, text9, params);
     }, "toBuffer");
-    exports.toFile = /* @__PURE__ */ __name(function toFile(path34, text9, opts, cb) {
-      if (typeof path34 !== "string" || !(typeof text9 === "string" || typeof text9 === "object")) {
+    exports.toFile = /* @__PURE__ */ __name(function toFile(path35, text9, opts, cb) {
+      if (typeof path35 !== "string" || !(typeof text9 === "string" || typeof text9 === "object")) {
         throw new Error("Invalid argument");
       }
       if (arguments.length < 3 && !canPromise()) {
         throw new Error("Too few arguments provided");
       }
       const params = checkParams(text9, opts, cb);
-      const type = params.opts.type || getTypeFromFilename(path34);
+      const type = params.opts.type || getTypeFromFilename(path35);
       const renderer = getRendererFromType(type);
-      const renderToFile = renderer.renderToFile.bind(null, path34);
+      const renderToFile = renderer.renderToFile.bind(null, path35);
       return render2(renderToFile, text9, params);
     }, "toFile");
     exports.toFileStream = /* @__PURE__ */ __name(function toFileStream(stream, text9, opts) {
@@ -13770,9 +13770,9 @@ var require_decoder = __commonJS({
       }
       __name(clampTo8bit, "clampTo8bit");
       constructor.prototype = {
-        load: /* @__PURE__ */ __name(function load(path34) {
+        load: /* @__PURE__ */ __name(function load(path35) {
           var xhr = new XMLHttpRequest();
-          xhr.open("GET", path34, true);
+          xhr.open("GET", path35, true);
           xhr.responseType = "arraybuffer";
           xhr.onload = (function() {
             var data = new Uint8Array(xhr.response || xhr.mozResponseArrayBuffer);
@@ -19740,7 +19740,7 @@ var require_abort_controller = __commonJS({
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var eventTargetShim = require_event_target_shim();
-    var AbortSignal = class extends eventTargetShim.EventTarget {
+    var AbortSignal2 = class extends eventTargetShim.EventTarget {
       static {
         __name(this, "AbortSignal");
       }
@@ -19762,9 +19762,9 @@ var require_abort_controller = __commonJS({
         return aborted;
       }
     };
-    eventTargetShim.defineEventAttribute(AbortSignal.prototype, "abort");
+    eventTargetShim.defineEventAttribute(AbortSignal2.prototype, "abort");
     function createAbortSignal() {
-      const signal = Object.create(AbortSignal.prototype);
+      const signal = Object.create(AbortSignal2.prototype);
       eventTargetShim.EventTarget.call(signal);
       abortedFlags.set(signal, false);
       return signal;
@@ -19779,11 +19779,11 @@ var require_abort_controller = __commonJS({
     }
     __name(abortSignal, "abortSignal");
     var abortedFlags = /* @__PURE__ */ new WeakMap();
-    Object.defineProperties(AbortSignal.prototype, {
+    Object.defineProperties(AbortSignal2.prototype, {
       aborted: { enumerable: true }
     });
     if (typeof Symbol === "function" && typeof Symbol.toStringTag === "symbol") {
-      Object.defineProperty(AbortSignal.prototype, Symbol.toStringTag, {
+      Object.defineProperty(AbortSignal2.prototype, Symbol.toStringTag, {
         configurable: true,
         value: "AbortSignal"
       });
@@ -19831,11 +19831,11 @@ var require_abort_controller = __commonJS({
       });
     }
     exports.AbortController = AbortController;
-    exports.AbortSignal = AbortSignal;
+    exports.AbortSignal = AbortSignal2;
     exports.default = AbortController;
     module.exports = AbortController;
     module.exports.AbortController = module.exports["default"] = AbortController;
-    module.exports.AbortSignal = AbortSignal;
+    module.exports.AbortSignal = AbortSignal2;
   }
 });
 
@@ -20857,14 +20857,14 @@ var require_url_state_machine = __commonJS({
     }
     __name(trimTabAndNewline, "trimTabAndNewline");
     function shortenPath(url) {
-      const path34 = url.path;
-      if (path34.length === 0) {
+      const path35 = url.path;
+      if (path35.length === 0) {
         return;
       }
-      if (url.scheme === "file" && path34.length === 1 && isNormalizedWindowsDriveLetter(path34[0])) {
+      if (url.scheme === "file" && path35.length === 1 && isNormalizedWindowsDriveLetter(path35[0])) {
         return;
       }
-      path34.pop();
+      path35.pop();
     }
     __name(shortenPath, "shortenPath");
     function includesCredentials(url) {
@@ -29853,7 +29853,7 @@ var require_mod2 = __commonJS({
 
 // src/switchboard/main.ts
 import { readFileSync as readFileSync9, statSync as statSync3 } from "node:fs";
-import { rm as rm17 } from "node:fs/promises";
+import { rm as rm18 } from "node:fs/promises";
 import { hostname as hostname2 } from "node:os";
 import { fileURLToPath as fileURLToPath4 } from "node:url";
 import { parseArgs } from "node:util";
@@ -30000,10 +30000,10 @@ function isUuid(value) {
   return typeof value === "string" && UUID.test(value);
 }
 __name(isUuid, "isUuid");
-function uuidv7(now = Date.now(), random = randomBytes(10)) {
+function uuidv7(now = Date.now(), random2 = randomBytes(10)) {
   const bytes2 = Buffer.alloc(16);
   bytes2.writeUIntBE(Math.max(0, Math.floor(now)) % 2 ** 48, 0, 6);
-  random.copy(bytes2, 6, 0, 10);
+  random2.copy(bytes2, 6, 0, 10);
   bytes2[6] = 112 | (bytes2[6] ?? 0) & 15;
   bytes2[8] = 128 | (bytes2[8] ?? 0) & 63;
   const hex = bytes2.toString("hex");
@@ -30450,6 +30450,14 @@ function isModelHandler(handler) {
   return MODEL_ROUTE_TYPES.includes(handler.type);
 }
 __name(isModelHandler, "isModelHandler");
+function isSignInFile(spec, file) {
+  const signIn = spec.signIn;
+  if (signIn === void 0) {
+    return false;
+  }
+  return signIn.page === file || (signIn.files?.some((pattern) => matchesPattern(pattern, file)) ?? false);
+}
+__name(isSignInFile, "isSignInFile");
 var DEFAULT_RELAY_LIMITS = {
   // 4x the largest size of the test's matrix (4KiB); 16KiB and 64KiB were measured too.
   maxMessageBytes: 16 * 1024,
@@ -30818,7 +30826,8 @@ var MANIFEST_KEYS = [
   "follow",
   "images",
   "server-files",
-  "send"
+  "send",
+  "sign-in"
 ];
 function parseAppSpec(manifest, overrides, options) {
   const errors = [];
@@ -30929,6 +30938,18 @@ function parseAppSpec(manifest, overrides, options) {
     errors.push("the entry can't be a server file: those are never served");
   }
   const follow = parseFollow(map2.follow, errors);
+  const signIn = parseSignIn(map2["sign-in"], errors);
+  if (signIn?.page !== void 0 && isolation === "sandbox") {
+    errors.push("sign-in: a sandboxed app can't have its own sign-in page (its pages run apart)");
+  }
+  if (signIn?.page !== void 0 && access2 === "public") {
+    errors.push("sign-in: a public app's pages are open to everyone; it has no sign-in page");
+  }
+  if (signIn !== void 0 && [signIn.page, ...signIn.files ?? []].some(
+    (file) => file !== void 0 && !file.includes("*") && isServerFile({ routes, serverFiles }, file)
+  )) {
+    errors.push("sign-in: a server file is never served, so it can't be a sign-in file");
+  }
   if (map2.images !== void 0 && typeof map2.images !== "boolean") {
     errors.push("images must be true or false");
   }
@@ -30960,10 +30981,56 @@ function parseAppSpec(manifest, overrides, options) {
     ...follow !== void 0 && { follow },
     ...images && { images: true },
     ...serverFiles !== void 0 && { serverFiles },
-    ...send !== void 0 && { send }
+    ...send !== void 0 && { send },
+    ...signIn !== void 0 && { signIn }
   };
 }
 __name(parseAppSpec, "parseAppSpec");
+function parseSignIn(value, errors) {
+  if (value === void 0) {
+    return void 0;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    errors.push("sign-in must be an object: {page?, files?, telegram?}");
+    return void 0;
+  }
+  const map2 = value;
+  const signIn = {};
+  for (const key of Object.keys(map2)) {
+    if (!["page", "files", "telegram"].includes(key)) {
+      errors.push(`sign-in: unknown field ${key} (page, files, telegram)`);
+    }
+  }
+  if (map2.page !== void 0) {
+    if (typeof map2.page !== "string" || checkFilePath(map2.page) !== void 0 || !map2.page.endsWith(".html")) {
+      errors.push("sign-in.page must be an .html file of the app");
+    } else {
+      signIn.page = map2.page;
+    }
+  }
+  if (map2.files !== void 0) {
+    if (!Array.isArray(map2.files) || map2.files.length === 0 || map2.files.length > MAX_APP_FILES || !map2.files.every((file) => typeof file === "string")) {
+      errors.push(`sign-in.files must be a list of 1-${MAX_APP_FILES} relative paths or patterns`);
+    } else {
+      for (const pattern of map2.files) {
+        const why = checkPattern(pattern);
+        if (why !== void 0) {
+          errors.push(`sign-in: ${why}`);
+        }
+      }
+      signIn.files = map2.files;
+    }
+  }
+  if (map2.telegram !== void 0) {
+    if (typeof map2.telegram !== "boolean") {
+      errors.push("sign-in.telegram must be true or false");
+    } else if (!map2.telegram) {
+      signIn.telegram = false;
+    }
+  }
+  return signIn;
+}
+__name(parseSignIn, "parseSignIn");
 function isServerFile(spec, file) {
   for (const route2 of Object.values(spec.routes)) {
     if (route2.handler.type === "code" && route2.handler.run === file) {
@@ -35184,6 +35251,7 @@ var SECRETARY_ACTIONS = [
   "chats",
   "history",
   "reply",
+  "reply-media",
   "set",
   "transcribe",
   "draft"
@@ -35863,8 +35931,8 @@ function parseWidgetAction(value) {
   const record4 = value;
   switch (record4.kind) {
     case "create": {
-      const path34 = record4.layoutPath;
-      if (typeof path34 !== "string" || !path34.startsWith("/") || path34.length > 4096) {
+      const path35 = record4.layoutPath;
+      if (typeof path35 !== "string" || !path35.startsWith("/") || path35.length > 4096) {
         throw new WidgetError("layoutPath must be the absolute path of the HTML layout file");
       }
       const width = positiveInt(record4, "width");
@@ -35895,7 +35963,7 @@ function parseWidgetAction(value) {
       const threadId = positiveInt(record4, "threadId");
       return {
         kind: "create",
-        layoutPath: path34,
+        layoutPath: path35,
         ...threadId !== void 0 && { threadId },
         ...width !== void 0 && { width },
         ...height !== void 0 && { height },
@@ -39245,8 +39313,10 @@ var APPS_KEYS = [
   "direct-link",
   "permanent",
   "links",
-  "relay"
+  "relay",
+  "telegram-login"
 ];
+var TELEGRAM_LOGIN_KEYS = ["client-secret-file"];
 var RELAY_KEYS = [
   "max-message",
   "rate",
@@ -39460,10 +39530,29 @@ function parseApps2(value, where, baseDir) {
     ...typeof directLink === "string" && { directLink },
     permanent,
     ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) },
-    relay: parseRelayLimits(map2.relay, `${where}.relay`)
+    relay: parseRelayLimits(map2.relay, `${where}.relay`),
+    ...map2["telegram-login"] !== void 0 && map2["telegram-login"] !== null && {
+      telegramLogin: parseTelegramLogin(
+        map2["telegram-login"],
+        `${where}.telegram-login`,
+        baseDir
+      )
+    }
   };
 }
 __name(parseApps2, "parseApps");
+function parseTelegramLogin(value, where, baseDir) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, TELEGRAM_LOGIN_KEYS, where);
+  return {
+    clientSecretFile: resolvePath(
+      map2["client-secret-file"],
+      `${where}.client-secret-file`,
+      baseDir
+    )
+  };
+}
+__name(parseTelegramLogin, "parseTelegramLogin");
 function checkWebhookListeners(bots, source) {
   const seen = /* @__PURE__ */ new Map();
   for (const bot of bots.values()) {
@@ -40740,11 +40829,11 @@ function parseAdminAction(value) {
     case "set-description":
       return { kind: "set-description", description: text9("description", 0, 255) };
     case "set-photo": {
-      const path34 = text9("path", 1, 4096);
-      if (!path34.startsWith("/")) {
+      const path35 = text9("path", 1, 4096);
+      if (!path35.startsWith("/")) {
         throw new AdminActionError("path must be an absolute path");
       }
-      return { kind: "set-photo", path: path34 };
+      return { kind: "set-photo", path: path35 };
     }
     case "set-permissions":
       return { kind: "set-permissions", permissions: rights("permissions", MEMBER_PERMISSIONS) };
@@ -42189,8 +42278,8 @@ function lifetimeOf(value) {
   return value;
 }
 __name(lifetimeOf, "lifetimeOf");
-function plainAbsolute(path34) {
-  return path34.startsWith("/") && path34.length <= 4096 && !path34.includes("\0") && !path34.split("/").includes("..");
+function plainAbsolute(path35) {
+  return path35.startsWith("/") && path35.length <= 4096 && !path35.includes("\0") && !path35.split("/").includes("..");
 }
 __name(plainAbsolute, "plainAbsolute");
 function parseSpawnSpec(value) {
@@ -42200,11 +42289,11 @@ function parseSpawnSpec(value) {
   if (where.kind === "same" || where.kind === "root") {
     folder = { kind: where.kind };
   } else if (where.kind === "path") {
-    const { path: path34 } = where;
-    if (typeof path34 !== "string" || !plainAbsolute(path34)) {
+    const { path: path35 } = where;
+    if (typeof path35 !== "string" || !plainAbsolute(path35)) {
       throw new Error("folder.path must be an absolute path (no ..)");
     }
-    folder = { kind: "path", path: path34 };
+    folder = { kind: "path", path: path35 };
   } else if (where.kind === "extension") {
     const { extension } = where;
     if (typeof extension !== "string" || !SPAWN_EXTENSION.test(extension)) {
@@ -42558,13 +42647,13 @@ function parseChoicePage(value, limit) {
     const item = record2(value2, "items[]");
     const detail = text6(item.detail, "items[].detail", MAX_CHOICE_TEXT, true);
     const unavailable = text6(item.unavailable, "items[].unavailable", MAX_CHOICE_TEXT, true);
-    const path34 = item.path === void 0 ? void 0 : absolute(item.path, "items[].path");
+    const path35 = item.path === void 0 ? void 0 : absolute(item.path, "items[].path");
     return {
       id: required(item.id, "items[].id", 4096),
       label: required(item.label, "items[].label", MAX_CHOICE_LABEL),
       ...detail !== void 0 && { detail },
       ...unavailable !== void 0 && { unavailable },
-      ...path34 !== void 0 && { path: path34 }
+      ...path35 !== void 0 && { path: path35 }
     };
   });
   return {
@@ -42867,11 +42956,11 @@ __name(optionalInteger, "optionalInteger");
 function parseSource(value) {
   const map2 = object(value, "source");
   if (map2.path !== void 0) {
-    const path34 = text7(map2, "path", MAX_PATH, true);
-    if (!path34.startsWith("/")) {
+    const path35 = text7(map2, "path", MAX_PATH, true);
+    if (!path35.startsWith("/")) {
       throw new Error("source path must be absolute");
     }
-    return { path: path34 };
+    return { path: path35 };
   }
   const messageId = optionalInteger(map2, "messageId");
   if (messageId === void 0 || messageId <= 0) {
@@ -45027,30 +45116,7 @@ function parseRequestKind(record4) {
       };
     }
     case "send-media": {
-      const files = record4.files;
-      if (!Array.isArray(files) || files.length < 1 || files.length > SEND_MEDIA_LIMITS.files) {
-        throw new ProtocolError(`files must list 1 to ${SEND_MEDIA_LIMITS.files} files`);
-      }
-      const parsed = files.map((file) => {
-        if (file === null || typeof file !== "object" || Array.isArray(file)) {
-          throw new ProtocolError("each file must be an object with a path");
-        }
-        const entry = file;
-        const kind = entry.kind;
-        if (kind !== void 0 && !OUTGOING_KINDS.includes(kind)) {
-          throw new ProtocolError(`kind must be one of ${OUTGOING_KINDS.join(", ")}`);
-        }
-        if (entry.path === void 0 === (entry.upload === void 0)) {
-          throw new ProtocolError("each file gives either a path or an upload");
-        }
-        if (entry.upload !== void 0 && (typeof entry.upload !== "string" || !TRANSFER_ID2.test(entry.upload))) {
-          throw new ProtocolError("upload must be an upload id");
-        }
-        return {
-          ...entry.path !== void 0 ? { path: field(entry, "path", SEND_MEDIA_LIMITS.path) } : { upload: entry.upload },
-          ...kind !== void 0 && { kind }
-        };
-      });
+      const parsed = parseOutgoingFiles(record4.files);
       const caption = record4.caption;
       if (caption !== void 0 && (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)) {
         throw new ProtocolError(
@@ -45276,7 +45342,7 @@ function parseRequestKind(record4) {
       const action = record4.action;
       if (typeof action !== "string" || !SECRETARY_ACTIONS.includes(action)) {
         throw new ProtocolError(
-          "action must be connections, chats, history, reply, set, transcribe or draft"
+          "action must be connections, chats, history, reply, reply-media, set, transcribe or draft"
         );
       }
       const chatId3 = optionalInteger3(record4, "chatId");
@@ -45306,8 +45372,32 @@ function parseRequestKind(record4) {
       if (limit !== void 0 && limit < 1) {
         throw new ProtocolError("limit must be a positive integer");
       }
-      if ((action === "history" || action === "reply" || action === "transcribe" || action === "draft") && chatId3 === void 0) {
+      if ((action === "history" || action === "reply" || action === "reply-media" || action === "transcribe" || action === "draft") && chatId3 === void 0) {
         throw new ProtocolError(`${action} needs chatId`);
+      }
+      let media = {};
+      if (action === "reply-media") {
+        if (record4.files === void 0 === (record4.copy === void 0)) {
+          throw new ProtocolError("reply-media needs files or copy (not both)");
+        }
+        const copy = record4.copy;
+        if (copy !== void 0 && (!Array.isArray(copy) || copy.length < 1 || copy.length > SEND_MEDIA_LIMITS.files || !copy.every((value) => Number.isSafeInteger(value) && value > 0))) {
+          throw new ProtocolError(
+            `copy must list 1 to ${SEND_MEDIA_LIMITS.files} message ids of the owner's chat with the bot`
+          );
+        }
+        const caption = record4.caption;
+        if (caption !== void 0 && (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)) {
+          throw new ProtocolError(
+            `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`
+          );
+        }
+        const format = formattingOption(record4).format;
+        media = {
+          ...record4.files !== void 0 ? { files: parseOutgoingFiles(record4.files) } : { copy },
+          ...typeof caption === "string" && caption !== "" && { caption },
+          ...format !== void 0 && { format }
+        };
       }
       const text9 = record4.text;
       if ((action === "reply" || action === "draft") && (typeof text9 !== "string" || text9.trim() === "")) {
@@ -45345,7 +45435,8 @@ function parseRequestKind(record4) {
         ...action === "transcribe" && { messageId },
         ...action === "transcribe" && record4.retry === true && { retry: true },
         ...(action === "reply" || action === "draft") && { text: text9 },
-        ...action === "set" && switches2
+        ...action === "set" && switches2,
+        ...media
       };
     }
     case "contacts": {
@@ -45887,6 +45978,32 @@ var OUTGOING_KINDS = [
   "animation",
   "sticker"
 ];
+function parseOutgoingFiles(files) {
+  if (!Array.isArray(files) || files.length < 1 || files.length > SEND_MEDIA_LIMITS.files) {
+    throw new ProtocolError(`files must list 1 to ${SEND_MEDIA_LIMITS.files} files`);
+  }
+  return files.map((file) => {
+    if (file === null || typeof file !== "object" || Array.isArray(file)) {
+      throw new ProtocolError("each file must be an object with a path");
+    }
+    const entry = file;
+    const kind = entry.kind;
+    if (kind !== void 0 && !OUTGOING_KINDS.includes(kind)) {
+      throw new ProtocolError(`kind must be one of ${OUTGOING_KINDS.join(", ")}`);
+    }
+    if (entry.path === void 0 === (entry.upload === void 0)) {
+      throw new ProtocolError("each file gives either a path or an upload");
+    }
+    if (entry.upload !== void 0 && (typeof entry.upload !== "string" || !TRANSFER_ID2.test(entry.upload))) {
+      throw new ProtocolError("upload must be an upload id");
+    }
+    return {
+      ...entry.path !== void 0 ? { path: field(entry, "path", SEND_MEDIA_LIMITS.path) } : { upload: entry.upload },
+      ...kind !== void 0 && { kind }
+    };
+  });
+}
+__name(parseOutgoingFiles, "parseOutgoingFiles");
 function parseHistoryRange(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ProtocolError("range must be an object");
@@ -47219,9 +47336,9 @@ __name(parseLevel, "parseLevel");
 // src/switchboard/app.ts
 var import_qrcode = __toESM(require_lib(), 1);
 import { existsSync as existsSync6 } from "node:fs";
-import { mkdtemp as mkdtemp5, readFile as readFile16, rm as rm16, stat as stat20 } from "node:fs/promises";
+import { mkdtemp as mkdtemp5, readFile as readFile17, rm as rm17, stat as stat21 } from "node:fs/promises";
 import { homedir as homedir5, tmpdir as tmpdir6 } from "node:os";
-import path33 from "node:path";
+import path34 from "node:path";
 import { monitorEventLoopDelay as monitorEventLoopDelay2 } from "node:perf_hooks";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
@@ -48497,8 +48614,8 @@ var EXTENSION_KINDS = {
   ogg: "voice",
   oga: "voice"
 };
-function kindForPath(path34) {
-  const extension = /\.([a-z0-9]+)$/i.exec(path34)?.[1]?.toLowerCase() ?? "";
+function kindForPath(path35) {
+  const extension = /\.([a-z0-9]+)$/i.exec(path35)?.[1]?.toLowerCase() ?? "";
   return EXTENSION_KINDS[extension] ?? "document";
 }
 __name(kindForPath, "kindForPath");
@@ -51126,7 +51243,7 @@ function bearerOf(header) {
 __name(bearerOf, "bearerOf");
 
 // src/switchboard/apps-http.ts
-import { randomBytes as randomBytes12 } from "node:crypto";
+import { randomBytes as randomBytes13 } from "node:crypto";
 import { readFile as readFile6 } from "node:fs/promises";
 import path15 from "node:path";
 
@@ -51463,6 +51580,130 @@ async function request(url, init, timeoutMs, signal, onAccepted) {
   if (pending && onAccepted) return onAccepted(pending);
   return body;
 }
+
+/** The BroadcastChannel a popup sign-in reports on (the switchboard's callback page posts to it). */
+const SIGN_IN_CHANNEL = "tc-sign-in";
+/** How long a popup sign-in is waited for: as long as the switchboard keeps a started one (10 minutes). */
+const SIGN_IN_WAIT_MS = 10 * 60 * 1000;
+let signInInfo;
+/** The page's app and how a person may sign in to it (<mount>_tc/sign-in, no session needed). */
+function signInMethods() {
+  if (!signInInfo) {
+    signInInfo = (async () => {
+      const probe = await fetch(location.pathname, { method: "HEAD", credentials: "same-origin", cache: "no-store" });
+      const mount = probe.headers.get("x-teleclaude-mount");
+      if (!mount) throw new AppError("not_found", probe.status, "not a teleclaude app page");
+      const info = await request(mount + "_tc/sign-in");
+      return { mount, ...(info || {}) };
+    })();
+    signInInfo.catch(() => { signInInfo = undefined; });
+  }
+  return signInInfo;
+}
+
+/** Hears popup sign-ins to this page's app (any window of it); returns a function that stops. */
+function hearSignIns(app, callback) {
+  if (typeof BroadcastChannel !== "function") return () => {};
+  const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
+  channel.onmessage = (event) => {
+    const data = event.data || {};
+    if (data.app === app) callback(data);
+  };
+  return () => channel.close();
+}
+
+export const signIn = {
+  /** How a person may sign in here: { telegram: boolean }. */
+  async methods() {
+    const info = await signInMethods();
+    return { telegram: Boolean(info.telegram) };
+  },
+  /**
+   * Starts "Log In with Telegram". By default the page goes to Telegram and
+   * comes back to returnTo (default: this page) signed in; the promise never
+   * settles. With popup: true it opens a window instead and resolves with the
+   * person (as whoami says) once they signed in there, or rejects with an
+   * AppError (unauthorized: refused; timeout: never came back). A blocked
+   * popup, or a sandboxed app, falls back to the redirect.
+   */
+  async telegram(options = {}) {
+    const info = await signInMethods();
+    if (!info.telegram) throw new AppError("unavailable", 404, "Log In with Telegram isn't offered here");
+    const url = info.telegram.start + "&return=" + encodeURIComponent(options.returnTo || location.pathname);
+    const popup = options.popup === true && info.telegram.popup && typeof BroadcastChannel === "function";
+    if (!popup) {
+      location.assign(url);
+      return new Promise(() => {});
+    }
+    return new Promise((resolve, reject) => {
+      let stop = () => {};
+      const timer = setTimeout(() => { stop(); reject(new AppError("timeout", 0, "the sign-in didn't come back")); }, SIGN_IN_WAIT_MS);
+      stop = hearSignIns(info.app, (data) => {
+        clearTimeout(timer);
+        stop();
+        if (data.ok) {
+          request(info.mount + "_tc/whoami").then((who) => resolve(who.user), reject);
+        } else {
+          reject(new AppError("unauthorized", 401, data.message || "the sign-in was refused"));
+        }
+      });
+      const opened = window.open(url + "&popup=1", "tc-sign-in", "popup,width=520,height=680");
+      if (!opened) {
+        clearTimeout(timer);
+        stop();
+        location.assign(url);
+      }
+    });
+  },
+  /**
+   * Calls back with { ok, message? } whenever a popup sign-in to this page's
+   * app ends, in any of its windows; resolves to a function that stops.
+   */
+  async onSignIn(callback) {
+    const info = await signInMethods();
+    return hearSignIns(info.app, callback);
+  },
+  /**
+   * The default "Log In with Telegram" button, put in element (replacing what
+   * it holds); returns the button. options: popup, returnTo, text, and
+   * onSignIn(user) for a popup sign-in (default: reload the page). An app
+   * with its own look calls signIn.telegram from its own element instead.
+   */
+  telegramButton(element, options = {}) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tc-telegram-login";
+    button.textContent = options.text || "Log in with Telegram";
+    Object.assign(button.style, {
+      font: "500 16px system-ui, sans-serif", color: "#fff", background: "#2AABEE", border: "0",
+      borderRadius: "22px", padding: "10px 22px", cursor: "pointer",
+    });
+    const note = document.createElement("p");
+    note.className = "tc-telegram-login-error";
+    note.style.color = "#c62828";
+    note.style.font = "14px system-ui, sans-serif";
+    button.addEventListener("click", () => {
+      note.textContent = "";
+      button.disabled = true;
+      signIn.telegram({ popup: options.popup, returnTo: options.returnTo }).then(
+        (user) => {
+          button.disabled = false;
+          if (options.onSignIn) options.onSignIn(user);
+          else location.reload();
+        },
+        (error) => {
+          button.disabled = false;
+          note.textContent = error.message || "Signing in failed.";
+        },
+      );
+    });
+    element.replaceChildren(button, note);
+    // Hidden until it is known that the bot offers it here.
+    button.hidden = true;
+    signInMethods().then((info) => { button.hidden = !info.telegram; }, () => {});
+    return button;
+  },
+};
 
 /** Connects the page to its app: who is asking, the app's version, its routes. */
 export async function connect(options = {}) {
@@ -52666,6 +52907,33 @@ export interface GithubSignIn {
    */
   approve(number: number, sha: string): Promise<{ approved: true; login: string; url?: string }>;
 }
+
+export interface SignInOptions {
+  /** Open Telegram in a popup and resolve with the person, instead of leaving the page. */
+  popup?: boolean;
+  /** A page of the app to come back to (a path under its mount); default: this page. */
+  returnTo?: string;
+}
+
+export interface SignIn {
+  /** How a person may sign in here. */
+  methods(): Promise<{ telegram: boolean }>;
+  /**
+   * Starts "Log In with Telegram": by redirect (never settles), or with popup the
+   * person once signed in; rejects with an AppError (unavailable, unauthorized, timeout).
+   */
+  telegram(options?: SignInOptions): Promise<AppUser>;
+  /** Hears popup sign-ins to this app ending, in any of its windows. */
+  onSignIn(callback: (result: { ok: boolean; message?: string }) => void): Promise<() => void>;
+  /** The default button, in element; onSignIn defaults to reloading the page. */
+  telegramButton(
+    element: Element,
+    options?: SignInOptions & { text?: string; onSignIn?: (user: AppUser) => void },
+  ): HTMLButtonElement;
+}
+
+/** Signing in without a session (docs/apps.md#log-in-with-telegram); works before connect(). */
+export declare const signIn: SignIn;
 
 export declare function connect(options?: {
   reload?: "auto" | "manual";
@@ -54360,6 +54628,8 @@ var AppsService = class {
     __name(this, "AppsService");
   }
   #deps;
+  /** "Log In with Telegram" as it runs now: the start-up one, or a config reload's. */
+  #telegramLogin;
   #now;
   /** Apps by id, discarded ones included, as in the store. */
   #apps = /* @__PURE__ */ new Map();
@@ -54382,6 +54652,7 @@ var AppsService = class {
   #tokenKey;
   constructor(deps) {
     this.#deps = deps;
+    this.#telegramLogin = deps.telegramLogin;
     this.#now = deps.now ?? Date.now;
     this.#tokenKey = deps.tokenKey ?? randomTokenKey();
     this.channels = new AppEvents({
@@ -55682,6 +55953,63 @@ var AppsService = class {
     });
     return { app, token };
   }
+  /** "Log In with Telegram", when the bot has it set up. */
+  get telegramLogin() {
+    return this.#telegramLogin;
+  }
+  /**
+   * Turns "Log In with Telegram" on, replaces it or turns it off (undefined), as a config
+   * reload does (`apps.telegram-login`); sign-ins under way with the one before end there.
+   */
+  setTelegramLogin(login) {
+    this.#telegramLogin = login;
+  }
+  /** Whether an app's pages offer "Log In with Telegram" (set up for the bot, not off for the app). */
+  offersTelegramLogin(app) {
+    return this.#telegramLogin !== void 0 && app.spec.signIn?.telegram !== false;
+  }
+  /**
+   * Signs a person in from "Log In with Telegram" (the ID token is already
+   * verified): access is decided as for an entry link, and the session is the
+   * same kind. The app may have gone, or the person's access, since the
+   * sign-in started.
+   */
+  async signInWithTelegram(appId, user) {
+    const app = this.#apps.get(appId);
+    if (app === void 0 || app.discardedAt !== void 0) {
+      return { status: 410, message: "This app isn't available any more." };
+    }
+    if (!this.offersTelegramLogin(app)) {
+      return { status: 404, message: "This app doesn't offer signing in with Telegram." };
+    }
+    this.noteUser({
+      id: user.userId,
+      ...user.name !== void 0 && { firstName: user.name },
+      ...user.username !== void 0 && { username: user.username }
+    });
+    if (await this.openerAccess(app.spec.access, user.userId) === void 0) {
+      this.#deps.events.info("apps.telegram_login_refused", "a Telegram sign-in was refused", {
+        app: app.id,
+        user_id: user.userId,
+        reason: "no access"
+      });
+      return { status: 403, message: `You may not open ${app.title}.` };
+    }
+    const token = newToken();
+    const now = this.#now();
+    this.#deps.store.addSession(hashToken(token), {
+      app: app.id,
+      userId: user.userId,
+      createdAt: now,
+      lastAt: now
+    });
+    this.touch(app);
+    this.#deps.events.info("apps.telegram_login", "a person signed in with Telegram", {
+      app: app.id,
+      user_id: user.userId
+    });
+    return { app, token };
+  }
   /**
    * Signs a person in from a Telegram Mini App launch (`<mount>_tc/auth`):
    * checks initData's signature and age, binds a link launch's `start_param`
@@ -56134,27 +56462,351 @@ function nameFields(data) {
 }
 __name(nameFields, "nameFields");
 
+// src/switchboard/telegram-login.ts
+import {
+  createHash as createHash7,
+  createPublicKey,
+  randomBytes as randomBytes12,
+  timingSafeEqual as timingSafeEqual3,
+  verify
+} from "node:crypto";
+var TELEGRAM_ISSUER = "https://oauth.telegram.org";
+var TELEGRAM_AUTHORIZE = "https://oauth.telegram.org/auth";
+var TELEGRAM_TOKEN = "https://oauth.telegram.org/token";
+var TELEGRAM_JWKS = "https://oauth.telegram.org/.well-known/jwks.json";
+var TELEGRAM_LOGIN_CALLBACK_PATH = "/_tc/auth/telegram/callback";
+function telegramLoginCallback(publicUrl) {
+  return `${publicUrl}${TELEGRAM_LOGIN_CALLBACK_PATH}`;
+}
+__name(telegramLoginCallback, "telegramLoginCallback");
+var TELEGRAM_SCOPE = "openid profile";
+var LOGIN_FLOW_TTL_MS = TICKET_TTL_MS;
+var MAX_PENDING_LOGINS = 500;
+var LOGIN_FETCH_TIMEOUT_MS = 15e3;
+var ALGORITHMS = {
+  RS256: { kty: "RSA", hash: "sha256", p1363: false },
+  ES256: { kty: "EC", crv: "P-256", hash: "sha256", p1363: true },
+  ES256K: { kty: "EC", crv: "secp256k1", hash: "sha256", p1363: true },
+  EdDSA: { kty: "OKP", crv: "Ed25519", hash: null, p1363: false }
+};
+var TelegramLogin = class {
+  static {
+    __name(this, "TelegramLogin");
+  }
+  #deps;
+  #pending = /* @__PURE__ */ new Map();
+  #keys;
+  #loading;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  get redirectUri() {
+    return this.#deps.redirectUri;
+  }
+  /**
+   * Starts a sign-in: the URL to send the browser to, and the binding the
+   * browser keeps (a cookie) for the callback to show it is the same browser.
+   */
+  start(target) {
+    const now = this.#deps.now();
+    for (const [state2, pending3] of this.#pending) {
+      if (pending3.expiresAt <= now) {
+        this.#pending.delete(state2);
+      }
+    }
+    while (this.#pending.size >= MAX_PENDING_LOGINS) {
+      const oldest = this.#pending.keys().next().value;
+      if (oldest === void 0) {
+        break;
+      }
+      this.#pending.delete(oldest);
+    }
+    const state = random();
+    const verifier = random();
+    const nonce = random();
+    const binding = random();
+    this.#pending.set(state, {
+      target,
+      verifier,
+      nonce,
+      binding,
+      expiresAt: now + LOGIN_FLOW_TTL_MS
+    });
+    const url = new URL(TELEGRAM_AUTHORIZE);
+    url.search = new URLSearchParams({
+      client_id: this.#deps.clientId,
+      redirect_uri: this.#deps.redirectUri,
+      response_type: "code",
+      scope: TELEGRAM_SCOPE,
+      state,
+      nonce,
+      code_challenge: createHash7("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256"
+    }).toString();
+    return { url: url.toString(), state, binding };
+  }
+  /**
+   * Finishes a sign-in: takes the flow (once), checks the browser's binding,
+   * exchanges the code and verifies the ID token.
+   */
+  async finish(params) {
+    const pending3 = this.#pending.get(params.state);
+    if (pending3 === void 0) {
+      return { ok: false, reason: "unknown or used state" };
+    }
+    this.#pending.delete(params.state);
+    const target = pending3.target;
+    if (pending3.expiresAt <= this.#deps.now()) {
+      return { ok: false, reason: "expired", target };
+    }
+    if (params.binding === void 0 || !sameText(params.binding, pending3.binding)) {
+      return { ok: false, reason: "another browser", target };
+    }
+    if (params.error !== void 0) {
+      return { ok: false, reason: `Telegram said ${shortCode(params.error)}`, target };
+    }
+    if (params.code === void 0 || params.code === "" || params.code.length > 2048) {
+      return { ok: false, reason: "no code", target };
+    }
+    let idToken;
+    try {
+      idToken = await this.#exchange(params.code, pending3.verifier);
+    } catch (error2) {
+      return { ok: false, reason: error2.message, target };
+    }
+    let keys;
+    try {
+      keys = await this.#jwks(kidOf(idToken));
+    } catch (error2) {
+      return { ok: false, reason: `keys: ${error2.message}`, target };
+    }
+    const checked = checkIdToken(idToken, keys, {
+      clientId: this.#deps.clientId,
+      nonce: pending3.nonce,
+      nowMs: this.#deps.now()
+    });
+    return checked.ok ? { ok: true, target, user: checked.user } : { ...checked, target };
+  }
+  async #exchange(code6, verifier) {
+    const secret = await this.#deps.clientSecret();
+    const fetcher = this.#deps.fetch ?? fetch;
+    const credentials = Buffer.from(`${this.#deps.clientId}:${secret.reveal()}`).toString("base64");
+    let response;
+    try {
+      response = await fetcher(TELEGRAM_TOKEN, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(LOGIN_FETCH_TIMEOUT_MS),
+        headers: {
+          authorization: `Basic ${credentials}`,
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json"
+        },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: code6,
+          redirect_uri: this.#deps.redirectUri,
+          client_id: this.#deps.clientId,
+          code_verifier: verifier
+        }).toString()
+      });
+    } catch (error2) {
+      throw new Error(`the token endpoint didn't answer (${error2.name})`);
+    }
+    const body = await response.json().catch(() => void 0);
+    if (!response.ok) {
+      const code7 = typeof body?.error === "string" ? ` (${shortCode(body.error)})` : "";
+      throw new Error(`the token endpoint answered ${response.status}${code7}`);
+    }
+    const idToken = body?.id_token;
+    if (typeof idToken !== "string" || idToken === "") {
+      throw new Error("no id_token in the token endpoint's answer");
+    }
+    return idToken;
+  }
+  /** Telegram's signing keys by kid; fetched again when a token names one not known yet. */
+  async #jwks(kid) {
+    if (this.#keys !== void 0 && (kid === void 0 || this.#keys.has(kid))) {
+      return this.#keys;
+    }
+    this.#loading ??= this.#loadKeys().finally(() => {
+      this.#loading = void 0;
+    });
+    this.#keys = await this.#loading;
+    return this.#keys;
+  }
+  async #loadKeys() {
+    const fetcher = this.#deps.fetch ?? fetch;
+    let response;
+    try {
+      response = await fetcher(TELEGRAM_JWKS, {
+        redirect: "error",
+        signal: AbortSignal.timeout(LOGIN_FETCH_TIMEOUT_MS),
+        headers: { accept: "application/json" }
+      });
+    } catch (error2) {
+      throw new Error(`Telegram's keys didn't come (${error2.name})`);
+    }
+    if (!response.ok) {
+      throw new Error(`Telegram's keys answered ${response.status}`);
+    }
+    return keysOf(await response.json().catch(() => void 0));
+  }
+};
+function keysOf(document2) {
+  const list3 = document2?.keys;
+  if (!Array.isArray(list3)) {
+    throw new Error("not a key set");
+  }
+  const keys = /* @__PURE__ */ new Map();
+  list3.forEach((key, index) => {
+    if (key !== null && typeof key === "object") {
+      const kid = key.kid;
+      keys.set(typeof kid === "string" ? kid : `#${index}`, key);
+    }
+  });
+  return keys;
+}
+__name(keysOf, "keysOf");
+function checkIdToken(token, keys, expect) {
+  const parts = token.split(".");
+  if (parts.length !== 3 || token.length > 16384) {
+    return { ok: false, reason: "not a JWT" };
+  }
+  const [head9, payload, signature] = parts;
+  const header = jsonPart(head9);
+  const claims = jsonPart(payload);
+  if (header === void 0 || claims === void 0) {
+    return { ok: false, reason: "not a JWT" };
+  }
+  const alg = header.alg;
+  const spec = typeof alg === "string" ? ALGORITHMS[alg] : void 0;
+  if (spec === void 0) {
+    return { ok: false, reason: `algorithm ${String(alg)} not accepted` };
+  }
+  const kid = typeof header.kid === "string" ? header.kid : void 0;
+  const candidates2 = kid !== void 0 ? [keys.get(kid)].filter((key2) => key2 !== void 0) : [...keys.values()].filter((key2) => key2.kty === spec.kty && (key2.alg ?? alg) === alg);
+  const jwk = candidates2[0];
+  if (jwk === void 0 || candidates2.length > 1) {
+    return { ok: false, reason: "no key for the token" };
+  }
+  if (jwk.kty !== spec.kty || jwk.alg !== void 0 && jwk.alg !== alg) {
+    return { ok: false, reason: "the key doesn't match the algorithm" };
+  }
+  if (spec.crv !== void 0 && jwk.crv !== spec.crv) {
+    return { ok: false, reason: "the key doesn't match the algorithm" };
+  }
+  let key;
+  try {
+    key = createPublicKey({ key: jwk, format: "jwk" });
+  } catch {
+    return { ok: false, reason: "an unusable key" };
+  }
+  let valid = false;
+  try {
+    valid = verify(
+      spec.hash,
+      Buffer.from(`${head9}.${payload}`),
+      spec.p1363 ? { key, dsaEncoding: "ieee-p1363" } : key,
+      Buffer.from(signature, "base64url")
+    );
+  } catch {
+    valid = false;
+  }
+  if (!valid) {
+    return { ok: false, reason: "bad signature" };
+  }
+  if (claims.iss !== TELEGRAM_ISSUER) {
+    return { ok: false, reason: "another issuer" };
+  }
+  const aud = claims.aud;
+  const audiences = Array.isArray(aud) ? aud : [aud];
+  if (!audiences.some((one) => String(one) === expect.clientId)) {
+    return { ok: false, reason: "for another client" };
+  }
+  const now = Math.floor(expect.nowMs / 1e3);
+  const exp = claims.exp;
+  if (typeof exp !== "number" || exp + INIT_DATA_MAX_SKEW_S <= now) {
+    return { ok: false, reason: "expired" };
+  }
+  const iat = claims.iat;
+  if (typeof iat !== "number" || iat - now > INIT_DATA_MAX_SKEW_S) {
+    return { ok: false, reason: "from the future" };
+  }
+  if (claims.nonce !== void 0 && claims.nonce !== expect.nonce) {
+    return { ok: false, reason: "another nonce" };
+  }
+  const id = claims.id;
+  const userId = typeof id === "number" ? id : typeof id === "string" && /^\d{1,16}$/.test(id) ? Number(id) : NaN;
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    return { ok: false, reason: "no Telegram user id" };
+  }
+  const name = displayText2(claims.name);
+  const username = displayText2(claims.preferred_username);
+  return {
+    ok: true,
+    user: {
+      userId,
+      ...name !== void 0 && { name },
+      ...username !== void 0 && { username }
+    }
+  };
+}
+__name(checkIdToken, "checkIdToken");
+function jsonPart(part2) {
+  try {
+    const value = JSON.parse(Buffer.from(part2, "base64url").toString("utf8"));
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+__name(jsonPart, "jsonPart");
+function kidOf(token) {
+  const header = jsonPart(token.split(".")[0] ?? "");
+  return typeof header?.kid === "string" ? header.kid : void 0;
+}
+__name(kidOf, "kidOf");
+function random() {
+  return randomBytes12(32).toString("base64url");
+}
+__name(random, "random");
+function sameText(a, b) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual3(left, right);
+}
+__name(sameText, "sameText");
+function shortCode(text9) {
+  return /^[A-Za-z0-9_.-]{1,64}$/.test(text9) ? text9 : "an error";
+}
+__name(shortCode, "shortCode");
+function displayText2(value) {
+  return typeof value === "string" && value !== "" && value.length <= 256 ? value : void 0;
+}
+__name(displayText2, "displayText");
+
 // src/switchboard/webhook-server.ts
 import { createServer } from "node:http";
 
 // src/switchboard/http-routes.ts
 import { Transform } from "node:stream";
 var CORE_PREFIX = "/_tc/";
-function routeProblem(path34, owner) {
-  if (!path34.startsWith("/") || path34.includes("..") || path34.includes("//") || path34.length > 200) {
-    return `a route's path starts with / and has no empty or .. segments (${path34})`;
+function routeProblem(path35, owner) {
+  if (!path35.startsWith("/") || path35.includes("..") || path35.includes("//") || path35.length > 200) {
+    return `a route's path starts with / and has no empty or .. segments (${path35})`;
   }
-  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(path34)) {
-    return `a route's path is made of A-Z, a-z, 0-9, ., _, ~ and - segments (${path34})`;
+  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(path35)) {
+    return `a route's path is made of A-Z, a-z, 0-9, ., _, ~ and - segments (${path35})`;
   }
   if (owner === "core") {
     return void 0;
   }
-  if (path34 === HEALTH_PATH || path34 === "/_tc" || path34.startsWith(CORE_PREFIX)) {
-    return `${path34} is teleclaude's own (/health and /_tc/ are reserved)`;
+  if (path35 === HEALTH_PATH || path35 === "/_tc" || path35.startsWith(CORE_PREFIX)) {
+    return `${path35} is teleclaude's own (/health and /_tc/ are reserved)`;
   }
-  if (path34 === TELEGRAM_WEBHOOK_PATH) {
-    return `${path34} is teleclaude's own: Telegram delivers the bot's updates there`;
+  if (path35 === TELEGRAM_WEBHOOK_PATH) {
+    return `${path35} is teleclaude's own: Telegram delivers the bot's updates there`;
   }
   return void 0;
 }
@@ -56184,8 +56836,8 @@ var HttpRoutes = class {
     this.#routes.set(definition.path, { owner, definition });
   }
   /** Removes a route (an extension turned off). */
-  remove(path34) {
-    this.#routes.delete(path34);
+  remove(path35) {
+    this.#routes.delete(path35);
   }
   /** The route at a path under the base path: exact, else one segment under one that takes them. */
   match(subPath) {
@@ -56281,8 +56933,8 @@ var WebhookServer = class {
       socket.on("error", () => {
       });
       const base = this.#deps.config.basePath;
-      const path34 = (req.url ?? "/").split("?")[0] ?? "/";
-      const taken = path34.startsWith(base) && this.#deps.upgrade?.(req, socket, head9, path34.slice(base.length));
+      const path35 = (req.url ?? "/").split("?")[0] ?? "/";
+      const taken = path35.startsWith(base) && this.#deps.upgrade?.(req, socket, head9, path35.slice(base.length));
       if (taken !== true) {
         socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       }
@@ -56335,14 +56987,14 @@ var WebhookServer = class {
   }
   async #handle(req, res) {
     const base = this.#deps.config.basePath;
-    const path34 = (req.url ?? "/").split("?")[0] ?? "/";
-    if (path34 === `${base}${HEALTH_PATH}`) {
+    const path35 = (req.url ?? "/").split("?")[0] ?? "/";
+    if (path35 === `${base}${HEALTH_PATH}`) {
       answer(res, req.method === "GET" || req.method === "HEAD" ? 200 : 405, "ok");
       return;
     }
     const apps2 = this.#deps.apps;
-    const sub = path34.slice(base.length);
-    const route2 = path34.startsWith(base) ? this.#deps.routes?.match(sub) : void 0;
+    const sub = path35.slice(base.length);
+    const route2 = path35.startsWith(base) ? this.#deps.routes?.match(sub) : void 0;
     if (route2 !== void 0) {
       if (route2.body === "stream") {
         await this.#stream(req, res, route2, sub);
@@ -56351,13 +57003,13 @@ var WebhookServer = class {
       }
       return;
     }
-    const held = path34.startsWith(base) && this.#deps.appHolds?.(sub) === true;
-    const endpoint = path34.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : void 0;
+    const held = path35.startsWith(base) && this.#deps.appHolds?.(sub) === true;
+    const endpoint = path35.startsWith(base) && !held ? this.#deps.endpoint?.(sub) : void 0;
     if (endpoint !== void 0) {
       await this.#endpoint(req, res, endpoint, sub);
       return;
     }
-    if (apps2 !== void 0 && path34.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/")) {
+    if (apps2 !== void 0 && path35.startsWith(base) && sub.startsWith("/") && !sub.startsWith("/webhooks/")) {
       stall(req, this.#deps.idleMs ?? STREAM_IDLE_MS);
       if (await apps2(req, res, sub)) {
         return;
@@ -56546,6 +57198,8 @@ var TELEGRAM_SCRIPT = "https://telegram.org/js/telegram-web-app.js";
 var PUBLIC_REQUESTS_PER_MINUTE = 600;
 var REQUEST_PATH = /^(\/[A-Za-z0-9._~-]+)*\/?$/;
 var TICKET = /^[A-Za-z0-9_-]{43}$/;
+var LOGIN_STATE = /^[A-Za-z0-9_-]{43}$/;
+var SIGN_IN_CHANNEL = "tc-sign-in";
 var PREFLIGHT = {
   "access-control-allow-methods": "GET, HEAD, POST, PUT, DELETE",
   "access-control-allow-headers": "authorization, content-type, x-teleclaude, last-event-id, accept",
@@ -56654,6 +57308,14 @@ var AppsHttp = class {
       await this.#enter(req, res, rest.slice("enter/".length));
       return;
     }
+    if (rest === "auth/telegram") {
+      this.#telegramLoginStart(req, res);
+      return;
+    }
+    if (rest === "auth/telegram/callback") {
+      await this.#telegramLoginCallback(req, res);
+      return;
+    }
     if (rest === "launch") {
       await this.#directLaunch(req, res);
       return;
@@ -56687,7 +57349,7 @@ var AppsHttp = class {
         page(res, 404, "Mini App launches are not set up for this bot.");
         return;
       }
-      const nonce = randomBytes12(16).toString("base64");
+      const nonce = randomBytes13(16).toString("base64");
       const script = `<script nonce="${nonce}">(function(){var tg=window.Telegram&&window.Telegram.WebApp;if(tg){try{tg.ready();}catch(e){}}var p=document.getElementById("m"),l=document.getElementById("l");var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m){p.textContent="Open this from a link in Telegram.";return;}var data=decodeURIComponent(m[1]);function go(app){p.textContent="Opening\u2026";l.textContent="";fetch(${JSON.stringify(base)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify(app?{initData:data,app:app}:{initData:data})}).then(function(r){return r.json().then(function(b){if(r.ok&&b&&typeof b.url==="string"){location.replace(b.url+(b.token?(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token):location.hash));}else if(r.ok&&b&&Array.isArray(b.choose)){choose(b.choose);}else{p.textContent=(b&&b.error&&b.error.message)||"Opening the app failed.";}});}).catch(function(){p.textContent="Opening the app failed; try again.";});}function choose(apps){if(!apps.length){p.textContent="Nothing to open here yet.";return;}p.textContent="Open an app:";apps.forEach(function(a){var b=document.createElement("button");b.textContent=a.title;b.onclick=function(){go(a.id);};var i=document.createElement("li");i.appendChild(b);l.appendChild(i);});}go();})();</script>`;
       const inset = /* @__PURE__ */ __name((side, fallback) => `calc(var(--tg-safe-area-inset-${side},${fallback}) + var(--tg-content-safe-area-inset-${side},0px) + 1em)`, "inset");
       const style = `body{margin:0;font:16px system-ui,sans-serif;padding:${inset("top", "env(safe-area-inset-top,0px)")} ${inset("right", "0px")} ${inset("bottom", "env(safe-area-inset-bottom,0px)")} ${inset("left", "0px")};background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#000)}ul{list-style:none;margin:0;padding:0}button{display:block;width:100%;margin:.4em 0;padding:.8em;font:inherit;border:0;border-radius:8px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}`;
@@ -56771,6 +57433,151 @@ var AppsHttp = class {
       }
     );
   }
+  /**
+   * `/_tc/auth/telegram?app=<id>[&return=<path>][&popup=1]`: starts "Log In
+   * with Telegram" for an app. Remembers the flow, binds it to this browser
+   * with a short cookie (SameSite=Lax, so it comes back with Telegram's
+   * top-level redirect to the callback, and only there), and sends the browser
+   * to Telegram. `return` is a page of the app to come back to; `popup` makes
+   * the callback tell the page that opened the window instead (not for
+   * sandboxed apps, whose token never goes to other pages).
+   */
+  #telegramLoginStart(req, res) {
+    const login = this.#apps.telegramLogin;
+    if (req.method !== "GET") {
+      plain(res, 405, "GET only");
+      return;
+    }
+    if (login === void 0) {
+      page(res, 404, "Log In with Telegram isn't set up for this bot.");
+      return;
+    }
+    const query = queryOf(req);
+    const app = this.#apps.live().find((candidate) => candidate.id === query.get("app"));
+    if (app === void 0 || !this.#apps.offersTelegramLogin(app)) {
+      page(res, 404, "There is no such app to sign in to (any more).");
+      return;
+    }
+    const wait = this.#limit("telegram-login", req, { access: "public" }, AUTH_RATE);
+    if (wait !== void 0) {
+      page(res, 429, `Too many sign-ins; try again in ${wait} s.`, { "retry-after": String(wait) });
+      return;
+    }
+    const mount = `${this.#apps.basePath}${app.mount}`;
+    const asked = query.get("return");
+    const returnTo = asked?.startsWith(mount) && REQUEST_PATH.test(asked) && !asked.split("/").some((part2) => part2 === "." || part2 === "..") ? asked : void 0;
+    const popup = query.get("popup") === "1" && app.spec.isolation !== "sandbox";
+    const started = login.start({
+      app: app.id,
+      ...returnTo !== void 0 && { returnTo },
+      popup
+    });
+    res.writeHead(302, {
+      location: started.url,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "set-cookie": `${loginCookie(started.state)}=${started.binding}; Path=${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram/callback; Max-Age=${Math.floor(LOGIN_FLOW_TTL_MS / 1e3)}; HttpOnly; Secure; SameSite=Lax`
+    });
+    res.end();
+  }
+  /**
+   * `/_tc/auth/telegram/callback`: where Telegram sends the browser back with
+   * the code. The flow is taken by its state (once) and must have started in
+   * this browser (its cookie); the code is exchanged and the ID token checked
+   * (telegram-login.ts); access is decided as for an entry link. A small page
+   * then sets the app session (as `enter` does) and goes to the app, or, for a
+   * popup, tells the page that opened it and closes. Codes, tokens and the
+   * client secret are never logged.
+   */
+  async #telegramLoginCallback(req, res) {
+    const login = this.#apps.telegramLogin;
+    if (req.method !== "GET") {
+      plain(res, 405, "GET only");
+      return;
+    }
+    if (login === void 0) {
+      page(res, 404, "Log In with Telegram isn't set up for this bot.");
+      return;
+    }
+    const wait = this.#limit("telegram-login", req, { access: "public" }, AUTH_RATE);
+    if (wait !== void 0) {
+      page(res, 429, `Too many sign-ins; try again in ${wait} s.`, { "retry-after": String(wait) });
+      return;
+    }
+    const query = queryOf(req);
+    const state = query.get("state") ?? "";
+    if (!LOGIN_STATE.test(state)) {
+      page(res, 400, "This sign-in link is broken. Start signing in again.");
+      return;
+    }
+    const cookieName = loginCookie(state);
+    const clear = `${cookieName}=; Path=${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+    const finished = await login.finish({
+      state,
+      code: query.get("code") ?? void 0,
+      error: query.get("error") ?? void 0,
+      binding: cookie(req, cookieName)
+    });
+    if (!finished.ok) {
+      this.#apps.events.info("apps.telegram_login_refused", "a Telegram sign-in was refused", {
+        ...finished.target !== void 0 && { app: finished.target.app },
+        reason: finished.reason
+      });
+      const message = finished.reason === "another browser" ? "This sign-in was started in another browser, or the browser didn't keep its cookie. Start signing in again." : finished.reason === "unknown or used state" || finished.reason === "expired" ? "This sign-in has expired or was already used. Start signing in again." : "Signing in with Telegram failed. Start signing in again.";
+      this.#signInPage(res, 401, { message, clear, popup: finished.target?.popup === true });
+      return;
+    }
+    const { target, user } = finished;
+    const outcome = await this.#apps.signInWithTelegram(target.app, user);
+    if ("status" in outcome) {
+      this.#signInPage(res, outcome.status, {
+        message: outcome.message,
+        clear,
+        popup: target.popup,
+        app: target.app
+      });
+      return;
+    }
+    const { app, token } = outcome;
+    const mount = `${this.#apps.basePath}${app.mount}`;
+    if (app.spec.isolation === "sandbox") {
+      const hash = hashToken(token);
+      const to = `${this.#apps.sandboxPage(app, hash)}#tc_token=${this.#apps.bearer(app, hash).token}`;
+      this.#signInPage(res, 200, { message: `Opening ${app.title}\u2026`, clear, to });
+      return;
+    }
+    this.#signInPage(res, 200, {
+      message: target.popup ? "Signed in. You can close this window." : `Opening ${app.title}\u2026`,
+      clear,
+      popup: target.popup,
+      app: app.id,
+      ok: true,
+      ...!target.popup && { to: target.returnTo ?? mount },
+      session: `tc_${app.id}=${token}; Path=${mount}; Max-Age=${Math.floor(SESSION_MAX_MS / 1e3)}; HttpOnly; Secure; SameSite=Strict`
+    });
+  }
+  /**
+   * The callback's answer: a small page that sets the cookies, then goes on
+   * (`to`, with location.replace, so the callback's address leaves the
+   * history) or, for a popup, tells the page that opened it over a
+   * BroadcastChannel (the opener may be cut off by Cross-Origin-Opener-Policy)
+   * and closes.
+   */
+  #signInPage(res, status, options) {
+    const nonce = randomBytes13(16).toString("base64");
+    const script = options.popup ? `try{var c=new BroadcastChannel(${JSON.stringify(SIGN_IN_CHANNEL)});c.postMessage(${JSON.stringify({ app: options.app, ok: options.ok === true, ...options.ok !== true && { message: options.message } })});c.close();}catch(e){}` + (options.ok === true ? "setTimeout(function(){window.close();},100);" : "") : options.to !== void 0 ? `location.replace(${JSON.stringify(options.to)});` : "";
+    const link = options.to !== void 0 ? ` <a href="${escapeHtml(options.to)}">Continue</a>` : "";
+    const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>Log in with Telegram</title><p style="font:16px system-ui;margin:2em">${escapeHtml(options.message)}${link}</p>` + (script === "" ? "" : `<script nonce="${nonce}">${script}</script>`);
+    res.writeHead(status, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "set-cookie": [options.clear, ...options.session !== void 0 ? [options.session] : []],
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff"
+    });
+    res.end(body);
+  }
   async #enter(req, res, ticket) {
     if (req.method === "HEAD") {
       res.writeHead(200, {
@@ -56796,7 +57603,7 @@ var AppsHttp = class {
     const { app, token } = outcome;
     const sandbox = app.spec.isolation === "sandbox";
     const target = sandbox ? `${this.#apps.sandboxPage(app, hashToken(token))}#tc_token=${this.#apps.bearer(app, hashToken(token)).token}` : `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes12(16).toString("base64");
+    const nonce = randomBytes13(16).toString("base64");
     const body = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p>Opening ${escapeHtml(app.title)}\u2026 <a href="${escapeHtml(target)}">Continue</a></p><script nonce="${nonce}">location.replace(${JSON.stringify(target)});</script>`;
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
@@ -56887,15 +57694,18 @@ var AppsHttp = class {
    */
   #launchPage(res, app, headers) {
     const target = `${this.#apps.basePath}${app.mount}`;
-    const nonce = randomBytes12(16).toString("base64");
-    const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
+    const nonce = randomBytes13(16).toString("base64");
+    const telegramLogin = this.#apps.offersTelegramLogin(app);
+    const message = telegramLogin ? `${app.title} needs you to sign in: log in with Telegram, or ask the bot (or its session) for an entry link.` : `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
+    const sdk = `${this.#apps.basePath}/${TC_SEGMENT}/sdk/teleclaude.js`;
+    const loginScript = telegramLogin ? `<div id="login" style="margin:0 2em"></div><script type="module" nonce="${nonce}">import { signIn } from ${JSON.stringify(sdk)};if (!/[#&]tgWebAppData=/.test(location.hash)) signIn.telegramButton(document.getElementById("login"));</script>` : "";
     const script = this.#apps.launches ? `<script nonce="${nonce}">(function(){var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;var p=document.getElementById("m"),k="tc_auth_"+${JSON.stringify(app.id)};var tried=Number(sessionStorage.getItem(k)||0);if(Date.now()-tried<15000){p.textContent="This browser didn't keep the app's sign-in. Open it in the Telegram app, or ask the bot for an entry link.";return;}p.textContent="Opening "+${JSON.stringify(app.title)}+"\u2026";fetch(${JSON.stringify(`${target}_tc/auth`)},{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Teleclaude":"1"},body:JSON.stringify({initData:decodeURIComponent(m[1])})}).then(function(r){return r.json().then(function(b){if(r.ok){sessionStorage.setItem(k,String(Date.now()));if(b.page){location.replace(b.page+(location.hash?location.hash+"&":"#")+"tc_token="+encodeURIComponent(b.token));}else{location.reload();}}else{p.textContent=(b&&b.error&&b.error.message)||"Sign-in failed.";}});}).catch(function(){p.textContent="Sign-in failed; try again.";});})();</script>` : "";
-    const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
+    const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title><p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${loginScript}${script}`;
     res.writeHead(401, {
       ...headers,
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#publicUrl}${app.mount}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'${telegramLogin ? ` ${this.#publicUrl}/${TC_SEGMENT}/sdk/` : ""}; connect-src ${this.#publicUrl}${app.mount}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff"
     });
@@ -56912,6 +57722,22 @@ var AppsHttp = class {
     }
     if (rest === `${TC_SEGMENT}/auth`) {
       await this.#auth(req, res, app, headers);
+      return;
+    }
+    if (rest === `${TC_SEGMENT}/sign-in`) {
+      if (method !== "GET" && method !== "HEAD") {
+        json(res, 405, headers, error("bad_request", "GET only"));
+        return;
+      }
+      json(res, 200, headers, {
+        app: app.id,
+        ...this.#apps.offersTelegramLogin(app) && {
+          telegram: {
+            start: `${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram?app=${app.id}`,
+            popup: !sandbox
+          }
+        }
+      });
       return;
     }
     const openPage = this.#pageAt(rest.startsWith(`${TC_SEGMENT}/`) ? rest.slice(4) : "");
@@ -56966,8 +57792,16 @@ var AppsHttp = class {
     }
     const api = rest.startsWith(`${TC_SEGMENT}/`);
     if (person2 === void 0) {
-      if (api || method !== "GET") {
+      const signInPage = app.spec.signIn?.page;
+      if (api || method !== "GET" && method !== "HEAD") {
         json(res, 401, headers, error("unauthorized", "no session: ask the bot for an entry link"));
+      } else if (rest !== "" && isSignInFile(app.spec, rest) && rest !== signInPage) {
+        await this.#serveFile(req, res, app, rest, headers);
+      } else if (signInPage !== void 0 && app.files[signInPage] !== void 0) {
+        await this.#serveFile(req, res, app, signInPage, headers, void 0, 401);
+      } else if (method === "HEAD") {
+        res.writeHead(401, { ...headers, "cache-control": "no-store" });
+        res.end();
       } else {
         this.#launchPage(res, app, headers);
       }
@@ -57041,7 +57875,7 @@ var AppsHttp = class {
     this.#apps.touch(app);
     await this.#serveFile(req, res, app, rel, headers);
   }
-  async #serveFile(req, res, app, rel, headers, contentType) {
+  async #serveFile(req, res, app, rel, headers, contentType, status = 200) {
     const file = app.files[rel];
     const type = contentType ?? contentTypeOf(rel);
     const root = this.#apps.versionDir(app);
@@ -57068,7 +57902,7 @@ var AppsHttp = class {
       json(res, 404, headers, error("gone", "this version was replaced; reload"));
       return;
     }
-    res.writeHead(200, { ...headers, ...extra, "content-length": String(data.length) });
+    res.writeHead(status, { ...headers, ...extra, "content-length": String(data.length) });
     res.end(req.method === "HEAD" ? void 0 : data);
   }
   async #tc(req, res, app, sub, person2, headers) {
@@ -57258,7 +58092,7 @@ var AppsHttp = class {
       body = read2.value;
     }
     const query = Object.fromEntries(queryOf(req));
-    const request = `r${randomBytes12(12).toString("base64url")}`;
+    const request = `r${randomBytes13(12).toString("base64url")}`;
     const outcome = await this.#apps.runCode(app, name, route2, {
       request,
       method: route2.method,
@@ -57799,6 +58633,10 @@ async function readJson(req, cap) {
   }
 }
 __name(readJson, "readJson");
+function loginCookie(state) {
+  return `tc_tgl_${state.slice(0, 16)}`;
+}
+__name(loginCookie, "loginCookie");
 function cookie(req, name) {
   const header = req.headers.cookie;
   if (header === void 0) {
@@ -60532,9 +61370,9 @@ __name(kebab, "kebab");
 function configMentions(config, id) {
   const found = [];
   const seen = /* @__PURE__ */ new Set();
-  const walk2 = /* @__PURE__ */ __name((value, path34) => {
+  const walk2 = /* @__PURE__ */ __name((value, path35) => {
     if (value === id || typeof value === "string" && value.trim() === String(id)) {
-      found.push(path34 || "(top)");
+      found.push(path35 || "(top)");
       return;
     }
     if (value === null || typeof value !== "object" || seen.has(value)) {
@@ -60543,27 +61381,27 @@ function configMentions(config, id) {
     seen.add(value);
     if (Array.isArray(value)) {
       for (const [index, item] of value.entries()) {
-        walk2(item, `${path34}[${index}]`);
+        walk2(item, `${path35}[${index}]`);
       }
     } else if (value instanceof Map) {
       for (const [key, item] of value) {
         if (key === id) {
-          found.push(`${path34}[${String(key)}]`);
+          found.push(`${path35}[${String(key)}]`);
         }
-        walk2(item, path34 === "" ? String(key) : `${path34}.${String(key)}`);
+        walk2(item, path35 === "" ? String(key) : `${path35}.${String(key)}`);
       }
     } else if (value instanceof Set) {
       if (value.has(id)) {
-        found.push(path34);
+        found.push(path35);
       }
       for (const item of value) {
         if (item !== null && typeof item === "object") {
-          walk2(item, `${path34}[]`);
+          walk2(item, `${path35}[]`);
         }
       }
     } else if (Object.getPrototypeOf(value) === Object.prototype) {
       for (const [key, item] of Object.entries(value)) {
-        walk2(item, path34 === "" ? kebab(key) : `${path34}.${kebab(key)}`);
+        walk2(item, path35 === "" ? kebab(key) : `${path35}.${kebab(key)}`);
       }
     }
   }, "walk");
@@ -61268,7 +62106,7 @@ __name(cleanForm, "cleanForm");
 
 // src/switchboard/code-commands.ts
 import { spawn as spawn2 } from "node:child_process";
-import { randomBytes as randomBytes13 } from "node:crypto";
+import { randomBytes as randomBytes14 } from "node:crypto";
 import { mkdirSync as mkdirSync2 } from "node:fs";
 import path16 from "node:path";
 var APP_RUN_CALLS = ["answer", "appPush", "relay", "send", "media", "log"];
@@ -61904,7 +62742,7 @@ var CodeCommands = class {
       throw new Error("data must be JSON of at most 128 KiB");
     }
     this.#prunePushes();
-    const id = `c${randomBytes13(12).toString("base64url")}`;
+    const id = `c${randomBytes14(12).toString("base64url")}`;
     const timeoutMs = request.timeoutMs;
     const deadline2 = timeoutMs === void 0 ? void 0 : this.#now() + timeoutMs;
     const chat = { id: this.#deps.ownerId, type: "private" };
@@ -62831,7 +63669,7 @@ var CodeCommands = class {
       throw new CallError("too little of the run's time is left to wait for an answer");
     }
     this.#prunePushes();
-    const request = `c${randomBytes13(12).toString("base64url")}`;
+    const request = `c${randomBytes14(12).toString("base64url")}`;
     const deadline2 = this.#now() + (wait ? left - 1e3 : PUSH_ANSWER_TTL_MS);
     const pending3 = { command: name, target, wait, deadline: deadline2 };
     const answer2 = new Promise((resolve2) => {
@@ -64706,7 +65544,7 @@ function describeScope(scope2) {
 __name(describeScope, "describeScope");
 
 // src/switchboard/config-reload.ts
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 var ConfigReloadError = class extends Error {
   static {
     __name(this, "ConfigReloadError");
@@ -64829,7 +65667,7 @@ function sameValue(a, b) {
 __name(sameValue, "sameValue");
 function canonical(value) {
   if (value instanceof Secret) {
-    return { secret: createHash7("sha256").update(value.reveal()).digest("hex") };
+    return { secret: createHash8("sha256").update(value.reveal()).digest("hex") };
   }
   if (value instanceof Map) {
     return { map: [...value].map(([key, entry]) => [canonical(key), canonical(entry)]) };
@@ -67105,8 +67943,8 @@ var Telegram = class {
   async callApiWithFiles(method, params) {
     return this.callApi(method, withInputFiles(params));
   }
-  async setChatPhoto(chatId3, path34) {
-    await this.#api.setChatPhoto(chatId3, new import_grammy.InputFile(path34));
+  async setChatPhoto(chatId3, path35) {
+    await this.#api.setChatPhoto(chatId3, new import_grammy.InputFile(path35));
   }
   async setCommands(commands, scope2) {
     const list3 = commands.map(({ command, description, ephemeral }) => ({
@@ -68074,14 +68912,14 @@ function dmTopicPort(port, threads) {
 __name(dmTopicPort, "dmTopicPort");
 
 // src/switchboard/drops.ts
-import { randomBytes as randomBytes16 } from "node:crypto";
+import { randomBytes as randomBytes17 } from "node:crypto";
 import { createWriteStream as createWriteStream2 } from "node:fs";
 import { chmod as chmod2, lstat as lstat5, mkdir as mkdir4, open as open5, readdir as readdir3, realpath, rename as rename4, rm as rm6, stat as stat5 } from "node:fs/promises";
 import path17 from "node:path";
 import { pipeline as pipeline2 } from "node:stream/promises";
 
 // src/switchboard/drop-pages.ts
-import { randomBytes as randomBytes14 } from "node:crypto";
+import { randomBytes as randomBytes15 } from "node:crypto";
 var STYLE = `
 :root{--bg:#f2f2f7;--card:#fff;--text:#1c1c1e;--muted:#6e6e73;--line:#d1d1d6;--accent:#2a8bf2;--accent-soft:rgba(42,139,242,.1);--ok:#34c759;--bad:#ff3b30;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--text:#f2f2f7;--muted:#98989f;--line:#3a3a3c;--accent:#4ea1ff;--accent-soft:rgba(78,161,255,.14)}}
@@ -68324,7 +69162,7 @@ function pageHeaders(nonce) {
 }
 __name(pageHeaders, "pageHeaders");
 function shell(title2, body, attributes = "", script) {
-  const nonce = script === void 0 ? void 0 : randomBytes14(16).toString("base64");
+  const nonce = script === void 0 ? void 0 : randomBytes15(16).toString("base64");
   return {
     status: 200,
     contentType: "text/html; charset=utf-8",
@@ -68478,7 +69316,7 @@ function sizeText(bytes2) {
 __name(sizeText, "sizeText");
 
 // src/switchboard/one-shot-links.ts
-import { createHash as createHash8, randomBytes as randomBytes15 } from "node:crypto";
+import { createHash as createHash9, randomBytes as randomBytes16 } from "node:crypto";
 var ONE_SHOT_LINKS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS one_shot_links (
     token_hash  TEXT    PRIMARY KEY,
@@ -68501,7 +69339,7 @@ var ONE_SHOT_LINKS_SENT_STEP = `
   ALTER TABLE one_shot_links ADD COLUMN sent_ephemeral_id INTEGER;
 `;
 function hashLinkToken(token) {
-  return createHash8("sha256").update(token).digest("hex");
+  return createHash9("sha256").update(token).digest("hex");
 }
 __name(hashLinkToken, "hashLinkToken");
 function shortHash(token) {
@@ -68509,7 +69347,7 @@ function shortHash(token) {
 }
 __name(shortHash, "shortHash");
 function newLinkToken() {
-  return randomBytes15(32).toString("base64url");
+  return randomBytes16(32).toString("base64url");
 }
 __name(newLinkToken, "newLinkToken");
 var LINK_TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -69399,7 +70237,7 @@ var Drops = class {
 async function writeOnce(target, value) {
   const temp = path17.join(
     path17.dirname(target),
-    `.${path17.basename(target)}.${randomBytes16(6).toString("hex")}.tmp`
+    `.${path17.basename(target)}.${randomBytes17(6).toString("hex")}.tmp`
   );
   const handle2 = await open5(temp, "wx", 384);
   try {
@@ -71647,7 +72485,7 @@ import { readFileSync as readFileSync4 } from "node:fs";
 
 // src/shared/config-edit.ts
 var import_yaml5 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes17 } from "node:crypto";
+import { randomBytes as randomBytes18 } from "node:crypto";
 import { chmod as chmod3, open as open6, readFile as readFile7, rename as rename5, rm as rm7, stat as stat7 } from "node:fs/promises";
 import path19 from "node:path";
 var ConfigEditError = class extends Error {
@@ -71662,7 +72500,7 @@ __name(backupStamp, "backupStamp");
 async function replaceFile(file, text9, mode) {
   const temp = path19.join(
     path19.dirname(file),
-    `.${path19.basename(file)}.${randomBytes17(6).toString("hex")}.tmp`
+    `.${path19.basename(file)}.${randomBytes18(6).toString("hex")}.tmp`
   );
   const handle2 = await open6(temp, "wx", 384);
   try {
@@ -71786,12 +72624,12 @@ var SettingsEditor = class {
       return { files: [], backups: [] };
     }
     const texts = new Map(changed.map((edit) => [edit.file, edit.text]));
-    const verify2 = /* @__PURE__ */ __name((written2) => {
+    const verify3 = /* @__PURE__ */ __name((written2) => {
       const bot = this.#load(written2);
       check?.(bot);
     }, "verify");
     try {
-      verify2(texts);
+      verify3(texts);
     } catch (error2) {
       throw error2 instanceof ConfigEditError ? error2 : new ConfigEditError(`the config wouldn't load: ${error2.message}`);
     }
@@ -71806,7 +72644,7 @@ var SettingsEditor = class {
             mode: edit.mode,
             text: edit.text,
             // Read back: the whole config loads, with this file as written.
-            check: /* @__PURE__ */ __name((text9) => verify2(new Map([...texts, [edit.file, text9]])), "check"),
+            check: /* @__PURE__ */ __name((text9) => verify3(new Map([...texts, [edit.file, text9]])), "check"),
             ...this.#deps.now !== void 0 && { now: this.#deps.now },
             ...this.#deps.readBack !== void 0 && { readBack: this.#deps.readBack }
           })
@@ -73848,7 +74686,7 @@ function checkPermissionRequest(request) {
 __name(checkPermissionRequest, "checkPermissionRequest");
 
 // src/switchboard/fan-out.ts
-import { randomBytes as randomBytes18 } from "node:crypto";
+import { randomBytes as randomBytes19 } from "node:crypto";
 function parseFanOut(text9) {
   const match = /^\s*@all(?::([^\s]*))?(?=\s|$)/i.exec(text9);
   if (match === null) {
@@ -73936,7 +74774,7 @@ function recipientsLine(result, definedRoles) {
 }
 __name(recipientsLine, "recipientsLine");
 function newFanOutId() {
-  return `fo-${randomBytes18(6).toString("hex")}`;
+  return `fo-${randomBytes19(6).toString("hex")}`;
 }
 __name(newFanOutId, "newFanOutId");
 var FanOuts = class {
@@ -73959,10 +74797,10 @@ var FanOuts = class {
 };
 
 // src/switchboard/grants.ts
-import { randomBytes as randomBytes20 } from "node:crypto";
+import { randomBytes as randomBytes21 } from "node:crypto";
 
 // src/switchboard/permission-relay.ts
-import { randomBytes as randomBytes19 } from "node:crypto";
+import { randomBytes as randomBytes20 } from "node:crypto";
 var PREVIEW_SHOWN = 400;
 var DECIDED_KEPT_MS = 15 * 60 * 1e3;
 var VERDICTS = {
@@ -74081,7 +74919,7 @@ var PermissionRelay = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes19(6).toString("base64url");
+    const nonce = randomBytes20(6).toString("base64url");
     const who2 = action.agent === void 0 ? label : `${label} (subagent ${action.agent})`;
     const toolLine = `${who2}: ${action.tool}`;
     const preview = shorten(action.preview);
@@ -74511,7 +75349,7 @@ var GrantGate = class {
   }
   async #ask(call, grantFor, forText, subject) {
     const id = this.#nextId++;
-    const nonce = randomBytes20(6).toString("base64url");
+    const nonce = randomBytes21(6).toString("base64url");
     const timeoutMs = call.timeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
     const lines = {
       head: `${shorten2(call.ask.what, 64)} for ${forText}`,
@@ -76640,7 +77478,7 @@ __name(manageBotForm, "manageBotForm");
 
 // src/shared/managed-config.ts
 var import_yaml7 = __toESM(require_dist(), 1);
-import { randomBytes as randomBytes21 } from "node:crypto";
+import { randomBytes as randomBytes22 } from "node:crypto";
 import { chmod as chmod4, mkdir as mkdir5, open as open7, readFile as readFile8, rename as rename6, rm as rm8 } from "node:fs/promises";
 import path21 from "node:path";
 var HEADER = "# Written by teleclaude for bots a manager bot created (Bot Management Mode).\n# Holds bot tokens: keep it private (chmod 600). A bot of the same name in\n# config.yaml wins over the one here.\n";
@@ -76680,7 +77518,7 @@ __name(readMaps, "readMaps");
 async function writePrivate(file, text9) {
   const dir = path21.dirname(file);
   await mkdir5(dir, { recursive: true, mode: 448 });
-  const temp = path21.join(dir, `.${path21.basename(file)}.${randomBytes21(6).toString("hex")}.tmp`);
+  const temp = path21.join(dir, `.${path21.basename(file)}.${randomBytes22(6).toString("hex")}.tmp`);
   const handle2 = await open7(temp, "wx", 384);
   try {
     await handle2.writeFile(text9, "utf8");
@@ -77139,9 +77977,9 @@ async function downloadRecordedMedia(media, request, deps) {
   }
 }
 __name(downloadRecordedMedia, "downloadRecordedMedia");
-async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntities) {
+async function checkedFiles(given) {
   const files = [];
-  for (const file of request.files) {
+  for (const file of given) {
     const filePath = file.path;
     if (filePath === void 0) {
       throw new Error("an upload was not resolved to a file");
@@ -77163,6 +78001,11 @@ async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntit
     }
     files.push({ path: filePath, kind: file.kind ?? kindForPath(filePath) });
   }
+  return files;
+}
+__name(checkedFiles, "checkedFiles");
+async function sendMedia(telegram, request, ephemeral, replyMarkup, captionEntities) {
+  const files = await checkedFiles(request.files);
   if (request.caption !== void 0 && request.caption.length > MAX_CAPTION_LENGTH) {
     throw new Error(`captions are limited to ${MAX_CAPTION_LENGTH} characters`);
   }
@@ -77867,7 +78710,7 @@ function noticeSilent(kind, quietNotices) {
 __name(noticeSilent, "noticeSilent");
 
 // src/switchboard/owner-requests.ts
-import { randomBytes as randomBytes22 } from "node:crypto";
+import { randomBytes as randomBytes23 } from "node:crypto";
 var DECIDED_KEPT_MS2 = 60 * 60 * 1e3;
 var MAX_PENDING2 = 200;
 var OWNER_TEXT_MAX = 3500;
@@ -77899,7 +78742,7 @@ var OwnerRequests = class {
     }
     this.#forgetOld();
     const id = this.#nextId++;
-    const nonce = randomBytes22(6).toString("base64url");
+    const nonce = randomBytes23(6).toString("base64url");
     const who2 = ask.creator === void 0 ? `sandbox ${ask.profile} (${ask.label})` : `${ask.creator.name}'s sandbox (${ask.profile}, ${ask.label})`;
     const text9 = `\u{1F64B} ${who2} asks:
 
@@ -79401,7 +80244,7 @@ __name(deliverOne, "deliverOne");
 
 // src/switchboard/runtime-settings.ts
 var import_yaml8 = __toESM(require_dist(), 1);
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 import { readFileSync as readFileSync6 } from "node:fs";
 import { readFile as readFile9 } from "node:fs/promises";
 var KEYS4 = {
@@ -79526,7 +80369,7 @@ var RuntimeSettings = class {
     let bot;
     try {
       bot = this.#loadBot(await readFile9(this.#deps.configFile, "utf8"), void 0);
-      verify(bot, overrides);
+      verify2(bot, overrides);
     } catch (error2) {
       await this.#restore(written);
       throw new ConfigEditError(
@@ -79707,7 +80550,7 @@ var RuntimeSettings = class {
     } catch (error2) {
       throw new ConfigEditError(`the config wouldn't load: ${error2.message}`);
     }
-    verify(bot, overrides);
+    verify2(bot, overrides);
   }
   /** The bot as the config would load it: from the given texts, else the files on disk. */
   #loadBot(configText, settings) {
@@ -79728,10 +80571,10 @@ var RuntimeSettings = class {
   }
 };
 function fingerprint(overrides) {
-  return createHash9("sha256").update(JSON.stringify(overrides)).digest("hex").slice(0, 16);
+  return createHash10("sha256").update(JSON.stringify(overrides)).digest("hex").slice(0, 16);
 }
 __name(fingerprint, "fingerprint");
-function verify(bot, overrides) {
+function verify2(bot, overrides) {
   for (const override of overrides) {
     if (override.kind === "secretary-default") {
       const written = bot.secretary?.default ?? SECRETARY_UNLISTED;
@@ -79769,7 +80612,7 @@ function verify(bot, overrides) {
     }
   }
 }
-__name(verify, "verify");
+__name(verify2, "verify");
 function switches(chat) {
   return `route ${chat.route ? "on" : "off"}, reply ${chat.reply ? "on" : "off"}`;
 }
@@ -79929,6 +80772,16 @@ __name(markOf, "markOf");
 
 // src/switchboard/secretary.ts
 var REFUSAL_INTERVAL_MS = 24 * 60 * 60 * 1e3;
+var SEND_METHODS = {
+  photo: { method: "sendPhoto", field: "photo" },
+  document: { method: "sendDocument", field: "document" },
+  video: { method: "sendVideo", field: "video" },
+  audio: { method: "sendAudio", field: "audio" },
+  voice: { method: "sendVoice", field: "voice" },
+  animation: { method: "sendAnimation", field: "animation" },
+  sticker: { method: "sendSticker", field: "sticker" },
+  video_note: { method: "sendVideoNote", field: "video_note" }
+};
 var MAX_TEXT3 = 4096;
 var NO_CONNECTION = "";
 var SecretaryError = class extends Error {
@@ -80462,28 +81315,7 @@ var Secretary = class {
     if (text9.length > MAX_TEXT3) {
       throw new SecretaryError(`the text is longer than Telegram's ${MAX_TEXT3} characters`);
     }
-    const connection = this.#current();
-    if (connection === void 0) {
-      throw new SecretaryError("the owner's account has not connected this bot");
-    }
-    if (!connection.enabled) {
-      throw new SecretaryError("the owner's connection is paused or ended in Telegram");
-    }
-    if (!connection.rights.includes("can_reply")) {
-      throw new SecretaryError(
-        "the owner's connection does not let the bot reply (Telegram's rights)"
-      );
-    }
-    const chat = this.#deps.store.chatFacts(connection.id, chatId3);
-    const entry = secretarySwitchesOf(config, {
-      id: chatId3,
-      ...chat?.username !== void 0 && { username: chat.username }
-    });
-    if (!entry.reply) {
-      throw new SecretaryError(
-        "replies are off in this chat (its reply switch: secretary.chats or secretary.default, /secretary reply, or this tool's set)"
-      );
-    }
+    const { connection, chat } = this.#replyTarget(config, chatId3);
     let sent;
     try {
       sent = await this.#deps.callApi("sendMessage", {
@@ -80531,6 +81363,180 @@ var Secretary = class {
       message_id: messageId
     });
     return messageId;
+  }
+  /**
+   * The rules every reply into a chat passes, text or files: the owner's connection, enabled
+   * and with the right to reply, and the chat's reply switch on. Telegram judges the 24-hour
+   * window itself (a refusal is explained by #replyWindowClosed).
+   */
+  #replyTarget(config, chatId3) {
+    const connection = this.#current();
+    if (connection === void 0) {
+      throw new SecretaryError("the owner's account has not connected this bot");
+    }
+    if (!connection.enabled) {
+      throw new SecretaryError("the owner's connection is paused or ended in Telegram");
+    }
+    if (!connection.rights.includes("can_reply")) {
+      throw new SecretaryError(
+        "the owner's connection does not let the bot reply (Telegram's rights)"
+      );
+    }
+    const chat = this.#deps.store.chatFacts(connection.id, chatId3);
+    const entry = secretarySwitchesOf(config, {
+      id: chatId3,
+      ...chat?.username !== void 0 && { username: chat.username }
+    });
+    if (!entry.reply) {
+      throw new SecretaryError(
+        "replies are off in this chat (its reply switch: secretary.chats or secretary.default, /secretary reply, or this tool's set)"
+      );
+    }
+    return { connection, chat };
+  }
+  /**
+   * Sends files into a chat whose `reply` is on, on the owner's behalf, by the text reply's rules
+   * (docs/secretary.md#replies-with-files): the session's files, or copies of messages of the
+   * owner's private chat with the bot, re-sent by the file ids the bot's store keeps (the Bot
+   * API copies and forwards nothing on a business connection). Returns the sent message ids.
+   */
+  async replyMedia(chatId3, reply) {
+    const config = this.#config();
+    if (config === void 0) {
+      throw new SecretaryError("secretary mode is not configured for this bot (secretary:)");
+    }
+    const given = (reply.files?.length ?? 0) + (reply.copy?.length ?? 0);
+    if ((reply.files?.length ?? 0) > 0 && (reply.copy?.length ?? 0) > 0) {
+      throw new SecretaryError("give files or messages to copy, not both");
+    }
+    if (given < 1 || given > 10) {
+      throw new SecretaryError("a media reply sends 1 to 10 files");
+    }
+    if (reply.caption !== void 0 && reply.caption.length > MAX_CAPTION_LENGTH) {
+      throw new SecretaryError(`captions are limited to ${MAX_CAPTION_LENGTH} characters`);
+    }
+    const { connection, chat } = this.#replyTarget(config, chatId3);
+    const files = [];
+    if (reply.files !== void 0 && reply.files.length > 0) {
+      try {
+        files.push(...await checkedFiles(reply.files));
+      } catch (error2) {
+        throw new SecretaryError(error2.message);
+      }
+    }
+    for (const messageId of reply.copy ?? []) {
+      const media = this.#deps.ownerMedia?.(messageId);
+      if (media === void 0) {
+        throw new SecretaryError(
+          `message ${messageId} of the owner's chat with the bot has no file the bot's store keeps (a text, or not stored): only a file can be copied`
+        );
+      }
+      files.push({ kind: media.kind, fileId: media.fileId });
+    }
+    const captioned = reply.caption !== void 0 && reply.caption !== "";
+    const bare = files.find((file) => file.kind === "sticker" || file.kind === "video_note");
+    if (captioned && bare !== void 0) {
+      throw new SecretaryError(
+        `a ${bare.kind.replace("_", " ")} takes no caption: send the text as its own reply`
+      );
+    }
+    if (files.length > 1) {
+      const problem = albumProblem(
+        files.map((file) => file.kind === "video_note" ? "voice" : file.kind)
+      );
+      if (problem !== void 0) {
+        throw new SecretaryError(problem);
+      }
+    }
+    const entities = reply.captionEntities !== void 0 && reply.captionEntities.length > 0 ? reply.captionEntities : void 0;
+    const input = /* @__PURE__ */ __name((file) => "path" in file ? { localFile: file.path } : file.fileId, "input");
+    const caption = {
+      ...captioned && { caption: reply.caption },
+      ...captioned && entities !== void 0 && { caption_entities: entities }
+    };
+    const call = this.#deps.callApiWithFiles ?? this.#deps.callApi;
+    let sent;
+    try {
+      const only = files.length === 1 ? files[0] : void 0;
+      if (only !== void 0) {
+        const { method, field: field2 } = SEND_METHODS[only.kind];
+        sent = [
+          await call(method, {
+            business_connection_id: connection.id,
+            chat_id: chatId3,
+            [field2]: input(only),
+            ...caption
+          })
+        ];
+      } else {
+        const group = await call("sendMediaGroup", {
+          business_connection_id: connection.id,
+          chat_id: chatId3,
+          media: files.map((file, index) => ({
+            type: file.kind,
+            media: input(file),
+            ...index === 0 && caption,
+            // As the general album's: a document goes as a plain file, never sniffed as another kind.
+            ...file.kind === "document" && { disable_content_type_detection: true }
+          }))
+        });
+        sent = Array.isArray(group) ? group : [];
+      }
+    } catch (error2) {
+      if (isBusinessPeerUsageMissing(error2)) {
+        throw new SecretaryError(this.#replyWindowClosed(connection.id, chatId3));
+      }
+      throw error2;
+    }
+    const messageIds = [];
+    for (const [index, raw] of sent.entries()) {
+      const message = raw;
+      const messageId = message?.message_id;
+      if (typeof messageId !== "number") {
+        continue;
+      }
+      messageIds.push(messageId);
+      const file = files[index];
+      const parsed = parseBusinessMessage({ business_connection_id: connection.id, ...message });
+      const kind = parsed?.file?.kind ?? parsed?.note?.kind ?? file?.kind ?? "document";
+      const excluded = excludedBy(config.exclude, {
+        chatId: chatId3,
+        chatUsername: chat?.username ?? (typeof message?.chat?.username === "string" ? message.chat.username : void 0),
+        kind
+      }) !== void 0;
+      if (excluded) {
+        continue;
+      }
+      const text9 = parsed?.text ?? (index === 0 && captioned ? reply.caption : void 0);
+      this.#deps.store.record(
+        {
+          connectionId: connection.id,
+          chatId: chatId3,
+          messageId,
+          chatName: chat?.name,
+          chatUsername: chat?.username,
+          outgoing: true,
+          byBot: true,
+          from: { id: connection.userId },
+          kind,
+          ...text9 !== void 0 && { text: text9 },
+          ...parsed?.note !== void 0 && { note: parsed.note },
+          ...parsed?.file !== void 0 && { file: parsed.file },
+          date: typeof message?.date === "number" ? message.date * 1e3 : this.#now()
+        },
+        this.#now()
+      );
+    }
+    if (messageIds.length === 0) {
+      throw new SecretaryError("Telegram returned no message id");
+    }
+    this.#deps.log("secretary.replied", "the secretary answered on the owner's behalf", {
+      chat_id: chatId3,
+      message_id: messageIds[0],
+      files: files.length,
+      copied: (reply.copy?.length ?? 0) > 0
+    });
+    return messageIds;
   }
   /** With `secretary.deletions: notify`, deletions in a routed chat reach the role. */
   #deletionNotice(connection, chatId3, messageIds) {
@@ -81037,7 +82043,7 @@ function secretaryCommand(secretary, args, configured) {
 __name(secretaryCommand, "secretaryCommand");
 
 // src/switchboard/secretary-drafts.ts
-import { randomBytes as randomBytes23 } from "node:crypto";
+import { randomBytes as randomBytes24 } from "node:crypto";
 var DRAFT_LIFETIME_MS = 24 * 60 * 60 * 1e3;
 var MAX_TEXT4 = 4096;
 var SecretaryDrafts = class {
@@ -81195,7 +82201,7 @@ ${foot}`;
       );
     }
     const id = this.#nextId++;
-    const nonce = randomBytes23(6).toString("base64url");
+    const nonce = randomBytes24(6).toString("base64url");
     const buttons = [
       ...reason === void 0 ? [{ text: "\u{1F4E4} Send", callback_data: `sd:${id}:${nonce}:s` }] : [],
       { text: "\u270F\uFE0F Edit", callback_data: `sd:${id}:${nonce}:e` }
@@ -82786,7 +83792,7 @@ function splitKeepingEntities(formatted, max) {
 __name(splitKeepingEntities, "splitKeepingEntities");
 
 // src/switchboard/hand-offs.ts
-import { randomBytes as randomBytes24 } from "node:crypto";
+import { randomBytes as randomBytes25 } from "node:crypto";
 import { constants as constants2 } from "node:fs";
 import {
   chmod as chmod5,
@@ -82847,7 +83853,7 @@ var HandOffs = class {
     }
     const folder = this.#locate();
     const base = await this.#base(folder);
-    const id = randomBytes24(16).toString("hex");
+    const id = randomBytes25(16).toString("hex");
     const dir = path23.join(base, id);
     await mkdir6(dir, { mode: folder.gid === void 0 ? 448 : 488 });
     try {
@@ -83092,7 +84098,7 @@ async function readRecord(dir) {
 __name(readRecord, "readRecord");
 
 // src/switchboard/model-dispatch.ts
-import { randomBytes as randomBytes25 } from "node:crypto";
+import { randomBytes as randomBytes26 } from "node:crypto";
 var CALL_ENDED = "the call was ended before it finished";
 var RUNNER_GONE = "the runner making it went away";
 var ModelDispatch = class {
@@ -83159,7 +84165,7 @@ var ModelDispatch = class {
       plan: chosen2.capability.plan
     };
     const who2 = { model, runner: chosen2.runner, plan: chosen2.capability.plan, source };
-    const call = `mc-${randomBytes25(12).toString("hex")}`;
+    const call = `mc-${randomBytes26(12).toString("hex")}`;
     let inputs = [];
     try {
       inputs = await Promise.all(
@@ -83380,11 +84386,11 @@ function factKey(user, capability) {
 __name(factKey, "factKey");
 
 // src/switchboard/multicast.ts
-import { randomBytes as randomBytes26 } from "node:crypto";
+import { randomBytes as randomBytes27 } from "node:crypto";
 var MULTICAST_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
 var MAX_MULTICASTS = 1e3;
 function newMulticastId() {
-  return `mc-${randomBytes26(6).toString("hex")}`;
+  return `mc-${randomBytes27(6).toString("hex")}`;
 }
 __name(newMulticastId, "newMulticastId");
 function roleTargetLabel(roles2) {
@@ -85425,7 +86431,7 @@ var Timers = class {
 };
 
 // src/switchboard/transfers.ts
-import { randomBytes as randomBytes27 } from "node:crypto";
+import { randomBytes as randomBytes28 } from "node:crypto";
 import { appendFile as appendFile2, mkdir as mkdir7, mkdtemp, open as open9, readFile as readFile11, rm as rm11, stat as stat12, writeFile as writeFile4 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
 import path26 from "node:path";
@@ -85458,7 +86464,7 @@ var Transfers = class {
     let id = chunk2.upload;
     let transfer;
     if (id === void 0) {
-      id = randomBytes27(16).toString("hex");
+      id = randomBytes28(16).toString("hex");
       const extension = path26.extname(chunk2.name ?? "").slice(0, 16);
       const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
       transfer = this.#add(id, connection, path26.join(await this.dir(), `${id}${safe}`), true);
@@ -85494,7 +86500,7 @@ var Transfers = class {
   }
   /** Registers a downloaded file (in {@link dir}) for fetching; returns its id. */
   async downloaded(connection, file) {
-    const id = randomBytes27(16).toString("hex");
+    const id = randomBytes28(16).toString("hex");
     const { size } = await stat12(file);
     if (size > MAX_DOWNLOAD_BYTES) {
       await rm11(file, { force: true });
@@ -85511,7 +86517,7 @@ var Transfers = class {
   async offer(connection, bytes2, name) {
     const extension = path26.extname(name).slice(0, 16);
     const safe = /^\.[A-Za-z0-9]+$/.test(extension) ? extension : "";
-    const file = path26.join(await this.dir(), `${randomBytes27(16).toString("hex")}${safe}`);
+    const file = path26.join(await this.dir(), `${randomBytes28(16).toString("hex")}${safe}`);
     await writeFile4(file, bytes2, { mode: 384, flag: "wx" });
     return await this.downloaded(connection, file);
   }
@@ -86276,7 +87282,7 @@ var SANDBOX_BEFORE_REGISTER = /* @__PURE__ */ new Set([
   "health"
 ]);
 function sandboxPathProblem(request) {
-  const named3 = request.type === "send-media" && request.files.some((file) => file.path !== void 0) || request.type === "session-send" && (request.files ?? []).some((file) => "path" in file) || request.type === "bot-profile" && request.photo?.path !== void 0 || request.type === "apps" && request.action.kind === "publish" && !isContentsPublish(request.action);
+  const named3 = request.type === "send-media" && request.files.some((file) => file.path !== void 0) || request.type === "secretary" && (request.files ?? []).some((file) => file.path !== void 0) || request.type === "session-send" && (request.files ?? []).some((file) => "path" in file) || request.type === "bot-profile" && request.photo?.path !== void 0 || request.type === "apps" && request.action.kind === "publish" && !isContentsPublish(request.action);
   return named3 ? "a sandbox session names no files on the switchboard's host: they travel as contents (upload them first; an app's folder goes as contents too)" : void 0;
 }
 __name(sandboxPathProblem, "sandboxPathProblem");
@@ -90031,8 +91037,8 @@ var SwitchboardServer = class {
   }
   /** Shows a runner session's status in its topic's name, after a moment, on a change only. */
   #setTopicStatus(threadId, name, status) {
-    const rename8 = this.#options.renameRunnerTopic;
-    if (rename8 === void 0 || this.#closing) {
+    const rename9 = this.#options.renameRunnerTopic;
+    if (rename9 === void 0 || this.#closing) {
       return;
     }
     let state = this.#topicStatus.get(threadId);
@@ -90052,7 +91058,7 @@ var SwitchboardServer = class {
       if (title2 === current.shown || this.#closing) {
         return;
       }
-      rename8(threadId, title2).then(
+      rename9(threadId, title2).then(
         () => {
           current.shown = title2;
           this.#remadeTopics.delete(threadId);
@@ -92188,8 +93194,8 @@ var SwitchboardServer = class {
     const remote = principal.host !== void 0;
     const files = [];
     const folders = [];
-    if (request.type === "send-media") {
-      for (const file of request.files) {
+    if (request.type === "send-media" || request.type === "secretary") {
+      for (const file of request.files ?? []) {
         if (file.path !== void 0) {
           files.push(file.path);
         }
@@ -98642,6 +99648,28 @@ var SwitchboardServer = class {
           });
           return;
         }
+        case "reply-media": {
+          if (secretary.replyMedia === void 0) {
+            this.#respond(connection, id, "disabled", "this switchboard sends no media replies");
+            return;
+          }
+          const files = request.files?.map((file) => ({
+            path: file.upload === void 0 ? file.path : this.#transfers.uploaded(connection, file.upload),
+            ...file.kind !== void 0 && { kind: file.kind }
+          }));
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: await secretary.replyMedia(request.chatId, {
+              ...files !== void 0 && { files },
+              ...request.copy !== void 0 && { copy: request.copy },
+              ...request.caption !== void 0 && { caption: request.caption },
+              ...request.format !== void 0 && { format: request.format }
+            })
+          });
+          return;
+        }
         case "draft":
           if (secretary.draft === void 0) {
             this.#respond(connection, id, "disabled", "this switchboard takes no reply drafts");
@@ -98670,7 +99698,7 @@ var SwitchboardServer = class {
       this.#respond(
         connection,
         id,
-        request.action === "reply" ? "send-failed" : request.action === "set" || request.action === "draft" ? "bad-request" : "history-failed",
+        request.action === "reply" || request.action === "reply-media" ? "send-failed" : request.action === "set" || request.action === "draft" ? "bad-request" : "history-failed",
         error2
       );
     }
@@ -99370,7 +100398,7 @@ function spawnForm(deps) {
     state.facts.set(key, found);
     return found;
   }, "factsOf");
-  const resolve2 = /* @__PURE__ */ __name(async (link, kind, option, input, edit, path34) => {
+  const resolve2 = /* @__PURE__ */ __name(async (link, kind, option, input, edit, path35) => {
     let resolved;
     try {
       resolved = await deps.queries.resolve(link, {
@@ -99394,7 +100422,7 @@ function spawnForm(deps) {
       input,
       ...edit !== void 0 && { edit },
       resolved,
-      ...path34 !== void 0 && { path: path34 }
+      ...path35 !== void 0 && { path: path35 }
     };
   }, "resolve");
   const suggestions = /* @__PURE__ */ __name((state) => {
@@ -100745,7 +101773,7 @@ var StatusBoard = class {
 };
 
 // src/switchboard/stickers.ts
-import { createHash as createHash10, randomBytes as randomBytes28 } from "node:crypto";
+import { createHash as createHash11, randomBytes as randomBytes29 } from "node:crypto";
 import { lstat as lstat9, mkdtemp as mkdtemp3, readFile as readFile12, rm as rm13, stat as stat15, writeFile as writeFile6 } from "node:fs/promises";
 import { tmpdir as tmpdir4 } from "node:os";
 import path28 from "node:path";
@@ -101283,7 +102311,7 @@ var StickerService = class {
     }
     if (as === "photo") {
       const fileId = await this.#photoFileIdOf(source.path, stash.via());
-      const id = randomBytes28(9).toString("base64url");
+      const id = randomBytes29(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -101304,7 +102332,7 @@ var StickerService = class {
       }
       const format = prepared.format;
       const fileId = await this.#fileIdOf(prepared.localFile, stash.via());
-      const id = randomBytes28(9).toString("base64url");
+      const id = randomBytes29(9).toString("base64url");
       stash.store.add({
         id,
         command,
@@ -101414,7 +102442,7 @@ var StickerService = class {
         height = png.height;
         extension = "png";
       }
-      const name = `sticker-${createHash10("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
+      const name = `sticker-${createHash11("sha256").update(data).digest("hex").slice(0, 12)}.${extension}`;
       const destination = path28.join(dir, name);
       if ((await lstat9(destination).catch(() => void 0))?.isSymbolicLink()) {
         throw new Error(`${destination} is a symbolic link`);
@@ -102627,7 +103655,7 @@ var GuardStore = class {
 };
 
 // src/switchboard/inline-cards.ts
-import { randomBytes as randomBytes29 } from "node:crypto";
+import { randomBytes as randomBytes30 } from "node:crypto";
 var INLINE_CARDS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS inline_buttons (
     token      TEXT PRIMARY KEY,   -- the callback data, without its prefix
@@ -102710,7 +103738,7 @@ var InlineCardStore = class {
       this.#touchButton.run(at, found.token);
       return `${INLINE_CARD_PREFIX}${found.token}`;
     }
-    const token = randomBytes29(16).toString("base64url");
+    const token = randomBytes30(16).toString("base64url");
     this.#insert.run(
       token,
       meaning.command,
@@ -107819,11 +108847,326 @@ function tagDelivery(match, addressed, forwardedFrom) {
 }
 __name(tagDelivery, "tagDelivery");
 
+// src/switchboard/telegram-login-form.ts
+import { randomBytes as randomBytes31 } from "node:crypto";
+import { chmod as chmod7, readFile as readFile13, realpath as realpath3, rename as rename8, rm as rm14, stat as stat16 } from "node:fs/promises";
+import path30 from "node:path";
+var CLIENT_SECRET_FILE = "telegram-login-client-secret";
+var CLIENT_SECRET_KEY = ["apps", "telegram-login", "client-secret-file"];
+var CLIENT_SECRET = /^[\x21-\x7e]{8,512}$/;
+var TEST_SERVER_REFUSAL = "\u{1F510} <b>Log In with Telegram</b>\nNot available for this bot: it is on Telegram's test server, and Telegram's login (oauth.telegram.org) knows only the bots of the production server. Set it up on a production bot.";
+var NO_PUBLIC_URL = "\u{1F510} <b>Log In with Telegram</b>\nThis bot's apps have no public address yet, and the login needs one: Telegram sends people back to <code>&lt;public-url&gt;/_tc/auth/telegram/callback</code>.\n\nSet <code>apps.public-url</code> (an HTTPS address a tunnel serves the bot's listener as, with <code>webhooks:</code> for the listener) in the bot's config, restart the switchboard, then send /telegram_login again. See docs/apps.md, Setting it up.";
+async function checkSecretFile(file) {
+  let info2;
+  try {
+    info2 = await stat16(file);
+  } catch (error2) {
+    const code6 = error2.code;
+    return code6 === "ENOENT" ? { state: "missing" } : { state: "problem", problem: `it can't be looked at (${code6 ?? "failed"})` };
+  }
+  if (!info2.isFile()) {
+    return { state: "problem", problem: "it isn't a plain file" };
+  }
+  const mode = Number(info2.mode) & 511;
+  if ((mode & 63) !== 0) {
+    return {
+      state: "problem",
+      problem: `others may read it (mode ${mode.toString(8).padStart(4, "0")}): chmod 600 it`
+    };
+  }
+  let bytes2;
+  try {
+    bytes2 = await readFile13(file);
+  } catch (error2) {
+    return {
+      state: "problem",
+      problem: `the switchboard can't read it (${error2.code ?? "failed"})`
+    };
+  }
+  const empty = bytes2.toString("utf8").trim() === "";
+  bytes2.fill(0);
+  return empty ? { state: "problem", problem: "it is empty" } : { state: "ok" };
+}
+__name(checkSecretFile, "checkSecretFile");
+async function takeClientSecret(received) {
+  let bytes2;
+  try {
+    bytes2 = await readFile13(received);
+    const text9 = bytes2.toString("utf8").trim();
+    if (!CLIENT_SECRET.test(text9)) {
+      await rm14(received, { force: true });
+      return {
+        ok: false,
+        reason: "that isn't a client secret: it takes one word, 8 to 512 characters, with no spaces or line breaks"
+      };
+    }
+    const file = path30.join(path30.dirname(received), CLIENT_SECRET_FILE);
+    await chmod7(received, 384);
+    await rename8(received, file);
+    return { ok: true, file };
+  } catch (error2) {
+    await rm14(received, { force: true }).catch(() => void 0);
+    return {
+      ok: false,
+      reason: `it couldn't be stored (${error2.code ?? error2.message})`
+    };
+  } finally {
+    bytes2?.fill(0);
+  }
+}
+__name(takeClientSecret, "takeClientSecret");
+var TITLE = "\u{1F510} <b>Log In with Telegram</b>";
+function isTelegramLoginCommand(message, ownerId, botUsername) {
+  if (message.chatType !== "private" || message.chatId !== ownerId || message.fromId !== ownerId) {
+    return false;
+  }
+  const command = /^\/telegram_login(?:@([A-Za-z0-9_]+))?\s*$/.exec(message.text ?? "");
+  return command !== null && (command[1] === void 0 || command[1].toLowerCase() === (botUsername ?? "").toLowerCase());
+}
+__name(isTelegramLoginCommand, "isTelegramLoginCommand");
+function hhmm(ms) {
+  return `${new Date(ms).toISOString().slice(11, 16)} UTC`;
+}
+__name(hhmm, "hhmm");
+function telegramLoginForm(deps) {
+  const own = /* @__PURE__ */ __name(async () => path30.join(await realpath3(deps.secretsDir).catch(() => deps.secretsDir), CLIENT_SECRET_FILE), "own");
+  const load = /* @__PURE__ */ __name(async () => {
+    const config = await deps.config();
+    if (config.publicUrl === void 0) {
+      return void 0;
+    }
+    const configured = config.clientSecretFile;
+    return {
+      publicUrl: config.publicUrl,
+      ...configured !== void 0 && {
+        configured,
+        file: await checkSecretFile(configured)
+      },
+      live: deps.live(),
+      own: await own()
+    };
+  }, "load");
+  const refresh = /* @__PURE__ */ __name(async (state) => {
+    const status = await load();
+    if (status !== void 0) {
+      state.status = status;
+    }
+  }, "refresh");
+  const apply3 = /* @__PURE__ */ __name(async (file) => {
+    const edit = deps.editSettings;
+    const configured = (await deps.config()).clientSecretFile;
+    if (configured !== file) {
+      if (edit === void 0) {
+        return `The secret is stored in <code>${escapeHtml2(file)}</code>, but this bot has no config section of its own to write: set <code>apps.telegram-login.client-secret-file</code> to that path by hand.`;
+      }
+      try {
+        await edit([{ path: [...CLIENT_SECRET_KEY], value: file }]);
+      } catch (error2) {
+        return `The secret is stored in <code>${escapeHtml2(file)}</code>, but the config wasn't written: ${escapeHtml2(error2.message)}`;
+      }
+    }
+    return await reloaded("on");
+  }, "apply");
+  const reloaded = /* @__PURE__ */ __name(async (want) => {
+    try {
+      await deps.reload();
+    } catch (error2) {
+      return `Saved, but the config wasn't reloaded: ${escapeHtml2(error2.message)}. It takes effect after a restart of the switchboard.`;
+    }
+    if (deps.live() === (want === "on")) {
+      return want === "on" ? "\u2705 Saved: the apps' pages offer Log In with Telegram now." : "\u2705 Turned off: the apps' pages no longer offer Log In with Telegram.";
+    }
+    return "Saved: it takes effect after a restart of the switchboard (\u{1F504} below).";
+  }, "reloaded");
+  const received = /* @__PURE__ */ __name((state, ctx) => async (file) => {
+    const taken = await takeClientSecret(file);
+    const done = taken.ok ? await apply3(taken.file) : `\u274C The client secret wasn't taken: ${escapeHtml2(taken.reason)}. Nothing changed; enter it again.`;
+    deps.log(`the Telegram login's client secret came: ${taken.ok ? "stored" : "refused"}`);
+    if (state.closed === true) {
+      await deps.tell(`${TITLE}
+${done}`).catch((error2) => {
+        deps.log(`telling the owner how the client secret went: ${error2.message}`);
+      });
+      return;
+    }
+    ctx.later(async (later) => {
+      delete later.state.link;
+      later.state.done = done;
+      await refresh(later.state);
+      later.home();
+    });
+  }, "received");
+  const statusLines = /* @__PURE__ */ __name((status) => {
+    const callback = telegramLoginCallback(status.publicUrl);
+    const lines = [`Callback URL: <code>${escapeHtml2(callback)}</code>`];
+    if (status.configured === void 0) {
+      lines.push("Client secret: <i>not set</i>");
+    } else {
+      const file = status.file ?? { state: "missing" };
+      lines.push(
+        `Client secret: <code>${escapeHtml2(status.configured)}</code> ${file.state === "ok" ? "\u2705" : file.state === "missing" ? "\u274C the file isn't there" : `\u26A0\uFE0F ${escapeHtml2(file.problem)}`}`
+      );
+    }
+    lines.push(
+      status.live ? "State: \u{1F7E2} on (the apps' pages offer it)" : status.configured === void 0 ? "State: \u26AA off" : "State: \u{1F7E1} set, not running yet (a restart of the switchboard is due)"
+    );
+    return lines;
+  }, "statusLines");
+  const steps = /* @__PURE__ */ __name((status) => [
+    "<b>In @BotFather</b>: open the bot, then <b>Login Widget</b>. Add the callback URL above to the <b>Allowed URLs</b> (\u{1F4CB} copies it), then copy the <b>Client Secret</b> it shows.",
+    `Then \u{1F511} below gives you a one-time private page for it: the secret goes to the bot's machine only (${escapeHtml2(
+      new URL(status.publicUrl).host
+    )}), never through Telegram.`
+  ].join("\n"), "steps");
+  const mint = /* @__PURE__ */ __name(async (ctx) => {
+    const link = deps.secretLink;
+    if (link === void 0) {
+      ctx.note("This bot has no one-time links (they need apps.public-url).");
+      return;
+    }
+    try {
+      ctx.state.link = await link(received(ctx.state, ctx));
+    } catch (error2) {
+      ctx.note(`No link: ${error2.message}`);
+      return;
+    }
+    delete ctx.state.done;
+    ctx.open({ id: "link" });
+  }, "mint");
+  const turnOff = /* @__PURE__ */ __name(async (ctx) => {
+    const edit = deps.editSettings;
+    const status = ctx.state.status;
+    if (edit === void 0) {
+      ctx.note(
+        "This bot has no config section of its own to write: remove apps.telegram-login by hand."
+      );
+      return;
+    }
+    try {
+      await edit([{ path: ["apps", "telegram-login"] }]);
+    } catch (error2) {
+      ctx.note(`The config wasn't written: ${error2.message}`);
+      ctx.home();
+      return;
+    }
+    let done = await reloaded("off");
+    if (status.configured === status.own) {
+      try {
+        await rm14(status.own, { force: true });
+        done += " The stored client secret was deleted.";
+      } catch (error2) {
+        done += ` The stored client secret couldn't be deleted (${escapeHtml2(error2.code ?? "failed")}).`;
+      }
+    }
+    ctx.state.done = done;
+    await refresh(ctx.state);
+    ctx.home();
+  }, "turnOff");
+  return {
+    name: "telegram_login",
+    cancelled: "\u{1F510} Log In with Telegram: closed, nothing changed.",
+    loading: "\u{1F510} Looking at Log In with Telegram\u2026",
+    title: /* @__PURE__ */ __name((state) => `${TITLE}
+People sign in to the apps' pages in a browser with their Telegram account.${state.done === void 0 ? "" : `
+
+${state.done}`}`, "title"),
+    fields: /* @__PURE__ */ __name((state) => [
+      ...statusLines(state.status).map((line) => ({ button: "", line, noButton: true })),
+      ...state.status.live || state.status.file?.state === "ok" ? [] : [{ button: "", line: `
+${steps(state.status)}`, noButton: true }]
+    ], "fields"),
+    extraRows: /* @__PURE__ */ __name((state) => {
+      const status = state.status;
+      const rows = [
+        [{ text: "\u{1F4CB} Copy the callback URL", copy: telegramLoginCallback(status.publicUrl) }]
+      ];
+      const enter = {
+        text: status.configured === void 0 ? "\u{1F511} Enter the client secret" : "\u{1F511} Replace the secret",
+        ...deps.secretLink === void 0 ? { locked: "This bot has no one-time links (they need apps.public-url)." } : deps.editSettings === void 0 && status.configured !== status.own ? {
+          locked: "This bot has no config section of its own to write (a bot from managed-bots.yaml): set apps.telegram-login by hand."
+        } : { run: mint }
+      };
+      rows.push(
+        status.configured === void 0 ? [enter] : [enter, { text: "\u23FB Turn it off", run: /* @__PURE__ */ __name((ctx) => ctx.open({ id: "off" }), "run") }]
+      );
+      if (status.configured !== void 0 && !status.live && status.file?.state === "ok") {
+        rows.push([
+          {
+            text: "\u{1F504} Restart the switchboard",
+            run: /* @__PURE__ */ __name((ctx) => ctx.restart(
+              "Log In with Telegram was set up",
+              `${TITLE}
+Restarting the switchboard so the apps' pages offer it.`
+            ), "run")
+          }
+        ]);
+      }
+      return rows;
+    }, "extraRows"),
+    view: /* @__PURE__ */ __name((ref, ctx) => {
+      const state = ctx.state;
+      if (ref.id === "link" && state.link !== void 0) {
+        return {
+          html: `${TITLE}
+${steps(state.status)}
+
+The page works once, until ${hhmm(state.link.expiresAt)}. This message changes once the secret is stored.`,
+          rows: [[{ text: "\u{1F510} Enter it privately", url: state.link.url }]]
+        };
+      }
+      if (ref.id === "off") {
+        const ours = state.status.configured === state.status.own;
+        return {
+          html: `${TITLE}
+Turn Log In with Telegram off? <code>apps.telegram-login</code> goes from the config${ours ? " and the stored client secret is deleted" : ""}; the apps' pages stop offering it. People signed in keep their sessions until they end.`,
+          rows: [[{ text: "\u23FB Turn it off", run: turnOff }]]
+        };
+      }
+      return { html: TITLE, rows: [] };
+    }, "view"),
+    action: {
+      button: "\u21BB Refresh",
+      run: /* @__PURE__ */ __name(async (state) => {
+        delete state.done;
+        await refresh(state);
+        return { view: { id: "form" } };
+      }, "run")
+    },
+    init: /* @__PURE__ */ __name(async () => {
+      if (deps.testServer) {
+        return { refuse: TEST_SERVER_REFUSAL };
+      }
+      const status = await load();
+      if (status === void 0) {
+        return { refuse: NO_PUBLIC_URL };
+      }
+      return { state: { status } };
+    }, "init"),
+    closed: /* @__PURE__ */ __name((state) => {
+      state.closed = true;
+    }, "closed")
+  };
+}
+__name(telegramLoginForm, "telegramLoginForm");
+function receivedName() {
+  return `telegram-login-${randomBytes31(6).toString("hex")}`;
+}
+__name(receivedName, "receivedName");
+function onlyTelegramLoginChanged(current, next) {
+  if (current === void 0 || next === void 0) {
+    return false;
+  }
+  const { telegramLogin: _before, ...before } = current;
+  const { telegramLogin: _after, ...after } = next;
+  return sameValue(before, after);
+}
+__name(onlyTelegramLoginChanged, "onlyTelegramLoginChanged");
+
 // src/switchboard/telegram-webhook.ts
-import { randomBytes as randomBytes30, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { randomBytes as randomBytes32, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
 var SECRET_HEADER = "x-telegram-bot-api-secret-token";
 function newWebhookSecret() {
-  return new Secret(randomBytes30(32).toString("base64url"));
+  return new Secret(randomBytes32(32).toString("base64url"));
 }
 __name(newWebhookSecret, "newWebhookSecret");
 function telegramWebhookUrl(publicUrl) {
@@ -107836,7 +109179,7 @@ function secretMatches(secret, header) {
   }
   const expected = Buffer.from(secret.reveal());
   const given = Buffer.from(header);
-  return given.length === expected.length && timingSafeEqual3(given, expected);
+  return given.length === expected.length && timingSafeEqual4(given, expected);
 }
 __name(secretMatches, "secretMatches");
 function parseWebhookUpdate(body) {
@@ -108093,19 +109436,19 @@ var TopicQueue = class {
 
 // src/switchboard/transcriber.ts
 import { execFile as execFile6 } from "node:child_process";
-import { mkdtemp as mkdtemp4, rm as rm15 } from "node:fs/promises";
+import { mkdtemp as mkdtemp4, rm as rm16 } from "node:fs/promises";
 import { tmpdir as tmpdir5 } from "node:os";
-import path31 from "node:path";
+import path32 from "node:path";
 
 // src/shared/transcription-env.ts
 import { execFile as execFile5 } from "node:child_process";
 import { existsSync as existsSync5 } from "node:fs";
-import { mkdir as mkdir9, readdir as readdir6, readFile as readFile14, realpath as realpath3, rm as rm14, stat as stat17, writeFile as writeFile7 } from "node:fs/promises";
-import path30 from "node:path";
+import { mkdir as mkdir9, readdir as readdir6, readFile as readFile15, realpath as realpath4, rm as rm15, stat as stat18, writeFile as writeFile7 } from "node:fs/promises";
+import path31 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/switchboard/lock.ts
-import { open as open10, readFile as readFile13, stat as stat16, unlink } from "node:fs/promises";
+import { open as open10, readFile as readFile14, stat as stat17, unlink } from "node:fs/promises";
 import { connect as connect4 } from "node:net";
 var DEFAULT_GRACE_MS = 1e4;
 var BREAK_STALE_MS = 1e4;
@@ -108116,8 +109459,8 @@ var Lock = class {
   }
   #path;
   #pid;
-  constructor(path34, pid) {
-    this.#path = path34;
+  constructor(path35, pid) {
+    this.#path = path35;
     this.#pid = pid;
   }
   /** Removes the lock file if it still records this lock's PID. */
@@ -108134,7 +109477,7 @@ async function acquireLock(lockPath, options = {}) {
   const isServing = options.isServing ?? (async () => false);
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
   const holderIsLive = /* @__PURE__ */ __name(async () => {
-    const info2 = await stat16(lockPath).catch(() => void 0);
+    const info2 = await stat17(lockPath).catch(() => void 0);
     if (info2 === void 0) {
       return false;
     }
@@ -108205,7 +109548,7 @@ __name(tryCreate, "tryCreate");
 async function breakStaleLock(lockPath, pid, holderIsLive) {
   const breakPath = `${lockPath}.break`;
   if (!await tryCreate(breakPath, pid)) {
-    const info2 = await stat16(breakPath).catch(() => void 0);
+    const info2 = await stat17(breakPath).catch(() => void 0);
     if (info2 !== void 0 && Date.now() - info2.mtimeMs > BREAK_STALE_MS) {
       await unlink(breakPath).catch(() => {
       });
@@ -108225,7 +109568,7 @@ async function breakStaleLock(lockPath, pid, holderIsLive) {
 }
 __name(breakStaleLock, "breakStaleLock");
 async function readPid(file) {
-  const text9 = await readFile13(file, "utf8").catch(() => "");
+  const text9 = await readFile14(file, "utf8").catch(() => "");
   const pid = Number.parseInt(text9.trim(), 10);
   return Number.isSafeInteger(pid) && pid > 0 ? pid : void 0;
 }
@@ -108281,7 +109624,7 @@ async function envState(dir) {
     return { state: "foreign" };
   }
   try {
-    const marker = JSON.parse(await readFile14(path30.join(dir, MARKER), "utf8"));
+    const marker = JSON.parse(await readFile15(path31.join(dir, MARKER), "utf8"));
     return { state: "managed", marker };
   } catch {
     return {
@@ -108310,7 +109653,7 @@ async function installEnv(config, deps = {}) {
       `${dir} is not empty and was not created by teleclaude; point transcribe.venv at an empty or missing folder`
     );
   }
-  await mkdir9(path30.dirname(dir), { recursive: true });
+  await mkdir9(path31.dirname(dir), { recursive: true });
   const lock = await acquireLock(`${dir}.lock`, { isServing: /* @__PURE__ */ __name(async () => true, "isServing") });
   if (lock === void 0) {
     throw new TranscriptionEnvError(`another process is installing into ${dir}`);
@@ -108343,28 +109686,28 @@ async function installEnv(config, deps = {}) {
       await step(`creating the environment in ${dir}`, python, ["-m", "venv", dir]);
       await writeMarker(dir, marker);
     }
-    const bin = path30.join(dir, "bin");
-    await step("installing faster-whisper", path30.join(bin, "pip"), [
+    const bin = path31.join(dir, "bin");
+    await step("installing faster-whisper", path31.join(bin, "pip"), [
       "install",
       "--disable-pip-version-check",
       ...PACKAGES
     ]);
     if (gpu) {
-      await step("installing the CUDA libraries (about 2.5 GB)", path30.join(bin, "pip"), [
+      await step("installing the CUDA libraries (about 2.5 GB)", path31.join(bin, "pip"), [
         "install",
         "--disable-pip-version-check",
         ...GPU_PACKAGES
       ]);
     }
-    await step(`downloading the ${config.model} model`, path30.join(bin, "python"), [
+    await step(`downloading the ${config.model} model`, path31.join(bin, "python"), [
       script,
       "--download-only",
       "--model",
       config.model,
       "--model-dir",
-      path30.join(dir, "models")
+      path31.join(dir, "models")
     ]);
-    const version = await run4(path30.join(bin, "python"), [
+    const version = await run4(path31.join(bin, "python"), [
       "-c",
       "import faster_whisper; print(faster_whisper.__version__)"
     ]);
@@ -108391,12 +109734,12 @@ function transcribeCommand(config, script = transcriberScript()) {
     return [...config.command];
   }
   return [
-    path30.join(config.venv, "bin", "python"),
+    path31.join(config.venv, "bin", "python"),
     script,
     "--model",
     config.model,
     "--model-dir",
-    path30.join(config.venv, "models"),
+    path31.join(config.venv, "models"),
     ...config.device !== "auto" ? ["--device", config.device] : [],
     ...config.language !== void 0 ? ["--language", config.language] : [],
     "{input}"
@@ -108404,10 +109747,10 @@ function transcribeCommand(config, script = transcriberScript()) {
 }
 __name(transcribeCommand, "transcribeCommand");
 function transcriberScript(from = import.meta.url) {
-  const here = path30.dirname(fileURLToPath2(from));
+  const here = path31.dirname(fileURLToPath2(from));
   const candidates2 = [
-    path30.resolve(here, "..", "scripts", "transcribe.py"),
-    path30.resolve(here, "..", "..", "scripts", "transcribe.py")
+    path31.resolve(here, "..", "scripts", "transcribe.py"),
+    path31.resolve(here, "..", "..", "scripts", "transcribe.py")
   ];
   return candidates2.find((file) => existsSync5(file)) ?? candidates2[0];
 }
@@ -108418,7 +109761,7 @@ async function hasNvidiaGpu(run4 = runProgram) {
 }
 __name(hasNvidiaGpu, "hasNvidiaGpu");
 async function writeMarker(dir, marker) {
-  await writeFile7(path30.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
+  await writeFile7(path31.join(dir, MARKER), `${JSON.stringify(marker, null, 2)}
 `, { mode: 384 });
 }
 __name(writeMarker, "writeMarker");
@@ -108527,9 +109870,9 @@ var Transcriber = class {
         `the note is ${formatBytes(media.size)}; Telegram lets bots download at most 20 MB`
       );
     }
-    const dir = await mkdtemp4(path31.join(tmpdir5(), "teleclaude-transcribe-"));
+    const dir = await mkdtemp4(path32.join(tmpdir5(), "teleclaude-transcribe-"));
     try {
-      const input = path31.join(dir, `note.${extensionFor(media)}`);
+      const input = path32.join(dir, `note.${extensionFor(media)}`);
       await this.#options.download(media.fileId, input);
       const [program, ...args] = (this.#options.command ?? transcribeCommand(config)).map(
         (arg) => arg.replaceAll("{input}", input)
@@ -108557,13 +109900,13 @@ var Transcriber = class {
       );
       return result.stdout.trim();
     } finally {
-      await rm15(dir, { recursive: true, force: true });
+      await rm16(dir, { recursive: true, force: true });
     }
   }
 };
 
 // src/switchboard/transcription.ts
-import { stat as stat18 } from "node:fs/promises";
+import { stat as stat19 } from "node:fs/promises";
 var Transcription = class {
   static {
     __name(this, "Transcription");
@@ -108640,7 +109983,7 @@ var Transcription = class {
         if (marker.status === "failed") {
           return `failed: ${marker.error ?? "unknown error"}`;
         }
-        const locked = await stat18(`${dir}.lock`).catch(() => void 0);
+        const locked = await stat19(`${dir}.lock`).catch(() => void 0);
         return locked !== void 0 ? "installing" : "failed: an install was interrupted";
       }
     }
@@ -108731,7 +110074,7 @@ import {
   rmSync as rmSync3,
   writeSync
 } from "node:fs";
-import path32 from "node:path";
+import path33 from "node:path";
 var COMPACT_BYTES = 4 * 1024 * 1024;
 var UpdateLog = class _UpdateLog {
   static {
@@ -108749,7 +110092,7 @@ var UpdateLog = class _UpdateLog {
    * run took and didn't finish, oldest first, for replaying.
    */
   static open(file, options = {}) {
-    mkdirSync6(path32.dirname(file), { recursive: true, mode: 448 });
+    mkdirSync6(path33.dirname(file), { recursive: true, mode: 448 });
     const log2 = new _UpdateLog(file, options);
     const undone = [...log2.#undone.values()];
     return { log: log2, undone };
@@ -108882,7 +110225,7 @@ function readLine(line) {
 }
 __name(readLine, "readLine");
 function updateLogPath(dir, fileKey) {
-  return path32.join(dir, `${fileKey}.updates.ndjson`);
+  return path33.join(dir, `${fileKey}.updates.ndjson`);
 }
 __name(updateLogPath, "updateLogPath");
 
@@ -109032,7 +110375,7 @@ function defaultRequestText(spec) {
 __name(defaultRequestText, "defaultRequestText");
 
 // src/switchboard/widgets.ts
-import { readFile as readFile15, stat as stat19 } from "node:fs/promises";
+import { readFile as readFile16, stat as stat20 } from "node:fs/promises";
 var WIDGET_AUTO_ANSWER_MS = 12e3;
 var WIDGET_UPDATE_INTERVAL_MS = 1e3;
 var WIDGET_INERT_AFTER_MS = 3e4;
@@ -109623,22 +110966,22 @@ var WidgetService = class {
     }
   }
 };
-async function readLayout(path34) {
+async function readLayout(path35) {
   let info2;
   try {
-    info2 = await stat19(path34);
+    info2 = await stat20(path35);
   } catch (error2) {
-    throw new WidgetError(`cannot read the layout ${path34}: ${error2.message}`);
+    throw new WidgetError(`cannot read the layout ${path35}: ${error2.message}`);
   }
   if (!info2.isFile()) {
-    throw new WidgetError(`${path34} is not a file`);
+    throw new WidgetError(`${path35} is not a file`);
   }
   if (info2.size > WIDGET_LIMITS.html) {
     throw new WidgetError(
       `the layout is ${info2.size} bytes; Telegram allows ${WIDGET_LIMITS.html} bytes of HTML`
     );
   }
-  const bytes2 = await readFile15(path34);
+  const bytes2 = await readFile16(path35);
   const text9 = new TextDecoder("utf-8", { fatal: false }).decode(bytes2);
   return text9;
 }
@@ -109714,7 +111057,8 @@ var MAX_MENU_COMMANDS = 100;
 var OWNER_MENU_COMMANDS = [
   { command: "plans", description: "The bot's plans: usage, log in, capabilities" },
   { command: "envoy", description: "Your Telegram account the envoy logs in to" },
-  { command: "backfill", description: "Import your private chats' history into the record" }
+  { command: "backfill", description: "Import your private chats' history into the record" },
+  { command: "telegram_login", description: "Log In with Telegram for the apps: set up, status" }
 ];
 function ownerMenuCommands(bot) {
   return OWNER_MENU_COMMANDS.filter(
@@ -111000,7 +112344,7 @@ async function startSwitchboard(deps) {
     }
     let key;
     try {
-      const info2 = await stat20(photo);
+      const info2 = await stat21(photo);
       if (!info2.isFile()) {
         throw new Error("not a file");
       }
@@ -111031,7 +112375,7 @@ async function startSwitchboard(deps) {
         log2(`answering an ephemeral command publicly: ${plan.fallback}`);
       }
     }
-    const describe4 = `[photo ${path33.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
+    const describe4 = `[photo ${path34.basename(photo)}]${caption !== void 0 ? ` ${caption}` : ""}`;
     let sent;
     try {
       sent = await sendConfiguredPhoto(chatId3, photo, key, { caption, threadId, ephemeral });
@@ -112441,6 +113785,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     },
     store: store.business,
     callApi: /* @__PURE__ */ __name((method, params) => telegram.callApi(method, params), "callApi"),
+    // A media reply uploads the session's files.
+    callApiWithFiles: /* @__PURE__ */ __name((method, params) => telegram.callApiWithFiles(method, params), "callApiWithFiles"),
+    // A media reply's copy: a file of the owner's private chat with the bot, by its file id.
+    ownerMedia: /* @__PURE__ */ __name((messageId) => store.mediaFor(bot.ownerId, messageId), "ownerMedia"),
     tellOwner: /* @__PURE__ */ __name(async (text9) => {
       await sendText(bot.ownerId, text9, void 0, "switchboard", {
         silent: noticeSilent("secretary-connection", bot.quietNotices)
@@ -112850,6 +114198,19 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     if (fresh && await envoyCommand(received)) {
       return;
     }
+    if (fresh && isTelegramLoginCommand(
+      {
+        chatId: received.chat.id,
+        chatType: received.chat.type,
+        fromId: received.from?.id,
+        ...received.text !== void 0 && { text: received.text }
+      },
+      bot.ownerId,
+      identity.username
+    )) {
+      void telegramLoginForms.open({ chatId: received.chat.id, threadId: threadOf(received), input: {} }).catch((error2) => log2(`/telegram_login failed: ${error2.message}`));
+      return;
+    }
     if (fresh && await backfillCommand(received)) {
       return;
     }
@@ -112936,12 +114297,12 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     });
     const mark4 = markOf(screened);
     const row = store.record(message, recorded, void 0, tags, mark4);
-    const holdBack = /* @__PURE__ */ __name((path34, delivery2, names2) => {
+    const holdBack = /* @__PURE__ */ __name((path35, delivery2, names2) => {
       if (screened?.drop === true) {
         events.info("screen.dropped", "a message marked spam is dropped before the model", {
           chat_id: message.chat.id,
           message_id: message.message_id,
-          path: path34
+          path: path35
         });
         return true;
       }
@@ -112950,7 +114311,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
       const held = {
         kind: "message",
-        path: path34,
+        path: path35,
         delivery: delivery2,
         ...names2 !== void 0 && { names: names2 }
       };
@@ -112958,7 +114319,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       events.info("screen.held", "a message marked spam is held from the model", {
         chat_id: message.chat.id,
         message_id: message.message_id,
-        path: path34
+        path: path35
       });
       return true;
     }, "holdBack");
@@ -113984,6 +115345,18 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         apply: /* @__PURE__ */ __name(async () => ({ applied: ["envoy"], restart: [] }), "apply")
       },
       {
+        // apps.telegram-login alone changes live (the /telegram_login dialogue writes it); any
+        // other change of the apps' config, or one with the apps off, takes a restart.
+        keys: ["apps"],
+        apply: /* @__PURE__ */ __name(async (next, current) => {
+          if (apps2 === void 0 || !onlyTelegramLoginChanged(current.apps, next.apps)) {
+            return { applied: [], restart: ["apps"] };
+          }
+          apps2.setTelegramLogin(makeTelegramLogin(next.apps));
+          return { applied: ["apps.telegram-login"], restart: [] };
+        }, "apply")
+      },
+      {
         // Read per check: live.
         keys: ["grants"],
         apply: /* @__PURE__ */ __name(async (next) => {
@@ -114041,7 +115414,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         keys: ["sandboxes"],
         apply: /* @__PURE__ */ __name(async (next, current) => {
           const sockets = /* @__PURE__ */ __name((config) => [...config.sandboxes?.profiles.values() ?? []].map(
-            (profile) => `${profile.name} ${sandboxSocketPath(bot.fileKey, profile, path33.dirname(deps.socketPath))}`
+            (profile) => `${profile.name} ${sandboxSocketPath(bot.fileKey, profile, path34.dirname(deps.socketPath))}`
           ).sort().join("\n"), "sockets");
           if (current.sandboxes === void 0 || next.sandboxes === void 0 || sockets(current) !== sockets(next)) {
             return {
@@ -114187,11 +115560,11 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     // The bundled extensions, and those the owner's config loads from folders of their own.
     load: withExtensionPaths(
       bot.extensionPaths,
-      deps.loadExtension ?? bundledLoader(path33.dirname(fileURLToPath3(import.meta.url)))
+      deps.loadExtension ?? bundledLoader(path34.dirname(fileURLToPath3(import.meta.url)))
     ),
     bundled: withPathManifests(
       bot.extensionPaths,
-      deps.bundledExtensions ?? bundledManifests(path33.dirname(fileURLToPath3(import.meta.url)))
+      deps.bundledExtensions ?? bundledManifests(path34.dirname(fileURLToPath3(import.meta.url)))
     ),
     apps: /* @__PURE__ */ __name(() => apps2 === void 0 ? void 0 : {
       push: /* @__PURE__ */ __name((appId, event) => {
@@ -114405,13 +115778,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       // A claimed document (a key the owner hands over): read through a private
       // temporary folder, never into the store's media folder.
       download: /* @__PURE__ */ __name(async (fileId) => {
-        const dir = await mkdtemp5(path33.join(tmpdir6(), "teleclaude-claim-"));
+        const dir = await mkdtemp5(path34.join(tmpdir6(), "teleclaude-claim-"));
         try {
-          const file = path33.join(dir, "document");
+          const file = path34.join(dir, "document");
           await telegram.downloadFile(fileId, file);
-          return await readFile16(file);
+          return await readFile17(file);
         } finally {
-          await rm16(dir, { recursive: true, force: true });
+          await rm17(dir, { recursive: true, force: true });
         }
       }, "download"),
       deleteMessage: /* @__PURE__ */ __name(async (chatId3, messageId) => {
@@ -114608,6 +115981,26 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       store.recordEdit(own, text9, "switchboard");
     }
   }, "markLinkEnded");
+  const makeTelegramLogin = /* @__PURE__ */ __name((config) => {
+    const login = config?.telegramLogin;
+    if (config === void 0 || login === void 0) {
+      return void 0;
+    }
+    if (bot.environment === "test") {
+      events.warn(
+        "apps.telegram_login_unsupported",
+        "apps.telegram-login is set, but a test-server bot can't use Log In with Telegram"
+      );
+      return void 0;
+    }
+    const file = login.clientSecretFile;
+    return new TelegramLogin({
+      clientId: String(identity.id),
+      clientSecret: /* @__PURE__ */ __name(async () => new Secret((await readFile17(file, "utf8")).trim()), "clientSecret"),
+      redirectUri: telegramLoginCallback(config.publicUrl),
+      now
+    });
+  }, "makeTelegramLogin");
   if (bot.apps !== void 0 && bot.webhooks !== void 0) {
     const appsKey = webAppKey(bot.token);
     apps2 = new AppsService({
@@ -114617,10 +116010,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       code: { appRequest: /* @__PURE__ */ __name((spec, call, context) => codeCommands.appRequest(spec, call, context), "appRequest") },
       tracer: telemetry.tracer,
       metrics: telemetry.registry,
-      dir: deps.appsDir ?? path33.join(dataDir(), "apps", bot.fileKey),
+      dir: deps.appsDir ?? path34.join(dataDir(), "apps", bot.fileKey),
       files: new AppFiles(
         store.appFiles,
-        deps.appsFilesDir ?? path33.join(dataDir(), "apps-files", bot.fileKey)
+        deps.appsFilesDir ?? path34.join(dataDir(), "apps-files", bot.fileKey)
       ),
       store: store.apps,
       ownerId: bot.ownerId,
@@ -114654,6 +116047,10 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         });
       }, "setMenuButton"),
       checkInitData: /* @__PURE__ */ __name((raw, now2) => checkInitData(raw, appsKey, now2), "checkInitData"),
+      ...(() => {
+        const login = makeTelegramLogin(bot.apps);
+        return login === void 0 ? {} : { telegramLogin: login };
+      })(),
       tokenKey: appTokenKey(bot.token),
       extensionRoutes: {
         types: /* @__PURE__ */ __name(() => extensions.knownRouteTypes(), "types"),
@@ -114772,12 +116169,13 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     }
   }, "webhookState");
   const envoyLogins = /* @__PURE__ */ new Map();
+  const secretsDir = deps.secretsDir ?? path34.join(dataDir(), "secrets", bot.fileKey);
   const drops = apps2 === void 0 || bot.apps === void 0 ? void 0 : new Drops({
     store: store.oneShotLinks,
     publicUrl: bot.apps.publicUrl,
     ...bot.apps.links !== void 0 && { config: bot.apps.links },
-    uploadsDir: deps.uploadsDir ?? path33.join(dataDir(), "uploads", bot.fileKey),
-    secretsDir: deps.secretsDir ?? path33.join(dataDir(), "secrets", bot.fileKey),
+    uploadsDir: deps.uploadsDir ?? path34.join(dataDir(), "uploads", bot.fileKey),
+    secretsDir,
     ownerId: bot.ownerId,
     // As an app whose access lists only this person would decide.
     mayUse: /* @__PURE__ */ __name(async (userId) => await apps2.openerAccess(
@@ -115172,9 +116570,9 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const envoyQrCaption = "Scan this in Telegram on another device logged in to your account: Settings \u2192 Devices \u2192 Link Desktop Device.";
   const envoyQr = {
     show: /* @__PURE__ */ __name((url, threadId) => envoyQrInTurn(async () => {
-      const dir = await mkdtemp5(path33.join(tmpdir6(), "teleclaude-qr-"));
+      const dir = await mkdtemp5(path34.join(tmpdir6(), "teleclaude-qr-"));
       try {
-        const file = path33.join(dir, "login.png");
+        const file = path34.join(dir, "login.png");
         await import_qrcode.default.toFile(file, url, { type: "png", width: 512, margin: 2 });
         if (envoyQrMessage === void 0) {
           const sent = await telegram.callApiWithFiles("sendPhoto", {
@@ -115195,7 +116593,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
           });
         }
       } finally {
-        await rm16(dir, { recursive: true, force: true });
+        await rm17(dir, { recursive: true, force: true });
       }
     }), "show"),
     clear: /* @__PURE__ */ __name(() => envoyQrInTurn(async () => {
@@ -115251,7 +116649,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       }
       let text9;
       try {
-        text9 = await readFile16(envoyClient.file, "utf8");
+        text9 = await readFile17(envoyClient.file, "utf8");
       } catch (error2) {
         if (error2.code !== "ENOENT") {
           log2(`reading ${envoyClient.file}: ${error2.message}`);
@@ -115370,6 +116768,58 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     formPort
   );
   forms.add(envoyForms);
+  const telegramLoginForms = new FormEngine(
+    telegramLoginForm({
+      testServer: bot.environment === "test",
+      config: /* @__PURE__ */ __name(async () => {
+        let section;
+        try {
+          section = (await loadOwnBot()).apps;
+        } catch (error2) {
+          log2(`reading the bot's apps config: ${error2.message}; the running config's`);
+          section = reloader.current.apps;
+        }
+        return {
+          ...section?.publicUrl !== void 0 && { publicUrl: section.publicUrl },
+          ...section?.telegramLogin !== void 0 && {
+            clientSecretFile: section.telegramLogin.clientSecretFile
+          }
+        };
+      }, "config"),
+      live: /* @__PURE__ */ __name(() => apps2?.telegramLogin !== void 0, "live"),
+      secretsDir,
+      ...drops !== void 0 && {
+        // A secret link of the bot's own, handed to a handler here: no session hears of it.
+        secretLink: /* @__PURE__ */ __name(async (received) => {
+          const made = await drops.mint(
+            {
+              kind: "secret",
+              label: "Log In with Telegram: client secret",
+              target: receivedName(),
+              returnUrl: true
+            },
+            void 0,
+            received
+          );
+          if (made.url === void 0) {
+            throw new Error("the link came back without its URL");
+          }
+          return { url: made.url, expiresAt: made.expiresAt };
+        }, "secretLink")
+      },
+      ...settingsEditor !== void 0 && {
+        editSettings: /* @__PURE__ */ __name((edits2) => settingsEditor.edit(edits2), "editSettings")
+      },
+      reload: /* @__PURE__ */ __name(() => reloader.reload(), "reload"),
+      tell: /* @__PURE__ */ __name(async (html) => {
+        await formSend(bot.ownerId, void 0, { html });
+      }, "tell"),
+      log: /* @__PURE__ */ __name((line) => events.info("apps.telegram_login_setup", line), "log"),
+      now
+    }),
+    formPort
+  );
+  forms.add(telegramLoginForms);
   const backfillForms = new FormEngine(
     backfillForm({
       account: readBotEnvoy,
@@ -115516,7 +116966,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   const codeCommands = new CodeCommands({
     dialogs,
     ownerId: bot.ownerId,
-    stateRoot: deps.commandsDir ?? path33.join(dataDir(), "commands", bot.fileKey),
+    stateRoot: deps.commandsDir ?? path34.join(dataDir(), "commands", bot.fileKey),
     ...deps.commandSdkPath !== void 0 && { sdkPath: deps.commandSdkPath },
     events: events.child("commands"),
     tracer: telemetry.tracer,
@@ -116855,7 +118305,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         mint: /* @__PURE__ */ __name((spec, identity2) => drops.mint(spec, identity2), "mint")
       }
     },
-    handOffsDir: deps.handOffsDir ?? path33.join(dataDir(), "hand-offs", bot.fileKey),
+    handOffsDir: deps.handOffsDir ?? path34.join(dataDir(), "hand-offs", bot.fileKey),
     // Sessions of other OS users have no config of the owner's: they ask for these (#225, step 12).
     botSettings: /* @__PURE__ */ __name(() => ({
       ...bot.delegate !== void 0 && { delegate: bot.delegate },
@@ -117225,6 +118675,23 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         return { route: route2, reply };
       }, "defaults"),
       reply: /* @__PURE__ */ __name((chatId3, text9) => secretary.reply(chatId3, text9), "reply"),
+      // Files, or copies of the owner's chat's, by the text reply's rules; a formatted caption
+      // goes as plain text plus entities (docs/secretary.md#replies-with-files).
+      replyMedia: /* @__PURE__ */ __name(async (chatId3, { caption, format, ...media }) => {
+        const captioned = caption === void 0 ? void 0 : formatFor(caption, format);
+        const messageIds = await secretary.replyMedia(chatId3, {
+          ...media,
+          ...captioned !== void 0 && {
+            caption: captioned.formatted.text,
+            captionEntities: captioned.formatted.entities
+          }
+        });
+        return {
+          action: "reply-media",
+          messageIds,
+          ...captioned?.fallback !== void 0 && { formatFallback: captioned.fallback }
+        };
+      }, "replyMedia"),
       set: /* @__PURE__ */ __name((chat, change) => secretary.setChat(chat, change), "set"),
       // A reply draft the owner asked for with Compose reply (docs/secretary.md#compose-reply).
       draft: /* @__PURE__ */ __name(async (chatId3, text9) => ({
@@ -117506,7 +118973,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
   await server.listen(deps.socketPath);
   if (bot.sandboxes !== void 0) {
     for (const profile of bot.sandboxes.profiles.values()) {
-      const socket = sandboxSocketPath(bot.fileKey, profile, path33.dirname(deps.socketPath));
+      const socket = sandboxSocketPath(bot.fileKey, profile, path34.dirname(deps.socketPath));
       try {
         await server.listenSandbox(profile.name, socket);
         events.info("sandbox.listening", "a sandbox profile's links may connect", {
@@ -117880,7 +119347,7 @@ async function main() {
   }
   const held = lock;
   try {
-    await rm17(paths.socket, { force: true });
+    await rm18(paths.socket, { force: true });
     const store = MessageStore.open(storePath(bot.fileKey));
     let shutdown = /* @__PURE__ */ __name(() => {
     }, "shutdown");
@@ -117929,7 +119396,7 @@ async function main() {
     await switchboard.stop();
     metrics.close();
     store.close();
-    await rm17(paths.socket, { force: true });
+    await rm18(paths.socket, { force: true });
     return 0;
   } finally {
     await held.release();

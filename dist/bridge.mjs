@@ -13488,8 +13488,10 @@ var APPS_KEYS = [
   "direct-link",
   "permanent",
   "links",
-  "relay"
+  "relay",
+  "telegram-login"
 ];
+var TELEGRAM_LOGIN_KEYS = ["client-secret-file"];
 var RELAY_KEYS = [
   "max-message",
   "rate",
@@ -13703,10 +13705,29 @@ function parseApps2(value, where, baseDir) {
     ...typeof directLink === "string" && { directLink },
     permanent,
     ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) },
-    relay: parseRelayLimits(map2.relay, `${where}.relay`)
+    relay: parseRelayLimits(map2.relay, `${where}.relay`),
+    ...map2["telegram-login"] !== void 0 && map2["telegram-login"] !== null && {
+      telegramLogin: parseTelegramLogin(
+        map2["telegram-login"],
+        `${where}.telegram-login`,
+        baseDir
+      )
+    }
   };
 }
 __name(parseApps2, "parseApps");
+function parseTelegramLogin(value, where, baseDir) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, TELEGRAM_LOGIN_KEYS, where);
+  return {
+    clientSecretFile: resolvePath(
+      map2["client-secret-file"],
+      `${where}.client-secret-file`,
+      baseDir
+    )
+  };
+}
+__name(parseTelegramLogin, "parseTelegramLogin");
 function checkWebhookListeners(bots, source) {
   const seen = /* @__PURE__ */ new Map();
   for (const bot of bots.values()) {

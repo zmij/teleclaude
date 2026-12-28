@@ -32037,8 +32037,10 @@ var APPS_KEYS = [
   "direct-link",
   "permanent",
   "links",
-  "relay"
+  "relay",
+  "telegram-login"
 ];
+var TELEGRAM_LOGIN_KEYS = ["client-secret-file"];
 var RELAY_KEYS = [
   "max-message",
   "rate",
@@ -32252,10 +32254,29 @@ function parseApps2(value, where, baseDir) {
     ...typeof directLink === "string" && { directLink },
     permanent,
     ...map2.links !== void 0 && map2.links !== null && { links: parseLinksConfig(map2.links, `${where}.links`) },
-    relay: parseRelayLimits(map2.relay, `${where}.relay`)
+    relay: parseRelayLimits(map2.relay, `${where}.relay`),
+    ...map2["telegram-login"] !== void 0 && map2["telegram-login"] !== null && {
+      telegramLogin: parseTelegramLogin(
+        map2["telegram-login"],
+        `${where}.telegram-login`,
+        baseDir
+      )
+    }
   };
 }
 __name(parseApps2, "parseApps");
+function parseTelegramLogin(value, where, baseDir) {
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, TELEGRAM_LOGIN_KEYS, where);
+  return {
+    clientSecretFile: resolvePath(
+      map2["client-secret-file"],
+      `${where}.client-secret-file`,
+      baseDir
+    )
+  };
+}
+__name(parseTelegramLogin, "parseTelegramLogin");
 function checkWebhookListeners(bots, source) {
   const seen = /* @__PURE__ */ new Map();
   for (const bot of bots.values()) {
@@ -39464,9 +39485,9 @@ async function request(verb, sessionId) {
     }
     case "secretary": {
       const action = values.action ?? "connections";
-      if (action !== "connections" && action !== "chats" && action !== "history" && action !== "reply" && action !== "set" && action !== "transcribe" && action !== "draft") {
+      if (action !== "connections" && action !== "chats" && action !== "history" && action !== "reply" && action !== "reply-media" && action !== "set" && action !== "transcribe" && action !== "draft") {
         throw new Error(
-          "--action must be connections, chats, history, reply, set, transcribe or draft"
+          "--action must be connections, chats, history, reply, reply-media, set, transcribe or draft"
         );
       }
       const now = Date.now();
@@ -39489,6 +39510,24 @@ async function request(verb, sessionId) {
       const reply = onOff("reply", values.reply);
       const limit = integer("limit", values.limit);
       const text5 = action === "reply" || action === "draft" ? await readStdin() : void 0;
+      let media = {};
+      if (action === "reply-media") {
+        try {
+          media = JSON.parse(await readStdin());
+        } catch {
+          throw new Error("reply-media reads a JSON object on stdin");
+        }
+        if (media === null || typeof media !== "object" || Array.isArray(media)) {
+          throw new Error("reply-media reads a JSON object on stdin");
+        }
+        const { files, copy, caption, format } = media;
+        media = {
+          ...files !== void 0 && { files },
+          ...copy !== void 0 && { copy },
+          ...caption !== void 0 && { caption },
+          ...format !== void 0 && { format }
+        };
+      }
       return {
         type: "secretary",
         sessionId,
@@ -39504,7 +39543,8 @@ async function request(verb, sessionId) {
         ...values.retry === true && { retry: true },
         ...text5 !== void 0 && { text: text5 },
         ...route !== void 0 && { route },
-        ...reply !== void 0 && { reply }
+        ...reply !== void 0 && { reply },
+        ...media
       };
     }
     case "jobs": {
@@ -40420,7 +40460,7 @@ async function main() {
     try {
       reply = await connection.request(body);
     } catch (error) {
-      if (!sameHost || body.type !== "send-media" && body.type !== "session-send" && body.type !== "bot-profile" || !(error instanceof SwitchboardError) || error.code !== "not-shared") {
+      if (!sameHost || body.type !== "send-media" && body.type !== "session-send" && body.type !== "bot-profile" && !(body.type === "secretary" && body.files !== void 0) || !(error instanceof SwitchboardError) || error.code !== "not-shared") {
         throw error;
       }
       body = await asContents(connection, original, false);
@@ -40510,7 +40550,7 @@ async function asContents(connection, body, sameHost = false) {
     const { dir: _dir, ...rest } = body;
     return { ...rest, contents: true };
   }
-  if (body.type === "send-media" && Array.isArray(body.files)) {
+  if ((body.type === "send-media" || body.type === "secretary" && body.action === "reply-media") && Array.isArray(body.files)) {
     const files = [];
     for (const file of body.files) {
       if (file.path === void 0 || sameHost && await othersMayRead(file.path)) {

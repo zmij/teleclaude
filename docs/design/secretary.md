@@ -132,7 +132,11 @@ Only these two, by the owner's decision (above):
 - **`secretary`** (session to switchboard), the plugin's `secretary` tool: `connections` for any
   attached session; `chats`, `history`, `transcribe`, `reply` and `set` only for a session holding
   the secretary role. A reply is refused unless the chat's `reply` is on, and the connection is
-  enabled and has `can_reply`. A reply Telegram refuses for its 24-hour window may go through the
+  enabled and has `can_reply`. `reply-media` sends files by the same rules, through the business
+  connection's `sendPhoto`, `sendMediaGroup` and so on: the session's (as `send-media`'s, path
+  rules and uploads included), or copies of messages of the owner's chat with the bot, re-sent
+  by the file ids the bot's store keeps (`copyMessage` and `forwardMessage` take no
+  `business_connection_id`). A reply Telegram refuses for its 24-hour window may go through the
   owner's own login instead, on the owner's press or when the owner asked for it (designed, not
   built: [Sending as the owner through the envoy](envoy-send.md)). `set` changes a chat's switches, as a runtime setting. `chats` and
   `history` read the owner's connection's rows and an envoy backfill's together (a backfilled row

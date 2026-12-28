@@ -148,6 +148,19 @@ It is written once: a `0600` temporary file opened exclusively in the same folde
 renamed over the target. The session gets `secret-received` with the path (and `replaced` when a
 file was there), never the value.
 
+**A secret for the switchboard itself.** `Drops.mint` takes a handler (`SecretReceived`): the
+link's secret then goes to that handler as the file's path, and no session hears of it unless
+one asked. Extensions use it through `sdk.links.secret` (the GitHub App's key), and the core's
+`/telegram_login` dialogue (`src/switchboard/telegram-login-form.ts`) for the client secret of Log
+In with Telegram: it mints the link with `returnUrl`, so its URL goes into the dialogue's own
+button rather than a message of its own, and with a one-off target name in the secrets folder.
+The handler checks the value (one word, never repeated in an answer), renames the file over
+`telegram-login-client-secret` beside it (`0600`), writes `apps.telegram-login.client-secret-file`
+through the settings editor and reloads the config, where that key alone applies live (the
+`apps` reload part: `onlyTelegramLoginChanged`). A refused value's file is deleted. The link
+expires and is used up as any secret link; while the dialogue is open its message changes when
+the secret comes, and once it is gone the owner gets a message instead.
+
 **Why not credential custody.** The custodian (`docs/design/credential-custody.md`) holds LLM
 provider plans in its own process so that their secrets never pass through the switchboard. A
 secret entered on a web page on the bot's listener passes through the switchboard's memory by
