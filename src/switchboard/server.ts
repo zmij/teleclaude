@@ -353,7 +353,13 @@ import {
   type RouteTarget,
   widgetTargetSetting,
 } from "./session-routing.js";
-import type { IdentityClaim, IdentityDetails, SessionEnd, StoredRoles } from "./session-store.js";
+import {
+  givenNameOver,
+  type IdentityClaim,
+  type IdentityDetails,
+  type SessionEnd,
+  type StoredRoles,
+} from "./session-store.js";
 import { type FormRunnerLink, linkKey, type QueryLink, SpawnQueries } from "./spawn-query.js";
 import type { JobActor } from "./store-jobs.js";
 import type { SwitchboardTelemetry } from "./telemetry.js";
@@ -1181,7 +1187,9 @@ export interface SessionRecorder {
   /** What a stored identity says about its session (for the sessions list). */
   identity?(
     id: string,
-  ): (IdentityDetails & { name?: string; named?: true; lastSeenAt?: number }) | undefined;
+  ):
+    | (IdentityDetails & { name?: string; named?: true; namedAt?: number; lastSeenAt?: number })
+    | undefined;
   /** Names an identity on purpose (#231); false when it is unknown. */
   renameIdentity?(id: string, name: string): boolean;
   /** The stored identities going by a name (case-insensitive), most recently seen first. */
@@ -9409,6 +9417,12 @@ export class SwitchboardServer {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
+        if (known !== undefined) {
+          // A name given to the runner explicitly (--name, its config's name:) wins over one the
+          // session gave itself before the runner started; one it gives itself later stays
+          // until the next start.
+          this.#applyGivenName(known.id, request.identity);
+        }
         // The identity first, so the attach's notices name the session as `sessions` does.
         const identity = this.#resolveIdentity(
           sessionId,
@@ -9417,6 +9431,11 @@ export class SwitchboardServer {
         if (identity !== undefined) {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
+          // Its runner, linked before it attached, goes by the identity's name too.
+          const runner = this.#runners.get(sessionId);
+          if (runner !== undefined) {
+            runner.name = identity.name;
+          }
         }
         if (request.spawn !== undefined) {
           // A session a spawn started: its work is for whom the spawn is, until something else starts it.
@@ -15587,6 +15606,36 @@ export class SwitchboardServer {
     } catch (error) {
       this.#log(`renaming session ${identity.id} failed: ${(error as Error).message}`);
     }
+  }
+
+  /**
+   * Renames an identity named on purpose to the name its runner was given explicitly, when
+   * that runner started after the naming (see givenNameOver). A name another attached session
+   * goes by is left alone (logged).
+   */
+  #applyGivenName(identity: string, claim: IdentityClaim | undefined): void {
+    let stored: { name?: string; namedAt?: number } | undefined;
+    try {
+      stored = this.#options.sessions?.identity?.(identity);
+    } catch {
+      return;
+    }
+    const given = givenNameOver(
+      stored?.name === undefined
+        ? undefined
+        : { name: stored.name, ...(stored.namedAt !== undefined && { namedAt: stored.namedAt }) },
+      claim,
+    );
+    if (given === undefined) {
+      return;
+    }
+    // The runner config is the owner's: an attached session hears it as the owner's naming.
+    const result = this.renameSession(identity, given, { by: "owner" });
+    this.#log(
+      result.ok
+        ? `session ${identity}: its runner's name ${JSON.stringify(given)} replaces ${JSON.stringify(stored?.name)}`
+        : `session ${identity}: its runner's name ${JSON.stringify(given)} not taken: ${result.reason}`,
+    );
   }
 
   #isNamed(identity: string): boolean {

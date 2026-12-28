@@ -6975,6 +6975,11 @@ function parseModelName(value: unknown): string {
 export interface IdentityClaimInput {
   id?: string;
   name?: string;
+  /**
+   * When `name` was given explicitly (the runner's --name or config `name:`): the runner's
+   * start, in ms since the epoch. A name the session gave itself before then gives way to it.
+   */
+  nameGivenAt?: number;
   project?: string;
   host?: string;
   user?: string;
@@ -7018,6 +7023,16 @@ function parseIdentityClaim(value: unknown): IdentityClaimInput {
       throw new ProtocolError(`identity.${name} must be 1-${max} characters`);
     }
     claim[name] = text;
+  }
+  if (record.nameGivenAt !== undefined) {
+    if (
+      typeof record.nameGivenAt !== "number" ||
+      !Number.isSafeInteger(record.nameGivenAt) ||
+      record.nameGivenAt <= 0
+    ) {
+      throw new ProtocolError("identity.nameGivenAt must be a time in milliseconds");
+    }
+    claim.nameGivenAt = record.nameGivenAt;
   }
   if (record.facts !== undefined) {
     try {

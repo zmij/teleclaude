@@ -56,6 +56,23 @@ export interface AttachIdentity {
 export const MAX_IDENTITY_NAME = 64;
 
 /**
+ * Set by the runner, with TELECLAUDE_NAME, when the session's name was given explicitly
+ * (`--name`, or `name:` in its config; not the folder's): the runner's start, in ms since the
+ * epoch. The attach claims the name with it, so it replaces a name the session gave itself
+ * before that start (docs/running-as-a-service.md).
+ */
+export const NAME_GIVEN_AT_ENV = "TELECLAUDE_NAME_GIVEN_AT";
+
+/** The time NAME_GIVEN_AT_ENV holds, if it holds one. */
+export function nameGivenAtOf(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\d{1,16}$/.test(value)) {
+    return undefined;
+  }
+  const at = Number(value);
+  return Number.isSafeInteger(at) && at > 0 ? at : undefined;
+}
+
+/**
  * The name a session goes by: the one given (the runner's TELECLAUDE_NAME),
  * else the project folder's name, else "session"; trimmed to a short line.
  */

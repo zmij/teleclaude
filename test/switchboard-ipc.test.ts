@@ -3051,6 +3051,57 @@ describe("switchboard IPC: threaded DMs per session (#225)", () => {
     expect(store.sessions.identity(alpha)?.name).toBe("tlc main");
   });
 
+  it("lets a runner's explicit name replace one the session gave itself before it started", async () => {
+    await session("a");
+    await session("b");
+    const alpha = await attach("a", "alpha");
+    await attach("b", "beta");
+    await vi.waitFor(() => expect(topics.topics.size).toBe(2));
+    const thread = topics.known(alpha);
+    await ctl({ type: "rename", sessionId: "a", name: "self-named" });
+    const namedAt = store.sessions.identity(alpha)?.namedAt as number;
+    expect(namedAt).toBeGreaterThan(0);
+
+    // The same run starts claude again: its name given before the session named itself stays.
+    await ctl({ type: "detach", sessionId: "a" });
+    await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { id: alpha, name: "dev-mac", nameGivenAt: namedAt - 1000 },
+    });
+    expect(store.sessions.identity(alpha)?.name).toBe("self-named");
+    // Without nameGivenAt (the folder's name): the self-given one stays too.
+    await ctl({ type: "detach", sessionId: "a" });
+    await attach("a", "alpha", alpha);
+    expect(store.sessions.identity(alpha)?.name).toBe("self-named");
+
+    // A new start with an explicit name: that name wins, and its topic follows.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await ctl({ type: "detach", sessionId: "a" });
+    const reply = await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { id: alpha, name: "dev-mac", nameGivenAt: started },
+    });
+    expect(reply.identity).toMatchObject({ id: alpha, name: "dev-mac" });
+    expect(store.sessions.identity(alpha)?.name).toBe("dev-mac");
+    const listed = (await ctl({ type: "sessions", sessionId: "a" })).sessions ?? [];
+    expect(listed.map((s) => s.name)).toContain("dev-mac");
+    await vi.waitFor(() => expect(renames).toContainEqual([thread, "dev-mac 🟢"]));
+
+    // Within that run, the session may name itself again, and keeps it on a relaunch.
+    await ctl({ type: "rename", sessionId: "a", name: "again" });
+    await ctl({ type: "detach", sessionId: "a" });
+    await ctl({
+      type: "attach",
+      sessionId: "a",
+      identity: { id: alpha, name: "dev-mac", nameGivenAt: started },
+    });
+    expect(store.sessions.identity(alpha)?.name).toBe("again");
+  });
+
   it("renames a session for the owner, telling it, and puts a refused title back (#231)", async () => {
     const a = await session("a");
     await session("b");
