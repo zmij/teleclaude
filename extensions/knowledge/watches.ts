@@ -189,6 +189,28 @@ CREATE TABLE IF NOT EXISTS concern_watch_fired (
     return had !== undefined;
   }
 
+  /** A project's session watches whose `kinds` name one of these. */
+  withKinds(project: string, kinds: readonly string[]): SessionWatch[] {
+    return this.sessionWatches(project).filter((watch) =>
+      watch.query.kinds?.some((kind) => kinds.includes(kind)),
+    );
+  }
+
+  /**
+   * A kind renamed or merged: the project's session watches naming one of
+   * `from` name `to` instead (once). The watches changed.
+   */
+  renameKinds(project: string, from: readonly string[], to: string): SessionWatch[] {
+    const changed = this.withKinds(project, from).map((watch) => ({
+      ...watch,
+      query: { ...watch.query, kinds: renamedKinds(watch.query.kinds ?? [], from, to) },
+    }));
+    for (const watch of changed) {
+      this.put(watch);
+    }
+    return changed;
+  }
+
   remove(identity: string, name: string): boolean {
     const result = this.#db
       .prepare("DELETE FROM concern_watches WHERE identity = ? AND name = ?")
@@ -291,6 +313,15 @@ export function splitEvent(
   }
   groups.push(group);
   return groups.map((items, index) => build(items, { index: index + 1, of: groups.length }));
+}
+
+/** A watch's kinds with those of `from` replaced by `to`, each once, in their order. */
+export function renamedKinds(
+  kinds: readonly string[],
+  from: readonly string[],
+  to: string,
+): string[] {
+  return [...new Set(kinds.map((kind) => (from.includes(kind) ? to : kind)))];
 }
 
 /** A query in words, for lists. */

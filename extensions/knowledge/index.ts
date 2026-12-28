@@ -8,6 +8,7 @@ import { formatKind, type KnowledgeConfig, parseKnowledgeSection } from "./confi
 import { REFERENCE_KINDS } from "./core/model.js";
 import { Registry } from "./core/registry.js";
 import type { ConcernsInput } from "./dialogue.js";
+import { renameKinds } from "./kinds.js";
 import { Knowledge } from "./knowledge.js";
 import { defineScreenMetrics, Screener } from "./screening.js";
 import { SpamClassifier } from "./spam/classifier.js";
@@ -87,6 +88,11 @@ publish their own.
   contacts anyone: read the history or \`session_send\` the session that has it, if it matters.
   \`action: list\` shows yours and your roles' (the bot's config gives roles theirs), \`remove\`
   drops one; yours last as long as your identity with the bot. Narrow a watch that fires too often.
+- **knowledge_kinds_rename** (only with a role that has \`settings: true\`) renames or merges
+  kinds of a project's vocabulary: \`from\` (one or more kinds) become \`to\`, and their concerns
+  (live and ended) and the watches naming them move along. Use it instead of editing the kinds
+  by hand, which leaves their concerns orphaned (live for ever); a kind already orphaned may be
+  named in \`from\` to rescue its concerns. Try \`dry_run: true\` first: it shows the counts.
 - The owner browses the same knowledge with \`/concerns\` in Telegram: alone (or with just a
   project) it opens a dialogue, viewing only; with filter words (\`/concerns <project> 30d by-kind
   <party>\`, \`all\` for any time) it prints a text list. To read concerns yourself, use
@@ -369,6 +375,57 @@ export function knowledgeExtension(
           watches === undefined
             ? { text: "concern watches aren't kept here", error: true }
             : watches.tool(input, caller),
+      });
+      sdk.tools.register({
+        name: "kinds_rename",
+        settings: true,
+        description:
+          "Knowledge extension (load the teleclaude:extensions skill first): rename or merge " +
+          "kinds of a project's vocabulary, carrying their concerns (every state) and the " +
+          "watches naming them to the new kind. Only for sessions holding a role with " +
+          "settings: true. Writes the settings (comments kept, a backup first) and reloads " +
+          "them. A from kind the vocabulary no longer has (orphaned by a hand edit) may be " +
+          "named, to rescue its concerns. dry_run shows the counts and changes, changing nothing.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            project: { type: "string", description: "The knowledge project." },
+            from: {
+              type: "array",
+              items: { type: "string" },
+              description: "The kinds to move (one or more): they leave the vocabulary.",
+            },
+            to: {
+              type: "string",
+              description:
+                "The kind they become: an existing one keeps its config; a new one takes that of the one from kind in the vocabulary.",
+            },
+            config_from: {
+              type: "string",
+              description:
+                "When to is new and several from kinds have a config: the from kind whose config it takes.",
+            },
+            dry_run: {
+              type: "boolean",
+              description: "Only report what would change (counts per kind, vocabulary, watches).",
+            },
+          },
+          required: ["project", "from", "to"],
+        },
+        handle: (input, caller) =>
+          renameKinds(
+            {
+              config: () => config,
+              vocabulary: (project) => running.vocabulary(project),
+              registry,
+              watchStore,
+              storage: sdk.storage,
+              edit: (by, edits) => sdk.settings.edit(by, edits),
+              log: sdk.log,
+            },
+            input,
+            caller,
+          ),
       });
       sdk.commands.telegram({
         name: "concerns",
