@@ -204,6 +204,80 @@ describe("ClaudeConnection.events", () => {
     ]);
   });
 
+  it("reads the subagents Agent and SendMessage results name, and a subagent's own record", () => {
+    const { claude } = connection();
+    const events = claude.events({
+      type: "user",
+      parent_tool_use_id: null,
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "a1",
+            content: [
+              { type: "text", text: "Async agent launched successfully.\nagentId: a9a9 (x)" },
+            ],
+          },
+          {
+            type: "tool_result",
+            tool_use_id: "m1",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  success: true,
+                  resumedAgentId: "a9a9",
+                  pin: { id: "a9a9", name: "researcher" },
+                }),
+              },
+            ],
+          },
+          { type: "tool_result", tool_use_id: "r1", content: "plain output" },
+        ],
+      },
+    });
+    expect(events).toEqual([
+      {
+        type: "results",
+        ids: ["a1", "m1", "r1"],
+        agents: [
+          { call: "a1", id: "a9a9" },
+          { call: "m1", id: "a9a9", name: "researcher" },
+        ],
+      },
+    ]);
+    const [call] = claude
+      .events({
+        type: "assistant",
+        parent_tool_use_id: "a1",
+        agent_id: "a9a9",
+        subagent_type: "Explore",
+        task_description: "Survey the docs",
+        message: {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "s1", name: "Read", input: {} }],
+        },
+      })
+      .filter((event) => event.type === "tool");
+    expect(call).toMatchObject({
+      call: { agent: "a1", subagent: { id: "a9a9", title: "🤖 Explore: Survey the docs" } },
+    });
+    const [message] = claude
+      .events({
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "m2", name: "SendMessage", input: { to: "researcher" } },
+          ],
+        },
+      })
+      .filter((event) => event.type === "tool");
+    expect(message).toMatchObject({ call: { to: "researcher", title: "✉️ researcher" } });
+  });
+
   it("reads background tasks' starts and ends from Claude Code's task notes", () => {
     const { claude } = connection();
     const base = { type: "system", session_id: "s", uuid: "u" };
