@@ -347,6 +347,17 @@ describe("parseRequest", () => {
     );
   });
 
+  it("takes when an explicit name was given in the identity claim", () => {
+    const attach = (nameGivenAt: unknown) =>
+      parseRequest({ id: 1, type: "attach", sessionId: "s", identity: { name: "a", nameGivenAt } });
+    expect(attach(1_800_000_000_000)).toMatchObject({
+      identity: { name: "a", nameGivenAt: 1_800_000_000_000 },
+    });
+    for (const bad of [0, -1, 1.5, "1800000000000"]) {
+      expect(() => attach(bad)).toThrow(/identity.nameGivenAt must be/);
+    }
+  });
+
   it("takes the session's facts in the identity claim and in session-facts", () => {
     expect(
       parseRequest({

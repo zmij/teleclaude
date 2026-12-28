@@ -221,6 +221,8 @@ import {
   deleteIdentity,
   identityDir,
   identityPath,
+  NAME_GIVEN_AT_ENV,
+  nameGivenAtOf,
   readIdentity,
   sessionName,
   writeIdentity,
@@ -1902,9 +1904,12 @@ async function identityClaim(bot: string): Promise<IdentityClaimInput> {
   } catch {
     user = undefined;
   }
+  const nameGivenAt = nameGivenAtOf(process.env[NAME_GIVEN_AT_ENV]);
   return {
     ...(stored !== undefined && { id: stored }),
     name: sessionName(values.name, project),
+    // Given explicitly to the runner: it wins over a name the session gave itself before.
+    ...(nameGivenAt !== undefined && values.name !== undefined && { nameGivenAt }),
     project: project.slice(0, 512),
     host: hostname().slice(0, 512) || "localhost",
     ...(user !== undefined && { user: user.slice(0, 512) }),

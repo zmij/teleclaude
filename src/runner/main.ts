@@ -52,7 +52,13 @@ import { writeConfigEdit } from "../shared/config-edit.js";
 import { custodyPaths, type PlanInfo } from "../shared/custody.js";
 import { exitFlushed } from "../shared/exit.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
-import { identityDir, identityPath, readIdentity, sessionName } from "../shared/identity.js";
+import {
+  identityDir,
+  identityPath,
+  NAME_GIVEN_AT_ENV,
+  readIdentity,
+  sessionName,
+} from "../shared/identity.js";
 import { formatJobsReport, type JobsReport } from "../shared/jobs.js";
 import { latestChatPath, writeLatestChat } from "../shared/latest-chat.js";
 import { adoptLegacyStateFile, LEGACY_UPDATED_FROM_ENV } from "../shared/legacy-names.js";
@@ -546,6 +552,10 @@ async function runRunner(run: RunArgs): Promise<number> {
     throw error;
   }
   const { cwd, bot, roles, others } = effective;
+  // A name given explicitly (--name, the config's name:) wins over one the session gave itself
+  // before this start: its sessions claim it with this time (never one this process inherited).
+  const nameGivenAt = effective.name === undefined ? undefined : Date.now();
+  delete process.env[NAME_GIVEN_AT_ENV];
   // The runner's spans: disabled until its bots' telemetry is known (below).
   let tracer: Tracer = new Tracer({ enabled: false });
   const traces = (): Tracer => tracer;
@@ -1333,11 +1343,15 @@ async function runRunner(run: RunArgs): Promise<number> {
   if (ownSession) {
     const ownPlans = plansFor(custody, name);
     await markBusy(name, cwd);
+    const ownEnv = {
+      ...capabilitiesEnv,
+      ...(nameGivenAt !== undefined && { [NAME_GIVEN_AT_ENV]: String(nameGivenAt) }),
+    };
     own = startSession(common, {
       name,
       cwd,
       roles,
-      ...(capabilitiesEnv !== undefined && { env: capabilitiesEnv }),
+      ...(Object.keys(ownEnv).length > 0 && { env: ownEnv }),
       ...(ownPlans !== undefined && { plans: ownPlans }),
       // The runner config is its config: the model the owner picks is written there.
       keepModel: async (model) => {
@@ -1881,7 +1895,15 @@ function attachByRunner(
         return terminal === undefined ? [] : [botOf(other.bot, terminal.target, other.roles)];
       }),
     ],
-    ctl: (sessionId) => ctlRunner(ctlScript, { id: sessionId, project: spec.cwd, name: spec.name }),
+    ctl: (sessionId) => {
+      const run = ctlRunner(ctlScript, { id: sessionId, project: spec.cwd, name: spec.name });
+      // ctl runs in the runner's environment: the session's explicit name goes along.
+      const givenAt = spec.env?.[NAME_GIVEN_AT_ENV];
+      return givenAt === undefined
+        ? run
+        : (args, options = {}) =>
+            run(args, { ...options, env: { [NAME_GIVEN_AT_ENV]: givenAt, ...options.env } });
+    },
     deliver: (text) => talk.deliver(text),
     keepLatest: (sessionId, chat) => writeLatestChat(latestChatPath(sessionId), chat),
     env: { ...process.env, ...spec.env },

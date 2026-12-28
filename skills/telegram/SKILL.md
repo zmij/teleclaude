@@ -386,7 +386,8 @@ waits for the owner's Allow or Deny and a timeout denies it.
   OS user on another host, `name@user` for another OS user (then `name@user@host`), else `-2`,
   `-3`. When the person asks to name or rename this session, use `session_name` (`/teleclaude name <name>` does
   the same); the name stays with the session's identity, and its own topic in the owner's DM
-  follows it. You name only this session. The owner may rename it from Telegram (`/rename <name>`
+  follows it, until the runner starts again with a name given explicitly (`--name`, its config's
+  `name:`), which then wins. You name only this session. The owner may rename it from Telegram (`/rename <name>`
   in its topic, or renaming the topic); you are told.
   With two or more attached, each session has its own topic in the owner's DM: the owner's
   messages there come to this session (including ones held while it was away, delivered when it

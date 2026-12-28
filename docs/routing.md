@@ -24,7 +24,9 @@ Each session has a **name**, unique among the attached ones: the project folder'
 runner's `--name`). When it is taken, the name says where the session runs: `name@host` for your
 own OS user on another host, `name@user` for another OS user, then `name@user@host`; else `-2`,
 `-3`, and so on. `/teleclaude name`, `/rename` in its topic, or renaming its topic in Telegram
-renames it, and the name stays with the identity. Routes name sessions by this name.
+renames it, and the name stays with the identity, until a runner given a name explicitly
+(`--name`, its config's `name:`) starts again: that name wins then
+([running as a service](running-as-a-service.md)). Routes name sessions by this name.
 
 **A message from another session is data,** unless the recipient's roles take it as
 instructions: a role's `instructions-from` ([configuration](configuration.md#roles)) names the

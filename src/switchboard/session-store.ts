@@ -346,6 +346,8 @@ export interface SessionIdentity {
   role?: string;
   /** Named on purpose (#231): the harness's own name no longer replaces it. */
   named?: true;
+  /** When it was named on purpose (with `named`). */
+  namedAt?: number;
   createdAt: number;
   lastSeenAt: number;
 }
@@ -358,9 +360,35 @@ export interface IdentityClaim {
   /** The identity it stored, if any. */
   id?: string;
   name?: string;
+  /**
+   * When `name` was given explicitly to the run it comes from (the runner's `--name` or its
+   * config's `name:`, at the runner's start): it replaces a name the identity was given on
+   * purpose before then (docs/running-as-a-service.md).
+   */
+  nameGivenAt?: number;
   project?: string;
   host?: string;
   user?: string;
+}
+
+/**
+ * The name an explicitly given name replaces an identity's with (`claim.name`), when the
+ * identity was named on purpose before the run that gave it started; undefined otherwise.
+ */
+export function givenNameOver(
+  identity: { name: string; namedAt?: number } | undefined,
+  claim: Pick<IdentityClaim, "name" | "nameGivenAt"> | undefined,
+): string | undefined {
+  if (
+    identity?.namedAt === undefined ||
+    claim?.name === undefined ||
+    claim.nameGivenAt === undefined ||
+    identity.namedAt >= claim.nameGivenAt ||
+    identity.name === claim.name
+  ) {
+    return undefined;
+  }
+  return claim.name;
 }
 
 /** An identity's roles as stored (#255): the set, and whether a person's command set it. */
@@ -430,7 +458,7 @@ function toIdentity(row: IdentityRow): SessionIdentity {
     ...(row.host !== null && { host: row.host }),
     ...(row.os_user !== null && { user: row.os_user }),
     ...(row.role !== null && { role: row.role }),
-    ...(typeof row.named_at === "number" && { named: true as const }),
+    ...(typeof row.named_at === "number" && { named: true as const, namedAt: row.named_at }),
     createdAt: row.created_at,
     lastSeenAt: row.last_seen_at,
   };

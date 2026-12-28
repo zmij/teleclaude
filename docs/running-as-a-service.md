@@ -992,6 +992,13 @@ still holds. A second live session under the same identity is refused unless you
 `/teleclaude connect <bot> takeover`; `/teleclaude disconnect` clears what the session held, and
 `/teleclaude forget` also drops the identity, so the next connect starts afresh.
 
+The name a session goes by is the runner's too: a name given explicitly (`--name`, or `name:` in
+the runner config; not the folder's) replaces, each time the runner starts, a name the session
+gave itself (`session_name`, `/teleclaude name`) or the owner gave it (`/rename`) before then. A
+name given during the run stays until the runner starts again; claude restarting within the run
+keeps it. With only the folder's name, a name given on purpose stays. The identity itself is not
+changed: it is still kept per project and the runner's name.
+
 ## 7. Restarts and upgrades
 
 Restarting the service ends its running sessions; the conversations are kept. A session that

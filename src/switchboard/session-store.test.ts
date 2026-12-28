@@ -4,7 +4,13 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isUuid } from "../shared/identity.js";
-import { isResumable, MAX_HELD, readResumable, renameRouteSettings } from "./session-store.js";
+import {
+  givenNameOver,
+  isResumable,
+  MAX_HELD,
+  readResumable,
+  renameRouteSettings,
+} from "./session-store.js";
 import { MessageStore } from "./store.js";
 
 describe("SessionStore", () => {
@@ -328,11 +334,27 @@ describe("SessionStore", () => {
     const id = attach("s1", "proj (s1)", 1000, undefined, { name: "proj" });
     expect(store.sessions.identity(id)?.named).toBeUndefined();
     expect(store.sessions.renameIdentity(id, "tlc-main", 2000)).toBe(true);
-    expect(store.sessions.identity(id)).toMatchObject({ name: "tlc-main", named: true });
+    expect(store.sessions.identity(id)).toMatchObject({
+      name: "tlc-main",
+      named: true,
+      namedAt: 2000,
+    });
     // Attaching again with the folder's name keeps the chosen one.
     attach("s2", "proj (s2)", 3000, undefined, { id, name: "proj" });
     expect(store.sessions.identity(id)?.name).toBe("tlc-main");
     expect(store.sessions.renameIdentity("01234567-0000-7000-8000-000000000000", "x")).toBe(false);
+  });
+
+  it("says when an explicitly given name replaces one given on purpose", () => {
+    const named = { name: "self", namedAt: 2000 };
+    expect(givenNameOver(named, { name: "dev-mac", nameGivenAt: 3000 })).toBe("dev-mac");
+    // Named after the run started, or no explicit name, or not named on purpose: kept.
+    expect(givenNameOver(named, { name: "dev-mac", nameGivenAt: 1000 })).toBeUndefined();
+    expect(givenNameOver(named, { name: "dev-mac", nameGivenAt: 2000 })).toBeUndefined();
+    expect(givenNameOver(named, { name: "dev-mac" })).toBeUndefined();
+    expect(givenNameOver({ name: "x" }, { name: "dev-mac", nameGivenAt: 3000 })).toBeUndefined();
+    expect(givenNameOver(named, { name: "self", nameGivenAt: 3000 })).toBeUndefined();
+    expect(givenNameOver(undefined, { name: "dev-mac", nameGivenAt: 3000 })).toBeUndefined();
   });
 
   it("finds identities by name, any case, the latest seen first (#225)", () => {

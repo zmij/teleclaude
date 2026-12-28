@@ -8,6 +8,7 @@ import {
   identityDir,
   identityPath,
   isUuid,
+  nameGivenAtOf,
   readIdentity,
   sessionName,
   uuidv7,
@@ -128,5 +129,16 @@ describe("attach and forget requests", () => {
     expect(() => parseRequest({ id: 1, type: "forget", sessionId: "s", identity: "x" })).toThrow(
       /identity/,
     );
+  });
+});
+
+describe("nameGivenAtOf", () => {
+  it("reads the runner's start time, and nothing else", () => {
+    expect(nameGivenAtOf("1800000000000")).toBe(1_800_000_000_000);
+    expect(nameGivenAtOf(undefined)).toBeUndefined();
+    expect(nameGivenAtOf("")).toBeUndefined();
+    expect(nameGivenAtOf("0")).toBeUndefined();
+    expect(nameGivenAtOf("12abc")).toBeUndefined();
+    expect(nameGivenAtOf("-5")).toBeUndefined();
   });
 });
