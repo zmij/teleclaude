@@ -1,8 +1,8 @@
 /**
  * The runner's sessions at a restart or a stop (docs/design/headless-runner.md#restarts-and-stops):
  * once one is pending, no session starts a turn, and each one's claude ends at its own edge, the
- * end of its turn or its next tool call (held before it runs, and made again after the restart).
- * The runner restarts, or exits, once every session's claude has ended. A stop is bounded by the
+ * end of its turn or its next tool call (held before it runs, and made again after the restart),
+ * once no background work of its runs (that would end with claude). The runner restarts, or exits, once every session's claude has ended. A stop is bounded by the
  * stop timeout: a session still short of its edge then (a single long tool call) has its turn
  * cut, as before, and the owner is offered to go on with it at the next start.
  */

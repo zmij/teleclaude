@@ -136,7 +136,7 @@ describe("RunnerRestart", () => {
     expect(restart.ask("SIGUSR2")).toBe("later");
     expect(seen.drained).toBe(1);
     expect(lines).toEqual([
-      "SIGUSR2 asked for a restart: at every session's edge (its turn's end or its next tool call)",
+      "SIGUSR2 asked for a restart: at every session's edge (its turn's end or its next tool call, once its background work ended)",
     ]);
     restart.check();
     expect(seen.stopped).toBe(0);

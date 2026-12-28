@@ -850,7 +850,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     // No turn starts; each session's claude ends at its turn's end or its next tool call,
     // within the stop timeout, past which a turn still running is cut.
     log(
-      `${name}: stopping at every session's edge (its turn's end or its next tool call), within ${Math.round(stopTimeoutMs / 1000)} s`,
+      `${name}: stopping at every session's edge (its turn's end or its next tool call, once its background work ended), within ${Math.round(stopTimeoutMs / 1000)} s`,
     );
     // A stop wins over a restart that was waiting for the same edges.
     stopAsked = true;

@@ -380,10 +380,10 @@ describe("Conversation: the owner's session control", () => {
     await flush();
     expect(done).toEqual(["restart runner", "restart runner", "restart runner"]);
     expect(texts()).toEqual([
-      "↻ Restarting the runner at every session's next edge: the end of its turn, or its next tool call, which runs after the restart.",
+      "↻ Restarting the runner at every session's next edge: the end of its turn, or its next tool call, which runs after the restart; background work runs to its end first.",
       "↻ Restarting the runner.",
       "The runner is stopping already.",
-      "/restart_runner takes no arguments: it restarts the runner at every session's next edge (the end of its turn, or its next tool call).",
+      "/restart_runner takes no arguments: it restarts the runner at every session's next edge (the end of its turn, or its next tool call), once its background work ended.",
     ]);
   });
 

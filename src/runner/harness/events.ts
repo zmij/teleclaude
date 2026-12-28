@@ -115,6 +115,8 @@ export interface TaskNews {
   id: string;
   /** The tool call that started it, when the harness names it. */
   toolUseId?: string;
+  /** A started task runs in the background: past the end of the turn that started it. */
+  background?: boolean;
 }
 
 /** What a harness session says, in order. */
@@ -162,7 +164,8 @@ export type HarnessEvent =
   /**
    * The harness's own notes: on a turn (`turn`: what it did, and what it needs from a person),
    * on a task (`task`: what it did), or anything else it reports (`other`). With `task`, it says
-   * a background task started or ended.
+   * a background task started or ended; with `background`, the ids of every background task
+   * that runs now (the harness's whole list, which replaces the one before).
    */
   | {
       type: "note";
@@ -170,6 +173,7 @@ export type HarnessEvent =
       needsAction?: string;
       summary?: string;
       task?: TaskNews;
+      background?: string[];
     }
   /** The harness's keep-alive: the process is up, nothing more. */
   | { type: "keep-alive" }

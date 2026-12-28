@@ -794,8 +794,12 @@ Under the runner, your private chat with the bot is the session's terminal:
   shows "⏳ ▶️ pnpm test · 14 m". Its buttons: 🔪 Kill ends that command (and what it started),
   and the session goes on with the turn; ⏹ Stop turn (for an API stall, ⏹ Stop and continue,
   which stops the turn and tells the session to go on where it left off); ⏳ Keep waiting. A
-  background command still running after 30 minutes gets the same message, with Kill. The
-  message says so when the stall ends by itself. `--stall-model`, `--stall-tool` and
+  background command still running after 30 minutes gets the same message, with Kill. A
+  background agent's commands are watched between turns too, and their ⏹ stops the session's
+  background work. The message says so when the stall ends by itself.
+- **Background agents** go on after the turn that started them ended: what they do doesn't hold
+  the session, and your next message goes to it at once. With no turn running, `/stop` stops the
+  background work. `--stall-model`, `--stall-tool` and
   `--no-stall-checks` set it for one run, `runner: stall:` for the bot.
 - **Briefs** (off by default): `/brief on` in a session's topic, or `brief: true` under `runner:`
   for every session, and when the session goes idle after work (three minutes with nothing
@@ -1053,14 +1057,17 @@ middle of one:
   again, and goes on with its turn by itself. Its progress line says "↻ paused for a restart of
   the runner: goes on after it", and you aren't asked whether to go on.
 - A turn that ends before another tool call is the edge itself.
+- Background commands, background agents and monitors a session started (or its subagents did)
+  hold its edge: they would end with the session, so the runner waits until they have finished,
+  however long that takes. What you send meanwhile waits, as above.
 - The runner restarts, or exits, once every session has reached its edge. Tool calls come seconds
-  to minutes apart, so that is soon.
+  to minutes apart, so that is soon; background work can take longer.
 - A stop waits at most `--stop-timeout` (60 s by default). If a session is still in its turn then
-  (one long command, say), its turn is cut as before, and once it is back you're asked whether to
-  go on with it. The runner's log says which happened. A restart has no such bound: it waits for
-  the edges, with no turn starting meanwhile. `runner_restart`'s `when: now` cuts at once.
-- Background commands and agents a session started stop with it, as before; after a held tool
-  call the session is told which, to start again what it still needs.
+  (one long command, say), or its background work still runs, its turn and that work are cut as
+  before, and once it is back you're asked whether to go on with it. The runner's log says which
+  happened. A restart has no such bound: it waits for the edges, with no turn starting meanwhile.
+  `runner_restart`'s `when: now` cuts at once. After a held tool call the session is told which
+  background work was cut, to start again what it still needs.
 
 This holds for Claude Code sessions. A Codex session (`harness.name: codex`) can't hold a tool
 call, so it stops at the end of its turn (and a stop's timeout cuts it, as before); a sandbox
