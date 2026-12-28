@@ -144,6 +144,7 @@ import {
   listLeftovers,
 } from "./leftovers.js";
 import { type SpawnHandler, SwitchboardLink } from "./link.js";
+import { stampStderr } from "./log-stamp.js";
 import { migrate, migrateDeps } from "./migrate.js";
 import { ModelCalls } from "./model-calls.js";
 import { ModelCapabilities } from "./model-capabilities.js";
@@ -285,8 +286,11 @@ function spawnClaude(request: SpawnRequest): ClaudeProcess {
     });
     child.once("close", (code) => resolve(code));
   });
-  // claude's own diagnostics: passed on as they are.
-  child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk));
+  // claude's own diagnostics: passed on as they are, a line at a time, so a line of its
+  // never runs into one of the runner's (each is stamped where the log needs it).
+  createInterface({ input: child.stderr, crlfDelay: Number.POSITIVE_INFINITY }).on("line", (line) =>
+    process.stderr.write(`${line}\n`),
+  );
   // A write after claude exited must not crash the runner.
   child.stdin.on("error", () => {});
   return {
@@ -2412,6 +2416,8 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
       process.stderr.write(`teleclaude: ${parsed.message}\n\n${parsed.usage ?? USAGE}\n`);
       return 2;
     case "run":
+      // Its log: stamped where nothing else stamps it (launchd's log file, a redirect).
+      stampStderr();
       return runRunner(parsed.run);
     case "share":
       return share(parsed.share, await shareDeps());
@@ -2543,6 +2549,8 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
       // Its environment passes on the span it was started for, if any (TRACEPARENT).
       return runEnvoyCommand(parsed.args);
     case "switchboard":
+      // The switchboard stamps its own lines; this stamps the few of this process's.
+      stampStderr();
       return runSwitchboard(parsed.bot);
     case "migrate":
       return migrate(parsed.migrate, migrateDeps());

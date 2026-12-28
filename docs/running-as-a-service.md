@@ -117,7 +117,10 @@ teleclaude service uninstall myproject # stops it and deletes its unit or plist
   `systemctl --user disable --now <unit>`, delete it, `systemctl --user daemon-reload`).
 - **Logs:** on Linux the journal (`journalctl --user -u teleclaude-<name>.service`); on macOS
   `~/Library/Logs/teleclaude-<name>.err.log`, where the runner writes (the `.out.log` stays
-  empty). `uninstall` keeps them and says where they are.
+  empty). The journal stamps each line with its time; anywhere else that isn't a terminal (the
+  macOS log file, a redirect to a file) the runner puts an ISO-8601 UTC time with milliseconds
+  in front of each line itself, claude's relayed lines included. `uninstall` keeps them and says
+  where they are.
 - **A switchboard restart doesn't restart claude:** the runner links to the new switchboard again and the
   session reattaches within seconds (tested on macOS).
 
@@ -165,7 +168,8 @@ teleclaude service uninstall --switchboard --bot my_bot
   nothing.
 - **Logs:** the switchboard's own files, as for any switchboard (see [Troubleshooting](troubleshooting.md));
   warnings and errors also go to the journal (`journalctl --user -u
-  teleclaude-switchboard-<bot>.service`) or `~/Library/Logs/teleclaude-switchboard-<bot>.err.log`.
+  teleclaude-switchboard-<bot>.service`) or `~/Library/Logs/teleclaude-switchboard-<bot>.err.log`,
+  each line with its time.
 - **Uninstalling** stops the switchboard; the next session that needs it starts it again, without
   the service.
 
@@ -947,8 +951,8 @@ Tested on macOS 26 (Apple Silicon) with Homebrew's node:
   the session is resumed on the next start.
 - **A switchboard restart** doesn't restart `claude`: the runner logs "the link to the switchboard
   dropped; linking again", then "linked", and the session is attached again within seconds.
-- **Logs:** the runner writes to stderr (`StandardErrorPath`); stdout stays empty. Read them with
-  `tail -f ~/Library/Logs/claude-myproject.err.log`.
+- **Logs:** the runner writes to stderr (`StandardErrorPath`), each line with an ISO-8601 UTC
+  time in front; stdout stays empty. Read them with `tail -f ~/Library/Logs/claude-myproject.err.log`.
 - **No terminal needed:** no `TERM` or `LANG`.
 - **Your user-level hooks load** in the headless session, as in any other (a terminal's Stop hook,
   for example): harmless, but they run.
