@@ -326,8 +326,9 @@ if (window.Telegram?.WebApp?.initData) {
 
 - **The default button instead:** `signIn.telegramButton(element, { text, popup, returnTo })`
   replaces `element`'s content with a button (class `tc-telegram-login`, hidden while the login
-  isn't offered) and an error paragraph (`tc-telegram-login-error`). It sets its look in inline
-  styles, so restyle it with `!important`. With `popup: true` the person signs in in a window and
+  isn't offered) and an error paragraph (`tc-telegram-login-error`). Its default look has zero
+  specificity, so plain CSS on those classes (`.tc-telegram-login { background: #333; }`)
+  overrides it; `style: false` leaves the default look out. With `popup: true` the person signs in in a window and
   the page reloads (or `onSignIn(user)` is called).
 - **Popup by hand:** `await signIn.telegram({ popup: true })` resolves with the person, or rejects
   with an `AppError`: `unauthorized`, `timeout` or `unavailable`.

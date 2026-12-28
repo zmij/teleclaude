@@ -326,9 +326,14 @@ const user = await signIn.telegram({ popup: true }); // { id, access, standing, 
   10 minutes) or `unavailable` (not offered). A blocked popup, or a sandboxed app, falls back to
   the redirect.
 - `signIn.onSignIn(callback)` hears popup sign-ins to the app ending, in any of its windows.
-- `signIn.telegramButton(element, { popup, returnTo, text, onSignIn })` is the default button
-  (class `tc-telegram-login`; an error goes in the `tc-telegram-login-error` paragraph after it),
-  hidden while the bot doesn't offer the login.
+- `signIn.telegramButton(element, { popup, returnTo, text, style, onSignIn })` is the default
+  button (class `tc-telegram-login`; an error goes in the `tc-telegram-login-error` paragraph after
+  it), hidden while the bot doesn't offer the login. It sets no inline styles: its default look is
+  a stylesheet the library adds to the page once, with zero-specificity selectors
+  (`:where(.tc-telegram-login)`), so any rule of the page's own on those classes wins, without
+  `!important`. `style: false` leaves the default look out, only the classes. (The stylesheet is
+  a constructed one, which the app's CSP doesn't restrict; where the browser has none, a
+  `<style data-tc-telegram-login>` element, which needs `inline-styles`, on by default.)
 
 These work without `connect()`, which needs a session. Outside Telegram and without a session,
 `connect()` rejects with `unauthorized`: that is the moment to offer `signIn`.
