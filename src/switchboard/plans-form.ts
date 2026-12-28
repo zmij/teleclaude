@@ -893,6 +893,7 @@ export function plansForm(deps: PlansFormDeps): FormDefinition<PlansState, Plans
     name: "plans",
     loading: `${head("Plans")}\n\n<i>Asking the custodians…</i>`,
     cancelled: "🎫 Plans closed: they stay as they are.",
+    dismiss: "✖️ Close",
     title: (state) =>
       `${head("Plans")}\nThe plans this bot's runner sessions run on, with their usage.${doneLine(state)}`,
     fields,

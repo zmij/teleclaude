@@ -235,6 +235,7 @@ export function manageBotForm(deps: ManageBotDeps): FormDefinition<ManageBotStat
     name: "manage_bot",
     loading: `${head("Manage bot")}\n\n<i>Opening…</i>`,
     cancelled: "🗂 Closed.",
+    dismiss: "✖️ Close",
     title: (state) => {
       const card = state.card;
       const lines = [head(chatTitle(state))];

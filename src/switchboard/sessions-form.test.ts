@@ -172,7 +172,7 @@ describe("the /sessions dialogue", () => {
       "🖥 <b>linux</b>'s runner on server\n<i>⚠️ linux's runner is too old for this: update it</i>",
     );
     expect(shown).not.toContain("guest");
-    expect(t.buttons()).toEqual(["🟢 mac", "⏳ fix", "⏹ idle-one", "↻ Refresh", "✖️ Cancel"]);
+    expect(t.buttons()).toEqual(["🟢 mac", "⏳ fix", "⏹ idle-one", "↻ Refresh", "✖️ Close"]);
   });
 
   it("refuses without a runner", async () => {
@@ -235,7 +235,7 @@ describe("the /sessions dialogue", () => {
     expect(t.controls.at(-1)?.control).toEqual({ name: "fix", action: "end" });
     // Back on the list, without it.
     expect(t.text()).toContain("🗑 <b>fix</b> ended");
-    expect(t.buttons()).toEqual(["🟢 mac", "↻ Refresh", "✖️ Cancel"]);
+    expect(t.buttons()).toEqual(["🟢 mac", "↻ Refresh", "✖️ Close"]);
   });
 
   it("picks a model from the runner's, the current one marked, and says why one is refused", async () => {
@@ -262,7 +262,7 @@ describe("the /sessions dialogue", () => {
       { link: linkOf("linux", 2), sessions: [own("main")] },
     ]);
     await t.open();
-    expect(t.buttons()).toEqual(["🟢 main · mac", "🟢 main · linux", "↻ Refresh", "✖️ Cancel"]);
+    expect(t.buttons()).toEqual(["🟢 main · mac", "🟢 main · linux", "↻ Refresh", "✖️ Close"]);
   });
 });
 

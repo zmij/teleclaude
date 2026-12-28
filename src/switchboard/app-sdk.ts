@@ -164,6 +164,36 @@ function signInMethods() {
   return signInInfo;
 }
 
+/**
+ * The default button's look, with zero specificity (:where), so any rule of
+ * the page's own wins without !important.
+ */
+const TELEGRAM_LOGIN_CSS =
+  ":where(.tc-telegram-login) { font: 500 16px system-ui, sans-serif; color: #fff; background: #2AABEE; border: 0; border-radius: 22px; padding: 10px 22px; cursor: pointer; }\\n" +
+  ":where(.tc-telegram-login-error) { color: #c62828; font: 14px system-ui, sans-serif; }";
+let telegramLoginStyled = false;
+/**
+ * Adds the default look to the document once: a constructed stylesheet, which
+ * the app's CSP doesn't govern (its style-src may refuse inline styles), else
+ * a <style data-tc-telegram-login> element.
+ */
+function styleTelegramLogin() {
+  if (telegramLoginStyled) return;
+  telegramLoginStyled = true;
+  if (typeof CSSStyleSheet === "function" && "adoptedStyleSheets" in document) {
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(TELEGRAM_LOGIN_CSS);
+      document.adoptedStyleSheets = [sheet, ...document.adoptedStyleSheets];
+      return;
+    } catch {}
+  }
+  const style = document.createElement("style");
+  style.setAttribute("data-tc-telegram-login", "");
+  style.textContent = TELEGRAM_LOGIN_CSS;
+  (document.head || document.documentElement).prepend(style);
+}
+
 /** Hears popup sign-ins to this page's app (any window of it); returns a function that stops. */
 function hearSignIns(app, callback) {
   if (typeof BroadcastChannel !== "function") return () => {};
@@ -228,23 +258,20 @@ export const signIn = {
   },
   /**
    * The default "Log In with Telegram" button, put in element (replacing what
-   * it holds); returns the button. options: popup, returnTo, text, and
-   * onSignIn(user) for a popup sign-in (default: reload the page). An app
-   * with its own look calls signIn.telegram from its own element instead.
+   * it holds); returns the button. options: popup, returnTo, text, style
+   * (false: no default look, only the classes), and onSignIn(user) for a
+   * popup sign-in (default: reload the page). It sets no inline styles: its
+   * look is a zero-specificity stylesheet on the classes tc-telegram-login and
+   * tc-telegram-login-error, which the page's own CSS overrides.
    */
   telegramButton(element, options = {}) {
+    if (options.style !== false) styleTelegramLogin();
     const button = document.createElement("button");
     button.type = "button";
     button.className = "tc-telegram-login";
     button.textContent = options.text || "Log in with Telegram";
-    Object.assign(button.style, {
-      font: "500 16px system-ui, sans-serif", color: "#fff", background: "#2AABEE", border: "0",
-      borderRadius: "22px", padding: "10px 22px", cursor: "pointer",
-    });
     const note = document.createElement("p");
     note.className = "tc-telegram-login-error";
-    note.style.color = "#c62828";
-    note.style.font = "14px system-ui, sans-serif";
     button.addEventListener("click", () => {
       note.textContent = "";
       button.disabled = true;
@@ -1489,10 +1516,18 @@ export interface SignIn {
   telegram(options?: SignInOptions): Promise<AppUser>;
   /** Hears popup sign-ins to this app ending, in any of its windows. */
   onSignIn(callback: (result: { ok: boolean; message?: string }) => void): Promise<() => void>;
-  /** The default button, in element; onSignIn defaults to reloading the page. */
+  /**
+   * The default button, in element; onSignIn defaults to reloading the page.
+   * Its look has zero specificity: the page's own CSS on its classes wins.
+   */
   telegramButton(
     element: Element,
-    options?: SignInOptions & { text?: string; onSignIn?: (user: AppUser) => void },
+    options?: SignInOptions & {
+      text?: string;
+      /** false: no default look, only the classes tc-telegram-login and tc-telegram-login-error. */
+      style?: boolean;
+      onSignIn?: (user: AppUser) => void;
+    },
   ): HTMLButtonElement;
 }
 

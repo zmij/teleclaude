@@ -9293,7 +9293,7 @@ lines.on("line", async (line) => {
         "🟢 a",
         "⏳ fix",
         "↻ Refresh",
-        "✖️ Cancel",
+        "✖️ Close",
       ]);
       let presses = 0;
       const press = async (text: string): Promise<void> => {
@@ -9319,7 +9319,7 @@ lines.on("line", async (line) => {
           "🗑 fix ended: its topic is closed, its folder /w/spawns/fix stays; /spawn clean removes it.",
         ),
       );
-      expect(formButtons().map((button) => button.text)).toEqual(["🟢 a", "↻ Refresh", "✖️ Cancel"]);
+      expect(formButtons().map((button) => button.text)).toEqual(["🟢 a", "↻ Refresh", "✖️ Close"]);
     });
 
     it("logs in to a plan from /plans: the owner's code is deleted from the chat and never stored", async () => {
@@ -9572,7 +9572,7 @@ lines.on("line", async (line) => {
         "⚠️ wip",
         "🔒 busy",
         "🧹 Remove the clean ones",
-        "✖️ Cancel",
+        "✖️ Close",
       ]);
       let presses = 0;
       const press = async (text: string): Promise<void> => {
@@ -9611,7 +9611,7 @@ lines.on("line", async (line) => {
       expect(formButtons().map((button) => button.text)).toEqual([
         "🔒 busy",
         "🧹 Remove the clean ones",
-        "✖️ Cancel",
+        "✖️ Close",
       ]);
       expect(controls).toHaveLength(2);
     });
@@ -12418,7 +12418,7 @@ lines.on("line", async (line) => {
         "✍️ Compose reply",
         "🔒 📥 Backfill this chat",
         "✔️ Done",
-        "✖️ Cancel",
+        "✖️ Close",
       ]);
       const card = shown();
       expect(card).toContain("Anna K");

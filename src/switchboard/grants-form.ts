@@ -118,6 +118,7 @@ export function grantsForm(deps: GrantsFormDeps): FormDefinition<GrantsState, Gr
   return {
     name: "grants",
     cancelled: "🔑 Grants closed: they stay as they are.",
+    dismiss: "✖️ Close",
     title: (state) =>
       `${head("Grants")}\nWho may use model tools without a prompt, and who is denied without one. 🗑 revokes one at once.${
         state.done === undefined ? "" : `\n\n${state.done}`

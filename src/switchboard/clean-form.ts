@@ -256,6 +256,7 @@ export function cleanForm(deps: CleanFormDeps): FormDefinition<CleanState, Clean
     name: "clean",
     loading: `${head("Clean up")}\n\n<i>Asking the runners…</i>`,
     cancelled: "🧹 Clean-up closed: the folders stay.",
+    dismiss: "✖️ Close",
     title: (state) =>
       `${head("Clean up")}\nThe folders ended spawns left. ✨ goes at a press; ⚠️ and ❔ ask first.${state.done === undefined ? "" : `\n\n${state.done}`}`,
     fields,

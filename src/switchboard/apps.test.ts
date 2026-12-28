@@ -4125,6 +4125,84 @@ describe("Log In with Telegram", () => {
       }
     });
 
+    it("styles the default button by a zero-specificity sheet, never inline, added once", async () => {
+      await publish(await folder("demo", { "index.html": "x" }));
+      type Node = Record<string, unknown> & { style: Record<string, string> };
+      const made: Node[] = [];
+      const prepended: Node[] = [];
+      const g = globalThis as Record<string, unknown>;
+      const fakeDocument = (constructed: boolean) => {
+        made.length = 0;
+        prepended.length = 0;
+        const doc: Record<string, unknown> = {
+          createElement: (tag: string) => {
+            const node: Node = {
+              tag,
+              style: {},
+              attributes: {},
+              addEventListener: () => {},
+              setAttribute: (name: string, value: string) => {
+                (node.attributes as Record<string, string>)[name] = value;
+              },
+            };
+            made.push(node);
+            return node;
+          },
+          head: { prepend: (node: Node) => prepended.push(node) },
+        };
+        if (constructed) {
+          doc.adoptedStyleSheets = [];
+          g.CSSStyleSheet = class {
+            css = "";
+            replaceSync(css: string) {
+              this.css = css;
+            }
+          };
+        } else {
+          delete g.CSSStyleSheet;
+        }
+        g.document = doc;
+        return doc;
+      };
+      const holder = () => ({ replaceChildren: () => {} });
+      const at = page("/tlc/apps/demo/", []);
+      try {
+        type Button = (element: unknown, options?: { style?: boolean }) => Node;
+        const load = async (name: string) =>
+          (
+            (await loadSdk(name)) as unknown as {
+              signIn: { telegramButton: Button };
+            }
+          ).signIn.telegramButton;
+
+        const doc = fakeDocument(true);
+        const button = await load("button-sheet");
+        const made1 = button(holder());
+        button(holder());
+        expect(made1.className).toBe("tc-telegram-login");
+        expect(made.every((node) => Object.keys(node.style).length === 0)).toBe(true);
+        const sheets = doc.adoptedStyleSheets as { css: string }[];
+        expect(sheets).toHaveLength(1);
+        expect(sheets[0]?.css).toContain(":where(.tc-telegram-login)");
+        expect(sheets[0]?.css).toContain(":where(.tc-telegram-login-error)");
+        expect(prepended).toEqual([]);
+
+        const bare = fakeDocument(true);
+        (await load("button-bare"))(holder(), { style: false });
+        expect(bare.adoptedStyleSheets).toEqual([]);
+
+        fakeDocument(false);
+        (await load("button-element"))(holder());
+        expect(prepended).toHaveLength(1);
+        expect(prepended[0]?.attributes).toEqual({ "data-tc-telegram-login": "" });
+        expect(String(prepended[0]?.textContent)).toContain(":where(.tc-telegram-login)");
+      } finally {
+        at.restore();
+        delete g.document;
+        delete g.CSSStyleSheet;
+      }
+    });
+
     it("redirects to Telegram from the page, coming back to it", async () => {
       await withLogin();
       await publish(await folder("demo", { "index.html": "x" }));

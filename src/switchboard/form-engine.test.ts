@@ -271,6 +271,21 @@ describe("FormEngine: a form that ends loses its buttons", () => {
     expect(rowsOf(t.messages.get(form))).toEqual([]);
   });
 
+  it("names its dismiss button as the definition says, and it ends the form as Cancel does", async () => {
+    const t = setup({ dismiss: "✖️ Close", cancelled: "closed" });
+    await t.engine.open({ chatId: 1, threadId: undefined, input: {} });
+    await t.engine.idle();
+    expect((t.last().rows ?? []).flat().map((b) => b.text)).toEqual([
+      "Name",
+      "Color",
+      "🔒 Size",
+      "Go",
+      "✖️ Close",
+    ]);
+    await t.press("✖️ Close");
+    expect(t.last().html).toBe("closed");
+  });
+
   it("takes the buttons off a form replaced by a newer one whose edit fails", async () => {
     const t = setup();
     await t.engine.open({ chatId: 1, threadId: undefined, input: {} });
