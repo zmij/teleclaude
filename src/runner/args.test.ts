@@ -36,7 +36,6 @@ describe("parseArgs", () => {
         keepShell: false,
         roles: [],
         debug: true,
-        codex: false,
         extraArgs: ["--permission-mode", "auto", "--model", "opus", "--bot"],
       },
     });

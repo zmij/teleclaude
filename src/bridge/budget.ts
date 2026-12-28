@@ -18,10 +18,8 @@ import {
  *
  * - Claude: `claude -p --safe-mode --no-session-persistence --output-format
  *   stream-json --verbose "/usage"` (a local command: no model turn).
- * - Codex (a session on Codex models, when the `codex` CLI is installed):
- *   `codex app-server`, `account/rateLimits/read` over JSON-RPC on stdio. Its
- *   reading is the Codex CLI's account: right only when the CLI is signed in
- *   to the same account as the proxy.
+ * - Codex (the runner's sessions in Codex's own harness, src/runner/harness/codex-host.ts):
+ *   `codex app-server`, `account/rateLimits/read` over JSON-RPC on stdio.
  *
  * One poll per account and machine: every bridge of the OS user shares a
  * cache file per source and account in the runtime directory, and a lock
@@ -374,17 +372,13 @@ function errorText(error: unknown): string {
 }
 
 /**
- * Which CLI reports the session's budget: `codex` for a session on Codex
- * models (the runner's `TELECLAUDE_PROVIDER=codex`), `claude` for one on its
- * own subscription; none for a session on an API key, another gateway or a
- * custody plan's `setup-token`.
+ * Which CLI reports a claude session's budget: `claude` for one on its own
+ * subscription; none for a session on an API key, another gateway or a custody
+ * plan's `setup-token`.
  */
 export function budgetSourceOf(
   env: Readonly<Record<string, string | undefined>>,
 ): BudgetSource | undefined {
-  if (env.TELECLAUDE_PROVIDER === "codex") {
-    return "codex";
-  }
   if ((env.ANTHROPIC_API_KEY ?? "") !== "" || (env.ANTHROPIC_BASE_URL ?? "") !== "") {
     return undefined;
   }

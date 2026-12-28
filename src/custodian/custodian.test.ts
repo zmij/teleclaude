@@ -28,7 +28,7 @@ const YAML = `plans:
     created: 2026-12-16
   codexy:
     provider: codex
-    kind: proxy
+    kind: legacy
   work:
     provider: codex
     kind: access-token       # custody/work/access-token
@@ -165,7 +165,8 @@ describe("Custodian", () => {
     expect(await custodian(files).handle({ id: 2, type: "credentials", plan: "codexy" })).toEqual({
       id: 2,
       ok: false,
-      error: "plan codexy: a codex plan of kind proxy isn't served (only access-token, codex-home)",
+      error:
+        "plan codexy: a codex plan of kind legacy isn't served (only access-token, codex-home)",
     });
     const none = fakeFiles({
       texts: { [PATHS.file]: undefined },
@@ -238,8 +239,8 @@ describe("Custodian", () => {
         {
           name: "codexy",
           provider: "codex",
-          kind: "proxy",
-          problem: "a codex plan of kind proxy isn't served (only access-token, codex-home)",
+          kind: "legacy",
+          problem: "a codex plan of kind legacy isn't served (only access-token, codex-home)",
         },
         { name: "work", provider: "codex", kind: "access-token" },
         {
@@ -381,7 +382,7 @@ describe("Custodian reading plans' limits", () => {
     kind: setup-token
   codexy:
     provider: codex
-    kind: proxy
+    kind: legacy
 `;
   const home = `${PATHS.dir}/images`;
   const files = () =>

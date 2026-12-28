@@ -825,8 +825,6 @@ async function installService(
     config,
     remoteControl: false,
     dryRun: false,
-    // Codex models are `teleclaude service install --codex`'s: not a first-setup question.
-    codex: false,
     extraArgs: [],
   });
   return code === 0 ? file : undefined;

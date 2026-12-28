@@ -1,16 +1,14 @@
 /**
  * What an API error that cut a turn says, and how the runner tells the owner about it: which
- * provider refused (Claude's API, or OpenAI's through the Codex proxy), which limit, when it
+ * provider refused (Claude's API, or OpenAI's in Codex's harness), which limit, when it
  * lifts, and the error's own message, trimmed.
  *
  * The record is claude's assistant message with `error` (its kind) and, from recent claude,
  * `api_error_status`, `api_error_type` (the body's error type) and `api_error_origin`
  * (`first_party` when Anthropic's own API answered). Its text is "API Error: 429 {…}" with the
- * body: Anthropic's, or the Codex proxy's, which carries OpenAI's (`resets_in_seconds`,
+ * body: Anthropic's, or a gateway's that carries another API's (`resets_in_seconds`,
  * `resets_at`, "Please try again in 20s", "tokens per min (TPM)"), sometimes as a JSON string
- * inside its own message, or the proxy's own refusal while it cools down after one ("All
- * credentials … are cooling down via provider codex (last error: usage_limit_reached: …)
- * (retry after 2h22m16s)"). Response headers (`Retry-After`) never reach claude's stream-json:
+ * inside its own message. Response headers (`Retry-After`) never reach claude's stream-json:
  * claude honours them in its own retries, and only what the body says reaches the runner.
  */
 
@@ -24,15 +22,12 @@ export interface ApiErrorInfo {
   retryAt?: number;
   /** Which limit: "requests per minute", "the plan's usage limit". */
   limit?: string;
-  /**
-   * A usage limit (the plan's window), not a short rate limit: OpenAI's `usage_limit_reached`,
-   * or the Codex proxy's cooldown after one ("cooling down via provider").
-   */
+  /** A usage limit (the plan's window), not a short rate limit: OpenAI's `usage_limit_reached`. */
   usage?: boolean;
 }
 
 /** What says a usage limit, wherever in the error. */
-const USAGE_LIMIT = /usage_limit_reached|insufficient_quota|cooling down via provider/i;
+const USAGE_LIMIT = /usage_limit_reached|insufficient_quota/i;
 
 /** The longest error message the owner is shown. */
 export const MAX_ERROR_MESSAGE = 200;
@@ -119,7 +114,7 @@ function readErrorText(info: ApiErrorInfo, text: string, rest: string, now: numb
   } else if (rest !== "") {
     fields.message = rest;
   }
-  // The body's own type says more than claude's copy of a proxy's (rate_limit_error).
+  // The body's own type says more than claude's copy of a gateway's (rate_limit_error).
   if (fields.type !== undefined) {
     info.type = fields.type;
   }
@@ -231,7 +226,7 @@ function retryAtOf(text: string, now: number): number | undefined {
     // Seconds since epoch, or ms.
     candidates.push(at > 1e12 ? at : at * 1000);
   }
-  // "Please try again in 1m30s" (OpenAI), "(retry after 2h22m16s)" (the Codex proxy).
+  // "Please try again in 1m30s" (OpenAI), "(retry after 2h22m16s)".
   const again = /(?:try again in|retry after)\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s)\s*)+)/i.exec(text);
   const span = again === null ? undefined : spanOf(again[1] ?? "");
   if (span !== undefined) {
@@ -284,8 +279,8 @@ function limitOf(text: string, usage: boolean, plan: string | undefined): string
 
 /**
  * Who refused, as the owner reads it: Anthropic's own API when claude says so
- * (`api_error_origin: first_party`), else the session's provider: OpenAI's through the Codex
- * proxy, or Claude's.
+ * (`api_error_origin: first_party`), else the session's provider: OpenAI's in Codex's harness,
+ * or Claude's.
  */
 export function apiName(provider: string | undefined, info: ApiErrorInfo | undefined): string {
   if (info?.origin === "first_party" || provider !== "codex") {
@@ -313,7 +308,7 @@ const HINTS: Record<string, string> = {
 
 const CODEX_HINTS: Record<string, string> = {
   authentication_failed:
-    "the Codex proxy's ChatGPT sign-in was refused: sign it in again on this machine (teleclaude proxy login).",
+    "Codex's ChatGPT sign-in was refused: sign in again on this machine (codex login).",
   account_on_hold: "the ChatGPT account is on hold.",
   verification_required: "the ChatGPT account needs verification.",
   billing_error: "a billing problem with the ChatGPT account.",

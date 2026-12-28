@@ -98,7 +98,6 @@ import { findOnPath, type Parsed, parseArgs, projectKey, type RunArgs, USAGE } f
 import { BriefKeeper, briefCommand, briefStateOf, briefText } from "./briefs.js";
 import { BusyFolders } from "./busy.js";
 import { linkCodexHome, sessionCodexHome, usualCodexHome } from "./codex-home.js";
-import { CodexSignIn } from "./codex-signin.js";
 import { saveModel } from "./config-model.js";
 import { listConversations, resumeProblem } from "./conversations.js";
 import {
@@ -148,25 +147,11 @@ import { type SpawnHandler, SwitchboardLink } from "./link.js";
 import { migrate, migrateDeps } from "./migrate.js";
 import { ModelCalls } from "./model-calls.js";
 import { ModelCapabilities } from "./model-capabilities.js";
-import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog, proxyModelSource } from "./models.js";
+import { ClaudeModelSource, MODELS_REFRESH_MS, ModelCatalog } from "./models.js";
 import { SessionOutput } from "./output.js";
 import { RunnerPartChannel } from "./part-channel.js";
 import { RUNNER_PARTS } from "./parts.js";
 import { pluginCli } from "./plugin-cli.js";
-import {
-  codexEnv,
-  codexModels,
-  muteErrorLogs,
-  type ProxyDeps,
-  probeProxy,
-  proxy,
-  proxyHealth,
-  proxyPaths,
-  readProxySettings,
-  restartProxyService,
-  setUpCodex,
-  signInCodex,
-} from "./proxy.js";
 import { relay } from "./relay.js";
 import {
   currentTarget,
@@ -181,11 +166,11 @@ import {
   ReleaseWatch,
 } from "./releases.js";
 import {
+  CODEX_PROXY_RETIRED,
   type EffectiveRun,
   effectiveRun,
   findRunnerConfig,
   type HarnessName,
-  type ModelProvider,
   type RunnerConfig,
   RunnerConfigError,
 } from "./runner-config.js";
@@ -561,16 +546,10 @@ async function runRunner(run: RunArgs): Promise<number> {
     throw error;
   }
   const { cwd, bot, roles, others } = effective;
-  if (effective.harness === "codex" && effective.provider === "codex") {
-    process.stderr.write(
-      "teleclaude: --codex runs claude on Codex models through the proxy; with harness.name: codex the session is Codex's own (leave --codex out)\n",
-    );
-    return 2;
-  }
   // The runner's spans: disabled until its bots' telemetry is known (below).
   let tracer: Tracer = new Tracer({ enabled: false });
   const traces = (): Tracer => tracer;
-  // Its HTTP requests (update checks, the Codex proxy's), each in a client span while tracing.
+  // Its HTTP requests (update checks), each in a client span while tracing.
   const runnerFetch: typeof fetch = (input, init) =>
     tracedFetch(tracer, (each, options) => fetch(each, options))(input, init);
   // One way to the custodian for all the runner's sessions: its version checked first. It also
@@ -662,7 +641,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   // (the custodian's read has its own) and outside the queue of other requests.
   const planLimits = new PlanLimitsReader((request) => custodianClient.wait(request), log);
   // Credential custody (docs/design/credential-custody.md): the plans of the harness's provider,
-  // through its custody adapter. claude on Codex models (the proxy) runs on none.
+  // through its custody adapter.
   const custodyAdapter = HARNESS_ADAPTERS[effective.harness].custody;
   if (effective.custody !== undefined && custodyAdapter === undefined) {
     process.stderr.write(
@@ -690,82 +669,20 @@ async function runRunner(run: RunArgs): Promise<number> {
   if (botList !== undefined) {
     log(`the bot's plans: ${custody?.plans.join(", ") || "none its sessions can run on"}`);
   }
-  if (
-    effective.provider === "codex" &&
-    effective.custody !== undefined &&
-    (effective.custody.plans.length > 0 ||
-      [...effective.custody.sessions.values()].some((list) => list.length > 0))
-  ) {
-    process.stderr.write(
-      "teleclaude: custody plans are Claude plans; a session on Codex models runs without them (leave custody: out)\n",
-    );
-    return 2;
-  }
-  // Codex models (docs/codex.md): claude talks to the proxy, never silently to Anthropic.
-  const readSettings = () => readProxySettings({ readFile: readIfMissing }, proxyPaths(homedir()));
-  let codexEnvironment: Record<string, string | undefined> | undefined;
-  // Without a session of its own (`session: false`) it starts none here: a spawn on Codex asks then.
+  // Without a session of its own (`session: false`), it only links and starts spawns.
   const ownSession = effective.session;
-  if (effective.provider === "codex" && ownSession) {
-    const settings = await readSettings();
-    if (settings === undefined) {
-      process.stderr.write(
-        "teleclaude: this session uses Codex models, but the Codex proxy isn't installed: run teleclaude proxy install\n",
-      );
-      return 2;
-    }
-    codexEnvironment = codexEnv(settings, codexModels(effective.model, effective.tiers));
-  }
   // What this instance has at hand, reported with each session's facts.
   const capabilitiesEnv =
     effective.capabilities === undefined
       ? undefined
       : { TELECLAUDE_CAPABILITIES: effective.capabilities.join(",") };
-  /**
-   * claude's environment for a spawned session on a provider: Codex's (through the
-   * proxy, its model as the main one) or none of it; the capabilities either way.
-   */
-  const spawnEnv = async (
-    provider: ModelProvider,
-    model: string | undefined,
-  ): Promise<Record<string, string | undefined> | undefined> => {
-    if (provider !== "codex") {
-      return capabilitiesEnv;
-    }
-    const settings = await readSettings();
-    if (settings === undefined) {
-      throw new Error("the Codex proxy isn't installed here (teleclaude proxy install)");
-    }
-    return {
-      ...codexEnv(settings, codexModels(model ?? effective.model, effective.tiers)),
-      ...capabilitiesEnv,
-    };
-  };
   // The models spawns may name (docs/design/runner-extensions.md): discovered per provider,
   // filtered by spawn.models; never stored.
   const anthropicModels = new ClaudeModelSource();
-  const modelsProxy = proxyDeps(runnerFetch);
+  // Who answers the runner's sessions: its harness's provider (Anthropic for claude).
+  const ownProvider = HARNESS_ADAPTERS[effective.harness].provider ?? "anthropic";
   const catalog = new ModelCatalog({
-    sources: [
-      anthropicModels,
-      proxyModelSource(
-        {
-          health: () => proxyHealth(modelsProxy, proxyPaths(modelsProxy.home)),
-          settings: readSettings,
-          get: async (url, headers) => {
-            const response = await runnerFetch(url, {
-              headers,
-              signal: AbortSignal.timeout(10_000),
-            });
-            return {
-              status: response.status,
-              body: response.ok ? await response.json() : undefined,
-            };
-          },
-        },
-        [...new Set(Object.values(codexModels(undefined, effective.tiers)))],
-      ),
-    ],
+    sources: [anthropicModels],
     filters: effective.spawn.models,
     log,
     onChange: () => {
@@ -1069,31 +986,25 @@ async function runRunner(run: RunArgs): Promise<number> {
       await spawnState.update({ sessionId: resume });
     }
     const prefixed = (line: string): void => log(`[${record.name}] ${line}`);
-    const provider = record.provider ?? effective.provider ?? "anthropic";
-    // Custody plans are Claude plans: a session on Codex models runs without them.
-    const plans = provider === "codex" ? undefined : plansFor(custody, record.name, record.plans);
-    // Asked here too, so a spawn that can't start now (a Codex one without the proxy) says so.
-    const providerEnv = await spawnEnv(provider, record.model);
+    // A spawn of an older runner on Codex models through the Codex proxy: never on Anthropic's.
+    if (record.provider === "codex") {
+      throw new Error(`${CODEX_PROXY_RETIRED}; end it with /sessions`);
+    }
+    const plans = plansFor(custody, record.name, record.plans);
     // Its spawn's id, presented when it attaches: the switchboard knows whom the spawn is for.
     const ownEnv = record.spawnId === undefined ? undefined : { [SPAWN_ID_ENV]: record.spawnId };
-    const env = ownEnv === undefined ? providerEnv : { ...providerEnv, ...ownEnv };
+    const env = ownEnv === undefined ? capabilitiesEnv : { ...capabilitiesEnv, ...ownEnv };
     await markBusy(record.name, record.cwd);
     const running = startSession(common, {
       name: record.name,
       cwd: record.cwd,
       roles: record.roles ?? roles,
-      provider,
       ...(env !== undefined && { env }),
       ...(ownEnv !== undefined && { ownEnv }),
       ...(record.model !== undefined && { model: record.model }),
       // Its record is its config: the model the owner picks is kept there.
-      keepModel: async (model, provider) => {
+      keepModel: async (model) => {
         record.model = model;
-        if (provider === (effective.provider ?? "anthropic")) {
-          delete record.provider;
-        } else {
-          record.provider = provider;
-        }
         await keepRecords();
         return undefined;
       },
@@ -1119,17 +1030,14 @@ async function runRunner(run: RunArgs): Promise<number> {
         // Checked again here: the switchboard is not the only judge of what a spawn may ask.
         const spec = parseSpawnSpec(event.spec);
         // Its model: one an available provider offers here, after spawn.models.
-        const own = effective.provider ?? "anthropic";
-        let provider: ModelProvider = own;
         if (spec.model !== undefined) {
           if (!catalog.checked) {
             await catalog.refresh();
           }
-          const chosen = catalog.choose(spec.model, own);
+          const chosen = catalog.choose(spec.model, ownProvider);
           if ("error" in chosen) {
             throw new Error(chosen.error);
           }
-          provider = chosen.provider as ModelProvider;
         }
         const prepared = await prepareSpawn(
           spec,
@@ -1150,18 +1058,14 @@ async function runRunner(run: RunArgs): Promise<number> {
         // The bot's list as it is now (the owner may have changed it in /plans).
         await askAgainForPlans();
         // Its plans: its own in the config, else the ones of the session it was asked from.
-        const plans =
-          provider === "codex"
-            ? undefined
-            : plansFor(
-                custody,
-                prepared.record.name,
-                from === undefined ? undefined : sessions.get(from)?.plans,
-              );
+        const plans = plansFor(
+          custody,
+          prepared.record.name,
+          from === undefined ? undefined : sessions.get(from)?.plans,
+        );
         const record: SpawnRecord = {
           ...prepared.record,
           ...(plans !== undefined && { plans }),
-          ...(provider !== own && { provider }),
           ...(event.spawnId !== undefined &&
             SPAWN_ID.test(event.spawnId) && { spawnId: event.spawnId }),
         };
@@ -1197,7 +1101,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     sessions: () => sessions,
     records: () => records,
     ...(defaultModel !== undefined && { defaultModel }),
-    defaultProvider: effective.provider ?? "anthropic",
+    defaultProvider: ownProvider,
     // Its record goes and its claude ends; its folder stays, for /spawn clean when the runner made it.
     end: async (spawn) => {
       const record = records.find((candidate) => candidate.name === spawn);
@@ -1315,7 +1219,6 @@ async function runRunner(run: RunArgs): Promise<number> {
           ([session, running]) => session !== origin && running.followSwitch?.(from, to) === true,
         )
         .map(([session]) => session),
-    providerEnv: spawnEnv,
     chooseModel: async (model, preferred) => {
       if (!catalog.checked) {
         await catalog.refresh();
@@ -1325,7 +1228,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     ...(defaultModel !== undefined && { defaultModel }),
     spawnDefault: effective.spawn.lifetime,
     menu: (session) => menuFor(effective.menu, session),
-    onPress: (label) => codex?.onPress(label) === true || releaseWatch?.onPress(label) === true,
+    onPress: (label) => releaseWatch?.onPress(label) === true,
     ended: (session, running) => {
       if (sessions.get(session) === running) {
         sessions.delete(session);
@@ -1349,10 +1252,10 @@ async function runRunner(run: RunArgs): Promise<number> {
           // The own session's model now: the owner may have switched it.
           model: (() => {
             const launch = sessions.get(name)?.launch;
-            const model = launch?.model ?? effective.model;
+            const model = launch?.model ?? defaultModel;
             return {
               ...(model !== undefined && { name: model }),
-              provider: launch?.provider ?? effective.provider ?? "anthropic",
+              provider: launch?.provider ?? ownProvider,
             };
           })(),
           models: () => catalog.list(),
@@ -1388,7 +1291,6 @@ async function runRunner(run: RunArgs): Promise<number> {
     modelCalls,
     onClaudeModels,
   };
-  let codex: CodexSignIn | undefined;
   // The runner's own link to each of its bots (runner-link.ts): it reaches the runner whether or
   // not a session of it runs there, for spawns, /plans and /sessions, the channel and model calls.
   runnerLinks = new RunnerLinks(
@@ -1429,43 +1331,27 @@ async function runRunner(run: RunArgs): Promise<number> {
   const runnerLinking = runnerLinks.run(controller.signal);
   let own: RunningSession | undefined;
   if (ownSession) {
-    // A runner on Codex models runs its own session without plans (the bot's list is Claude's).
-    const ownPlans = effective.provider === "codex" ? undefined : plansFor(custody, name);
+    const ownPlans = plansFor(custody, name);
     await markBusy(name, cwd);
-    const ownEnv =
-      codexEnvironment === undefined && capabilitiesEnv === undefined
-        ? undefined
-        : { ...codexEnvironment, ...capabilitiesEnv };
     own = startSession(common, {
       name,
       cwd,
       roles,
-      provider: effective.provider ?? "anthropic",
-      ...(ownEnv !== undefined && { env: ownEnv }),
+      ...(capabilitiesEnv !== undefined && { env: capabilitiesEnv }),
       ...(ownPlans !== undefined && { plans: ownPlans }),
-      // Custody plans are Claude plans, and the config refuses Codex beside them.
-      ...(custody !== undefined && {
-        modelProblem: (provider: ModelProvider) =>
-          provider === "codex"
-            ? "custody plans are Claude plans: this session stays on Anthropic's models (custody: in the runner config)"
-            : undefined,
-      }),
       // The runner config is its config: the model the owner picks is written there.
-      keepModel: async (model, provider) => {
+      keepModel: async (model) => {
         if (configFile === undefined) {
           return "there is no runner config to keep it in: it holds until the runner restarts";
         }
         try {
-          await saveModel({ file: configFile, home: homedir(), model, provider });
+          await saveModel({ file: configFile, home: homedir(), model });
         } catch (error) {
           return `not kept in ${configFile}: ${(error as Error).message}`;
         }
-        log(`model ${model} (${provider}) written into ${configFile}`);
+        log(`model ${model} written into ${configFile}`);
         if (modelOf(run.extraArgs) !== undefined) {
           return "kept in the runner config, but the command line's --model wins when the runner starts again";
-        }
-        if (run.codex && provider !== "codex") {
-          return "kept in the runner config, but the command line's --codex wins when the runner starts again";
         }
         return undefined;
       },
@@ -1512,42 +1398,6 @@ async function runRunner(run: RunArgs): Promise<number> {
   }
   // The model tools, checked once it starts (owner's decision), in the background.
   void modelTools?.check("start");
-  if (codexEnvironment !== undefined && own !== undefined) {
-    const ownLink = own.link;
-    log(
-      `Codex models through the proxy: ${codexEnvironment.ANTHROPIC_MODEL} (${codexEnvironment.ANTHROPIC_BASE_URL})`,
-    );
-    const deps = proxyDeps(runnerFetch);
-    // The proxy's error logs hold whole conversations: none, for installs older than that too.
-    const paths = proxyPaths(deps.home);
-    void readProxySettings(deps, paths)
-      .then(async (settings) => {
-        if (settings !== undefined) {
-          const removed = await muteErrorLogs(deps, paths);
-          if (removed > 0) {
-            log(`removed ${removed} error logs of the Codex proxy (they held whole requests)`);
-          }
-        }
-      })
-      .catch((error: unknown) =>
-        log(`stopping the Codex proxy's error logs failed: ${(error as Error).message}`),
-      );
-    codex = new CodexSignIn({
-      health: () => proxyHealth(deps, proxyPaths(deps.home)),
-      // The device login's process in a client span of its own, while tracing.
-      signIn: (onCode) =>
-        tracer.withSpan(
-          "sign-in codex",
-          { kind: "client", parent: null, attributes: { "teleclaude.provider": "codex" } },
-          () => signInCodex(deps, { onCode }, controller.signal),
-        ),
-      // The runner's own matters: in its own bot's chat only (#287).
-      send: (text, options) => ownLink.send(text, { ...options, own: true }),
-      log,
-    });
-    // The link waits until it is linked before it sends.
-    void codex.check();
-  }
   if (releaseWatch !== undefined) {
     // The link waits until it is linked before it sends.
     void releaseWatch.check();
@@ -1577,7 +1427,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     if (what.kind === "revive") {
       log(`reviving spawn ${record.name} in ${record.cwd}`);
       revived.push(record);
-      // Kept when it can't start now (a Codex spawn without the proxy): it comes back next time.
+      // Kept when it can't start now: it comes back next time.
       await startSpawn(record).catch((error: unknown) =>
         log(`spawn ${record.name} can't start now: ${(error as Error).message}`),
       );
@@ -1663,9 +1513,9 @@ async function runSandbox(run: RunArgs, config: RunnerConfig | undefined): Promi
   if (profile === undefined) {
     throw new RunnerConfigError("name the sandbox profile: --sandbox, or sandbox: in the config");
   }
-  if (run.extraArgs.length > 0 || run.roles.length > 0 || run.codex) {
+  if (run.extraArgs.length > 0 || run.roles.length > 0) {
     throw new RunnerConfigError(
-      "a sandbox's sessions run as its profile says: no claude arguments, --role or --codex",
+      "a sandbox's sessions run as its profile says: no claude arguments or --role",
     );
   }
   if (
@@ -1901,14 +1751,6 @@ interface SessionCommon {
   onSpawn(from: string): SpawnHandler;
   /** The ids of the spawns discarded when the runner started, told on each link. */
   endedSpawns: readonly string[];
-  /**
-   * claude's environment for a provider and model (Codex's through the proxy, the capabilities),
-   * asked at each launch; rejects when the provider can't be used here now.
-   */
-  providerEnv(
-    provider: ModelProvider,
-    model: string | undefined,
-  ): Promise<Record<string, string | undefined> | undefined>;
   /** The provider that offers a model here (`preferred` first), else why none does. */
   chooseModel(model: string, preferred: string): Promise<{ provider: string } | { error: string }>;
   /** The model the config or the command line gives claude (`--model`), if any. */
@@ -1930,7 +1772,7 @@ interface SessionCommon {
   spawnDefault: SpawnLifetime;
   /** The `h_` entries a session's menu offers (`commands`), by its name. */
   menu(name: string): string[];
-  /** A press under one of the runner's own messages (Codex's); true when it was taken. */
+  /** A press under one of the runner's own messages (a release's); true when it was taken. */
   onPress?: (label: string) => boolean;
   /** A session stopped. */
   ended(name: string, running: RunningSession): void;
@@ -1972,26 +1814,22 @@ interface SessionSpec {
   first?: string;
   /** claude's `--model` for it, over the config's and the command line's. */
   model?: string;
-  /** Who answers it: Anthropic, or Codex through the proxy. */
-  provider: ModelProvider;
-  /** More of claude's environment as it starts: Codex's, the capabilities, `ownEnv`. */
+  /** More of claude's environment as it starts: the capabilities, `ownEnv`. */
   env?: Record<string, string | undefined>;
-  /** Its own variables, over the provider's at each launch (a spawn's id). */
+  /** Its own variables, over the others at each launch (a spawn's id). */
   ownEnv?: Record<string, string | undefined>;
   /**
    * Keeps the model the owner picked (a spawn's record; the runner's config for its own
    * session); resolves with a note for the owner when it isn't kept, or won't last.
    */
-  keepModel?(model: string, provider: ModelProvider): Promise<string | undefined>;
-  /** Why the session can't run on a provider, if it can't. */
-  modelProblem?(provider: ModelProvider): string | undefined;
+  keepModel?(model: string): Promise<string | undefined>;
   /** The custody plans it may run on; it runs on the first. Absent: no custody. */
   plans?: string[];
 }
 
 interface RunningSession {
-  /** Who answers it now (the owner may switch it). */
-  readonly provider: ModelProvider;
+  /** Who answers it: its harness's provider (Anthropic for claude). */
+  readonly provider: string;
   /** Its custody plans, which the sessions it spawns inherit. */
   plans?: string[];
   /** Follows another session's switch off a plan that ran out (see Conversation.followSwitch). */
@@ -2131,14 +1969,14 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   let launchedPlan: string | undefined;
   // Every session can start again at once (a switch of plans, another model, a restart).
   const relaunch = new Relaunch();
+  // The harness of the session: Claude Code, or Codex's own app-server (`harness.name`).
+  const adapter = HARNESS_ADAPTERS[common.harness];
   const launch: LaunchPlan = {
-    provider: spec.provider,
+    provider: adapter.provider ?? "anthropic",
     ...(spec.model !== undefined && { model: spec.model }),
   };
   // Stopped by the owner: kept stopped across the runner's restarts until started.
   const stopSwitch = new StopSwitch(spec.saved.stopped === true);
-  // The harness of the session: Claude Code, or Codex's own app-server (`harness.name`).
-  const adapter = HARNESS_ADAPTERS[common.harness];
   // Its readings of the account's limits, in claude's environment (which its bridges read the
   // budget with): the budget, which ends a usage-limit pause early, and a fresh reading for the
   // provider an API refusal came from (refusals.ts). On a plan there is no budget to read:
@@ -2190,10 +2028,6 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
       ...(readBudget !== undefined && { readBudget }),
       ...(readLimits !== undefined && { readLimits }),
-      // Only a harness whose provider is the launch's (claude) goes through the proxy.
-      ...(adapter.provider === undefined && {
-        restartProxy: () => restartProxyService(proxyDeps()),
-      }),
       ...(onPlans &&
         spec.plans !== undefined &&
         plan !== undefined && {
@@ -2227,18 +2061,10 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           return { provider: launch.provider, ...(name !== undefined && { name }) };
         },
         models: () => common.models(),
-        choose: async (model) => {
-          const chosen = await common.chooseModel(model, launch.provider);
-          const problem =
-            "provider" in chosen
-              ? spec.modelProblem?.(chosen.provider as ModelProvider)
-              : undefined;
-          return problem === undefined ? chosen : { error: problem };
-        },
-        setModel: async (model, provider) => {
+        choose: (model) => common.chooseModel(model, launch.provider),
+        setModel: async (model) => {
           launch.model = model;
-          launch.provider = provider as ModelProvider;
-          return spec.keepModel?.(model, provider as ModelProvider);
+          return spec.keepModel?.(model);
         },
         relaunch: (fresh) => {
           if (fresh) {
@@ -2270,7 +2096,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           onPlans && launchedPlan !== undefined ? { ...reading, plan: launchedPlan } : reading,
         ),
       onMenu: (menu) => link.reportMenu(menu),
-      // Claude's models, from a session on Anthropic only: one on Codex lists Claude's too.
+      // Claude's models, from a session in claude only.
       onModels: (models) => {
         if (launch.provider === "anthropic") {
           common.onClaudeModels(models);
@@ -2400,14 +2226,14 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           ]),
           ...(common.shell !== undefined && { shell: common.shell }),
           ...(spec.env !== undefined && { env: spec.env }),
-          // Asked at each launch: its model and provider by then, the provider's environment,
-          // the plan chosen by then with its token as it is now.
+          // Asked at each launch: its model by then, the plan chosen by then with its token as it
+          // is now.
           launch: async () => {
             const settings = await launchSettings({
               plan: launch,
               configArgs: common.configArgs,
               extraArgs: common.extraArgs,
-              providerEnv: common.providerEnv,
+              ...(spec.env !== undefined && { env: spec.env }),
               ...(spec.ownEnv !== undefined && { own: spec.ownEnv }),
               ...(onPlans && {
                 credentials: async () => {
@@ -2648,8 +2474,6 @@ async function command(parsed: Parsed, tracer: Tracer): Promise<number> {
       // grammY's fetch loads node's deprecated punycode: no warning for the person at the terminal.
       process.noDeprecation = true;
       return setup(parsed.setup, await setupDeps(tracer));
-    case "proxy":
-      return proxy(parsed.action, parsed.dryRun, proxyDeps());
     case "mcp": {
       // ctl is bundled next to the runner (dist/ctl.mjs).
       const ctlScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "ctl.mjs");
@@ -2841,13 +2665,8 @@ function serviceDeps(): ServiceDeps {
     nodeDir: async () => path.dirname(await nodePath()),
     loadConfig: (file) => {
       const config = findRunnerConfig(file, process.cwd(), home, readIfFile);
-      return {
-        ...(config?.dir !== undefined && { dir: config.dir }),
-        ...(config?.provider !== undefined && { provider: config.provider }),
-      };
+      return config?.dir !== undefined ? { dir: config.dir } : {};
     },
-    ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askYesNo }),
-    setUpCodex: (dryRun) => setUpCodex(proxyDeps(), dryRun),
     switchboardBot: async (name) => {
       const config = await loadConfig(defaultConfigPath());
       const invalid = invalidBotError(config, name);
@@ -2947,7 +2766,6 @@ async function setupDeps(tracer: Tracer): Promise<SetupDeps> {
             : "outdated";
     },
     installLauncher: () => installLauncher({ home, nodePath, pathList: process.env.PATH }),
-    // No Codex question here: setup installs without it (service install --codex adds it).
     service: (args) => service(args, serviceDeps()),
     telegram: tracedSetupTelegram(() => tracer, botApi),
     sleep: (ms) => delay(ms),
@@ -2976,88 +2794,6 @@ async function readIfMissing(file: string): Promise<string | undefined> {
     }
     throw error;
   }
-}
-
-/** How long the device-code sign-in may take before it is stopped. */
-const LOGIN_TIMEOUT_MS = 20 * 60_000;
-
-/** The system as `teleclaude proxy` sees it: the service's, downloads, and CLIProxyAPI. */
-/** The proxy's deps; `fetcher`: its HTTP requests' (the runner's traces them). */
-function proxyDeps(fetcher: typeof fetch = fetch): ProxyDeps {
-  const base = serviceDeps();
-  const home = base.home;
-  // Homebrew's folders too: a service's or a GUI's PATH may not have them.
-  const extraDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
-  return {
-    ...base,
-    arch: process.arch,
-    findProgram: (name) => {
-      const found = findOnPath(name, process.env.PATH, isExecutable);
-      if (found !== undefined) {
-        return found;
-      }
-      for (const dir of extraDirs) {
-        const candidate = path.join(dir, name);
-        if (isExecutable(candidate)) {
-          return candidate;
-        }
-      }
-      return undefined;
-    },
-    runLong: (program, args) =>
-      new Promise((resolve) => {
-        const child = spawn(program, args, { stdio: "inherit" });
-        child.on("error", (error) => resolve({ code: 127, stdout: "", stderr: error.message }));
-        child.on("exit", (code) => resolve({ code: code ?? 1, stdout: "", stderr: "" }));
-      }),
-    download: async (url, file) => {
-      const response = await fetcher(url, { redirect: "follow" });
-      if (!response.ok) {
-        throw new Error(`${url}: HTTP ${response.status}`);
-      }
-      await writeFile(file, Buffer.from(await response.arrayBuffer()), { mode: 0o600 });
-    },
-    sha256: async (file) =>
-      createHash("sha256")
-        .update(await readFile(file))
-        .digest("hex"),
-    writePrivate: async (file, text) => {
-      await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      await writeFile(file, text, { mode: 0o600 });
-      await chmod(file, 0o600);
-    },
-    makePrivateDir: async (dir) => {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      await chmod(dir, 0o700);
-    },
-    chmod: (file, mode) => chmod(file, mode),
-    randomKey: () => `tc-${randomBytes(24).toString("hex")}`,
-    terminal: process.stdin.isTTY === true && process.stdout.isTTY === true,
-    probe: (port, key) => probeProxy(port, key, fetcher),
-    login: (binary, config, onLine, signal) =>
-      new Promise((resolve, reject) => {
-        const child = spawn(binary, ["-config", config, "-codex-device-login", "-no-browser"], {
-          cwd: home,
-          stdio: ["ignore", "pipe", "pipe"],
-          ...(signal !== undefined && { signal }),
-        });
-        const timer = setTimeout(() => child.kill("SIGTERM"), LOGIN_TIMEOUT_MS);
-        for (const stream of [child.stdout, child.stderr]) {
-          createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY }).on(
-            "line",
-            onLine,
-          );
-        }
-        child.on("error", (error) => {
-          clearTimeout(timer);
-          reject(error);
-        });
-        child.on("exit", (code) => {
-          clearTimeout(timer);
-          resolve(code ?? 1);
-        });
-      }),
-  };
 }
 
 /** The last lines of a file, read from its end (a log may be large); undefined when there is none. */

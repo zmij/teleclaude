@@ -36,9 +36,6 @@ export {
   UNIT_MARKER_KEY,
 };
 
-/** The Codex proxy's service (docs/codex.md): no session's service may take its name. */
-export const PROXY_SERVICE_NAME = "proxy";
-
 export const SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"] as const;
 export type ServiceAction = (typeof SERVICE_ACTIONS)[number];
 
@@ -63,11 +60,6 @@ export interface ServiceArgs {
   switchboard?: boolean;
   /** --dry-run: print the file and the commands, change nothing. */
   dryRun: boolean;
-  /**
-   * --codex / --no-codex: whether the session uses Codex models through the proxy
-   * (docs/codex.md); unset: the config's model.provider, else ask when there is a terminal.
-   */
-  codex?: boolean;
   /** After `--`: claude's arguments (the runner passes them on after its own `--`). */
   extraArgs: string[];
 }
@@ -382,18 +374,8 @@ export interface ServiceDeps {
    * versioned folder when such a link exists.
    */
   nodeDir: () => Promise<string | undefined>;
-  /**
-   * The runner config's folder (`dir`) and model provider, or throws when the file is
-   * missing or wrong.
-   */
-  loadConfig: (file: string) => { dir?: string; provider?: string };
-  /** Asks a yes-or-no question on the terminal; undefined when there is none. */
-  ask?: (question: string) => Promise<boolean>;
-  /**
-   * Installs the Codex proxy and signs it in (docs/codex.md); false when the proxy
-   * could not be installed (a failed sign-in is only a warning).
-   */
-  setUpCodex: (dryRun: boolean) => Promise<boolean>;
+  /** The runner config's folder (`dir`), or throws when the file is missing or wrong. */
+  loadConfig: (file: string) => { dir?: string };
   /**
    * The configured bot a switchboard service is for: its canonical name and file key
    * (`test.mybot` on the test server); throws when there is no such local bot.
@@ -636,9 +618,7 @@ async function buildSpec(
   args: ServiceArgs,
   manager: Manager,
   deps: ServiceDeps,
-): Promise<
-  { ok: true; spec: ServiceSpec; codexInConfig: boolean } | { ok: false; message: string }
-> {
+): Promise<{ ok: true; spec: ServiceSpec } | { ok: false; message: string }> {
   const pathValue = await pathFor(args, deps);
   // TELECLAUDE_SERVICE: the session's `service` fact (docs/design/session-metadata.md).
   const env: [string, string][] = [
@@ -649,7 +629,6 @@ async function buildSpec(
   let command: string[];
   let name = args.name;
   let description: string;
-  let codexInConfig = false;
   if (args.remoteControl) {
     if (args.config !== undefined) {
       return { ok: false, message: "--remote-control runs claude, not the runner: no --config" };
@@ -678,9 +657,7 @@ async function buildSpec(
     const configFile = path.resolve(deps.cwd, args.config);
     let configDir: string | undefined;
     try {
-      const loaded = deps.loadConfig(configFile);
-      configDir = loaded.dir;
-      codexInConfig = loaded.provider === "codex";
+      configDir = deps.loadConfig(configFile).dir;
     } catch (error) {
       return { ok: false, message: (error as Error).message };
     }
@@ -711,12 +688,6 @@ async function buildSpec(
       message: `"${name}": names starting with ${SWITCHBOARD_SERVICE_PREFIX} are switchboards' (--switchboard); give the session another --name`,
     };
   }
-  if (name === PROXY_SERVICE_NAME) {
-    return {
-      ok: false,
-      message: `"${name}" is the Codex proxy's service; give the session another --name`,
-    };
-  }
   const spec: ServiceSpec = {
     name,
     description,
@@ -728,7 +699,7 @@ async function buildSpec(
   if (manager === "launchd") {
     spec.logs = launchdLogs(deps.home, name);
   }
-  return { ok: true, spec, codexInConfig };
+  return { ok: true, spec };
 }
 
 /** Prints and (unless dry) runs a command; false when it failed. */
@@ -753,47 +724,20 @@ async function step(
   return result;
 }
 
-/** The question `service install` asks when neither --codex nor the config decides. */
-export const CODEX_QUESTION =
-  "Use Codex (OpenAI) models for this session, through a local CLIProxyAPI proxy signed in " +
-  "to your ChatGPT account? [y/N] ";
-
 async function install(args: ServiceArgs, manager: Manager, deps: ServiceDeps): Promise<number> {
   const built = await buildSpec(args, manager, deps);
   if (!built.ok) {
     deps.err(`teleclaude service install: ${built.message}`);
     return 2;
   }
-  const { spec } = built;
-  if (args.remoteControl && args.codex === true) {
-    deps.err("teleclaude service install: Codex models need the runner: --codex takes --config");
-    return 2;
-  }
-  let codex = args.codex ?? (built.codexInConfig ? true : undefined);
-  if (codex === undefined && !args.remoteControl && deps.ask !== undefined) {
-    codex = await deps.ask(CODEX_QUESTION);
-  }
-  if (codex === true) {
-    if (!(await deps.setUpCodex(args.dryRun))) {
-      deps.err(
-        "teleclaude service install: the Codex proxy could not be set up (above); the session isn't installed",
-      );
-      return 1;
-    }
-    if (!built.codexInConfig) {
-      // Before claude's arguments, if any: --codex is the runner's.
-      const dashes = spec.command.indexOf("--");
-      spec.command.splice(dashes === -1 ? spec.command.length : dashes, 0, "--codex");
-    }
-  }
-  if (!(await writeService(spec, manager, deps, args.dryRun))) {
+  if (!(await writeService(built.spec, manager, deps, args.dryRun))) {
     return 1;
   }
   return 0;
 }
 
 /**
- * Writes a service's unit or plist and (re)starts it: a session's, or the Codex proxy's.
+ * Writes a service's unit or plist and (re)starts it.
  * Only a file written here is replaced. False when it failed (told on err).
  */
 export async function writeService(

@@ -194,8 +194,8 @@ continued later ([Continuing a session](#continuing-a-session)).
 **As built:** `/clear` is the runner's command in the session's topic, at the end of the current
 turn: claude starts again without `--resume` (the state's session id dropped), what the owner sent
 meanwhile going to the new conversation. Beside it, `/restart_session` starts claude again
-`--resume`d, and `/model` switches the session's model, kept in its spawn record (`model`,
-`provider`), which is its config ([session control](headless-runner.md#session-control)). The runner
+`--resume`d, and `/model` switches the session's model, kept in its spawn record (`model`),
+which is its config ([session control](headless-runner.md#session-control)). The runner
 can also stop a session's claude and start it again, `--resume`d: a stopped spawn is kept
 (`stopped` in its state file) and not started when the runner starts again, until it is started;
 its topic stays. `/sessions` stops and starts one ([The owner's control](#the-owners-control)).
@@ -223,7 +223,7 @@ exchange, behind spawn protocol 5 (a runner that declares less is told to be too
 - `spawn-query` with `{what: "spawns"}` lists the runner's sessions, its own first:
   `{name, own?, lifetime, running, stopped?, busy?, model, provider, folder, label}` (`lifetime`
   only for spawns; `running`: its claude runs now; `busy`: a turn runs). A recorded spawn that
-  couldn't start (a Codex one without the proxy) is listed as not running.
+  couldn't start is listed as not running.
 - `spawn-control` `{name, action, model?}` (`action`: `end`, `stop`, `start`, `restart`, `clear`
   or `model`) is answered on `spawn-query-answer` with `{ok, reason?, ended?}`.
   - Stop, Start, Restart, Clear and Model go to the session's conversation, as `/restart_session`,

@@ -1291,8 +1291,7 @@ custody:
 A session takes its own list under `custody.sessions`, else the list of the session it was spawned
 from (the topic `/spawn` was sent in), else `custody.plans`; a spawn keeps the list it was given
 when the runner restarts. An empty list runs the session without custody. Without a `custody:` key
-and without a bot list the runner never asks the custodian. A session on Codex models (`model.provider: codex`,
-`--codex`) can't have Claude plans: the runner refuses a config that gives it any.
+and without a bot list the runner never asks the custodian.
 
 At each start of `claude` (the first, and every restart and `--resume`) the runner asks the
 custodian for the session's plan and starts `claude` with the token in `CLAUDE_CODE_OAUTH_TOKEN`,
@@ -1362,10 +1361,9 @@ The runner asks the custodian for the plan at every start of `codex app-server`.
 
 Each session takes the plans of its harness's provider alone: Claude plans in Claude Code, Codex
 plans in Codex. A plan of the other provider, or of a kind its harness doesn't take, isn't
-started on: the runner logs why and tries again after the back-off, and `/plans` refuses it. The
-`proxy` kind of a Codex plan (a CLIProxyAPI sign-in, for claude on Codex models) is read but not
-served yet. On a Codex plan the runner doesn't read the account's limits through Codex's own
-sign-in (it is not the plan's): the session's own turns report them.
+started on: the runner logs why and tries again after the back-off, and `/plans` refuses it. On a
+Codex plan the runner doesn't read the account's limits through Codex's own sign-in (it is not the
+plan's): the session's own turns report them.
 
 ### Model tools on a plan
 

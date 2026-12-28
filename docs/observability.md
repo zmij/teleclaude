@@ -200,7 +200,6 @@ an older callee ignores the context.
 | `invoke_agent [<session>]`        | client   | a runner                          | the span the input that started the turn was written in, else a trace                            |
 | `execute_tool <tool>`             | internal | a runner                          | its turn's `invoke_agent` span                                                                   |
 | `model capabilities`              | internal | a runner                          | starts a trace for each check of its model tools                                                 |
-| `sign-in codex`                   | client   | a runner                          | starts a trace: the Codex proxy's device login                                                   |
 | `session start`                   | internal | a sandbox runner                  | starts a trace for each of its sessions' starts                                                  |
 | `git <subcommand>`                | client   | a sandbox runner                  | its `session start` span (a clone, a fetch, a worktree, a config)                                |
 | `claude /usage`                   | client   | a runner, a bridge                | a poll of a Claude plan's limits (`claude -p /usage`): the event that asked, else a trace        |
@@ -268,12 +267,12 @@ The other processes write theirs by the same switch, each to its own file, with 
   inside. What it relays is the session's own requests, whose spans that session and the
   switchboard write.
 - **The other `teleclaude` commands** (`share`, `join`, `settings`, `jobs`, `git-credential`,
-  `github-token`, `github-app`, `service`, `setup`, `proxy`, `migrate`, `custodian status|stop`),
+  `github-token`, `github-app`, `service`, `setup`, `migrate`, `custodian status|stop`),
   when the config's top-level `telemetry:` or one of its bots' (the command's bot, when it names
   one) has it: a `teleclaude <command>` span with `process.exit.code`, its requests to switchboards
-  and to the custodian, its HTTP requests (the proxy's download) and `setup`'s Bot API calls
+  and to the custodian, its HTTP requests and `setup`'s Bot API calls
   (`telegram getMe`, `telegram getUpdates`, as the switchboard's) inside it. The programs a command
-  runs (`systemctl`, `brew`, `ssh`, CLIProxyAPI's login) are the time of its span.
+  runs (`systemctl`, `ssh`) are the time of its span.
 
 `ctl`, `mcp call` and the commands run once per request, so many of them write one file: it is
 rotated at its size whichever of them wrote it.
@@ -413,11 +412,10 @@ kind (`teleclaude.api_error`, `error.type`). Each tool call in it is an `execute
 (`gen_ai.tool.name`, `gen_ai.tool.call.id`), ended by its result, or by the turn's end (`ended`).
 Never the input, the answer, a tool's arguments or its output.
 
-A runner's other HTTP requests (its update checks and downloads, its probes of the Codex proxy and
-the proxy's model list) are `GET`/`POST` client spans like a model call's provider requests. A
-check of its model tools is a `model capabilities` span (`teleclaude.reason`: `start`, `spawn`;
-`teleclaude.capabilities`, `teleclaude.ready`), its requests to the custodian and its harnesses'
-checks inside it. A sandbox runner's git commands are `git <subcommand>` client spans with
+A runner's other HTTP requests (its update checks and downloads) are `GET`/`POST` client spans
+like a model call's provider requests. A check of its model tools is a `model capabilities` span
+(`teleclaude.reason`: `start`, `spawn`; `teleclaude.capabilities`, `teleclaude.ready`), its
+requests to the custodian and its harnesses' checks inside it. A sandbox runner's git commands are `git <subcommand>` client spans with
 `teleclaude.git.command` and `process.exit.code` (an error from a code other than 0), never their
 other arguments (a URL, a path) or output.
 
@@ -426,9 +424,9 @@ A runner's polls of its harnesses' limits are traced too: a Codex plan's poll is
 `claude /usage` client span (`process.executable.name`, `teleclaude.command`, `teleclaude.outcome`,
 and a failure's code in `error.type`: `ETIMEDOUT`, an exit code), never the reading itself.
 
-A harness's own requests to its model provider (Claude Code's, Codex's, and the Codex proxy's,
-CLIProxyAPI) are made inside those programs, which write no spans and take no trace context: they
-are the time of the turn's `invoke_agent` span, not spans of their own.
+A harness's own requests to its model provider (Claude Code's, Codex's) are made inside those
+programs, which write no spans and take no trace context: they are the time of the turn's
+`invoke_agent` span, not spans of their own.
 
 A failed span has status error and a short message (an error code or a redacted error).
 Spans follow the same rule as the logs: ids, method names, types and codes, never message

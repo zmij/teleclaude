@@ -3,9 +3,8 @@
  * retry inside, is checked against a fresh reading of the account's limits (the CLI's, as the
  * bridges poll it: src/bridge/budget.ts) before the session pauses for it.
  *
- * A provider's refusal can be stale or false: the Codex proxy (CLIProxyAPI) used to remember a
- * quota refusal and answer every request with it until the reset it read, long after the plan
- * had usage again (proxy.ts turns that off; restarting the proxy is the belt to it). A reading
+ * A provider's refusal can be stale or false: a quota refusal remembered and repeated until the
+ * reset it read, long after the plan had usage again. A reading
  * that shows the account limited (or a window full) confirms the refusal; one that shows every
  * window short of full contradicts it, and the runner tries again soon instead of pausing for
  * hours, a few times at most (see {@link MAX_SUSPECT_RETRIES}).
@@ -130,10 +129,3 @@ export function limitsResetOf(fact: BudgetFact): number | undefined {
   }
   return latest;
 }
-
-/**
- * Said of a Codex reading: it is the Codex CLI's sign-in, which may be another account than
- * the proxy's.
- */
-export const CODEX_READING_NOTE =
-  "the Codex CLI's sign-in, which can be another account than the proxy's";

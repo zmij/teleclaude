@@ -65,7 +65,7 @@ ssh-command: teleclaude relay my_bot --sandbox playground # optional
 workspace: /workspace
 ```
 
-The profile says the rest: the runner takes no claude arguments, roles or `--codex` (its sessions'
+The profile says the rest: the runner takes no claude arguments or roles (its sessions'
 roles are the profile's and the creator's `roles:`). What it does:
 
 - **Workspaces:** `<workspace>/<creator id>/` for each creator (`<workspace>/profile/` for a

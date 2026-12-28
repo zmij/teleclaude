@@ -238,11 +238,11 @@ describe("controlSpawn", () => {
     expect(await controlSpawn(deps, { name: "codex-1", action: "start" })).toEqual({ ok: true });
     expect(revived).toEqual(["codex-1"]);
     deps.revive = async () => {
-      throw new Error("the Codex proxy isn't installed here");
+      throw new Error("its folder is gone");
     };
     expect(await controlSpawn(deps, { name: "codex-1", action: "restart" })).toEqual({
       ok: false,
-      reason: "the Codex proxy isn't installed here",
+      reason: "its folder is gone",
     });
   });
 

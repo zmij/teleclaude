@@ -19,20 +19,19 @@ const apiError = (text: string, extra: Record<string, unknown> = {}) => ({
 });
 
 describe("apiErrorInfoOf", () => {
-  it("reads the Codex proxy's refusal while it cools down after a usage limit", () => {
+  it("reads a usage-limit refusal and when it lifts", () => {
     const body = JSON.stringify({
       type: "error",
       error: {
         type: "rate_limit_error",
-        message:
-          "All credentials for model gpt-6.3-astra are cooling down via provider codex (last error: usage_limit_reached: The usage limit has been reached) (retry after 2h22m16s)",
+        message: "usage_limit_reached: The usage limit has been reached (retry after 2h22m16s)",
       },
     });
     const info = apiErrorInfoOf(apiError(`API Error: 429 ${body}`), NOW);
     expect(info).toEqual({
       status: 429,
       type: "rate_limit_error",
-      message: expect.stringMatching(/^All credentials for model gpt-6\.3-astra are cooling down/),
+      message: expect.stringMatching(/^usage_limit_reached: The usage limit/),
       retryAt: NOW + (2 * 3600 + 22 * 60 + 16) * 1000,
       limit: "the plan's usage limit",
       usage: true,
@@ -148,9 +147,7 @@ describe("the provider's name and the texts", () => {
   });
 
   it("gives Codex's own hints, and the error's words on a line", () => {
-    expect(apiErrorHint("authentication_failed", "OpenAI's API (Codex)")).toMatch(
-      /teleclaude proxy login/,
-    );
+    expect(apiErrorHint("authentication_failed", "OpenAI's API (Codex)")).toMatch(/codex login/);
     expect(apiErrorHint("authentication_failed", "Claude's API")).toMatch(/claude \/login/);
     expect(apiErrorHint("something_new", "Claude's API")).toBe("retrying won't help.");
     expect(saidLine("Claude's API", { message: "Overloaded" })).toBe(

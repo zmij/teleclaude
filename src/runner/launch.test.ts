@@ -29,37 +29,37 @@ describe("modelOf", () => {
 });
 
 describe("launchSettings", () => {
-  const codexEnv = { ANTHROPIC_BASE_URL: "http://127.0.0.1:4000", ANTHROPIC_MODEL: "gpt-5.5" };
   const input = (over: Partial<LaunchInput>): LaunchInput => ({
     plan: { provider: "anthropic" },
     configArgs: ["--model", "opus"],
     extraArgs: [],
-    providerEnv: async (provider, model) =>
-      provider === "codex"
-        ? { ...codexEnv, ANTHROPIC_MODEL: model ?? "default" }
-        : { TELECLAUDE_CAPABILITIES: "gpu" },
+    env: { TELECLAUDE_CAPABILITIES: "gpu" },
     ...over,
   });
 
-  it("takes the provider's environment and the session's own variables over it", async () => {
+  it("takes the session's environment and its own variables over it", async () => {
     const settings = await launchSettings(
-      input({ plan: { provider: "codex", model: "gpt-5.5" }, own: { TELECLAUDE_SPAWN_ID: "x" } }),
+      input({
+        plan: { provider: "anthropic", model: "sonnet" },
+        own: { TELECLAUDE_SPAWN_ID: "x" },
+      }),
     );
-    expect(settings.env).toEqual({ ...codexEnv, TELECLAUDE_SPAWN_ID: "x" });
-    expect(settings.configArgs).toEqual(["--model", "gpt-5.5"]);
+    expect(settings.env).toEqual({ TELECLAUDE_CAPABILITIES: "gpu", TELECLAUDE_SPAWN_ID: "x" });
+    expect(settings.configArgs).toEqual(["--model", "sonnet"]);
     expect(settings.fresh).toBeUndefined();
     // Who answers, to name it in API errors.
-    expect(settings.provider).toBe("codex");
+    expect(settings.provider).toBe("anthropic");
   });
 
-  it("sets an environment on Anthropic too, so none of the proxy's stays", async () => {
+  it("always sets an environment", async () => {
     const settings = await launchSettings(input({}));
     expect(settings.env).toEqual({ TELECLAUDE_CAPABILITIES: "gpu" });
-    const none = await launchSettings(input({ providerEnv: async () => undefined }));
+    const { env: _, ...bare } = input({});
+    const none = await launchSettings(bare);
     expect(none.env).toEqual({});
   });
 
-  it("asks for credentials on Anthropic only", async () => {
+  it("asks for credentials when the session runs on a plan", async () => {
     let asked = 0;
     const credentials = async () => {
       asked += 1;
@@ -67,11 +67,9 @@ describe("launchSettings", () => {
     };
     const on = await launchSettings(input({ credentials }));
     expect(on.credentials?.plan).toBe("sfp");
-    const codex = await launchSettings(
-      input({ plan: { provider: "codex", model: "gpt-5.5" }, credentials }),
-    );
-    expect(codex.credentials).toBeUndefined();
     expect(asked).toBe(1);
+    const off = await launchSettings(input({}));
+    expect(off.credentials).toBeUndefined();
   });
 
   it("says a launch without credentials has none", async () => {
@@ -84,19 +82,6 @@ describe("launchSettings", () => {
         }),
       ),
     ).rejects.toThrow("no credentials: there is no plan sfp");
-  });
-
-  it("passes a provider that can't be used on", async () => {
-    await expect(
-      launchSettings(
-        input({
-          plan: { provider: "codex" },
-          providerEnv: async () => {
-            throw new Error("the Codex proxy isn't installed here");
-          },
-        }),
-      ),
-    ).rejects.toThrow("the Codex proxy isn't installed here");
   });
 
   it("starts a new conversation when the plan asks", async () => {

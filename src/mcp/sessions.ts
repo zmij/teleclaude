@@ -265,8 +265,8 @@ const SPAWN_DEFINITION: Definition = {
         type: "string",
         description:
           "claude's model for it (such as opus, sonnet or a full model name); else the " +
-          "runner's. It must be one the runner offers: what its providers (Anthropic, " +
-          "and Codex where its proxy is set up) list, after the runner config's " +
+          "runner's. It must be one the runner offers: what its providers (Anthropic) " +
+          "list, after the runner config's " +
           "spawn.models filters; the runner refuses another, saying what it offers. " +
           "Needs an up-to-date runner.",
       },

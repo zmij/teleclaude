@@ -52,9 +52,7 @@ and report the real results.
 - `src/ctl/` — one-shot client the mod runs for each request; prints one JSON line.
 - `src/runner/` — the runner, bundled to `dist/teleclaude.mjs` and run as `teleclaude`
   (`bin/teleclaude`, which Claude Code puts on `PATH` in sessions; `/teleclaude install-cli` writes
-  a launcher to `~/.local/bin` on request). See `docs/design/headless-runner.md`. It also
-  installs the Codex proxy (`proxy.ts`, `teleclaude proxy`) for sessions with Codex models; see
-  `docs/codex.md`.
+  a launcher to `~/.local/bin` on request). See `docs/design/headless-runner.md`.
 - `src/mcp/` — teleclaude's MCP server (`teleclaude mcp`, in the runner's bundle): the session's
   Telegram tools, moving over from the mod in batches. In Claude Code the mod registers them under
   their usual names and passes each call on (`teleclaude mcp call`); see

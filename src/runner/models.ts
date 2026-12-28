@@ -15,13 +15,12 @@ import {
   type ProviderModels,
   SPAWN_MODEL,
 } from "../shared/spawn.js";
-import type { ProxyHealth, ProxySettings } from "./proxy.js";
 
 export type { ProviderModels } from "../shared/spawn.js";
 
 /** A provider of models: its name, whether it can be used here, and its models. */
 export interface ModelSource {
-  /** As the runner config's `spawn.models` keys it: anthropic, codex. */
+  /** As the runner config's `spawn.models` keys it: anthropic. */
   name: string;
   /** Whether it can run a session here now; the reason when it can't. */
   available(): Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -107,15 +106,6 @@ export function claudeModelsOf(record: Record<string, unknown>): string[] | unde
   return cleanModels(names);
 }
 
-/** The model ids of an OpenAI-compatible `/v1/models` answer (`{data: [{id}]}`). */
-export function openAiModelsOf(body: unknown): string[] {
-  const data = (body as { data?: unknown } | null)?.data;
-  if (!Array.isArray(data)) {
-    throw new Error("the model list is not {data: [...]}");
-  }
-  return cleanModels(data.map((item) => (item as { id?: unknown } | null)?.id));
-}
-
 /**
  * Anthropic's models, from Claude Code itself: the `models` of the
  * `initialize` answer the runner already asks its sessions for (the menu's
@@ -145,35 +135,6 @@ export class ClaudeModelSource implements ModelSource {
       throw new Error("no session here has listed Claude's models yet");
     }
     return this.#latest;
-  }
-}
-
-/** What the Codex source needs: the proxy's state, and its model list. */
-export interface CodexModelDeps {
-  /** Whether the proxy can serve sessions now: installed, answering, signed in; why not. */
-  ready(): Promise<{ ok: true } | { ok: false; reason: string }>;
-  /** The proxy's `/v1/models`, parsed. */
-  list(): Promise<string[]>;
-  fallback: readonly string[];
-}
-
-/** Codex's models, from the Codex proxy (CLIProxyAPI's `/v1/models`), where it is set up. */
-export class CodexModelSource implements ModelSource {
-  readonly name = "codex";
-  readonly fallback: readonly string[];
-  readonly #deps: CodexModelDeps;
-
-  constructor(deps: CodexModelDeps) {
-    this.#deps = deps;
-    this.fallback = deps.fallback;
-  }
-
-  available(): Promise<{ ok: true } | { ok: false; reason: string }> {
-    return this.#deps.ready();
-  }
-
-  models(): Promise<string[]> {
-    return this.#deps.list();
   }
 }
 
@@ -323,53 +284,4 @@ export class ModelCatalog {
       .join("; ");
     return { error: `no available provider here offers the model ${model} (${offered})` };
   }
-}
-
-/** What the Codex source reads off the proxy (docs/codex.md): its health, settings and HTTP. */
-export interface ProxyModelDeps {
-  health(): Promise<ProxyHealth>;
-  settings(): Promise<Pick<ProxySettings, "port" | "key"> | undefined>;
-  /** A GET on the proxy, its status and JSON body (thrown on a network failure). */
-  get(url: string, headers: Record<string, string>): Promise<{ status: number; body: unknown }>;
-}
-
-/** Why the proxy can't serve sessions now, for each state but ready. */
-export function proxyReason(health: ProxyHealth): string | undefined {
-  switch (health.state) {
-    case "not-installed":
-      return "the Codex proxy isn't installed (teleclaude proxy install)";
-    case "down":
-      return `the Codex proxy isn't answering (${health.why})`;
-    case "signed-out":
-      return "the Codex proxy isn't signed in to ChatGPT (teleclaude proxy login)";
-    case "ready":
-      return undefined;
-  }
-}
-
-/** The Codex source over the proxy: ready when installed, answering and signed in; `/v1/models`. */
-export function proxyModelSource(
-  deps: ProxyModelDeps,
-  fallback: readonly string[],
-): CodexModelSource {
-  return new CodexModelSource({
-    ready: async () => {
-      const reason = proxyReason(await deps.health());
-      return reason === undefined ? { ok: true } : { ok: false, reason };
-    },
-    list: async () => {
-      const settings = await deps.settings();
-      if (settings === undefined) {
-        throw new Error("the Codex proxy isn't installed");
-      }
-      const answer = await deps.get(`http://127.0.0.1:${settings.port}/v1/models`, {
-        "x-api-key": settings.key,
-      });
-      if (answer.status < 200 || answer.status > 299) {
-        throw new Error(`the Codex proxy's model list: HTTP ${answer.status}`);
-      }
-      return openAiModelsOf(answer.body);
-    },
-    fallback,
-  });
 }
