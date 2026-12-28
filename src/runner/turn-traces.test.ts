@@ -20,6 +20,26 @@ function fakeSession() {
   return { session, sent };
 }
 
+describe("a traced harness session", () => {
+  it("keeps every part of the session it wraps, the tool gate's answer included", () => {
+    const { tracer } = tracing();
+    const turns = new TurnTraces(tracer, { harness: "claude", session: "helper" });
+    const passed: string[] = [];
+    const inner: HarnessSession = {
+      ...fakeSession().session,
+      recap: () => {},
+      gatesTools: true,
+      pass: (id) => passed.push(id),
+    };
+    const session = tracedSession(inner, turns);
+    // A part left out would be lost without an error (the gate's answer: every tool call hung).
+    expect(Object.keys(session).sort()).toEqual(Object.keys(inner).sort());
+    expect(session.gatesTools).toBe(true);
+    session.pass?.("gate-1");
+    expect(passed).toEqual(["gate-1"]);
+  });
+});
+
 describe("a harness session's turn spans", () => {
   it("writes a turn as an agent invocation, the child of the span its input was written in", async () => {
     const { spans, tracer } = tracing();
