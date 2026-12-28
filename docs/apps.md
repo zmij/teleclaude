@@ -218,14 +218,43 @@ back signed in. The older iframe widget (`telegram-widget.js`), which Telegram h
 not used: it can't be restyled and needs third-party cookies for `oauth.telegram.org`, which many
 browsers block.
 
-**Setup** (the owner, once per bot):
+It needs `apps.public-url` (Telegram sends people back there) and a bot on Telegram's production
+server: Telegram's login (`oauth.telegram.org`) doesn't know the test server's bots, so a
+test-server bot can't offer it (`/telegram_login` says so, and the switchboard ignores
+`telegram-login` for one, with a warning in its log).
+
+**Setup in Telegram** (the owner, once per bot): send **`/telegram_login`** in your private chat
+with the bot. The dialogue shows:
+
+- the **callback URL**, `<public-url>/_tc/auth/telegram/callback`, with 📋 to copy it, and what to
+  do in @BotFather: open the bot, then **Login Widget**, add the callback URL to the **Allowed
+  URLs** (one for every app of the bot) and copy the **Client Secret** it shows;
+- 🔑 **Enter the client secret**: a one-time private page (a [secret link](one-shot-links.md),
+  in the dialogue's button, for 30 minutes) to paste it into. It goes to the bot's machine only,
+  never through Telegram, a session or the model. The switchboard checks it is one word (8 to 512
+  characters, no spaces), keeps it in `telegram-login-client-secret` in the bot's secrets folder
+  (`0600`), points `apps.telegram-login.client-secret-file` at it (in the bot's settings file when
+  its `apps:` is there, else its section of `config.yaml`; a backup first, comments kept) and
+  reloads the config, which turns the login on at once. The dialogue then says it is on;
+- whether it is set up: the file named in the config, whether it is there, a plain file, readable
+  by its owner alone and not empty, and whether the apps' pages offer the login now (🟡 when the
+  config has it and the switchboard waits for a restart, with 🔄 to restart);
+- 🔑 **Replace the secret** (the file is overwritten in place; the next sign-in uses it) and
+  ⏻ **Turn it off** (asks first; removes `apps.telegram-login` and deletes the dialogue's own
+  file, never a file of yours).
+
+A bot from `managed-bots.yaml` has no section to write: there the dialogue shows the URL and
+says to set the key by hand.
+
+**Setup by hand**, the same in the config:
 
 1. In @BotFather, open the bot, then **Login Widget**. Add the allowed URL
    `<public-url>/_tc/auth/telegram/callback`, for example
    `https://example.com/tlc/_tc/auth/telegram/callback` (one for every app of the bot). BotFather
    shows the **Client ID** (the bot's id) and the **Client Secret**.
 2. Save the client secret in a file (`chmod 600`) and point `apps.telegram-login` at it, then
-   restart the switchboard:
+   `/reload_config` (it applies live when nothing else under `apps:` changed) or restart the
+   switchboard:
 
 ```yaml
 telegram:

@@ -22,7 +22,7 @@ import type {
   ScreenAnswer,
 } from "../extension-sdk/index.js";
 import { askCustodian, claudeCredentials, OAUTH_TOKEN_ENV } from "../runner/custody.js";
-import { type AppsAction, followsTarget } from "../shared/apps.js";
+import { type AppsAction, type AppsConfig, followsTarget } from "../shared/apps.js";
 import { approveLabel } from "../shared/buttons.js";
 import {
   type CodeCommandSpec,
@@ -292,7 +292,13 @@ import {
   type TelegramPort,
   type WebhookUpdate,
 } from "./telegram.js";
-import { TelegramLogin } from "./telegram-login.js";
+import { TelegramLogin, telegramLoginCallback } from "./telegram-login.js";
+import {
+  isTelegramLoginCommand,
+  onlyTelegramLoginChanged,
+  receivedName,
+  telegramLoginForm,
+} from "./telegram-login-form.js";
 import {
   newWebhookSecret,
   parseWebhookInfo,
@@ -452,12 +458,14 @@ export const MAX_MENU_COMMANDS = 100;
  * The owner's commands that are in no {@link BOT_COMMANDS} entry, because they aren't
  * routed as the switchboard's own: `/plans` opens the plans dialogue in the owner's
  * private chat, and in a session's topic stays the runner's; `/envoy` opens the dialogue of the
- * Telegram account the bot uses through the envoy, or its setup when the bot uses none yet.
+ * Telegram account the bot uses through the envoy, or its setup when the bot uses none yet;
+ * `/telegram_login` sets up Log In with Telegram for the apps' pages.
  */
 export const OWNER_MENU_COMMANDS: readonly MenuCommand[] = [
   { command: "plans", description: "The bot's plans: usage, log in, capabilities" },
   { command: "envoy", description: "Your Telegram account the envoy logs in to" },
   { command: "backfill", description: "Import your private chats' history into the record" },
+  { command: "telegram_login", description: "Log In with Telegram for the apps: set up, status" },
 ];
 
 /**
@@ -4823,6 +4831,25 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     if (fresh && (await envoyCommand(received))) {
       return;
     }
+    // The owner's /telegram_login: Log In with Telegram for the apps' pages.
+    if (
+      fresh &&
+      isTelegramLoginCommand(
+        {
+          chatId: received.chat.id,
+          chatType: received.chat.type,
+          fromId: received.from?.id,
+          ...(received.text !== undefined && { text: received.text }),
+        },
+        bot.ownerId,
+        identity.username,
+      )
+    ) {
+      void telegramLoginForms
+        .open({ chatId: received.chat.id, threadId: threadOf(received), input: {} })
+        .catch((error: unknown) => log(`/telegram_login failed: ${(error as Error).message}`));
+      return;
+    }
     // The owner's /backfill: the backfill through the envoy, and the lazy backfill's setting.
     if (fresh && (await backfillCommand(received))) {
       return;
@@ -6277,6 +6304,18 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         apply: async () => ({ applied: ["envoy"], restart: [] }),
       },
       {
+        // apps.telegram-login alone changes live (the /telegram_login dialogue writes it); any
+        // other change of the apps' config, or one with the apps off, takes a restart.
+        keys: ["apps"],
+        apply: async (next, current) => {
+          if (apps === undefined || !onlyTelegramLoginChanged(current.apps, next.apps)) {
+            return { applied: [], restart: ["apps"] };
+          }
+          apps.setTelegramLogin(makeTelegramLogin(next.apps));
+          return { applied: ["apps.telegram-login"], restart: [] };
+        },
+      },
+      {
         // Read per check: live.
         keys: ["grants"],
         apply: async (next) => {
@@ -7019,6 +7058,32 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       store.recordEdit(own, text, "switchboard");
     }
   };
+  /**
+   * "Log In with Telegram" (#289) for the apps' config, at start-up and on a reload: the bot's
+   * id is the client id; the secret is read from its file when a sign-in needs it, never logged.
+   * None without `apps.telegram-login`, and for a test-server bot: Telegram's login
+   * (oauth.telegram.org) knows only the production server's bots.
+   */
+  const makeTelegramLogin = (config: AppsConfig | undefined): TelegramLogin | undefined => {
+    const login = config?.telegramLogin;
+    if (config === undefined || login === undefined) {
+      return undefined;
+    }
+    if (bot.environment === "test") {
+      events.warn(
+        "apps.telegram_login_unsupported",
+        "apps.telegram-login is set, but a test-server bot can't use Log In with Telegram",
+      );
+      return undefined;
+    }
+    const file = login.clientSecretFile;
+    return new TelegramLogin({
+      clientId: String(identity.id),
+      clientSecret: async () => new Secret((await readFile(file, "utf8")).trim()),
+      redirectUri: telegramLoginCallback(config.publicUrl),
+      now,
+    });
+  };
   if (bot.apps !== undefined && bot.webhooks !== undefined) {
     // The Mini App signing key, derived once from the token; never logged.
     const appsKey = webAppKey(bot.token);
@@ -7071,19 +7136,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         });
       },
       checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
-      ...(bot.apps.telegramLogin !== undefined && {
-        // "Log In with Telegram" (#289): the bot's id is the client id; the
-        // secret is read from its file when a sign-in needs it, never logged.
-        telegramLogin: new TelegramLogin({
-          clientId: String(identity.id),
-          clientSecret: (
-            (file) => async () =>
-              new Secret((await readFile(file, "utf8")).trim())
-          )(bot.apps.telegramLogin.clientSecretFile),
-          redirectUri: `${bot.apps.publicUrl}/_tc/auth/telegram/callback`,
-          now,
-        }),
-      }),
+      ...(() => {
+        const login = makeTelegramLogin(bot.apps);
+        return login === undefined ? {} : { telegramLogin: login };
+      })(),
       tokenKey: appTokenKey(bot.token),
       extensionRoutes: {
         types: () => extensions.knownRouteTypes(),
@@ -7238,6 +7294,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
    * their account, and the dialogue's ears for their steps and their page's answer.
    */
   const envoyLogins = new Map<string, EnvoyLoginWatch & { account: string }>();
+  /** The bot's secrets folder: secret links write there (and /telegram_login keeps its secret). */
+  const secretsDir = deps.secretsDir ?? path.join(dataDir(), "secrets", bot.fileKey);
   const drops =
     apps === undefined || bot.apps === undefined
       ? undefined
@@ -7246,7 +7304,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
           publicUrl: bot.apps.publicUrl,
           ...(bot.apps.links !== undefined && { config: bot.apps.links }),
           uploadsDir: deps.uploadsDir ?? path.join(dataDir(), "uploads", bot.fileKey),
-          secretsDir: deps.secretsDir ?? path.join(dataDir(), "secrets", bot.fileKey),
+          secretsDir,
           ownerId: bot.ownerId,
           // As an app whose access lists only this person would decide.
           mayUse: async (userId) =>
@@ -7917,6 +7975,59 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     formPort,
   );
   forms.add(envoyForms);
+  // /telegram_login: Log In with Telegram for the apps' pages (docs/apps.md#log-in-with-telegram).
+  const telegramLoginForms = new FormEngine(
+    telegramLoginForm({
+      testServer: bot.environment === "test",
+      config: async () => {
+        let section: AppsConfig | undefined;
+        try {
+          section = (await loadOwnBot()).apps;
+        } catch (error) {
+          log(`reading the bot's apps config: ${(error as Error).message}; the running config's`);
+          section = reloader.current.apps;
+        }
+        return {
+          ...(section?.publicUrl !== undefined && { publicUrl: section.publicUrl }),
+          ...(section?.telegramLogin !== undefined && {
+            clientSecretFile: section.telegramLogin.clientSecretFile,
+          }),
+        };
+      },
+      live: () => apps?.telegramLogin !== undefined,
+      secretsDir,
+      ...(drops !== undefined && {
+        // A secret link of the bot's own, handed to a handler here: no session hears of it.
+        secretLink: async (received) => {
+          const made = await drops.mint(
+            {
+              kind: "secret",
+              label: "Log In with Telegram: client secret",
+              target: receivedName(),
+              returnUrl: true,
+            },
+            undefined,
+            received,
+          );
+          if (made.url === undefined) {
+            throw new Error("the link came back without its URL");
+          }
+          return { url: made.url, expiresAt: made.expiresAt };
+        },
+      }),
+      ...(settingsEditor !== undefined && {
+        editSettings: (edits) => settingsEditor.edit(edits),
+      }),
+      reload: () => reloader.reload(),
+      tell: async (html) => {
+        await formSend(bot.ownerId, undefined, { html });
+      },
+      log: (line) => events.info("apps.telegram_login_setup", line),
+      now,
+    }),
+    formPort,
+  );
+  forms.add(telegramLoginForms);
   // /backfill: the owner's backfill through the envoy, and the lazy backfill's setting.
   const backfillForms = new FormEngine(
     backfillForm({

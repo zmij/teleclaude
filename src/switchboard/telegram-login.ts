@@ -31,6 +31,14 @@ export const TELEGRAM_AUTHORIZE = "https://oauth.telegram.org/auth";
 export const TELEGRAM_TOKEN = "https://oauth.telegram.org/token";
 export const TELEGRAM_JWKS = "https://oauth.telegram.org/.well-known/jwks.json";
 
+/** Where Telegram sends a sign-in back to, under the bot's base path. */
+export const TELEGRAM_LOGIN_CALLBACK_PATH = "/_tc/auth/telegram/callback";
+
+/** The redirect URI to register in BotFather's Login Widget: `<public-url>/_tc/auth/telegram/callback`. */
+export function telegramLoginCallback(publicUrl: string): string {
+  return `${publicUrl}${TELEGRAM_LOGIN_CALLBACK_PATH}`;
+}
+
 /** What the switchboard asks for: the ID token (openid) with the person's Telegram id (profile). */
 export const TELEGRAM_SCOPE = "openid profile";
 
