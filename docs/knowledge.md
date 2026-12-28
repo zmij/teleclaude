@@ -707,7 +707,8 @@ calls it. No flag, press or confirmation is needed, and `sure-spam` doesn't matt
 
 - **Input:** `chat_id` (the chat's other side's user id), `report` and `block` (both on by
   default; set one false to do only the other), and optionally `message_ids`, messages of theirs
-  in that chat to label spam.
+  in that chat to label spam (the newest of them is also what your login looks them up by, if it
+  hasn't met them).
 - **What it does:** the same report and block as ⛔ Report and block, and then what your press
   would: the messages named, and those of the sender's open flag, are labelled spam as yours; the
   flag says "⛔ Reported as spam and blocked by session …" and offers ↩️ Unblock; the sender

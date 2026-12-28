@@ -118,6 +118,7 @@ describe("a block and report through the envoy", () => {
           request: "req-1",
           chatId: SPAMMER,
           actions: ["report-spam", "block"],
+          messageId: 7,
           username: "spammer",
           by: { press: "cb-1", userId: OWNER },
         },
@@ -138,6 +139,20 @@ describe("a block and report through the envoy", () => {
       { id: 1, status: "done", detail: "report-spam done (messages.reportSpam); block done" },
     ]);
     expect(h.logs).toContain("envoy.peer_action");
+  });
+
+  it("passes the newest of a press's flagged messages that are theirs", async () => {
+    const h = harness();
+    h.set.recorded.set(9, { incoming: true, fromId: SPAMMER, date: 2, deleted: false });
+    h.set.recorded.set(12, { incoming: false, fromId: OWNER, date: 3, deleted: false });
+    const outcome = h.actions.act("knowledge", press(), {
+      ...blockAndReport,
+      messageIds: [7, 12, 9],
+    });
+    await sentThen(h);
+    expect(h.sent[0]?.event).toMatchObject({ messageId: 9 });
+    h.actions.answered("me", "req-1", []);
+    await outcome;
   });
 
   it("records a partial answer as failed, and the envoy's refusal as refused", async () => {
@@ -284,6 +299,7 @@ describe("an automatic report and block (sure-spam: auto)", () => {
           request: "req-1",
           chatId: SPAMMER,
           actions: ["report-spam", "block"],
+          messageId: 7,
           username: "spammer",
           by: { press: "auto-req-1", userId: OWNER },
         },
@@ -378,6 +394,41 @@ describe("a secretary session's report and block (sdk.envoy.sessionAction)", () 
     ]);
     expect((await outcome).status).toBe("done");
     expect(h.finished[0]?.status).toBe("done");
+  });
+
+  it("passes the newest of the session's named messages that are theirs, else the record's latest", async () => {
+    const h = harness({
+      secretary: {
+        connection: () => ({ id: "conn", enabled: true, rights: ["can_reply"] }),
+        messages: (_connection, chatId, ids) =>
+          new Map(
+            chatId === SPAMMER
+              ? [...h.set.recorded].filter(([id]) => ids.includes(id))
+              : ([] as [number, SecretaryRecorded][]),
+          ),
+        wrote: () => true,
+        latestIncomingId: () => 30,
+      },
+    });
+    h.set.recorded.set(9, { incoming: true, fromId: SPAMMER, date: 2, deleted: false });
+    h.set.recorded.set(12, { incoming: false, fromId: OWNER, date: 3, deleted: false });
+    const named = h.actions.session("knowledge", session, {
+      ...reportAndBlock,
+      messageIds: [7, 9, 12, 40],
+    });
+    await sentThen(h);
+    expect(h.sent[0]?.event).toMatchObject({ messageId: 9 });
+    h.actions.answered("me", "req-1", []);
+    await named;
+    h.sent.length = 0;
+    const bare = h.actions.session("knowledge", session, reportAndBlock);
+    await sentThen(h);
+    expect(h.sent[0]?.event).toMatchObject({ messageId: 30 });
+    h.actions.answered("me", "req-1", []);
+    await bare;
+    await expect(
+      h.actions.session("knowledge", session, { ...reportAndBlock, messageIds: [0] }),
+    ).rejects.toThrow(/messageIds/);
   });
 
   it("takes a report or a block alone, and never anything else", async () => {

@@ -6473,6 +6473,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       username: (connectionId, chatId) => store.business.chatFacts(connectionId, chatId)?.username,
       wrote: (connectionId, chatId) =>
         store.business.lastIncoming(connectionId, chatId) !== undefined,
+      latestIncomingId: (connectionId, chatId) =>
+        store.business.latestIncomingId(connectionId, chatId),
     },
     admin: store.admin,
     hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",

@@ -283,8 +283,9 @@ yours alone: nobody else's press counts on it.
   block** or **Block only**. The flag shows ⏳ while your login works, then what was done and
   what wasn't ("blocked; not reported: …"). A report can't be withdrawn; a block can be undone in
   Telegram's settings (Privacy and Security, Blocked users). It doesn't delete the chat: 🗑 is a
-  separate press. If your login has never seen the chat (a brand-new one), it may not know the
-  person yet: open the chat in your Telegram app and press again. Each call is in the envoy's
+  separate press. If your login has never seen the chat (a brand-new one), it looks the person
+  up once by the flagged message (or their username); only if that fails does the flag say so,
+  and opening the chat in your Telegram app lets it. Each call is in the envoy's
   audit log, and the request is recorded with the [admin tools'](admin.md) actions
   ([design](design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode)).
 

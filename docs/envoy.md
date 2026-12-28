@@ -266,8 +266,9 @@ How it reads:
 - **Who it can read:** the envoy takes each person's id as it is and asks for the history with
   the peer the library's own session storage has for them (from the account's earlier contact
   with them). A person it has none for fails that chat, with the reason in the progress message
-  ("the account's session doesn't know chat … yet"); nothing is fetched to learn them. Open the
-  chat in your Telegram app, or have them write, and run the backfill again.
+  ("the account's session doesn't know chat … yet"); the backfill fetches nothing to learn them
+  (a block and report does make one lookup: [below](#blocking-and-reporting)). Open the chat in
+  your Telegram app, or have them write, and run the backfill again.
 - **One at a time** per account. A message in your chat shows how far it got: the chats done, the
   messages new in the record and those it had already. A backfill you start while a
   [lazy](#lazy-backfill) one runs starts after it, ahead of the chats waiting for the next lazy one.
@@ -368,10 +369,14 @@ a report and a block only, of someone who wrote in that chat (secretary mode's r
 or the bot, and your login as for a press. In the audit log its press is `session-<request>`, by
 you; in the admin tools' record it names the session.
 
-- **The person's peer** comes from the session's storage, as for the backfill: a chat your login
-  has never seen fails, and the flag says to open it in your Telegram app and press again. Where
-  secretary mode's record has the person's username, the envoy looks it up once
-  (`contacts.resolveUsername`) and takes it only if it is still the same person.
+- **The person's peer** comes from the session's storage, as for the backfill. Where your login
+  has never met them, the envoy makes one targeted lookup of that person: the flagged message by
+  its id (`messages.getMessages`; a private chat's message ids are your account's own, the same
+  ones chat automation gives the bot), taken only if it is a message of that chat; else, where
+  secretary mode's record has their username, `contacts.resolveUsername`, taken only if it is
+  still the same person. Only when neither finds them does the step fail, and the flag says your
+  account hasn't met the chat and couldn't look it up; opening the chat in your Telegram app lets
+  it. Never a chat list or a sweep of users.
 - **Flood waits** are waited out once; a second one fails the step. A login that is gone (revoked,
   say) stops the rest, and the bot tells you as for any revocation.
 - **Recorded:** each call is a line in `audit.jsonl` (the method, the chat, the outcome or

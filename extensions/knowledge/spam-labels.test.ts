@@ -1504,7 +1504,7 @@ describe("a secretary chat's flag (docs/design/spam-filter.md#part-3-blocking-an
       await unknown.press(two.question["⛔ Report and block"] as string);
       await settle();
       expect(unknown.edits.at(-1)?.text).toContain(
-        "⚠️ Block and report failed: your account's session doesn't know this chat yet (open it in your Telegram app, then press again).",
+        "⚠️ Block and report failed: your account hasn't met this chat and couldn't look it up; opening the chat in your Telegram app lets it.",
       );
       // Nothing was done: nothing labelled by the owner, and the button stays to press again.
       expect(unknown.classifier.labelOf(STRANGER, 3)?.source).not.toBe("owner");
@@ -2017,7 +2017,7 @@ describe("sure spam in secretary chats (docs/design/spam-filter.md#sure-spam-in-
     await arrive(h);
     await h.labels.settled();
     expect(h.edits.at(-1)?.text).toContain("⚠️ Block and report failed");
-    expect(h.edits.at(-1)?.text).toContain("open it in your Telegram app");
+    expect(h.edits.at(-1)?.text).toContain("opening the chat in your Telegram app lets it");
     expect(Object.keys(lastButtons(h))).toEqual([
       "⛔ Report and block",
       "Block only",
@@ -2200,7 +2200,10 @@ describe("sure spam in secretary chats (docs/design/spam-filter.md#sure-spam-in-
       theirs(h, 12);
       const result = await h.labels.sessionBlock({ chat_id: STRANGER, message_ids: [11] }, caller);
       expect(h.envoy.session).toEqual([
-        { caller, action: { chatId: STRANGER, actions: ["report-spam", "block"] } },
+        {
+          caller,
+          action: { chatId: STRANGER, actions: ["report-spam", "block"], messageIds: [11] },
+        },
       ]);
       expect(result.error).toBeUndefined();
       expect(result.text).toContain("Reported to Telegram as spam (messages.reportSpam).");

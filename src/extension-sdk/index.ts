@@ -1826,6 +1826,12 @@ export interface EnvoySessionAction {
   chatId: number;
   /** Done in the envoy's order: the report first. */
   actions: ("report-spam" | "block")[];
+  /**
+   * The other side's messages the call names (up to 100), if any: the newest of theirs is the
+   * message the envoy looks the user up by when the owner's login hasn't met them (else the
+   * record's latest of theirs).
+   */
+  messageIds?: number[];
 }
 
 /** What came of a `sdk.envoy.peerAction`. */

@@ -228,6 +228,23 @@ class FakeClient implements TelegramClient {
   async knowsUser(userId: number): Promise<boolean> {
     return !this.unknownPeers.has(userId);
   }
+  /** Message ids messages.getMessages finds, and the private chat (user id) each is in. */
+  readonly messageChats = new Map<number, number>();
+  async resolveByMessage(userId: number, messageId: number): Promise<boolean> {
+    this.peerCalls.push(`messages.getMessages ${messageId}`);
+    const call = this.options.calls("messages.getMessages");
+    const failure = this.peerFailures.get("messages.getMessages")?.shift();
+    if (failure !== undefined) {
+      call.end(failure);
+      throw new TelegramCallError(failure);
+    }
+    call.end("ok");
+    if (this.messageChats.get(messageId) !== userId) {
+      return false;
+    }
+    this.unknownPeers.delete(userId);
+    return true;
+  }
   async resolveUsername(username: string): Promise<number | undefined> {
     this.peerCalls.push(`contacts.resolveUsername @${username}`);
     const failure = this.peerFailures.get("contacts.resolveUsername")?.shift();
@@ -1085,6 +1102,7 @@ describe("a backfill from the bot", () => {
     });
     expect(steps.find((step) => step.kind === "chat-done")).toMatchObject({ chatId: 7 });
     // Only the history's own calls: no chat list, no user lookup to learn chat 9.
+    expect(client.peerCalls).toEqual([]);
     const calls = spans.filter((span) => span.name.startsWith("mtproto "));
     expect(calls.map((span) => span.name)).toEqual([
       "mtproto messages.getHistory",
@@ -1426,13 +1444,13 @@ describe("a block and report from the bot", () => {
         action: "report-spam",
         outcome: "failed",
         code: "UNKNOWN_PEER",
-        error: expect.stringContaining("doesn't know chat 7 yet"),
+        error: expect.stringContaining("doesn't know user 7"),
       },
       {
         action: "block",
         outcome: "failed",
         code: "UNKNOWN_PEER",
-        error: expect.stringContaining("doesn't know chat 7 yet"),
+        error: expect.stringContaining("nothing to look them up by"),
       },
     ]);
     // A username that now names someone else: nobody is blocked.
@@ -1457,6 +1475,99 @@ describe("a block and report from the bot", () => {
       "contacts.block 7",
     ]);
     expect(auditLines(fs).map((entry) => entry.action)).toContain("contacts.resolveUsername");
+  });
+
+  it("makes no lookup for a peer the session knows, even with a message and a username", async () => {
+    const { envoy, library, links } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    envoy.linkEvent("personal", "my_bot", event({ messageId: 55, username: "spammer" }));
+    await untilPeerAnswer(links);
+    expect(client.peerCalls).toEqual([
+      "messages.getPeerSettings 7",
+      "messages.reportSpam 7",
+      "contacts.block 7",
+    ]);
+  });
+
+  it("looks an unknown peer up by the flagged message, then reports and blocks", async () => {
+    const fs = setUp();
+    const { envoy, library, links } = make(fs);
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.unknownPeers.add(7);
+    client.messageChats.set(55, 7);
+    envoy.linkEvent("personal", "my_bot", event({ messageId: 55, username: "spammer" }));
+    await untilPeerAnswer(links);
+    // The message found them: the username isn't looked up.
+    expect(client.peerCalls).toEqual([
+      "messages.getMessages 55",
+      "messages.getPeerSettings 7",
+      "messages.reportSpam 7",
+      "contacts.block 7",
+    ]);
+    expect(peerAnswers(links)[0]?.results).toMatchObject([
+      { action: "report-spam", outcome: "done" },
+      { action: "block", outcome: "done" },
+    ]);
+    expect(auditLines(fs).map((entry) => entry.action)).toContain("messages.getMessages");
+  });
+
+  it("looks an unknown peer up by the username when no message finds them", async () => {
+    const { envoy, library, links } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.unknownPeers.add(7);
+    client.usernames.set("spammer", 7);
+    envoy.linkEvent("personal", "my_bot", event({ username: "spammer" }));
+    await untilPeerAnswer(links);
+    expect(client.peerCalls).toEqual([
+      "contacts.resolveUsername @spammer",
+      "messages.getPeerSettings 7",
+      "messages.reportSpam 7",
+      "contacts.block 7",
+    ]);
+    // A message of another chat: not taken; the username is tried after it.
+    client.unknownPeers.add(7);
+    client.messageChats.set(56, 8);
+    client.peerCalls.length = 0;
+    envoy.linkEvent(
+      "personal",
+      "my_bot",
+      event({ request: "p2", messageId: 56, username: "spammer" }),
+    );
+    await untilPeerAnswer(links, 2);
+    expect(client.peerCalls).toEqual([
+      "messages.getMessages 56",
+      "contacts.resolveUsername @spammer",
+      "messages.getPeerSettings 7",
+      "messages.reportSpam 7",
+      "contacts.block 7",
+    ]);
+  });
+
+  it("fails with UNKNOWN_PEER, saying why, when neither the message nor the username finds them", async () => {
+    const { envoy, library, links } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.unknownPeers.add(7);
+    client.peerFailures.set("messages.getMessages", ["MESSAGE_IDS_EMPTY"]);
+    envoy.linkEvent("personal", "my_bot", event({ messageId: 55, username: "spammer" }));
+    await untilPeerAnswer(links);
+    expect(client.peerCalls).toEqual([
+      "messages.getMessages 55",
+      "contacts.resolveUsername @spammer",
+    ]);
+    const results = peerAnswers(links)[0]?.results;
+    expect(results).toMatchObject([
+      { action: "report-spam", outcome: "failed", code: "UNKNOWN_PEER" },
+      { action: "block", outcome: "failed", code: "UNKNOWN_PEER" },
+    ]);
+    const error = (results?.[0] as { error?: string } | undefined)?.error;
+    expect(error).toContain("couldn't look them up");
+    expect(error).toContain("looking up message 55 failed: MESSAGE_IDS_EMPTY");
+    expect(error).toContain("@spammer names no user");
+    expect(error).toContain("opening the chat in the account's Telegram app lets it");
   });
 
   it("stops at a code that says the login is gone, and the account's state follows", async () => {
