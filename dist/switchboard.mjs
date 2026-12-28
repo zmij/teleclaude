@@ -71079,7 +71079,18 @@ var EnvoyPeerActions = class {
     };
   }
   /** Carries out an extension's block and report for a press the core recorded. */
-  async act(extension, press, value) {
+  act(extension, press, value) {
+    return this.#guarded(extension, press, value);
+  }
+  /**
+   * An automatic report and block of agreed spam (`sdk.envoy.autoBlock`, the owner's
+   * `actions.sure-spam: auto`): no press, so only `report-spam` and `block`, and never on
+   * someone with access to the bot; otherwise checked as a press is.
+   */
+  auto(extension, value) {
+    return this.#guarded(extension, void 0, value);
+  }
+  async #guarded(extension, press, value) {
     let action;
     try {
       action = parseEnvoyPeerAction(value);
@@ -71089,7 +71100,7 @@ var EnvoyPeerActions = class {
         this.#deps.events.info("envoy.peer_action_refused", "a block and report was refused", {
           extension,
           ...action !== void 0 && { chat_id: action.chatId },
-          user_id: press.userId,
+          ...press === void 0 ? { by: "automatic" } : { user_id: press.userId },
           ...error2.login !== void 0 && { login: error2.login },
           reason: error2.message
         });
@@ -71109,19 +71120,26 @@ var EnvoyPeerActions = class {
         this.#used.delete(id);
       }
     }
-    if (press.userId !== this.#deps.ownerId) {
-      throw new Refused("only the bot's owner can do this");
+    if (press !== void 0) {
+      if (press.userId !== this.#deps.ownerId) {
+        throw new Refused("only the bot's owner can do this");
+      }
+      if (now - press.at > PRESS_MAX_AGE_MS) {
+        throw new Refused("this press is too old: press the button again");
+      }
+      if (this.#used.has(press.id)) {
+        throw new Refused("this press was answered already");
+      }
+      this.#used.set(press.id, press.at);
+    } else if (!action.actions.every((each) => each === "report-spam" || each === "block") || action.revoke === true) {
+      throw new Refused("only a report and a block are ever done without the owner's press");
     }
-    if (now - press.at > PRESS_MAX_AGE_MS) {
-      throw new Refused("this press is too old: press the button again");
-    }
-    if (this.#used.has(press.id)) {
-      throw new Refused("this press was answered already");
-    }
-    this.#used.set(press.id, press.at);
     const { chatId: chatId3 } = action;
     if (chatId3 === this.#deps.ownerId || chatId3 === this.#deps.botId) {
       throw new Refused("the bot and its owner are never blocked or reported");
+    }
+    if (press === void 0 && (this.#deps.hasAccess?.(chatId3) ?? true)) {
+      throw new Refused("someone with access to the bot is never blocked without your press");
     }
     const secretary = this.#deps.secretary;
     const connection = secretary?.connection();
@@ -71163,7 +71181,7 @@ var EnvoyPeerActions = class {
       actions: [...action.actions],
       ...action.revoke === true && { revoke: true }
     };
-    const requestedBy = `${extension} spam flag, pressed by the owner (secretary mode)`;
+    const requestedBy = press === void 0 ? `${extension} sure spam, automatically on the owner's setting (secretary mode)` : `${extension} spam flag, pressed by the owner (secretary mode)`;
     const actionId = this.#deps.admin.recordAction(
       chatId3,
       record4,
@@ -71186,14 +71204,16 @@ var EnvoyPeerActions = class {
       actions: [...action.actions],
       ...action.revoke === true && { revoke: true },
       ...username !== void 0 && { username },
-      by: { press: press.id, userId: press.userId }
+      // No press: the request's own id stands for it, and the owner, whose setting it is.
+      by: press === void 0 ? { press: `auto-${request}`, userId: this.#deps.ownerId } : { press: press.id, userId: press.userId }
     };
     const tracer = this.#deps.tracer;
     const span = tracer?.start("envoy peer action", {
       kind: "producer",
       attributes: {
         "teleclaude.envoy.account": account,
-        "teleclaude.envoy.peer_action.actions": action.actions.join(",")
+        "teleclaude.envoy.peer_action.actions": action.actions.join(","),
+        "teleclaude.envoy.peer_action.automatic": press === void 0
       }
     });
     const sent = span === void 0 || tracer === void 0 ? this.#deps.send(account, event) : tracer.run(span, () => this.#deps.send(account, event));
@@ -71208,6 +71228,7 @@ var EnvoyPeerActions = class {
         extension,
         chat_id: chatId3,
         actions: action.actions.join(","),
+        ...press === void 0 && { automatic: true },
         outcome,
         detail: detail2
       });
@@ -72543,7 +72564,16 @@ var ExtensionHost = class {
           }
           const { used: _used, ...taken } = record4;
           return deps.envoy.peerAction(name, taken, action);
-        }, "peerAction")
+        }, "peerAction"),
+        autoBlock: /* @__PURE__ */ __name((action) => {
+          if (host.#screener() !== loaded) {
+            return Promise.reject(new Error(`${name} is not the bot's screener`));
+          }
+          if (deps.envoy?.auto === void 0) {
+            return Promise.reject(new Error("this bot can't block or report for extensions"));
+          }
+          return deps.envoy.auto(name, action);
+        }, "autoBlock")
       },
       metrics: {
         counter: /* @__PURE__ */ __name((definition) => {
@@ -113991,6 +114021,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       username: /* @__PURE__ */ __name((connectionId, chatId3) => store.business.chatFacts(connectionId, chatId3)?.username, "username")
     },
     admin: store.admin,
+    hasAccess: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId) !== "none", "hasAccess"),
     events: events.child("envoy"),
     tracer: telemetry.tracer,
     now
@@ -114021,7 +114052,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     // Block and report through the envoy, on the owner's press (docs/design/spam-filter.md#authorisation).
     envoy: {
       status: /* @__PURE__ */ __name(() => envoyPeerActions.status(), "status"),
-      peerAction: /* @__PURE__ */ __name((extension, press, action) => envoyPeerActions.act(extension, press, action), "peerAction")
+      peerAction: /* @__PURE__ */ __name((extension, press, action) => envoyPeerActions.act(extension, press, action), "peerAction"),
+      auto: /* @__PURE__ */ __name((extension, action) => envoyPeerActions.auto(extension, action), "auto")
     },
     now,
     storeFile: store.file,

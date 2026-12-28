@@ -46977,6 +46977,7 @@ var TurnTraces = class {
 };
 function tracedSession(session, traces) {
   const recap = session.recap;
+  const pass = session.pass;
   return {
     send: /* @__PURE__ */ __name((text6) => {
       traces.sent();
@@ -46991,7 +46992,10 @@ function tracedSession(session, traces) {
         traces.sent();
         recap.call(session);
       }, "recap")
-    }
+    },
+    // The gate's answer goes through, or every gated tool call waits for it forever.
+    ...session.gatesTools !== void 0 && { gatesTools: session.gatesTools },
+    ...pass !== void 0 && { pass: /* @__PURE__ */ __name((id) => pass.call(session, id), "pass") }
   };
 }
 __name(tracedSession, "tracedSession");

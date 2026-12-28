@@ -288,7 +288,21 @@ yours alone: nobody else's press counts on it.
   audit log, and the request is recorded with the [admin tools'](admin.md) actions
   ([design](design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode)).
 
-Nothing is deleted, reported or blocked without your press.
+- **Sure spam:** when the filter and the model agree it's spam, the sender is only counted,
+  unless you set the knowledge extension's `actions.sure-spam`
+  ([Sure spam in secretary chats](knowledge.md#sure-spam-in-secretary-chats)): `confirm` sends a
+  flag saying they agree, whose ⛔ **Report and block** or **Block only** takes one press;
+  `auto` reports and blocks the sender through your login by itself, then tells you silently what
+  was done and what wasn't, with ↩️ **Unblock** and ✅ **Not spam** (which also unblocks). Neither
+  ever touches you, anyone with access to the bot, or a sender you labelled not spam; `auto` asks
+  instead (a `confirm` flag that says why) when your login can't act, when you have written in
+  that chat, or when you unblocked that sender before.
+- **Senders marked spam earlier** aren't touched when you turn it on: you're offered a list (also
+  on the `/concerns` Spam page, and `/concerns spam past`), one flag per sender, each acting on
+  your press only.
+
+Nothing is deleted, reported or blocked without your press, but for what you turn on with
+`sure-spam: auto`.
 
 ## The session's side
 

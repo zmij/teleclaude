@@ -8505,12 +8505,14 @@ function parseRoleWatch(name, value, where) {
   };
 }
 __name(parseRoleWatch, "parseRoleWatch");
+var SURE_SPAM_MODES = ["off", "confirm", "auto"];
 var DEFAULT_SPAM_ACTIONS = {
   delete: "ask",
   ban: "ask",
   mute: "off",
   revoke: "ask",
-  blockAndReport: "ask"
+  blockAndReport: "ask",
+  sureSpam: "off"
 };
 var DEFAULT_SPAM = {
   thresholds: { spam: 0.9, clean: 0.2 },
@@ -8549,11 +8551,11 @@ function parseActions(value, where) {
   if (!isMap4(value)) {
     throw new Error(`${where} must be a map of actions to ask or off`);
   }
-  checkKeys(value, [...Object.values(ACTION_KEYS), "mute-for", "automatic"], where);
+  checkKeys(value, [...Object.values(ACTION_KEYS), "mute-for", "sure-spam", "automatic"], where);
   const automatic = value.automatic;
   if (automatic !== void 0 && automatic !== null && !(Array.isArray(automatic) && automatic.length === 0)) {
     throw new Error(
-      `${where}.automatic must be empty: nothing is done without a press (docs/design/spam-filter.md#decisions, decision 19)`
+      `${where}.automatic must be empty: nothing is done without a press but what sure-spam: auto does (docs/design/spam-filter.md#decisions, decisions 19 and 34)`
     );
   }
   const one = /* @__PURE__ */ __name((key) => {
@@ -8563,12 +8565,23 @@ function parseActions(value, where) {
     }
     return v;
   }, "one");
+  const sureSpam = value["sure-spam"] ?? DEFAULT_SPAM_ACTIONS.sureSpam;
+  if (!SURE_SPAM_MODES.includes(sureSpam)) {
+    throw new Error(`${where}.sure-spam must be off, confirm or auto`);
+  }
+  const blockAndReport = one("blockAndReport");
+  if (sureSpam !== "off" && blockAndReport !== "ask") {
+    throw new Error(
+      `${where}.sure-spam ${String(sureSpam)} needs block-and-report: ask (it reports and blocks through the envoy)`
+    );
+  }
   return {
     delete: one("delete"),
     ban: one("ban"),
     mute: one("mute"),
     revoke: one("revoke"),
-    blockAndReport: one("blockAndReport"),
+    blockAndReport,
+    sureSpam,
     ...muteFor(value["mute-for"], `${where}.mute-for`)
   };
 }
@@ -11936,8 +11949,20 @@ Pick a project:`,
         html: page === void 0 ? `${head("Spam")}
 
 <i>Project ${escapeHtml(project)} doesn't screen for spam.</i>` : escapeHtml(page),
-        rows: [[{ text: "\u21BB Refresh", run: /* @__PURE__ */ __name(() => {
-        }, "run") }]]
+        rows: [
+          [
+            ...page !== void 0 && deps.spamPast?.offered(project) === true ? [
+              {
+                text: "\u26D4 Spam senders not blocked",
+                run: /* @__PURE__ */ __name(async (c) => {
+                  c.note(await deps.spamPast.run());
+                }, "run")
+              }
+            ] : [],
+            { text: "\u21BB Refresh", run: /* @__PURE__ */ __name(() => {
+            }, "run") }
+          ]
+        ]
       };
     }, "spam"),
     watches: /* @__PURE__ */ __name((_ref, ctx) => {
@@ -13560,6 +13585,11 @@ var Knowledge = class {
       where: /* @__PURE__ */ __name((record) => this.where(record), "where"),
       sweep: /* @__PURE__ */ __name((project) => this.#sweep(project), "sweep"),
       spamPage: /* @__PURE__ */ __name((project) => this.#deps.spam?.labels.page(project), "spamPage"),
+      // The secretary chats' senders marked spam earlier: flagged on the owner's press.
+      spamPast: {
+        offered: /* @__PURE__ */ __name((project) => this.#config.projects.get(project)?.collect.has("secretary") === true && this.#config.projects.get(project)?.spam?.actions.blockAndReport === "ask", "offered"),
+        run: /* @__PURE__ */ __name(async () => await this.#deps.spam?.labels.flagPast() ?? "No project screens for spam.", "run")
+      },
       ...this.watches !== void 0 && {
         watchesPage: /* @__PURE__ */ __name((project) => this.watches?.page(project) ?? "", "watchesPage")
       },
@@ -15716,7 +15746,7 @@ function defineLabelMetrics(metrics) {
       description: "A flag's actions pressed for, by action and outcome",
       unit: "{action}",
       attributes: {
-        action: ["delete", "ban", "mute", "revoke", "block", "undo"],
+        action: ["delete", "ban", "mute", "revoke", "block", "unblock", "undo"],
         outcome: ["asked", "cancelled", "done", "refused", "failed"]
       }
     })
@@ -15843,6 +15873,9 @@ var FLAG_OF_PREFIX = "spam-flag-of:";
 var STATS_PREFIX = "spam-stats:";
 var DISAGREEMENTS_PREFIX = "spam-disagreements:";
 var RESET_KEY = "spam-reset";
+var BLOCKED_PREFIX = "spam-blocked:";
+var UNBLOCKED_PREFIX = "spam-unblocked:";
+var MAX_PAST = 20;
 function emptyStats() {
   return {
     model: { spam: 0, ham: 0, unsure: 0 },
@@ -15884,10 +15917,12 @@ var SpamLabels = class {
   }
   #deps;
   /**
-   * Flags whose block and report waits for the envoy's answer (in memory: after a restart the
-   * answer can't come, and the button is offered again), and whether it reports too.
+   * Flags whose block and report (or unblock) waits for the envoy's answer (in memory: after a
+   * restart the answer can't come, and the button is offered again), and what it does.
    */
   #peerPending = /* @__PURE__ */ new Map();
+  /** Automatic blocks, one after another: the envoy's flood limits are waited out in turn. */
+  #autoChain = Promise.resolve();
   constructor(deps) {
     this.#deps = deps;
   }
@@ -15970,7 +16005,11 @@ var SpamLabels = class {
       if (personLabel !== void 0) {
         continue;
       }
-      const reason = flagReason(subject, label, spam.askBelow);
+      let reason = flagReason(subject, label, spam.askBelow);
+      const sure = reason === void 0 && !history && this.#sureCase(spam, subject, label);
+      if (sure) {
+        reason = "agreement";
+      }
       if (reason === void 0) {
         continue;
       }
@@ -15991,13 +16030,67 @@ var SpamLabels = class {
         continue;
       }
       const key = flagOfKey(subject.secretary, subject.chat, subject.sender);
-      const entry = flags.get(key) ?? { reason, items: [] };
+      const entry = flags.get(key) ?? { reason, items: [], sure };
       entry.items.push(item);
       flags.set(key, entry);
     }
     this.#saveStats(project.name, stats);
-    for (const { reason, items } of flags.values()) {
-      await this.#flag(project, reason, items);
+    for (const { reason, items, sure } of flags.values()) {
+      await this.#flag(project, reason, items, sure ? spam.actions.sureSpam : void 0);
+    }
+  }
+  /**
+   * Whether a label is sure spam the owner's `sure-spam` acts on: a secretary chat's other side,
+   * the filter's spam and the model's confident spam, and someone {@link #mayAct} allows.
+   */
+  #sureCase(spam, subject, label) {
+    return spam.actions.sureSpam !== "off" && spam.actions.blockAndReport === "ask" && subject.secretary && !subject.access && subject.sender === subject.chat && subject.verdict === "spam" && label.label === "spam" && label.confidence >= spam.askBelow && this.#mayAct(subject.chat);
+  }
+  /**
+   * Whether a secretary chat's other side may be offered a one-press block, or blocked
+   * automatically, at all: never the owner, never someone with access to the bot (or whose
+   * access can't be told), never a sender the owner labelled not spam there, never one blocked
+   * through a flag already.
+   */
+  #mayAct(chat) {
+    return chat > 0 && chat !== this.#deps.ownerId && this.#deps.hasAccess?.(chat) === false && !this.#deps.classifier().ownerLabelled(chat, chat, "ham") && this.#deps.storage.get(`${BLOCKED_PREFIX}${chat}`) === void 0;
+  }
+  /**
+   * Why an automatic block isn't done for a sure flag, in words; none when it may be: the
+   * envoy's button is offered (the login is up), the owner never unblocked this sender, and
+   * never wrote in the chat (someone they talk with is asked about, never blocked unasked).
+   */
+  #autoWhyNot(flag) {
+    if (this.#deps.envoy?.autoBlock === void 0) {
+      return "this bot can't block through your login by itself";
+    }
+    if (!(flag.offered ?? []).includes("block")) {
+      return "your login can't do it now (below)";
+    }
+    if (this.#deps.storage.get(`${UNBLOCKED_PREFIX}${flag.chat}`) !== void 0) {
+      return "you unblocked them before";
+    }
+    if (this.#ownerWrote(flag.chat)) {
+      return "you have written in this chat";
+    }
+    return void 0;
+  }
+  /** Whether the owner ever wrote in a secretary chat, as its record keeps it (unknown: yes). */
+  #ownerWrote(chat) {
+    const read = this.#deps.secretary;
+    if (read === void 0) {
+      return true;
+    }
+    let after;
+    for (; ; ) {
+      const page = read({ chats: [chat], ...after !== void 0 && { after }, limit: PAGE2 });
+      if (page.some((message) => message.outgoing)) {
+        return true;
+      }
+      if (page.length < PAGE2) {
+        return false;
+      }
+      after = page.at(-1)?.cursor;
     }
   }
   #disagreement(project, subject, label) {
@@ -16020,7 +16113,7 @@ var SpamLabels = class {
    * Flags a sender's messages in a chat: a new flag, sent silently to the owner's private chat or
    * the group's configured administrators' chat, or the open one edited to count them.
    */
-  async #flag(project, reason, items) {
+  async #flag(project, reason, items, sure) {
     const first = items[0];
     const subject = first.subject;
     const indexKey = flagOfKey(subject.secretary, subject.chat, subject.sender);
@@ -16046,17 +16139,20 @@ var SpamLabels = class {
         reason
       });
     }
-    const stats = this.#stats(project.name);
     if (open !== void 0 && open.state === "open" && open.flagMessage !== void 0) {
       const known = new Set(open.messages.map((message) => message.id));
       const added = flagged.filter((message) => !known.has(message.id));
       open.messages = [...open.messages, ...added].slice(-MAX_FLAG_MESSAGES);
       open.count += added.length;
+      if (sure !== void 0 && sure !== "off" && open.sure === void 0 && open.secretary) {
+        open.sure = "confirm";
+        open.reason = "agreement";
+      }
       this.#save(open);
-      const text2 = this.#render(open);
-      this.#deps.own(text2);
+      const text = this.#render(open);
+      this.#deps.own(text);
       try {
-        await this.#deps.edit(open.to.chat, open.flagMessage, text2, {
+        await this.#deps.edit(open.to.chat, open.flagMessage, text, {
           buttons: this.#buttons(open)
         });
       } catch (error) {
@@ -16088,6 +16184,35 @@ var SpamLabels = class {
       ...subject.chatUsername !== void 0 && { chatUsername: subject.chatUsername },
       ...await this.#offers(project, subject)
     };
+    let auto = false;
+    if (sure !== void 0 && sure !== "off") {
+      flag.sure = "confirm";
+      if (sure === "auto") {
+        const why = this.#autoWhyNot(flag);
+        if (why === void 0) {
+          auto = true;
+          flag.sure = "auto";
+          this.#peerPending.set(flag.id, "report");
+        } else {
+          flag.notes = [`Not reported or blocked automatically: ${why}.`];
+          this.#deps.log.info(
+            "knowledge.spam.auto_skipped",
+            "sure spam was not blocked automatically",
+            { chat_id: subject.chat, reason: why }
+          );
+        }
+      }
+    }
+    if (!await this.#sendFlag(project.name, flag)) {
+      this.#peerPending.delete(flag.id);
+      return;
+    }
+    if (auto) {
+      this.#autoBlock(flag);
+    }
+  }
+  /** Sends a new flag, silently, and keeps it as its sender's in that chat; false if it failed. */
+  async #sendFlag(project, flag) {
     const text = this.#render(flag);
     this.#deps.own(text);
     try {
@@ -16100,15 +16225,56 @@ var SpamLabels = class {
         flag.flagMessage = messageId;
       }
       this.#save(flag);
-      this.#deps.storage.set(indexKey, flag.id);
+      this.#deps.storage.set(flagOfKey(flag.secretary, flag.chat, flag.sender), flag.id);
+      const stats = this.#stats(project);
       stats.flags += 1;
-      this.#saveStats(project.name, stats);
+      this.#saveStats(project, stats);
+      return true;
     } catch (error) {
       this.#deps.log.warn("knowledge.spam.flag_failed", "a flag could not be sent", {
-        chat_id: subject.chat,
+        chat_id: flag.chat,
         error: error.message
       });
+      return false;
     }
+  }
+  /**
+   * `sure-spam: auto`: reports and blocks a sure flag's sender through the envoy, after the
+   * automatic blocks before it (one at a time: the envoy waits out its flood limits in turn),
+   * and edits the notice to what was done and what wasn't.
+   */
+  #autoBlock(flag) {
+    const autoBlock = this.#deps.envoy?.autoBlock;
+    if (autoBlock === void 0) {
+      return;
+    }
+    const { id, chat } = flag;
+    const messageIds = flag.messages.map((message) => message.id);
+    this.#autoChain = this.#autoChain.then(async () => {
+      let outcome;
+      try {
+        outcome = await this.#deps.span(
+          "spam action",
+          { "teleclaude.knowledge.spam.action": "block", "teleclaude.knowledge.spam.auto": true },
+          () => autoBlock({ chatId: chat, messageIds, actions: ["report-spam", "block"] })
+        );
+      } catch (error) {
+        outcome = { status: "failed", summary: error.message };
+      }
+      try {
+        await this.#blocked(id, void 0, "report", outcome);
+      } catch (error) {
+        this.#deps.log.warn(
+          "knowledge.spam.block_failed",
+          "an automatic block's outcome was lost",
+          { chat_id: chat, error: error.message }
+        );
+      }
+    });
+  }
+  /** Lets the automatic blocks under way finish (tests, and a clean stop). */
+  settled() {
+    return this.#autoChain;
   }
   /** Where a flag's messages are, in words. */
   #where(flag) {
@@ -16129,10 +16295,18 @@ var SpamLabels = class {
     const latest = flag.messages.at(-1);
     const verdict = latest.verdict === "untrained" ? "not trained yet" : `${round(latest.score)} (${latest.verdict})`;
     const model = `${labelWords(latest.model)} (${round(latest.confidence)}${latest.reason === void 0 ? "" : `, ${latest.reason}`})`;
-    const why = flag.reason === "unsure" ? "The model is unsure." : flag.reason === "disagreement" ? "The model and the filter disagree." : "Someone with access: the model and the filter both say spam.";
+    const why = flag.reason === "unsure" ? "The model is unsure." : flag.reason === "disagreement" ? "The model and the filter disagree." : flag.secretary ? "The filter and the model agree it's spam." : "Someone with access: the model and the filter both say spam.";
+    const count = `${flag.count} message${flag.count === 1 ? "" : "s"}`;
+    const where = `in ${this.#where(flag)} from ${this.#who(flag)}`;
+    const head2 = flag.past ? `\u{1F6E1} Spam, not blocked yet: ${where}, ${count} marked spam earlier.` : flag.sure === "auto" ? `\u{1F6E1} Spam, handled by itself (sure-spam: auto): ${where}, ${count}.` : flag.sure === "confirm" ? `\u{1F6E1} Spam: ${where}, ${count}.` : `\u{1F6E1} Spam? In ${this.#where(flag)} from ${this.#who(flag)}, ${count}.`;
+    const views = flag.past ? `The filter: ${verdict}. The model: ${labelWords(latest.model)}.` : `The filter: ${verdict}. The model: ${model}. ${why}`;
+    const ask = flag.sure === "confirm" && this.#open(flag).includes("block") ? [
+      "\u26D4 Report them to Telegram and block them through your own login? One press does it: the report can't be withdrawn; a block can be undone (\u21A9\uFE0F Unblock)."
+    ] : [];
     return [
-      `\u{1F6E1} Spam? In ${this.#where(flag)} from ${this.#who(flag)}, ${flag.count} message${flag.count === 1 ? "" : "s"}.`,
-      `The filter: ${verdict}. The model: ${model}. ${why}`,
+      head2,
+      views,
+      ...ask,
       ...flag.excerpt === void 0 || flag.excerpt === "" ? [] : [`\xAB${flag.excerpt}\xBB (their words)`]
     ].join("\n");
   }
@@ -16229,7 +16403,7 @@ var SpamLabels = class {
     const pending = this.#peerPending.get(flag.id);
     if (pending !== void 0) {
       lines.push(
-        pending ? "\u23F3 Reporting and blocking through your login\u2026" : "\u23F3 Blocking through your login\u2026"
+        pending === "report" ? "\u23F3 Reporting and blocking through your login\u2026" : pending === "block" ? "\u23F3 Blocking through your login\u2026" : "\u23F3 Unblocking through your login\u2026"
       );
     }
     if (flag.confirm !== void 0) {
@@ -16282,13 +16456,22 @@ var SpamLabels = class {
       ];
     }
     const rows = [];
+    let actions = flag.state === "ham" ? [] : this.#open(flag);
+    const oneTap = flag.sure !== void 0 && actions.includes("block");
+    if (oneTap) {
+      rows.push([
+        this.#deps.button("\u26D4 Report and block", `s:${flag.id}:y:k`),
+        this.#deps.button("Block only", `s:${flag.id}:y:o`)
+      ]);
+      actions = actions.filter((kind) => kind !== "block");
+    }
     const notSpam = this.#deps.button("\u2705 Not spam", `s:${flag.id}:h`);
-    if (flag.state === "spam") {
+    const autoPending = flag.sure === "auto" && this.#peerPending.has(flag.id);
+    if (!autoPending && (flag.state === "spam" || flag.state === "open" && (oneTap || flag.sure === "auto"))) {
       rows.push([notSpam]);
-    } else if (flag.state === "open") {
+    } else if (!autoPending && flag.state === "open") {
       rows.push([notSpam, this.#deps.button("\u{1F6AB} Spam", `s:${flag.id}:s`)]);
     }
-    const actions = flag.state === "ham" ? [] : this.#open(flag);
     if (actions.length > 0) {
       rows.push(
         actions.map(
@@ -16296,11 +16479,16 @@ var SpamLabels = class {
         )
       );
     }
-    const undo = ["ban", "mute"].filter((kind) => flag.done?.[kind] !== void 0);
+    const undo = ["ban", "mute", "block"].filter(
+      (kind) => flag.done?.[kind] !== void 0 && !(kind === "block" && this.#peerPending.has(flag.id))
+    );
     if (undo.length > 0) {
       rows.push(
         undo.map(
-          (kind) => this.#deps.button(`\u21A9\uFE0F Undo ${kind}`, `s:${flag.id}:u:${ACTION_LETTER[kind]}`)
+          (kind) => this.#deps.button(
+            kind === "block" ? "\u21A9\uFE0F Unblock" : `\u21A9\uFE0F Undo ${kind}`,
+            `s:${flag.id}:u:${ACTION_LETTER[kind]}`
+          )
         )
       );
     }
@@ -16321,12 +16509,19 @@ var SpamLabels = class {
   // ---- Presses ----------------------------------------------------------------
   /**
    * A press on a flag (`s:<flag>:h|s` a label; `s:<flag>:a|y|u:<action>` an action asked for,
-   * confirmed or undone; `s:<flag>:n` a cancel) or on a reset's confirmation (`s:reset:<token>`).
+   * confirmed or undone; `s:<flag>:n` a cancel), on a reset's confirmation (`s:reset:<token>`),
+   * or on the offer of the senders marked spam earlier (`s:past`).
    */
   async onPress(press) {
     const reset = /^s:reset:([A-Za-z0-9_-]{1,16})$/.exec(press.data);
     if (reset !== null) {
       return this.#resetPress(press, reset[1]);
+    }
+    if (press.data === "s:past") {
+      if (press.user.id !== this.#deps.ownerId) {
+        return { toast: "Only the bot's owner can do this." };
+      }
+      return { toast: "Done.", edit: { text: await this.flagPast() } };
     }
     const match = /^s:([A-Za-z0-9_-]{1,16}):(h|s|n|[ayu]:[dbmrk]|y:o)$/.exec(press.data);
     if (match === null) {
@@ -16350,7 +16545,7 @@ var SpamLabels = class {
       case "y":
         return kind === "block" ? this.#blockPress(flag, press, what === "y:k") : this.#confirmPress(flag, press, kind);
       default:
-        return kind === "block" ? { toast: "There is nothing to undo.", edit: { buttons: this.#buttons(flag) } } : this.#undoPress(flag, press, kind);
+        return kind === "block" ? this.#unblockPress(flag, press) : this.#undoPress(flag, press, kind);
     }
   }
   /**
@@ -16406,12 +16601,19 @@ var SpamLabels = class {
     if (flag.state === label && (source === "admin" || flag.by === "owner")) {
       return { toast: `Already labelled ${label === "ham" ? "not spam" : "spam"}.` };
     }
+    if (flag.sure === "auto" && this.#peerPending.has(flag.id)) {
+      return { toast: "Wait for the block under way, then press again." };
+    }
     if (!this.#label(flag, label, source, press.user.id)) {
       return { toast: "The owner's label stands." };
     }
     this.#save(flag);
+    const unblocking = label === "ham" && flag.done?.block !== void 0 && !this.#peerPending.has(flag.id);
+    if (unblocking) {
+      this.#unblock(flag, press);
+    }
     return {
-      toast: label === "ham" ? "Labelled not spam." : "Labelled spam.",
+      toast: label === "ham" ? unblocking ? "Labelled not spam; unblocking\u2026" : "Labelled not spam." : "Labelled spam.",
       edit: { text: this.#render(flag), buttons: this.#buttons(flag) }
     };
   }
@@ -16539,7 +16741,8 @@ var SpamLabels = class {
    * the messages are labelled spam as the owner's, as 🚫 would.
    */
   async #blockPress(flag, press, report) {
-    if (flag.confirm !== "block" || this.#peerPending.has(flag.id)) {
+    const oneTap = flag.sure !== void 0 && flag.state !== "ham" && this.#open(flag).includes("block");
+    if (flag.confirm !== "block" && !oneTap || this.#peerPending.has(flag.id)) {
       return { toast: "This was already answered.", edit: { buttons: this.#buttons(flag) } };
     }
     const who = await this.#presser(flag, press, "block");
@@ -16551,18 +16754,38 @@ var SpamLabels = class {
       return { toast: "Blocking and reporting need the envoy, which this bot can't reach." };
     }
     delete flag.confirm;
-    this.#peerPending.set(flag.id, report);
+    const kind = report ? "report" : "block";
+    this.#peerPending.set(flag.id, kind);
     this.#save(flag);
     await this.#editFlag(press.chatId, press.messageId, flag);
+    this.#envoyRequest(
+      flag,
+      press,
+      report ? ["report-spam", "block"] : ["block"],
+      (outcome) => this.#blocked(flag.id, press.user.id, kind, outcome)
+    );
+    return {
+      toast: report ? "Reporting and blocking through your login\u2026" : "Blocking through your login\u2026"
+    };
+  }
+  /**
+   * Asks the envoy for a press being handled (now: the switchboard takes the press only then),
+   * and hands its outcome on once it comes; a failure to hand it on is logged.
+   */
+  #envoyRequest(flag, press, actions, then) {
+    const envoy = this.#deps.envoy;
     let pending;
     try {
+      if (envoy === void 0) {
+        throw new Error("blocking and reporting need the envoy, which this bot can't reach");
+      }
       pending = this.#deps.span(
         "spam action",
-        { "teleclaude.knowledge.spam.action": "block" },
+        { "teleclaude.knowledge.spam.action": actions.includes("unblock") ? "unblock" : "block" },
         () => envoy.peerAction(press, {
           chatId: flag.chat,
           messageIds: flag.messages.map((message) => message.id),
-          actions: report ? ["report-spam", "block"] : ["block"]
+          actions
         })
       );
     } catch (error) {
@@ -16573,7 +16796,7 @@ var SpamLabels = class {
         status: "failed",
         summary: error.message
       })
-    ).then((outcome) => this.#blocked(flag.id, press, report, outcome)).catch(
+    ).then(then).catch(
       (error) => this.#deps.log.warn(
         "knowledge.spam.block_failed",
         "a block and report's outcome was lost",
@@ -16583,22 +16806,26 @@ var SpamLabels = class {
         }
       )
     );
-    return {
-      toast: report ? "Reporting and blocking through your login\u2026" : "Blocking through your login\u2026"
-    };
   }
-  /** A block and report's outcome, on its flag. */
-  async #blocked(id, press, report, outcome) {
+  /**
+   * A block and report's outcome, on its flag: the owner's press (`by`), or the bot's own for
+   * `sure-spam: auto` (none). Blocked, the sender is remembered as blocked through a flag; on the
+   * owner's press the messages are labelled spam as theirs. An automatic block that didn't block
+   * leaves the flag asking, with one press.
+   */
+  async #blocked(id, by, kind, outcome) {
     this.#peerPending.delete(id);
     const flag = this.#load(id);
     if (flag === void 0) {
       return;
     }
+    const report = kind === "report";
     const who = this.#who(flag);
     const notes = flag.notes ?? [];
     let counted = outcome.status;
+    let didBlock = false;
     if (outcome.status === "refused" && outcome.login !== void 0) {
-      flag.offered = (flag.offered ?? []).filter((kind) => kind !== "block");
+      flag.offered = (flag.offered ?? []).filter((each) => each !== "block");
       flag.lacking = [...flag.lacking ?? [], `Block and report: ${outcome.summary}.`];
       notes.push(`\u26A0\uFE0F Block and report was not done: ${outcome.summary}.`);
     } else if (outcome.status === "refused") {
@@ -16610,11 +16837,13 @@ var SpamLabels = class {
       const reported = results.find((result) => result.action === "report-spam");
       const blocked = results.find((result) => result.action === "block");
       const didReport = reported?.outcome === "done";
-      const didBlock = blocked?.outcome === "done";
+      didBlock = blocked?.outcome === "done";
       if (didBlock) {
         const done = flag.done ?? {};
         done.block = outcome.actionId ?? 0;
         flag.done = done;
+        this.#deps.storage.set(`${BLOCKED_PREFIX}${flag.chat}`, flag.id);
+        this.#deps.storage.delete(`${UNBLOCKED_PREFIX}${flag.chat}`);
       }
       if (didBlock && (didReport || !report)) {
         notes.push(didReport ? `\u26D4 Reported as spam and blocked: ${who}.` : `\u26D4 Blocked: ${who}.`);
@@ -16627,13 +16856,77 @@ var SpamLabels = class {
       }
       counted = didBlock || didReport ? "done" : "failed";
       if ((didBlock || didReport) && flag.state !== "spam") {
-        this.#label(flag, "spam", "owner", press.user.id);
+        if (by === void 0) {
+          flag.state = "spam";
+        } else {
+          this.#label(flag, "spam", "owner", by);
+        }
       }
+    }
+    if (by === void 0 && !didBlock) {
+      flag.sure = "confirm";
     }
     flag.notes = notes;
     this.#save(flag);
-    this.#counted(flag, "block", counted, press);
-    await this.#editFlag(press.chatId, press.messageId, flag);
+    this.#counted(flag, "block", counted, by);
+    if (flag.flagMessage !== void 0) {
+      await this.#editFlag(flag.to.chat, flag.flagMessage, flag);
+    }
+  }
+  /** ↩️ Unblock: undoes a block done through the flag (a report can't be withdrawn). One press. */
+  async #unblockPress(flag, press) {
+    if (flag.done?.block === void 0 || this.#peerPending.has(flag.id)) {
+      return { toast: "There is nothing to undo.", edit: { buttons: this.#buttons(flag) } };
+    }
+    const who = await this.#presser(flag, press, "block");
+    if ("refused" in who) {
+      return who.refused;
+    }
+    this.#unblock(flag, press);
+    return {
+      toast: "Unblocking through your login\u2026",
+      edit: { text: this.#render(flag), buttons: this.#buttons(flag) }
+    };
+  }
+  /** Starts an unblock for the owner's press being handled; its outcome edits the flag. */
+  #unblock(flag, press) {
+    this.#peerPending.set(flag.id, "unblock");
+    this.#envoyRequest(
+      flag,
+      press,
+      ["unblock"],
+      (outcome) => this.#unblocked(flag.id, press.user.id, outcome)
+    );
+  }
+  /** An unblock's outcome, on its flag: the bot never blocks that sender by itself again. */
+  async #unblocked(id, by, outcome) {
+    this.#peerPending.delete(id);
+    const flag = this.#load(id);
+    if (flag === void 0) {
+      return;
+    }
+    const notes = flag.notes ?? [];
+    const result = outcome.results?.find((each) => each.action === "unblock");
+    let counted = outcome.status;
+    if (outcome.status === "done" && result?.outcome === "done") {
+      const done = flag.done ?? {};
+      delete done.block;
+      flag.done = done;
+      this.#deps.storage.delete(`${BLOCKED_PREFIX}${flag.chat}`);
+      this.#deps.storage.set(`${UNBLOCKED_PREFIX}${flag.chat}`, this.#deps.now());
+      notes.push(`\u21A9\uFE0F Unblocked: ${this.#who(flag)}. A report, if one was made, can't be withdrawn.`);
+    } else {
+      counted = outcome.status === "done" ? "failed" : outcome.status;
+      notes.push(
+        `\u26A0\uFE0F Unblocking failed: ${outcome.status === "done" ? stepWhy(result) : outcome.summary}.`
+      );
+    }
+    flag.notes = notes;
+    this.#save(flag);
+    this.#counted(flag, "unblock", counted, by);
+    if (flag.flagMessage !== void 0) {
+      await this.#editFlag(flag.to.chat, flag.flagMessage, flag);
+    }
   }
   /** Edits a flag's message to its text and buttons now; a failure is logged. */
   async #editFlag(chatId2, messageId, flag) {
@@ -16716,14 +17009,15 @@ var SpamLabels = class {
     this.#counted(flag, kind, outcome.status, press, outcome.missing?.right);
     return outcome;
   }
-  #counted(flag, action, outcome, press, missing) {
+  #counted(flag, action, outcome, by, missing) {
+    const userId = typeof by === "object" ? by.user.id : by;
     this.#deps.metrics.actions.add(1, { action, outcome });
     this.#deps.log.info("knowledge.spam.action", "a flag's action was pressed", {
       chat_id: flag.chat,
       action,
       outcome,
-      by: press.user.id === this.#deps.ownerId ? "owner" : "admin",
-      user_id: press.user.id,
+      by: userId === void 0 ? "auto" : userId === this.#deps.ownerId ? "owner" : "admin",
+      ...userId !== void 0 && { user_id: userId },
       ...missing !== void 0 && { missing }
     });
   }
@@ -16856,15 +17150,176 @@ var SpamLabels = class {
     }
     return ended;
   }
+  // ---- Senders marked spam earlier ---------------------------------------------
+  /**
+   * The secretary chats' senders marked spam earlier and not blocked through a flag
+   * (docs/knowledge.md#spam-filter, the past senders): a message of theirs the owner labelled
+   * spam, or the filter and the model both called spam (and nobody labelled not spam), among
+   * those {@link #mayAct} allows, and none whose flag offers ⛔ already or waits for the envoy.
+   * Their messages by chat, the latest last; or why there is no list.
+   */
+  #pastSenders() {
+    const project = this.#deps.secretaryProject();
+    if (project?.spam === void 0) {
+      return "No project screens the secretary chats.";
+    }
+    if (project.spam.actions.blockAndReport !== "ask") {
+      return "Block and report is off (actions.block-and-report).";
+    }
+    const read = this.#deps.secretary;
+    if (read === void 0) {
+      return "The bot keeps no record of your private chats (secretary mode).";
+    }
+    const found = /* @__PURE__ */ new Map();
+    let after;
+    for (; ; ) {
+      const page = read({ ...after !== void 0 && { after }, limit: PAGE2 });
+      for (const message of page) {
+        const mark = message.screen;
+        if (message.outgoing || message.from.id !== message.chatId || mark === void 0 || mark.label === "ham" || !(mark.label === "spam" || mark.verdict === "spam" && mark.model === "spam")) {
+          continue;
+        }
+        const list3 = found.get(message.chatId) ?? [];
+        list3.push(message);
+        found.set(message.chatId, list3);
+      }
+      if (page.length < PAGE2) break;
+      after = page.at(-1)?.cursor;
+    }
+    for (const chat of [...found.keys()]) {
+      const flagId = this.#deps.storage.get(flagOfKey(true, chat, chat));
+      const flag = flagId === void 0 ? void 0 : this.#load(flagId);
+      const covered = flag !== void 0 && (this.#peerPending.has(flag.id) || flag.done?.block !== void 0 || flag.state !== "ham" && this.#open(flag).includes("block"));
+      if (covered || !this.#mayAct(chat)) {
+        found.delete(chat);
+      }
+    }
+    return found;
+  }
+  /** How many senders the past senders' list would flag now (0 when there is no list). */
+  pastCount() {
+    const senders = this.#pastSenders();
+    return typeof senders === "string" ? 0 : senders.size;
+  }
+  /**
+   * Flags the secretary chats' senders marked spam earlier and not blocked, one sure flag each
+   * (one press: ⛔ Report and block, Block only, ✅ Not spam), the latest first, at most
+   * {@link MAX_PAST} a run. Never automatic, whatever `sure-spam` says: the past is the owner's
+   * to press. What was done, in words.
+   */
+  async flagPast() {
+    const senders = this.#pastSenders();
+    if (typeof senders === "string") {
+      return senders;
+    }
+    if (senders.size === 0) {
+      return "No sender in your secretary chats marked spam earlier is waiting to be blocked.";
+    }
+    let lacking;
+    try {
+      lacking = this.#deps.envoy === void 0 ? "Block and report needs your own Telegram login through the envoy: /envoy." : blockLacking(await this.#deps.envoy.status(), this.#deps.now());
+    } catch (error) {
+      lacking = `Block and report: your login's state could not be read (${error.message}).`;
+    }
+    if (lacking !== void 0) {
+      return `${senders.size} sender(s) marked spam earlier aren't blocked, but nothing was sent: ${lacking}`;
+    }
+    const project = this.#deps.secretaryProject();
+    const latestFirst = [...senders.values()].sort(
+      (a, b) => (b.at(-1)?.at ?? 0) - (a.at(-1)?.at ?? 0)
+    );
+    let sent = 0;
+    for (const messages of latestFirst.slice(0, MAX_PAST)) {
+      const subjects = messages.slice(-MAX_FLAG_MESSAGES).map((message) => ({ message, subject: this.#deps.storedSubject(message, true) })).filter(
+        (each) => each.subject !== void 0
+      );
+      const last = subjects.at(-1);
+      if (last === void 0) {
+        continue;
+      }
+      const subject = last.subject;
+      const flag = {
+        id: randomBytes4(6).toString("base64url"),
+        project: project.name,
+        secretary: true,
+        chat: subject.chat,
+        sender: subject.sender,
+        context: subject.context,
+        to: { chat: this.#deps.ownerId },
+        reason: "agreement",
+        messages: subjects.map(
+          ({ message, subject: s }) => ({
+            id: s.message,
+            at: s.at,
+            hashes: s.hashes,
+            verdict: s.verdict,
+            score: s.score,
+            model: message.screen?.model ?? "spam",
+            confidence: 1
+          })
+        ),
+        count: subjects.length,
+        excerpt: cut2(last.message.note?.transcript ?? last.message.text, EXCERPT),
+        state: "open",
+        at: this.#deps.now(),
+        sure: "confirm",
+        past: true,
+        ...subject.name !== void 0 && { name: subject.name },
+        ...subject.username !== void 0 && { username: subject.username },
+        ...subject.chatUsername !== void 0 && { chatUsername: subject.chatUsername },
+        ...await this.#offers(project, subject)
+      };
+      if (await this.#sendFlag(project.name, flag)) {
+        sent += 1;
+      }
+    }
+    const more = senders.size - Math.min(senders.size, MAX_PAST);
+    this.#deps.log.info("knowledge.spam.past_flagged", "senders marked spam earlier were flagged", {
+      flagged: sent,
+      more
+    });
+    return `Sent ${sent} flag(s) for senders in your secretary chats marked spam earlier and not blocked: each reports and blocks on one press.` + (more > 0 ? ` ${more} more: run it again once you've answered these.` : "");
+  }
+  /**
+   * `sure-spam` turned on (from `off`): when senders marked spam earlier aren't blocked, the
+   * owner is told, silently, with a button that lists them. Nothing is done to them unpressed.
+   */
+  async sureSpamTurnedOn() {
+    const count = this.pastCount();
+    if (count === 0) {
+      return;
+    }
+    const text = `\u{1F6E1} sure-spam is on. ${count} sender(s) in your secretary chats were marked spam before and aren't blocked; nothing is done to them by itself. Flag them to report and block them, one press each?`;
+    this.#deps.own(text);
+    try {
+      await this.#deps.send(this.#deps.ownerId, text, {
+        silent: true,
+        buttons: [[this.#deps.button("\u26D4 Flag them", "s:past")]]
+      });
+    } catch (error) {
+      this.#deps.log.warn(
+        "knowledge.spam.flag_failed",
+        "the past senders' note could not be sent",
+        {
+          error: error.message
+        }
+      );
+    }
+  }
   // ---- /concerns spam ---------------------------------------------------------
   /**
    * `/concerns spam`: the Spam page of each screening project (or one named); `label <chat>
    * <sender> spam|ham` labels a sender's stored messages in a chat (in a secretary chat, the other
-   * side's: `secretary:<chat>`); `forget <chat>` takes a chat's labels out; `reset` drops the
+   * side's: `secretary:<chat>`); `forget <chat>` takes a chat's labels out; `past` flags the
+   * secretary chats' senders marked spam earlier and not blocked ({@link flagPast}); `reset` drops the
    * classifier and its labels, after a confirmation. The owner's only (the command is).
    */
   async command(words2, reply) {
     const verb = words2[0]?.toLowerCase();
+    if (verb === "past" && words2.length === 1) {
+      await reply(await this.flagPast());
+      return;
+    }
     if (verb === "label") {
       await reply(this.#labelCommand(words2.slice(1)));
       return;
@@ -16900,7 +17355,7 @@ var SpamLabels = class {
     const named = verb === void 0 ? void 0 : this.#deps.project(words2[0]);
     if (verb !== void 0 && named === void 0) {
       await reply(
-        "Usage: /concerns spam [project], /concerns spam label <chat> <sender> spam|ham, /concerns spam forget <chat>, /concerns spam reset"
+        "Usage: /concerns spam [project], /concerns spam label <chat> <sender> spam|ham, /concerns spam forget <chat>, /concerns spam past, /concerns spam reset"
       );
       return;
     }
@@ -17224,8 +17679,11 @@ function knowledgeExtension(options = {}, handle = {}) {
         act: /* @__PURE__ */ __name((press, action) => sdk.moderation.act(press, action), "act"),
         envoy: {
           status: /* @__PURE__ */ __name(() => sdk.envoy.status(), "status"),
-          peerAction: /* @__PURE__ */ __name((press, action) => sdk.envoy.peerAction(press, action), "peerAction")
+          peerAction: /* @__PURE__ */ __name((press, action) => sdk.envoy.peerAction(press, action), "peerAction"),
+          // `sure-spam: auto` only: the switchboard checks it again (never someone with access).
+          autoBlock: /* @__PURE__ */ __name((action) => sdk.envoy.autoBlock(action), "autoBlock")
         },
+        hasAccess: /* @__PURE__ */ __name((userId) => sdk.bot.hasAccess(userId), "hasAccess"),
         send: /* @__PURE__ */ __name((chatId2, text, sendOptions) => sdk.telegram.send(chatId2, text, sendOptions), "send"),
         edit: /* @__PURE__ */ __name((chatId2, messageId, text, editOptions) => sdk.telegram.edit(chatId2, messageId, text, editOptions), "edit"),
         button: /* @__PURE__ */ __name((text, data) => sdk.buttons.callback(text, data), "button"),
@@ -17316,8 +17774,17 @@ function knowledgeExtension(options = {}, handle = {}) {
       sdk.screen.covers((place) => screener.covers(place));
       sdk.screen.on((input) => screener.screen(input));
       sdk.screen.onLabel((label) => screener.label(label));
+      const sureSpam = /* @__PURE__ */ __name((of) => [...of.projects.values()].find((project) => project.collect.has("secretary"))?.spam?.actions.sureSpam ?? "off", "sureSpam");
       sdk.onConfigChanged((next) => {
+        const before = sureSpam(config);
         config = next;
+        if (before === "off" && sureSpam(next) !== "off") {
+          void labels.sureSpamTurnedOn().catch(
+            (error) => sdk.log.warn("knowledge.spam.flag_failed", "the past senders could not be offered", {
+              error: error.message
+            })
+          );
+        }
         return void 0;
       });
       sdk.buttons.onPress((press) => running.onPress(press));
