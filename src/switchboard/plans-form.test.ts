@@ -298,7 +298,7 @@ describe("/plans", () => {
       "➕ Log in to a new plan",
       "🔗 Attach a plan",
       "↻ Refresh",
-      "✖️ Cancel",
+      "✖️ Close",
     ]);
   });
 
@@ -355,7 +355,7 @@ describe("/plans", () => {
       "➕ Log in to a new plan",
       "🔗 Attach a plan",
       "↻ Refresh",
-      "✖️ Cancel",
+      "✖️ Close",
     ]);
   });
 

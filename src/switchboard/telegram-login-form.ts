@@ -2,8 +2,9 @@
  * `/telegram_login`, the owner's, in their private chat (docs/apps.md#log-in-with-telegram):
  * setting up "Log In with Telegram" for the apps' pages without editing the config by hand.
  *
- * - It shows the callback URL to register in BotFather's Login Widget, with a button that
- *   copies it, and what to do on that screen.
+ * - It shows the callback URL to register in BotFather's Login Widget (as a Redirect URI, once
+ *   the bot is switched to OpenID Connect there), with a button that copies it, and what to do
+ *   on that screen.
  * - It takes the client secret through a one-time private page: a secret link of the bot's
  *   own (drops.ts), whose secret goes to a handler here, never to a session, the chat or the
  *   model. The handler checks it, moves it to `telegram-login-client-secret` in the bot's
@@ -322,7 +323,7 @@ export function telegramLoginForm(
 
   const steps = (status: TelegramLoginStatus): string =>
     [
-      "<b>In @BotFather</b>: open the bot, then <b>Login Widget</b>. Add the callback URL above to the <b>Allowed URLs</b> (📋 copies it), then copy the <b>Client Secret</b> it shows.",
+      "<b>In @BotFather</b>: open the bot, then <b>Login Widget</b>, and press <b>Switch to OpenID Connect Login</b> (it replaces the bot's legacy Login Widget, which teleclaude doesn't use). Under <b>Redirect URIs</b>, <b>Add a Redirect URI</b>: the callback URL above, exactly (📋 copies it). Leave Trusted Origins, Native Login and the signing algorithm (RS256) as they are. Then copy the <b>Client Secret</b> it shows.",
       `Then 🔑 below gives you a one-time private page for it: the secret goes to the bot's machine only (${esc(
         new URL(status.publicUrl).host,
       )}), never through Telegram.`,
@@ -377,6 +378,7 @@ export function telegramLoginForm(
   return {
     name: "telegram_login",
     cancelled: "🔐 Log In with Telegram: closed, nothing changed.",
+    dismiss: "✖️ Close",
     loading: "🔐 Looking at Log In with Telegram…",
     title: (state) =>
       `${TITLE}\nPeople sign in to the apps' pages in a browser with their Telegram account.${

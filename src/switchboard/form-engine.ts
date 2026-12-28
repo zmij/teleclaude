@@ -169,6 +169,12 @@ export interface FormDefinition<S, I> {
   /** Shown while `init` works. */
   loading?: string;
   cancelled?: string;
+  /**
+   * The button that ends the form without its action, beside it (default
+   * "✖️ Cancel"). A status or settings page with nothing pending to discard
+   * (its action refreshes, or its changes apply at once) says "✖️ Close".
+   */
+  dismiss?: string;
   /** Called once when the form ends, however it ends: to clear up what it left in the chat. */
   closed?: (state: S) => void;
 }
@@ -965,7 +971,7 @@ export class FormEngine<S, I> {
     await this.#update(live, { html: `${built.html}${note}`, rows });
   }
 
-  /** The form: the title, a line per field, a button per field, the action and Cancel. */
+  /** The form: the title, a line per field, a button per field, the action and Cancel (or Close). */
   #form(live: Live<S>): FormView<S> {
     const definition = this.#definition;
     const fields = definition.fields(live.state);
@@ -998,7 +1004,7 @@ export class FormEngine<S, I> {
         ...(definition.extraRows?.(live.state) ?? []),
         [
           { text: definition.action.button, run: (ctx) => ctx.act() },
-          { text: "✖️ Cancel", run: (ctx) => ctx.cancel() },
+          { text: definition.dismiss ?? "✖️ Cancel", run: (ctx) => ctx.cancel() },
         ],
       ],
       back: false,

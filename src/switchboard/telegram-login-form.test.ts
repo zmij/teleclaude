@@ -287,12 +287,13 @@ describe("/telegram_login", () => {
     expect(text()).toContain("Client secret: <i>not set</i>");
     expect(text()).toContain("State: ⚪ off");
     expect(text()).toContain("<b>Login Widget</b>");
-    expect(text()).toContain("<b>Allowed URLs</b>");
+    expect(text()).toContain("<b>Switch to OpenID Connect Login</b>");
+    expect(text()).toContain("<b>Redirect URIs</b>");
     expect(buttons().map((b) => b.text)).toEqual([
       "📋 Copy the callback URL",
       "🔑 Enter the client secret",
       "↻ Refresh",
-      "✖️ Cancel",
+      "✖️ Close",
     ]);
   });
 
@@ -406,7 +407,7 @@ describe("/telegram_login", () => {
     await open();
     const url = await linkUrl();
     await press("⬅️ Back");
-    await press("✖️ Cancel");
+    await press("✖️ Close");
     expect((await sendSecret(url, SECRET)).status).toBe(200);
     await vi.waitFor(() => expect(told).toHaveLength(1));
     expect(told[0]).toContain("✅ Saved");

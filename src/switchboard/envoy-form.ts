@@ -1065,6 +1065,7 @@ The entry isn't logged in: the envoy removes it from <code>envoy.yaml</code> wit
     name: "envoy",
     loading: `${head("Telegram account")}\n\n<i>Looking…</i>`,
     cancelled: "👤 Closed: the account stays as it is.",
+    dismiss: "✖️ Close",
     title: (state) =>
       `${head("Telegram account")}\nThe account of yours the envoy logs in to for this bot (docs/envoy.md).${state.done === undefined ? "" : `\n\n${state.done}`}`,
     fields,

@@ -98,11 +98,11 @@ describe("the /grants dialogue", () => {
     expect(shown).toContain("⛔ deny · timer tm-ab · 1989-12-28, from session artist");
     expect(shown).toContain("<b>From the config</b>");
     expect(shown).toContain("<code>images.generate</code>: people: creator; role: artist");
-    expect(t.buttons()).toEqual(["🗑 timer tm-ab", "🗑 Ann <Smith> (5)", "↻ Refresh", "✖️ Cancel"]);
+    expect(t.buttons()).toEqual(["🗑 timer tm-ab", "🗑 Ann <Smith> (5)", "↻ Refresh", "✖️ Close"]);
     await t.press("🗑 Ann <Smith> (5)");
     expect(t.text()).toContain("🗑 Revoked: the grant of images.generate for Ann &lt;Smith&gt; (5)");
     expect(store.permissionGrants.list()).toHaveLength(1);
-    expect(t.buttons()).toEqual(["🗑 timer tm-ab", "↻ Refresh", "✖️ Cancel"]);
+    expect(t.buttons()).toEqual(["🗑 timer tm-ab", "↻ Refresh", "✖️ Close"]);
   });
 
   it("pages a long list, and says when there is nothing", async () => {

@@ -418,6 +418,7 @@ export function sessionsForm(deps: SessionsFormDeps): FormDefinition<SessionsSta
     name: "sessions",
     loading: `${head("Sessions")}\n\n<i>Asking the runners…</i>`,
     cancelled: "🗂 Sessions closed: they go on as they are.",
+    dismiss: "✖️ Close",
     title: (state) => `${head("Sessions")}${state.done === undefined ? "" : `\n\n${state.done}`}`,
     fields,
     view: (ref: ViewRef, ctx) => {
