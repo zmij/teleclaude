@@ -10,6 +10,7 @@ import {
   MAX_BACKOFF_MS,
   MAX_FAILED_RESUMES,
   nextBackoff,
+  Park,
   Relaunch,
   type RunnerState,
   rolesEnv,
@@ -737,5 +738,120 @@ describe("stopping and starting a session's claude", () => {
     controller.abort();
     second.exit(0);
     await done;
+  });
+});
+
+describe("parking a session's claude at its edge (restarts and stops)", () => {
+  it("closes claude's input at the turn's end and starts no other until the runner stops", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const park = new Park();
+    const done = supervise({ ...base, park, signal: controller.signal }, h.deps);
+    const child = await h.childAt(0);
+    park.end("input");
+    expect(child.inputEnded).toBe(true);
+    expect(child.killed).toEqual([]);
+    child.exit(0);
+    await h.settle();
+    // No back-off, no new claude: it starts with the runner's next run.
+    await h.advance(MAX_BACKOFF_MS * 2);
+    expect(h.children).toHaveLength(1);
+    expect(h.logs).toContain("claude ended for the runner's restart or stop");
+    controller.abort();
+    await done;
+  });
+
+  it("ends claude with SIGTERM at a held tool call, never closing its input", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const park = new Park();
+    const done = supervise({ ...base, park, signal: controller.signal }, h.deps);
+    const child = await h.childAt(0);
+    park.end("kill");
+    expect(child.killed).toEqual(["SIGTERM"]);
+    // Its input stays open: claude would refuse the held call once it closed.
+    expect(child.inputEnded).toBe(false);
+    await h.advance(KILL_GRACE_MS);
+    expect(child.killed).toEqual(["SIGTERM", "SIGKILL"]);
+    child.exit(null);
+    await h.settle();
+    // The runner's stop after it changes nothing.
+    controller.abort();
+    await done;
+    expect(child.inputEnded).toBe(false);
+    expect(h.children).toHaveLength(1);
+  });
+
+  it("kills after an earlier input close when the edge turns out to be a held call", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const park = new Park();
+    const done = supervise({ ...base, park, signal: controller.signal }, h.deps);
+    const child = await h.childAt(0);
+    park.end("input");
+    park.end("kill");
+    park.end("input");
+    expect(child.inputEnded).toBe(true);
+    expect(child.killed).toEqual(["SIGTERM"]);
+    child.exit(null);
+    controller.abort();
+    await done;
+  });
+
+  it("cuts a back-off short and starts no claude once parked", async () => {
+    const h = harness({ sessionId: "s" });
+    const controller = new AbortController();
+    const park = new Park();
+    const done = supervise({ ...base, park, signal: controller.signal }, h.deps);
+    const first = await h.childAt(0);
+    first.exit(1);
+    await h.settle();
+    expect(h.sleeps).toHaveLength(1);
+    park.end("input");
+    await h.settle();
+    await h.advance(MAX_BACKOFF_MS);
+    expect(h.children).toHaveLength(1);
+    controller.abort();
+    await done;
+  });
+
+  it("on the runner's stop, cuts a gated session's turn with SIGTERM instead of closing its input", async () => {
+    const h = harness({ sessionId: "s" });
+    h.deps.hooks = { endHow: () => "kill" };
+    const controller = new AbortController();
+    const done = supervise({ ...base, signal: controller.signal }, h.deps);
+    const child = await h.childAt(0);
+    controller.abort();
+    await h.settle();
+    expect(child.killed).toEqual(["SIGTERM"]);
+    expect(child.inputEnded).toBe(false);
+    expect(h.logs).toContain("stopping: cutting claude's turn (its input can't close mid-turn)");
+    child.exit(null);
+    await done;
+  });
+
+  it("gates tool calls only when asked: the gate's initialize goes first", async () => {
+    const h = harness();
+    const controller = new AbortController();
+    const done = supervise({ ...base, gateTools: true, signal: controller.signal }, h.deps);
+    const child = await h.childAt(0);
+    expect(JSON.parse(child.written[0] ?? "{}")).toMatchObject({
+      type: "control_request",
+      request: {
+        subtype: "initialize",
+        hooks: { PreToolUse: [{ hookCallbackIds: ["teleclaude-gate"] }] },
+      },
+    });
+    controller.abort();
+    child.exit(0);
+    await done;
+    const plain = harness();
+    const other = new AbortController();
+    const ungated = supervise({ ...base, signal: other.signal }, plain.deps);
+    const second = await plain.childAt(0);
+    expect(second.written.some((line) => line.includes("teleclaude-gate"))).toBe(false);
+    other.abort();
+    second.exit(0);
+    await ungated;
   });
 });

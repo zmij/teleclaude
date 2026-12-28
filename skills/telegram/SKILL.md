@@ -296,10 +296,12 @@ plugins from the chat, point them there. So are `/model` (show or switch your mo
 `/restart_session` (your claude again, resumed) and `/clear` (a new conversation): they take
 effect at the end of your turn; when the owner asks you to switch models, restart or start
 afresh, point them there. `/restart_runner` restarts the whole runner (every session of it,
-resumed) once nothing runs, on the installed plugin version with its config read again. When the
-owner asks you to restart the runner (after a config change, say), use `runner_restart` (the
-owner's own sessions have it; no `session`: your own runner): `when: idle` (the default) is the
-same restart, after your turn ends; `when: now` restarts at once and cuts every running turn,
+resumed) on the installed plugin version with its config read again, never cutting a turn: no
+new turn starts, and each session stops at the end of its turn or at its next tool call, which
+waits for the restart and runs after it (you are told to make that call again; it never ran
+before). When the owner asks you to restart the runner (after a config change, say), use
+`runner_restart` (the owner's own sessions have it; no `session`: your own runner): `when: idle`
+(the default) is that restart; `when: now` restarts at once and cuts every running turn,
 yours included, so say what you are doing before you call it, and stop once it answers. `session`
 restarts another session's runner (by name or identity): every session of that runner is
 disrupted, so only on the owner's word. Without the tool, `kill -USR2 "$TELECLAUDE_RUNNER_PID"`

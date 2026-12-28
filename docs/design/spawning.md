@@ -241,7 +241,7 @@ exchange, behind spawn protocol 5 (a runner that declares less is told to be too
   `runner_restart` tool, not this dialogue) restarts the whole runner, whichever of its sessions
   `name` names: `when: idle` as `/restart_runner`, `now` at once
   ([the runner's restart](headless-runner.md)). It answers `{ok, restart}`, `restart` being `now`,
-  `later` (once every session is idle) or `stopping` (it was already).
+  `later` (at every session's edge: the end of its turn or its next tool call) or `stopping` (it was already).
 
 ## Streaming
 

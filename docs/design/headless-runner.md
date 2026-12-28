@@ -251,11 +251,12 @@ count and list) and the owner's messages that wait for claude. It also keeps the
 background commands and agents (`run_in_background`), which stop with claude. They are written as
 they change, so a crash or a kill leaves them too.
 
-- **Stopping** (SIGTERM, Ctrl-C, an update): nothing more goes to claude once its stdin closes.
-  Messages that come meanwhile wait in the state file for the next run. If the stop timeout ends
-  claude mid-turn, the turn is recorded as cut by a restart, and its line ends "✗ interrupted by
-  restart". The link to the switchboard now outlives claude, for up to 15 s, so what the last turn
-  wrote still reaches the owner.
+- **Stopping** (SIGTERM, Ctrl-C, an update): the runner stops at its sessions' edges, never
+  cutting a turn in the normal case (**Restarts and stops** below). Messages that come meanwhile
+  wait in the state file for the next run. If the stop timeout passes with a turn still running
+  (a single long tool call), claude is ended mid-turn, the turn is recorded as cut by a restart,
+  and its line ends "✗ interrupted by restart". The link to the switchboard now outlives claude,
+  for up to 15 s, so what the last turn wrote still reaches the owner.
 - **After a cut** (the next run, or claude exiting on its own in this run), once claude is up the
   runner closes the cut turn's progress line if it is still open (no Stop), and asks the owner
   with ▶️ Continue and 🗑 Drop (their presses only). Nothing goes to claude until they decide:
@@ -282,13 +283,86 @@ they change, so a crash or a kill leaves them too.
   The connection dot comes back with the link: the `runner` request sets 🟢. Question and permission messages
   of the cut turn keep their buttons; a press under them is ignored.
 
+### Restarts and stops
+
+A restart of the runner (an update, `/restart_runner`, `SIGUSR2`, the `runner_restart` tool's
+`when: idle`) and a stop (SIGTERM or SIGINT from systemd, launchd or a terminal, which ends with the
+runner exiting instead of running again) happen at the edge of a turn, never in the middle of one.
+LLM turns are seconds to minutes between tool calls, not tens of minutes, so the edge comes soon:
+
+1. **Once one is pending, no turn starts**, in any of the runner's sessions, its own and the
+   spawned ones (a session started meanwhile drains as it starts). Nothing more goes to claude,
+   not even into a running turn: what the owner sends waits, queued in the state file, for the
+   next run. No recap for a brief is written either.
+2. **Mid-turn, the session stops at its next tool call.** The runner holds the next tool call the
+   session asks for, before it runs, and ends claude there; after the restart the session resumes
+   (`--resume`) and is told to make that call again, by the tool's name and its input, so it goes on
+   exactly there. It is not a cut turn: no "go on?" offer, and the turn's progress line ends
+   "↻ paused for a restart of the runner: goes on after it". The held call travels in the state
+   file as the first message of the queue, ahead of the owner's, and goes to claude by itself once
+   it is up. Background commands and agents that stopped with claude are named in that message, as
+   when a cut turn goes on.
+3. **A turn that ends before another tool call** is the edge itself: claude's input closes at the
+   turn's end, as it did before.
+4. **Every session stops at its own edge**, and the runner restarts (or exits) once all have. A
+   session whose claude isn't running (stopped by the owner, waiting out a back-off) is at its
+   edge already; its claude isn't started again in this run.
+5. **A stop is bounded by the stop timeout** (`--stop-timeout`, 60 s by default). When it passes
+   with a session still short of its edge (a single long tool call, a question waiting for the
+   owner), claude is ended and the turn is cut as before: the owner is offered to go on with it
+   at the next start. The log says which happened: "every session stopped at its edge: no turn was
+   cut", or "the stop timeout (60 s) passed before session … reached its edge …: cutting its
+   turn". A restart has no such bound: like the old "once idle" wait, it waits for the edges, with
+   no turn starting meanwhile. `runner_restart`'s `when: now` stays immediate: every running turn
+   is cut at once (the answer goes out first), and offered again once the runner is back.
+
+What still keeps a session from its edge is what kept it from being idle before: a turn that runs,
+a question or permission request waiting for the owner, a wait to go on after an API error, a
+usage-limit pause. An undecided cut-turn offer no longer does: it is in the state file, and the
+next run asks again. **Background work** (`run_in_background` commands, background agents, which
+outlive the turn that started them) doesn't hold a restart back either, as before: it stops with
+claude. After a held call its lines are named to the session to start again what it still needs;
+after a restart at a turn's end they are forgotten, as when claude exits with no turn cut.
+
+**How a tool call is held.** Claude Code: the runner registers a PreToolUse hook with the stream-json
+`initialize` request (`hooks: {PreToolUse: [{matcher: ".*", hookCallbackIds: ["teleclaude-gate"]}]}`;
+every `initialize` carries it, as each one replaces the hooks). Before every tool call, its
+subagents' too, claude sends a `hook_callback` control request and waits. The runner answers at
+once with an empty answer (the call goes on to its usual permission check), except for a
+main-thread call while a restart is pending: that one gets no answer, and once no call the runner
+already let through is still running, claude is ended with SIGTERM. Claude Code's transcript then
+holds the call with no result; on `--resume` (2.1.341) it adds an error result, "[Tool call
+interrupted: the session ended before this call's result was recorded, so its outcome is unknown.
+…]", and the runner's message says it never ran and to make it again, which the session does.
+Measured with Claude Code 2.1.341, the choices that don't work:
+
+- A deny (from the hook or the permission prompt) shows the model a refusal.
+- Closing claude's input while the call waits does too: claude answers the pending hook (and every
+  hook after it) as refused, "The user doesn't want to take this action right now", and the model
+  writes that it was declined. So a session with the gate never has its input closed mid-turn: a
+  cut (`when: now`, the stop timeout, a spawn ended by the owner) ends it with SIGTERM instead.
+
+A subagent's own calls (the hook's `agent_id`) always run: the call that started the subagent is
+still running, and the edge waits for it. The hook's timeout is set to a day, so a held call never
+times out into running. Codex (`harness.name: codex`) has no such gate in the app-server surface
+the runner uses (its approvals come only when its approval policy asks), so a Codex session stops
+at the end of its turn only; it may still have its input closed mid-turn, as before. A sandbox's
+sessions, which the plugin answers for, run ungated: a sandbox runner's `SIGUSR2` and stop let
+their turns finish within the stop timeout, as before.
+
+The code: the drain and the edges in `Conversation` (`drain`, `edge`, `endHow`; `src/runner/conversion.ts`),
+the gate in the Claude adapter (`GATE_HOOKS`, `toolGateOf`; `src/runner/harness/claude.ts`),
+ending claude at its edge in the supervisor (`Park`; `src/runner/supervisor.ts`), and the
+runner-wide wait with the stop timeout (`Edges`; `src/runner/edges.ts`), which `RunnerRestart`
+(`src/runner/upgrade.ts`) and the SIGTERM/SIGINT handler use.
+
 **Updates.** The runner runs from a plugin version's folder
 (`~/.claude/plugins/cache/teleclaude/teleclaude/<version>/`), so an update used to take effect
 only when the service was restarted, cutting off whatever ran. Now every minute the runner reads
 Claude Code's `plugins/installed_plugins.json` (under `CLAUDE_CONFIG_DIR` or `~/.claude`). It picks
 teleclaude's install path the way the `install-cli` launcher does: an entry with the runner's
-entry point, a user install over a project one. When that isn't the folder it runs from, it waits
-until nothing runs, waits or is undecided. Then it stops claude as on SIGTERM and runs the new
+entry point, a user install over a project one. When that isn't the folder it runs from, a restart
+is pending: each session stops at its edge (**Restarts and stops** above). Then it runs the new
 version's `dist/teleclaude.mjs` in its own place, with the same arguments (`process.execve`, so the
 PID, which systemd and launchd watch, stays; a child process where Node lacks it). The new run
 resumes the session, links again, and posts a silent "↻ The runner updated itself: 0.1.143 →
@@ -614,24 +688,26 @@ owner's messages meanwhile, so the next turn runs after the change.
 - **`/restart_session`** starts claude again, `--resume`d: the same conversation in a new process.
 - **`/restart_runner`** restarts the whole runner in its own place
   ([#283](https://github.com/zmij/teleclaude/issues/283)): the restart of an update (**Updates**
-  above), asked for. It waits until every session is idle (checked at once, at
-  each session's turn end and every minute), stops them as on SIGTERM, and runs the installed
+  above), asked for. Each session stops at its edge, the end of its turn or its next tool call
+  (**Restarts and stops** above; checked at once, at each session's turn end and claude's exit,
+  and every minute), and it runs the installed
   plugin version (its own when it doesn't follow updates) with the same arguments, so the
   config is read again; the PID stays, so a service manager sees nothing. Back, it posts a
   silent "↻ The runner restarted (0.1.270)." `SIGUSR2` asks the same: the runner puts its PID in
   its sessions' environment (`TELECLAUDE_RUNNER_PID`), so a session the owner asks runs
   `kill -USR2 "$TELECLAUDE_RUNNER_PID"`, and the release script signals each runner. Not SIGHUP,
-  which a closed terminal sends. A sandbox runner takes `SIGUSR2` too, without waiting for idle
+  which a closed terminal sends. A sandbox runner takes `SIGUSR2` too, without waiting for edges
   (it has no owner's terminal and no view of its sessions' queues): its sessions stop as on
   SIGTERM, then it runs again the same way; its creators' sessions don't get its PID.
 - **The `runner_restart` tool** asks the same through the switchboard, for any session's runner
   linked to the bot: the request (`runner-restart`, the owner's own sessions only) goes to the
   link that speaks for that runner process as a `spawn-control` `restart-runner` (spawn protocol
   9; an older runner is told to be too old, and the answer points to `/restart_runner`), with
-  `when` and who asked, for the runner's log. `idle` is `/restart_runner`'s path; `now` takes the
-  restart at once: it stops every session as on SIGTERM (claude may finish its turn within the
-  stop timeout, then is ended; the cut turn is offered once it is back) a moment after the answer
-  goes out (`setImmediate`), so a session restarting its own runner gets its answer first. The
+  `when` and who asked, for the runner's log. `idle` is `/restart_runner`'s path, at the sessions'
+  edges; `now` takes the restart at once: it cuts every running turn (a gated claude is ended with
+  SIGTERM; a Codex session gets the stop timeout to finish its turn), and the cut turn is offered
+  once it is back, a moment after the answer goes out (`setImmediate`), so a session restarting
+  its own runner gets its answer first. The
   tool is listed with the extensions' tools (`ownerTools` in the `extensions` answer), so only
   the sessions that may use it see it.
 - **`/clear`** starts claude again without `--resume`: the state's session id is dropped and claude

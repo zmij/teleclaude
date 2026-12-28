@@ -31,6 +31,7 @@ import type {
   Question,
   TaskNews,
   ToolCall,
+  ToolGate,
   ToolPace,
   TurnEnd,
 } from "./events.js";
@@ -62,6 +63,62 @@ export function claudeArgs(launch: HarnessLaunch): string[] {
     ...(launch.instructions !== undefined ? ["--append-system-prompt", launch.instructions] : []),
     ...(launch.extraArgs ?? []),
   ];
+}
+
+/** The callback id of the runner's PreToolUse hook: each tool call asks the runner first. */
+export const GATE_CALLBACK = "teleclaude-gate";
+
+/**
+ * How long claude waits for the runner's word on a tool call, in seconds: the runner answers at
+ * once, except for a call it holds for a restart, when claude is ended right after (or once
+ * parallel calls finish); an answer that never came would let the call run. A day: never, in
+ * practice.
+ */
+export const GATE_TIMEOUT_S = 24 * 60 * 60;
+
+/** The hooks the runner registers with `initialize`: its gate before every tool call. */
+export const GATE_HOOKS = {
+  PreToolUse: [{ matcher: ".*", hookCallbackIds: [GATE_CALLBACK], timeout: GATE_TIMEOUT_S }],
+};
+
+/** The `initialize` request that registers the gate, when nothing else asks first. */
+export const GATE_INIT_REQUEST = "teleclaude-gate-init";
+
+/** A `hook_callback` request of the gate as a {@link ToolGate}; undefined when it is none. */
+export function toolGateOf(id: string, body: Record<string, unknown>): ToolGate | undefined {
+  if (body.subtype !== "hook_callback" || body.callback_id !== GATE_CALLBACK) {
+    return undefined;
+  }
+  const input = body.input;
+  if (input === null || typeof input !== "object") {
+    return undefined;
+  }
+  const hook = input as Record<string, unknown>;
+  if (hook.hook_event_name !== undefined && hook.hook_event_name !== "PreToolUse") {
+    return undefined;
+  }
+  const tool = typeof hook.tool_name === "string" ? hook.tool_name : "";
+  const toolInput =
+    hook.tool_input !== null &&
+    typeof hook.tool_input === "object" &&
+    !Array.isArray(hook.tool_input)
+      ? (hook.tool_input as Record<string, unknown>)
+      : {};
+  const toolUseId =
+    typeof hook.tool_use_id === "string"
+      ? hook.tool_use_id
+      : typeof body.tool_use_id === "string"
+        ? body.tool_use_id
+        : undefined;
+  const agent =
+    typeof hook.agent_id === "string" && hook.agent_id !== "" ? hook.agent_id : undefined;
+  return {
+    id,
+    tool,
+    input: toolInput,
+    ...(toolUseId !== undefined && { toolUseId }),
+    ...(agent !== undefined && { agent }),
+  };
 }
 
 /** The command that attaches a fresh session to its bot. */
@@ -529,10 +586,21 @@ export class ClaudeConnection implements HarnessConnection {
   #modelRequest: string | undefined;
   /** What each waiting control request asked with: its answer goes back with it. */
   readonly #inputs = new Map<string, Record<string, unknown>>();
+  /** Every tool call asks the runner first (its PreToolUse hook): the runner answers prompts. */
+  readonly gatesTools: boolean;
 
-  constructor(write: (line: string) => void, deps: HarnessDeps) {
+  constructor(write: (line: string) => void, deps: HarnessDeps, options: { gate?: boolean } = {}) {
     this.#write = write;
     this.#deps = deps;
+    this.gatesTools = options.gate === true;
+    if (this.gatesTools) {
+      // First, before any user message: the hook holds from the first turn on.
+      this.#write(commandsRequestLine(GATE_INIT_REQUEST, GATE_HOOKS));
+    }
+  }
+
+  pass(id: string): void {
+    this.#write(controlResponse(id, {}));
   }
 
   send(text: string): void {
@@ -570,7 +638,7 @@ export class ClaudeConnection implements HarnessConnection {
   listCommands(): void {
     const requestId = `${COMMANDS_REQUEST}${this.#nextRequest++}`;
     this.#commandsRequest = requestId;
-    this.#write(commandsRequestLine(requestId));
+    this.#write(commandsRequestLine(requestId, this.gatesTools ? GATE_HOOKS : undefined));
   }
 
   recap(): void {
@@ -737,6 +805,15 @@ export class ClaudeConnection implements HarnessConnection {
       return [];
     }
     const body = request as Record<string, unknown>;
+    if (body.subtype === "hook_callback" && body.callback_id === GATE_CALLBACK) {
+      const gate = toolGateOf(requestId, body);
+      if (gate === undefined) {
+        // Not a tool call it can tell: it goes on.
+        this.pass(requestId);
+        return [];
+      }
+      return [{ type: "tool-gate", gate }];
+    }
     if (body.subtype === "can_use_tool") {
       this.#inputs.set(requestId, inputOf(body));
     }
@@ -780,7 +857,10 @@ export const claudeAdapter: HarnessAdapter = {
   id: "claude",
   args: claudeArgs,
   connect: (bots) => bots.map(connectCommand),
-  open: (write, deps) => new ClaudeConnection(write, deps),
+  // The runner gates the tool calls of the sessions it answers for (restarts at a tool call's
+  // edge); a sandbox's, which the plugin answers for, run ungated.
+  open: (write, deps, launch) =>
+    new ClaudeConnection(write, deps, { gate: launch.gateTools === true }),
   processes: claudeProcesses,
   limits: claudeLimits,
   custody: CLAUDE_CUSTODY,

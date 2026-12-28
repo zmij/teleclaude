@@ -77,11 +77,15 @@ describe("RunnerRestart", () => {
       installed: start.installed as string | undefined,
       idle: start.idle ?? true,
       stopped: 0,
+      drained: 0,
     };
     const lines: string[] = [];
     const restart = new RunnerRestart({
       ownRoot: cache("0.1.1"),
       installed: () => seen.installed,
+      drain: () => {
+        seen.drained++;
+      },
       idle: () => seen.idle,
       stop: () => {
         seen.stopped++;
@@ -96,16 +100,21 @@ describe("RunnerRestart", () => {
     const { seen, restart } = restarting();
     restart.check();
     expect(seen.stopped).toBe(0);
+    expect(seen.drained).toBe(0);
+    expect(restart.pending).toBe(false);
     expect(restart.root).toBeUndefined();
   });
 
-  it("moves to a newly installed version once the sessions are idle", () => {
+  it("moves to a newly installed version once the sessions are at their edges", () => {
     const { seen, lines, restart } = restarting({ installed: cache("0.1.2"), idle: false });
     restart.check();
     restart.check();
     expect(seen.stopped).toBe(0);
+    // The sessions drain once: no turn starts from now on.
+    expect(seen.drained).toBe(1);
+    expect(restart.pending).toBe(true);
     expect(lines).toEqual([
-      `another plugin version is installed (${cache("0.1.2")}); restarting on it once idle`,
+      `another plugin version is installed (${cache("0.1.2")}); restarting on it at every session's edge`,
     ]);
     seen.idle = true;
     restart.check();
@@ -125,7 +134,10 @@ describe("RunnerRestart", () => {
   it("waits for the sessions when asked during a turn, then takes the installed version", () => {
     const { seen, lines, restart } = restarting({ idle: false });
     expect(restart.ask("SIGUSR2")).toBe("later");
-    expect(lines).toEqual(["SIGUSR2 asked for a restart: once every session is idle"]);
+    expect(seen.drained).toBe(1);
+    expect(lines).toEqual([
+      "SIGUSR2 asked for a restart: at every session's edge (its turn's end or its next tool call)",
+    ]);
     restart.check();
     expect(seen.stopped).toBe(0);
     seen.installed = cache("0.1.2");
@@ -146,6 +158,7 @@ describe("RunnerRestart", () => {
     const restart = new RunnerRestart({
       ownRoot: cache("0.1.1"),
       installed: () => cache("0.1.2"),
+      drain: () => {},
       idle: () => false,
       stop: () => {
         seen.stopped++;
@@ -175,6 +188,20 @@ describe("RunnerRestart", () => {
     expect(seen.stopped).toBe(1);
     expect(restart.root).toBe(cache("0.1.1"));
     expect(restart.ask("session dev", true)).toBe("stopping");
+  });
+
+  it("goes on restarting once draining, even if the installed version went away", () => {
+    const { seen, lines, restart } = restarting({ installed: cache("0.1.2"), idle: false });
+    restart.check();
+    expect(seen.drained).toBe(1);
+    seen.installed = undefined;
+    seen.idle = true;
+    restart.check();
+    expect(seen.stopped).toBe(1);
+    expect(restart.root).toBe(cache("0.1.1"));
+    expect(lines.at(-1)).toBe(
+      "restarting at every session's edge (the installed plugin version went away meanwhile)",
+    );
   });
 
   it("is too late to ask once the runner is stopping", () => {

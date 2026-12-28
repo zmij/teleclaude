@@ -220,12 +220,15 @@ function menuDescription(command: SessionCommand): string {
 /** The `initialize` control request's id prefix: its answer is the runner's. */
 export const COMMANDS_REQUEST = "teleclaude-commands-";
 
-/** The stdin line that asks claude for its commands (the `initialize` control request). */
-export function commandsRequestLine(requestId: string): string {
+/**
+ * The stdin line that asks claude for its commands (the `initialize` control request), with the
+ * hooks the runner registers (each `initialize` replaces them, so every one carries them).
+ */
+export function commandsRequestLine(requestId: string, hooks?: Record<string, unknown>): string {
   return JSON.stringify({
     type: "control_request",
     request_id: requestId,
-    request: { subtype: "initialize" },
+    request: { subtype: "initialize", ...(hooks !== undefined && { hooks }) },
   });
 }
 

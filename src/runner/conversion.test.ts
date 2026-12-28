@@ -17,10 +17,12 @@ import {
   DRAFT_REFRESH_MS,
   draftTail,
   FIRST_RETRY_MS,
+  heldCallPrompt,
   LIMIT_CHECK_MS,
   LIMIT_CONTINUE_PROMPT,
   LIMIT_RESUME_SLACK_MS,
   type LimitsReading,
+  MAX_HELD_INPUT,
   MAX_PROGRESS_LINES,
   MAX_RETRIES,
   MAX_RETRY_AFTER_MS,
@@ -4017,5 +4019,233 @@ describe("queued messages (#214)", () => {
     await conversation.onOwnerMessage(photo(7));
     expect(stdin).toHaveLength(4);
     expect(out.holds).toEqual([]);
+  });
+});
+
+/** A tool call asking the runner first: the gate's `hook_callback` (its PreToolUse hook). */
+const gateCall = (
+  requestId: string,
+  toolName: string,
+  input: Record<string, unknown>,
+  toolUseId: string,
+  agent?: string,
+) => ({
+  type: "control_request",
+  request_id: requestId,
+  request: {
+    subtype: "hook_callback",
+    callback_id: "teleclaude-gate",
+    input: {
+      hook_event_name: "PreToolUse",
+      tool_name: toolName,
+      tool_input: input,
+      tool_use_id: toolUseId,
+      ...(agent !== undefined && { agent_id: agent }),
+    },
+    tool_use_id: toolUseId,
+  },
+});
+
+/** A conversation whose claude gates its tool calls, as the runner's do, with its edges told. */
+function gated(state: Partial<ConversationState> = {}, gate = true) {
+  const out = new FakeOut();
+  const clock = new Clock();
+  const stdin: string[] = [];
+  const saved: ConversationState[] = [];
+  const edges: string[] = [];
+  const logs: string[] = [];
+  const conversation = new Conversation(
+    {
+      out,
+      now: () => clock.now,
+      setTimer: clock.setTimer,
+      log: (line) => logs.push(line),
+      debug: () => {},
+      persist: (value) => saved.push(value),
+    },
+    { progress: "line", drafts: false, onEdge: (edge) => edges.push(edge) },
+  );
+  conversation.restore(state);
+  /** claude comes up: the connect turn runs and ends. */
+  const start = () => {
+    attachClaude(
+      conversation,
+      (line) => stdin.push(line),
+      { connecting: true },
+      () => clock.now,
+      { gate },
+    );
+    feed(conversation, { type: "system", subtype: "init", session_id: "s" });
+    feed(conversation, result());
+  };
+  /** The user messages written to claude. */
+  const written = () =>
+    stdin
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((record) => record.type === "user")
+      .map((record) => (record.message as { content: unknown }).content);
+  return { out, clock, stdin, saved, edges, logs, conversation, start, written };
+}
+
+describe("Conversation at a restart's edge", () => {
+  it("lets each tool call through at once while no restart is pending", async () => {
+    const { stdin, conversation, start } = gated();
+    start();
+    await conversation.onOwnerMessage(owner("work"));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    feed(conversation, gateCall("g1", "Read", { file_path: "a.ts" }, "r1"));
+    expect(responses(stdin)).toEqual([{ subtype: "success", request_id: "g1", response: {} }]);
+    expect(conversation.endHow).toBe("kill");
+    feed(conversation, toolResult("r1"));
+    feed(conversation, result());
+    expect(conversation.endHow).toBe("input");
+  });
+
+  it("starts no new turn once a restart is pending: what waits stays for the next run", async () => {
+    const { edges, saved, conversation, start, written } = gated();
+    start();
+    conversation.drain();
+    // Between turns: at the edge at once.
+    expect(edges).toEqual(["turn"]);
+    await conversation.onOwnerMessage(owner("later"));
+    expect(written()).toEqual([]);
+    expect(saved.at(-1)?.queue).toEqual(["later"]);
+    expect(conversation.idle).toBe(false);
+    // Nor does a recap for the brief go.
+    expect(conversation.recap()).toBe(false);
+  });
+
+  it("holds the next tool call mid-turn, and the next run makes it again by itself", async () => {
+    const { out, stdin, edges, saved, conversation, start } = gated();
+    start();
+    await conversation.onOwnerMessage(owner("fix the tests"));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    feed(conversation, gateCall("g1", "Read", { file_path: "a.ts" }, "r1"));
+    feed(conversation, toolResult("r1"));
+    conversation.drain();
+    // The turn runs on: no edge yet, and the owner's message waits.
+    expect(edges).toEqual([]);
+    await conversation.onOwnerMessage(owner("and this"));
+    const input = { command: "pnpm test", description: "Run the tests" };
+    feed(conversation, assistant(tool("Bash", input, "b1")));
+    feed(conversation, gateCall("g2", "Bash", input, "b1"));
+    // Not answered: no refusal, no permission; the runner ends claude now.
+    expect(responses(stdin).map((response) => response.request_id)).toEqual(["g1"]);
+    expect(edges).toEqual(["tool"]);
+    expect(conversation.endHow).toBe("kill");
+    // claude is ended with SIGTERM.
+    conversation.detach();
+    await conversation.settled();
+    expect(out.edits.at(-1)?.text).toMatch(/^↻ paused for a restart of the runner/);
+    const left = saved.at(-1);
+    // Not a cut turn: no offer at the next start; the held call goes first, then the message.
+    expect(left?.turn).toBeUndefined();
+    const prompt = heldCallPrompt([{ tool: "Bash", input }], []);
+    expect(left?.queue).toEqual([prompt, "and this"]);
+    expect(prompt).toBe(
+      'The runner running this session restarted at your tool call Bash with {"command":"pnpm test","description":"Run the tests"}, before it ran: it did not run (marked interrupted above for that reason only). Make it again now, then go on with your turn.',
+    );
+
+    // The next run, from the state file: the session goes on with the held call, unasked.
+    const next = gated(conversationStateOf(JSON.parse(JSON.stringify(left))));
+    next.start();
+    await next.conversation.settled();
+    expect(next.written().slice(-2)).toEqual([prompt, "and this"]);
+    expect(next.out.sent.some((sent) => sent.buttons !== undefined)).toBe(false);
+  });
+
+  it("waits for calls already running before it holds the next one", async () => {
+    const { stdin, edges, conversation, start } = gated();
+    start();
+    await conversation.onOwnerMessage(owner("look"));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    feed(conversation, gateCall("g1", "Read", { file_path: "a.ts" }, "r1"));
+    conversation.drain();
+    feed(conversation, assistant(tool("Read", { file_path: "b.ts" }, "r2")));
+    feed(conversation, gateCall("g2", "Read", { file_path: "b.ts" }, "r2"));
+    // r1 still runs: killing claude now would cut it.
+    expect(edges).toEqual([]);
+    feed(conversation, toolResult("r1"));
+    expect(edges).toEqual(["tool"]);
+    expect(responses(stdin).map((response) => response.request_id)).toEqual(["g1"]);
+  });
+
+  it("lets a subagent's calls run on: the call that started it still runs", async () => {
+    const { stdin, edges, conversation, start } = gated();
+    start();
+    await conversation.onOwnerMessage(owner("research"));
+    feed(conversation, assistant(tool("Agent", { prompt: "look" }, "a1")));
+    feed(conversation, gateCall("g1", "Agent", { prompt: "look" }, "a1"));
+    conversation.drain();
+    feed(conversation, sub("a1", tool("Grep", { pattern: "x" }, "s1")));
+    feed(conversation, gateCall("g2", "Grep", { pattern: "x" }, "s1", "agent-1"));
+    expect(responses(stdin).map((response) => response.request_id)).toEqual(["g1", "g2"]);
+    expect(edges).toEqual([]);
+    feed(conversation, toolResult("a1"));
+    feed(conversation, assistant(text("Found it.")));
+    feed(conversation, result());
+    // The turn ended before another call: the edge is its end.
+    expect(edges).toEqual(["turn"]);
+    expect(conversation.endHow).toBe("input");
+  });
+
+  it("restarts at the turn's end when it ends before another tool call", async () => {
+    const { edges, saved, conversation, start } = gated();
+    start();
+    await conversation.onOwnerMessage(owner("say hi"));
+    feed(conversation, assistant(text("Hi")));
+    conversation.drain();
+    expect(edges).toEqual([]);
+    feed(conversation, result());
+    expect(edges).toEqual(["turn"]);
+    conversation.detach();
+    expect(saved.at(-1)).toEqual({ queue: [], background: [] });
+  });
+
+  it("names background work the held call's restart stopped", async () => {
+    const { saved, conversation, start } = gated();
+    start();
+    await conversation.onOwnerMessage(owner("serve"));
+    const serve = { command: "pnpm dev", description: "Serve", run_in_background: true };
+    feed(conversation, assistant(tool("Bash", serve, "b1")));
+    feed(conversation, gateCall("g1", "Bash", serve, "b1"));
+    feed(conversation, toolResult("b1"));
+    conversation.drain();
+    feed(conversation, assistant(tool("Read", { file_path: "log" }, "r1")));
+    feed(conversation, gateCall("g2", "Read", { file_path: "log" }, "r1"));
+    conversation.detach();
+    const queue = saved.at(-1)?.queue ?? [];
+    expect(queue[0]).toBe(
+      heldCallPrompt([{ tool: "Read", input: { file_path: "log" } }], ["▶️ Serve"]),
+    );
+    expect(queue[0]).toMatch(/were stopped with the restart \(▶️ Serve\)/);
+    expect(saved.at(-1)?.background).toEqual([]);
+  });
+
+  it("quotes a long input only in part", () => {
+    const prompt = heldCallPrompt([{ tool: "Write", input: { content: "x".repeat(5_000) } }], []);
+    expect(prompt.length).toBeLessThan(MAX_HELD_INPUT + 400);
+    expect(prompt).toMatch(/the whole input is in your interrupted call/);
+  });
+
+  it("without a gate (a harness that can't hold a call), waits for the turn's end", async () => {
+    const { edges, conversation, start } = gated({}, false);
+    start();
+    await conversation.onOwnerMessage(owner("work"));
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    conversation.drain();
+    expect(edges).toEqual([]);
+    // Its input may close mid-turn: it has no gate to refuse its calls.
+    expect(conversation.endHow).toBe("input");
+    feed(conversation, toolResult("r1"));
+    feed(conversation, result());
+    expect(edges).toEqual(["turn"]);
+  });
+
+  it("is at its edge when no claude runs", () => {
+    const { edges, conversation } = gated();
+    conversation.drain();
+    expect(conversation.edge).toBe("turn");
+    expect(edges).toEqual(["turn"]);
   });
 });

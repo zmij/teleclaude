@@ -342,8 +342,9 @@ teleclaude run --bot my_bot -- --permission-mode acceptEdits
 It runs `claude -p` with JSON on stdin and stdout and the teleclaude tools allowed, attaches a new
 session to the bot (`/teleclaude connect`), and remembers the session in
 `~/.local/state/teleclaude/`. When `claude` exits it starts it again with `--resume` after a
-back-off (5 s, doubling to 5 min), and attaches the resumed session again. SIGTERM or Ctrl-C lets the
-current turn finish (`--stop-timeout`, 60 s by default) and then stops. It sets `SHELL` to bash when
+back-off (5 s, doubling to 5 min), and attaches the resumed session again. SIGTERM or Ctrl-C stops
+it at the edge of each session's turn (see [Restarts and stops](#restarts-and-stops)), within
+`--stop-timeout` (60 s by default). It sets `SHELL` to bash when
 bash is installed (`--shell` or `--keep-shell` change that), because zsh's word splitting often
 makes the agent run a command twice. `teleclaude --help` lists the rest.
 
@@ -541,7 +542,8 @@ lose: empty, or, with the GitHub extension's runner part on, a Git work tree of 
 nothing uncommitted, unpushed or stashed. Without that part the runner keeps no Git of its own, so
 a folder the session filled (a clone, a `git init`) is kept. The runner's log
 names each spawn's lines (`[name]`); its state file lists the spawns. The runner stops once all its
-sessions have stopped, and an update waits until every one of them is idle.
+sessions have stopped, and an update stops every one of them at its edge (see
+[Restarts and stops](#restarts-and-stops)).
 
 ```ini
 ExecStart=%h/.local/bin/teleclaude run --config %h/.config/teleclaude/myproject.yaml
@@ -744,18 +746,19 @@ Under the runner, your private chat with the bot is the session's terminal:
   on disk across a restart, and a turn a restart cuts off (or one claude stops in) ends
   "✗ interrupted by restart". Once the session is back you're asked whether to go on with it
   (▶️ Continue) or drop it with what waited (🗑 Drop); a message of yours goes on too, `/stop`
-  drops. When Claude Code installs a newer teleclaude, the runner restarts itself on it as soon
-  as nothing runs, and says so with one silent message; `--no-updates` or `updates: false` keeps
+  drops. When Claude Code installs a newer teleclaude, the runner restarts itself on it at its
+  sessions' edges (see [Restarts and stops](#restarts-and-stops)), and says so with one silent
+  message; `--no-updates` or `updates: false` keeps
   it on the version it started with. A runner installed on its own (the installation script,
   without Claude Code's plugin) does the same when `current` moves to another release, and
   `updates:` says how new releases come: `manual` (as `true`), only when you run the script again;
   `ask`, it looks for a newer release every 6 hours and asks you in your private chat with the bot,
   with an Install button, once per version; `auto`, it installs one by itself and tells you.
-  Either way it installs as the script does, then restarts on it between turns. A runner without
+  Either way it installs as the script does, then restarts on it at its sessions' edges. A runner without
   a session of its own (`session: false`) has nowhere to ask: `ask` offers nothing there (its log
   says so), and `auto` installs and says so in its log only.
 - **`/restart_runner`** in the session's topic restarts the whole runner, with every session of
-  it, as soon as nothing runs in any of them: on the installed teleclaude version (unless
+  it, at their edges (see [Restarts and stops](#restarts-and-stops)): on the installed teleclaude version (unless
   updates are off), its config read again, no `systemctl restart` needed. `kill -USR2 <pid>`
   asks the same, from a script or from the session itself: the runner's sessions find its PID in
   `TELECLAUDE_RUNNER_PID`, so you can ask the session to restart its runner. A sandbox runner
@@ -763,10 +766,9 @@ Under the runner, your private chat with the bot is the session's terminal:
 - **The `runner_restart` tool** asks a runner to restart from a session, through the bot: the
   runner of the session it names (by name or identity, on any host, as long as that runner is
   linked to the bot), else the session's own. `when: idle` (the default) is `/restart_runner`;
-  `when: now` restarts at once, as a stop does: Claude gets the stop timeout (`--stop-timeout`) to
-  finish a running turn, then is ended, and once the session is back you're asked whether to go
-  on with the cut turn. A session that restarts its own runner `now` answers first, then its own
-  turn is cut. Only your own sessions (and a trusted OS user's, `share.trusted`) see and use it;
+  `when: now` restarts at once, cutting every running turn, and once the session is back you're
+  asked whether to go on with the cut turn. A session that restarts its own runner `now` answers
+  first, then its own turn is cut. Only your own sessions (and a trusted OS user's, `share.trusted`) see and use it;
   a sandbox's or an untrusted user's are not offered it, and the switchboard refuses their
   request. The runner logs who asked ("restart asked by session dev through runner_restart (when
   now)"). A runner on a teleclaude older than the tool says it can't, and the answer points to
@@ -994,7 +996,8 @@ still holds. A second live session under the same identity is refused unless you
 
 ## 7. Restarts and upgrades
 
-Restarting the service ends its running sessions; the conversations are kept. A session that
+Restarting the service ends its running sessions (a runner's at the edges of their turns: see
+[Restarts and stops](#restarts-and-stops)); the conversations are kept. A session that
 comes back under the same session id reattaches to its bot by itself: with Remote Control, when
 you next message it from the app; headless, as soon as `--continue` brings it back. A new session
 needs `/teleclaude connect`. The bot's switchboard doesn't stop with them: it stays up with no
@@ -1013,6 +1016,32 @@ systemctl --user restart claude-myproject                       # Linux
 launchctl kickstart -k gui/$(id -u)/com.example.claude-myproject  # macOS
 teleclaude service restart myproject                            # either, if it installed it
 ```
+
+### Restarts and stops
+
+The runner restarts (an update, `/restart_runner`, `kill -USR2`, `runner_restart`) and stops
+(`systemctl --user stop`, `launchctl`, Ctrl-C) at the edge of each session's turn, never in the
+middle of one:
+
+- Once a restart or stop is pending, no turn starts in any of its sessions. What you send meanwhile
+  waits, and goes to the session after the restart.
+- A session in the middle of a turn stops at its next tool call: the call waits, doesn't run, and
+  the runner ends the session there. After the restart the session is told to make that call
+  again, and goes on with its turn by itself. Its progress line says "↻ paused for a restart of
+  the runner: goes on after it", and you aren't asked whether to go on.
+- A turn that ends before another tool call is the edge itself.
+- The runner restarts, or exits, once every session has reached its edge. Tool calls come seconds
+  to minutes apart, so that is soon.
+- A stop waits at most `--stop-timeout` (60 s by default). If a session is still in its turn then
+  (one long command, say), its turn is cut as before, and once it is back you're asked whether to
+  go on with it. The runner's log says which happened. A restart has no such bound: it waits for
+  the edges, with no turn starting meanwhile. `runner_restart`'s `when: now` cuts at once.
+- Background commands and agents a session started stop with it, as before; after a held tool
+  call the session is told which, to start again what it still needs.
+
+This holds for Claude Code sessions. A Codex session (`harness.name: codex`) can't hold a tool
+call, so it stops at the end of its turn (and a stop's timeout cuts it, as before); a sandbox
+runner's sessions let their current turns finish within the stop timeout.
 
 ## Troubleshooting
 

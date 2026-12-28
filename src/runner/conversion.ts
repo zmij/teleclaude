@@ -24,6 +24,7 @@ import type {
   LimitsReading,
   TaskNews,
   ToolCall,
+  ToolGate,
   TurnEnd,
 } from "./harness/events.js";
 import {
@@ -463,6 +464,41 @@ export function restartPrompt(cut: string | undefined, background: readonly stri
   return text;
 }
 
+/** A tool call held for a restart of the runner: the tool, and what it was called with. */
+export interface HeldCall {
+  tool: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * The longest a held call's input is quoted in {@link heldCallPrompt}: past it, the session
+ * finds it in its own interrupted call (a file's whole text in a Write, say).
+ */
+export const MAX_HELD_INPUT = 2_000;
+
+/**
+ * What claude is told after a restart of the runner that held its tool calls before they ran
+ * (docs/design/headless-runner.md#restarts-and-stops): make them again, and go on. Claude Code
+ * marks such a call as interrupted with its outcome unknown on `--resume`; this says it never ran.
+ */
+export function heldCallPrompt(calls: readonly HeldCall[], background: readonly string[]): string {
+  const named = calls.map(({ tool, input }) => {
+    const json = JSON.stringify(input);
+    const shown =
+      json.length > MAX_HELD_INPUT
+        ? `${json.slice(0, MAX_HELD_INPUT)}… (cut here; the whole input is in your interrupted call)`
+        : json;
+    return `${tool} with ${shown}`;
+  });
+  const which = calls.length === 1 ? "your tool call" : "your tool calls";
+  const them = calls.length === 1 ? "it" : "them";
+  let text = `The runner running this session restarted at ${which} ${named.join("; ")}, before ${them} ran: ${calls.length === 1 ? "it did" : "they did"} not run (marked interrupted above for that reason only). Make ${them} again now, then go on with your turn.`;
+  if (background.length > 0) {
+    text += ` Background commands and agents you started before were stopped with the restart (${background.join("; ")}): start again those you still need.`;
+  }
+  return text;
+}
+
 /**
  * The conversation's part of the state file, as far as it is sound: a turn
  * record and messages written by an earlier run (or edited by hand).
@@ -749,6 +785,19 @@ export class Conversation {
   readonly #tasks = new Map<string, string>();
   /** The runner is stopping: nothing more goes to claude. */
   #holding = false;
+  /**
+   * A restart or stop of the runner waits for this session's edge (see {@link drain}): no turn
+   * starts, nothing more goes to claude, its next tool call is held.
+   */
+  #draining = false;
+  /** Main-thread tool calls held for the restart, before they ran: by the gate's id. */
+  #held: (HeldCall & { id: string })[] = [];
+  /** Main-thread tool calls let through that have not come back yet, by their call's id. */
+  readonly #running = new Set<string>();
+  /** The edge last told to {@link #onEdge}, while draining. */
+  #edgeTold: "turn" | "tool" | undefined;
+  /** The session reached its edge while draining. */
+  readonly #onEdge: ((edge: "turn" | "tool") => void) | undefined;
   /** The stall checks, when on. */
   readonly #stall: StallTracker | undefined;
   #stallTimer: Timer | undefined;
@@ -847,9 +896,16 @@ export class Conversation {
        * for the brief), not the owner's or the session's work.
        */
       onTurnEnd?: (end: TurnEnd, own: boolean) => void;
+      /**
+       * While draining ({@link Conversation.drain}), the session reached its edge: `turn`, no
+       * turn runs (or no claude does); `tool`, its next tool call is held and nothing else of
+       * its turn runs. The caller ends its claude there (input closed, or SIGTERM).
+       */
+      onEdge?: (edge: "turn" | "tool") => void;
     },
   ) {
     this.#deps = deps;
+    this.#onEdge = options.onEdge;
     this.#input = new SessionInput({
       ...(deps.out.queueHold !== undefined && { hold: deps.out.queueHold.bind(deps.out) }),
       ...(deps.out.queueRelease !== undefined && {
@@ -899,6 +955,9 @@ export class Conversation {
           // The draft (or "typing…") comes back under the answered question.
           void this.#alive(turn);
         }
+        if (!waiting) {
+          this.#checkEdge();
+        }
       },
       log: deps.log,
       debug: deps.debug,
@@ -929,6 +988,97 @@ export class Conversation {
   }
 
   /**
+   * A restart or stop of the runner is pending (docs/design/headless-runner.md#restarts-and-stops):
+   * from now on no turn starts and nothing more goes to claude (what waits stays queued, in the
+   * state file, for the next run), and the session's next main-thread tool call is held before
+   * it runs. Once the session is at its edge, the turn's end or a held call with nothing else of
+   * the turn running, `onEdge` is told, and the caller ends claude there. A subagent's calls
+   * run on: the call that started it still runs.
+   */
+  drain(): void {
+    if (this.#draining) {
+      return;
+    }
+    this.#draining = true;
+    this.#deps.log(
+      this.#session?.gatesTools === true
+        ? "the runner restarts or stops: no new turn; ending claude at the turn's end or its next tool call"
+        : "the runner restarts or stops: no new turn; ending claude at the turn's end",
+    );
+    this.#checkEdge();
+  }
+
+  /** Whether a restart or stop of the runner waits for this session's edge. */
+  get draining(): boolean {
+    return this.#draining;
+  }
+
+  /**
+   * Where the session stands for a restart: `turn` when no turn runs and nothing waits for the
+   * owner (or no claude runs), `tool` when a tool call is held and none of the turn's calls
+   * still runs, undefined while the turn goes on.
+   */
+  get edge(): "turn" | "tool" | undefined {
+    if (this.#session === undefined) {
+      return "turn";
+    }
+    if (this.#held.length > 0) {
+      return this.#running.size === 0 ? "tool" : undefined;
+    }
+    if (this.busy || this.#asks.waiting) {
+      return undefined;
+    }
+    return "turn";
+  }
+
+  /**
+   * How claude is to be ended now (supervisor.ts, `endHow`): a session whose tool calls the
+   * runner gates refuses each of them once its input is closed, so while a turn runs (or a call
+   * is held) it is ended with SIGTERM; otherwise its input closes.
+   */
+  get endHow(): "input" | "kill" {
+    const turnRuns = this.#turn !== undefined || this.#submitted || this.#held.length > 0;
+    return this.#session?.gatesTools === true && turnRuns ? "kill" : "input";
+  }
+
+  /** While draining, tells the edge once the session reaches it. */
+  #checkEdge(): void {
+    if (!this.#draining) {
+      return;
+    }
+    const edge = this.edge;
+    if (edge === undefined || edge === this.#edgeTold) {
+      return;
+    }
+    this.#edgeTold = edge;
+    if (edge === "tool") {
+      const names = this.#held.map((call) => call.tool).join(", ");
+      this.#deps.log(`at the edge for the restart: ${names} held before it ran`);
+    } else if (this.#session !== undefined) {
+      this.#deps.log("at the edge for the restart: the turn's end");
+    }
+    this.#onEdge?.(edge);
+  }
+
+  /** A tool call asks before it runs: let through, or held for a pending restart. */
+  #onGate(gate: ToolGate): void {
+    const session = this.#session;
+    if (session === undefined) {
+      return;
+    }
+    if (!this.#draining || gate.agent !== undefined) {
+      if (gate.agent === undefined && gate.toolUseId !== undefined) {
+        this.#running.add(gate.toolUseId);
+      }
+      session.pass?.(gate.id);
+      return;
+    }
+    this.#held.push({ id: gate.id, tool: gate.tool, input: gate.input });
+    this.#deps.log(`holding ${gate.tool} for the restart: it runs after it`);
+    this.#checkEdge();
+  }
+
+  /**
    * Nothing runs, waits or is undecided: the runner may restart now without
    * cutting anything off.
    */
@@ -942,7 +1092,8 @@ export class Conversation {
       this.#input.length === 0 &&
       !this.#asks.waiting &&
       this.#cut === undefined &&
-      !this.#holding
+      !this.#holding &&
+      !this.#draining
     );
   }
 
@@ -1051,20 +1202,38 @@ export class Conversation {
     // A turn of the owner's that claude's exit cuts off: the owner is asked
     // whether to go on with it once claude is up again (in this run, or, when
     // the runner is stopping, in the next).
-    const cut = this.#cut === undefined ? this.#record() : undefined;
+    // Ended at a tool call held for the runner's restart: not a cut turn. The turn goes on by
+    // itself in the next run, which makes the held calls again (the note goes first, in the
+    // state file's queue).
+    const held = this.#held.map(({ tool, input }) => ({ tool, input }));
+    this.#held = [];
+    this.#running.clear();
+    const restart = this.#holding || this.#draining;
+    const cut = this.#cut === undefined && held.length === 0 ? this.#record() : undefined;
     if (turn !== undefined) {
-      this.#finish(turn, this.#holding ? "✗ interrupted by restart" : "✗ claude stopped");
+      this.#finish(
+        turn,
+        held.length > 0
+          ? "↻ paused for a restart of the runner: goes on after it"
+          : restart
+            ? "✗ interrupted by restart"
+            : "✗ claude stopped",
+      );
     }
     if (cut !== undefined) {
       // #finish closes its progress line.
       delete cut.progressId;
-      if (!this.#holding) {
+      if (!restart) {
         cut.cut = "claude stopped";
+      } else {
+        this.#deps.log("the restart cut the running turn: it is offered at the next start");
       }
       this.#cut = cut;
     }
-    // What ran in the background went with claude: named when the cut turn goes on (the next
-    // process's word that a task of this one ended changes nothing of that), else forgotten.
+    // What ran in the background went with claude: named when the cut turn (or the held call)
+    // goes on (the next process's word that a task of this one ended changes nothing of that),
+    // else forgotten.
+    const stoppedBackground = this.#background.map(({ line }) => line);
     this.#background =
       this.#cut === undefined ? [] : this.#background.map(({ line }) => ({ line }));
     // The next process's tasks are its own; those it finds left over it reports by their ids.
@@ -1106,7 +1275,15 @@ export class Conversation {
     this.#retryStatusId = undefined;
     // Written, but the harness went before it took them: they go to the next process.
     this.#input.requeueUnseen();
+    if (held.length > 0) {
+      this.#deps.log(
+        `carrying the held ${held.map((call) => call.tool).join(", ")} to the next run: it goes on with ${held.length === 1 ? "it" : "them"}`,
+      );
+      this.#input.first({ text: heldCallPrompt(held, stoppedBackground) });
+    }
     this.#save();
+    // No claude now: at the edge, if it wasn't yet.
+    this.#checkEdge();
   }
 
   /** One event of the harness session's output. */
@@ -1114,6 +1291,9 @@ export class Conversation {
     switch (event.type) {
       case "turn-end":
         this.#onResult(event.end);
+        return;
+      case "tool-gate":
+        this.#onGate(event.gate);
         return;
       case "control":
         // A question or permission request.
@@ -1219,6 +1399,7 @@ export class Conversation {
         for (const id of event.ids) {
           this.#stall?.toolDone(this.#deps.now(), id);
           if (agent === undefined) {
+            this.#running.delete(id);
             // A subagent's result came back: it is done.
             const entry = agentEntry(turn, id);
             if (entry !== undefined) {
@@ -1227,6 +1408,8 @@ export class Conversation {
           }
         }
         this.#armStall();
+        // The last call that ran came back: a held one is the edge now.
+        this.#checkEdge();
         return;
       }
       case "init":
@@ -1850,6 +2033,8 @@ export class Conversation {
       (this.busy && !midTurn) ||
       session === undefined ||
       this.#holding ||
+      // A restart or stop of the runner waits for the edge: what waits stays for the next run.
+      this.#draining ||
       this.#cut !== undefined ||
       // Waiting to start again on another plan: the next turn runs there.
       this.#switching !== undefined ||
@@ -2153,6 +2338,9 @@ export class Conversation {
     this.#turn = undefined;
     this.#submitted = false;
     this.#muteNext = false;
+    // Whatever the turn called is over (calls held past it were given up by the harness).
+    this.#running.clear();
+    this.#held = [];
     if (/^\/reload-(plugins|skills)\b/.test(this.#inflight?.prompt ?? "")) {
       // A reload changes the commands and skills: the menu follows.
       this.#askCommands();
@@ -2224,9 +2412,13 @@ export class Conversation {
     // A turn boundary: a switch of plans waiting for it goes now, and the owner's change.
     this.#relaunchForSwitch();
     this.#applyChange();
-    // The runner's own turn (the connect) is done: claude is up.
-    this.#offerRecovery();
+    if (!this.#draining) {
+      // The runner's own turn (the connect) is done: claude is up.
+      this.#offerRecovery();
+    }
     this.#pump();
+    // The turn's end: the edge for a restart that waits for it.
+    this.#checkEdge();
   }
 
   /**
@@ -2928,7 +3120,7 @@ export class Conversation {
       case "restart_runner":
         if (args.length > 0) {
           this.#notify(
-            "/restart_runner takes no arguments: it restarts the runner once every session is idle.",
+            "/restart_runner takes no arguments: it restarts the runner at every session's next edge (the end of its turn, or its next tool call).",
           );
         } else {
           this.#restartRunner();
@@ -3078,7 +3270,7 @@ export class Conversation {
       answer === "now"
         ? "↻ Restarting the runner."
         : answer === "later"
-          ? "↻ Restarting the runner once every session is idle."
+          ? "↻ Restarting the runner at every session's next edge: the end of its turn, or its next tool call, which runs after the restart."
           : "The runner is stopping already.",
     );
   }
