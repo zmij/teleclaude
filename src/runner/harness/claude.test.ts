@@ -4,7 +4,10 @@ import {
   claudeAdapter,
   claudeArgs,
   controlRequestOf,
+  GATE_CALLBACK,
+  GATE_HOOKS,
   toolCallOf,
+  toolGateOf,
   turnEndOf,
   userLine,
 } from "./claude.js";
@@ -427,5 +430,88 @@ describe("the Claude adapter's host specifics", () => {
     const processes = claudeAdapter.processes?.();
     expect(typeof processes?.find).toBe("function");
     expect(typeof processes?.kill).toBe("function");
+  });
+});
+
+describe("the tool-call gate", () => {
+  /** Claude Code's `hook_callback` for the gate, as 2.1.341 sends it. */
+  const hookCallback = (extra: Record<string, unknown> = {}) => ({
+    type: "control_request",
+    request_id: "h1",
+    request: {
+      subtype: "hook_callback",
+      callback_id: GATE_CALLBACK,
+      input: {
+        session_id: "s",
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "echo hi", description: "Say hi" },
+        tool_use_id: "toolu_1",
+        ...extra,
+      },
+      tool_use_id: "toolu_1",
+    },
+  });
+
+  it("registers its PreToolUse hook first, and with every initialize after", () => {
+    const stdin: string[] = [];
+    const claude = new ClaudeConnection(
+      (line) => stdin.push(line),
+      { now: () => 0, log: () => {}, debug: () => {} },
+      { gate: true },
+    );
+    expect(claude.gatesTools).toBe(true);
+    claude.listCommands();
+    const requests = stdin.map((line) => JSON.parse(line).request);
+    expect(requests).toEqual([
+      { subtype: "initialize", hooks: GATE_HOOKS },
+      { subtype: "initialize", hooks: GATE_HOOKS },
+    ]);
+    expect(GATE_HOOKS.PreToolUse[0]).toMatchObject({
+      matcher: ".*",
+      hookCallbackIds: [GATE_CALLBACK],
+    });
+  });
+
+  it("registers nothing without the gate", () => {
+    const { claude, stdin } = connection();
+    expect(claude.gatesTools).toBe(false);
+    claude.listCommands();
+    expect(JSON.parse(stdin[0] ?? "{}").request).toEqual({ subtype: "initialize" });
+  });
+
+  it("reads a gated call, a subagent's with its agent, and lets it run with an empty answer", () => {
+    const { claude, stdin } = connection();
+    expect(claude.events(hookCallback())).toEqual([
+      {
+        type: "tool-gate",
+        gate: {
+          id: "h1",
+          tool: "Bash",
+          input: { command: "echo hi", description: "Say hi" },
+          toolUseId: "toolu_1",
+        },
+      },
+    ]);
+    const [event] = claude.events(hookCallback({ agent_id: "a7", agent_type: "general-purpose" }));
+    expect(event).toMatchObject({ type: "tool-gate", gate: { agent: "a7" } });
+    claude.pass("h1");
+    expect(JSON.parse(stdin.at(-1) ?? "{}")).toEqual({
+      type: "control_response",
+      response: { subtype: "success", request_id: "h1", response: {} },
+    });
+  });
+
+  it("lets a gate call it can't read go on at once", () => {
+    const { claude, stdin } = connection();
+    expect(
+      claude.events({
+        type: "control_request",
+        request_id: "h2",
+        request: { subtype: "hook_callback", callback_id: GATE_CALLBACK, input: "nonsense" },
+      }),
+    ).toEqual([]);
+    expect(JSON.parse(stdin.at(-1) ?? "{}").response.request_id).toBe("h2");
+    expect(toolGateOf("h3", { subtype: "hook_callback", callback_id: "other" })).toBeUndefined();
   });
 });

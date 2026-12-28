@@ -109,7 +109,7 @@ describe("runner_restart", () => {
     expect(await mcpCall({ tool: "runner_restart", session }, deps("{}"))).toBe(0);
     expect(calls.at(-1)).toEqual({ args: ["runner-restart", "--when=idle"], bot: "alpha" });
     expect(JSON.parse(out.at(-1) ?? "").text).toBe(
-      "This session's runner (dev) restarts once every session in it is idle, this one included: after this turn.",
+      "This session's runner (dev) restarts at every session's edge: no new turn starts, and each session stops at the end of its turn or at its next tool call, which is made again after the restart. This session too: your next tool call waits for the restart, then runs; or end your turn.",
     );
     // No bot lists it: no tool.
     expect(await mcpCall({ tool: "runner_restart", session, bots: [] }, deps("{}"))).toBe(0);

@@ -151,6 +151,8 @@ export type HarnessEvent =
   /** The account's usage; `near` when the harness warns of the limit or refuses for it. */
   | { type: "limits"; reading: LimitsReading; near: boolean }
   | { type: "control"; request: ControlRequest }
+  /** A tool call waits for the runner's word before it runs ({@link HarnessSession.gatesTools}). */
+  | { type: "tool-gate"; gate: ToolGate }
   /** The harness no longer waits for the answer (the turn was interrupted). */
   | { type: "control-cancelled"; id: string }
   /** The answer to {@link HarnessSession.listCommands}: its commands and models, or why not. */
@@ -194,6 +196,27 @@ export interface HarnessSession {
    * harness has no such command.
    */
   recap?(): void;
+  /**
+   * The harness asks the runner before each tool call runs ({@link ToolGate}): the runner lets
+   * it run with {@link pass}, or holds it (answers nothing) to end the harness before it runs,
+   * at a restart of the runner. None: the harness doesn't ask, and a restart waits for the
+   * turn's end.
+   */
+  readonly gatesTools?: boolean;
+  /** Lets a gated tool call run (see {@link gatesTools}). */
+  pass?(id: string): void;
+}
+
+/**
+ * A tool call the harness is about to run, asking the runner first (its PreToolUse hook): by
+ * the gate's id, with the tool, its input, and its call's id; `agent` for a subagent's own call.
+ */
+export interface ToolGate {
+  id: string;
+  tool: string;
+  input: Record<string, unknown>;
+  toolUseId?: string;
+  agent?: string;
 }
 
 /** A harness session over a started process: what it is asked, and what its output says. */
@@ -225,6 +248,11 @@ export interface HarnessLaunch {
   streaming?: boolean;
   /** Questions and permission requests come to the runner (control requests) to answer. */
   promptsToRunner?: boolean;
+  /**
+   * Each tool call asks the runner before it runs ({@link HarnessSession.gatesTools}), where the
+   * harness can: the runner answers every such ask (its sessions; a sandbox's run ungated).
+   */
+  gateTools?: boolean;
   /** The runner config's arguments, ahead of the runner's own last ones. */
   configArgs?: readonly string[];
   /** More arguments, after the runner's own: the ones after `--`. */

@@ -135,6 +135,7 @@ import {
 } from "./custody.js";
 import type { DeliveryBot } from "./delivery.js";
 import { DraftBudget } from "./draft-budget.js";
+import { type EdgeSession, Edges } from "./edges.js";
 import { botsUseEnvoy, runEnvoyCommand } from "./envoy.js";
 import { RunnerExtensions } from "./extensions.js";
 import { gitTokensRoot } from "./git-tokens.js";
@@ -201,6 +202,8 @@ import {
 } from "./spawns.js";
 import {
   type ClaudeProcess,
+  DEFAULT_STOP_TIMEOUT_MS,
+  Park,
   PLAN_ENV,
   Relaunch,
   type RunnerState,
@@ -831,12 +834,27 @@ async function runRunner(run: RunArgs): Promise<number> {
   delete process.env[LEGACY_UPDATED_FROM_ENV];
   // Every session's supervisor stops when this aborts: a signal, or an update.
   const controller = new AbortController();
+  // The sessions toward their edges for a restart or a stop (edges.ts): made with the sessions.
+  let edges: Edges | undefined;
+  let stopAsked = false;
+  const stopTimeoutMs = run.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
   const onSignal = (name: string) => () => {
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || edges?.stopping === true) {
       return;
     }
-    log(`${name}: stopping`);
-    controller.abort();
+    if (edges === undefined) {
+      log(`${name}: stopping`);
+      controller.abort();
+      return;
+    }
+    // No turn starts; each session's claude ends at its turn's end or its next tool call,
+    // within the stop timeout, past which a turn still running is cut.
+    log(
+      `${name}: stopping at every session's edge (its turn's end or its next tool call), within ${Math.round(stopTimeoutMs / 1000)} s`,
+    );
+    // A stop wins over a restart that was waiting for the same edges.
+    stopAsked = true;
+    edges.stop(stopTimeoutMs, () => controller.abort());
   };
   process.once("SIGTERM", onSignal("SIGTERM"));
   process.once("SIGINT", onSignal("SIGINT"));
@@ -860,6 +878,15 @@ async function runRunner(run: RunArgs): Promise<number> {
   const debug = run.debug ? log : () => {};
   // The runner's sessions, by name: its own, and the ones it spawned (docs/design/spawning.md).
   const sessions = new Map<string, RunningSession>();
+  const runnerEdges = new Edges({
+    sessions: () => [...sessions].map(([session, running]) => edgeSessionOf(session, running)),
+    setTimer: (ms, fn) => {
+      const timer = setTimeout(fn, ms);
+      return { cancel: () => clearTimeout(timer) };
+    },
+    log,
+  });
+  edges = runnerEdges;
   // The runner's own link to each of its bots, sessions or none (runner-link.ts): made below.
   let runnerLinks: RunnerLinks | undefined;
   // Their folders, shared with this user's other runners here through the switchboard.
@@ -1030,6 +1057,8 @@ async function runRunner(run: RunArgs): Promise<number> {
       ...(first !== undefined && { first }),
     });
     sessions.set(record.name, running);
+    // Started while a restart or stop is pending: it drains at once (no turn starts).
+    runnerEdges.started(edgeSessionOf(record.name, running));
   };
   // One spawn at a time: each one's name is checked against the ones before it.
   let spawning: Promise<unknown> = Promise.resolve();
@@ -1177,7 +1206,10 @@ async function runRunner(run: RunArgs): Promise<number> {
         ? (upgradeTarget(ownRoot, configDir, upgradeFiles) ??
           currentTarget(ownRoot, installation, diskReleaseFiles))
         : undefined,
-    idle: () => [...sessions.values()].every((session) => session.conversation.idle),
+    // At every session's edge (edges.ts): no turn starts, each claude ends at its turn's end or
+    // its next tool call; the runner restarts once all have ended.
+    drain: () => runnerEdges.drain(),
+    idle: () => runnerEdges.allEnded,
     stop: () => controller.abort(),
     stopping: () => controller.signal.aborted,
     // A restart `now` (the runner_restart tool) stops once its answer has gone out.
@@ -1196,6 +1228,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     claude,
     harness: effective.harness,
     restart,
+    edges: runnerEdges,
     ...(bot !== undefined && { bot }),
     others,
     target,
@@ -1250,6 +1283,11 @@ async function runRunner(run: RunArgs): Promise<number> {
           busyChanged();
         }
       }
+      // A stop or restart waiting for its sessions' edges: one fewer to wait for.
+      setImmediate(() => {
+        runnerEdges.check();
+        restart.check();
+      });
     },
     spawnProtocol: SPAWN_PROTOCOL,
     extensions: () => extensions.list(),
@@ -1379,6 +1417,7 @@ async function runRunner(run: RunArgs): Promise<number> {
       debug,
     });
     sessions.set(name, own);
+    runnerEdges.started(edgeSessionOf(name, own));
   }
   // New releases for a runner installed on its own (`runner.updates: ask` or `auto`). Asked and
   // told in its own session's topic; without one, `ask` has nowhere to ask, and `auto` only logs.
@@ -1511,7 +1550,7 @@ async function runRunner(run: RunArgs): Promise<number> {
   clearInterval(checking);
   await extensions.stop();
   await state.flushed();
-  if (restart.root !== undefined) {
+  if (restart.root !== undefined && !stopAsked) {
     log(`stopped; starting ${entryOf(restart.root)}`);
     return restartOn(restart.root);
   }
@@ -1744,6 +1783,8 @@ interface SessionCommon {
   harness: HarnessName;
   /** The runner's restart in its own place: asked for by the owner, checked at each turn's end. */
   restart: RunnerRestart;
+  /** The sessions toward their edges for a restart or a stop (edges.ts). */
+  edges: Edges;
   bot?: string;
   others: EffectiveRun["others"];
   target: Awaited<ReturnType<typeof resolveTarget>>;
@@ -1860,10 +1901,24 @@ interface RunningSession {
   relaunch: Relaunch;
   /** Stops its claude (kept stopped, a restart of the runner too), or starts it again. */
   stopSwitch: StopSwitch;
+  /** Ends its claude at its edge for a restart or stop of the runner, and keeps it ended. */
+  park: Park;
   /** Ends it for good (a spawn the owner ended): its claude and its link stop. */
   end(): void;
   /** Resolves once it stopped and what its last turn left went out. */
   done: Promise<void>;
+}
+
+/** A running session as a restart or stop of the runner sees it (edges.ts). */
+function edgeSessionOf(name: string, running: RunningSession): EdgeSession {
+  return {
+    name,
+    get ended() {
+      return running.park.parked && !running.conversation.running;
+    },
+    drain: () => running.conversation.drain(),
+    cut: () => running.park.end("kill"),
+  };
 }
 
 /**
@@ -2003,6 +2058,9 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
   };
   // Stopped by the owner: kept stopped across the runner's restarts until started.
   const stopSwitch = new StopSwitch(spec.saved.stopped === true);
+  // Ended at its edge for a restart or stop of the runner (edges.ts): a held tool call by
+  // SIGTERM before it runs, the turn's end by closing claude's input.
+  const park = new Park();
   // Its readings of the account's limits, in claude's environment (which its bridges read the
   // budget with): the budget, which ends a usage-limit pause early, and a fresh reading for the
   // provider an API refusal came from (refusals.ts). On a plan there is no budget to read:
@@ -2134,6 +2192,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
         // A restart waiting for the sessions to be idle: after what the turn's end starts.
         setImmediate(() => common.restart.check());
       },
+      // A restart or stop of the runner reached its edge: its claude ends there.
+      onEdge: (edge) => park.end(edge === "tool" ? "kill" : "input"),
     },
   );
   conversation = talk;
@@ -2190,8 +2250,14 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
       exited: () => {
         briefs.detached();
         talk.detach();
+        // A restart or stop waiting for the sessions' edges: this claude has ended.
+        setImmediate(() => {
+          common.edges.check();
+          common.restart.check();
+        });
       },
       stopping: () => talk.hold(),
+      endHow: () => talk.endHow,
     },
   };
   if (delivery !== undefined) {
@@ -2207,6 +2273,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     launch,
     relaunch,
     stopSwitch,
+    park,
     end: () => ending.abort(),
     done: Promise.resolve(),
     ...(spec.plans !== undefined && { plans: spec.plans }),
@@ -2281,6 +2348,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           },
           relaunch,
           stopSwitch,
+          park,
           configArgs: common.configArgs,
           extraArgs: common.extraArgs,
           ...(common.stopTimeoutMs !== undefined && { stopTimeoutMs: common.stopTimeoutMs }),
@@ -2289,6 +2357,8 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
           partialMessages: true,
           // Questions and permission requests come to the runner, which asks the owner.
           promptOnStdio: true,
+          // Each tool call asks the runner first: a restart holds the next one before it runs.
+          gateTools: true,
           ...(delivery !== undefined && { mcpServers: delivery.mcpServers }),
           signal: AbortSignal.any([common.signal, ending.signal]),
         },

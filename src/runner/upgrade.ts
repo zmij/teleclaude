@@ -1,7 +1,8 @@
 /**
  * Updating a running runner in place: when Claude Code has installed another
  * teleclaude version than the one this runner runs from, the runner restarts
- * itself on it between turns (see docs/design/headless-runner.md). Files sit
+ * itself on it at its sessions' edges, never cutting a turn (see
+ * docs/design/headless-runner.md#restarts-and-stops). Files sit
  * behind {@link UpgradeFiles}, so the choice is tested without a real plugin
  * cache.
  */
@@ -98,7 +99,13 @@ export interface RunnerRestartDeps {
   ownRoot: string;
   /** Another installed version's folder to move to, when it follows updates. */
   installed(): string | undefined;
-  /** Whether nothing runs, waits or is undecided in any of its sessions. */
+  /**
+   * A restart is pending: every session (and every one started from now on) starts no new turn,
+   * and its claude ends at its edge, the turn's end or its next tool call (held before it runs).
+   * Called once, before {@link idle} is asked.
+   */
+  drain(): void;
+  /** Whether every session is at its edge, its claude ended: the restart cuts nothing. */
   idle(): boolean;
   /** Stops every session, as on SIGTERM: claude finishes and exits. */
   stop(): void;
@@ -115,9 +122,11 @@ export interface RunnerRestartDeps {
 /**
  * When the runner restarts itself in its own place (#283): on a newly installed plugin
  * version, or on request (the owner's `/restart_runner`, {@link RESTART_SIGNAL}); either
- * way once nothing runs. It then runs the installed version (else its own again), with the
+ * way at its sessions' edges: once a restart is pending no turn starts, and each session's
+ * claude ends at the end of its turn or at its next tool call, which is held and made again
+ * after the restart. It then runs the installed version (else its own again), with the
  * same arguments, so its config is read again. {@link check} is called on each chance: a
- * timer, the end of a turn, the request itself.
+ * timer, the end of a turn, a session's claude ending, the request itself.
  */
 export class RunnerRestart {
   readonly #deps: RunnerRestartDeps;
@@ -126,6 +135,8 @@ export class RunnerRestart {
   /** The version announced as waiting for the sessions to be idle. */
   #announced: string | undefined;
   #root: string | undefined;
+  /** The sessions were told to stop at their edges. */
+  #draining = false;
 
   constructor(deps: RunnerRestartDeps) {
     this.#deps = deps;
@@ -136,10 +147,16 @@ export class RunnerRestart {
     return this.#root;
   }
 
+  /** Whether a restart is pending: its sessions start no turn and stop at their edges. */
+  get pending(): boolean {
+    return this.#draining;
+  }
+
   /**
-   * A restart asked for by `by`: at once when nothing runs, else once nothing does; with
-   * `now`, at once either way: its sessions stop as on SIGTERM (claude may finish its turn
-   * within the stop timeout, then is ended; a cut turn is offered once it is back).
+   * A restart asked for by `by`: at once when nothing runs, else at every session's edge (see
+   * {@link RunnerRestart}); with `now`, at once either way: a running turn is cut (a session
+   * whose tool calls the runner gates is ended with SIGTERM; another gets the stop timeout to
+   * finish its turn), and a cut turn is offered once it is back.
    * What it did: `now`, `later` (waits for the sessions), or `stopping` (too late to ask).
    */
   ask(by: string, now = false): "now" | "later" | "stopping" {
@@ -168,7 +185,9 @@ export class RunnerRestart {
     if (this.#root !== undefined) {
       return "now";
     }
-    this.#deps.log(`${by} asked for a restart: once every session is idle`);
+    this.#deps.log(
+      `${by} asked for a restart: at every session's edge (its turn's end or its next tool call)`,
+    );
     return "later";
   }
 
@@ -178,14 +197,19 @@ export class RunnerRestart {
       return;
     }
     const target = this.#deps.installed();
-    if (target === undefined && this.#asked === undefined) {
+    // Once its sessions drain, it restarts even if the installed version went away meanwhile.
+    if (target === undefined && this.#asked === undefined && !this.#draining) {
       return;
+    }
+    if (!this.#draining) {
+      this.#draining = true;
+      this.#deps.drain();
     }
     if (!this.#deps.idle()) {
       if (target !== undefined && this.#announced !== target) {
         this.#announced = target;
         this.#deps.log(
-          `another plugin version is installed (${target}); restarting on it once idle`,
+          `another plugin version is installed (${target}); restarting on it at every session's edge`,
         );
       }
       return;
@@ -193,7 +217,9 @@ export class RunnerRestart {
     this.#root = target ?? this.#deps.ownRoot;
     this.#deps.log(
       this.#asked === undefined
-        ? `restarting on the installed plugin version (${target})`
+        ? target === undefined
+          ? "restarting at every session's edge (the installed plugin version went away meanwhile)"
+          : `restarting on the installed plugin version (${target})`
         : `restarting, as ${this.#asked} asked${target === undefined ? "" : `, on the installed plugin version (${target})`}`,
     );
     this.#deps.stop();

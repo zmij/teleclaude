@@ -114,7 +114,8 @@ Options of run:
   --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
   --shell <path>            SHELL for the session (default: bash when it is installed)
   --keep-shell              keep this process's SHELL instead
-  --stop-timeout <seconds>  on SIGTERM/SIGINT, how long the current turn may finish (default 60)
+  --stop-timeout <seconds>  on SIGTERM/SIGINT, how long each session may take to reach its
+                            turn's end or next tool call before its turn is cut (default 60)
   --progress <none|line|each>  how much tool activity the owner sees
                             (default: the bot's runner: progress:, else line)
   --no-drafts               no live draft (with a Stop button) while an answer is written:

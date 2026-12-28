@@ -33,7 +33,7 @@ export interface SessionControl {
   /** Starts its claude again, `--resume`d. */
   start(): void;
   /**
-   * `/restart_runner`: the whole runner restarts in its own place once every session is idle
+   * `/restart_runner`: the whole runner restarts in its own place at every session's edge
    * (`now` when they are), on the installed plugin version, its config read again; `stopping`
    * when it is stopping already.
    */

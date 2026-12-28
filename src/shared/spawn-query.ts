@@ -620,7 +620,7 @@ export interface SpawnControl {
   folder?: string;
   /** `clean` only: the owner confirmed removing a dirty or bare folder. */
   force?: true;
-  /** `restart-runner` only: once every session is idle (the default), or at once. */
+  /** `restart-runner` only: at every session's edge (the default), or at once. */
   when?: "idle" | "now";
   /** `restart-runner` only: who asked, for the runner's log ("session dev"). */
   by?: string;
@@ -685,7 +685,7 @@ export interface SpawnControlEvent {
 
 /**
  * What the runner did: `ended` is the id of the spawn an `end` ended, when it had one;
- * `restart`, what a `restart-runner` did: restarting `now`, `later` once every session is idle,
+ * `restart`, what a `restart-runner` did: restarting `now`, `later` at every session's edge,
  * or it was `stopping` already.
  */
 export interface SpawnControlAnswer {

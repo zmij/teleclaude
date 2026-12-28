@@ -88,7 +88,17 @@ export interface SupervisorHooks {
   exited?(): void;
   /** The supervisor is stopping: claude's stdin closes, nothing more may go in. */
   stopping?(): void;
+  /**
+   * How ending claude now goes: `input` closes its stdin (it finishes what it does and exits),
+   * `kill` ends it with SIGTERM. A session whose tool calls the runner gates refuses every tool
+   * call once its input is closed, so it is killed while a turn of it runs (the turn is cut).
+   * Default: `input`.
+   */
+  endHow?(): EndHow;
 }
+
+/** How claude is ended: its input closed, or SIGTERM (see {@link SupervisorHooks.endHow}). */
+export type EndHow = "input" | "kill";
 
 export interface SupervisorOptions {
   /** The harness's executable. */
@@ -134,6 +144,12 @@ export interface SupervisorOptions {
    * again, `--resume`d. The supervisor itself keeps running.
    */
   stopSwitch?: StopSwitch;
+  /**
+   * A restart or stop of the runner reached this session's edge
+   * (docs/design/headless-runner.md#restarts-and-stops): claude is ended as it says and not
+   * started again until the supervisor stops.
+   */
+  park?: Park;
   /** Added to claude's system prompt (`--append-system-prompt`). */
   appendSystemPrompt?: string;
   /** Stream the text as it is written (`--include-partial-messages`): stream_event records. */
@@ -143,6 +159,11 @@ export interface SupervisorOptions {
    * (`--permission-prompt-tool stdio`), answered on stdin.
    */
   promptOnStdio?: boolean;
+  /**
+   * Each tool call asks the runner before it runs (the harness's `tool-gate` events, answered
+   * with `pass`): the caller must answer every one. Where the harness can.
+   */
+  gateTools?: boolean;
   /** Arguments from the runner config (--add-dir, --model, ...), ahead of extraArgs. */
   configArgs?: string[];
   /** More arguments for claude, after the runner's own: the ones after `--`. */
@@ -268,6 +289,44 @@ export class StopSwitch {
   }
 }
 
+/**
+ * Ends a session's claude at its edge for a restart or stop of the runner, and keeps it from
+ * starting again (see {@link SupervisorOptions.park}): whoever holds it calls {@link end}, the
+ * supervisor listens. `input` (the turn's end: nothing runs) closes claude's input; `kill` (a
+ * tool call held, or a turn cut) ends it with SIGTERM, and wins over an earlier `input`.
+ */
+export class Park {
+  #how: EndHow | undefined;
+  readonly #listeners = new Set<(how: EndHow) => void>();
+
+  /** Whether claude is to stay ended. */
+  get parked(): boolean {
+    return this.#how !== undefined;
+  }
+
+  /** How claude is to be ended; undefined while it isn't. */
+  get how(): EndHow | undefined {
+    return this.#how;
+  }
+
+  /** Ends claude as `how` says and keeps it ended; a `kill` after an `input` ends it at once. */
+  end(how: EndHow): void {
+    if (this.#how === how || this.#how === "kill") {
+      return;
+    }
+    this.#how = how;
+    for (const listener of [...this.#listeners]) {
+      listener(how);
+    }
+  }
+
+  /** The supervisor's side: `run` is called on each end, until the returned function. */
+  listen(run: (how: EndHow) => void): () => void {
+    this.#listeners.add(run);
+    return () => this.#listeners.delete(run);
+  }
+}
+
 export const FIRST_BACKOFF_MS = 5_000;
 export const MAX_BACKOFF_MS = 5 * 60_000;
 /** A run this long counts as healthy: the next failure starts the back-off over. */
@@ -305,6 +364,11 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
   let backoff: number | undefined;
   let failedResumes = 0;
   while (!options.signal.aborted) {
+    if (parked(options)) {
+      // At its edge for the runner's restart or stop: it starts with the next run.
+      await untilAborted(options.signal);
+      return;
+    }
     if (options.stopSwitch !== undefined && stopped(options)) {
       deps.log(`${deps.adapter.id} is stopped; it starts again when the session is started`);
       await untilStarted(options.stopSwitch, options.signal);
@@ -333,9 +397,17 @@ export async function supervise(options: SupervisorOptions, deps: SupervisorDeps
     }
     const state = await deps.readState();
     const resume = state.sessionId;
+    if (parked(options)) {
+      // Parked while the launch was asked for: claude doesn't start.
+      continue;
+    }
     const run = await runOnce(options, deps, resume, launch);
     if (options.signal.aborted) {
       return;
+    }
+    if (parked(options)) {
+      deps.log(`${deps.adapter.id} ended for the runner's restart or stop`);
+      continue;
     }
     if (stopped(options)) {
       // The owner's stop: not a failure, no back-off.
@@ -372,6 +444,11 @@ function stopped(options: SupervisorOptions): boolean {
   return options.stopSwitch?.stopped === true;
 }
 
+/** Whether claude is ended at its edge for the runner's restart or stop (a function, as above). */
+function parked(options: SupervisorOptions): boolean {
+  return options.park?.parked === true;
+}
+
 /**
  * The back-off: until it is over, the supervisor stops, a relaunch is asked for, or the session
  * is stopped.
@@ -380,12 +457,25 @@ async function wait(ms: number, options: SupervisorOptions, deps: SupervisorDeps
   const cut = new AbortController();
   const unlisten = options.relaunch?.listen(() => cut.abort());
   const unlistenStop = options.stopSwitch?.listen(() => cut.abort());
+  const unlistenPark = options.park?.listen(() => cut.abort());
   try {
     await deps.sleep(ms, AbortSignal.any([options.signal, cut.signal]));
   } finally {
     unlisten?.();
     unlistenStop?.();
+    unlistenPark?.();
   }
+}
+
+/** Waits until the supervisor stops. */
+function untilAborted(signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
 }
 
 /** Waits until the session is started again, or the supervisor stops. */
@@ -466,6 +556,7 @@ async function runOnce(
     }),
     ...(options.partialMessages === true && { streaming: true }),
     ...(options.promptOnStdio === true && { promptsToRunner: true }),
+    ...(options.gateTools === true && { gateTools: true }),
     ...(configArgs !== undefined && { configArgs }),
     ...(extraArgs !== undefined && { extraArgs }),
     ...(options.mcpServers !== undefined && { mcpServers: options.mcpServers }),
@@ -518,12 +609,24 @@ async function runOnce(
   }
 
   let stopping = false;
+  /** Ended at its edge (Park): how, once it was. */
+  let parkedHow: EndHow | undefined;
   const stop = (): void => {
     if (stopping) {
       return;
     }
     stopping = true;
+    const how = deps.hooks?.endHow?.() ?? "input";
     deps.hooks?.stopping?.();
+    if (parkedHow !== undefined) {
+      // Already ending at its edge.
+      return;
+    }
+    if (how === "kill") {
+      deps.log(`stopping: cutting ${deps.adapter.id}'s turn (its input can't close mid-turn)`);
+      void killNow(child, deps);
+      return;
+    }
     deps.log(`stopping: letting ${deps.adapter.id} finish its turn`);
     child.endInput();
     void stopAfterTimeout(child, options, deps);
@@ -533,27 +636,47 @@ async function runOnce(
   } else {
     options.signal.addEventListener("abort", stop, { once: true });
   }
+  // At its edge for the runner's restart or stop: ended as the park says, not started again.
+  const onPark = (how: EndHow): void => {
+    if (parkedHow === "kill" || (parkedHow === "input" && how === "input")) {
+      return;
+    }
+    const first = parkedHow === undefined;
+    parkedHow = how;
+    if (how === "kill") {
+      deps.log(`ending ${deps.adapter.id} at its edge for the runner's restart or stop`);
+      void killNow(child, deps);
+    } else if (first && !stopping) {
+      deps.log(
+        `ending ${deps.adapter.id}'s input at the turn's end for the runner's restart or stop`,
+      );
+      child.endInput();
+      void stopAfterTimeout(child, options, deps);
+    }
+  };
+  const unlistenPark = options.park?.listen(onPark);
+  if (options.park?.how !== undefined) {
+    onPark(options.park.how);
+  }
   // A relaunch: claude's input ends (it finishes and exits), then it starts again at once.
   let relaunched = false as boolean;
   const unlisten = options.relaunch?.listen(() => {
-    if (stopping || relaunched) {
+    if (stopping || relaunched || parkedHow !== undefined) {
       return;
     }
     relaunched = true;
     deps.log(`ending ${deps.adapter.id}'s input to start it again`);
-    child.endInput();
-    void stopAfterTimeout(child, options, deps);
+    endChild(child, options, deps, deps.hooks?.endHow?.() ?? "input");
   });
   // The owner's stop of the session: claude's input ends the same way, and it stays stopped.
   let ended = false as boolean;
   const unlistenStop = options.stopSwitch?.listen(() => {
-    if (stopping || ended || options.stopSwitch?.stopped !== true) {
+    if (stopping || ended || parkedHow !== undefined || options.stopSwitch?.stopped !== true) {
       return;
     }
     ended = true;
     deps.log(`ending ${deps.adapter.id}'s input: the session is stopped`);
-    child.endInput();
-    void stopAfterTimeout(child, options, deps);
+    endChild(child, options, deps, deps.hooks?.endHow?.() ?? "input");
   });
 
   let sessionId: string | undefined;
@@ -583,6 +706,7 @@ async function runOnce(
   options.signal.removeEventListener("abort", stop);
   unlisten?.();
   unlistenStop?.();
+  unlistenPark?.();
   turns?.exited();
   deps.hooks?.exited?.();
   return {
@@ -592,6 +716,36 @@ async function runOnce(
     // Stopped by the runner as a whole meanwhile: a stop, not a relaunch.
     ...(relaunched && !options.signal.aborted && { relaunched }),
   };
+}
+
+/** Ends claude: its input closed (it finishes and exits), or SIGTERM. */
+function endChild(
+  child: ClaudeProcess,
+  options: SupervisorOptions,
+  deps: SupervisorDeps,
+  how: EndHow,
+): void {
+  if (how === "kill") {
+    void killNow(child, deps);
+    return;
+  }
+  child.endInput();
+  void stopAfterTimeout(child, options, deps);
+}
+
+/** Ends claude at once: SIGTERM, then SIGKILL if it is still there after the grace. */
+async function killNow(child: ClaudeProcess, deps: SupervisorDeps): Promise<void> {
+  const exited = child.exited.then(() => true);
+  child.kill("SIGTERM");
+  const killTimer = new AbortController();
+  const gone = await Promise.race([
+    exited,
+    deps.sleep(KILL_GRACE_MS, killTimer.signal).then(() => false),
+  ]);
+  killTimer.abort();
+  if (!gone) {
+    child.kill("SIGKILL");
+  }
 }
 
 /** After stdin closed: ends claude if it is still running once the stop timeout is up. */

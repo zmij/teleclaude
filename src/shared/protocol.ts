@@ -2863,7 +2863,7 @@ export const RUNNER_COMMANDS: readonly { command: string; description: string }[
   {
     command: "restart_runner",
     description:
-      "Restart the runner with all its sessions once idle, its config read again (runner session)",
+      "Restart the runner with all its sessions, never cutting a turn, its config read again (runner session)",
   },
   {
     command: "progress",

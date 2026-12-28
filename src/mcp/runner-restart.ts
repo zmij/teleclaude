@@ -18,12 +18,14 @@ export const RUNNER_RESTART_DEFINITION: Pick<McpTool, "name" | "description" | "
   description:
     "Restart a teleclaude runner (teleclaude run) in its own place, with every session in it " +
     "resumed: on the installed teleclaude version, its config read again. Only on the owner's " +
-    "word: it disrupts every session the runner runs. when: idle (the default) restarts once " +
-    "every session in it is idle, as /restart_runner; now restarts at once, cutting any running " +
-    "turn (claude gets the stop timeout to finish it), and the owner is offered to go on with " +
-    "the cut turn once it is back. session: a session on the bot, by name or identity, whose " +
-    "runner restarts; default this session's own. On its own runner with now, this session's " +
-    "turn is cut too: the answer comes first, then the restart.",
+    "word: it disrupts every session the runner runs. when: idle (the default) restarts at " +
+    "every session's edge, as /restart_runner: no new turn starts, and each session stops at " +
+    "the end of its turn or at its next tool call, which is held and made again after the " +
+    "restart (no turn is cut); now restarts at once, cutting any running turn, and the owner is " +
+    "offered to go on with the cut turn once it is back. session: a session on the bot, by name " +
+    "or identity, whose runner restarts; default this session's own. On its own runner with " +
+    "idle, this session goes on after the restart from its next tool call; with now, its turn " +
+    "is cut too: the answer comes first, then the restart.",
   inputSchema: {
     type: "object",
     properties: {
@@ -36,7 +38,7 @@ export const RUNNER_RESTART_DEFINITION: Pick<McpTool, "name" | "description" | "
         type: "string",
         enum: ["idle", "now"],
         description:
-          "idle (default): once every session in the runner is idle; now: at once, cutting any running turn.",
+          "idle (default): at every session's edge (the end of its turn, or its next tool call, made again after the restart); now: at once, cutting any running turn.",
       },
       bot: {
         type: "string",
@@ -54,13 +56,13 @@ export function describeRestart(result: RunnerRestartResult, when: "idle" | "now
     case "stopping":
       return `${runner} is already stopping or restarting; nothing more to do.`;
     case "later":
-      return `${runner} restarts once every session in it is idle${result.self ? ", this one included: after this turn" : ""}.`;
+      return `${runner} restarts at every session's edge: no new turn starts, and each session stops at the end of its turn or at its next tool call, which is made again after the restart${result.self ? ". This session too: your next tool call waits for the restart, then runs; or end your turn" : ""}.`;
     case "now":
       if (when === "idle") {
         return `${runner} is restarting now: nothing was running in it.`;
       }
       return result.self
-        ? `${runner} is restarting now. This turn is cut: claude gets the stop timeout to finish it, then the runner restarts and the owner is offered to go on with the cut turn. Stop here.`
+        ? `${runner} is restarting now. This turn is cut, then the runner restarts and the owner is offered to go on with the cut turn. Stop here.`
         : `${runner} is restarting now; any running turn in it is cut and offered to the owner again once it is back.`;
   }
 }
