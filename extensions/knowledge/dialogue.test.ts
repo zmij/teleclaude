@@ -31,7 +31,11 @@ const alice: Party = { kind: "person", id: "1", name: "Alice" };
 const bob: Party = { kind: "person", id: "2", name: "Bob" };
 const helper: Party = { kind: "session", id: "s-1", name: "helper" };
 
-function setup(section: unknown = SECTION, spamPage?: (project: string) => string | undefined) {
+function setup(
+  section: unknown = SECTION,
+  spamPage?: (project: string) => string | undefined,
+  spamPast?: { offered: (project: string) => boolean; run: () => Promise<string> },
+) {
   const registry = new Registry(new DatabaseSync(":memory:"));
   const config = parseKnowledgeSection(section, { where: "extensions.knowledge" });
   const logged: { event: string; fields?: Record<string, unknown> }[] = [];
@@ -69,6 +73,7 @@ function setup(section: unknown = SECTION, spamPage?: (project: string) => strin
       where: () => "a chat",
       sweep: (project) => void swept.push(project),
       ...(spamPage !== undefined && { spamPage }),
+      ...(spamPast !== undefined && { spamPast }),
       now: () => NOW,
       log: {
         debug: (event, _text, fields) =>
@@ -373,5 +378,25 @@ describe("messageRef", () => {
     await d.press("🛡 Spam");
     expect(d.text()).toBe("🛡 Spam filter · project family\nFlags: 1 waiting &lt;b&gt;");
     expect(d.buttons()).toContain("↻ Refresh");
+  });
+
+  it("flags the secretary chats' senders marked spam earlier from the Spam page, on a press", async () => {
+    let runs = 0;
+    const d = setup(SECTION, () => "🛡 Spam filter", {
+      offered: (project) => project === "family",
+      run: async () => {
+        runs += 1;
+        return "Sent 2 flag(s) for senders <marked> spam earlier";
+      },
+    });
+    await d.open({ project: "default" });
+    await d.press("🛡 Spam");
+    expect(d.buttons()).not.toContain("⛔ Spam senders not blocked");
+    await d.open({ project: "family" });
+    await d.press("🛡 Spam");
+    expect(runs).toBe(0);
+    await d.press("⛔ Spam senders not blocked");
+    expect(runs).toBe(1);
+    expect(d.text()).toContain("Sent 2 flag(s) for senders &lt;marked&gt; spam earlier");
   });
 });

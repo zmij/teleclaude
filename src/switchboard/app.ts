@@ -6473,6 +6473,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       username: (connectionId, chatId) => store.business.chatFacts(connectionId, chatId)?.username,
     },
     admin: store.admin,
+    hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
     events: events.child("envoy"),
     tracer: telemetry.tracer,
     now,
@@ -6507,6 +6508,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     envoy: {
       status: () => envoyPeerActions.status(),
       peerAction: (extension, press, action) => envoyPeerActions.act(extension, press, action),
+      auto: (extension, action) => envoyPeerActions.auto(extension, action),
     },
     now,
     storeFile: store.file,

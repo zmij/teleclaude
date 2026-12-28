@@ -268,7 +268,14 @@ describe("config", () => {
       adminWeight: 0.75,
       trustLabelledSenders: true,
       flags: { groups: new Map() },
-      actions: { delete: "ask", ban: "ask", mute: "off", revoke: "ask", blockAndReport: "ask" },
+      actions: {
+        delete: "ask",
+        ban: "ask",
+        mute: "off",
+        revoke: "ask",
+        blockAndReport: "ask",
+        sureSpam: "off",
+      },
     };
     expect(spamOf(true)).toEqual(defaults);
     expect(spamOf({ thresholds: { spam: 0.8 }, "min-labels": 20 })).toEqual({
@@ -319,7 +326,14 @@ describe("config", () => {
     // Step 6's actions: ask or off each, Mute off unless asked for, never automatic.
     expect(
       spamOf({ actions: { delete: "off", mute: "ask", revoke: "off", automatic: [] } })?.actions,
-    ).toEqual({ delete: "off", ban: "ask", mute: "ask", revoke: "off", blockAndReport: "ask" });
+    ).toEqual({
+      delete: "off",
+      ban: "ask",
+      mute: "ask",
+      revoke: "off",
+      blockAndReport: "ask",
+      sureSpam: "off",
+    });
     expect(() => spamOf({ actions: { ban: "yes" } })).toThrow(/actions.ban must be ask or off/);
     expect(() => spamOf({ actions: { automatic: ["delete"] } })).toThrow(/automatic must be empty/);
     expect(() => spamOf({ actions: { report: "ask" } })).toThrow(/not a key/);
@@ -347,6 +361,19 @@ describe("config", () => {
     expect(() => spamOf({ actions: { "block-and-report": "yes" } })).toThrow(
       /actions.block-and-report must be ask or off/,
     );
+    // Sure spam in secretary chats: off (the default), confirm or auto, with block-and-report on.
+    expect(spamOf({})?.actions.sureSpam).toBe("off");
+    expect(spamOf({ actions: { "sure-spam": "confirm" } })?.actions.sureSpam).toBe("confirm");
+    expect(spamOf({ actions: { "sure-spam": "auto" } })?.actions.sureSpam).toBe("auto");
+    expect(() => spamOf({ actions: { "sure-spam": "yes" } })).toThrow(
+      /actions.sure-spam must be off, confirm or auto/,
+    );
+    expect(() => spamOf({ actions: { "sure-spam": "auto", "block-and-report": "off" } })).toThrow(
+      /sure-spam auto needs block-and-report: ask/,
+    );
+    expect(
+      spamOf({ actions: { "sure-spam": "off", "block-and-report": "off" } })?.actions.sureSpam,
+    ).toBe("off");
     expect(() => spamOf({ "drift-sample": 0.1 })).toThrow(/not built yet/);
     expect(() => spamOf({ signals: { prefixes: 5 } })).toThrow(/not built yet/);
     expect(() => spamOf({ colour: "red" })).toThrow(/not a key/);

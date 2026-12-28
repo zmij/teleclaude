@@ -552,13 +552,14 @@ projects:
       flags:
         groups: # where a group's flags go; elsewhere they go to your private chat
           -1001234567890: { chat: -1009876543210, topic: 12 } # its administrators' chat (and topic)
-      actions: # the flag's action buttons, each ask (a button) or off; nothing is ever done without a press
+      actions: # the flag's action buttons, each ask (a button) or off; nothing is done without a press but what sure-spam: auto does
         delete: ask # 🗑 delete the flagged messages (in secretary chats, through chat automation)
         ban: ask # ⛔ ban the sender from the group, deleting the flagged messages with it
         mute: off # 🔇 mute the sender in a supergroup; off unless you turn it on
         mute-for: forever # how long a mute lasts: forever (until undone), or 1m to 366d, such as 30m, 12h, 1d, 1w
         revoke: ask # 🔒 in the bot's private chat, take the sender's access away, as /revoke does
         block-and-report: ask # ⛔ in secretary chats, report the sender as spam and block them through your own login (the envoy)
+        sure-spam: off # secretary chats, spam the filter and the model agree on: off, confirm (a flag, one press) or auto (done, then you are told)
 ```
 
 - **What is screened:** what the project collects, from anyone but you: people with access, bots,
@@ -591,7 +592,8 @@ projects:
   filter's and the model's views and a short excerpt, with ✅ Not spam and 🚫 Spam. People with
   access are asked only where the filter and the model agree it is spam, so in practice the flags
   are about bots, channel posts and the other side of secretary chats. A spam label both agree
-  on is only counted. A press edits the flag to what was done.
+  on is only counted, unless [`actions.sure-spam`](#sure-spam-in-secretary-chats) says otherwise
+  for a secretary chat. A press edits the flag to what was done.
 - **Your label wins:** it trains the classifier at full weight and withdraws the model's labels on
   the same sender in that chat that disagree with it. ✅ Not spam hands over the messages the
   filter held; 🚫 Spam ends the concerns drawn only from those messages.
@@ -634,6 +636,51 @@ projects:
   `spam:`'s keys `drift-sample` and `signals` are refused until they are built;
   `actions.automatic` takes only `[]`.
 
+### Sure spam in secretary chats
+
+`actions.sure-spam` says what happens when the filter (`spam`) and the model (spam, at or above
+`ask-below`) agree that the other side of a [secretary chat](secretary.md#spam) wrote spam. It
+needs `block-and-report: ask`; a config with it on and Block and report off is refused.
+
+- **`off`** (the default): only counted, as above. Anything done to the sender is your press.
+- **`confirm`:** a flag, sent silently like the others, saying the filter and the model agree it
+  is spam, with ⛔ **Report and block**, **Block only** and ✅ **Not spam** (and 🗑 Delete messages
+  where it is offered). Being the question already, ⛔ takes one press. One flag per sender and
+  chat; a sender already flagged for another reason keeps their flag, which takes the one press
+  from then on.
+- **`auto`:** the bot reports and blocks the sender through your login (the [envoy](envoy.md))
+  without asking, then tells you in your private chat with it, silently: who, which chat, an
+  excerpt, and what was done and what wasn't ("⛔ Blocked: …; not reported: …"). The notice has
+  ↩️ **Unblock** (a block can be undone; a report can't be withdrawn) and ✅ **Not spam**, which
+  labels the sender's messages not spam as the flag's would, and unblocks them. Automatic blocks
+  go one at a time, so the envoy waits out Telegram's flood limits in turn; each is in the
+  envoy's audit log and recorded with the [admin tools'](admin.md) actions, as automatic. The
+  model's labels stand: no label of yours is made up for it.
+
+Both act only on a secretary chat's other side, and only while an envoy account is bound to the
+bot and logged in as you. Never on:
+
+- you, or anyone with access to the bot (the switchboard checks this again before an automatic
+  block, and refuses it for anyone whose access it can't rule out);
+- a sender you labelled not spam in that chat;
+- a sender already blocked through a flag.
+
+`auto` asks with a `confirm` flag instead, saying why, when your login can't act now (none bound,
+logged out, revoked, waiting out a flood limit: the flag's line says which), when you have ever
+written in that chat (someone you talk with is never blocked unasked), or when you unblocked that
+sender before. An automatic block that didn't block (an unknown chat, say) leaves the notice
+asking with the one-press buttons. A flag or a notice is sent before anything is done; if it can't
+be sent, nothing is.
+
+**Senders marked spam earlier.** Turning `sure-spam` on doesn't touch the past: a sender who was
+marked spam before (your 🚫 Spam, or the filter and the model agreeing) and isn't blocked through
+a flag stays as they are until you press. When the setting goes from `off` to `confirm` or `auto`
+and there are such senders, the bot says how many, with ⛔ **Flag them**; the Spam page of the
+project collecting `secretary` has ⛔ **Spam senders not blocked**, and `/concerns spam past` does
+the same. Each sends a `confirm` flag per sender (the latest twenty a run; run it again for the
+rest), with the same exclusions; nothing is reported or blocked until you press, in `auto` too.
+Without your login nothing is sent, and you are told why.
+
 `/concerns` shows a 🛡 Spam page: the thresholds, the classifier's labels by source, how often the
 model agrees with the filter and with you, administrators' agreement per group, the flags, and
 the backfill's disagreements. `/concerns spam` prints it, and:
@@ -641,6 +688,8 @@ the backfill's disagreements. `/concerns spam` prints it, and:
 - `/concerns spam label <chat> <sender> spam|ham` labels what the sender wrote in a chat
   (`secretary:<chat>` for a secretary chat), as your label.
 - `/concerns spam forget <chat>` drops the labels drawn from a chat.
+- `/concerns spam past` flags the secretary chats' senders marked spam earlier and not blocked
+  ([above](#sure-spam-in-secretary-chats)).
 - `/concerns spam reset` drops every label, after a confirmation.
 
 `/teleclaude status` adds a line: whether each screening project's classifier is trained, the

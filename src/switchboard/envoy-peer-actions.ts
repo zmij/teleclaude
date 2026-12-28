@@ -13,7 +13,9 @@
  * (`admin_actions`), and its answer (`account-peer-action`) finishes the record. Nothing waits
  * in a queue: a link that closes before the answer fails the request, and the press can be made
  * again. No tool, session command or ctl verb reaches this: only `sdk.envoy.peerAction`, with
- * the press being handled.
+ * the press being handled, and `sdk.envoy.autoBlock`, the owner's standing word
+ * (`actions.sure-spam: auto`) for spam the filter and the model agree on: a report and a block
+ * only, never of someone with access to the bot, the owner or the bot, checked here as well.
  */
 
 import { randomUUID } from "node:crypto";
@@ -62,6 +64,8 @@ export interface EnvoyPeerActionsDeps {
     username?: (connectionId: string, chatId: number) => string | undefined;
   };
   admin: Pick<AdminStore, "recordAction" | "finishAction">;
+  /** Whether a person has access to the bot now: an automatic block never takes them. */
+  hasAccess?: (userId: number) => boolean;
   events: Pick<Logger, "info" | "warn">;
   tracer?: Tracer;
   now?: () => number;
@@ -179,7 +183,24 @@ export class EnvoyPeerActions {
   }
 
   /** Carries out an extension's block and report for a press the core recorded. */
-  async act(extension: string, press: PressRecord, value: unknown): Promise<EnvoyPeerOutcome> {
+  act(extension: string, press: PressRecord, value: unknown): Promise<EnvoyPeerOutcome> {
+    return this.#guarded(extension, press, value);
+  }
+
+  /**
+   * An automatic report and block of agreed spam (`sdk.envoy.autoBlock`, the owner's
+   * `actions.sure-spam: auto`): no press, so only `report-spam` and `block`, and never on
+   * someone with access to the bot; otherwise checked as a press is.
+   */
+  auto(extension: string, value: unknown): Promise<EnvoyPeerOutcome> {
+    return this.#guarded(extension, undefined, value);
+  }
+
+  async #guarded(
+    extension: string,
+    press: PressRecord | undefined,
+    value: unknown,
+  ): Promise<EnvoyPeerOutcome> {
     let action: EnvoyPeerAction | undefined;
     try {
       action = parseEnvoyPeerAction(value);
@@ -189,7 +210,7 @@ export class EnvoyPeerActions {
         this.#deps.events.info("envoy.peer_action_refused", "a block and report was refused", {
           extension,
           ...(action !== undefined && { chat_id: action.chatId }),
-          user_id: press.userId,
+          ...(press === undefined ? { by: "automatic" } : { user_id: press.userId }),
           ...(error.login !== undefined && { login: error.login }),
           reason: error.message,
         });
@@ -205,7 +226,7 @@ export class EnvoyPeerActions {
 
   async #act(
     extension: string,
-    press: PressRecord,
+    press: PressRecord | undefined,
     action: EnvoyPeerAction,
   ): Promise<EnvoyPeerOutcome> {
     const now = this.#now();
@@ -214,20 +235,30 @@ export class EnvoyPeerActions {
         this.#used.delete(id);
       }
     }
-    if (press.userId !== this.#deps.ownerId) {
-      throw new Refused("only the bot's owner can do this");
+    if (press !== undefined) {
+      if (press.userId !== this.#deps.ownerId) {
+        throw new Refused("only the bot's owner can do this");
+      }
+      if (now - press.at > PRESS_MAX_AGE_MS) {
+        throw new Refused("this press is too old: press the button again");
+      }
+      if (this.#used.has(press.id)) {
+        throw new Refused("this press was answered already");
+      }
+      // One request per press, whatever comes of it.
+      this.#used.set(press.id, press.at);
+    } else if (
+      !action.actions.every((each) => each === "report-spam" || each === "block") ||
+      action.revoke === true
+    ) {
+      throw new Refused("only a report and a block are ever done without the owner's press");
     }
-    if (now - press.at > PRESS_MAX_AGE_MS) {
-      throw new Refused("this press is too old: press the button again");
-    }
-    if (this.#used.has(press.id)) {
-      throw new Refused("this press was answered already");
-    }
-    // One request per press, whatever comes of it.
-    this.#used.set(press.id, press.at);
     const { chatId } = action;
     if (chatId === this.#deps.ownerId || chatId === this.#deps.botId) {
       throw new Refused("the bot and its owner are never blocked or reported");
+    }
+    if (press === undefined && (this.#deps.hasAccess?.(chatId) ?? true)) {
+      throw new Refused("someone with access to the bot is never blocked without your press");
     }
     const secretary = this.#deps.secretary;
     const connection = secretary?.connection();
@@ -270,7 +301,10 @@ export class EnvoyPeerActions {
       actions: [...action.actions],
       ...(action.revoke === true && { revoke: true }),
     };
-    const requestedBy = `${extension} spam flag, pressed by the owner (secretary mode)`;
+    const requestedBy =
+      press === undefined
+        ? `${extension} sure spam, automatically on the owner's setting (secretary mode)`
+        : `${extension} spam flag, pressed by the owner (secretary mode)`;
     const actionId = this.#deps.admin.recordAction(
       chatId,
       record,
@@ -296,7 +330,11 @@ export class EnvoyPeerActions {
       >["actions"],
       ...(action.revoke === true && { revoke: true }),
       ...(username !== undefined && { username }),
-      by: { press: press.id, userId: press.userId },
+      // No press: the request's own id stands for it, and the owner, whose setting it is.
+      by:
+        press === undefined
+          ? { press: `auto-${request}`, userId: this.#deps.ownerId }
+          : { press: press.id, userId: press.userId },
     };
     const tracer = this.#deps.tracer;
     const span = tracer?.start("envoy peer action", {
@@ -304,6 +342,7 @@ export class EnvoyPeerActions {
       attributes: {
         "teleclaude.envoy.account": account,
         "teleclaude.envoy.peer_action.actions": action.actions.join(","),
+        "teleclaude.envoy.peer_action.automatic": press === undefined,
       },
     });
     // Sent in the span: the envoy's span of it is its child.
@@ -322,6 +361,7 @@ export class EnvoyPeerActions {
         extension,
         chat_id: chatId,
         actions: action.actions.join(","),
+        ...(press === undefined && { automatic: true }),
         outcome,
         detail,
       });

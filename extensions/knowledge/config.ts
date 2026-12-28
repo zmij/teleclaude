@@ -53,13 +53,14 @@ import {
  *           flags: # where flags go: the owner's private chat unless a group names another
  *             groups:
  *               -1001234567890: { chat: -1009876543210, topic: 12 }
- *           actions: # the flag's buttons, each ask (two presses) or off; never automatic
+ *           actions: # the flag's buttons, each ask (two presses) or off; automatic only by sure-spam: auto
  *             delete: ask
  *             ban: ask # deletes the flagged messages with it
  *             mute: off # supergroups
  *             mute-for: forever # or a duration from 1m to 366d, such as 30m, 1d, 1w
  *             revoke: ask # the bot's private chats: as /revoke
  *             block-and-report: ask # secretary chats: through the owner's own login (the envoy)
+ *             sure-spam: off # secretary chats, spam the filter and the model agree on: off, confirm (one press) or auto
  * ```
  */
 
@@ -206,7 +207,7 @@ export interface SpamConfig {
   flags: { groups: ReadonlyMap<number, FlagPlace> };
   /**
    * The actions a flag offers (docs/design/spam-filter.md#part-2-acting-on-spam-in-the-bots-chats):
-   * `ask` (a button, two presses) or `off`. Never automatic (decision 19).
+   * `ask` (a button, two presses) or `off`; automatic only by `sure-spam: auto` (decision 34).
    */
   actions: SpamActions;
 }
@@ -231,7 +232,18 @@ export interface SpamActions {
    * only while an envoy account bound to the bot is logged in.
    */
   blockAndReport: "ask" | "off";
+  /**
+   * `sure-spam`: what is done about a secretary chat's sender the filter and the model agree is
+   * spam (docs/design/spam-filter.md#sure-spam-in-secretary-chats, decision 34): `off` (only
+   * counted, the default), `confirm` (a flag whose one press reports and blocks) or `auto`
+   * (reported and blocked through the envoy, the owner told after). Needs `block-and-report: ask`.
+   */
+  sureSpam: SureSpamMode;
 }
+
+/** `actions.sure-spam`'s modes. */
+export const SURE_SPAM_MODES = ["off", "confirm", "auto"] as const;
+export type SureSpamMode = (typeof SURE_SPAM_MODES)[number];
 
 export const DEFAULT_SPAM_ACTIONS: Readonly<SpamActions> = {
   delete: "ask",
@@ -239,6 +251,7 @@ export const DEFAULT_SPAM_ACTIONS: Readonly<SpamActions> = {
   mute: "off",
   revoke: "ask",
   blockAndReport: "ask",
+  sureSpam: "off",
 };
 
 /** A chat (and topic) a group's flags go to: its administrators' chat. */
@@ -279,7 +292,7 @@ const SPAM_KEYS = [
 ];
 
 /** The actions `actions:` turns on or off. */
-type ActionToggle = Exclude<keyof SpamActions, "muteForMs">;
+type ActionToggle = Exclude<keyof SpamActions, "muteForMs" | "sureSpam">;
 
 /** `actions:` keys as the config names them. */
 const ACTION_KEYS: Record<ActionToggle, string> = {
@@ -298,7 +311,7 @@ function parseActions(value: unknown, where: string): SpamActions {
   if (!isMap(value)) {
     throw new Error(`${where} must be a map of actions to ask or off`);
   }
-  checkKeys(value, [...Object.values(ACTION_KEYS), "mute-for", "automatic"], where);
+  checkKeys(value, [...Object.values(ACTION_KEYS), "mute-for", "sure-spam", "automatic"], where);
   const automatic = value.automatic;
   if (
     automatic !== undefined &&
@@ -306,7 +319,7 @@ function parseActions(value: unknown, where: string): SpamActions {
     !(Array.isArray(automatic) && automatic.length === 0)
   ) {
     throw new Error(
-      `${where}.automatic must be empty: nothing is done without a press (docs/design/spam-filter.md#decisions, decision 19)`,
+      `${where}.automatic must be empty: nothing is done without a press but what sure-spam: auto does (docs/design/spam-filter.md#decisions, decisions 19 and 34)`,
     );
   }
   const one = (key: ActionToggle): "ask" | "off" => {
@@ -316,12 +329,23 @@ function parseActions(value: unknown, where: string): SpamActions {
     }
     return v;
   };
+  const sureSpam = value["sure-spam"] ?? DEFAULT_SPAM_ACTIONS.sureSpam;
+  if (!(SURE_SPAM_MODES as readonly unknown[]).includes(sureSpam)) {
+    throw new Error(`${where}.sure-spam must be off, confirm or auto`);
+  }
+  const blockAndReport = one("blockAndReport");
+  if (sureSpam !== "off" && blockAndReport !== "ask") {
+    throw new Error(
+      `${where}.sure-spam ${String(sureSpam)} needs block-and-report: ask (it reports and blocks through the envoy)`,
+    );
+  }
   return {
     delete: one("delete"),
     ban: one("ban"),
     mute: one("mute"),
     revoke: one("revoke"),
-    blockAndReport: one("blockAndReport"),
+    blockAndReport,
+    sureSpam: sureSpam as SureSpamMode,
     ...muteFor(value["mute-for"], `${where}.mute-for`),
   };
 }

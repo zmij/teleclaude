@@ -922,7 +922,8 @@ telegram:
                 delete: ask # a button; or off
                 ban: ask # groups: Ban, deleting the flagged messages (decision 20)
                 block-and-report: ask # secretary chats; needs the envoy
-                automatic: [] # nothing without a press (decision 19)
+                sure-spam: off # secretary chats, spam both agree on: off, confirm or auto (decision 34)
+                automatic: [] # nothing without a press but sure-spam: auto (decisions 19 and 34)
           personal:
             collect: [secretary]
             spam: true # the defaults above
@@ -953,7 +954,8 @@ Still needed:
 - **Metrics and spans** for extensions: `sdk.metrics.counter(name, attrs)`, `histogram`, `gauge`,
   names under `teleclaude.<extension>.`, attributes from a declared bounded set; `sdk.trace.span`.
 - **The envoy action** ([Part 3](#the-request)): `sdk.envoy.peerAction(press, actions)`, taking
-  the owner's press.
+  the owner's press, and `sdk.envoy.autoBlock(actions)` for `sure-spam: auto`
+  ([Sure spam](#sure-spam-in-secretary-chats)).
 
 No longer needed with the filter inside knowledge: an extension of its own (`extensions/spam/`, its
 config section, `/spam`, a `spam_status` tool and skill), and any way for one extension to tell
@@ -1087,9 +1089,44 @@ owner allowed that one lookup ([decision 23](#decisions)).
 - **The envoy's own checks,** as for every request: the link is the account's, the bot is in the
   account's `bots`, the account's user is the bot's `owner-id`. It refuses a chat id that isn't a
   user.
-- **Nothing automatic:** blocking, reporting and deleting the chat always take the owner's press;
-  the only automatic action the design allows, deleting agreed spam, goes through chat automation,
-  never the envoy ([decision 19](#decisions)).
+- **Nothing automatic, but the owner's opt-in:** deleting the chat and unblocking always take the
+  owner's press; reporting and blocking do too, unless the owner set `actions.sure-spam: auto`
+  ([Sure spam in secretary chats](#sure-spam-in-secretary-chats), decision 34).
+
+### Sure spam in secretary chats
+
+The owner's decision (2026-12-28, decision 34): spam the filter and the model agree on, from a
+secretary chat's other side, is handled under `actions.sure-spam`, `off` (the default),
+`confirm` or `auto`. It needs `block-and-report: ask`.
+
+- **The case:** the classifier's verdict `spam`, the model's `spam` at or above `ask-below`, a
+  live label (never a backfill's). Never the owner, never anyone with access to the bot (asked of
+  the core, `sdk.bot.hasAccess`; unknown counts as access), never a sender the owner labelled ham
+  in that chat, never one blocked through a flag already (the extension's own record, kept until
+  an Unblock). People with access stay as decision 32 has them.
+- **`confirm`:** a flag with reason `agreement`, sent silently, one per sender and chat, saying
+  the filter and the model agree; ⛔ Report and block and Block only are one press (the flag is
+  the question), with ✅ Not spam. An open flag of the sender's for another reason takes the one
+  press from then on, never an automatic block.
+- **`auto`:** the notice is sent first (if it can't be, nothing is done); then
+  `sdk.envoy.autoBlock` asks for `report-spam` and `block`, one request at a time per bot (the
+  envoy waits flood limits out once, in turn); the outcome edits the notice as a press's does. It
+  carries ↩️ Unblock (`unblock` on the owner's press) and ✅ Not spam (the owner's ham label, and
+  an unblock with the same press). The model's labels stand: an automatic block adds no owner
+  label. A block that didn't happen turns the notice into a `confirm` flag. `auto` asks with a
+  `confirm` flag that says why when the login can't act (`sdk.envoy.status`), when the owner ever
+  wrote in the chat (secretary mode's record: someone they talk with), or when the owner unblocked
+  that sender before.
+- **The switchboard's checks** for `autoBlock`, besides those of a press (the bot's screener, the
+  chat a user's private chat with the owner, its messages the other side's in the record, the
+  login linked and logged in as the owner): only `report-spam` and `block`; never the owner or the
+  bot; never anyone with access (`store.accessOf`), refused when that can't be told. The request's
+  `by` is the owner with the press `auto-<request>`; the admin record says it was automatic.
+- **The past:** turning it on acts on nobody already marked. Senders marked spam before (the
+  owner's spam label, or the verdict and the model's label both spam, and no ham label), not
+  blocked through a flag, with the same exclusions, are listed on the owner's word: offered once
+  when the setting goes from `off` to on, from the Spam page, or `/concerns spam past`; one
+  `confirm` flag each, up to twenty a run, in `auto` too.
 
 ### Without the envoy
 
@@ -1482,8 +1519,8 @@ it, and where the measurement starts.
 17. **Where marks live:** in the store, on `messages` and `business_messages`, one migration step.
 18. **Agreed spam:** counted on the `/concerns` Spam page; a digest only if the owner asks.
 19. **Automatic actions:** none by default. Later, on the owner's word, `automatic: [delete]` where
-    the classifier and the model agree on spam; never automatic bans, blocks or reports, never on
-    a model label alone.
+    the classifier and the model agree on spam; never automatic bans, never on a model label
+    alone. Blocks and reports: as decision 34 has them.
 20. **What ⛔ does in a group:** Ban, deleting the flagged messages with it; Mute only if the owner
     asks.
 21. **Reporting a group's spammer through the envoy:** not in this design.
@@ -1512,6 +1549,12 @@ it, and where the measurement starts.
     held; flagged only when the classifier and the model agree on spam.
 33. **People with access on `from: all` watch paths:** screened and marked, never held or dropped
     by the routing flag.
+34. **Sure spam in secretary chats** (the owner's word, 2026-12-28): `actions.sure-spam`, `off` by
+    default; `confirm` raises a one-press flag where the classifier and the model agree; `auto`
+    reports and blocks through the envoy and tells the owner after, with Unblock and Not spam.
+    Never the owner, anyone with access, a sender labelled ham, or (for `auto`) someone the owner
+    wrote to or unblocked; the past only on the owner's press
+    ([Sure spam in secretary chats](#sure-spam-in-secretary-chats)).
 
 ### Checks, not questions
 

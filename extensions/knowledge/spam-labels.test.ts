@@ -17,6 +17,7 @@ import type {
   ScreenMark,
   ScreenTarget,
   StoredMessage,
+  StoredSecretaryMessage,
 } from "../../src/extension-sdk/index.js";
 import { type KnowledgeConfig, parseKnowledgeSection } from "./config.js";
 import { Registry } from "./core/registry.js";
@@ -162,7 +163,21 @@ function setup(section: unknown = SECTION) {
     outcomes: (EnvoyPeerOutcome | Error)[];
     calls: { press: ButtonPress; action: EnvoyPeerAction }[];
     gate: Promise<void>;
-  } = { standing: { linked: false }, outcomes: [], calls: [], gate: Promise.resolve() };
+    /** `sure-spam: auto`'s requests (no press), and what they are answered. */
+    auto: EnvoyPeerAction[];
+    autoOutcomes: (EnvoyPeerOutcome | Error)[];
+  } = {
+    standing: { linked: false },
+    outcomes: [],
+    calls: [],
+    gate: Promise.resolve(),
+    auto: [],
+    autoOutcomes: [],
+  };
+  /** Who has access to the bot (the owner always). */
+  const access = new Set<number>([OWNER]);
+  /** Secretary mode's record. */
+  const secretaryRecord: StoredSecretaryMessage[] = [];
   let nextAction = 40;
   let nextMessage = 500;
   const labels = new SpamLabels({
@@ -224,7 +239,27 @@ function setup(section: unknown = SECTION) {
         if (outcome instanceof Error) throw outcome;
         return outcome;
       },
+      autoBlock: async (action) => {
+        envoy.auto.push(action);
+        await envoy.gate;
+        const outcome = envoy.autoOutcomes.shift() ?? {
+          status: "done",
+          summary: "report-spam done; block done",
+          results: [
+            { action: "report-spam", outcome: "done", method: "messages.reportSpam" },
+            { action: "block", outcome: "done", method: "contacts.block" },
+          ],
+          actionId: 88,
+        };
+        if (outcome instanceof Error) throw outcome;
+        return outcome;
+      },
     },
+    hasAccess: (userId) => access.has(userId),
+    secretary: (query) =>
+      secretaryRecord
+        .filter((m) => query.chats === undefined || query.chats.includes(m.chatId))
+        .slice(0, query.limit),
     send: async (chatId, text, options) => {
       sent.push({ chatId, text, options });
       return [++nextMessage];
@@ -306,6 +341,8 @@ function setup(section: unknown = SECTION) {
     members,
     memberAsks,
     stored,
+    access,
+    secretaryRecord,
     metrics,
     rights,
     connection,
@@ -1381,10 +1418,12 @@ describe("a secretary chat's flag (docs/design/spam-filter.md#part-3-blocking-an
         { action: "block", outcome: "asked" },
         { action: "block", outcome: "done" },
       ]);
-      // Done: the button goes; Delete stays, a separate press (a block never deletes the chat).
+      // Done: the button goes; Delete stays, a separate press (a block never deletes the chat);
+      // ↩️ Unblock undoes the block.
       expect(Object.keys(buttonsOf(h.edits.at(-1)?.buttons as Buttons))).toEqual([
         "✅ Not spam",
         "🗑 Delete messages",
+        "↩️ Unblock",
       ]);
     });
 
@@ -1768,5 +1807,438 @@ describe("the screener's subjects", () => {
       via: "own",
     };
     expect(h.screener.storedSubject(own, false)).toBeUndefined();
+  });
+});
+
+describe("sure spam in secretary chats (docs/design/spam-filter.md#sure-spam-in-secretary-chats)", () => {
+  type Buttons = { text: string; data: string }[][];
+  const STRANGER = 555;
+  const LOGGED_IN: EnvoyStanding = { account: "personal", linked: true, state: "logged-in" };
+  const settle = async () => {
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const section = (mode: string, extra: Record<string, unknown> = {}) => ({
+    projects: {
+      default: {},
+      personal: {
+        collect: ["secretary"],
+        spam: { actions: { "sure-spam": mode, ...extra } },
+      },
+    },
+  });
+  function buttonsOf(buttons: Buttons | undefined): Record<string, string> {
+    return Object.fromEntries((buttons ?? []).flat().map((b) => [b.text, b.data]));
+  }
+  const sentButtons = (h: ReturnType<typeof setup>) =>
+    buttonsOf((h.sent.at(-1)?.options as { buttons: Buttons } | undefined)?.buttons);
+  const lastButtons = (h: ReturnType<typeof setup>) =>
+    buttonsOf(h.edits.at(-1)?.buttons as Buttons | undefined);
+
+  /** The other side's messages the filter marked spam, labelled by the model. */
+  async function arrive(
+    h: ReturnType<typeof setup>,
+    ids: number[] = [3],
+    model: ModelSpamLabel["label"] = "spam",
+    confidence = 0.95,
+    from = STRANGER,
+  ) {
+    await h.labels.labelled(
+      h.project("personal"),
+      ids.map((messageId) => ({
+        subject: {
+          ...(h.screener.subjectOf({
+            type: "business-message",
+            chatId: STRANGER,
+            chatName: "Stranger",
+            messageId,
+            at: 0,
+            outgoing: false,
+            from: { id: STRANGER, name: "Stranger" },
+            text: "cheap crypto, click here",
+          }) as SpamSubject),
+          // Another sender (the owner, say) as the subject would name them.
+          chat: from,
+          sender: from,
+          verdict: "spam" as const,
+          score: 0.97,
+        },
+        label: h.label(`m${messageId}`, model, confidence),
+        text: "cheap crypto, click here",
+      })),
+      false,
+    );
+  }
+
+  it("off (the default): spam both agree on is only counted, as before", async () => {
+    const h = setup(section("off"));
+    h.envoy.standing = LOGGED_IN;
+    await arrive(h);
+    expect(h.sent).toEqual([]);
+    expect(h.envoy.auto).toEqual([]);
+    expect(h.envoy.calls).toEqual([]);
+    expect(h.labels.page("personal")).toContain("spam both agreed on (nobody asked): 1");
+  });
+
+  it("confirm: a silent flag says both agree, and one press reports and blocks", async () => {
+    const h = setup(section("confirm"));
+    h.envoy.standing = LOGGED_IN;
+    await arrive(h, [3, 4]);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.options).toMatchObject({ silent: true });
+    expect(h.sent[0]?.text).toContain(
+      "🛡 Spam: in your private chat (secretary mode) from Stranger",
+    );
+    expect(h.sent[0]?.text).toContain("The filter and the model agree it's spam.");
+    expect(h.sent[0]?.text).toContain("One press does it");
+    expect(Object.keys(sentButtons(h))).toEqual([
+      "⛔ Report and block",
+      "Block only",
+      "✅ Not spam",
+      "🗑 Delete messages",
+    ]);
+    expect(h.envoy.auto).toEqual([]);
+    // More from the same sender: the same flag, one per sender and chat.
+    await arrive(h, [5]);
+    expect(h.sent).toHaveLength(1);
+
+    const answer = await h.press(sentButtons(h)["⛔ Report and block"] as string);
+    expect(answer).toEqual({ toast: "Reporting and blocking through your login…" });
+    expect(h.envoy.calls.map((call) => call.action)).toEqual([
+      { chatId: STRANGER, messageIds: [3, 4, 5], actions: ["report-spam", "block"] },
+    ]);
+    await settle();
+    expect(h.edits.at(-1)?.text).toContain("⛔ Reported as spam and blocked: Stranger.");
+    expect(h.classifier.labelOf(STRANGER, 3)).toMatchObject({ source: "owner", label: "spam" });
+    expect(Object.keys(lastButtons(h))).toEqual(["✅ Not spam", "🗑 Delete messages", "↩️ Unblock"]);
+    // Blocked through a flag: later spam of theirs raises nothing more.
+    await arrive(h, [6]);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it("confirm without the envoy: the flag says so, and offers the labels as today", async () => {
+    const h = setup(section("confirm"));
+    await arrive(h);
+    expect(h.sent[0]?.text).toContain(
+      "Block and report needs your own Telegram login through the envoy: /envoy.",
+    );
+    expect(Object.keys(sentButtons(h))).toEqual(["✅ Not spam", "🚫 Spam", "🗑 Delete messages"]);
+    expect(h.envoy.calls).toEqual([]);
+  });
+
+  it("auto: reports and blocks by itself, then tells the owner silently with Unblock and Not spam", async () => {
+    const h = setup(section("auto"));
+    h.envoy.standing = LOGGED_IN;
+    let open: () => void = () => {};
+    h.envoy.gate = new Promise((resolve) => {
+      open = resolve;
+    });
+    await arrive(h, [3]);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]?.options).toMatchObject({ silent: true });
+    expect(h.sent[0]?.text).toContain("🛡 Spam, handled by itself (sure-spam: auto)");
+    expect(h.sent[0]?.text).toContain("«cheap crypto, click here» (their words)");
+    expect(h.sent[0]?.text).toContain("⏳ Reporting and blocking through your login…");
+    // While it is under way, nothing to press that would race it.
+    expect(Object.keys(sentButtons(h))).toEqual(["🗑 Delete messages"]);
+    open();
+    await h.labels.settled();
+    await settle();
+    expect(h.envoy.auto).toEqual([
+      { chatId: STRANGER, messageIds: [3], actions: ["report-spam", "block"] },
+    ]);
+    expect(h.envoy.calls).toEqual([]);
+    expect(h.edits.at(-1)?.text).toContain("⛔ Reported as spam and blocked: Stranger.");
+    expect(h.edits.at(-1)?.text).not.toContain("⏳");
+    expect(Object.keys(lastButtons(h))).toEqual(["✅ Not spam", "🗑 Delete messages", "↩️ Unblock"]);
+    // No label of the owner's is made up: the model's stands.
+    expect(h.classifier.labelOf(STRANGER, 3)).toMatchObject({ source: "model", label: "spam" });
+    expect(h.metrics.actions.calls.map((c) => c[1])).toEqual([
+      { action: "block", outcome: "done" },
+    ]);
+  });
+
+  it("auto: says what wasn't done (blocked; not reported)", async () => {
+    const h = setup(section("auto"));
+    h.envoy.standing = LOGGED_IN;
+    h.envoy.autoOutcomes.push({
+      status: "done",
+      summary: "report-spam failed: PEER_ID_INVALID; block done",
+      results: [
+        {
+          action: "report-spam",
+          outcome: "failed",
+          code: "PEER_ID_INVALID",
+          error: "Telegram answered PEER_ID_INVALID",
+        },
+        { action: "block", outcome: "done", method: "contacts.block" },
+      ],
+      actionId: 9,
+    });
+    await arrive(h);
+    await h.labels.settled();
+    expect(h.edits.at(-1)?.text).toContain(
+      "⛔ Blocked: Stranger; not reported: Telegram answered PEER_ID_INVALID.",
+    );
+  });
+
+  it("auto that couldn't block leaves the flag asking, one press", async () => {
+    const h = setup(section("auto"));
+    h.envoy.standing = LOGGED_IN;
+    h.envoy.autoOutcomes.push({
+      status: "done",
+      summary: "report-spam failed: UNKNOWN_PEER; block failed: UNKNOWN_PEER",
+      results: [
+        { action: "report-spam", outcome: "failed", code: "UNKNOWN_PEER" },
+        { action: "block", outcome: "failed", code: "UNKNOWN_PEER" },
+      ],
+    });
+    await arrive(h);
+    await h.labels.settled();
+    expect(h.edits.at(-1)?.text).toContain("⚠️ Block and report failed");
+    expect(h.edits.at(-1)?.text).toContain("open it in your Telegram app");
+    expect(Object.keys(lastButtons(h))).toEqual([
+      "⛔ Report and block",
+      "Block only",
+      "✅ Not spam",
+      "🗑 Delete messages",
+    ]);
+    await h.press(lastButtons(h)["Block only"] as string, OWNER, {
+      chatId: OWNER,
+      messageId: h.edits.at(-1)?.messageId as number,
+    });
+    expect(h.envoy.calls.map((call) => call.action.actions)).toEqual([["block"]]);
+  });
+
+  it("↩️ Unblock on the notice unblocks, and the sender is never blocked by itself again", async () => {
+    const h = setup(section("auto"));
+    h.envoy.standing = LOGGED_IN;
+    await arrive(h);
+    await h.labels.settled();
+    const flagMessage = h.edits.at(-1)?.messageId as number;
+    h.envoy.outcomes.push({
+      status: "done",
+      summary: "unblock done",
+      results: [{ action: "unblock", outcome: "done", method: "contacts.unblock" }],
+      actionId: 12,
+    });
+    const answer = await h.press(lastButtons(h)["↩️ Unblock"] as string);
+    expect(answer?.toast).toBe("Unblocking through your login…");
+    expect(answer?.edit?.text).toContain("⏳ Unblocking through your login…");
+    expect(h.envoy.calls.map((call) => call.action)).toEqual([
+      { chatId: STRANGER, messageIds: [3], actions: ["unblock"] },
+    ]);
+    await settle();
+    expect(h.edits.at(-1)).toMatchObject({ chatId: OWNER, messageId: flagMessage });
+    expect(h.edits.at(-1)?.text).toContain("↩️ Unblocked: Stranger.");
+    expect(Object.keys(lastButtons(h))).not.toContain("↩️ Unblock");
+    // Their next spam: asked about, never blocked unasked.
+    await arrive(h, [9]);
+    expect(h.envoy.auto).toHaveLength(1);
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent.at(-1)?.text).toContain(
+      "Not reported or blocked automatically: you unblocked them before.",
+    );
+    expect(Object.keys(sentButtons(h))).toContain("⛔ Report and block");
+  });
+
+  it("✅ Not spam on the notice labels them clean and unblocks", async () => {
+    const h = setup(section("auto"));
+    h.envoy.standing = LOGGED_IN;
+    await arrive(h);
+    await h.labels.settled();
+    h.envoy.outcomes.push({
+      status: "done",
+      summary: "unblock done",
+      results: [{ action: "unblock", outcome: "done", method: "contacts.unblock" }],
+    });
+    const answer = await h.press(lastButtons(h)["✅ Not spam"] as string);
+    expect(answer?.toast).toBe("Labelled not spam; unblocking…");
+    expect(h.classifier.labelOf(STRANGER, 3)).toMatchObject({ source: "owner", label: "ham" });
+    expect(h.envoy.calls.map((call) => call.action.actions)).toEqual([["unblock"]]);
+    await settle();
+    expect(h.edits.at(-1)?.text).toContain("✅ Not spam: Stranger");
+    expect(h.edits.at(-1)?.text).toContain("↩️ Unblocked: Stranger.");
+    // Labelled not spam: never flagged as sure spam again.
+    await arrive(h, [10]);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it("auto falls back to a confirm flag that says why when the envoy is missing or logged out", async () => {
+    const none = setup(section("auto"));
+    await arrive(none);
+    expect(none.envoy.auto).toEqual([]);
+    expect(none.sent[0]?.text).toContain(
+      "Not reported or blocked automatically: your login can't do it now (below).",
+    );
+    expect(none.sent[0]?.text).toContain(
+      "Block and report needs your own Telegram login through the envoy: /envoy.",
+    );
+
+    const revoked = setup(section("auto"));
+    revoked.envoy.standing = { account: "personal", linked: true, state: "revoked" };
+    await arrive(revoked);
+    expect(revoked.envoy.auto).toEqual([]);
+    expect(revoked.sent[0]?.text).toContain("your account's login was revoked");
+
+    // The switchboard refusing for the login: the button goes, and the flag says why.
+    const refused = setup(section("auto"));
+    refused.envoy.standing = LOGGED_IN;
+    refused.envoy.autoOutcomes.push({
+      status: "refused",
+      summary: "your account isn't logged in through the envoy: /envoy to log in",
+      login: "logged-out",
+    });
+    await arrive(refused);
+    await refused.labels.settled();
+    expect(refused.edits.at(-1)?.text).toContain("⚠️ Block and report was not done");
+    expect(Object.keys(lastButtons(refused))).not.toContain("⛔ Report and block");
+    expect(Object.keys(lastButtons(refused))).toContain("✅ Not spam");
+  });
+
+  it("never acts on someone with access, the owner, a sender labelled not spam, or one the owner talks with", async () => {
+    const withAccess = setup(section("auto"));
+    withAccess.envoy.standing = LOGGED_IN;
+    withAccess.access.add(STRANGER);
+    await arrive(withAccess);
+    expect(withAccess.sent).toEqual([]);
+    expect(withAccess.envoy.auto).toEqual([]);
+
+    const owner = setup(section("confirm"));
+    owner.envoy.standing = LOGGED_IN;
+    await arrive(owner, [3], "spam", 0.95, OWNER);
+    expect(owner.sent).toEqual([]);
+
+    const ham = setup(section("auto"));
+    ham.envoy.standing = LOGGED_IN;
+    ham.classifier.label({
+      chat: STRANGER,
+      message: 1,
+      sender: STRANGER,
+      source: "owner",
+      label: "ham",
+      features: ["x"],
+      at: 0,
+    });
+    await arrive(ham);
+    expect(ham.sent).toEqual([]);
+    expect(ham.envoy.auto).toEqual([]);
+
+    // Someone the owner wrote to: asked, never blocked unasked.
+    const talked = setup(section("auto"));
+    talked.envoy.standing = LOGGED_IN;
+    talked.secretaryRecord.push({
+      cursor: { chatId: STRANGER, at: 1, seq: 1 },
+      chatId: STRANGER,
+      messageId: 1,
+      at: 1,
+      outgoing: true,
+      from: { id: OWNER },
+      kind: "text",
+      text: "hello",
+    });
+    await arrive(talked);
+    expect(talked.envoy.auto).toEqual([]);
+    expect(talked.sent[0]?.text).toContain(
+      "Not reported or blocked automatically: you have written in this chat.",
+    );
+    expect(Object.keys(sentButtons(talked))).toContain("⛔ Report and block");
+
+    // The model unsure or not confident: today's flag, not a sure one.
+    const unsure = setup(section("auto"));
+    unsure.envoy.standing = LOGGED_IN;
+    await arrive(unsure, [3], "spam", 0.3);
+    expect(unsure.envoy.auto).toEqual([]);
+    expect(unsure.sent[0]?.text).toContain("🛡 Spam?");
+  });
+
+  describe("senders marked spam earlier", () => {
+    const record = (
+      h: ReturnType<typeof setup>,
+      chatId: number,
+      messageId: number,
+      screen: StoredSecretaryMessage["screen"],
+    ) =>
+      h.secretaryRecord.push({
+        cursor: { chatId, at: messageId, seq: messageId },
+        chatId,
+        chatName: `Sender ${chatId}`,
+        messageId,
+        at: messageId,
+        outgoing: false,
+        from: { id: chatId, name: `Sender ${chatId}` },
+        kind: "text",
+        text: "buy followers cheap",
+        ...(screen !== undefined && { screen }),
+      });
+
+    it("lists them on the owner's word, one sure flag each, never acting by itself", async () => {
+      const h = setup(section("auto"));
+      h.envoy.standing = LOGGED_IN;
+      record(h, 601, 1, { verdict: "spam", score: 0.95, model: "spam" });
+      record(h, 601, 2, { verdict: "spam", score: 0.96, model: "spam" });
+      record(h, 602, 3, { verdict: "unsure", score: 0.5, model: "spam", label: "spam" });
+      record(h, 603, 4, { verdict: "spam", score: 0.95, model: "spam", label: "ham" });
+      record(h, 604, 5, { verdict: "spam", score: 0.95, model: "ham" });
+      record(h, 605, 6, { verdict: "spam", score: 0.95, model: "spam" });
+      h.access.add(605);
+      expect(h.labels.pastCount()).toBe(2);
+
+      const said = await h.labels.flagPast();
+      expect(said).toContain("Sent 2 flag(s)");
+      expect(h.envoy.auto).toEqual([]);
+      expect(h.sent.map((each) => each.chatId)).toEqual([OWNER, OWNER]);
+      const index = h.sent.findIndex((each) => each.text.includes("Sender 601"));
+      const first = h.sent[index];
+      expect(first?.text).toContain("🛡 Spam, not blocked yet:");
+      expect(first?.text).toContain("2 messages marked spam earlier");
+      expect(first?.options).toMatchObject({ silent: true });
+      const buttons = buttonsOf((first?.options as { buttons?: Buttons } | undefined)?.buttons);
+      expect(Object.keys(buttons)).toEqual([
+        "⛔ Report and block",
+        "Block only",
+        "✅ Not spam",
+        "🗑 Delete messages",
+      ]);
+      // Listed once: a flag offering ⛔ covers them.
+      expect(await h.labels.flagPast()).toContain("No sender in your secretary chats");
+
+      await h.press(buttons["⛔ Report and block"] as string, OWNER, {
+        chatId: OWNER,
+        messageId: 501 + index,
+      });
+      expect(h.envoy.calls.map((call) => call.action)).toEqual([
+        { chatId: 601, messageIds: [1, 2], actions: ["report-spam", "block"] },
+      ]);
+    });
+
+    it("is offered when sure-spam is turned on, behind the owner's press", async () => {
+      const h = setup(section("confirm"));
+      h.envoy.standing = LOGGED_IN;
+      record(h, 601, 1, { verdict: "spam", score: 0.95, model: "spam" });
+      await h.labels.sureSpamTurnedOn();
+      expect(h.sent).toHaveLength(1);
+      expect(h.sent[0]?.text).toContain(
+        "1 sender(s) in your secretary chats were marked spam before",
+      );
+      const flagThem = sentButtons(h)["⛔ Flag them"] as string;
+      expect(await h.press(flagThem, 4242)).toEqual({ toast: "Only the bot's owner can do this." });
+      const answer = await h.press(flagThem, OWNER, { chatId: OWNER, messageId: 501 });
+      expect(answer?.edit?.text).toContain("Sent 1 flag(s)");
+      expect(h.sent).toHaveLength(2);
+      expect(h.envoy.calls).toEqual([]);
+
+      const nothing = setup(section("confirm"));
+      await nothing.labels.sureSpamTurnedOn();
+      expect(nothing.sent).toEqual([]);
+    });
+
+    it("says why nothing is sent without the owner's login", async () => {
+      const h = setup(section("confirm"));
+      record(h, 601, 1, { verdict: "spam", score: 0.95, model: "spam" });
+      expect(await h.labels.flagPast()).toContain(
+        "1 sender(s) marked spam earlier aren't blocked, but nothing was sent: Block and report needs your own Telegram login",
+      );
+      expect(h.sent).toEqual([]);
+    });
   });
 });

@@ -158,7 +158,10 @@ export function knowledgeExtension(
         envoy: {
           status: () => sdk.envoy.status(),
           peerAction: (press, action) => sdk.envoy.peerAction(press, action),
+          // `sure-spam: auto` only: the switchboard checks it again (never someone with access).
+          autoBlock: (action) => sdk.envoy.autoBlock(action),
         },
+        hasAccess: (userId) => sdk.bot.hasAccess(userId),
         send: (chatId, text, sendOptions) => sdk.telegram.send(chatId, text, sendOptions),
         edit: (chatId, messageId, text, editOptions) =>
           sdk.telegram.edit(chatId, messageId, text, editOptions),
@@ -259,8 +262,20 @@ export function knowledgeExtension(
       sdk.screen.on((input) => screener.screen(input));
       // The owner's labels given through the core: the access request's 🚫 Spam.
       sdk.screen.onLabel((label) => screener.label(label));
+      const sureSpam = (of: KnowledgeConfig) =>
+        [...of.projects.values()].find((project) => project.collect.has("secretary"))?.spam?.actions
+          .sureSpam ?? "off";
       sdk.onConfigChanged((next) => {
+        const before = sureSpam(config);
         config = next;
+        if (before === "off" && sureSpam(next) !== "off") {
+          // Senders marked spam before it was on: offered to the owner, never acted on unpressed.
+          void labels.sureSpamTurnedOn().catch((error: unknown) =>
+            sdk.log.warn("knowledge.spam.flag_failed", "the past senders could not be offered", {
+              error: (error as Error).message,
+            }),
+          );
+        }
         return undefined;
       });
       sdk.buttons.onPress((press) => running.onPress(press));
