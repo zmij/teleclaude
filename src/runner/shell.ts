@@ -2,9 +2,9 @@
  * The owner's shell commands in a runner session's chat (docs/design/headless-runner.md#shell-commands):
  * a message that starts with `!` is run by the runner itself, as Claude Code's `!` bash mode runs
  * it, in the session's folder and with the environment the runner gives the session's harness.
- * Its output comes back to the chat; the command and its output go into the session's context
- * with the owner's next message, as Claude Code records them (`<bash-input>`, `<bash-stdout>`,
- * `<bash-stderr>`), and start no turn by themselves.
+ * Its output comes back to the chat; once it ends, the command and its output go to the session
+ * it ran in as a message of their own, a `<teleclaude-shell>` envelope holding Claude Code's
+ * record of a `!` (`<bash-input>`, `<bash-stdout>`, `<bash-stderr>`).
  *
  * Owner only ({@link mayRunShell}). A command runs beside the session's turns, like a second
  * terminal, with a Kill button while it runs; it has no time limit. The runner logs that a
@@ -143,6 +143,8 @@ export interface ShellDeps {
   setTimer(ms: number, run: () => void): { cancel(): void };
   /** Runs a Telegram step in the conversation's order. */
   enqueue(step: () => Promise<void>): void;
+  /** Hands a finished command's envelope to the session it ran in, as a message of its own. */
+  deliver(text: string): void;
   log(line: string): void;
 }
 
@@ -164,7 +166,7 @@ export const SHELL_CONTEXT_MAX = 30_000;
 export const SHELL_FILE_MAX = 50 * 1024 * 1024;
 
 export const SHELL_USAGE =
-  "!<command> runs a shell command in the session's folder, as Claude Code's ! does: the output comes here, and goes to the session with your next message.";
+  "!<command> runs a shell command in the session's folder, as Claude Code's ! does: the output comes here, and goes to the session once it ends.";
 
 export const SHELL_REFUSED = "Only the bot's owner may run shell commands here.";
 
@@ -220,6 +222,17 @@ export function shellContext(
   return `<bash-input>${command}</bash-input>\n<bash-stdout>${out}</bash-stdout><bash-stderr>${errEnded}</bash-stderr>`;
 }
 
+/**
+ * The message a finished command sends to the session it ran in: its record (as Claude Code's
+ * `!` writes it) in an envelope saying where it came from and how it ended.
+ */
+export function shellEnvelope(record: string, ended: string, tookMs: number): string {
+  return `<teleclaude-shell ended="${ended}" took-ms="${tookMs}">
+<!-- The bot's owner ran this shell command in your working folder from Telegram (their ! command), and the runner ran it, not you. Its output, as Claude Code's ! records it. They saw the output in the chat already: answer only if there is something to add. -->
+${record}
+</teleclaude-shell>`;
+}
+
 function keep(kept: Kept, chunk: string): void {
   const room = Math.max(0, SHELL_CONTEXT_MAX - kept.text.length);
   kept.text += chunk.slice(0, room);
@@ -255,8 +268,6 @@ interface Running {
 export class ShellCommands {
   readonly #deps: ShellDeps;
   readonly #running = new Map<number, Running>();
-  /** Finished commands' records for the session, waiting for the owner's next message. */
-  #context: string[] = [];
   #next = 1;
 
   constructor(deps: ShellDeps) {
@@ -348,21 +359,6 @@ export class ShellCommands {
       run.killing = "SIGKILL";
       run.process.kill("SIGKILL");
     }
-  }
-
-  /**
-   * The finished commands' records, for the owner's next message to the session (in the order
-   * they ended), and forgets them; empty when there are none.
-   */
-  takeContext(): string {
-    const context = this.#context.join("\n");
-    this.#context = [];
-    return context;
-  }
-
-  /** Whether records wait for the owner's next message. */
-  get hasContext(): boolean {
-    return this.#context.length > 0;
   }
 
   #say(text: string): void {
@@ -458,16 +454,20 @@ export class ShellCommands {
     }`;
     const empty = whole.trim() === "";
     const text = `${this.#headLine(run)}${empty ? "\n(no output)" : this.#outputBlock(whole)}\n${status}`;
-    this.#context.push(
-      shellContext(
-        run.command,
-        run.stdout,
-        run.stderr,
-        exit.signal !== null
-          ? `[killed by ${exit.signal}]`
-          : exit.code !== 0
-            ? `[exit code ${exit.code === null ? "unknown" : exit.code}]`
-            : undefined,
+    this.#deps.deliver(
+      shellEnvelope(
+        shellContext(
+          run.command,
+          run.stdout,
+          run.stderr,
+          exit.signal !== null
+            ? `[killed by ${exit.signal}]`
+            : exit.code !== 0
+              ? `[exit code ${exit.code === null ? "unknown" : exit.code}]`
+              : undefined,
+        ),
+        ended,
+        tookMs,
       ),
     );
     this.#deps.enqueue(async () => {

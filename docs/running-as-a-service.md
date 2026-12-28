@@ -819,8 +819,8 @@ Under the runner, your private chat with the bot is the session's terminal:
   with the session's environment, through its `SHELL` (`$SHELL -c`); it starts no turn. A message
   shows it running with ⏹ Kill (pressed again, it kills by force), then its output in a code block
   with the exit code; output past what one message holds goes as a file, its tail in the message.
-  The command and its output go to the session with your next message, as Claude Code's `!`
-  records them, so you can ask about them. Commands run beside the session's turns, like a second
+  Once it ends, the command and its output go to the session as a message of their own (in a
+  `<teleclaude-shell>` envelope, with Claude Code's record of a `!`), so the session knows them. Commands run beside the session's turns, like a second
   terminal, with no time limit; a stop or restart of the runner kills those still running. Only
   the bot's owner may run them; anyone else's `!` is refused and nothing runs. A bare `!` says how
   to use it. The log notes that a command ran, its exit and how long it took, never its text or

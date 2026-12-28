@@ -78,6 +78,7 @@ function fakeSpawn(): { spawn: ShellSpawn; runs: FakeRun[] } {
 function setup(spawn?: ShellSpawn) {
   const out = new FakeOut();
   const logs: string[] = [];
+  const delivered: string[] = [];
   let now = 1_000_000;
   const timers: { at: number; run: () => void; cancelled: boolean }[] = [];
   let chain = Promise.resolve();
@@ -93,6 +94,7 @@ function setup(spawn?: ShellSpawn) {
     enqueue: (step) => {
       chain = chain.then(step);
     },
+    deliver: (text) => delivered.push(text),
     log: (line) => logs.push(line),
   });
   const advance = (ms: number) => {
@@ -113,7 +115,7 @@ function setup(spawn?: ShellSpawn) {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await chain;
   };
-  return { out, logs, shell, advance, settled };
+  return { out, logs, delivered, shell, advance, settled };
 }
 
 describe("shell commands: parsing and the owner", () => {
@@ -173,7 +175,7 @@ describe("ShellCommands", () => {
 
   it("shows a running command with Kill, then its output and exit; its record waits", async () => {
     const { spawn, runs } = fakeSpawn();
-    const { out, logs, shell, settled } = setup(spawn);
+    const { out, logs, delivered, shell, settled } = setup(spawn);
     shell.run("echo hi");
     await settled();
     expect(runs.map((run) => run.command)).toEqual(["echo hi"]);
@@ -195,10 +197,12 @@ describe("ShellCommands", () => {
         removeButtons: true,
       },
     ]);
-    expect(shell.takeContext()).toBe(
-      "<bash-input>echo hi</bash-input>\n<bash-stdout>hi\n</bash-stdout><bash-stderr></bash-stderr>",
+    // To the session at once, in an envelope of its own, with the command and its output.
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatch(/^<teleclaude-shell ended="exit 0" took-ms="0">\n/);
+    expect(delivered[0]).toContain(
+      "<bash-input>echo hi</bash-input>\n<bash-stdout>hi\n</bash-stdout><bash-stderr></bash-stderr>\n</teleclaude-shell>",
     );
-    expect(shell.takeContext()).toBe("");
     // The log says that it ran and how it ended, never what it was or wrote.
     expect(logs.join("\n")).not.toContain("echo");
     expect(logs.join("\n")).not.toContain("hi\n");
@@ -229,7 +233,7 @@ describe("ShellCommands", () => {
 
   it("kills on the owner's press: SIGTERM, then SIGKILL", async () => {
     const { spawn, runs } = fakeSpawn();
-    const { out, shell, settled } = setup(spawn);
+    const { out, delivered, shell, settled } = setup(spawn);
     shell.run("sleep 1000");
     await settled();
     expect(shell.onPress("shell:1:kill")).toBe(true);
@@ -241,7 +245,7 @@ describe("ShellCommands", () => {
       text: "<b>$</b> <code>sleep 1000</code>\n(no output)\n⏹ killed (SIGKILL) · 0 s",
       removeButtons: true,
     });
-    expect(shell.takeContext()).toContain("<bash-stderr>[killed by SIGKILL]</bash-stderr>");
+    expect(delivered.join("\n")).toContain("<bash-stderr>[killed by SIGKILL]</bash-stderr>");
     // A press after it ended, and another's buttons: not for a command that runs.
     expect(shell.onPress("shell:1:kill")).toBe(true);
     expect(runs[0]?.kills).toHaveLength(2);
@@ -269,12 +273,12 @@ describe("ShellCommands", () => {
 
   it("gives the context the start of each stream, with how much was cut", async () => {
     const { spawn, runs } = fakeSpawn();
-    const { shell, settled } = setup(spawn);
+    const { delivered, shell, settled } = setup(spawn);
     shell.run("yes");
     runs[0]?.write("stdout", "y".repeat(SHELL_CONTEXT_MAX + 10));
     runs[0]?.exit({ code: 0, signal: null });
     await settled();
-    expect(shell.takeContext()).toContain(
+    expect(delivered.join("\n")).toContain(
       `${"y".repeat(10)}\n[10 more characters not shown]</bash-stdout>`,
     );
   });

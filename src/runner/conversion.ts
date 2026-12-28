@@ -1005,6 +1005,8 @@ export class Conversation {
       now: () => deps.now(),
       setTimer: (ms, run) => deps.setTimer(ms, run),
       enqueue: (step) => this.#enqueue(step),
+      // To the session it ran in, at once: during a turn it joins it, as the owner's messages do.
+      deliver: (text) => this.#take(text, undefined, { live: true }),
       log: (line) => deps.log(line),
     });
   }
@@ -1711,12 +1713,8 @@ export class Conversation {
       // The answer to the question waiting for the owner.
       return;
     }
-    // The owner's shell commands that ended since go with it, as Claude Code's `!` does; not
-    // with a command for claude (`/…`), which must stay one, nor when it won't be taken.
-    const context =
-      prompt.startsWith("/") || this.#input.length >= MAX_QUEUED ? "" : this.#shell.takeContext();
     this.#take(
-      context === "" ? prompt : `${context}\n${prompt}`,
+      prompt,
       message.messageId === undefined || message.ephemeral !== undefined
         ? undefined
         : {

@@ -4470,30 +4470,30 @@ describe("Conversation: the owner's ! shell commands", () => {
   const withShell = (shell: ShellSpawn) =>
     setup("line", false, undefined, undefined, undefined, { shell });
 
-  it("runs the owner's command, not claude, and its record goes with the next message", async () => {
+  it("runs the owner's command, not claude, and sends its envelope to the session at once", async () => {
     const { shell, runs } = fakeShell();
     const { out, stdin, conversation } = withShell(shell);
     await conversation.onOwnerMessage(owner("!echo hi"));
     expect(runs.map((run) => run.command)).toEqual(["echo hi"]);
+    // Nothing goes to claude while it runs.
+    expect(stdin).toEqual([]);
     runs[0]?.write("stdout", "hi\n");
     runs[0]?.exit({ code: 0, signal: null });
     await tick();
     await conversation.settled();
-    // No turn of its own.
-    expect(stdin).toEqual([]);
     expect(out.edits.at(-1)?.text).toBe(
       "<b>$</b> <code>echo hi</code>\n<pre>hi</pre>\n✅ exit 0 · 0 s",
     );
-    await conversation.onOwnerMessage(owner("what did it say?"));
-    expect(stdin).toEqual([
-      userLine(
-        "<bash-input>echo hi</bash-input>\n<bash-stdout>hi\n</bash-stdout><bash-stderr></bash-stderr>\nwhat did it say?",
-      ),
-    ]);
-    // Once only.
+    // Once it ended: the command and its output, in an envelope of their own.
+    expect(stdin).toHaveLength(1);
+    const sent = JSON.parse(stdin[0] ?? "{}") as { message?: { content?: unknown } };
+    const text = JSON.stringify(sent.message?.content);
+    expect(text).toContain('<teleclaude-shell ended=\\"exit 0\\"');
+    expect(text).toContain("<bash-input>echo hi</bash-input>");
+    // The owner's next message goes as it is.
     feed(conversation, result());
-    await conversation.onOwnerMessage(owner("and now?"));
-    expect(stdin.at(-1)).toBe(userLine("and now?"));
+    await conversation.onOwnerMessage(owner("what did it say?"));
+    expect(stdin.at(-1)).toBe(userLine("what did it say?"));
   });
 
   it("runs while a turn runs, and kills on the owner's press", async () => {

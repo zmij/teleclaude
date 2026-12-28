@@ -717,12 +717,12 @@ runs it itself, never the model:
   with the exit code (or the signal) and how long it ran. Past 3500 characters the message shows
   the tail and the whole output goes as a document (uploaded as contents, so it works where the
   switchboard can't read the runner's files), up to Telegram's 50 MB.
-- **Into the context**, as Claude Code records its `!`: the command and its output go with the
-  owner's next message to the session, ahead of it, as
+- **To the session**, once it ends: the command and its output go to the session it ran in as a
+  message of their own, queued like the owner's (joining a running turn), in a
+  `<teleclaude-shell ended="…" took-ms="…">` envelope holding Claude Code's record of a `!`:
   `<bash-input>…</bash-input>` and `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>`
   (each stream's first 30000 characters, Claude Code's own default; a non-zero exit or a kill is
-  added to stderr). Not ahead of a command for claude (`/…`), and kept in memory only: a restart
-  of the runner drops records not yet sent.
+  added to stderr). The envelope tells the model the owner already saw the output.
 - **The log** has a line that a command started and how it ended (exit, duration), never its text
   or output.
 - **Sandboxes:** a sandbox runner's sessions (docs/design/sandboxes.md) have no runner terminal:
