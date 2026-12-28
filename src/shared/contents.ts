@@ -84,6 +84,38 @@ export async function uploadFile(
 }
 
 /**
+ * Uploads contents held in memory under a file name, in chunks; returns the upload's id for a
+ * `send-media` file.
+ */
+export async function uploadBytes(
+  connection: RequestSender,
+  sessionId: string,
+  name: string,
+  data: Buffer,
+): Promise<string> {
+  if (data.length === 0) {
+    throw new Error(`${name} is empty`);
+  }
+  if (data.length > MAX_UPLOAD_BYTES) {
+    throw new Error(`${name} is larger than 50 MB, which Telegram accepts at most from bots`);
+  }
+  let upload: string | undefined;
+  for (let offset = 0; offset < data.length; offset += TRANSFER_CHUNK_BYTES) {
+    const reply = await connection.request({
+      type: "upload",
+      sessionId,
+      data: data.subarray(offset, offset + TRANSFER_CHUNK_BYTES).toString("base64"),
+      ...(upload === undefined ? { name } : { upload }),
+    });
+    if (reply.transfer === undefined) {
+      throw new Error("the switchboard did not take the upload");
+    }
+    upload = reply.transfer.id;
+  }
+  return upload as string;
+}
+
+/**
  * Fetches a download's contents into `dir` under the name the switchboard gave
  * it; returns the file's path. Never replaces or follows anything there.
  */

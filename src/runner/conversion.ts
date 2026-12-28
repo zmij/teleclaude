@@ -83,6 +83,13 @@ import {
   providerName,
   type SessionControl,
 } from "./session-control.js";
+import {
+  mayRunShell,
+  SHELL_REFUSED,
+  ShellCommands,
+  type ShellSpawn,
+  shellCommandOf,
+} from "./shell.js";
 import { STALL_CHECK_MS, type Stall, type StallSettings, StallTracker } from "./stall.js";
 
 /** Where the runner's output goes: the owner's chat (or the session's topic in it). */
@@ -130,6 +137,8 @@ export interface TelegramOut extends AskOut {
    * be asked (it goes anyway).
    */
   queueRelease?(refs: OwnerRef[]): Promise<OwnerRef[] | undefined>;
+  /** Sends a text file (a shell command's whole output, shell.ts); resolves false on failure. */
+  sendFile?(name: string, data: Buffer, caption: string): Promise<boolean>;
 }
 
 export interface Timer {
@@ -184,6 +193,11 @@ export interface ConversionDeps {
    * returned. Without it `/brief` goes to claude as it is.
    */
   brief?: (args: string) => string;
+  /**
+   * Starts the owner's `!` shell commands in the session's folder, with its environment
+   * (shell.ts). Without it they are refused.
+   */
+  shell?: ShellSpawn;
 }
 
 /**
@@ -875,6 +889,8 @@ export class Conversation {
   #initModel: string | undefined;
   /** A recap for the session's brief went to claude (briefs.ts): its turn is the runner's own. */
   #recapping = false;
+  /** The owner's `!` shell commands, and what they leave for the session's context. */
+  readonly #shell: ShellCommands;
   /** A turn ended: the runner's own (the connect, a recap) or the session's. */
   readonly #onTurnEnd: ((end: TurnEnd, own: boolean) => void) | undefined;
 
@@ -983,6 +999,16 @@ export class Conversation {
     this.#nextDraft = (Math.floor(deps.now() / 1000) % 1_000_000_000) + 1;
     this.#nextOffer = this.#nextDraft;
     this.#stall = options.stall === undefined ? undefined : new StallTracker(options.stall);
+    this.#shell = new ShellCommands({
+      out: deps.out,
+      spawn: deps.shell,
+      now: () => deps.now(),
+      setTimer: (ms, run) => deps.setTimer(ms, run),
+      enqueue: (step) => this.#enqueue(step),
+      // To the session it ran in, at once: during a turn it joins it, as the owner's messages do.
+      deliver: (text) => this.#take(text, undefined, { live: true }),
+      log: (line) => deps.log(line),
+    });
   }
 
   /**
@@ -1002,6 +1028,8 @@ export class Conversation {
   /** The runner is stopping: nothing more goes to claude; what waits stays for the next run. */
   hold(): void {
     this.#holding = true;
+    // The owner's shell commands end with the runner: none is left running without it.
+    this.#shell.killAll();
   }
 
   /**
@@ -1504,6 +1532,9 @@ export class Conversation {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event: ButtonPressEvent): void {
+    if (this.#shell.onPress(event.label)) {
+      return;
+    }
     const plan = /^(?:limit:(\d+):)?plan:([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/.exec(event.label);
     if (plan !== null) {
       const name = plan[2] ?? "";
@@ -1639,6 +1670,20 @@ export class Conversation {
       if (taken !== undefined) {
         return;
       }
+    }
+    const shell =
+      message.command === undefined && message.media === undefined
+        ? shellCommandOf(message.text)
+        : undefined;
+    if (shell !== undefined) {
+      // `!<command>`: run by the runner, not the model (shell.ts); the owner's only.
+      if (mayRunShell(message.from)) {
+        this.#shell.run(shell);
+      } else {
+        this.#deps.log("refused a shell command: not from the owner");
+        this.#notify(SHELL_REFUSED);
+      }
+      return;
     }
     if (message.command?.name.startsWith(HARNESS_PREFIX) === true) {
       this.#sessionCommand(message.command);

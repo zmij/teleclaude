@@ -13,6 +13,7 @@
  * sends and edits go in order behind the conversation's, never holding it up.
  */
 import { type Reply, SwitchboardError } from "../shared/client.js";
+import { uploadBytes } from "../shared/contents.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import type { ModelCallEvent, ModelFacts } from "../shared/model-calls.js";
 import {
@@ -810,6 +811,40 @@ export class SwitchboardLink implements TelegramOut {
         return undefined;
       }
     }
+  }
+
+  /**
+   * Sends a text file to every terminal (a shell command's whole output, shell.ts), as contents,
+   * so it works where the switchboard can't read the runner's files; resolves whether one took it.
+   */
+  async sendFile(name: string, data: Buffer, caption: string): Promise<boolean> {
+    const sent = await Promise.all(
+      this.#terminals.map(async (t) => {
+        const hosted = await this.#ready(t);
+        if (hosted === undefined) {
+          return false;
+        }
+        try {
+          const upload = await uploadBytes(hosted.connection, hosted.sessionId, name, data);
+          await hosted.connection.request({
+            type: "send-media",
+            sessionId: hosted.sessionId,
+            files: [{ upload, kind: "document" }],
+            caption,
+            chatId: hosted.place.chatId,
+            ...(hosted.place.threadId !== undefined && { threadId: hosted.place.threadId }),
+            silent: true,
+          });
+          return true;
+        } catch (error) {
+          this.#deps.log(
+            `sending a file to the owner${this.#of(t)} failed: ${(error as Error).message}`,
+          );
+          return false;
+        }
+      }),
+    );
+    return sent.some(Boolean);
   }
 
   /** The owner's message waits for the running turn: the switchboard marks it (#214). */
