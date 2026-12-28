@@ -691,6 +691,10 @@ async function buildSpec(
       return { ok: false, message: teleclaude.message };
     }
     command = [...teleclaude.argv, "run", "--config", configFile];
+    // The session's name, too (its topic's): only one given here, else the config's or its folder's.
+    if (args.name !== undefined) {
+      command.push("--name", args.name);
+    }
     if (args.bot !== undefined) {
       command.push("--bot", args.bot);
     }

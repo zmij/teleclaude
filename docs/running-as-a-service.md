@@ -80,7 +80,9 @@ teleclaude service install --remote-control --dir ~/src/myproject --bot my_bot \
 
 - **What it writes:** `~/.config/systemd/user/teleclaude-<name>.service` or
   `~/Library/LaunchAgents/com.teleclaude.<name>.plist`, nothing else, and it lists the file. The
-  name is the config's folder (or `--dir`'s) unless `--name` gives one. It runs the
+  name is the config's folder (or `--dir`'s) unless `--name` gives one; a `--name` names the
+  session too (`teleclaude run --name`), else the session takes the config's `name:` or its
+  folder's. It runs the
   `~/.local/bin/teleclaude` launcher, which follows plugin updates, never the plugin's versioned
   folder.
 - **The service's `PATH`** is made small on purpose, not copied from your shell (whose `PATH`
@@ -381,6 +383,7 @@ folder the runner starts in, read when it is there, or any file you name with `-
 
 ```yaml
 dir: ~/src/project # the session's working folder; default: the folder the runner starts in
+name: myproject # the session's name (and its topic's); default: its folder's; --name wins
 session: true # false: no session of its own; it serves /plans, /sessions and spawns only (below)
 add-dirs: [~/src/shared-lib] # more folders the session may access (claude's --add-dir)
 claude: ~/.local/bin/claude # the harness, when not the one on PATH (as --claude)
@@ -814,7 +817,8 @@ Under the runner, your private chat with the bot is the session's terminal:
   counts. A request waits until you answer; `/stop` cancels it.
 
 When the bot's private chats have topics (threaded mode), the session gets a topic of its own in
-your chat, named after the project folder (`--name` sets another name), and only that topic is its
+your chat, named after the project folder (`--name` or the runner config's `name:` sets another
+name), and only that topic is its
 terminal; your other topics stay as they are. Everything else (groups, other people, your messages
 while the runner is down) reaches the session as in any other session, and it answers those with
 the teleclaude tools. The topic's name ends with a connection dot: 🟢 while the runner runs, ⏳ while a
@@ -998,8 +1002,8 @@ front-desk`, or your `/role add front-desk` in a session's topic) to let them ta
 session keeps its own watches, delegation and widget handlers. Where each message goes, and how
 to steer it, is in [Routing](routing.md).
 
-Each session has an identity with the bot, kept per project and name (the runner's `--name`, or
-the project folder) in `~/.local/state/teleclaude/identities/`. The watches, delegation and widget
+Each session has an identity with the bot, kept per project and name (the runner's `--name`, its
+config's `name:`, or the project folder) in `~/.local/state/teleclaude/identities/`. The watches, delegation and widget
 handlers a session sets belong to that identity: a session that comes back (a restart, a crash, a
 new session in the same project) gets them back, and after `/clear` the model is told what it
 still holds. A second live session under the same identity is refused unless you run

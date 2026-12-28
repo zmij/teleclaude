@@ -48,6 +48,8 @@ export interface RunnerConfig {
   file: string;
   /** `dir`: the session's working folder. */
   dir?: string;
+  /** `name`: the session's name (its topic's, too); `--name` wins. Default: the folder's. */
+  name?: string;
   /**
    * `session: false`: the runner runs no session of its own; it links to its bots, answers
    * `/plans` and `/sessions`, and starts the sessions spawned on it. Absent: true.
@@ -152,6 +154,7 @@ export class RunnerConfigError extends Error {}
 
 const TOP_KEYS = [
   "dir",
+  "name",
   "session",
   "add-dirs",
   "claude",
@@ -209,6 +212,13 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
 
   if (top.dir !== undefined) {
     config.dir = place(top.dir, "dir");
+  }
+  if (top.name !== undefined) {
+    const name = text_(top.name, "name", fail).trim();
+    if (name === "" || /[\n\r\0]/.test(name)) {
+      fail("name must be a name on one line");
+    }
+    config.name = name;
   }
   if (top.session !== undefined) {
     if (typeof top.session !== "boolean") {
@@ -595,6 +605,8 @@ export function findRunnerConfig(
 export interface EffectiveRun {
   /** The session's working folder. */
   cwd: string;
+  /** The session's name: `--name`, else the config's `name`; undefined: the folder's. */
+  name?: string;
   /** Whether the runner runs a session of its own (`session`, default true). */
   session: boolean;
   /** The claude executable asked for, if any (else the one on PATH). */
@@ -692,8 +704,10 @@ export function effectiveRun(
     }
     configArgs.push(...withoutFlags(config.args, given));
   }
+  const name = run.name ?? config?.name;
   return {
     cwd,
+    ...(name !== undefined && { name }),
     session: config?.session ?? true,
     ...(claude !== undefined && { claude }),
     ...(bot !== undefined && { bot }),
