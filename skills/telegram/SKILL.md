@@ -850,6 +850,11 @@ other people. They are not messages to the bot.
   `action: draft`, `chat_id` and `text`: the bot shows it to the owner, who sends it (Send, as
   them), corrects it (Edit) or copies it. Only while their request is open, and once: the draft
   closes it. Don't send it into the chat yourself, and don't post it to the owner as well.
+- With the knowledge extension, `knowledge_spam_block_report` (secretary role only) reports a
+  chat's other side to Telegram as spam and blocks them, through the owner's own login:
+  `chat_id`, `report` and `block` (both on by default), optional `message_ids` of theirs to label
+  spam. It answers what was done, why not when the owner's login can't act, and when they were
+  already blocked.
 - Never pass these chats to other sessions, groups or people unless the owner asks.
 - **The owner's private chat with the bot** comes to the secretary role too, as ordinary
   `message` events (`as_role` the secretary role): those are the owner talking to you, and they

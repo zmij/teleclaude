@@ -731,6 +731,8 @@ export interface SwitchboardServerOptions {
     settingsTool?: (tool: string) => boolean;
     /** Whether a tool (its full name) acts for the owner: only for the owner's own sessions. */
     ownerTool?: (tool: string) => boolean;
+    /** Whether a tool (its full name) is the secretary role's: only for sessions holding it. */
+    secretaryTool?: (tool: string) => boolean;
     /** Whether a tool (its full name) is for sandbox sessions too (`sandbox: true`). */
     sandboxTool?: (tool: string) => boolean;
   };
@@ -3354,6 +3356,12 @@ export class SwitchboardServer {
     return this.#heldBy(sessionId).some((role) => defined.get(role)?.settings === true);
   }
 
+  /** Whether a session holds the bot's secretary role (secretary mode configured). */
+  #holdsSecretary(sessionId: string): boolean {
+    const role = this.#options.secretary?.role();
+    return role !== undefined && this.#heldBy(sessionId).includes(role);
+  }
+
   /** The GitHub Apps roles are bound to, in their order. */
   #rolesAppsOf(roles: readonly string[]): string[] {
     const defined = this.#rolesConfig.defined;
@@ -3525,7 +3533,7 @@ export class SwitchboardServer {
   /**
    * Whether a sandbox session's policy refuses an extension tool (sandbox-policy.ts), so it is
    * hidden from it: all but the GitHub token, the ones their extensions open to sandboxes, and
-   * settings tools through a settings role.
+   * settings tools through a settings role, the secretary role's through that role.
    */
   #sandboxRefusesTool(sessionId: string, tool: string): boolean {
     if (tool === GITHUB_TOKEN_TOOL) {
@@ -3534,7 +3542,9 @@ export class SwitchboardServer {
     const extensions = this.#options.extensions;
     return extensions?.settingsTool?.(tool) === true
       ? !this.settingsRights(sessionId)
-      : extensions?.sandboxTool?.(tool) !== true;
+      : extensions?.secretaryTool?.(tool) === true
+        ? !this.#holdsSecretary(sessionId)
+        : extensions?.sandboxTool?.(tool) !== true;
   }
 
   /**
@@ -7588,6 +7598,11 @@ export class SwitchboardServer {
         (role) => this.#rolesConfig.defined.get(role)?.settings === true,
       ),
       settingsTool: (tool) => this.#options.extensions?.settingsTool?.(tool) === true,
+      secretary: (() => {
+        const role = this.#options.secretary?.role();
+        return role !== undefined && sandboxRoles(config, profile, creator).includes(role);
+      })(),
+      secretaryTool: (tool) => this.#options.extensions?.secretaryTool?.(tool) === true,
       sandboxTool: (tool) => this.#options.extensions?.sandboxTool?.(tool) === true,
     };
   }
@@ -9264,11 +9279,12 @@ export class SwitchboardServer {
           const listed = hosted?.list() ?? { tools: [], skill: "", extensions: [] };
           // A sandbox session is not offered what its policy refuses (its guidance denies it too);
           // no session is offered the settings tools without a role with settings: true, nor the
-          // owner-only tools (owner: true) unless it is the owner's own, which callTool refuses
-          // them anyway.
+          // owner-only tools (owner: true) unless it is the owner's own, nor the secretary
+          // role's (secretary: true) without that role, which callTool refuses them anyway.
           const sandboxed =
             this.#sandboxOf(sessionId) !== undefined && this.#options.sandboxes !== undefined;
           const settings = this.settingsRights(sessionId);
+          const secretary = this.#holdsSecretary(sessionId);
           // Teleclaude's own owner-only tools: the owner's own sessions only, no sandbox's.
           const ownerTools =
             ownerLevel && this.#sandboxOf(sessionId) === undefined ? [...OWNER_TOOLS] : [];
@@ -9282,6 +9298,7 @@ export class SwitchboardServer {
               tools: listed.tools.filter(
                 (tool) =>
                   (ownerLevel || hosted?.ownerTool?.(tool.name) !== true) &&
+                  (secretary || hosted?.secretaryTool?.(tool.name) !== true) &&
                   (sandboxed
                     ? !this.#sandboxRefusesTool(sessionId, tool.name)
                     : settings || hosted?.settingsTool?.(tool.name) !== true),
@@ -9301,6 +9318,7 @@ export class SwitchboardServer {
           owner: ownerLevel,
           ...(sandbox && { sandbox: true }),
           ...(this.settingsRights(sessionId) && { settings: true }),
+          ...(this.#holdsSecretary(sessionId) && { secretary: true }),
           maySendTo: (chatId) => this.#options.canSendTo(chatId),
           // The switchboard writes into the folders of its own user's sessions only; the
           // others' files travel as contents (docs/design/multi-session.md#sessions-of-other-os-users).

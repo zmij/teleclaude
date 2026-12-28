@@ -308,6 +308,23 @@ describe("the sandbox policy", () => {
     ).toBe(false);
   });
 
+  it("calls the secretary role's tools only through that role", () => {
+    const secretaryTool = (tool: string) => tool === "knowledge_spam_block_report";
+    const call = (ctx: SandboxContext) =>
+      verdict({ type: "extension-call", tool: "knowledge_spam_block_report", input: {} }, ctx);
+    expect(call(context({}, ALICE, { secretaryTool }))).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("is the secretary role's: only for a session holding it"),
+    });
+    expect(call(context({}, ALICE, { secretaryTool, secretary: true })).ok).toBe(true);
+    expect(
+      verdict(
+        { type: "extension-call", tool: "knowledge_concern_find", input: {} },
+        context({}, ALICE, { secretaryTool, secretary: true }),
+      ).ok,
+    ).toBe(false);
+  });
+
   it("calls the tools their extensions open to sandboxes, and refuses the others", () => {
     const sandboxTool = (tool: string) => tool === "images_generate";
     const settingsTool = (tool: string) => tool === "github_app_bind";

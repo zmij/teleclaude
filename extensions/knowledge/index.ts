@@ -93,6 +93,13 @@ publish their own.
   (live and ended) and the watches naming them move along. Use it instead of editing the kinds
   by hand, which leaves their concerns orphaned (live for ever); a kind already orphaned may be
   named in \`from\` to rescue its concerns. Try \`dry_run: true\` first: it shows the counts.
+- **knowledge_spam_block_report** (only for the session holding the secretary role) reports
+  the other side of one of the owner's secretary chats to Telegram as spam and blocks them,
+  through the owner's own login (the envoy): \`chat_id\` (their user id), \`report\` and \`block\`
+  (both on by default), and optionally \`message_ids\` of theirs to label spam. It labels as the
+  owner's and settles the sender's spam flag as the owner's press would, and says what was done,
+  why not when the owner's login can't act (log in with /envoy), and when they were already
+  blocked.
 - The owner browses the same knowledge with \`/concerns\` in Telegram: alone (or with just a
   project) it opens a dialogue, viewing only; with filter words (\`/concerns <project> 30d by-kind
   <party>\`, \`all\` for any time) it prints a text list. To read concerns yourself, use
@@ -160,6 +167,8 @@ export function knowledgeExtension(
           peerAction: (press, action) => sdk.envoy.peerAction(press, action),
           // `sure-spam: auto` only: the switchboard checks it again (never someone with access).
           autoBlock: (action) => sdk.envoy.autoBlock(action),
+          // A secretary session's tool call: the switchboard checks it is that call's.
+          sessionAction: (caller, action) => sdk.envoy.sessionAction(caller, action),
         },
         hasAccess: (userId) => sdk.bot.hasAccess(userId),
         send: (chatId, text, sendOptions) => sdk.telegram.send(chatId, text, sendOptions),
@@ -441,6 +450,39 @@ export function knowledgeExtension(
             input,
             caller,
           ),
+      });
+      sdk.tools.register({
+        name: "spam_block_report",
+        secretary: true,
+        description:
+          "Knowledge extension (load the teleclaude:extensions skill first), for the session " +
+          "holding the secretary role: reports the other side of one of the owner's secretary " +
+          "chats to Telegram as spam and blocks them, through the owner's own login (the envoy). " +
+          "report and block are both on by default; set one false to do only the other. The " +
+          "messages named are labelled spam as the owner's, and the sender's spam flag is settled " +
+          "as the owner's press would. Says what was done, why not when the owner's login can't, " +
+          "and when they were already blocked.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            chat_id: {
+              type: "number",
+              description: "The secretary chat: its other side's user id.",
+            },
+            message_ids: {
+              type: "array",
+              items: { type: "number" },
+              description: "Their messages in that chat to label spam (up to 100; optional).",
+            },
+            report: {
+              type: "boolean",
+              description: "Report them to Telegram as spam (default true).",
+            },
+            block: { type: "boolean", description: "Block them (default true)." },
+          },
+          required: ["chat_id"],
+        },
+        handle: (input, caller) => labels.sessionBlock(input, caller),
       });
       sdk.commands.telegram({
         name: "concerns",
