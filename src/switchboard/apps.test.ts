@@ -30,7 +30,7 @@ import { canSee } from "./app-events.js";
 import { AppFiles } from "./app-files.js";
 import { SDK_JS } from "./app-sdk.js";
 import type { AppRecord } from "./app-store.js";
-import { AppsHttp } from "./apps-http.js";
+import { AppsHttp, appReturnTo, withSignInFailure } from "./apps-http.js";
 import {
   type AppsDeps,
   AppsError,
@@ -3893,7 +3893,7 @@ describe("Log In with Telegram", () => {
     expect(response.headers.get("location")).toMatch(/^https:\/\/oauth\.telegram\.org\/auth\?/);
     const cookie = response.headers.get("set-cookie") as string;
     expect(cookie).toMatch(
-      /^tc_tgl_[A-Za-z0-9_-]{16}=[A-Za-z0-9_-]{43}; Path=\/tlc\/_tc\/auth\/telegram\/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/,
+      /^tc_tgl_[A-Za-z0-9_-]{16}=[A-Za-z0-9_-]{43}\.demo; Path=\/tlc\/_tc\/auth\/telegram\/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/,
     );
     expect((await fetch(`${h.base}/tlc/_tc/auth/telegram?app=nope`)).status).toBe(404);
   });
@@ -3985,6 +3985,172 @@ describe("Log In with Telegram", () => {
     expect(sessionOf(popup, "demo")).not.toBe("");
   });
 
+  it("keeps a return page's fragment, and refuses pages outside the app", () => {
+    const mount = "/tlc/apps/demo/";
+    expect(appReturnTo("/tlc/apps/demo/b.html", mount)).toBe("/tlc/apps/demo/b.html");
+    expect(appReturnTo("/tlc/apps/demo/#/board?x=1&y=2", mount)).toBe(
+      "/tlc/apps/demo/#/board?x=1&y=2",
+    );
+    // A fragment that isn't plain URL text is dropped; the page stays.
+    expect(appReturnTo('/tlc/apps/demo/#"><script>', mount)).toBe("/tlc/apps/demo/");
+    expect(appReturnTo(`/tlc/apps/demo/#${"a".repeat(1025)}`, mount)).toBe("/tlc/apps/demo/");
+    expect(appReturnTo("/tlc/apps/demo/#", mount)).toBe("/tlc/apps/demo/");
+    for (const away of [
+      "https://evil.test/",
+      "//evil.test/tlc/apps/demo/",
+      "/tlc/apps/other/",
+      "/tlc/apps/demox/",
+      "/tlc/apps/demo/../other/",
+      "/tlc/apps/demo/%2e%2e/other/",
+      "/tlc/apps/demo/b.html?next=https://evil.test/",
+      "#/tlc/apps/demo/",
+      "javascript:alert(1)//tlc/apps/demo/",
+      "/tlc/apps/demo\\..\\other/",
+    ]) {
+      expect(appReturnTo(away, mount)).toBeUndefined();
+    }
+    expect(appReturnTo(null, mount)).toBeUndefined();
+    expect(withSignInFailure("/tlc/apps/demo/", "denied")).toBe(
+      "/tlc/apps/demo/#telegram=failed:denied",
+    );
+    expect(withSignInFailure("/tlc/apps/demo/#view", "expired")).toBe(
+      "/tlc/apps/demo/#view&telegram=failed:expired",
+    );
+    expect(withSignInFailure("/tlc/apps/demo/#a&telegram=failed:denied&b", "browser")).toBe(
+      "/tlc/apps/demo/#a&b&telegram=failed:browser",
+    );
+  });
+
+  describe("refusals", () => {
+    const OWN_PAGE = {
+      "index.html": "app",
+      "b.html": "b",
+      "login.html": "<p>my login</p>",
+      "app.json": JSON.stringify({ "sign-in": { page: "login.html" } }),
+    };
+    const RETURN = `&return=${encodeURIComponent("/tlc/apps/own/b.html#view")}`;
+
+    /** Where a callback's page sends the browser (location.replace), if anywhere. */
+    async function goesTo(response: Response): Promise<string | undefined> {
+      const match = /location\.replace\(("[^"]*")\)/.exec(await response.text());
+      return match === null ? undefined : (JSON.parse(match[1] as string) as string);
+    }
+
+    async function apps(): Promise<void> {
+      await withLogin();
+      await publish(await folder("own", OWN_PAGE));
+      await publish(await folder("plain", { "index.html": "x", "b.html": "y" }));
+    }
+
+    /** Each refusal, for an app: the callback responses. */
+    async function refusals(app: string, returnTo: string) {
+      const denied = await signIn(app, STRANGER, returnTo);
+      // Telegram refused: anything else failing.
+      const declined = await start(`app=${app}${returnTo}`);
+      const failed = await fetch(`${h.base}${telegram.deny(declined.location)}`, {
+        headers: { cookie: declined.binding },
+        redirect: "manual",
+      });
+      // No cookie: another browser.
+      const foreign = await start(`app=${app}${returnTo}`);
+      const back = `${h.base}${telegram.approve(foreign.location, { id: OWNER })}`;
+      const browser = await fetch(back, { redirect: "manual" });
+      // The same flow again, now with its cookie: used up, the flow is gone.
+      const used = await fetch(back, { headers: { cookie: foreign.binding }, redirect: "manual" });
+      // Too late: the flow knows where it was going.
+      const late = await start(`app=${app}${returnTo}`);
+      h.clock.now += 11 * 60_000;
+      const expired = await fetch(`${h.base}${telegram.approve(late.location, { id: OWNER })}`, {
+        headers: { cookie: late.binding },
+        redirect: "manual",
+      });
+      return { denied, failed, browser, used, expired };
+    }
+
+    it("sends a redirect sign-in back to the app's own page with the code", async () => {
+      await apps();
+      const got = await refusals("own", RETURN);
+      expect(got.denied.status).toBe(403);
+      expect(sessionOf(got.denied, "own")).toBe("");
+      expect(await goesTo(got.denied)).toBe("/tlc/apps/own/b.html#view&telegram=failed:denied");
+      expect(got.failed.status).toBe(401);
+      expect(await goesTo(got.failed)).toBe("/tlc/apps/own/b.html#view&telegram=failed:failed");
+      expect(await goesTo(got.browser)).toBe("/tlc/apps/own/b.html#view&telegram=failed:browser");
+      // The flow is gone, so its return page with it: the app its cookie names.
+      expect(await goesTo(got.used)).toBe("/tlc/apps/own/#telegram=failed:expired");
+      expect(await goesTo(got.expired)).toBe("/tlc/apps/own/b.html#view&telegram=failed:expired");
+      // The app's own page shows there, with its 401.
+      const shown = await fetch(`${h.base}/tlc/apps/own/b.html`);
+      expect(shown.status).toBe(401);
+      expect(await shown.text()).toBe("<p>my login</p>");
+    });
+
+    it("comes back to the app's start page without a return page", async () => {
+      await apps();
+      expect(await goesTo(await signIn("own", STRANGER))).toBe(
+        "/tlc/apps/own/#telegram=failed:denied",
+      );
+      const away = await signIn("own", STRANGER, `&return=${encodeURIComponent("//evil.test/")}`);
+      expect(await goesTo(away)).toBe("/tlc/apps/own/#telegram=failed:denied");
+    });
+
+    it("keeps the switchboard's page for apps without their own, and when no app is known", async () => {
+      await apps();
+      const got = await refusals(
+        "plain",
+        `&return=${encodeURIComponent("/tlc/apps/plain/b.html")}`,
+      );
+      for (const [name, response] of Object.entries(got)) {
+        expect([name, await goesTo(response)]).toEqual([name, undefined]);
+      }
+      expect(got.denied.status).toBe(403);
+      // An unknown flow with no cookie: no app to go back to.
+      const lost = await fetch(
+        `${h.base}/tlc/_tc/auth/telegram/callback?state=${"a".repeat(43)}&code=x`,
+      );
+      expect(lost.status).toBe(401);
+      const text = await lost.text();
+      expect(text).toContain("expired or was already used");
+      expect(text).not.toContain("location.replace");
+      // A cookie naming an app that isn't there: the same.
+      const ghost = await fetch(
+        `${h.base}/tlc/_tc/auth/telegram/callback?state=${"b".repeat(43)}&code=x`,
+        { headers: { cookie: `tc_tgl_${"b".repeat(16)}=${"c".repeat(43)}.gone` } },
+      );
+      expect(await goesTo(ghost)).toBeUndefined();
+      const forged = await fetch(
+        `${h.base}/tlc/_tc/auth/telegram/callback?state=${"d".repeat(43)}&code=x`,
+        { headers: { cookie: `tc_tgl_${"d".repeat(16)}=x.</script><b>.p` } },
+      );
+      expect(await forged.text()).not.toMatch(/BroadcastChannel|<\/script><b>/);
+    });
+
+    it("has a popup post the code and close, for any app", async () => {
+      await apps();
+      for (const app of ["own", "plain"]) {
+        const denied = await signIn(app, STRANGER, "&popup=1");
+        expect(denied.status).toBe(403);
+        const body = await denied.text();
+        expect(body).toContain('new BroadcastChannel("tc-sign-in")');
+        expect(body).toContain(`{"app":"${app}","ok":false,"code":"denied","message":`);
+        expect(body).toContain("window.close()");
+        expect(body).not.toContain("location.replace");
+      }
+      // A flow that is gone: its cookie says it was a popup, and for which app.
+      const { location, binding } = await start("app=own&popup=1");
+      const back = `${h.base}${telegram.approve(location, { id: OWNER })}`;
+      await fetch(back);
+      const used = await (await fetch(back, { headers: { cookie: binding } })).text();
+      expect(used).toContain('{"app":"own","ok":false,"code":"expired"');
+      expect(used).toContain("window.close()");
+      const second = await start("app=plain&popup=1");
+      const browser = await (
+        await fetch(`${h.base}${telegram.approve(second.location, { id: OWNER })}`)
+      ).text();
+      expect(browser).toContain('{"app":"plain","ok":false,"code":"browser"');
+    });
+  });
+
   it("opens a sandboxed app as an entry link does: no cookie, the token in the fragment", async () => {
     await withLogin();
     await publish(
@@ -4073,6 +4239,7 @@ describe("Log In with Telegram", () => {
       await writeFile(file, SDK_JS);
       return (await import(file)) as {
         signIn: {
+          lastError?: string;
           methods(): Promise<{ telegram: boolean }>;
           telegram(options?: { popup?: boolean; returnTo?: string }): Promise<{ id: number }>;
         };
@@ -4080,12 +4247,27 @@ describe("Log In with Telegram", () => {
     }
 
     /** A page at a path: fetch goes to the harness with the page's cookies; where it went. */
-    function page(at: string, jar: string[]) {
+    function page(at: string, jar: string[], hash = "") {
       const realFetch = globalThis.fetch;
       const g = globalThis as Record<string, unknown>;
       const went: string[] = [];
       const opened: string[] = [];
-      g.location = { pathname: at, assign: (url: string) => went.push(url), reload: () => {} };
+      const replaced: string[] = [];
+      const here = {
+        pathname: at,
+        search: "",
+        hash,
+        assign: (url: string) => went.push(url),
+        reload: () => {},
+      };
+      g.location = here;
+      g.history = {
+        state: null,
+        replaceState: (_state: unknown, _title: string, url: string) => {
+          replaced.push(url);
+          here.hash = url.includes("#") ? url.slice(url.indexOf("#")) : "";
+        },
+      };
       g.window = {
         open: (url: string) => {
           opened.push(url);
@@ -4104,11 +4286,13 @@ describe("Log In with Telegram", () => {
       return {
         went,
         opened,
+        replaced,
         realFetch,
         restore: () => {
           globalThis.fetch = realFetch;
           delete g.location;
           delete g.window;
+          delete g.history;
         },
       };
     }
@@ -4215,6 +4399,79 @@ describe("Log In with Telegram", () => {
         expect(at.went[0]).toBe(
           `/tlc/_tc/auth/telegram?app=demo&return=${encodeURIComponent("/tlc/apps/demo/b.html")}`,
         );
+      } finally {
+        at.restore();
+      }
+    });
+
+    it("reads a refusal from the address at load and clears it, keeping the rest", async () => {
+      const cases: [string, string | undefined, string[]][] = [
+        ["#view&telegram=failed:denied&x=1", "denied", ["/tlc/apps/demo/#view&x=1"]],
+        ["#telegram=failed:expired", "expired", ["/tlc/apps/demo/"]],
+        ["#/board?a=1&telegram=failed:browser", "browser", ["/tlc/apps/demo/#/board?a=1"]],
+        ["#view", undefined, []],
+        ["", undefined, []],
+        ["#telegram=failed:DROP", undefined, []],
+      ];
+      for (const [index, [hash, code, replaced]] of cases.entries()) {
+        const at = page("/tlc/apps/demo/", [], hash);
+        try {
+          const sdk = await loadSdk(`last-error-${index}`);
+          expect([hash, sdk.signIn.lastError]).toEqual([hash, code]);
+          expect(at.replaced).toEqual(replaced);
+        } finally {
+          at.restore();
+        }
+      }
+    });
+
+    it("comes back to this page's view: its fragment goes with the return page", async () => {
+      await withLogin();
+      await publish(await folder("demo", { "index.html": "x" }));
+      const at = page("/tlc/apps/demo/b.html", [], "#view&telegram=failed:denied");
+      try {
+        const sdk = await loadSdk("return-hash");
+        void sdk.signIn.telegram();
+        await vi.waitFor(() => expect(at.went).toHaveLength(1));
+        const return_ = new URL(`https://x${at.went[0]}`).searchParams.get("return");
+        expect(return_).toBe("/tlc/apps/demo/b.html#view");
+        // The switchboard keeps it.
+        const started = await at.realFetch(`${h.base}${at.went[0]}`, { redirect: "manual" });
+        const binding = (started.headers.get("set-cookie") as string).split(";")[0] as string;
+        const back = await at.realFetch(
+          `${h.base}${telegram.approve(started.headers.get("location") as string, { id: OWNER })}`,
+          { headers: { cookie: binding } },
+        );
+        expect(await back.text()).toContain('location.replace("/tlc/apps/demo/b.html#view")');
+      } finally {
+        at.restore();
+      }
+    });
+
+    it("rejects a refused popup sign-in at once, with the reason", async () => {
+      await withLogin();
+      await publish(await folder("demo", { "index.html": "x" }));
+      const sdk = await loadSdk("popup-refused");
+      const at = page("/tlc/apps/demo/", []);
+      try {
+        const signedIn = sdk.signIn.telegram({ popup: true });
+        await vi.waitFor(() => expect(at.opened).toHaveLength(1));
+        const channel = new BroadcastChannel("tc-sign-in");
+        channel.postMessage({ app: "demo", ok: false, code: "denied", message: "You may not." });
+        channel.close();
+        await expect(signedIn).rejects.toMatchObject({
+          code: "unauthorized",
+          status: 401,
+          reason: "denied",
+          message: "You may not.",
+        });
+        // An older switchboard's post, without a code.
+        const again = sdk.signIn.telegram({ popup: true });
+        await vi.waitFor(() => expect(at.opened).toHaveLength(2));
+        const old = new BroadcastChannel("tc-sign-in");
+        old.postMessage({ app: "demo", ok: false, message: "no" });
+        old.close();
+        await expect(again).rejects.toMatchObject({ code: "unauthorized", reason: "failed" });
       } finally {
         at.restore();
       }

@@ -34,7 +34,7 @@ import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { AppLaunchChat, AppRecord } from "./app-store.js";
 import { bearerOf } from "./app-tokens.js";
 import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
-import { LOGIN_FLOW_TTL_MS } from "./telegram-login.js";
+import { LOGIN_FLOW_TTL_MS, type LoginTarget } from "./telegram-login.js";
 import { bodyProgress } from "./webhook-server.js";
 import { checkHandshake, handshakeResponse, refuseUpgrade } from "./websocket.js";
 
@@ -82,6 +82,14 @@ const TICKET = /^[A-Za-z0-9_-]{43}$/;
 const LOGIN_STATE = /^[A-Za-z0-9_-]{43}$/;
 /** The BroadcastChannel a popup sign-in tells the page that opened it on. */
 const SIGN_IN_CHANNEL = "tc-sign-in";
+/**
+ * A sign-in's `return` page may keep a fragment (an app routing by hash comes
+ * back to the same view): URL fragment characters only, nothing a page could
+ * read as markup, at most 1024 of them.
+ */
+const RETURN_FRAGMENT = /^[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]{1,1024}$/;
+/** Why a Telegram sign-in was refused, as an app's own sign-in page is told (`#telegram=failed:<code>`). */
+export type TelegramSignInFailure = "denied" | "expired" | "browser" | "failed";
 
 interface Person {
   userId?: number;
@@ -424,25 +432,20 @@ export class AppsHttp {
       page(res, 429, `Too many sign-ins; try again in ${wait} s.`, { "retry-after": String(wait) });
       return;
     }
-    const mount = `${this.#apps.basePath}${app.mount}`;
-    const asked = query.get("return");
-    const returnTo =
-      asked?.startsWith(mount) &&
-      REQUEST_PATH.test(asked) &&
-      !asked.split("/").some((part) => part === "." || part === "..")
-        ? asked
-        : undefined;
+    const returnTo = appReturnTo(query.get("return"), `${this.#apps.basePath}${app.mount}`);
     const popup = query.get("popup") === "1" && app.spec.isolation !== "sandbox";
     const started = login.start({
       app: app.id,
       ...(returnTo !== undefined && { returnTo }),
       popup,
     });
+    // The cookie also names the app and the mode, for a callback whose flow is
+    // gone (used, expired, or the switchboard restarted) to still answer there.
     res.writeHead(302, {
       location: started.url,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
-      "set-cookie": `${loginCookie(started.state)}=${started.binding}; Path=${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram/callback; Max-Age=${Math.floor(LOGIN_FLOW_TTL_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`,
+      "set-cookie": `${loginCookie(started.state)}=${started.binding}.${app.id}${popup ? ".p" : ""}; Path=${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram/callback; Max-Age=${Math.floor(LOGIN_FLOW_TTL_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`,
     });
     res.end();
   }
@@ -453,8 +456,11 @@ export class AppsHttp {
    * this browser (its cookie); the code is exchanged and the ID token checked
    * (telegram-login.ts); access is decided as for an entry link. A small page
    * then sets the app session (as `enter` does) and goes to the app, or, for a
-   * popup, tells the page that opened it and closes. Codes, tokens and the
-   * client secret are never logged.
+   * popup, tells the page that opened it and closes. A refusal is told the
+   * same way: a popup posts its code and closes; a redirect to an app with its
+   * own sign-in page goes back to that page with `#telegram=failed:<code>`
+   * (refusedTo); otherwise the switchboard's own page says why. Codes, tokens
+   * and the client secret are never logged.
    */
   async #telegramLoginCallback(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const login = this.#apps.telegramLogin;
@@ -479,34 +485,49 @@ export class AppsHttp {
     }
     const cookieName = loginCookie(state);
     const clear = `${cookieName}=; Path=${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+    // `<binding>.<app>[.p]` (see the start); older cookies are the binding alone.
+    const [binding, hintApp, hintMode] = (cookie(req, cookieName) ?? "").split(".");
     const finished = await login.finish({
       state,
       code: query.get("code") ?? undefined,
       error: query.get("error") ?? undefined,
-      binding: cookie(req, cookieName),
+      binding: binding === "" ? undefined : binding,
     });
     if (!finished.ok) {
       this.#apps.events.info("apps.telegram_login_refused", "a Telegram sign-in was refused", {
         ...(finished.target !== undefined && { app: finished.target.app }),
         reason: finished.reason,
       });
-      const message =
+      const failure: TelegramSignInFailure =
         finished.reason === "another browser"
-          ? "This sign-in was started in another browser, or the browser didn't keep its cookie. Start signing in again."
+          ? "browser"
           : finished.reason === "unknown or used state" || finished.reason === "expired"
+            ? "expired"
+            : "failed";
+      const message =
+        failure === "browser"
+          ? "This sign-in was started in another browser, or the browser didn't keep its cookie. Start signing in again."
+          : failure === "expired"
             ? "This sign-in has expired or was already used. Start signing in again."
             : "Signing in with Telegram failed. Start signing in again.";
-      this.#signInPage(res, 401, { message, clear, popup: finished.target?.popup === true });
+      // The flow's own target; when the flow is gone, the app and mode its
+      // cookie names (taken only when it names a live app).
+      const hinted = this.#apps.live().find((one) => one.id === hintApp);
+      const target: Partial<LoginTarget> = finished.target ?? {
+        ...(hinted !== undefined && { app: hinted.id }),
+        popup: hintMode === "p",
+      };
+      this.#refuseSignIn(res, 401, { message, clear, failure, ...target });
       return;
     }
     const { target, user } = finished;
     const outcome = await this.#apps.signInWithTelegram(target.app, user);
     if ("status" in outcome) {
-      this.#signInPage(res, outcome.status, {
+      this.#refuseSignIn(res, outcome.status, {
         message: outcome.message,
         clear,
-        popup: target.popup,
-        app: target.app,
+        failure: outcome.status === 403 ? "denied" : "failed",
+        ...target,
       });
       return;
     }
@@ -531,6 +552,53 @@ export class AppsHttp {
   }
 
   /**
+   * A refused Telegram sign-in's answer. A popup posts the failure's code to
+   * the page that opened it and closes; a redirect to an app with its own
+   * sign-in page goes back there (refusedTo); anything else gets the
+   * switchboard's page with the message.
+   */
+  #refuseSignIn(
+    res: ServerResponse,
+    status: number,
+    options: Partial<LoginTarget> & {
+      message: string;
+      clear: string;
+      failure: TelegramSignInFailure;
+    },
+  ): void {
+    const { message, clear, failure, app, popup, returnTo } = options;
+    if (popup === true && app !== undefined) {
+      this.#signInPage(res, status, { message, clear, popup: true, app, failure });
+      return;
+    }
+    const to = popup === true ? undefined : this.#refusedTo(app, returnTo, failure);
+    this.#signInPage(res, status, { message, clear, ...(to !== undefined && { to }) });
+  }
+
+  /**
+   * Where a refused redirect sign-in goes back to: for a live app with its own
+   * sign-in page, the sign-in's `return` page (else the app's mount) with
+   * `telegram=failed:<code>` added to its fragment; undefined for any other app
+   * (the switchboard's page says why).
+   */
+  #refusedTo(
+    appId: string | undefined,
+    returnTo: string | undefined,
+    failure: TelegramSignInFailure,
+  ): string | undefined {
+    const app = appId === undefined ? undefined : this.#apps.live().find((one) => one.id === appId);
+    if (
+      app === undefined ||
+      app.spec.signIn?.page === undefined ||
+      app.spec.isolation === "sandbox"
+    ) {
+      return undefined;
+    }
+    const mount = `${this.#apps.basePath}${app.mount}`;
+    return withSignInFailure(appReturnTo(returnTo, mount) ?? mount, failure);
+  }
+
+  /**
    * The callback's answer: a small page that sets the cookies, then goes on
    * (`to`, with location.replace, so the callback's address leaves the
    * history) or, for a popup, tells the page that opened it over a
@@ -547,14 +615,23 @@ export class AppsHttp {
       popup?: boolean;
       app?: string;
       ok?: boolean;
+      failure?: TelegramSignInFailure;
       session?: string;
     },
   ): void {
     const nonce = randomBytes(16).toString("base64");
+    const told = {
+      app: options.app,
+      ok: options.ok === true,
+      ...(options.ok !== true && {
+        code: options.failure ?? "failed",
+        message: options.message,
+      }),
+    };
     const script = options.popup
       ? `try{var c=new BroadcastChannel(${JSON.stringify(SIGN_IN_CHANNEL)});` +
-        `c.postMessage(${JSON.stringify({ app: options.app, ok: options.ok === true, ...(options.ok !== true && { message: options.message }) })});c.close();}catch(e){}` +
-        (options.ok === true ? "setTimeout(function(){window.close();},100);" : "")
+        `c.postMessage(${JSON.stringify(told)});c.close();}catch(e){}` +
+        "setTimeout(function(){window.close();},100);"
       : options.to !== undefined
         ? `location.replace(${JSON.stringify(options.to)});`
         : "";
@@ -1851,6 +1928,40 @@ async function readJson(
   } catch {
     return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
   }
+}
+
+/**
+ * A sign-in's `return` page, when it is a page of the app at `mount` (no `.`
+ * or `..` segments, no other site); its fragment is kept when it is plain URL
+ * fragment text (RETURN_FRAGMENT), else dropped.
+ */
+export function appReturnTo(asked: string | null | undefined, mount: string): string | undefined {
+  if (asked === null || asked === undefined) {
+    return undefined;
+  }
+  const hashAt = asked.indexOf("#");
+  const pathPart = hashAt < 0 ? asked : asked.slice(0, hashAt);
+  const fragment = hashAt < 0 ? "" : asked.slice(hashAt + 1);
+  if (
+    !pathPart.startsWith(mount) ||
+    !REQUEST_PATH.test(pathPart) ||
+    pathPart.split("/").some((part) => part === "." || part === "..")
+  ) {
+    return undefined;
+  }
+  return RETURN_FRAGMENT.test(fragment) ? `${pathPart}#${fragment}` : pathPart;
+}
+
+/**
+ * A page address with `telegram=failed:<code>` in its fragment, after what the
+ * fragment held (`#view&telegram=failed:denied`), in place of an earlier one.
+ */
+export function withSignInFailure(to: string, failure: TelegramSignInFailure): string {
+  const hashAt = to.indexOf("#");
+  const base = hashAt < 0 ? to : to.slice(0, hashAt);
+  const kept = hashAt < 0 ? [] : to.slice(hashAt + 1).split("&");
+  const parts = kept.filter((part) => part !== "" && !part.startsWith("telegram=failed:"));
+  return `${base}#${[...parts, `telegram=failed:${failure}`].join("&")}`;
 }
 
 /** The cookie binding a "Log In with Telegram" flow to its browser, named by its state. */
