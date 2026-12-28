@@ -300,14 +300,25 @@ LLM turns are seconds to minutes between tool calls, not tens of minutes, so the
    exactly there. It is not a cut turn: no "go on?" offer, and the turn's progress line ends
    "↻ paused for a restart of the runner: goes on after it". The held call travels in the state
    file as the first message of the queue, ahead of the owner's, and goes to claude by itself once
-   it is up. Background commands and agents that stopped with claude are named in that message, as
-   when a cut turn goes on.
+   it is up. Background work a stop's timeout cut is named in that message, as when a cut turn
+   goes on.
 3. **A turn that ends before another tool call** is the edge itself: claude's input closes at the
    turn's end, as it did before.
-4. **Every session stops at its own edge**, and the runner restarts (or exits) once all have. A
+4. **Background work holds the edge.** While a command run in the background, a background agent
+   or a monitor still runs (the session's own, or its subagents'), the session is not at its edge,
+   at a turn's end or at a held call alike: those end with claude. The runner reads what runs from
+   Claude Code's `background_tasks_changed` (the whole list, each time it changes; a
+   `task_notification` or a `task_updated` to an end state takes a task off it), and the edge
+   comes once the list is empty. Meanwhile no turn starts and the owner's messages wait, as above;
+   a background agent's own tool calls run (they are never held). A restart waits for it as long as
+   it takes; a stop's timeout cuts it, as it cuts a turn. When the last task ends claude usually
+   starts a turn of its own on its notice: claude finishes that turn after its input closes
+   (measured with Claude Code 2.1.341: on end of input it waits for its background tasks and runs
+   their notices before it exits), within the stop timeout the supervisor gives a closed input.
+5. **Every session stops at its own edge**, and the runner restarts (or exits) once all have. A
    session whose claude isn't running (stopped by the owner, waiting out a back-off) is at its
    edge already; its claude isn't started again in this run.
-5. **A stop is bounded by the stop timeout** (`--stop-timeout`, 60 s by default). When it passes
+6. **A stop is bounded by the stop timeout** (`--stop-timeout`, 60 s by default). When it passes
    with a session still short of its edge (a single long tool call, a question waiting for the
    owner), claude is ended and the turn is cut as before: the owner is offered to go on with it
    at the next start. The log says which happened: "every session stopped at its edge: no turn was
@@ -318,11 +329,20 @@ LLM turns are seconds to minutes between tool calls, not tens of minutes, so the
 
 What still keeps a session from its edge is what kept it from being idle before: a turn that runs,
 a question or permission request waiting for the owner, a wait to go on after an API error, a
-usage-limit pause. An undecided cut-turn offer no longer does: it is in the state file, and the
-next run asks again. **Background work** (`run_in_background` commands, background agents, which
-outlive the turn that started them) doesn't hold a restart back either, as before: it stops with
-claude. After a held call its lines are named to the session to start again what it still needs;
-after a restart at a turn's end they are forgotten, as when claude exits with no turn cut.
+usage-limit pause, and now background work (4 above). An undecided cut-turn offer no longer
+does: it is in the state file, and the next run asks again. Background work a stop's timeout cut is
+named to the session after a held call, to start again what it still needs; after a restart at a
+turn's end it is forgotten, as when claude exits with no turn cut.
+
+**Background agents hold no turn.** A subagent run in the background (`run_in_background` on the
+Agent call, or one continued with SendMessage) goes on after the main thread's `result`: its
+messages and tool calls come with its `parent_tool_use_id`, between turns. They are part of the
+turn that runs, if one does, and start none: no `result` ever comes for them, so a turn opened on
+them would hold the session (and the owner's queue) until the next turn of claude's own ended it,
+and for good once an interrupt stopped the subagent and no such turn came. The owner's next message
+goes to claude at once, as when nothing runs. `/stop` (or a stall notice's ⏹) with no turn running
+but background work running interrupts claude, which stops its background tasks (measured:
+`task_updated` to `killed` for each, then the interrupt's answer, and no `result`).
 
 **How a tool call is held.** Claude Code: the runner registers a PreToolUse hook with the stream-json
 `initialize` request (`hooks: {PreToolUse: [{matcher: ".*", hookCallbackIds: ["teleclaude-gate"]}]}`;
@@ -385,6 +405,9 @@ while a turn runs the runner looks at:
   counts as that call's stall.
 - **A background command** (Bash with `run_in_background`), between turns too: after
   `background` (default 30 m) the runner checks whether it still runs.
+- **A background agent**, between turns too, while Claude Code says background work runs: its
+  tool calls and its silence as a subagent's; the main thread's own silence between turns is no
+  stall. Its notice's ⏹ stops the background work when no turn runs.
 - **A model call** the runner makes for a switchboard (a picture for any session or app of the
   bot), between turns too: aged as a tool call, after `tool`, until its answer is out; its notice,
   in the topic of the session whose link carried the call, offers **✖ Cancel**, which ends the

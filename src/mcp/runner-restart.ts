@@ -38,7 +38,7 @@ export const RUNNER_RESTART_DEFINITION: Pick<McpTool, "name" | "description" | "
         type: "string",
         enum: ["idle", "now"],
         description:
-          "idle (default): at every session's edge (the end of its turn, or its next tool call, made again after the restart); now: at once, cutting any running turn.",
+          "idle (default): at every session's edge (the end of its turn, or its next tool call, made again after the restart), once its background commands and agents ended; now: at once, cutting any running turn.",
       },
       bot: {
         type: "string",

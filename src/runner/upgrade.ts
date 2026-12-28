@@ -186,7 +186,7 @@ export class RunnerRestart {
       return "now";
     }
     this.#deps.log(
-      `${by} asked for a restart: at every session's edge (its turn's end or its next tool call)`,
+      `${by} asked for a restart: at every session's edge (its turn's end or its next tool call, once its background work ended)`,
     );
     return "later";
   }

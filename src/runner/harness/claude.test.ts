@@ -218,7 +218,11 @@ describe("ClaudeConnection.events", () => {
         is_backgrounded: true,
       }),
     ).toEqual([
-      { type: "note", kind: "other", task: { state: "started", id: "t1", toolUseId: "toolu_1" } },
+      {
+        type: "note",
+        kind: "other",
+        task: { state: "started", id: "t1", toolUseId: "toolu_1", background: true },
+      },
     ]);
     expect(
       claude.events({
@@ -255,6 +259,20 @@ describe("ClaudeConnection.events", () => {
     ).toEqual([{ type: "note", kind: "other" }]);
     expect(claude.events({ ...base, subtype: "task_progress", task_id: "t1" })).toEqual([
       { type: "note", kind: "other" },
+    ]);
+    // The whole list of the background work that runs now.
+    expect(
+      claude.events({
+        ...base,
+        subtype: "background_tasks_changed",
+        tasks: [
+          { task_id: "a1", task_type: "local_agent" },
+          { task_id: "b2", task_type: "local_bash" },
+        ],
+      }),
+    ).toEqual([{ type: "note", kind: "other", background: ["a1", "b2"] }]);
+    expect(claude.events({ ...base, subtype: "background_tasks_changed", tasks: [] })).toEqual([
+      { type: "note", kind: "other", background: [] },
     ]);
   });
 

@@ -4249,3 +4249,166 @@ describe("Conversation at a restart's edge", () => {
     expect(edges).toEqual(["turn"]);
   });
 });
+
+describe("Conversation: subagents run in the background", () => {
+  const system = (subtype: string, extra: Record<string, unknown> = {}) => ({
+    type: "system",
+    subtype,
+    session_id: "s",
+    uuid: "u",
+    ...extra,
+  });
+  const running = (...ids: string[]) =>
+    system("background_tasks_changed", { tasks: ids.map((task_id) => ({ task_id })) });
+  const started = (task: string, call: string) =>
+    system("task_started", { task_id: task, tool_use_id: call, is_backgrounded: true });
+  const notified = (task: string, call: string) =>
+    system("task_notification", { task_id: task, tool_use_id: call, status: "completed" });
+  /** A subagent's call's result, under the call that started it. */
+  const subResult = (parent: string, id: string) => ({
+    type: "user",
+    parent_tool_use_id: parent,
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+  });
+
+  /** The owner's turn starts a background subagent and ends; the subagent works on. */
+  async function backgroundAgent(made: ReturnType<typeof gated>) {
+    const { conversation, start } = made;
+    start();
+    await conversation.onOwnerMessage(owner("research"));
+    const input = { description: "Survey", prompt: "p", run_in_background: true };
+    feed(conversation, assistant(tool("Agent", input, "a1")));
+    feed(conversation, gateCall("g1", "Agent", input, "a1"));
+    feed(conversation, running("ta"));
+    feed(conversation, started("ta", "a1"));
+    feed(conversation, toolResult("a1"));
+    feed(conversation, assistant(text("Started.")));
+    feed(conversation, result());
+    // After the turn's end: the subagent's own calls and text.
+    feed(conversation, sub("a1", tool("Bash", { command: "pnpm test" }, "s1")));
+    feed(conversation, gateCall("g2", "Bash", { command: "pnpm test" }, "s1", "agent-1"));
+    feed(conversation, subResult("a1", "s1"));
+    feed(conversation, sub("a1", text("Tests pass.")));
+    feed(conversation, sub("a1", tool("Bash", { command: "sleep 600" }, "s2")));
+    await conversation.settled();
+  }
+
+  it("opens no turn for its work after the turn's end: the owner's next message goes at once", async () => {
+    const made = gated();
+    const { out, conversation, written } = made;
+    await backgroundAgent(made);
+    expect(conversation.busy).toBe(false);
+    expect(conversation.backgroundRunning).toBe(true);
+    // No progress line of its own (the "🤖 an agent · 57 tools" of a turn that never ends).
+    expect(out.sent.some((sent) => sent.text.includes("an agent"))).toBe(false);
+    expect(out.sent.some((sent) => sent.text.includes("Tests pass."))).toBe(false);
+    await conversation.onOwnerMessage(owner("Carry on"));
+    expect(written().at(-1)).toBe("Carry on");
+    expect(conversation.queued).toBe(0);
+  });
+
+  it("is stopped by /stop with no turn running, and nothing waits for a turn's end", async () => {
+    const made = gated();
+    const { out, stdin, conversation, written } = made;
+    await backgroundAgent(made);
+    await conversation.onOwnerMessage(owner("/stop", { command: { name: "stop", args: "" } }));
+    await conversation.settled();
+    expect(stdin.at(-1)).toBe(interruptLine("teleclaude-stop-1"));
+    expect(out.sent.at(-1)?.text).toBe("Stopping the background work.");
+    // claude kills its background tasks; no `result` comes for them.
+    feed(conversation, system("task_updated", { task_id: "ta", patch: { status: "killed" } }));
+    feed(conversation, running());
+    expect(conversation.busy).toBe(false);
+    expect(conversation.backgroundRunning).toBe(false);
+    await conversation.onOwnerMessage(owner("Carry on"));
+    expect(written().at(-1)).toBe("Carry on");
+  });
+
+  it("holds a restart's edge until its task ends; the owner's messages wait meanwhile", async () => {
+    const made = gated();
+    const { edges, saved, conversation, written } = made;
+    await backgroundAgent(made);
+    conversation.drain();
+    // No turn runs, but ending claude now would end the subagent with it.
+    expect(edges).toEqual([]);
+    await conversation.onOwnerMessage(owner("later"));
+    expect(written()).not.toContain("later");
+    // The subagent's calls still run.
+    feed(conversation, subResult("a1", "s2"));
+    feed(conversation, sub("a1", text("Done.")));
+    expect(edges).toEqual([]);
+    feed(conversation, system("task_updated", { task_id: "ta", patch: { status: "completed" } }));
+    feed(conversation, notified("ta", "a1"));
+    feed(conversation, running());
+    expect(edges).toEqual(["turn"]);
+    expect(conversation.endHow).toBe("input");
+    conversation.detach();
+    expect(saved.at(-1)?.queue).toEqual(["later"]);
+  });
+
+  it("holds a held call's edge for background commands too", async () => {
+    const { edges, conversation, start } = gated();
+    start();
+    await conversation.onOwnerMessage(owner("build"));
+    const build = { command: "pnpm build", description: "Build", run_in_background: true };
+    feed(conversation, assistant(tool("Bash", build, "b1")));
+    feed(conversation, gateCall("g1", "Bash", build, "b1"));
+    feed(conversation, running("tb"));
+    feed(conversation, toolResult("b1"));
+    conversation.drain();
+    feed(conversation, assistant(tool("Read", { file_path: "log" }, "r1")));
+    feed(conversation, gateCall("g2", "Read", { file_path: "log" }, "r1"));
+    expect(edges).toEqual([]);
+    feed(conversation, notified("tb", "b1"));
+    expect(edges).toEqual(["tool"]);
+  });
+});
+
+describe("Conversation stall checks of subagents run in the background", () => {
+  const SETTINGS = {
+    model: 2 * 60_000,
+    tool: 10 * 60_000,
+    quick: 2 * 60_000,
+    background: 30 * 60_000,
+  };
+
+  it("reports a background subagent's stalled call between turns; its Stop stops the background work", async () => {
+    const out = new FakeOut();
+    const clock = new Clock();
+    const stdin: string[] = [];
+    const conversation = new Conversation(
+      { out, now: () => clock.now, setTimer: clock.setTimer, log: () => {}, debug: () => {} },
+      { progress: "line", stall: SETTINGS },
+    );
+    attachClaude(conversation, (line) => stdin.push(line), { connecting: false, pid: 4242 });
+    const tick = async (ms: number) => {
+      for (let left = ms; left > 0; left -= STALL_CHECK_MS) {
+        clock.advance(Math.min(STALL_CHECK_MS, left));
+        await conversation.settled();
+      }
+    };
+    await conversation.onOwnerMessage(owner("research"));
+    const input = { description: "Survey", prompt: "p", run_in_background: true };
+    feed(conversation, assistant(tool("Agent", input, "a1")));
+    feed(conversation, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [{ task_id: "ta" }],
+    });
+    feed(conversation, toolResult("a1"));
+    feed(conversation, assistant(text("Started.")));
+    feed(conversation, result());
+    feed(conversation, sub("a1", tool("Bash", { command: "pnpm test" }, "s1")));
+    // The main thread is quiet between turns: no stall of the model's.
+    await tick(SETTINGS.model + STALL_CHECK_MS);
+    const notices = () => out.sent.filter((sent) => sent.text.startsWith("⏳"));
+    expect(notices()).toEqual([]);
+    await tick(SETTINGS.tool);
+    const [notice] = notices();
+    expect(notice).toBeDefined();
+    conversation.onButtonPress(press(notice?.id ?? 0, "stall:1:stop"));
+    await conversation.settled();
+    expect(stdin.at(-1)).toBe(interruptLine("teleclaude-stop-1"));
+    expect(out.edits.at(-1)?.text).toBe("⏹ Stopping the background work.");
+  });
+});

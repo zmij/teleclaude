@@ -3,7 +3,9 @@
  * no output for a while, a tool call with no result for a while, a subagent
  * that shows nothing, a background command that keeps running, or a model
  * job of the session (an image job) that runs on in the switchboard after
- * its tool returned, aged as a tool call, between turns too. The
+ * its tool returned, aged as a tool call, between turns too. A subagent run in the
+ * background and its calls are watched past the end of the turn that started it,
+ * while the harness says background work runs. The
  * tracker only keeps times and decides, on the harness's neutral events (a
  * call's pace and command come from the harness's adapter); the conversation
  * tells the owner and acts on their choice.
@@ -81,6 +83,11 @@ export class StallTracker {
   readonly #settings: StallSettings;
   /** Calls of the running turn without a result, by id. */
   readonly #calls = new Map<string, ToolCall>();
+  /**
+   * Subagents run in the background (their Agent call's result came at once), by the call's
+   * id, until the harness says their task ended.
+   */
+  readonly #agents = new Map<string, ToolCall>();
   /** Background commands the session started, until they are found gone. */
   readonly #background = new Map<string, Background>();
   /** The session's model jobs running in a switchboard, by their stall key. */
@@ -106,7 +113,7 @@ export class StallTracker {
   activity(now: number, parent?: string): void {
     this.#activeAt = now;
     if (parent !== undefined) {
-      const agent = this.#calls.get(parent);
+      const agent = this.#calls.get(parent) ?? this.#agents.get(parent);
       if (agent !== undefined) {
         agent.activeAt = now;
       }
@@ -153,6 +160,10 @@ export class StallTracker {
     const call = this.#calls.get(id);
     this.#calls.delete(id);
     this.activity(now);
+    if (call?.background === true && call.pace === "agent") {
+      // Its subagent works on past the call's result: watched until its task ends.
+      this.#agents.set(id, { ...call, activeAt: now });
+    }
     if (call?.background === true && call.command !== undefined) {
       this.#background.set(`bg:${id}`, {
         key: `bg:${id}`,
@@ -209,9 +220,19 @@ export class StallTracker {
     }
   }
 
-  /** The turn ended: its calls are over (background commands and jobs stay). */
+  /**
+   * The turn ended: its calls are over (background commands and jobs stay, and so do the calls
+   * of subagents that run in the background: those whose Agent call is not the turn's).
+   */
   turnEnded(): void {
-    this.#calls.clear();
+    const foreground = new Set(
+      [...this.#calls.values()].filter((call) => call.pace === "agent").map((call) => call.id),
+    );
+    for (const [id, call] of this.#calls) {
+      if (call.parent === undefined || foreground.has(call.parent)) {
+        this.#calls.delete(id);
+      }
+    }
     this.#pausedAt = undefined;
     for (const key of this.#waived) {
       if (!key.startsWith("bg:") && !key.startsWith("job:")) {
@@ -226,10 +247,21 @@ export class StallTracker {
    */
   reset(): void {
     this.#calls.clear();
+    this.#agents.clear();
     this.#background.clear();
     this.#reported.clear();
     this.#waived.clear();
     this.#pausedAt = undefined;
+  }
+
+  /** A subagent run in the background ended (its task, by the call that started it). */
+  agentGone(id: string): void {
+    this.#agents.delete(id);
+    for (const [key, call] of this.#calls) {
+      if (call.parent === id) {
+        this.#calls.delete(key);
+      }
+    }
   }
 
   /** A background command was found gone (or killed). */
@@ -269,9 +301,12 @@ export class StallTracker {
     return this.#background.size;
   }
 
-  /** Whether anything could stall: a turn runs, or background commands or jobs are watched. */
-  watching(turnRunning: boolean): boolean {
-    return turnRunning || this.#background.size > 0 || this.#jobs.size > 0;
+  /**
+   * Whether anything could stall: a turn runs, background work runs (`backgroundWork`: the
+   * harness says so), or background commands or jobs are watched.
+   */
+  watching(turnRunning: boolean, backgroundWork = false): boolean {
+    return turnRunning || backgroundWork || this.#background.size > 0 || this.#jobs.size > 0;
   }
 
   /** Background commands past their threshold, to check whether they still run. */
@@ -304,12 +339,17 @@ export class StallTracker {
   /**
    * The stalls of the running turn: the ones that started now (to tell the
    * owner), and the ones reported before that no longer hold (to say so).
-   * `running`: a turn of the owner's runs.
+   * `running`: a turn of the owner's runs; `backgroundWork`: background work runs (its
+   * subagents are checked, turn or none).
    */
-  check(now: number, running: boolean): { started: Stall[]; ended: Stall[] } {
+  check(
+    now: number,
+    running: boolean,
+    backgroundWork = false,
+  ): { started: Stall[]; ended: Stall[] } {
     const current = new Map<string, Stall>();
-    if (running && this.#pausedAt === undefined) {
-      for (const stall of this.#current(now)) {
+    if ((running || backgroundWork) && this.#pausedAt === undefined) {
+      for (const stall of this.#current(now, running)) {
         current.set(stall.key, stall);
       }
     }
@@ -353,13 +393,23 @@ export class StallTracker {
     return [...this.#reported.values()].sort((a, b) => a.since - b.since);
   }
 
-  /** What stalls now, reported or not. */
-  #current(now: number): Stall[] {
+  /**
+   * What stalls now, reported or not: the turn's (`turn`: one runs) and the background
+   * subagents'.
+   */
+  #current(now: number, turn: boolean): Stall[] {
     const out: Stall[] = [];
     const s = this.#settings;
-    const agents = [...this.#calls.values()].filter((call) => call.pace === "agent");
+    const agents = [
+      ...(turn ? [...this.#calls.values()].filter((call) => call.pace === "agent") : []),
+      ...this.#agents.values(),
+    ];
     for (const call of this.#calls.values()) {
       if (call.pace === "agent" || call.background) {
+        continue;
+      }
+      if (!turn && call.parent === undefined) {
+        // Between turns only the background subagents' calls run.
         continue;
       }
       const limit = call.pace === "quick" ? s.quick : s.tool;
@@ -391,7 +441,7 @@ export class StallTracker {
     const mainBusy = [...this.#calls.values()].some(
       (call) => call.parent === undefined && !call.background,
     );
-    if (!mainBusy && now - this.#activeAt >= s.model) {
+    if (turn && !mainBusy && now - this.#activeAt >= s.model) {
       // A new quiet spell is a new stall: waiting out one doesn't waive the next.
       out.push({ kind: "model", key: `model:${this.#activeAt}`, since: this.#activeAt });
     }

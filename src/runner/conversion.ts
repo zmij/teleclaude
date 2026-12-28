@@ -783,6 +783,12 @@ export class Conversation {
   #background: { line: string; id?: string }[] = [];
   /** The harness's background tasks by their ids: the tool calls that started them. */
   readonly #tasks = new Map<string, string>();
+  /**
+   * The harness's background work that runs now (commands, subagents, monitors), by its tasks'
+   * ids: it goes on past the turn that started it, holds no turn of its own, and a restart of
+   * the runner waits for it.
+   */
+  readonly #backgroundWork = new Set<string>();
   /** The runner is stopping: nothing more goes to claude. */
   #holding = false;
   /**
@@ -992,8 +998,10 @@ export class Conversation {
    * from now on no turn starts and nothing more goes to claude (what waits stays queued, in the
    * state file, for the next run), and the session's next main-thread tool call is held before
    * it runs. Once the session is at its edge, the turn's end or a held call with nothing else of
-   * the turn running, `onEdge` is told, and the caller ends claude there. A subagent's calls
-   * run on: the call that started it still runs.
+   * the turn running, and no background work running (commands and subagents run in the
+   * background end with claude: they are waited for, however long they take), `onEdge` is told,
+   * and the caller ends claude there. A subagent's calls run on: the call that started it still
+   * runs, or it runs in the background.
    */
   drain(): void {
     if (this.#draining) {
@@ -1002,8 +1010,8 @@ export class Conversation {
     this.#draining = true;
     this.#deps.log(
       this.#session?.gatesTools === true
-        ? "the runner restarts or stops: no new turn; ending claude at the turn's end or its next tool call"
-        : "the runner restarts or stops: no new turn; ending claude at the turn's end",
+        ? "the runner restarts or stops: no new turn; ending claude at the turn's end or its next tool call, once no background work runs"
+        : "the runner restarts or stops: no new turn; ending claude at the turn's end, once no background work runs",
     );
     this.#checkEdge();
   }
@@ -1016,11 +1024,15 @@ export class Conversation {
   /**
    * Where the session stands for a restart: `turn` when no turn runs and nothing waits for the
    * owner (or no claude runs), `tool` when a tool call is held and none of the turn's calls
-   * still runs, undefined while the turn goes on.
+   * still runs, undefined while the turn goes on or background work runs.
    */
   get edge(): "turn" | "tool" | undefined {
     if (this.#session === undefined) {
       return "turn";
+    }
+    if (this.#backgroundWork.size > 0) {
+      // Background commands and subagents would end with claude: the restart waits for them.
+      return undefined;
     }
     if (this.#held.length > 0) {
       return this.#running.size === 0 ? "tool" : undefined;
@@ -1102,7 +1114,7 @@ export class Conversation {
    * know (they watch them only while they are on).
    */
   get backgroundRunning(): boolean {
-    return (this.#stall?.backgroundCount ?? 0) > 0;
+    return (this.#stall?.backgroundCount ?? 0) > 0 || this.#backgroundWork.size > 0;
   }
 
   /**
@@ -1238,6 +1250,7 @@ export class Conversation {
       this.#cut === undefined ? [] : this.#background.map(({ line }) => ({ line }));
     // The next process's tasks are its own; those it finds left over it reports by their ids.
     this.#tasks.clear();
+    this.#backgroundWork.clear();
     // An offer that was out goes again to the next process.
     this.#offer = undefined;
     this.#inflight = undefined;
@@ -1309,8 +1322,8 @@ export class Conversation {
         this.#onModelSet(event);
         return;
       case "note":
-        if (event.task !== undefined) {
-          this.#onTask(event.task);
+        if (event.background !== undefined || event.task !== undefined) {
+          this.#onBackground(event.background, event.task);
         }
         break;
       case "limits": {
@@ -1350,9 +1363,16 @@ export class Conversation {
     const agent = "agent" in event ? event.agent : undefined;
     // Anything from the harness shows it (or one of its subagents) is alive.
     this.#stall?.activity(this.#deps.now(), agent);
+    // A subagent's output is part of the turn that runs, and starts none: one run in the
+    // background goes on past the end of the turn that started it (its work is background
+    // work, #backgroundWork), and no `result` comes for it.
+    const turnOf = (): Turn | undefined => (agent === undefined ? this.#startTurn() : this.#turn);
     switch (event.type) {
       case "delta": {
-        const turn = this.#startTurn();
+        const turn = turnOf();
+        if (turn === undefined) {
+          return;
+        }
         if (agent === undefined && event.text !== undefined && !turn.muted) {
           turn.streamText += event.text;
           this.#scheduleDraft(turn);
@@ -1360,8 +1380,8 @@ export class Conversation {
         return;
       }
       case "message": {
-        const turn = this.#startTurn();
-        if (agent === undefined) {
+        const turn = turnOf();
+        if (turn !== undefined && agent === undefined) {
           // The message is complete: what the draft showed of it is sent as it comes.
           turn.streamText = "";
         }
@@ -1382,23 +1402,23 @@ export class Conversation {
         return;
       }
       case "text": {
-        const turn = this.#startTurn();
-        if (agent === undefined && !turn.muted && event.text.trim() !== "") {
+        const turn = turnOf();
+        if (turn !== undefined && agent === undefined && !turn.muted && event.text.trim() !== "") {
           this.#sendText(event.text);
         }
         return;
       }
       case "tool":
-        this.#onTool(this.#startTurn(), event.call);
+        this.#onTool(event.call.agent === undefined ? this.#startTurn() : this.#turn, event.call);
         return;
       case "taken":
         this.#onTaken(event.text);
         return;
       case "results": {
-        const turn = this.#startTurn();
+        const turn = turnOf();
         for (const id of event.ids) {
           this.#stall?.toolDone(this.#deps.now(), id);
-          if (agent === undefined) {
+          if (agent === undefined && turn !== undefined) {
             this.#running.delete(id);
             // A subagent's result came back: it is done.
             const entry = agentEntry(turn, id);
@@ -2281,6 +2301,10 @@ export class Conversation {
       return;
     }
     if (!this.busy || this.#session === undefined) {
+      if (this.#session !== undefined && this.#backgroundWork.size > 0) {
+        this.#stopBackground();
+        return;
+      }
       this.#enqueue(async () => {
         await this.#deps.out.send("Nothing is running.", { silent: true });
       });
@@ -2299,6 +2323,18 @@ export class Conversation {
         `Stopping the current turn.${waiting > 0 ? ` ${waiting} message(s) still wait for it.` : ""}`,
         { silent: true },
       );
+    });
+  }
+
+  /**
+   * No turn runs, but background work does (a subagent, a command run in the background):
+   * claude's interrupt stops it, and no turn ends for it (no `result` comes).
+   */
+  #stopBackground(): void {
+    this.#deps.log("interrupting the background work (/stop)");
+    this.#session?.interrupt();
+    this.#enqueue(async () => {
+      await this.#deps.out.send("Stopping the background work.", { silent: true });
     });
   }
 
@@ -3120,7 +3156,7 @@ export class Conversation {
       case "restart_runner":
         if (args.length > 0) {
           this.#notify(
-            "/restart_runner takes no arguments: it restarts the runner at every session's next edge (the end of its turn, or its next tool call).",
+            "/restart_runner takes no arguments: it restarts the runner at every session's next edge (the end of its turn, or its next tool call), once its background work ended.",
           );
         } else {
           this.#restartRunner();
@@ -3270,7 +3306,7 @@ export class Conversation {
       answer === "now"
         ? "↻ Restarting the runner."
         : answer === "later"
-          ? "↻ Restarting the runner at every session's next edge: the end of its turn, or its next tool call, which runs after the restart."
+          ? "↻ Restarting the runner at every session's next edge: the end of its turn, or its next tool call, which runs after the restart; background work runs to its end first."
           : "The runner is stopping already.",
     );
   }
@@ -3658,14 +3694,19 @@ export class Conversation {
       if (task.toolUseId !== undefined) {
         this.#tasks.set(task.id, task.toolUseId);
       }
+      if (task.background === true) {
+        this.#backgroundWork.add(task.id);
+      }
       return;
     }
+    this.#backgroundWork.delete(task.id);
     const call = task.toolUseId ?? this.#tasks.get(task.id);
     this.#tasks.delete(task.id);
     if (call === undefined) {
       return;
     }
     this.#stall?.backgroundGone(`bg:${call}`);
+    this.#stall?.agentGone(call);
     const left = this.#background.filter((entry) => entry.id !== call);
     if (left.length !== this.#background.length) {
       this.#background = left;
@@ -3674,11 +3715,38 @@ export class Conversation {
   }
 
   /**
+   * The harness's background work changed: its whole list of the tasks that run now (`list`),
+   * a task's start or end (`task`), or both. A restart waiting for it may go once none runs.
+   */
+  #onBackground(list: readonly string[] | undefined, task: TaskNews | undefined): void {
+    const before = this.#backgroundWork.size;
+    if (list !== undefined) {
+      this.#backgroundWork.clear();
+      for (const id of list) {
+        this.#backgroundWork.add(id);
+      }
+    }
+    if (task !== undefined) {
+      this.#onTask(task);
+    }
+    const after = this.#backgroundWork.size;
+    if (after > 0 && before === 0) {
+      this.#deps.debug("background work runs");
+      this.#armStall();
+    } else if (after === 0 && before > 0) {
+      this.#deps.debug("no background work runs");
+      // A restart that waited for it may go now.
+      this.#checkEdge();
+    }
+  }
+
+  /**
    * One tool call. A main-thread call is a line of the turn's list (an Agent
    * or Task call: its subagent's line); a subagent's own call counts under
-   * its subagent's line.
+   * its subagent's line. A subagent run in the background calls tools between turns too
+   * (`turn` none): they are watched, and no turn's.
    */
-  #onTool(turn: Turn, call: ToolCall): void {
+  #onTool(turn: Turn | undefined, call: ToolCall): void {
     const line = call.title;
     const parent = call.agent;
     if (call.background) {
@@ -3689,10 +3757,12 @@ export class Conversation {
       ].slice(-MAX_BACKGROUND);
       this.#save();
     }
-    turn.tools += 1;
-    turn.latest = line;
-    turn.latestAgent = undefined;
-    if (call.id !== undefined && !turn.muted) {
+    if (turn !== undefined) {
+      turn.tools += 1;
+      turn.latest = line;
+      turn.latestAgent = undefined;
+    }
+    if (call.id !== undefined && turn?.muted !== true) {
       this.#stall?.toolStarted(this.#deps.now(), {
         id: call.id,
         name: call.name,
@@ -3703,6 +3773,9 @@ export class Conversation {
         ...(parent !== undefined && { parent }),
       });
       this.#armStall();
+    }
+    if (turn === undefined) {
+      return;
     }
     if (parent === undefined) {
       if (call.pace === "agent" && call.id !== undefined) {
@@ -3873,7 +3946,7 @@ export class Conversation {
     if (this.#stall === undefined || this.#stallTimer !== undefined) {
       return;
     }
-    if (!this.#stall.watching(this.busy)) {
+    if (!this.#stall.watching(this.busy, this.#backgroundWork.size > 0)) {
       return;
     }
     this.#stallTimer = this.#deps.setTimer(STALL_CHECK_MS, () => {
@@ -3898,8 +3971,13 @@ export class Conversation {
     const running =
       (turn !== undefined && !turn.muted) ||
       (turn === undefined && this.#submitted && !this.#muteNext);
-    const { started, ended } = tracker.check(now, running && !this.#asks.waiting);
-    const over = !running && turn === undefined && !this.#submitted;
+    const background = this.#backgroundWork.size > 0;
+    const { started, ended } = tracker.check(
+      now,
+      running && !this.#asks.waiting,
+      background && !this.#asks.waiting,
+    );
+    const over = !running && turn === undefined && !this.#submitted && !background;
     for (const stall of ended) {
       this.#endStallNotice(stall, over ? "; the turn ended." : undefined);
     }
@@ -4046,6 +4124,12 @@ export class Conversation {
       notice.acted = true;
       this.#stallNotices.delete(n);
       if (this.#turn === undefined && !this.#submitted) {
+        if (this.#backgroundWork.size > 0 && this.#session !== undefined) {
+          // A subagent's stall in the background: its work is stopped, no turn is.
+          this.#editNotice(notice, "⏹ Stopping the background work.");
+          this.#stopBackground();
+          return;
+        }
         this.#editNotice(
           notice,
           stallTextWith(stall, this.#deps.now(), "; the turn already ended."),

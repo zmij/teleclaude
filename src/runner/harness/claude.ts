@@ -192,7 +192,12 @@ export function taskNewsOf(record: Record<string, unknown>): TaskNews | undefine
       : {};
   switch (record.subtype) {
     case "task_started":
-      return { state: "started", id: record.task_id, ...toolUseId };
+      return {
+        state: "started",
+        id: record.task_id,
+        ...toolUseId,
+        ...(record.is_backgrounded === true && { background: true }),
+      };
     case "task_notification":
       return { state: "ended", id: record.task_id, ...toolUseId };
     case "task_updated": {
@@ -208,6 +213,26 @@ export function taskNewsOf(record: Record<string, unknown>): TaskNews | undefine
     default:
       return undefined;
   }
+}
+
+/**
+ * The background tasks that run now (commands, subagents, monitors; the session's or its
+ * subagents'), by their ids, from Claude Code's `background_tasks_changed`: its whole list.
+ */
+export function backgroundTasksOf(record: Record<string, unknown>): string[] | undefined {
+  if (record.type !== "system" || record.subtype !== "background_tasks_changed") {
+    return undefined;
+  }
+  if (!Array.isArray(record.tasks)) {
+    return undefined;
+  }
+  return record.tasks.flatMap((task: unknown) =>
+    typeof task === "object" &&
+    task !== null &&
+    typeof (task as Record<string, unknown>).task_id === "string"
+      ? [(task as Record<string, unknown>).task_id as string]
+      : [],
+  );
 }
 
 /** Claude Code's tools that finish in moments unless something is wrong. */
@@ -711,6 +736,7 @@ export class ClaudeConnection implements HarnessConnection {
           const needsAction = needsActionOf(record);
           const summary = turnNoteOf(record);
           const task = taskNewsOf(record);
+          const background = backgroundTasksOf(record);
           const kind =
             record.subtype === "post_turn_summary"
               ? "turn"
@@ -724,6 +750,7 @@ export class ClaudeConnection implements HarnessConnection {
               ...(needsAction !== undefined && { needsAction }),
               ...(summary !== undefined && { summary }),
               ...(task !== undefined && { task }),
+              ...(background !== undefined && { background }),
             },
           ];
         }
