@@ -25363,6 +25363,15 @@ function isUuid(value) {
 }
 __name(isUuid, "isUuid");
 var MAX_IDENTITY_NAME = 64;
+var NAME_GIVEN_AT_ENV = "TELECLAUDE_NAME_GIVEN_AT";
+function nameGivenAtOf(value) {
+  if (value === void 0 || !/^\d{1,16}$/.test(value)) {
+    return void 0;
+  }
+  const at = Number(value);
+  return Number.isSafeInteger(at) && at > 0 ? at : void 0;
+}
+__name(nameGivenAtOf, "nameGivenAtOf");
 function sessionName(given, project) {
   const raw = given?.trim() || (project === void 0 ? "" : path.basename(project)) || "session";
   return raw.replace(/\s+/g, " ").slice(0, MAX_IDENTITY_NAME);
@@ -40131,9 +40140,12 @@ async function identityClaim(bot) {
   } catch {
     user = void 0;
   }
+  const nameGivenAt = nameGivenAtOf(process.env[NAME_GIVEN_AT_ENV]);
   return {
     ...stored !== void 0 && { id: stored },
     name: sessionName(values.name, project),
+    // Given explicitly to the runner: it wins over a name the session gave itself before.
+    ...nameGivenAt !== void 0 && values.name !== void 0 && { nameGivenAt },
     project: project.slice(0, 512),
     host: hostname3().slice(0, 512) || "localhost",
     ...user !== void 0 && { user: user.slice(0, 512) },

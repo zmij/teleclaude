@@ -282,6 +282,35 @@ adopted (the vocabulary is full, the project is gone). A discarded kind is not p
 again. Nothing is proposed once the vocabulary and the proposals waiting reach `max-kinds` (16 by
 default): retire a kind before adding one.
 
+### Renaming and merging kinds
+
+A concern keeps its kind by name. Removing or renaming a kind by hand in the config **orphans** its
+concerns: they stay live under a kind the vocabulary no longer has, no lifetime ever ends them, and
+the extractor and sessions can no longer end them as that kind. To rename or merge kinds, use the
+**`kinds_rename`** tool (`knowledge_kinds_rename`), a settings tool: only sessions holding a role
+with `settings: true` may call it.
+
+- `project`, `from` (one or more kinds), `to` (the kind they become) and `dry_run`.
+- **The vocabulary:** the `from` kinds leave it. If `to` is in it already, it keeps its config
+  (a merge: `bug`, `app-defect` and `code-defect` into `defect`). If it isn't, it takes the config
+  of the one `from` kind the vocabulary has (a rename); when several have one, name the one it
+  takes with `config_from`, or define `to` first.
+- **The concerns** of the `from` kinds move to `to`, live, ended and superseded alike, so their
+  history reads under the new kind; the lifetimes, `/concerns` and discovery see them there at
+  once, with no reload or restart.
+- **Watches** naming a `from` kind name `to` instead: the sessions' at once, and those in the
+  config's `watches:` in the same settings edit.
+- A `from` kind the vocabulary no longer has may be named, to rescue the concerns a hand edit
+  orphaned (one no concern, watch or vocabulary knows is refused as a slip).
+- `dry_run: true` changes nothing: it reports the concerns of each `from` kind (live, ended, in
+  all), the change to the vocabulary and the watches it would update. The real run reports the
+  same, with what it wrote.
+
+The settings are written as adopting a kind writes them (your comments kept, a backup first) and
+reloaded. Where they can't be written, nothing changes, unless the only kinds involved are ones the
+extension keeps itself: then the new kind is kept by the extension too, and the config's watches
+naming the old kinds are listed for you to edit.
+
 ## For sessions
 
 The extension gives the sessions attached to the bot two tools (they show as
@@ -307,6 +336,8 @@ The extension gives the sessions attached to the bot two tools (they show as
   any other) instead of guessed. The recipients don't see them.
 - **`concern_watch`** (`knowledge_concern_watch`): a session's [concern watches](#concern-watches):
   add one with a name, list them, remove one.
+- **`kinds_rename`** (`knowledge_kinds_rename`), for sessions holding a role with `settings: true`:
+  [renames or merges kinds](#renaming-and-merging-kinds), carrying their concerns and watches.
 
 Sessions see people by their names; people's Telegram ids are shown only to sessions with your
 rights (yours, and trusted users'). Sandbox sessions have no access to the bot's knowledge.

@@ -43709,7 +43709,7 @@ var RUNNER_COMMANDS = [
   { command: "clear", description: "Start a new conversation in the session (runner session)" },
   {
     command: "restart_runner",
-    description: "Restart the runner with all its sessions once idle, its config read again (runner session)"
+    description: "Restart the runner with all its sessions, never cutting a turn, its config read again (runner session)"
   },
   {
     command: "progress",
@@ -46397,6 +46397,12 @@ function parseIdentityClaim(value) {
       throw new ProtocolError(`identity.${name} must be 1-${max} characters`);
     }
     claim[name] = text9;
+  }
+  if (record4.nameGivenAt !== void 0) {
+    if (typeof record4.nameGivenAt !== "number" || !Number.isSafeInteger(record4.nameGivenAt) || record4.nameGivenAt <= 0) {
+      throw new ProtocolError("identity.nameGivenAt must be a time in milliseconds");
+    }
+    claim.nameGivenAt = record4.nameGivenAt;
   }
   if (record4.facts !== void 0) {
     try {
@@ -84275,6 +84281,762 @@ function widgetTargetSetting(settings, type) {
 }
 __name(widgetTargetSetting, "widgetTargetSetting");
 
+// src/switchboard/session-store.ts
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+var SESSIONS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS sessions (
+    session_id  TEXT    PRIMARY KEY,
+    label       TEXT    NOT NULL,
+    attached_at INTEGER NOT NULL,
+    ended       TEXT,                 -- NULL while attached; disconnected, taken-over, dropped
+    ended_at    INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS sessions_by_attached ON sessions (attached_at);
+`;
+var SESSION_SETTINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS session_settings (
+    session_id TEXT    PRIMARY KEY,
+    settings   TEXT    NOT NULL,     -- JSON object, opaque to the switchboard
+    updated_at INTEGER NOT NULL
+  );
+`;
+var RENAMED_DELEGATION_MODES = {
+  agent: "delegate",
+  "agent+triage": "delegate+triage"
+};
+var RENAMED_WIDGET_HANDLERS = {
+  session: "agent",
+  off: "agent",
+  agent: "delegate",
+  triage: "triage"
+};
+var RENAMED_TAG_TARGETS = {
+  session: "agent",
+  agent: "delegate",
+  triage: "triage"
+};
+function isRecord2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+__name(isRecord2, "isRecord");
+function renameRouteSettings(text9) {
+  let settings;
+  try {
+    settings = JSON.parse(text9);
+  } catch {
+    return text9;
+  }
+  if (!isRecord2(settings)) {
+    return text9;
+  }
+  const delegation = settings.delegation;
+  if (isRecord2(delegation) && typeof delegation.mode === "string") {
+    delegation.mode = RENAMED_DELEGATION_MODES[delegation.mode] ?? delegation.mode;
+  }
+  const handlers = settings.widgetHandlers;
+  if (isRecord2(handlers)) {
+    for (const handler of Object.values(handlers)) {
+      if (isRecord2(handler) && typeof handler.mode === "string" && handler.route === void 0) {
+        handler.route = RENAMED_WIDGET_HANDLERS[handler.mode] ?? handler.mode;
+        delete handler.mode;
+      }
+    }
+  }
+  const overrides = settings.tagOverrides;
+  if (Array.isArray(overrides)) {
+    for (const override of overrides) {
+      const watch = isRecord2(override) ? override.watch : void 0;
+      if (isRecord2(watch) && typeof watch.to === "string" && watch.route === void 0) {
+        watch.route = RENAMED_TAG_TARGETS[watch.to] ?? watch.to;
+        delete watch.to;
+      }
+    }
+  }
+  return JSON.stringify(settings);
+}
+__name(renameRouteSettings, "renameRouteSettings");
+function upgradeSessionSettings(db) {
+  const rows = db.prepare("SELECT session_id, settings FROM session_settings").all();
+  const update = db.prepare("UPDATE session_settings SET settings = ? WHERE session_id = ?");
+  for (const row of rows) {
+    const renamed = renameRouteSettings(row.settings);
+    if (renamed !== row.settings) {
+      update.run(renamed, row.session_id);
+    }
+  }
+}
+__name(upgradeSessionSettings, "upgradeSessionSettings");
+var SESSION_IDENTITIES_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS session_identities (
+    id           TEXT    PRIMARY KEY,  -- UUIDv7
+    name         TEXT    NOT NULL,
+    project      TEXT,
+    host         TEXT,
+    os_user      TEXT,
+    role         TEXT,
+    created_at   INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    named_at     INTEGER,             -- set when the session was named on purpose (schema 45)
+    front_desk_at INTEGER,            -- the owner's latest /frontdesk chose it (schema 46)
+    roles        TEXT,                -- JSON array of the roles set for it; NULL: none (schema 47)
+    roles_by_command INTEGER          -- 1: set by a person's command, not at launch (schema 47)
+  );
+`;
+function upgradeIdentityNames(db) {
+  const columns = db.prepare("PRAGMA table_info(session_identities)").all();
+  if (!columns.some((column2) => column2.name === "named_at")) {
+    db.exec("ALTER TABLE session_identities ADD COLUMN named_at INTEGER");
+  }
+}
+__name(upgradeIdentityNames, "upgradeIdentityNames");
+function upgradeFrontDeskChoice(db) {
+  const columns = db.prepare("PRAGMA table_info(session_identities)").all();
+  if (!columns.some((column2) => column2.name === "front_desk_at")) {
+    db.exec("ALTER TABLE session_identities ADD COLUMN front_desk_at INTEGER");
+  }
+}
+__name(upgradeFrontDeskChoice, "upgradeFrontDeskChoice");
+function upgradeRoles(db) {
+  const columns = db.prepare("PRAGMA table_info(session_identities)").all();
+  if (!columns.some((column2) => column2.name === "roles")) {
+    db.exec("ALTER TABLE session_identities ADD COLUMN roles TEXT");
+    db.exec("ALTER TABLE session_identities ADD COLUMN roles_by_command INTEGER");
+  }
+}
+__name(upgradeRoles, "upgradeRoles");
+var ROLE_LEADS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS role_leads (
+    role       TEXT    PRIMARY KEY,
+    identity   TEXT    NOT NULL,      -- session_identities.id
+    chosen_at  INTEGER NOT NULL
+  );
+`;
+var ROLE_WARNINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS role_warnings (
+    identity   TEXT    NOT NULL,      -- session_identities.id
+    warning    TEXT    NOT NULL,      -- role, kind and condition
+    warned_at  INTEGER NOT NULL,
+    PRIMARY KEY (identity, warning)
+  );
+`;
+var ROLES_HELD_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS roles_held (
+    role      TEXT    PRIMARY KEY,
+    first_at  INTEGER NOT NULL
+  );
+`;
+var IDENTITY_SETTINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS identity_settings (
+    identity   TEXT    PRIMARY KEY,   -- session_identities.id
+    settings   TEXT    NOT NULL,      -- JSON object, opaque to the switchboard
+    updated_at INTEGER NOT NULL
+  );
+`;
+var MADE_BY_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS made_by (
+    key      TEXT    PRIMARY KEY,  -- 'chat:message' or 'poll:<id>'
+    identity TEXT    NOT NULL,     -- session_identities.id
+    made_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS made_by_made_at ON made_by (made_at);
+  CREATE INDEX IF NOT EXISTS made_by_identity ON made_by (identity);
+`;
+var HELD_MESSAGES_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS held_messages (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    identity TEXT    NOT NULL,     -- session_identities.id
+    message  TEXT    NOT NULL,     -- the message event, JSON
+    held_at  INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS held_messages_identity ON held_messages (identity, id);
+`;
+var MAX_HELD = 100;
+function nameOfLabel(label) {
+  return label.replace(/\s*\([0-9a-f]{6,}\)\s*$/i, "").trim() || label;
+}
+__name(nameOfLabel, "nameOfLabel");
+function upgradeToIdentities(db, makeId) {
+  const columns = db.prepare("PRAGMA table_info(sessions)").all();
+  if (!columns.some((column2) => column2.name === "identity")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN identity TEXT");
+  }
+  const rows = db.prepare("SELECT session_id, label, attached_at FROM sessions WHERE identity IS NULL").all();
+  const insert = db.prepare(`
+    INSERT INTO session_identities (id, name, created_at, last_seen_at) VALUES (?, ?, ?, ?)
+  `);
+  const link = db.prepare("UPDATE sessions SET identity = ? WHERE session_id = ?");
+  for (const row of rows) {
+    const id = makeId(row.attached_at);
+    insert.run(id, nameOfLabel(row.label), row.attached_at, row.attached_at);
+    link.run(id, row.session_id);
+  }
+  const old = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'").get();
+  if (old !== void 0) {
+    db.exec(`
+      INSERT OR REPLACE INTO identity_settings (identity, settings, updated_at)
+        SELECT sessions.identity, session_settings.settings, session_settings.updated_at
+        FROM session_settings JOIN sessions ON sessions.session_id = session_settings.session_id
+        WHERE sessions.identity IS NOT NULL;
+      DROP TABLE session_settings;
+    `);
+  }
+}
+__name(upgradeToIdentities, "upgradeToIdentities");
+function givenNameOver(identity, claim) {
+  if (identity?.namedAt === void 0 || claim?.name === void 0 || claim.nameGivenAt === void 0 || identity.namedAt >= claim.nameGivenAt || identity.name === claim.name) {
+    return void 0;
+  }
+  return claim.name;
+}
+__name(givenNameOver, "givenNameOver");
+function toRoles(row) {
+  let roles2 = [];
+  try {
+    const parsed = JSON.parse(row.roles);
+    if (Array.isArray(parsed)) {
+      roles2 = parsed.filter((role) => typeof role === "string");
+    }
+  } catch {
+    roles2 = [];
+  }
+  return { roles: roles2, byCommand: row.roles_by_command === 1 };
+}
+__name(toRoles, "toRoles");
+var KEPT_SESSIONS = 50;
+function toRecord(row) {
+  return {
+    sessionId: row.session_id,
+    label: row.label,
+    attachedAt: row.attached_at,
+    ...row.ended !== null && { ended: row.ended },
+    ...row.ended_at !== null && { endedAt: row.ended_at },
+    ...typeof row.identity === "string" && { identity: row.identity }
+  };
+}
+__name(toRecord, "toRecord");
+function toIdentity(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    ...row.project !== null && { project: row.project },
+    ...row.host !== null && { host: row.host },
+    ...row.os_user !== null && { user: row.os_user },
+    ...row.role !== null && { role: row.role },
+    ...typeof row.named_at === "number" && { named: true, namedAt: row.named_at },
+    createdAt: row.created_at,
+    lastSeenAt: row.last_seen_at
+  };
+}
+__name(toIdentity, "toIdentity");
+var LATEST_COLUMNS = "session_id, label, attached_at, ended, ended_at";
+var latestQuery = /* @__PURE__ */ __name((withIdentity) => `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
+   ORDER BY attached_at DESC, rowid DESC LIMIT 1`, "latestQuery");
+var ownLatestQuery = /* @__PURE__ */ __name((withIdentity) => `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
+   WHERE session_id = ?${withIdentity ? " OR identity = ?" : ""}
+   ORDER BY attached_at DESC, rowid DESC LIMIT 1`, "ownLatestQuery");
+function isResumable(latest, sessionId, identity) {
+  if (latest === void 0 || latest.ended !== "dropped") {
+    return false;
+  }
+  return latest.sessionId === sessionId || identity !== void 0 && latest.identity === identity;
+}
+__name(isResumable, "isResumable");
+var SessionStore = class {
+  static {
+    __name(this, "SessionStore");
+  }
+  #upsert;
+  #end;
+  #endOpen;
+  #latest;
+  #ownLatest;
+  #prune;
+  #saveSettings;
+  #settings;
+  #clearSettings;
+  #label;
+  #identityOf;
+  #identity;
+  #identitiesNamed;
+  #insertIdentity;
+  #touchIdentity;
+  #renameIdentity;
+  #deleteIdentity;
+  #chooseFrontDesk;
+  #unchooseFrontDesk;
+  #frontDeskChoice;
+  #roles;
+  #setRoles;
+  #setFacts;
+  #facts;
+  #roleWarnings;
+  #addRoleWarning;
+  #forgetRoleWarnings;
+  #everyRoles;
+  #unlinkIdentity;
+  #roleLead;
+  #setRoleLead;
+  #clearRoleLead;
+  #forgetLeads;
+  #roleHeld;
+  #markRoleHeld;
+  #heldCount;
+  #noteMade;
+  #madeBy;
+  #repliesTo;
+  #forgetMade;
+  #forgetRepliesTo;
+  #noteSpawn;
+  #spawnWork;
+  #claimSpawn;
+  #forgetSpawn;
+  #forgetSpawnsOf;
+  #pruneMade;
+  #hold;
+  #trimHeld;
+  #held;
+  #forgetHeld;
+  #pruneHeld;
+  #heldRows;
+  #replaceHeld;
+  #makeId;
+  constructor(db, makeId) {
+    this.#makeId = makeId;
+    this.#label = db.prepare("SELECT label FROM sessions WHERE session_id = ?");
+    this.#identityOf = db.prepare("SELECT identity FROM sessions WHERE session_id = ?");
+    this.#upsert = db.prepare(`
+      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at, identity)
+      VALUES (?, ?, ?, NULL, NULL, ?)
+      ON CONFLICT (session_id) DO UPDATE SET
+        label = excluded.label, attached_at = excluded.attached_at, ended = NULL, ended_at = NULL,
+        identity = excluded.identity
+    `);
+    this.#end = db.prepare(
+      "UPDATE sessions SET ended = ?, ended_at = ? WHERE session_id = ? AND ended IS NULL"
+    );
+    this.#endOpen = db.prepare("UPDATE sessions SET ended = ?, ended_at = ? WHERE ended IS NULL");
+    this.#latest = db.prepare(latestQuery(true));
+    this.#ownLatest = db.prepare(ownLatestQuery(true));
+    this.#prune = db.prepare(`
+      DELETE FROM sessions WHERE session_id NOT IN
+        (SELECT session_id FROM sessions ORDER BY attached_at DESC, rowid DESC LIMIT ?)
+    `);
+    this.#saveSettings = db.prepare(`
+      INSERT INTO identity_settings (identity, settings, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (identity) DO UPDATE SET
+        settings = excluded.settings, updated_at = excluded.updated_at
+    `);
+    this.#settings = db.prepare("SELECT settings FROM identity_settings WHERE identity = ?");
+    this.#clearSettings = db.prepare("DELETE FROM identity_settings WHERE identity = ?");
+    this.#identity = db.prepare("SELECT * FROM session_identities WHERE id = ?");
+    this.#identitiesNamed = db.prepare(
+      "SELECT * FROM session_identities ORDER BY last_seen_at DESC, rowid DESC"
+    );
+    this.#insertIdentity = db.prepare(`
+      INSERT INTO session_identities (id, name, project, host, os_user, created_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.#touchIdentity = db.prepare(`
+      UPDATE session_identities
+        SET name = CASE WHEN named_at IS NULL THEN ? ELSE name END, project = COALESCE(?, project),
+        host = COALESCE(?, host), os_user = COALESCE(?, os_user), last_seen_at = ?
+      WHERE id = ?
+    `);
+    this.#renameIdentity = db.prepare(
+      "UPDATE session_identities SET name = ?, named_at = ? WHERE id = ?"
+    );
+    this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
+    this.#chooseFrontDesk = db.prepare(
+      "UPDATE session_identities SET front_desk_at = CASE WHEN id = ? THEN ? ELSE NULL END WHERE id = ? OR front_desk_at IS NOT NULL"
+    );
+    this.#unchooseFrontDesk = db.prepare(
+      "UPDATE session_identities SET front_desk_at = NULL WHERE id = ? AND front_desk_at IS NOT NULL"
+    );
+    this.#frontDeskChoice = db.prepare(
+      "SELECT id FROM session_identities WHERE front_desk_at IS NOT NULL ORDER BY front_desk_at DESC LIMIT 1"
+    );
+    this.#roles = db.prepare(
+      "SELECT roles, roles_by_command FROM session_identities WHERE id = ? AND roles IS NOT NULL"
+    );
+    this.#setRoles = db.prepare(
+      "UPDATE session_identities SET roles = ?, roles_by_command = ? WHERE id = ?"
+    );
+    this.#setFacts = db.prepare(
+      "UPDATE session_identities SET facts = ?, facts_at = ? WHERE id = ?"
+    );
+    this.#facts = db.prepare(
+      "SELECT facts FROM session_identities WHERE id = ? AND facts IS NOT NULL"
+    );
+    this.#roleWarnings = db.prepare(
+      "SELECT warning FROM role_warnings WHERE identity = ? ORDER BY warning"
+    );
+    this.#addRoleWarning = db.prepare(
+      "INSERT OR IGNORE INTO role_warnings (identity, warning, warned_at) VALUES (?, ?, ?)"
+    );
+    this.#forgetRoleWarnings = db.prepare("DELETE FROM role_warnings WHERE identity = ?");
+    this.#everyRoles = db.prepare(
+      "SELECT id, roles, roles_by_command FROM session_identities WHERE roles IS NOT NULL"
+    );
+    this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
+    this.#roleLead = db.prepare("SELECT identity FROM role_leads WHERE role = ?");
+    this.#setRoleLead = db.prepare(`
+      INSERT INTO role_leads (role, identity, chosen_at) VALUES (?, ?, ?)
+      ON CONFLICT (role) DO UPDATE SET identity = excluded.identity, chosen_at = excluded.chosen_at
+    `);
+    this.#clearRoleLead = db.prepare("DELETE FROM role_leads WHERE role = ? AND identity = ?");
+    this.#forgetLeads = db.prepare("DELETE FROM role_leads WHERE identity = ?");
+    this.#roleHeld = db.prepare("SELECT 1 AS held FROM roles_held WHERE role = ?");
+    this.#markRoleHeld = db.prepare(
+      "INSERT INTO roles_held (role, first_at) VALUES (?, ?) ON CONFLICT (role) DO NOTHING"
+    );
+    this.#heldCount = db.prepare("SELECT COUNT(*) AS count FROM held_messages WHERE identity = ?");
+    this.#noteMade = db.prepare(`
+      INSERT INTO made_by (key, identity, made_at, replies_to) VALUES (?, ?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at,
+        replies_to = excluded.replies_to
+    `);
+    this.#madeBy = db.prepare("SELECT identity FROM made_by WHERE key = ?");
+    this.#repliesTo = db.prepare(
+      "SELECT COALESCE(replies_to, identity) AS identity FROM made_by WHERE key = ?"
+    );
+    this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
+    this.#forgetRepliesTo = db.prepare("UPDATE made_by SET replies_to = NULL WHERE replies_to = ?");
+    this.#noteSpawn = db.prepare(`
+      INSERT INTO spawn_work (spawn, attribution, issued_at) VALUES (?, ?, ?)
+      ON CONFLICT (spawn) DO UPDATE SET attribution = excluded.attribution,
+        issued_at = excluded.issued_at, identity = NULL
+    `);
+    this.#spawnWork = db.prepare("SELECT attribution, identity FROM spawn_work WHERE spawn = ?");
+    this.#claimSpawn = db.prepare(
+      "UPDATE spawn_work SET identity = ? WHERE spawn = ? AND identity IS NULL"
+    );
+    this.#forgetSpawn = db.prepare("DELETE FROM spawn_work WHERE spawn = ?");
+    this.#forgetSpawnsOf = db.prepare("DELETE FROM spawn_work WHERE identity = ?");
+    this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
+    this.#hold = db.prepare(
+      "INSERT INTO held_messages (identity, message, held_at) VALUES (?, ?, ?)"
+    );
+    this.#trimHeld = db.prepare(`
+      DELETE FROM held_messages WHERE identity = ?1 AND id NOT IN
+        (SELECT id FROM held_messages WHERE identity = ?1 ORDER BY id DESC LIMIT ?2)
+    `);
+    this.#held = db.prepare("SELECT message FROM held_messages WHERE identity = ? ORDER BY id");
+    this.#forgetHeld = db.prepare("DELETE FROM held_messages WHERE identity = ?");
+    this.#pruneHeld = db.prepare("DELETE FROM held_messages WHERE held_at < ?");
+    this.#heldRows = db.prepare(
+      "SELECT id, message FROM held_messages WHERE identity = ? ORDER BY id"
+    );
+    this.#replaceHeld = db.prepare("UPDATE held_messages SET message = ? WHERE id = ?");
+  }
+  /** Holds a message (JSON) for the detached session under `identity`, the latest MAX_HELD kept. */
+  hold(identity, message, at = Date.now()) {
+    this.#hold.run(identity, message, at);
+    this.#trimHeld.run(identity, MAX_HELD);
+  }
+  /** The messages held for `identity`, oldest first; they are no longer held. */
+  takeHeld(identity) {
+    const rows = this.#held.all(identity);
+    this.#forgetHeld.run(identity);
+    return rows.map((row) => row.message);
+  }
+  /** The items held for `identity`, oldest first, with their row ids; they stay held. */
+  heldItems(identity) {
+    return this.#heldRows.all(identity);
+  }
+  /** Rewrites a held item in place (its place in the queue and its age stay); whether it was there. */
+  replaceHeld(id, message) {
+    return this.#replaceHeld.run(message, id).changes > 0;
+  }
+  /**
+   * Records that the session under `identity` made these (`chat:message`,
+   * `poll:<id>`). `repliesTo`: the identity of the session it was working
+   * for (a session message's sender), where replies to them go.
+   */
+  noteMade(identity, keys, at = Date.now(), repliesTo) {
+    for (const key of keys) {
+      this.#noteMade.run(key, identity, at, repliesTo ?? null);
+    }
+  }
+  /** The identity that made a message or poll, if recorded. */
+  madeBy(key) {
+    const row = this.#madeBy.get(key);
+    return row?.identity;
+  }
+  /**
+   * The identity a reply to a message goes to, if recorded: the session the
+   * one that made it was working for, else the one that made it.
+   */
+  repliesTo(key) {
+    const row = this.#repliesTo.get(key);
+    return row?.identity;
+  }
+  /** Records whom a spawn is for, by the id the switchboard issued it. */
+  noteSpawn(spawn3, attribution, at = Date.now()) {
+    this.#noteSpawn.run(spawn3, JSON.stringify(attribution), at);
+  }
+  /** Whom a spawn is for, and the identity of the session it started once one presented it. */
+  spawnWork(spawn3) {
+    const row = this.#spawnWork.get(spawn3);
+    if (row === void 0) {
+      return void 0;
+    }
+    let stored;
+    try {
+      stored = JSON.parse(row.attribution);
+    } catch {
+      stored = void 0;
+    }
+    return {
+      attribution: parseWorkAttribution(stored),
+      ...row.identity !== null && { identity: row.identity }
+    };
+  }
+  /** The identity of the session a spawn started, the first time one presents it. */
+  claimSpawn(spawn3, identity) {
+    this.#claimSpawn.run(identity, spawn3);
+  }
+  /** Drops spawns' records: they were discarded, or never started. */
+  forgetSpawns(spawns) {
+    for (const spawn3 of spawns) {
+      this.#forgetSpawn.run(spawn3);
+    }
+  }
+  /** Forgets what was made before `before` (ms since epoch), with the bot's message retention. */
+  pruneMadeBefore(before) {
+    return Number(this.#pruneMade.run(before).changes) + Number(this.#pruneHeld.run(before).changes);
+  }
+  /**
+   * The identity a harness attaches under: the one it presented, when this
+   * store knows it; else the one its harness session last attached under (a
+   * plugin from before identities, or a harness that lost its file); else a
+   * new one. What it says about itself (name, project, host, user) is kept,
+   * as a label only.
+   */
+  resolveIdentity(sessionId, claim, at = Date.now()) {
+    const known2 = this.knownIdentity(sessionId, claim.id);
+    if (known2 !== void 0) {
+      this.#touchIdentity.run(
+        claim.name ?? known2.name,
+        claim.project ?? null,
+        claim.host ?? null,
+        claim.user ?? null,
+        at,
+        known2.id
+      );
+      return { identity: this.identity(known2.id) ?? known2, fresh: false };
+    }
+    const id = this.#makeId(at);
+    this.#insertIdentity.run(
+      id,
+      claim.name ?? "session",
+      claim.project ?? null,
+      claim.host ?? null,
+      claim.user ?? null,
+      at,
+      at
+    );
+    return { identity: this.identity(id), fresh: true };
+  }
+  /**
+   * The identity a harness would attach under, without recording anything:
+   * the presented one when known, else the one its session last attached under.
+   */
+  knownIdentity(sessionId, presented) {
+    return (presented !== void 0 ? this.identity(presented) : void 0) ?? this.#ofSession(sessionId);
+  }
+  /**
+   * Names an identity on purpose (#231): kept from then on, whatever name its
+   * harness says on attach. False when the identity is unknown.
+   */
+  renameIdentity(id, name, at = Date.now()) {
+    return Number(this.#renameIdentity.run(name, at, id).changes) > 0;
+  }
+  /**
+   * The identity the owner last made the front desk (`/frontdesk`), while
+   * that choice stands; it survives a switchboard restart.
+   */
+  frontDeskChoice() {
+    const row = this.#frontDeskChoice.get();
+    return row?.id;
+  }
+  /** Records the owner's `/frontdesk` choice, replacing any earlier one. */
+  setFrontDeskChoice(identity, at = Date.now()) {
+    this.#chooseFrontDesk.run(identity, at, identity);
+  }
+  /** Forgets the owner's `/frontdesk` choice if it is this identity. */
+  clearFrontDeskChoice(identity) {
+    this.#unchooseFrontDesk.run(identity);
+  }
+  /** The identity the owner chose to lead a `one-active` role (`/role lead`), if any. */
+  roleLead(role) {
+    const row = this.#roleLead.get(role);
+    return row?.identity;
+  }
+  /** Records the owner's lead choice for a role, replacing any earlier one. */
+  setRoleLead(role, identity, at = Date.now()) {
+    this.#setRoleLead.run(role, identity, at);
+  }
+  /** Whether some attached session ever held a role (the evidence survives restarts). */
+  roleEverHeld(role) {
+    return this.#roleHeld.get(role) !== void 0;
+  }
+  /** Records that an attached session holds a role; the first time is kept. */
+  markRoleHeld(role, at = Date.now()) {
+    this.#markRoleHeld.run(role, at);
+  }
+  /** How many messages are held for an identity (or a role's key). */
+  heldCount(identity) {
+    const row = this.#heldCount.get(identity);
+    return Number(row?.count ?? 0);
+  }
+  /** Forgets the lead choice for a role if it is this identity. */
+  clearRoleLead(role, identity) {
+    this.#clearRoleLead.run(role, identity);
+  }
+  /**
+   * The roles set for an identity (#255), and whether a person's command set
+   * them; undefined when none are set (it holds the bot's default role).
+   */
+  roles(id) {
+    const row = this.#roles.get(id);
+    return row === void 0 ? void 0 : toRoles(row);
+  }
+  /**
+   * Sets an identity's roles (undefined: none set); `byCommand` when a
+   * person's command set them, not the session's launch (`--role`).
+   */
+  setRoles(id, roles2, byCommand) {
+    this.#setRoles.run(
+      roles2 === void 0 ? null : JSON.stringify(roles2),
+      roles2 === void 0 ? null : byCommand ? 1 : 0,
+      id
+    );
+  }
+  /**
+   * An identity's facts (docs/design/session-metadata.md): the latest report
+   * replaces the last, whole, with when it was taken.
+   */
+  setFacts(id, facts, at) {
+    this.#setFacts.run(JSON.stringify(facts), at, id);
+  }
+  /** The role conditions the owner was warned an identity doesn't meet (their keys). */
+  roleWarnings(id) {
+    return this.#roleWarnings.all(id).map((row) => row.warning);
+  }
+  /**
+   * Replaces what the owner was warned an identity doesn't meet: the ones not
+   * in `warnings` are dropped (met now, or no longer asked for), new ones added.
+   */
+  setRoleWarnings(id, warnings, at = Date.now()) {
+    this.#forgetRoleWarnings.run(id);
+    for (const warning of warnings) {
+      this.#addRoleWarning.run(id, warning, at);
+    }
+  }
+  /** An identity's latest facts, if it reported any. */
+  facts(id) {
+    const row = this.#facts.get(id);
+    return row === void 0 ? void 0 : parseStoredFacts(row.facts);
+  }
+  /** Every identity with roles set, for dropping roles the config no longer defines. */
+  everyRoles() {
+    return this.#everyRoles.all().map((row) => ({
+      id: row.id,
+      stored: toRoles(row)
+    }));
+  }
+  /** A stored identity, by id. */
+  identity(id) {
+    const row = this.#identity.get(id);
+    return row === void 0 ? void 0 : toIdentity(row);
+  }
+  /**
+   * The stored identities going by a name, case-insensitively, the most
+   * recently seen first (a route names its session by name, #225).
+   */
+  identitiesNamed(name) {
+    const key = name.toLowerCase();
+    return this.#identitiesNamed.all().filter((row) => row.name.toLowerCase() === key).map(toIdentity);
+  }
+  #ofSession(sessionId) {
+    const row = this.#identityOf.get(sessionId);
+    return row?.identity == null ? void 0 : this.identity(row.identity);
+  }
+  /** Drops an identity and everything kept under it (`forget`); false when it was unknown. */
+  forgetIdentity(id) {
+    this.#clearSettings.run(id);
+    this.#forgetMade.run(id);
+    this.#forgetRepliesTo.run(id);
+    this.#forgetSpawnsOf.run(id);
+    this.#forgetHeld.run(id);
+    this.#forgetLeads.run(id);
+    this.#forgetRoleWarnings.run(id);
+    this.#unlinkIdentity.run(id);
+    return Number(this.#deleteIdentity.run(id).changes) > 0;
+  }
+  /**
+   * A session attached under an identity: its row opens (again). The session
+   * it took over on purpose, if any, ends `taken-over`. Other sessions stay
+   * open: several attach side by side (#225); rows left open by a switchboard that
+   * died are ended on start-up ({@link dropOpen}). Settings stay with their
+   * identities.
+   */
+  attached(sessionId, label, identity, takenOverFrom, at = Date.now()) {
+    if (takenOverFrom !== void 0 && takenOverFrom !== sessionId) {
+      this.#end.run("taken-over", at, takenOverFrom);
+    }
+    this.#upsert.run(sessionId, label, at, identity ?? null);
+    this.#prune.run(KEPT_SESSIONS);
+  }
+  /**
+   * A session's attachment ended (only an open one; a later end never rewrites
+   * it). A deliberate detach clears what its identity kept; a drop or a
+   * takeover keeps it, for the same session to have back when it attaches again.
+   */
+  ended(sessionId, end, at = Date.now()) {
+    this.#end.run(end, at, sessionId);
+    if (end === "disconnected") {
+      const identity = this.#ofSession(sessionId);
+      if (identity !== void 0) {
+        this.#clearSettings.run(identity.id);
+        this.#unchooseFrontDesk.run(identity.id);
+      }
+    }
+  }
+  /** Records an identity's runtime settings (a JSON object), replacing what it had. */
+  saveSettings(identity, settings, at = Date.now()) {
+    this.#saveSettings.run(identity, settings, at);
+  }
+  /** An identity's recorded runtime settings (JSON), if any. */
+  settings(identity) {
+    const row = this.#settings.get(identity);
+    return row?.settings;
+  }
+  /** The label a session last attached with, if it ever attached. */
+  label(sessionId) {
+    const row = this.#label.get(sessionId);
+    return row?.label;
+  }
+  /** Ends whatever is still open as `dropped`: on start-up, after a switchboard that died. */
+  dropOpen(at = Date.now()) {
+    this.#endOpen.run("dropped", at);
+  }
+  /** The latest attachment, if any session ever attached. */
+  latest() {
+    const row = this.#latest.get();
+    return row === void 0 ? void 0 : toRecord(row);
+  }
+  /** A session's own latest attachment, by its harness session id or its identity. */
+  ownLatest(sessionId, identity) {
+    const row = this.#ownLatest.get(sessionId, identity ?? null);
+    return row === void 0 ? void 0 : toRecord(row);
+  }
+  /** Whether this session may attach again by itself (see {@link isResumable}). */
+  resumable(sessionId, identity) {
+    return isResumable(this.ownLatest(sessionId, identity), sessionId, identity);
+  }
+};
+
 // src/switchboard/timer-store.ts
 var TIMERS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS timers (
@@ -91820,6 +92582,9 @@ var SwitchboardServer = class {
           this.#respond(connection, id, "not-registered", "session has no bridge connected");
           return;
         }
+        if (known2 !== void 0) {
+          this.#applyGivenName(known2.id, request.identity);
+        }
         const identity = this.#resolveIdentity(
           sessionId,
           this.#uniqueClaim(sessionId, request.identity, known2, this.#principalOf(connection))
@@ -91827,6 +92592,10 @@ var SwitchboardServer = class {
         if (identity !== void 0) {
           this.#keepNamedUnique(sessionId, identity, this.#principalOf(connection));
           this.#identities.set(sessionId, { id: identity.id, name: identity.name });
+          const runner = this.#runners.get(sessionId);
+          if (runner !== void 0) {
+            runner.name = identity.name;
+          }
         }
         if (request.spawn !== void 0) {
           this.#takeSpawnWork(sessionId, request.spawn, identity?.id);
@@ -97320,6 +98089,30 @@ var SwitchboardServer = class {
       this.#log(`renaming session ${identity.id} failed: ${error2.message}`);
     }
   }
+  /**
+   * Renames an identity named on purpose to the name its runner was given explicitly, when
+   * that runner started after the naming (see givenNameOver). A name another attached session
+   * goes by is left alone (logged).
+   */
+  #applyGivenName(identity, claim) {
+    let stored;
+    try {
+      stored = this.#options.sessions?.identity?.(identity);
+    } catch {
+      return;
+    }
+    const given = givenNameOver(
+      stored?.name === void 0 ? void 0 : { name: stored.name, ...stored.namedAt !== void 0 && { namedAt: stored.namedAt } },
+      claim
+    );
+    if (given === void 0) {
+      return;
+    }
+    const result = this.renameSession(identity, given, { by: "owner" });
+    this.#log(
+      result.ok ? `session ${identity}: its runner's name ${JSON.stringify(given)} replaces ${JSON.stringify(stored?.name)}` : `session ${identity}: its runner's name ${JSON.stringify(given)} not taken: ${result.reason}`
+    );
+  }
   #isNamed(identity) {
     try {
       return this.#options.sessions?.identity?.(identity)?.named === true;
@@ -101395,7 +102188,7 @@ var BoostStore = class {
          AND added_at IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)
          ORDER BY added_at`
     ).all(chatId3, now);
-    return rows.map(toRecord);
+    return rows.map(toRecord2);
   }
   /** Who holds the group's active boosts, most boosts first. */
   boosters(chatId3, now = Date.now()) {
@@ -101413,7 +102206,7 @@ var BoostStore = class {
     return [...byUser.values()].sort((a, b) => b.boosts - a.boosts);
   }
 };
-function toRecord(row) {
+function toRecord2(row) {
   return {
     chatId: row.chat_id,
     boostId: row.boost_id,
@@ -101425,7 +102218,7 @@ function toRecord(row) {
     ...row.removed_at !== null && { removedAt: row.removed_at }
   };
 }
-__name(toRecord, "toRecord");
+__name(toRecord2, "toRecord");
 
 // src/switchboard/fan-out-store.ts
 var FAN_OUT_SCHEMA = `
@@ -102403,755 +103196,6 @@ var SessionMessageStore = class {
   pruneBefore(before) {
     const result = this.#db.prepare("DELETE FROM session_messages WHERE sent_at < ?").run(before);
     return Number(result.changes);
-  }
-};
-
-// src/switchboard/session-store.ts
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
-var SESSIONS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS sessions (
-    session_id  TEXT    PRIMARY KEY,
-    label       TEXT    NOT NULL,
-    attached_at INTEGER NOT NULL,
-    ended       TEXT,                 -- NULL while attached; disconnected, taken-over, dropped
-    ended_at    INTEGER
-  );
-  CREATE INDEX IF NOT EXISTS sessions_by_attached ON sessions (attached_at);
-`;
-var SESSION_SETTINGS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS session_settings (
-    session_id TEXT    PRIMARY KEY,
-    settings   TEXT    NOT NULL,     -- JSON object, opaque to the switchboard
-    updated_at INTEGER NOT NULL
-  );
-`;
-var RENAMED_DELEGATION_MODES = {
-  agent: "delegate",
-  "agent+triage": "delegate+triage"
-};
-var RENAMED_WIDGET_HANDLERS = {
-  session: "agent",
-  off: "agent",
-  agent: "delegate",
-  triage: "triage"
-};
-var RENAMED_TAG_TARGETS = {
-  session: "agent",
-  agent: "delegate",
-  triage: "triage"
-};
-function isRecord2(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-__name(isRecord2, "isRecord");
-function renameRouteSettings(text9) {
-  let settings;
-  try {
-    settings = JSON.parse(text9);
-  } catch {
-    return text9;
-  }
-  if (!isRecord2(settings)) {
-    return text9;
-  }
-  const delegation = settings.delegation;
-  if (isRecord2(delegation) && typeof delegation.mode === "string") {
-    delegation.mode = RENAMED_DELEGATION_MODES[delegation.mode] ?? delegation.mode;
-  }
-  const handlers = settings.widgetHandlers;
-  if (isRecord2(handlers)) {
-    for (const handler of Object.values(handlers)) {
-      if (isRecord2(handler) && typeof handler.mode === "string" && handler.route === void 0) {
-        handler.route = RENAMED_WIDGET_HANDLERS[handler.mode] ?? handler.mode;
-        delete handler.mode;
-      }
-    }
-  }
-  const overrides = settings.tagOverrides;
-  if (Array.isArray(overrides)) {
-    for (const override of overrides) {
-      const watch = isRecord2(override) ? override.watch : void 0;
-      if (isRecord2(watch) && typeof watch.to === "string" && watch.route === void 0) {
-        watch.route = RENAMED_TAG_TARGETS[watch.to] ?? watch.to;
-        delete watch.to;
-      }
-    }
-  }
-  return JSON.stringify(settings);
-}
-__name(renameRouteSettings, "renameRouteSettings");
-function upgradeSessionSettings(db) {
-  const rows = db.prepare("SELECT session_id, settings FROM session_settings").all();
-  const update = db.prepare("UPDATE session_settings SET settings = ? WHERE session_id = ?");
-  for (const row of rows) {
-    const renamed = renameRouteSettings(row.settings);
-    if (renamed !== row.settings) {
-      update.run(renamed, row.session_id);
-    }
-  }
-}
-__name(upgradeSessionSettings, "upgradeSessionSettings");
-var SESSION_IDENTITIES_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS session_identities (
-    id           TEXT    PRIMARY KEY,  -- UUIDv7
-    name         TEXT    NOT NULL,
-    project      TEXT,
-    host         TEXT,
-    os_user      TEXT,
-    role         TEXT,
-    created_at   INTEGER NOT NULL,
-    last_seen_at INTEGER NOT NULL,
-    named_at     INTEGER,             -- set when the session was named on purpose (schema 45)
-    front_desk_at INTEGER,            -- the owner's latest /frontdesk chose it (schema 46)
-    roles        TEXT,                -- JSON array of the roles set for it; NULL: none (schema 47)
-    roles_by_command INTEGER          -- 1: set by a person's command, not at launch (schema 47)
-  );
-`;
-function upgradeIdentityNames(db) {
-  const columns = db.prepare("PRAGMA table_info(session_identities)").all();
-  if (!columns.some((column2) => column2.name === "named_at")) {
-    db.exec("ALTER TABLE session_identities ADD COLUMN named_at INTEGER");
-  }
-}
-__name(upgradeIdentityNames, "upgradeIdentityNames");
-function upgradeFrontDeskChoice(db) {
-  const columns = db.prepare("PRAGMA table_info(session_identities)").all();
-  if (!columns.some((column2) => column2.name === "front_desk_at")) {
-    db.exec("ALTER TABLE session_identities ADD COLUMN front_desk_at INTEGER");
-  }
-}
-__name(upgradeFrontDeskChoice, "upgradeFrontDeskChoice");
-function upgradeRoles(db) {
-  const columns = db.prepare("PRAGMA table_info(session_identities)").all();
-  if (!columns.some((column2) => column2.name === "roles")) {
-    db.exec("ALTER TABLE session_identities ADD COLUMN roles TEXT");
-    db.exec("ALTER TABLE session_identities ADD COLUMN roles_by_command INTEGER");
-  }
-}
-__name(upgradeRoles, "upgradeRoles");
-var ROLE_LEADS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS role_leads (
-    role       TEXT    PRIMARY KEY,
-    identity   TEXT    NOT NULL,      -- session_identities.id
-    chosen_at  INTEGER NOT NULL
-  );
-`;
-var ROLE_WARNINGS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS role_warnings (
-    identity   TEXT    NOT NULL,      -- session_identities.id
-    warning    TEXT    NOT NULL,      -- role, kind and condition
-    warned_at  INTEGER NOT NULL,
-    PRIMARY KEY (identity, warning)
-  );
-`;
-var ROLES_HELD_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS roles_held (
-    role      TEXT    PRIMARY KEY,
-    first_at  INTEGER NOT NULL
-  );
-`;
-var IDENTITY_SETTINGS_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS identity_settings (
-    identity   TEXT    PRIMARY KEY,   -- session_identities.id
-    settings   TEXT    NOT NULL,      -- JSON object, opaque to the switchboard
-    updated_at INTEGER NOT NULL
-  );
-`;
-var MADE_BY_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS made_by (
-    key      TEXT    PRIMARY KEY,  -- 'chat:message' or 'poll:<id>'
-    identity TEXT    NOT NULL,     -- session_identities.id
-    made_at  INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS made_by_made_at ON made_by (made_at);
-  CREATE INDEX IF NOT EXISTS made_by_identity ON made_by (identity);
-`;
-var HELD_MESSAGES_SCHEMA = `
-  CREATE TABLE IF NOT EXISTS held_messages (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    identity TEXT    NOT NULL,     -- session_identities.id
-    message  TEXT    NOT NULL,     -- the message event, JSON
-    held_at  INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS held_messages_identity ON held_messages (identity, id);
-`;
-var MAX_HELD = 100;
-function nameOfLabel(label) {
-  return label.replace(/\s*\([0-9a-f]{6,}\)\s*$/i, "").trim() || label;
-}
-__name(nameOfLabel, "nameOfLabel");
-function upgradeToIdentities(db, makeId) {
-  const columns = db.prepare("PRAGMA table_info(sessions)").all();
-  if (!columns.some((column2) => column2.name === "identity")) {
-    db.exec("ALTER TABLE sessions ADD COLUMN identity TEXT");
-  }
-  const rows = db.prepare("SELECT session_id, label, attached_at FROM sessions WHERE identity IS NULL").all();
-  const insert = db.prepare(`
-    INSERT INTO session_identities (id, name, created_at, last_seen_at) VALUES (?, ?, ?, ?)
-  `);
-  const link = db.prepare("UPDATE sessions SET identity = ? WHERE session_id = ?");
-  for (const row of rows) {
-    const id = makeId(row.attached_at);
-    insert.run(id, nameOfLabel(row.label), row.attached_at, row.attached_at);
-    link.run(id, row.session_id);
-  }
-  const old = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_settings'").get();
-  if (old !== void 0) {
-    db.exec(`
-      INSERT OR REPLACE INTO identity_settings (identity, settings, updated_at)
-        SELECT sessions.identity, session_settings.settings, session_settings.updated_at
-        FROM session_settings JOIN sessions ON sessions.session_id = session_settings.session_id
-        WHERE sessions.identity IS NOT NULL;
-      DROP TABLE session_settings;
-    `);
-  }
-}
-__name(upgradeToIdentities, "upgradeToIdentities");
-function toRoles(row) {
-  let roles2 = [];
-  try {
-    const parsed = JSON.parse(row.roles);
-    if (Array.isArray(parsed)) {
-      roles2 = parsed.filter((role) => typeof role === "string");
-    }
-  } catch {
-    roles2 = [];
-  }
-  return { roles: roles2, byCommand: row.roles_by_command === 1 };
-}
-__name(toRoles, "toRoles");
-var KEPT_SESSIONS = 50;
-function toRecord2(row) {
-  return {
-    sessionId: row.session_id,
-    label: row.label,
-    attachedAt: row.attached_at,
-    ...row.ended !== null && { ended: row.ended },
-    ...row.ended_at !== null && { endedAt: row.ended_at },
-    ...typeof row.identity === "string" && { identity: row.identity }
-  };
-}
-__name(toRecord2, "toRecord");
-function toIdentity(row) {
-  return {
-    id: row.id,
-    name: row.name,
-    ...row.project !== null && { project: row.project },
-    ...row.host !== null && { host: row.host },
-    ...row.os_user !== null && { user: row.os_user },
-    ...row.role !== null && { role: row.role },
-    ...typeof row.named_at === "number" && { named: true },
-    createdAt: row.created_at,
-    lastSeenAt: row.last_seen_at
-  };
-}
-__name(toIdentity, "toIdentity");
-var LATEST_COLUMNS = "session_id, label, attached_at, ended, ended_at";
-var latestQuery = /* @__PURE__ */ __name((withIdentity) => `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
-   ORDER BY attached_at DESC, rowid DESC LIMIT 1`, "latestQuery");
-var ownLatestQuery = /* @__PURE__ */ __name((withIdentity) => `SELECT ${LATEST_COLUMNS}${withIdentity ? ", identity" : ""} FROM sessions
-   WHERE session_id = ?${withIdentity ? " OR identity = ?" : ""}
-   ORDER BY attached_at DESC, rowid DESC LIMIT 1`, "ownLatestQuery");
-function isResumable(latest, sessionId, identity) {
-  if (latest === void 0 || latest.ended !== "dropped") {
-    return false;
-  }
-  return latest.sessionId === sessionId || identity !== void 0 && latest.identity === identity;
-}
-__name(isResumable, "isResumable");
-var SessionStore = class {
-  static {
-    __name(this, "SessionStore");
-  }
-  #upsert;
-  #end;
-  #endOpen;
-  #latest;
-  #ownLatest;
-  #prune;
-  #saveSettings;
-  #settings;
-  #clearSettings;
-  #label;
-  #identityOf;
-  #identity;
-  #identitiesNamed;
-  #insertIdentity;
-  #touchIdentity;
-  #renameIdentity;
-  #deleteIdentity;
-  #chooseFrontDesk;
-  #unchooseFrontDesk;
-  #frontDeskChoice;
-  #roles;
-  #setRoles;
-  #setFacts;
-  #facts;
-  #roleWarnings;
-  #addRoleWarning;
-  #forgetRoleWarnings;
-  #everyRoles;
-  #unlinkIdentity;
-  #roleLead;
-  #setRoleLead;
-  #clearRoleLead;
-  #forgetLeads;
-  #roleHeld;
-  #markRoleHeld;
-  #heldCount;
-  #noteMade;
-  #madeBy;
-  #repliesTo;
-  #forgetMade;
-  #forgetRepliesTo;
-  #noteSpawn;
-  #spawnWork;
-  #claimSpawn;
-  #forgetSpawn;
-  #forgetSpawnsOf;
-  #pruneMade;
-  #hold;
-  #trimHeld;
-  #held;
-  #forgetHeld;
-  #pruneHeld;
-  #heldRows;
-  #replaceHeld;
-  #makeId;
-  constructor(db, makeId) {
-    this.#makeId = makeId;
-    this.#label = db.prepare("SELECT label FROM sessions WHERE session_id = ?");
-    this.#identityOf = db.prepare("SELECT identity FROM sessions WHERE session_id = ?");
-    this.#upsert = db.prepare(`
-      INSERT INTO sessions (session_id, label, attached_at, ended, ended_at, identity)
-      VALUES (?, ?, ?, NULL, NULL, ?)
-      ON CONFLICT (session_id) DO UPDATE SET
-        label = excluded.label, attached_at = excluded.attached_at, ended = NULL, ended_at = NULL,
-        identity = excluded.identity
-    `);
-    this.#end = db.prepare(
-      "UPDATE sessions SET ended = ?, ended_at = ? WHERE session_id = ? AND ended IS NULL"
-    );
-    this.#endOpen = db.prepare("UPDATE sessions SET ended = ?, ended_at = ? WHERE ended IS NULL");
-    this.#latest = db.prepare(latestQuery(true));
-    this.#ownLatest = db.prepare(ownLatestQuery(true));
-    this.#prune = db.prepare(`
-      DELETE FROM sessions WHERE session_id NOT IN
-        (SELECT session_id FROM sessions ORDER BY attached_at DESC, rowid DESC LIMIT ?)
-    `);
-    this.#saveSettings = db.prepare(`
-      INSERT INTO identity_settings (identity, settings, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT (identity) DO UPDATE SET
-        settings = excluded.settings, updated_at = excluded.updated_at
-    `);
-    this.#settings = db.prepare("SELECT settings FROM identity_settings WHERE identity = ?");
-    this.#clearSettings = db.prepare("DELETE FROM identity_settings WHERE identity = ?");
-    this.#identity = db.prepare("SELECT * FROM session_identities WHERE id = ?");
-    this.#identitiesNamed = db.prepare(
-      "SELECT * FROM session_identities ORDER BY last_seen_at DESC, rowid DESC"
-    );
-    this.#insertIdentity = db.prepare(`
-      INSERT INTO session_identities (id, name, project, host, os_user, created_at, last_seen_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-    this.#touchIdentity = db.prepare(`
-      UPDATE session_identities
-        SET name = CASE WHEN named_at IS NULL THEN ? ELSE name END, project = COALESCE(?, project),
-        host = COALESCE(?, host), os_user = COALESCE(?, os_user), last_seen_at = ?
-      WHERE id = ?
-    `);
-    this.#renameIdentity = db.prepare(
-      "UPDATE session_identities SET name = ?, named_at = ? WHERE id = ?"
-    );
-    this.#deleteIdentity = db.prepare("DELETE FROM session_identities WHERE id = ?");
-    this.#chooseFrontDesk = db.prepare(
-      "UPDATE session_identities SET front_desk_at = CASE WHEN id = ? THEN ? ELSE NULL END WHERE id = ? OR front_desk_at IS NOT NULL"
-    );
-    this.#unchooseFrontDesk = db.prepare(
-      "UPDATE session_identities SET front_desk_at = NULL WHERE id = ? AND front_desk_at IS NOT NULL"
-    );
-    this.#frontDeskChoice = db.prepare(
-      "SELECT id FROM session_identities WHERE front_desk_at IS NOT NULL ORDER BY front_desk_at DESC LIMIT 1"
-    );
-    this.#roles = db.prepare(
-      "SELECT roles, roles_by_command FROM session_identities WHERE id = ? AND roles IS NOT NULL"
-    );
-    this.#setRoles = db.prepare(
-      "UPDATE session_identities SET roles = ?, roles_by_command = ? WHERE id = ?"
-    );
-    this.#setFacts = db.prepare(
-      "UPDATE session_identities SET facts = ?, facts_at = ? WHERE id = ?"
-    );
-    this.#facts = db.prepare(
-      "SELECT facts FROM session_identities WHERE id = ? AND facts IS NOT NULL"
-    );
-    this.#roleWarnings = db.prepare(
-      "SELECT warning FROM role_warnings WHERE identity = ? ORDER BY warning"
-    );
-    this.#addRoleWarning = db.prepare(
-      "INSERT OR IGNORE INTO role_warnings (identity, warning, warned_at) VALUES (?, ?, ?)"
-    );
-    this.#forgetRoleWarnings = db.prepare("DELETE FROM role_warnings WHERE identity = ?");
-    this.#everyRoles = db.prepare(
-      "SELECT id, roles, roles_by_command FROM session_identities WHERE roles IS NOT NULL"
-    );
-    this.#unlinkIdentity = db.prepare("UPDATE sessions SET identity = NULL WHERE identity = ?");
-    this.#roleLead = db.prepare("SELECT identity FROM role_leads WHERE role = ?");
-    this.#setRoleLead = db.prepare(`
-      INSERT INTO role_leads (role, identity, chosen_at) VALUES (?, ?, ?)
-      ON CONFLICT (role) DO UPDATE SET identity = excluded.identity, chosen_at = excluded.chosen_at
-    `);
-    this.#clearRoleLead = db.prepare("DELETE FROM role_leads WHERE role = ? AND identity = ?");
-    this.#forgetLeads = db.prepare("DELETE FROM role_leads WHERE identity = ?");
-    this.#roleHeld = db.prepare("SELECT 1 AS held FROM roles_held WHERE role = ?");
-    this.#markRoleHeld = db.prepare(
-      "INSERT INTO roles_held (role, first_at) VALUES (?, ?) ON CONFLICT (role) DO NOTHING"
-    );
-    this.#heldCount = db.prepare("SELECT COUNT(*) AS count FROM held_messages WHERE identity = ?");
-    this.#noteMade = db.prepare(`
-      INSERT INTO made_by (key, identity, made_at, replies_to) VALUES (?, ?, ?, ?)
-      ON CONFLICT (key) DO UPDATE SET identity = excluded.identity, made_at = excluded.made_at,
-        replies_to = excluded.replies_to
-    `);
-    this.#madeBy = db.prepare("SELECT identity FROM made_by WHERE key = ?");
-    this.#repliesTo = db.prepare(
-      "SELECT COALESCE(replies_to, identity) AS identity FROM made_by WHERE key = ?"
-    );
-    this.#forgetMade = db.prepare("DELETE FROM made_by WHERE identity = ?");
-    this.#forgetRepliesTo = db.prepare("UPDATE made_by SET replies_to = NULL WHERE replies_to = ?");
-    this.#noteSpawn = db.prepare(`
-      INSERT INTO spawn_work (spawn, attribution, issued_at) VALUES (?, ?, ?)
-      ON CONFLICT (spawn) DO UPDATE SET attribution = excluded.attribution,
-        issued_at = excluded.issued_at, identity = NULL
-    `);
-    this.#spawnWork = db.prepare("SELECT attribution, identity FROM spawn_work WHERE spawn = ?");
-    this.#claimSpawn = db.prepare(
-      "UPDATE spawn_work SET identity = ? WHERE spawn = ? AND identity IS NULL"
-    );
-    this.#forgetSpawn = db.prepare("DELETE FROM spawn_work WHERE spawn = ?");
-    this.#forgetSpawnsOf = db.prepare("DELETE FROM spawn_work WHERE identity = ?");
-    this.#pruneMade = db.prepare("DELETE FROM made_by WHERE made_at < ?");
-    this.#hold = db.prepare(
-      "INSERT INTO held_messages (identity, message, held_at) VALUES (?, ?, ?)"
-    );
-    this.#trimHeld = db.prepare(`
-      DELETE FROM held_messages WHERE identity = ?1 AND id NOT IN
-        (SELECT id FROM held_messages WHERE identity = ?1 ORDER BY id DESC LIMIT ?2)
-    `);
-    this.#held = db.prepare("SELECT message FROM held_messages WHERE identity = ? ORDER BY id");
-    this.#forgetHeld = db.prepare("DELETE FROM held_messages WHERE identity = ?");
-    this.#pruneHeld = db.prepare("DELETE FROM held_messages WHERE held_at < ?");
-    this.#heldRows = db.prepare(
-      "SELECT id, message FROM held_messages WHERE identity = ? ORDER BY id"
-    );
-    this.#replaceHeld = db.prepare("UPDATE held_messages SET message = ? WHERE id = ?");
-  }
-  /** Holds a message (JSON) for the detached session under `identity`, the latest MAX_HELD kept. */
-  hold(identity, message, at = Date.now()) {
-    this.#hold.run(identity, message, at);
-    this.#trimHeld.run(identity, MAX_HELD);
-  }
-  /** The messages held for `identity`, oldest first; they are no longer held. */
-  takeHeld(identity) {
-    const rows = this.#held.all(identity);
-    this.#forgetHeld.run(identity);
-    return rows.map((row) => row.message);
-  }
-  /** The items held for `identity`, oldest first, with their row ids; they stay held. */
-  heldItems(identity) {
-    return this.#heldRows.all(identity);
-  }
-  /** Rewrites a held item in place (its place in the queue and its age stay); whether it was there. */
-  replaceHeld(id, message) {
-    return this.#replaceHeld.run(message, id).changes > 0;
-  }
-  /**
-   * Records that the session under `identity` made these (`chat:message`,
-   * `poll:<id>`). `repliesTo`: the identity of the session it was working
-   * for (a session message's sender), where replies to them go.
-   */
-  noteMade(identity, keys, at = Date.now(), repliesTo) {
-    for (const key of keys) {
-      this.#noteMade.run(key, identity, at, repliesTo ?? null);
-    }
-  }
-  /** The identity that made a message or poll, if recorded. */
-  madeBy(key) {
-    const row = this.#madeBy.get(key);
-    return row?.identity;
-  }
-  /**
-   * The identity a reply to a message goes to, if recorded: the session the
-   * one that made it was working for, else the one that made it.
-   */
-  repliesTo(key) {
-    const row = this.#repliesTo.get(key);
-    return row?.identity;
-  }
-  /** Records whom a spawn is for, by the id the switchboard issued it. */
-  noteSpawn(spawn3, attribution, at = Date.now()) {
-    this.#noteSpawn.run(spawn3, JSON.stringify(attribution), at);
-  }
-  /** Whom a spawn is for, and the identity of the session it started once one presented it. */
-  spawnWork(spawn3) {
-    const row = this.#spawnWork.get(spawn3);
-    if (row === void 0) {
-      return void 0;
-    }
-    let stored;
-    try {
-      stored = JSON.parse(row.attribution);
-    } catch {
-      stored = void 0;
-    }
-    return {
-      attribution: parseWorkAttribution(stored),
-      ...row.identity !== null && { identity: row.identity }
-    };
-  }
-  /** The identity of the session a spawn started, the first time one presents it. */
-  claimSpawn(spawn3, identity) {
-    this.#claimSpawn.run(identity, spawn3);
-  }
-  /** Drops spawns' records: they were discarded, or never started. */
-  forgetSpawns(spawns) {
-    for (const spawn3 of spawns) {
-      this.#forgetSpawn.run(spawn3);
-    }
-  }
-  /** Forgets what was made before `before` (ms since epoch), with the bot's message retention. */
-  pruneMadeBefore(before) {
-    return Number(this.#pruneMade.run(before).changes) + Number(this.#pruneHeld.run(before).changes);
-  }
-  /**
-   * The identity a harness attaches under: the one it presented, when this
-   * store knows it; else the one its harness session last attached under (a
-   * plugin from before identities, or a harness that lost its file); else a
-   * new one. What it says about itself (name, project, host, user) is kept,
-   * as a label only.
-   */
-  resolveIdentity(sessionId, claim, at = Date.now()) {
-    const known2 = this.knownIdentity(sessionId, claim.id);
-    if (known2 !== void 0) {
-      this.#touchIdentity.run(
-        claim.name ?? known2.name,
-        claim.project ?? null,
-        claim.host ?? null,
-        claim.user ?? null,
-        at,
-        known2.id
-      );
-      return { identity: this.identity(known2.id) ?? known2, fresh: false };
-    }
-    const id = this.#makeId(at);
-    this.#insertIdentity.run(
-      id,
-      claim.name ?? "session",
-      claim.project ?? null,
-      claim.host ?? null,
-      claim.user ?? null,
-      at,
-      at
-    );
-    return { identity: this.identity(id), fresh: true };
-  }
-  /**
-   * The identity a harness would attach under, without recording anything:
-   * the presented one when known, else the one its session last attached under.
-   */
-  knownIdentity(sessionId, presented) {
-    return (presented !== void 0 ? this.identity(presented) : void 0) ?? this.#ofSession(sessionId);
-  }
-  /**
-   * Names an identity on purpose (#231): kept from then on, whatever name its
-   * harness says on attach. False when the identity is unknown.
-   */
-  renameIdentity(id, name, at = Date.now()) {
-    return Number(this.#renameIdentity.run(name, at, id).changes) > 0;
-  }
-  /**
-   * The identity the owner last made the front desk (`/frontdesk`), while
-   * that choice stands; it survives a switchboard restart.
-   */
-  frontDeskChoice() {
-    const row = this.#frontDeskChoice.get();
-    return row?.id;
-  }
-  /** Records the owner's `/frontdesk` choice, replacing any earlier one. */
-  setFrontDeskChoice(identity, at = Date.now()) {
-    this.#chooseFrontDesk.run(identity, at, identity);
-  }
-  /** Forgets the owner's `/frontdesk` choice if it is this identity. */
-  clearFrontDeskChoice(identity) {
-    this.#unchooseFrontDesk.run(identity);
-  }
-  /** The identity the owner chose to lead a `one-active` role (`/role lead`), if any. */
-  roleLead(role) {
-    const row = this.#roleLead.get(role);
-    return row?.identity;
-  }
-  /** Records the owner's lead choice for a role, replacing any earlier one. */
-  setRoleLead(role, identity, at = Date.now()) {
-    this.#setRoleLead.run(role, identity, at);
-  }
-  /** Whether some attached session ever held a role (the evidence survives restarts). */
-  roleEverHeld(role) {
-    return this.#roleHeld.get(role) !== void 0;
-  }
-  /** Records that an attached session holds a role; the first time is kept. */
-  markRoleHeld(role, at = Date.now()) {
-    this.#markRoleHeld.run(role, at);
-  }
-  /** How many messages are held for an identity (or a role's key). */
-  heldCount(identity) {
-    const row = this.#heldCount.get(identity);
-    return Number(row?.count ?? 0);
-  }
-  /** Forgets the lead choice for a role if it is this identity. */
-  clearRoleLead(role, identity) {
-    this.#clearRoleLead.run(role, identity);
-  }
-  /**
-   * The roles set for an identity (#255), and whether a person's command set
-   * them; undefined when none are set (it holds the bot's default role).
-   */
-  roles(id) {
-    const row = this.#roles.get(id);
-    return row === void 0 ? void 0 : toRoles(row);
-  }
-  /**
-   * Sets an identity's roles (undefined: none set); `byCommand` when a
-   * person's command set them, not the session's launch (`--role`).
-   */
-  setRoles(id, roles2, byCommand) {
-    this.#setRoles.run(
-      roles2 === void 0 ? null : JSON.stringify(roles2),
-      roles2 === void 0 ? null : byCommand ? 1 : 0,
-      id
-    );
-  }
-  /**
-   * An identity's facts (docs/design/session-metadata.md): the latest report
-   * replaces the last, whole, with when it was taken.
-   */
-  setFacts(id, facts, at) {
-    this.#setFacts.run(JSON.stringify(facts), at, id);
-  }
-  /** The role conditions the owner was warned an identity doesn't meet (their keys). */
-  roleWarnings(id) {
-    return this.#roleWarnings.all(id).map((row) => row.warning);
-  }
-  /**
-   * Replaces what the owner was warned an identity doesn't meet: the ones not
-   * in `warnings` are dropped (met now, or no longer asked for), new ones added.
-   */
-  setRoleWarnings(id, warnings, at = Date.now()) {
-    this.#forgetRoleWarnings.run(id);
-    for (const warning of warnings) {
-      this.#addRoleWarning.run(id, warning, at);
-    }
-  }
-  /** An identity's latest facts, if it reported any. */
-  facts(id) {
-    const row = this.#facts.get(id);
-    return row === void 0 ? void 0 : parseStoredFacts(row.facts);
-  }
-  /** Every identity with roles set, for dropping roles the config no longer defines. */
-  everyRoles() {
-    return this.#everyRoles.all().map((row) => ({
-      id: row.id,
-      stored: toRoles(row)
-    }));
-  }
-  /** A stored identity, by id. */
-  identity(id) {
-    const row = this.#identity.get(id);
-    return row === void 0 ? void 0 : toIdentity(row);
-  }
-  /**
-   * The stored identities going by a name, case-insensitively, the most
-   * recently seen first (a route names its session by name, #225).
-   */
-  identitiesNamed(name) {
-    const key = name.toLowerCase();
-    return this.#identitiesNamed.all().filter((row) => row.name.toLowerCase() === key).map(toIdentity);
-  }
-  #ofSession(sessionId) {
-    const row = this.#identityOf.get(sessionId);
-    return row?.identity == null ? void 0 : this.identity(row.identity);
-  }
-  /** Drops an identity and everything kept under it (`forget`); false when it was unknown. */
-  forgetIdentity(id) {
-    this.#clearSettings.run(id);
-    this.#forgetMade.run(id);
-    this.#forgetRepliesTo.run(id);
-    this.#forgetSpawnsOf.run(id);
-    this.#forgetHeld.run(id);
-    this.#forgetLeads.run(id);
-    this.#forgetRoleWarnings.run(id);
-    this.#unlinkIdentity.run(id);
-    return Number(this.#deleteIdentity.run(id).changes) > 0;
-  }
-  /**
-   * A session attached under an identity: its row opens (again). The session
-   * it took over on purpose, if any, ends `taken-over`. Other sessions stay
-   * open: several attach side by side (#225); rows left open by a switchboard that
-   * died are ended on start-up ({@link dropOpen}). Settings stay with their
-   * identities.
-   */
-  attached(sessionId, label, identity, takenOverFrom, at = Date.now()) {
-    if (takenOverFrom !== void 0 && takenOverFrom !== sessionId) {
-      this.#end.run("taken-over", at, takenOverFrom);
-    }
-    this.#upsert.run(sessionId, label, at, identity ?? null);
-    this.#prune.run(KEPT_SESSIONS);
-  }
-  /**
-   * A session's attachment ended (only an open one; a later end never rewrites
-   * it). A deliberate detach clears what its identity kept; a drop or a
-   * takeover keeps it, for the same session to have back when it attaches again.
-   */
-  ended(sessionId, end, at = Date.now()) {
-    this.#end.run(end, at, sessionId);
-    if (end === "disconnected") {
-      const identity = this.#ofSession(sessionId);
-      if (identity !== void 0) {
-        this.#clearSettings.run(identity.id);
-        this.#unchooseFrontDesk.run(identity.id);
-      }
-    }
-  }
-  /** Records an identity's runtime settings (a JSON object), replacing what it had. */
-  saveSettings(identity, settings, at = Date.now()) {
-    this.#saveSettings.run(identity, settings, at);
-  }
-  /** An identity's recorded runtime settings (JSON), if any. */
-  settings(identity) {
-    const row = this.#settings.get(identity);
-    return row?.settings;
-  }
-  /** The label a session last attached with, if it ever attached. */
-  label(sessionId) {
-    const row = this.#label.get(sessionId);
-    return row?.label;
-  }
-  /** Ends whatever is still open as `dropped`: on start-up, after a switchboard that died. */
-  dropOpen(at = Date.now()) {
-    this.#endOpen.run("dropped", at);
-  }
-  /** The latest attachment, if any session ever attached. */
-  latest() {
-    const row = this.#latest.get();
-    return row === void 0 ? void 0 : toRecord2(row);
-  }
-  /** A session's own latest attachment, by its harness session id or its identity. */
-  ownLatest(sessionId, identity) {
-    const row = this.#ownLatest.get(sessionId, identity ?? null);
-    return row === void 0 ? void 0 : toRecord2(row);
-  }
-  /** Whether this session may attach again by itself (see {@link isResumable}). */
-  resumable(sessionId, identity) {
-    return isResumable(this.ownLatest(sessionId, identity), sessionId, identity);
   }
 };
 

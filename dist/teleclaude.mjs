@@ -23467,6 +23467,7 @@ function isUuid(value) {
 }
 __name(isUuid, "isUuid");
 var MAX_IDENTITY_NAME = 64;
+var NAME_GIVEN_AT_ENV = "TELECLAUDE_NAME_GIVEN_AT";
 function sessionName(given, project) {
   const raw = given?.trim() || (project === void 0 ? "" : path.basename(project)) || "session";
   return raw.replace(/\s+/g, " ").slice(0, MAX_IDENTITY_NAME);
@@ -32245,11 +32246,11 @@ function menuDescription(command3) {
 }
 __name(menuDescription, "menuDescription");
 var COMMANDS_REQUEST = "teleclaude-commands-";
-function commandsRequestLine(requestId) {
+function commandsRequestLine(requestId, hooks) {
   return JSON.stringify({
     type: "control_request",
     request_id: requestId,
-    request: { subtype: "initialize" }
+    request: { subtype: "initialize", ...hooks !== void 0 && { hooks } }
   });
 }
 __name(commandsRequestLine, "commandsRequestLine");
@@ -35114,6 +35115,37 @@ function claudeArgs(launch) {
   ];
 }
 __name(claudeArgs, "claudeArgs");
+var GATE_CALLBACK = "teleclaude-gate";
+var GATE_TIMEOUT_S = 24 * 60 * 60;
+var GATE_HOOKS = {
+  PreToolUse: [{ matcher: ".*", hookCallbackIds: [GATE_CALLBACK], timeout: GATE_TIMEOUT_S }]
+};
+var GATE_INIT_REQUEST = "teleclaude-gate-init";
+function toolGateOf(id, body) {
+  if (body.subtype !== "hook_callback" || body.callback_id !== GATE_CALLBACK) {
+    return void 0;
+  }
+  const input = body.input;
+  if (input === null || typeof input !== "object") {
+    return void 0;
+  }
+  const hook = input;
+  if (hook.hook_event_name !== void 0 && hook.hook_event_name !== "PreToolUse") {
+    return void 0;
+  }
+  const tool = typeof hook.tool_name === "string" ? hook.tool_name : "";
+  const toolInput = hook.tool_input !== null && typeof hook.tool_input === "object" && !Array.isArray(hook.tool_input) ? hook.tool_input : {};
+  const toolUseId = typeof hook.tool_use_id === "string" ? hook.tool_use_id : typeof body.tool_use_id === "string" ? body.tool_use_id : void 0;
+  const agent = typeof hook.agent_id === "string" && hook.agent_id !== "" ? hook.agent_id : void 0;
+  return {
+    id,
+    tool,
+    input: toolInput,
+    ...toolUseId !== void 0 && { toolUseId },
+    ...agent !== void 0 && { agent }
+  };
+}
+__name(toolGateOf, "toolGateOf");
 function connectCommand(bot) {
   return bot === void 0 ? "/teleclaude connect" : `/teleclaude connect ${bot}`;
 }
@@ -35484,9 +35516,18 @@ var ClaudeConnection = class {
   #modelRequest;
   /** What each waiting control request asked with: its answer goes back with it. */
   #inputs = /* @__PURE__ */ new Map();
-  constructor(write, deps) {
+  /** Every tool call asks the runner first (its PreToolUse hook): the runner answers prompts. */
+  gatesTools;
+  constructor(write, deps, options = {}) {
     this.#write = write;
     this.#deps = deps;
+    this.gatesTools = options.gate === true;
+    if (this.gatesTools) {
+      this.#write(commandsRequestLine(GATE_INIT_REQUEST, GATE_HOOKS));
+    }
+  }
+  pass(id) {
+    this.#write(controlResponse(id, {}));
   }
   send(text6) {
     this.#write(userLine(text6));
@@ -35520,7 +35561,7 @@ var ClaudeConnection = class {
   listCommands() {
     const requestId = `${COMMANDS_REQUEST}${this.#nextRequest++}`;
     this.#commandsRequest = requestId;
-    this.#write(commandsRequestLine(requestId));
+    this.#write(commandsRequestLine(requestId, this.gatesTools ? GATE_HOOKS : void 0));
   }
   recap() {
     this.send(RECAP_COMMAND);
@@ -35664,6 +35705,14 @@ var ClaudeConnection = class {
       return [];
     }
     const body = request;
+    if (body.subtype === "hook_callback" && body.callback_id === GATE_CALLBACK) {
+      const gate = toolGateOf(requestId, body);
+      if (gate === void 0) {
+        this.pass(requestId);
+        return [];
+      }
+      return [{ type: "tool-gate", gate }];
+    }
     if (body.subtype === "can_use_tool") {
       this.#inputs.set(requestId, inputOf(body));
     }
@@ -35701,7 +35750,9 @@ var claudeAdapter = {
   id: "claude",
   args: claudeArgs,
   connect: /* @__PURE__ */ __name((bots) => bots.map(connectCommand), "connect"),
-  open: /* @__PURE__ */ __name((write, deps) => new ClaudeConnection(write, deps), "open"),
+  // The runner gates the tool calls of the sessions it answers for (restarts at a tool call's
+  // edge); a sandbox's, which the plugin answers for, run ungated.
+  open: /* @__PURE__ */ __name((write, deps, launch) => new ClaudeConnection(write, deps, { gate: launch.gateTools === true }), "open"),
   processes: claudeProcesses,
   limits: claudeLimits,
   custody: CLAUDE_CUSTODY
@@ -38505,7 +38556,7 @@ __name(writeLatestChat, "writeLatestChat");
 var RUNNER_RESTART_TOOL = "runner_restart";
 var RUNNER_RESTART_DEFINITION = {
   name: RUNNER_RESTART_TOOL,
-  description: "Restart a teleclaude runner (teleclaude run) in its own place, with every session in it resumed: on the installed teleclaude version, its config read again. Only on the owner's word: it disrupts every session the runner runs. when: idle (the default) restarts once every session in it is idle, as /restart_runner; now restarts at once, cutting any running turn (claude gets the stop timeout to finish it), and the owner is offered to go on with the cut turn once it is back. session: a session on the bot, by name or identity, whose runner restarts; default this session's own. On its own runner with now, this session's turn is cut too: the answer comes first, then the restart.",
+  description: "Restart a teleclaude runner (teleclaude run) in its own place, with every session in it resumed: on the installed teleclaude version, its config read again. Only on the owner's word: it disrupts every session the runner runs. when: idle (the default) restarts at every session's edge, as /restart_runner: no new turn starts, and each session stops at the end of its turn or at its next tool call, which is held and made again after the restart (no turn is cut); now restarts at once, cutting any running turn, and the owner is offered to go on with the cut turn once it is back. session: a session on the bot, by name or identity, whose runner restarts; default this session's own. On its own runner with idle, this session goes on after the restart from its next tool call; with now, its turn is cut too: the answer comes first, then the restart.",
   inputSchema: {
     type: "object",
     properties: {
@@ -38516,7 +38567,7 @@ var RUNNER_RESTART_DEFINITION = {
       when: {
         type: "string",
         enum: ["idle", "now"],
-        description: "idle (default): once every session in the runner is idle; now: at once, cutting any running turn."
+        description: "idle (default): at every session's edge (the end of its turn, or its next tool call, made again after the restart); now: at once, cutting any running turn."
       },
       bot: {
         type: "string",
@@ -38532,12 +38583,12 @@ function describeRestart(result, when3) {
     case "stopping":
       return `${runner} is already stopping or restarting; nothing more to do.`;
     case "later":
-      return `${runner} restarts once every session in it is idle${result.self ? ", this one included: after this turn" : ""}.`;
+      return `${runner} restarts at every session's edge: no new turn starts, and each session stops at the end of its turn or at its next tool call, which is made again after the restart${result.self ? ". This session too: your next tool call waits for the restart, then runs; or end your turn" : ""}.`;
     case "now":
       if (when3 === "idle") {
         return `${runner} is restarting now: nothing was running in it.`;
       }
-      return result.self ? `${runner} is restarting now. This turn is cut: claude gets the stop timeout to finish it, then the runner restarts and the owner is offered to go on with the cut turn. Stop here.` : `${runner} is restarting now; any running turn in it is cut and offered to the owner again once it is back.`;
+      return result.self ? `${runner} is restarting now. This turn is cut, then the runner restarts and the owner is offered to go on with the cut turn. Stop here.` : `${runner} is restarting now; any running turn in it is cut and offered to the owner again once it is back.`;
   }
 }
 __name(describeRestart, "describeRestart");
@@ -46749,7 +46800,688 @@ __name(migrateDeps, "migrateDeps");
 
 // src/runner/service.ts
 import path21 from "node:path";
+
+// src/shared/telemetry/genai.ts
+var MODEL_CALL_OPERATION = "generate_content";
+function genAiProvider(provider) {
+  return provider === "codex" ? "openai" : provider;
+}
+__name(genAiProvider, "genAiProvider");
+function modelCallSpanName(model) {
+  return model === void 0 ? MODEL_CALL_OPERATION : `${MODEL_CALL_OPERATION} ${model}`;
+}
+__name(modelCallSpanName, "modelCallSpanName");
+function modelCallTokenAttributes(tokens) {
+  const all = [
+    ["gen_ai.usage.input_tokens", tokens.input],
+    ["gen_ai.usage.output_tokens", tokens.output],
+    ["gen_ai.usage.cache_read.input_tokens", tokens.cacheRead],
+    ["gen_ai.usage.text.input_tokens", tokens.inputText],
+    ["gen_ai.usage.image.input_tokens", tokens.inputImage],
+    ["gen_ai.usage.text.output_tokens", tokens.outputText],
+    ["gen_ai.usage.image.output_tokens", tokens.outputImage]
+  ];
+  return Object.fromEntries(all.filter(([, count3]) => count3 > 0));
+}
+__name(modelCallTokenAttributes, "modelCallTokenAttributes");
+
+// src/runner/turn-traces.ts
+var TURN_WORK = /* @__PURE__ */ new Set([
+  "init",
+  "delta",
+  "message",
+  "text",
+  "tool",
+  "api-error",
+  "taken",
+  "results"
+]);
+var INVOKE_AGENT = "invoke_agent";
+var TurnTraces = class {
+  static {
+    __name(this, "TurnTraces");
+  }
+  #tracer;
+  #info;
+  #turn;
+  #tools = /* @__PURE__ */ new Map();
+  #calls = 0;
+  /** The span current when the runner last wrote input, for the turn it starts. */
+  #pending;
+  constructor(tracer, info) {
+    this.#tracer = tracer;
+    this.#info = info;
+  }
+  /** The runner writes input: a turn it starts is the child of the span current now. */
+  sent() {
+    if (this.#turn === void 0) {
+      this.#pending = this.#tracer.current ?? this.#pending;
+    }
+  }
+  /** One event of the harness's output. */
+  observe(event) {
+    if (!this.#tracer.enabled) {
+      return;
+    }
+    if (this.#turn === void 0 && TURN_WORK.has(event.type)) {
+      this.#start();
+    }
+    const turn = this.#turn;
+    if (turn === void 0) {
+      return;
+    }
+    switch (event.type) {
+      case "init":
+        if (event.model !== void 0) {
+          turn.setAttributes({
+            "gen_ai.request.model": event.model,
+            "gen_ai.response.model": event.model
+          });
+        }
+        return;
+      case "tool": {
+        this.#calls += 1;
+        const key = event.call.id ?? `#${this.#calls}`;
+        this.#tools.get(key)?.end();
+        this.#tools.set(
+          key,
+          this.#tracer.start(`execute_tool ${event.call.name}`, {
+            kind: "internal",
+            parent: turn,
+            attributes: {
+              "gen_ai.operation.name": "execute_tool",
+              "gen_ai.tool.name": event.call.name,
+              "gen_ai.tool.call.id": event.call.id
+            }
+          })
+        );
+        return;
+      }
+      case "results":
+        for (const id of event.ids) {
+          const tool = this.#tools.get(id);
+          if (tool !== void 0) {
+            this.#tools.delete(id);
+            tool.setAttribute("teleclaude.outcome", "done");
+            tool.end();
+          }
+        }
+        return;
+      case "api-error":
+        turn.setAttributes({ "teleclaude.api_error": event.kind, "error.type": event.kind });
+        return;
+      case "turn-end": {
+        const failed9 = event.end.outcome === "failed";
+        turn.setAttributes({
+          "teleclaude.outcome": event.end.outcome,
+          "teleclaude.answered": event.end.answered,
+          "teleclaude.tool_calls": this.#calls,
+          ...event.end.reason !== void 0 && { "teleclaude.reason": event.end.reason }
+        });
+        if (failed9) {
+          const kind = event.end.reason ?? "failed";
+          turn.setAttribute("error.type", kind);
+          turn.fail(kind);
+        }
+        this.#end("ended");
+        return;
+      }
+      default:
+        return;
+    }
+  }
+  /** The harness exited: a turn under way ends with it. */
+  exited() {
+    const turn = this.#turn;
+    if (turn === void 0) {
+      return;
+    }
+    turn.setAttributes({
+      "teleclaude.outcome": "exited",
+      "teleclaude.tool_calls": this.#calls,
+      "error.type": "exited"
+    });
+    turn.fail("exited");
+    this.#end("exited");
+  }
+  #start() {
+    const provider = this.#info.provider ?? "anthropic";
+    this.#turn = this.#tracer.start(
+      this.#info.session === void 0 ? INVOKE_AGENT : `${INVOKE_AGENT} ${this.#info.session}`,
+      {
+        kind: "client",
+        parent: this.#pending ?? null,
+        attributes: {
+          "gen_ai.operation.name": INVOKE_AGENT,
+          "gen_ai.agent.name": this.#info.session,
+          "gen_ai.provider.name": genAiProvider(provider),
+          "teleclaude.harness": this.#info.harness,
+          "teleclaude.plan": this.#info.plan
+        }
+      }
+    );
+    this.#pending = void 0;
+    this.#calls = 0;
+  }
+  /** Ends the turn, and its tool calls still open (`how` they ended). */
+  #end(how) {
+    for (const tool of this.#tools.values()) {
+      tool.setAttributes({ "teleclaude.outcome": how, "error.type": how });
+      tool.fail(how);
+      tool.end();
+    }
+    this.#tools.clear();
+    this.#turn?.end();
+    this.#turn = void 0;
+  }
+};
+function tracedSession(session, traces) {
+  const recap = session.recap;
+  return {
+    send: /* @__PURE__ */ __name((text6) => {
+      traces.sent();
+      session.send(text6);
+    }, "send"),
+    interrupt: /* @__PURE__ */ __name(() => session.interrupt(), "interrupt"),
+    answer: /* @__PURE__ */ __name((id, answer) => session.answer(id, answer), "answer"),
+    listCommands: /* @__PURE__ */ __name(() => session.listCommands(), "listCommands"),
+    setModel: /* @__PURE__ */ __name((model) => session.setModel(model), "setModel"),
+    ...recap !== void 0 && {
+      recap: /* @__PURE__ */ __name(() => {
+        traces.sent();
+        recap.call(session);
+      }, "recap")
+    }
+  };
+}
+__name(tracedSession, "tracedSession");
+
+// src/runner/supervisor.ts
+var PLAN_ENV = "TELECLAUDE_PLAN";
+var Relaunch = class {
+  static {
+    __name(this, "Relaunch");
+  }
+  #listener;
+  /** Starts claude again now; nothing when the supervisor neither runs claude nor waits. */
+  request() {
+    this.#listener?.();
+  }
+  /** The supervisor's side: `run` is called on a request, until the returned function. */
+  listen(run5) {
+    this.#listener = run5;
+    return () => {
+      if (this.#listener === run5) {
+        this.#listener = void 0;
+      }
+    };
+  }
+};
+var StopSwitch = class {
+  static {
+    __name(this, "StopSwitch");
+  }
+  #stopped;
+  #listeners = /* @__PURE__ */ new Set();
+  constructor(stopped2 = false) {
+    this.#stopped = stopped2;
+  }
+  get stopped() {
+    return this.#stopped;
+  }
+  /** Ends claude and keeps it stopped; nothing when it is already. */
+  stop() {
+    if (!this.#stopped) {
+      this.#stopped = true;
+      this.#tell();
+    }
+  }
+  /** Starts claude again; nothing when it isn't stopped. */
+  start() {
+    if (this.#stopped) {
+      this.#stopped = false;
+      this.#tell();
+    }
+  }
+  /** The supervisor's side: `run` is called on each change, until the returned function. */
+  listen(run5) {
+    this.#listeners.add(run5);
+    return () => this.#listeners.delete(run5);
+  }
+  #tell() {
+    for (const listener of [...this.#listeners]) {
+      listener();
+    }
+  }
+};
+var Park = class {
+  static {
+    __name(this, "Park");
+  }
+  #how;
+  #listeners = /* @__PURE__ */ new Set();
+  /** Whether claude is to stay ended. */
+  get parked() {
+    return this.#how !== void 0;
+  }
+  /** How claude is to be ended; undefined while it isn't. */
+  get how() {
+    return this.#how;
+  }
+  /** Ends claude as `how` says and keeps it ended; a `kill` after an `input` ends it at once. */
+  end(how) {
+    if (this.#how === how || this.#how === "kill") {
+      return;
+    }
+    this.#how = how;
+    for (const listener of [...this.#listeners]) {
+      listener(how);
+    }
+  }
+  /** The supervisor's side: `run` is called on each end, until the returned function. */
+  listen(run5) {
+    this.#listeners.add(run5);
+    return () => this.#listeners.delete(run5);
+  }
+};
+var FIRST_BACKOFF_MS = 5e3;
+var MAX_BACKOFF_MS = 5 * 6e4;
+var HEALTHY_RUN_MS = 6e4;
+var MAX_FAILED_RESUMES = 3;
+var DEFAULT_STOP_TIMEOUT_MS = 6e4;
+var KILL_GRACE_MS2 = 1e4;
+function rolesEnv(roles2) {
+  const entries = [...roles2].filter(([, list5]) => list5.length > 0).map(([bot, list5]) => `${bot}=${list5.join(",")}`);
+  return entries.length === 0 ? void 0 : entries.join(";");
+}
+__name(rolesEnv, "rolesEnv");
+function nextBackoff(previous, ranMs) {
+  if (previous === void 0 || ranMs >= HEALTHY_RUN_MS) {
+    return FIRST_BACKOFF_MS;
+  }
+  return Math.min(previous * 2, MAX_BACKOFF_MS);
+}
+__name(nextBackoff, "nextBackoff");
+async function supervise(options, deps) {
+  let backoff;
+  let failedResumes = 0;
+  while (!options.signal.aborted) {
+    if (parked(options)) {
+      await untilAborted(options.signal);
+      return;
+    }
+    if (options.stopSwitch !== void 0 && stopped(options)) {
+      deps.log(`${deps.adapter.id} is stopped; it starts again when the session is started`);
+      await untilStarted(options.stopSwitch, options.signal);
+      backoff = void 0;
+      failedResumes = 0;
+      continue;
+    }
+    let launch = {};
+    if (options.launch !== void 0) {
+      try {
+        launch = await options.launch();
+      } catch (error) {
+        backoff = nextBackoff(backoff, 0);
+        deps.log(
+          `${deps.adapter.id} can't start: ${error.message}; trying again in ${Math.round(backoff / 1e3)} s`
+        );
+        await wait(backoff, options, deps);
+        continue;
+      }
+    }
+    if (launch.fresh === true) {
+      deps.log("starting a new conversation: the stored session is dropped");
+      await deps.writeState({});
+      failedResumes = 0;
+    }
+    const state = await deps.readState();
+    const resume = state.sessionId;
+    if (parked(options)) {
+      continue;
+    }
+    const run5 = await runOnce(options, deps, resume, launch);
+    if (options.signal.aborted) {
+      return;
+    }
+    if (parked(options)) {
+      deps.log(`${deps.adapter.id} ended for the runner's restart or stop`);
+      continue;
+    }
+    if (stopped(options)) {
+      deps.log(`${deps.adapter.id} stopped (the session was stopped)`);
+      continue;
+    }
+    if (run5.relaunched) {
+      deps.log(`${deps.adapter.id} stopped to start again; starting it now`);
+      continue;
+    }
+    if (resume !== void 0 && run5.sessionId === void 0) {
+      failedResumes += 1;
+      if (failedResumes >= MAX_FAILED_RESUMES) {
+        deps.log(
+          `session ${resume} did not resume ${failedResumes} times in a row; starting a new session`
+        );
+        await deps.writeState({});
+        failedResumes = 0;
+      }
+    } else {
+      failedResumes = 0;
+    }
+    backoff = nextBackoff(backoff, run5.ranMs);
+    deps.log(
+      `${deps.adapter.id} exited (${run5.code === null ? "by a signal" : `code ${run5.code}`}) after ${Math.round(run5.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
+    );
+    await wait(backoff, options, deps);
+  }
+}
+__name(supervise, "supervise");
+function stopped(options) {
+  return options.stopSwitch?.stopped === true;
+}
+__name(stopped, "stopped");
+function parked(options) {
+  return options.park?.parked === true;
+}
+__name(parked, "parked");
+async function wait(ms, options, deps) {
+  const cut = new AbortController();
+  const unlisten = options.relaunch?.listen(() => cut.abort());
+  const unlistenStop = options.stopSwitch?.listen(() => cut.abort());
+  const unlistenPark = options.park?.listen(() => cut.abort());
+  try {
+    await deps.sleep(ms, AbortSignal.any([options.signal, cut.signal]));
+  } finally {
+    unlisten?.();
+    unlistenStop?.();
+    unlistenPark?.();
+  }
+}
+__name(wait, "wait");
+function untilAborted(signal) {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
+__name(untilAborted, "untilAborted");
+function untilStarted(stopSwitch, signal) {
+  return new Promise((resolve) => {
+    if (!stopSwitch.stopped || signal.aborted) {
+      resolve();
+      return;
+    }
+    const done = /* @__PURE__ */ __name(() => {
+      unlisten();
+      signal.removeEventListener("abort", done);
+      resolve();
+    }, "done");
+    const unlisten = stopSwitch.listen(() => {
+      if (!stopSwitch.stopped) {
+        done();
+      }
+    });
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+__name(untilStarted, "untilStarted");
+async function runOnce(options, deps, resume, settings2) {
+  const startedAt = deps.now();
+  const launch = settings2.credentials;
+  const env = { ...settings2.env ?? options.env };
+  if (env[SPAWN_ID_ENV] === void 0) {
+    env[SPAWN_ID_ENV] = void 0;
+  }
+  if (options.bot !== void 0) {
+    env.TELECLAUDE_BOT = options.bot;
+  }
+  if (options.name !== void 0) {
+    env.TELECLAUDE_NAME = options.name;
+  }
+  const roles2 = options.roles === void 0 ? void 0 : rolesEnv(options.roles);
+  if (roles2 !== void 0) {
+    env.TELECLAUDE_ROLES = roles2;
+  }
+  if (options.shell !== void 0) {
+    env.SHELL = options.shell;
+  }
+  env.TELECLAUDE_RUNNER = options.mark ?? "1";
+  if (launch !== void 0) {
+    env[PLAN_ENV] = launch.plan;
+  }
+  const fresh = resume === void 0 ? options.newSessionId?.() : void 0;
+  const known3 = resume ?? fresh;
+  if (known3 !== void 0 && options.prepare !== void 0) {
+    await options.prepare(known3);
+  }
+  const configArgs = settings2.configArgs ?? options.configArgs;
+  const extraArgs = settings2.extraArgs ?? options.extraArgs;
+  const harnessLaunch = {
+    executable: options.executable,
+    ...resume !== void 0 && { resume },
+    ...fresh !== void 0 && { fresh },
+    ...options.appendSystemPrompt !== void 0 && {
+      instructions: options.appendSystemPrompt
+    },
+    ...options.partialMessages === true && { streaming: true },
+    ...options.promptOnStdio === true && { promptsToRunner: true },
+    ...options.gateTools === true && { gateTools: true },
+    ...configArgs !== void 0 && { configArgs },
+    ...extraArgs !== void 0 && { extraArgs },
+    ...options.mcpServers !== void 0 && { mcpServers: options.mcpServers }
+  };
+  const child = deps.spawn({
+    argv: deps.adapter.args(harnessLaunch),
+    cwd: options.cwd,
+    env,
+    ...launch !== void 0 && { secretEnv: launch.secretEnv }
+  });
+  deps.log(
+    resume === void 0 ? `started a new ${deps.adapter.id} session` : `resuming session ${resume}`
+  );
+  const session = deps.adapter.open((line) => child.write(line), deps, harnessLaunch);
+  const provider = deps.adapter.provider ?? settings2.provider;
+  const tracer = deps.tracer?.();
+  const turns = tracer?.enabled === true ? new TurnTraces(tracer, {
+    harness: deps.adapter.id,
+    ...(options.spanName ?? options.name) !== void 0 && {
+      session: options.spanName ?? options.name
+    },
+    ...provider !== void 0 && { provider },
+    ...launch !== void 0 && { plan: launch.plan }
+  }) : void 0;
+  const connects = deps.adapter.connect([options.bot, ...options.others ?? []]);
+  for (const connect5 of connects) {
+    session.send(connect5);
+  }
+  deps.hooks?.started?.(turns === void 0 ? session : tracedSession(session, turns), {
+    connecting: connects.length > 0,
+    ...child.pid !== void 0 && { pid: child.pid },
+    ...launch !== void 0 && { plan: launch.plan },
+    ...(deps.adapter.provider ?? settings2.provider) !== void 0 && {
+      provider: deps.adapter.provider ?? settings2.provider
+    }
+  });
+  if (resume !== void 0) {
+    deps.hooks?.session?.(resume);
+  }
+  let stopping = false;
+  let parkedHow;
+  const stop2 = /* @__PURE__ */ __name(() => {
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    const how = deps.hooks?.endHow?.() ?? "input";
+    deps.hooks?.stopping?.();
+    if (parkedHow !== void 0) {
+      return;
+    }
+    if (how === "kill") {
+      deps.log(`stopping: cutting ${deps.adapter.id}'s turn (its input can't close mid-turn)`);
+      void killNow(child, deps);
+      return;
+    }
+    deps.log(`stopping: letting ${deps.adapter.id} finish its turn`);
+    child.endInput();
+    void stopAfterTimeout(child, options, deps);
+  }, "stop");
+  if (options.signal.aborted) {
+    stop2();
+  } else {
+    options.signal.addEventListener("abort", stop2, { once: true });
+  }
+  const onPark = /* @__PURE__ */ __name((how) => {
+    if (parkedHow === "kill" || parkedHow === "input" && how === "input") {
+      return;
+    }
+    const first = parkedHow === void 0;
+    parkedHow = how;
+    if (how === "kill") {
+      deps.log(`ending ${deps.adapter.id} at its edge for the runner's restart or stop`);
+      void killNow(child, deps);
+    } else if (first && !stopping) {
+      deps.log(
+        `ending ${deps.adapter.id}'s input at the turn's end for the runner's restart or stop`
+      );
+      child.endInput();
+      void stopAfterTimeout(child, options, deps);
+    }
+  }, "onPark");
+  const unlistenPark = options.park?.listen(onPark);
+  if (options.park?.how !== void 0) {
+    onPark(options.park.how);
+  }
+  let relaunched = false;
+  const unlisten = options.relaunch?.listen(() => {
+    if (stopping || relaunched || parkedHow !== void 0) {
+      return;
+    }
+    relaunched = true;
+    deps.log(`ending ${deps.adapter.id}'s input to start it again`);
+    endChild(child, options, deps, deps.hooks?.endHow?.() ?? "input");
+  });
+  let ended = false;
+  const unlistenStop = options.stopSwitch?.listen(() => {
+    if (stopping || ended || parkedHow !== void 0 || options.stopSwitch?.stopped !== true) {
+      return;
+    }
+    ended = true;
+    deps.log(`ending ${deps.adapter.id}'s input: the session is stopped`);
+    endChild(child, options, deps, deps.hooks?.endHow?.() ?? "input");
+  });
+  let sessionId;
+  const reading = (async () => {
+    for await (const line of child.lines) {
+      for (const event of session.read(line)) {
+        if (event.type === "session" && event.id !== sessionId) {
+          sessionId = event.id;
+          deps.log(`session ${sessionId}`);
+          await deps.writeState({ sessionId });
+          deps.hooks?.session?.(sessionId);
+        }
+        turns?.observe(event);
+        try {
+          deps.hooks?.output?.(event);
+        } catch (error) {
+          deps.log(`handling ${deps.adapter.id}'s output failed: ${error.message}`);
+        }
+      }
+    }
+  })();
+  const code = await child.exited;
+  await reading.catch((error) => {
+    deps.log(`reading ${deps.adapter.id}'s output failed: ${error.message}`);
+  });
+  options.signal.removeEventListener("abort", stop2);
+  unlisten?.();
+  unlistenStop?.();
+  unlistenPark?.();
+  turns?.exited();
+  deps.hooks?.exited?.();
+  return {
+    code,
+    ranMs: deps.now() - startedAt,
+    ...sessionId !== void 0 && { sessionId },
+    // Stopped by the runner as a whole meanwhile: a stop, not a relaunch.
+    ...relaunched && !options.signal.aborted && { relaunched }
+  };
+}
+__name(runOnce, "runOnce");
+function endChild(child, options, deps, how) {
+  if (how === "kill") {
+    void killNow(child, deps);
+    return;
+  }
+  child.endInput();
+  void stopAfterTimeout(child, options, deps);
+}
+__name(endChild, "endChild");
+async function killNow(child, deps) {
+  const exited = child.exited.then(() => true);
+  child.kill("SIGTERM");
+  const killTimer = new AbortController();
+  const gone = await Promise.race([
+    exited,
+    deps.sleep(KILL_GRACE_MS2, killTimer.signal).then(() => false)
+  ]);
+  killTimer.abort();
+  if (!gone) {
+    child.kill("SIGKILL");
+  }
+}
+__name(killNow, "killNow");
+async function stopAfterTimeout(child, options, deps) {
+  const exited = child.exited.then(() => true);
+  const timer = new AbortController();
+  const ended = await Promise.race([
+    exited,
+    deps.sleep(options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS, timer.signal).then(() => false)
+  ]);
+  timer.abort();
+  if (ended) {
+    return;
+  }
+  deps.log(`${deps.adapter.id} did not finish in time; ending it`);
+  child.kill("SIGTERM");
+  const killTimer = new AbortController();
+  const gone = await Promise.race([
+    exited,
+    deps.sleep(KILL_GRACE_MS2, killTimer.signal).then(() => false)
+  ]);
+  killTimer.abort();
+  if (!gone) {
+    child.kill("SIGKILL");
+  }
+}
+__name(stopAfterTimeout, "stopAfterTimeout");
+
+// src/runner/service.ts
 var SERVICE_ACTIONS = ["install", "list", "status", "restart", "uninstall"];
+var LAUNCHD_RELOAD = "launchd-reload";
+var RUNNER_EXIT_MARGIN_SEC = 10;
+function runnerExitTimeoutSec(stopTimeoutSec) {
+  const stop2 = stopTimeoutSec ?? DEFAULT_STOP_TIMEOUT_MS / 1e3;
+  return Math.ceil(stop2 + KILL_GRACE_MS2 / 1e3 + RUNNER_EXIT_MARGIN_SEC);
+}
+__name(runnerExitTimeoutSec, "runnerExitTimeoutSec");
+function stopTimeoutOf(argv) {
+  const end = argv.indexOf("--");
+  const own = end === -1 ? argv : argv.slice(0, end);
+  for (let index = 0; index < own.length; index++) {
+    const arg = own[index];
+    const value = arg === "--stop-timeout" ? own[index + 1] : arg.startsWith("--stop-timeout=") ? arg.slice("--stop-timeout=".length) : void 0;
+    if (value !== void 0) {
+      const seconds = Number(value);
+      return Number.isFinite(seconds) && seconds >= 0 ? seconds : void 0;
+    }
+  }
+  return void 0;
+}
+__name(stopTimeoutOf, "stopTimeoutOf");
 var NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function validServiceName(name) {
   return NAME.test(name);
@@ -46819,6 +47551,8 @@ function systemdUnit(spec) {
     // restart (a newer build's handover, /teleclaude restart): always.
     `Restart=${spec.systemdRestartAlways === true ? "always" : "on-failure"}`,
     `RestartSec=${spec.restartSec ?? 15}`,
+    // Past the runner's stop timeout, so a stop lets the current turn finish.
+    ...spec.exitTimeoutSec !== void 0 ? [`TimeoutStopSec=${spec.exitTimeoutSec}`] : [],
     ...spec.killMainOnly === true ? ["KillMode=mixed"] : [],
     "",
     "[Install]",
@@ -46859,7 +47593,10 @@ function launchdPlist(spec) {
     "  <key>KeepAlive</key>",
     ...spec.restart === "always" ? ["  <true/>"] : ["  <dict>", "    <key>SuccessfulExit</key>", "    <false/>", "  </dict>"],
     "  <key>ThrottleInterval</key>",
-    `  <integer>${spec.restartSec ?? 15}</integer>`
+    `  <integer>${spec.restartSec ?? 15}</integer>`,
+    // launchd's default is 20 s, then SIGKILL: shorter than the runner's stop timeout, so a
+    // bootout would cut the current turn.
+    ...spec.exitTimeoutSec !== void 0 ? ["  <key>ExitTimeOut</key>", `  <integer>${spec.exitTimeoutSec}</integer>`] : []
   ];
   if (spec.logs !== void 0) {
     lines.push(
@@ -46944,6 +47681,8 @@ async function service(args, deps) {
       return args.switchboard === true ? installSwitchboard(args, manager, deps) : install(args, manager, deps);
     case "list":
       return list3(manager, deps);
+    case LAUNCHD_RELOAD:
+      return launchdReload(args.name, args.waitSec, manager, deps);
     case "status":
     case "restart":
     case "uninstall": {
@@ -47126,6 +47865,12 @@ async function buildSpec(args, manager, deps) {
     if (args.config !== void 0) {
       return { ok: false, message: "--remote-control runs claude, not the runner: no --config" };
     }
+    if (args.stopTimeout !== void 0) {
+      return {
+        ok: false,
+        message: "--remote-control runs claude, not the runner: no --stop-timeout"
+      };
+    }
     workingDir = path21.resolve(deps.cwd, args.dir ?? ".");
     name ??= serviceNameOf(workingDir);
     const claude = await deps.claudePath();
@@ -47167,6 +47912,9 @@ async function buildSpec(args, manager, deps) {
     if (args.bot !== void 0) {
       command3.push("--bot", args.bot);
     }
+    if (args.stopTimeout !== void 0) {
+      command3.push("--stop-timeout", String(args.stopTimeout));
+    }
     if (args.extraArgs.length > 0) {
       command3.push("--", ...args.extraArgs);
     }
@@ -47190,7 +47938,8 @@ async function buildSpec(args, manager, deps) {
     workingDir,
     command: command3,
     env,
-    restart: args.remoteControl ? "on-failure" : "always"
+    restart: args.remoteControl ? "on-failure" : "always",
+    ...!args.remoteControl && { exitTimeoutSec: runnerExitTimeoutSec(args.stopTimeout) }
   };
   if (manager === "launchd") {
     spec.logs = launchdLogs(deps.home, name);
@@ -47246,7 +47995,7 @@ ${text6}
     deps.out(`wrote ${file}
 `);
   }
-  const ok = manager === "systemd" ? await installSystemd(spec, deps, dryRun, beforeStart) : await installLaunchd(spec, file, deps, dryRun, beforeStart);
+  const ok = manager === "systemd" ? await installSystemd(spec, deps, dryRun, beforeStart) : await installLaunchd(spec, file, existing, deps, dryRun, beforeStart);
   if (!ok) {
     return false;
   }
@@ -47303,17 +48052,71 @@ Your user services stop when you log out. To keep this one running, once:
 __name(installSystemd, "installSystemd");
 var BOOTSTRAP_TRIES = 5;
 var BOOTSTRAP_PAUSE_MS = 1e3;
-async function installLaunchd(spec, file, deps, dryRun, beforeStart) {
-  const domain = `gui/${deps.uid}`;
-  const target = `${domain}/${launchdLabel(spec.name)}`;
+var LAUNCHD_DEFAULT_EXIT_TIMEOUT_SEC = 20;
+var LAUNCHD_RELEASE_SEC = 5;
+var UNLOAD_POLL_MS = 1e3;
+function plistExitTimeout(text6) {
+  const value = /<key>\s*ExitTimeOut\s*<\/key>\s*<integer>\s*(\d+)\s*<\/integer>/.exec(text6)?.[1];
+  return value === void 0 ? void 0 : Number(value);
+}
+__name(plistExitTimeout, "plistExitTimeout");
+function launchdUnloadWaitSec(text6) {
+  if (text6 === void 0) {
+    return LAUNCHD_DEFAULT_EXIT_TIMEOUT_SEC + LAUNCHD_RELEASE_SEC;
+  }
+  const exit = plistExitTimeout(text6) ?? LAUNCHD_DEFAULT_EXIT_TIMEOUT_SEC;
+  const argv = plistProgramArguments(text6);
+  const runner = argv.includes("run") ? runnerExitTimeoutSec(stopTimeoutOf(argv)) : 0;
+  return Math.max(exit, runner) + LAUNCHD_RELEASE_SEC;
+}
+__name(launchdUnloadWaitSec, "launchdUnloadWaitSec");
+async function installLaunchd(spec, file, previous, deps, dryRun, beforeStart) {
   if (spec.logs !== void 0 && !dryRun) {
     await deps.makeDir(path21.dirname(spec.logs.err));
   }
+  const waitSec = launchdUnloadWaitSec(previous);
+  const label = launchdLabel(spec.name);
+  if (!dryRun && deps.launchdJob === label && deps.detach !== void 0) {
+    const log2 = (spec.logs ?? launchdLogs(deps.home, spec.name)).err;
+    await beforeStart?.();
+    const args = ["service", LAUNCHD_RELOAD, spec.name, `--wait=${waitSec}`];
+    deps.out(`running detached: ${shellLine(["teleclaude", ...args])}
+`);
+    await deps.detach(args, log2);
+    deps.out(
+      `this runs inside ${label}, which the bootout stops: a detached process reloads it instead. The agent stops once its current turn is done (within ${waitSec} s), then starts again from the new plist; the reload's output goes to ${log2}
+`
+    );
+    return true;
+  }
+  return reloadLaunchd(spec.name, file, waitSec, deps, dryRun, beforeStart);
+}
+__name(installLaunchd, "installLaunchd");
+async function launchdReload(name, waitSec, manager, deps) {
+  const file = launchdPlistPath(deps.home, name);
+  const text6 = manager === "launchd" ? await deps.readFile(file) : void 0;
+  if (text6 === void 0 || !isOurs("launchd", name, text6)) {
+    deps.err(`teleclaude service ${LAUNCHD_RELOAD}: there is no agent ${name} of ours (${file})`);
+    return 1;
+  }
+  const at = /* @__PURE__ */ __name(() => (/* @__PURE__ */ new Date()).toISOString(), "at");
+  deps.out(`${at()} teleclaude service: reloading ${launchdLabel(name)} from ${file}
+`);
+  const ok = await reloadLaunchd(name, file, waitSec ?? launchdUnloadWaitSec(text6), deps, false);
+  deps.out(`${at()} teleclaude service: ${ok ? "reloaded" : "the reload failed"} ${name}
+`);
+  return ok ? 0 : 1;
+}
+__name(launchdReload, "launchdReload");
+async function reloadLaunchd(name, file, waitSec, deps, dryRun, beforeStart) {
+  const domain = `gui/${deps.uid}`;
+  const target = `${domain}/${launchdLabel(name)}`;
   if (dryRun) {
     deps.out(`would run (when it is loaded): ${shellLine(["launchctl", "bootout", target])}
 `);
   } else if ((await deps.run("launchctl", ["print", target])).code === 0) {
     await step(deps, dryRun, "launchctl", ["bootout", target]);
+    await untilUnloaded(target, waitSec, deps);
   }
   await beforeStart?.();
   let result = { code: 1, stdout: "", stderr: "" };
@@ -47338,7 +48141,26 @@ async function installLaunchd(spec, file, deps, dryRun, beforeStart) {
   }
   return (await step(deps, dryRun, "launchctl", ["kickstart", target])).code === 0;
 }
-__name(installLaunchd, "installLaunchd");
+__name(reloadLaunchd, "reloadLaunchd");
+async function untilUnloaded(target, waitSec, deps) {
+  let waited = 0;
+  while ((await deps.run("launchctl", ["print", target])).code === 0) {
+    if (waited >= waitSec * 1e3) {
+      deps.out(`the old agent is still loaded after ${waitSec} s; loading the new one anyway
+`);
+      return;
+    }
+    if (waited === 0) {
+      deps.out(
+        `waiting for the old agent to stop (it lets its current turn finish; up to ${waitSec} s)
+`
+      );
+    }
+    await deps.sleep(UNLOAD_POLL_MS);
+    waited += UNLOAD_POLL_MS;
+  }
+}
+__name(untilUnloaded, "untilUnloaded");
 async function list3(manager, deps) {
   const dir = path21.dirname(serviceFile(manager, deps.home, "x"));
   const pattern = manager === "systemd" ? /^teleclaude-(.+)\.service$/ : /^com\.teleclaude\.(.+)\.plist$/;
@@ -47868,12 +48690,12 @@ async function installPlugin(cli, name, scope2 = "user", accept) {
   if (accept !== void 0 && !/^[0-9a-f]{64}$/.test(accept)) {
     return { text: "That isn't a command's sha256.", changed: false };
   }
-  const installed = findPlugin(await listPlugins(cli), name);
-  if (installed !== void 0) {
+  const installed2 = findPlugin(await listPlugins(cli), name);
+  if (installed2 !== void 0) {
     return {
-      text: `${installed.id} is already installed (${installed.scope}).`,
+      text: `${installed2.id} is already installed (${installed2.scope}).`,
       changed: false,
-      id: installed.id
+      id: installed2.id
     };
   }
   const available = await listAvailable(cli);
@@ -47957,11 +48779,11 @@ async function addMarketplace(cli, source) {
   return result.code === 0 ? `\u2713 ${firstLine(result.stdout) || `Marketplace ${source} added.`}` : `\u26A0\uFE0F ${failure2(`Adding ${source}`, result)}`;
 }
 __name(addMarketplace, "addMarketplace");
-function marketplaceKept(market, installed) {
+function marketplaceKept(market, installed2) {
   if (!market.configured) {
     return `${market.name} isn't in your settings`;
   }
-  if (installed.some((plugin) => isTeleclaude(plugin) && plugin.id.endsWith(`@${market.name}`))) {
+  if (installed2.some((plugin) => isTeleclaude(plugin) && plugin.id.endsWith(`@${market.name}`))) {
     return `teleclaude comes from ${market.name}: removing it here could take the chat with it (do it in a terminal)`;
   }
   return void 0;
@@ -48756,12 +49578,12 @@ Fix it (or move it aside) and run this again.`);
   }
   await ensureTrust(project.dir, deps);
   header(io, "The service");
-  const installed = await installService(project.name, project.config, deps);
-  if (installed === void 0) {
+  const installed2 = await installService(project.name, project.config, deps);
+  if (installed2 === void 0) {
     return 1;
   }
-  if (installed !== "") {
-    written.push(installed);
+  if (installed2 !== "") {
+    written.push(installed2);
   }
   header(io, "Done");
   io.out(
@@ -49389,7 +50211,8 @@ Options of run:
   --claude <path>           the claude executable (default: claude on PATH, else ~/.local/bin/claude)
   --shell <path>            SHELL for the session (default: bash when it is installed)
   --keep-shell              keep this process's SHELL instead
-  --stop-timeout <seconds>  on SIGTERM/SIGINT, how long the current turn may finish (default 60)
+  --stop-timeout <seconds>  on SIGTERM/SIGINT, how long each session may take to reach its
+                            turn's end or next tool call before its turn is cut (default 60)
   --progress <none|line|each>  how much tool activity the owner sees
                             (default: the bot's runner: progress:, else line)
   --no-drafts               no live draft (with a Stop button) while an answer is written:
@@ -49429,12 +50252,15 @@ the same flag of the config's harness.args, and the flags the runner sets itself
 refused.`;
 var SERVICE_USAGE = `Usage:
   teleclaude service install --config <runner config> [--name <name>] [--dir <folder>]
-                     [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
+                     [--bot <name>] [--path <PATH>] [--stop-timeout <seconds>] [--dry-run]
+                     [-- <claude arguments>]
   teleclaude service install --remote-control [--dir <folder>] [--name <name>]
                      [--bot <name>] [--path <PATH>] [--dry-run] [-- <claude arguments>]
       Run the session as a service: a systemd user unit (Linux) or a launchd agent
       (macOS) that runs teleclaude run with the config (or claude remote-control),
       now and at each login. Installing again rewrites the file and restarts it.
+      --stop-timeout goes to teleclaude run (how long a stop lets the turn finish,
+      default 60); the service manager waits that long, and a margin, before it kills it.
   teleclaude service install --switchboard --bot <name> [--path <PATH>] [--dry-run]
       Run the bot's switchboard as a service, named switchboard-<bot>: up from boot (with
       linger) or login whether or not a session is attached, started again when it exits,
@@ -49707,6 +50533,9 @@ function parseServiceArgs(rest) {
   if (help(action) || own.some(help)) {
     return { kind: "help", usage: SERVICE_USAGE };
   }
+  if (action === LAUNCHD_RELOAD) {
+    return parseLaunchdReload(more);
+  }
   if (action === void 0 || !SERVICE_ACTIONS.includes(action)) {
     return {
       kind: "error",
@@ -49727,7 +50556,14 @@ function parseServiceArgs(rest) {
     "--bot": "bot",
     "--path": "path"
   };
-  const installOnly = /* @__PURE__ */ new Set(["--config", "--dir", "--bot", "--path", "--remote-control"]);
+  const installOnly = /* @__PURE__ */ new Set([
+    "--config",
+    "--dir",
+    "--bot",
+    "--path",
+    "--remote-control",
+    "--stop-timeout"
+  ]);
   for (let index = 0; index < more.length; index++) {
     const arg = more[index];
     if (arg === "--") {
@@ -49764,12 +50600,23 @@ function parseServiceArgs(rest) {
       service2.switchboard = true;
       continue;
     }
-    if (!(name in keys)) {
+    if (!(name in keys) && name !== "--stop-timeout") {
       return { kind: "error", message: `service ${action}: unknown option "${arg}"` };
     }
     const value = eq === -1 ? more[++index] : arg.slice(eq + 1);
     if (value === void 0 || value === "") {
       return { kind: "error", message: `service ${action}: ${name} needs a value` };
+    }
+    if (name === "--stop-timeout") {
+      const seconds = Number(value);
+      if (!Number.isFinite(seconds) || seconds < 0) {
+        return {
+          kind: "error",
+          message: `service ${action}: --stop-timeout takes a number of seconds`
+        };
+      }
+      service2.stopTimeout = seconds;
+      continue;
     }
     service2[keys[name]] = value;
   }
@@ -49782,6 +50629,7 @@ function parseServiceArgs(rest) {
       service2.config !== void 0 && "--config",
       service2.dir !== void 0 && "--dir",
       service2.remoteControl && "--remote-control",
+      service2.stopTimeout !== void 0 && "--stop-timeout",
       service2.extraArgs.length > 0 && "claude's arguments"
     ].filter((one) => typeof one === "string");
     if (other.length > 0) {
@@ -49801,6 +50649,32 @@ function parseServiceArgs(rest) {
   return { kind: "service", service: service2 };
 }
 __name(parseServiceArgs, "parseServiceArgs");
+function parseLaunchdReload(more) {
+  const service2 = {
+    action: LAUNCHD_RELOAD,
+    remoteControl: false,
+    dryRun: false,
+    extraArgs: []
+  };
+  for (const arg of more) {
+    if (arg.startsWith("--wait=")) {
+      const seconds = Number(arg.slice("--wait=".length));
+      if (!Number.isFinite(seconds) || seconds < 0) {
+        return { kind: "error", message: `service ${LAUNCHD_RELOAD}: --wait takes seconds` };
+      }
+      service2.waitSec = seconds;
+    } else if (!arg.startsWith("-") && service2.name === void 0) {
+      service2.name = arg;
+    } else {
+      return { kind: "error", message: `service ${LAUNCHD_RELOAD}: unexpected "${arg}"` };
+    }
+  }
+  if (service2.name === void 0) {
+    return { kind: "error", message: `service ${LAUNCHD_RELOAD} takes the service's name` };
+  }
+  return { kind: "service", service: service2 };
+}
+__name(parseLaunchdReload, "parseLaunchdReload");
 function parseSwitchboardArgs(rest) {
   let bot;
   for (let index = 0; index < rest.length; index++) {
@@ -52886,6 +53760,22 @@ function restartPrompt(cut, background) {
   return text6;
 }
 __name(restartPrompt, "restartPrompt");
+var MAX_HELD_INPUT = 2e3;
+function heldCallPrompt(calls, background) {
+  const named = calls.map(({ tool, input }) => {
+    const json = JSON.stringify(input);
+    const shown = json.length > MAX_HELD_INPUT ? `${json.slice(0, MAX_HELD_INPUT)}\u2026 (cut here; the whole input is in your interrupted call)` : json;
+    return `${tool} with ${shown}`;
+  });
+  const which = calls.length === 1 ? "your tool call" : "your tool calls";
+  const them = calls.length === 1 ? "it" : "them";
+  let text6 = `The runner running this session restarted at ${which} ${named.join("; ")}, before ${them} ran: ${calls.length === 1 ? "it did" : "they did"} not run (marked interrupted above for that reason only). Make ${them} again now, then go on with your turn.`;
+  if (background.length > 0) {
+    text6 += ` Background commands and agents you started before were stopped with the restart (${background.join("; ")}): start again those you still need.`;
+  }
+  return text6;
+}
+__name(heldCallPrompt, "heldCallPrompt");
 function conversationStateOf(value) {
   if (value === null || typeof value !== "object") {
     return {};
@@ -53061,6 +53951,19 @@ var Conversation = class {
   #tasks = /* @__PURE__ */ new Map();
   /** The runner is stopping: nothing more goes to claude. */
   #holding = false;
+  /**
+   * A restart or stop of the runner waits for this session's edge (see {@link drain}): no turn
+   * starts, nothing more goes to claude, its next tool call is held.
+   */
+  #draining = false;
+  /** Main-thread tool calls held for the restart, before they ran: by the gate's id. */
+  #held = [];
+  /** Main-thread tool calls let through that have not come back yet, by their call's id. */
+  #running = /* @__PURE__ */ new Set();
+  /** The edge last told to {@link #onEdge}, while draining. */
+  #edgeTold;
+  /** The session reached its edge while draining. */
+  #onEdge;
   /** The stall checks, when on. */
   #stall;
   #stallTimer;
@@ -53125,6 +54028,7 @@ var Conversation = class {
   #onTurnEnd;
   constructor(deps, options) {
     this.#deps = deps;
+    this.#onEdge = options.onEdge;
     this.#input = new SessionInput({
       ...deps.out.queueHold !== void 0 && { hold: deps.out.queueHold.bind(deps.out) },
       ...deps.out.queueRelease !== void 0 && {
@@ -53172,6 +54076,9 @@ var Conversation = class {
         if (!waiting && turn !== void 0 && !turn.muted) {
           void this.#alive(turn);
         }
+        if (!waiting) {
+          this.#checkEdge();
+        }
       }, "onWaiting"),
       log: deps.log,
       debug: deps.debug
@@ -53198,6 +54105,89 @@ var Conversation = class {
     this.#holding = true;
   }
   /**
+   * A restart or stop of the runner is pending (docs/design/headless-runner.md#restarts-and-stops):
+   * from now on no turn starts and nothing more goes to claude (what waits stays queued, in the
+   * state file, for the next run), and the session's next main-thread tool call is held before
+   * it runs. Once the session is at its edge, the turn's end or a held call with nothing else of
+   * the turn running, `onEdge` is told, and the caller ends claude there. A subagent's calls
+   * run on: the call that started it still runs.
+   */
+  drain() {
+    if (this.#draining) {
+      return;
+    }
+    this.#draining = true;
+    this.#deps.log(
+      this.#session?.gatesTools === true ? "the runner restarts or stops: no new turn; ending claude at the turn's end or its next tool call" : "the runner restarts or stops: no new turn; ending claude at the turn's end"
+    );
+    this.#checkEdge();
+  }
+  /** Whether a restart or stop of the runner waits for this session's edge. */
+  get draining() {
+    return this.#draining;
+  }
+  /**
+   * Where the session stands for a restart: `turn` when no turn runs and nothing waits for the
+   * owner (or no claude runs), `tool` when a tool call is held and none of the turn's calls
+   * still runs, undefined while the turn goes on.
+   */
+  get edge() {
+    if (this.#session === void 0) {
+      return "turn";
+    }
+    if (this.#held.length > 0) {
+      return this.#running.size === 0 ? "tool" : void 0;
+    }
+    if (this.busy || this.#asks.waiting) {
+      return void 0;
+    }
+    return "turn";
+  }
+  /**
+   * How claude is to be ended now (supervisor.ts, `endHow`): a session whose tool calls the
+   * runner gates refuses each of them once its input is closed, so while a turn runs (or a call
+   * is held) it is ended with SIGTERM; otherwise its input closes.
+   */
+  get endHow() {
+    const turnRuns = this.#turn !== void 0 || this.#submitted || this.#held.length > 0;
+    return this.#session?.gatesTools === true && turnRuns ? "kill" : "input";
+  }
+  /** While draining, tells the edge once the session reaches it. */
+  #checkEdge() {
+    if (!this.#draining) {
+      return;
+    }
+    const edge = this.edge;
+    if (edge === void 0 || edge === this.#edgeTold) {
+      return;
+    }
+    this.#edgeTold = edge;
+    if (edge === "tool") {
+      const names = this.#held.map((call) => call.tool).join(", ");
+      this.#deps.log(`at the edge for the restart: ${names} held before it ran`);
+    } else if (this.#session !== void 0) {
+      this.#deps.log("at the edge for the restart: the turn's end");
+    }
+    this.#onEdge?.(edge);
+  }
+  /** A tool call asks before it runs: let through, or held for a pending restart. */
+  #onGate(gate) {
+    const session = this.#session;
+    if (session === void 0) {
+      return;
+    }
+    if (!this.#draining || gate.agent !== void 0) {
+      if (gate.agent === void 0 && gate.toolUseId !== void 0) {
+        this.#running.add(gate.toolUseId);
+      }
+      session.pass?.(gate.id);
+      return;
+    }
+    this.#held.push({ id: gate.id, tool: gate.tool, input: gate.input });
+    this.#deps.log(`holding ${gate.tool} for the restart: it runs after it`);
+    this.#checkEdge();
+  }
+  /**
    * Nothing runs, waits or is undecided: the runner may restart now without
    * cutting anything off.
    */
@@ -53205,7 +54195,7 @@ var Conversation = class {
     if (this.#stopped && !this.busy && !this.#asks.waiting) {
       return true;
     }
-    return !this.busy && this.#input.length === 0 && !this.#asks.waiting && this.#cut === void 0 && !this.#holding;
+    return !this.busy && this.#input.length === 0 && !this.#asks.waiting && this.#cut === void 0 && !this.#holding && !this.#draining;
   }
   /**
    * Whether background commands the session started still run, as far as the stall checks
@@ -53283,17 +54273,27 @@ var Conversation = class {
   detach() {
     this.#session = void 0;
     const turn = this.#turn;
-    const cut = this.#cut === void 0 ? this.#record() : void 0;
+    const held = this.#held.map(({ tool, input }) => ({ tool, input }));
+    this.#held = [];
+    this.#running.clear();
+    const restart2 = this.#holding || this.#draining;
+    const cut = this.#cut === void 0 && held.length === 0 ? this.#record() : void 0;
     if (turn !== void 0) {
-      this.#finish(turn, this.#holding ? "\u2717 interrupted by restart" : "\u2717 claude stopped");
+      this.#finish(
+        turn,
+        held.length > 0 ? "\u21BB paused for a restart of the runner: goes on after it" : restart2 ? "\u2717 interrupted by restart" : "\u2717 claude stopped"
+      );
     }
     if (cut !== void 0) {
       delete cut.progressId;
-      if (!this.#holding) {
+      if (!restart2) {
         cut.cut = "claude stopped";
+      } else {
+        this.#deps.log("the restart cut the running turn: it is offered at the next start");
       }
       this.#cut = cut;
     }
+    const stoppedBackground = this.#background.map(({ line }) => line);
     this.#background = this.#cut === void 0 ? [] : this.#background.map(({ line }) => ({ line }));
     this.#tasks.clear();
     this.#offer = void 0;
@@ -53327,13 +54327,23 @@ var Conversation = class {
     this.#retryAfterWaits = 0;
     this.#retryStatusId = void 0;
     this.#input.requeueUnseen();
+    if (held.length > 0) {
+      this.#deps.log(
+        `carrying the held ${held.map((call) => call.tool).join(", ")} to the next run: it goes on with ${held.length === 1 ? "it" : "them"}`
+      );
+      this.#input.first({ text: heldCallPrompt(held, stoppedBackground) });
+    }
     this.#save();
+    this.#checkEdge();
   }
   /** One event of the harness session's output. */
   onEvent(event) {
     switch (event.type) {
       case "turn-end":
         this.#onResult(event.end);
+        return;
+      case "tool-gate":
+        this.#onGate(event.gate);
         return;
       case "control":
         this.#asks.onControlRequest(event.request);
@@ -53427,6 +54437,7 @@ var Conversation = class {
         for (const id of event.ids) {
           this.#stall?.toolDone(this.#deps.now(), id);
           if (agent === void 0) {
+            this.#running.delete(id);
             const entry = agentEntry(turn, id);
             if (entry !== void 0) {
               entry.done = true;
@@ -53434,6 +54445,7 @@ var Conversation = class {
           }
         }
         this.#armStall();
+        this.#checkEdge();
         return;
       }
       case "init":
@@ -53988,7 +55000,8 @@ The session sees the change once its plugins are reloaded.` : text6,
     }
     const midTurn = this.busy && this.#takesMidTurn(head);
     const session = this.#session;
-    if (this.busy && !midTurn || session === void 0 || this.#holding || this.#cut !== void 0 || // Waiting to start again on another plan: the next turn runs there.
+    if (this.busy && !midTurn || session === void 0 || this.#holding || // A restart or stop of the runner waits for the edge: what waits stays for the next run.
+    this.#draining || this.#cut !== void 0 || // Waiting to start again on another plan: the next turn runs there.
     this.#switching !== void 0 || // The owner's change of the session goes first; a stopped session takes nothing.
     this.#change !== void 0 || this.#applying !== void 0 || this.#stopped || this.#input.releasing) {
       return;
@@ -54243,6 +55256,8 @@ The session sees the change once its plugins are reloaded.` : text6,
     this.#turn = void 0;
     this.#submitted = false;
     this.#muteNext = false;
+    this.#running.clear();
+    this.#held = [];
     if (/^\/reload-(plugins|skills)\b/.test(this.#inflight?.prompt ?? "")) {
       this.#askCommands();
     }
@@ -54303,8 +55318,11 @@ The session sees the change once its plugins are reloaded.` : text6,
     }
     this.#relaunchForSwitch();
     this.#applyChange();
-    this.#offerRecovery();
+    if (!this.#draining) {
+      this.#offerRecovery();
+    }
     this.#pump();
+    this.#checkEdge();
   }
   /**
    * A turn's answer was cut by an API error. A transient one (claude already
@@ -54900,7 +55918,7 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       case "restart_runner":
         if (args.length > 0) {
           this.#notify(
-            "/restart_runner takes no arguments: it restarts the runner once every session is idle."
+            "/restart_runner takes no arguments: it restarts the runner at every session's next edge (the end of its turn, or its next tool call)."
           );
         } else {
           this.#restartRunner();
@@ -55026,7 +56044,7 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       return;
     }
     this.#notify(
-      answer === "now" ? "\u21BB Restarting the runner." : answer === "later" ? "\u21BB Restarting the runner once every session is idle." : "The runner is stopping already."
+      answer === "now" ? "\u21BB Restarting the runner." : answer === "later" ? "\u21BB Restarting the runner at every session's next edge: the end of its turn, or its next tool call, which runs after the restart." : "The runner is stopping already."
     );
   }
   /** `/restart_session`: claude starts again, resumed, at the end of the turn. */
@@ -56192,6 +57210,95 @@ var DraftBudget = class {
     this.#lastAt = this.#now();
     go();
     this.#pump();
+  }
+};
+
+// src/runner/edges.ts
+var Edges = class {
+  static {
+    __name(this, "Edges");
+  }
+  #deps;
+  #draining = false;
+  /** A stop under way: what to do once every session ended, and its timer. */
+  #stop;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Whether a restart or stop is pending. */
+  get draining() {
+    return this.#draining;
+  }
+  /** Whether a stop is under way. */
+  get stopping() {
+    return this.#stop !== void 0;
+  }
+  /** Every session drains toward its edge (once; those started later drain as they start). */
+  drain() {
+    if (this.#draining) {
+      return;
+    }
+    this.#draining = true;
+    for (const session of this.#deps.sessions()) {
+      session.drain();
+    }
+  }
+  /** A session started: it drains at once when a restart or stop is pending. */
+  started(session) {
+    if (this.#draining) {
+      session.drain();
+    }
+  }
+  /** Whether every session's claude has ended at its edge. */
+  get allEnded() {
+    for (const session of this.#deps.sessions()) {
+      if (!session.ended) {
+        return false;
+      }
+    }
+    return true;
+  }
+  /**
+   * A stop (SIGTERM, SIGINT): the sessions drain, and `done` is called once every one's claude
+   * has ended. Past `timeoutMs`, those still short of their edge are cut.
+   */
+  stop(timeoutMs, done) {
+    if (this.#stop !== void 0) {
+      return;
+    }
+    const timer = this.#deps.setTimer(timeoutMs, () => this.#timedOut(timeoutMs));
+    this.#stop = { done, timer, cut: false };
+    this.drain();
+    this.check();
+  }
+  /** A session's claude ended (or a session went): a stop whose sessions all ended is done. */
+  check() {
+    const stop2 = this.#stop;
+    if (stop2 === void 0 || !this.allEnded) {
+      return;
+    }
+    this.#stop = void 0;
+    stop2.timer.cancel();
+    if (!stop2.cut) {
+      this.#deps.log("every session stopped at its edge: no turn was cut");
+    }
+    stop2.done();
+  }
+  #timedOut(timeoutMs) {
+    const stop2 = this.#stop;
+    if (stop2 === void 0) {
+      return;
+    }
+    stop2.cut = true;
+    for (const session of this.#deps.sessions()) {
+      if (!session.ended) {
+        this.#deps.log(
+          `the stop timeout (${Math.round(timeoutMs / 1e3)} s) passed before session ${session.name} reached its edge (its turn still runs: a long tool call, or something waits for the owner): cutting its turn; it is offered at the next start`
+        );
+        session.cut();
+      }
+    }
+    this.check();
   }
 };
 
@@ -57970,6 +59077,97 @@ function busyFoldersOf(value) {
 }
 __name(busyFoldersOf, "busyFoldersOf");
 
+// src/runner/log-stamp.ts
+import { fstatSync } from "node:fs";
+import { StringDecoder } from "node:string_decoder";
+function stderrNeedsStamps(options) {
+  if (options.isTTY) {
+    return false;
+  }
+  if (options.journalStream === void 0 || options.journalStream === "") {
+    return true;
+  }
+  const stat13 = options.stat();
+  if (stat13 === void 0) {
+    return true;
+  }
+  return options.journalStream !== `${stat13.dev}:${stat13.ino}`;
+}
+__name(stderrNeedsStamps, "stderrNeedsStamps");
+var LineStamper = class {
+  constructor(write, now = () => /* @__PURE__ */ new Date()) {
+    this.write = write;
+    this.now = now;
+  }
+  write;
+  now;
+  static {
+    __name(this, "LineStamper");
+  }
+  #pending = "";
+  /** Writes the complete lines of `text`; an unfinished one waits for the rest. */
+  push(text6) {
+    const all = this.#pending + text6;
+    const end = all.lastIndexOf("\n");
+    if (end < 0) {
+      this.#pending = all;
+      return;
+    }
+    this.#pending = all.slice(end + 1);
+    const stamp = this.now().toISOString();
+    const lines = all.slice(0, end).split("\n");
+    this.write(lines.map((line) => `${stamp} ${line}
+`).join(""));
+  }
+  /** Writes an unfinished line, if any, ending it. */
+  flush() {
+    if (this.#pending !== "") {
+      const line = this.#pending;
+      this.#pending = "";
+      this.write(`${this.now().toISOString()} ${line}
+`);
+    }
+  }
+};
+var installed = false;
+function stampStderr(stream = process.stderr) {
+  if (installed) {
+    return false;
+  }
+  const needs = stderrNeedsStamps({
+    isTTY: stream.isTTY === true,
+    journalStream: process.env.JOURNAL_STREAM,
+    stat: /* @__PURE__ */ __name(() => {
+      try {
+        return fstatSync(2);
+      } catch {
+        return void 0;
+      }
+    }, "stat")
+  });
+  if (!needs) {
+    return false;
+  }
+  installed = true;
+  const original = stream.write.bind(stream);
+  const stamper = new LineStamper((text6) => {
+    original(text6);
+  });
+  const decoder = new StringDecoder("utf8");
+  stream.write = ((chunk, encoding, callback) => {
+    const done = typeof encoding === "function" ? encoding : callback;
+    const text6 = typeof chunk === "string" ? chunk : decoder.write(Buffer.from(chunk));
+    stamper.push(text6);
+    if (done !== void 0) {
+      process.nextTick(done);
+    }
+    return true;
+  });
+  process.once("exit", () => stamper.flush());
+  return true;
+}
+__name(stampStderr, "stampStderr");
+
 // src/shared/model-call-tokens.ts
 function count2(usage, key) {
   const value = usage[key];
@@ -58003,30 +59201,6 @@ function modelCallTokens(usage) {
   };
 }
 __name(modelCallTokens, "modelCallTokens");
-
-// src/shared/telemetry/genai.ts
-var MODEL_CALL_OPERATION = "generate_content";
-function genAiProvider(provider) {
-  return provider === "codex" ? "openai" : provider;
-}
-__name(genAiProvider, "genAiProvider");
-function modelCallSpanName(model) {
-  return model === void 0 ? MODEL_CALL_OPERATION : `${MODEL_CALL_OPERATION} ${model}`;
-}
-__name(modelCallSpanName, "modelCallSpanName");
-function modelCallTokenAttributes(tokens) {
-  const all = [
-    ["gen_ai.usage.input_tokens", tokens.input],
-    ["gen_ai.usage.output_tokens", tokens.output],
-    ["gen_ai.usage.cache_read.input_tokens", tokens.cacheRead],
-    ["gen_ai.usage.text.input_tokens", tokens.inputText],
-    ["gen_ai.usage.image.input_tokens", tokens.inputImage],
-    ["gen_ai.usage.text.output_tokens", tokens.outputText],
-    ["gen_ai.usage.image.output_tokens", tokens.outputImage]
-  ];
-  return Object.fromEntries(all.filter(([, count3]) => count3 > 0));
-}
-__name(modelCallTokenAttributes, "modelCallTokenAttributes");
 
 // src/runner/model-calls.ts
 var CANCELLED_REASON = "the bot's owner cancelled it";
@@ -59833,10 +61007,10 @@ var ReleaseWatch = class {
     }
     this.#busy = true;
     try {
-      const installed = await this.#deps.install(version);
-      this.#deps.log(`installed release ${installed}`);
+      const installed2 = await this.#deps.install(version);
+      this.#deps.log(`installed release ${installed2}`);
       await this.#deps.send(
-        `\u2B06\uFE0F Installed teleclaude ${installed}: the runner restarts on it once its sessions are idle.`,
+        `\u2B06\uFE0F Installed teleclaude ${installed2}: the runner restarts on it once its sessions are idle.`,
         { silent: true }
       );
       this.#deps.installed();
@@ -60339,7 +61513,7 @@ var SandboxPermissions = class {
 
 // src/runner/sandbox.ts
 var RUNNER_SESSION = "sandbox-runner";
-var TURN_WORK = /* @__PURE__ */ new Set([
+var TURN_WORK2 = /* @__PURE__ */ new Set([
   "session",
   "init",
   "delta",
@@ -61071,7 +62245,7 @@ var SandboxRunner = class {
             }
             return;
           }
-          if (TURN_WORK.has(event.type)) {
+          if (TURN_WORK2.has(event.type)) {
             running = true;
           }
           if (event.type !== "init" || event.model === void 0) {
@@ -62221,529 +63395,6 @@ function judged(state, remove) {
 }
 __name(judged, "judged");
 
-// src/runner/turn-traces.ts
-var TURN_WORK2 = /* @__PURE__ */ new Set([
-  "init",
-  "delta",
-  "message",
-  "text",
-  "tool",
-  "api-error",
-  "taken",
-  "results"
-]);
-var INVOKE_AGENT = "invoke_agent";
-var TurnTraces = class {
-  static {
-    __name(this, "TurnTraces");
-  }
-  #tracer;
-  #info;
-  #turn;
-  #tools = /* @__PURE__ */ new Map();
-  #calls = 0;
-  /** The span current when the runner last wrote input, for the turn it starts. */
-  #pending;
-  constructor(tracer, info) {
-    this.#tracer = tracer;
-    this.#info = info;
-  }
-  /** The runner writes input: a turn it starts is the child of the span current now. */
-  sent() {
-    if (this.#turn === void 0) {
-      this.#pending = this.#tracer.current ?? this.#pending;
-    }
-  }
-  /** One event of the harness's output. */
-  observe(event) {
-    if (!this.#tracer.enabled) {
-      return;
-    }
-    if (this.#turn === void 0 && TURN_WORK2.has(event.type)) {
-      this.#start();
-    }
-    const turn = this.#turn;
-    if (turn === void 0) {
-      return;
-    }
-    switch (event.type) {
-      case "init":
-        if (event.model !== void 0) {
-          turn.setAttributes({
-            "gen_ai.request.model": event.model,
-            "gen_ai.response.model": event.model
-          });
-        }
-        return;
-      case "tool": {
-        this.#calls += 1;
-        const key = event.call.id ?? `#${this.#calls}`;
-        this.#tools.get(key)?.end();
-        this.#tools.set(
-          key,
-          this.#tracer.start(`execute_tool ${event.call.name}`, {
-            kind: "internal",
-            parent: turn,
-            attributes: {
-              "gen_ai.operation.name": "execute_tool",
-              "gen_ai.tool.name": event.call.name,
-              "gen_ai.tool.call.id": event.call.id
-            }
-          })
-        );
-        return;
-      }
-      case "results":
-        for (const id of event.ids) {
-          const tool = this.#tools.get(id);
-          if (tool !== void 0) {
-            this.#tools.delete(id);
-            tool.setAttribute("teleclaude.outcome", "done");
-            tool.end();
-          }
-        }
-        return;
-      case "api-error":
-        turn.setAttributes({ "teleclaude.api_error": event.kind, "error.type": event.kind });
-        return;
-      case "turn-end": {
-        const failed9 = event.end.outcome === "failed";
-        turn.setAttributes({
-          "teleclaude.outcome": event.end.outcome,
-          "teleclaude.answered": event.end.answered,
-          "teleclaude.tool_calls": this.#calls,
-          ...event.end.reason !== void 0 && { "teleclaude.reason": event.end.reason }
-        });
-        if (failed9) {
-          const kind = event.end.reason ?? "failed";
-          turn.setAttribute("error.type", kind);
-          turn.fail(kind);
-        }
-        this.#end("ended");
-        return;
-      }
-      default:
-        return;
-    }
-  }
-  /** The harness exited: a turn under way ends with it. */
-  exited() {
-    const turn = this.#turn;
-    if (turn === void 0) {
-      return;
-    }
-    turn.setAttributes({
-      "teleclaude.outcome": "exited",
-      "teleclaude.tool_calls": this.#calls,
-      "error.type": "exited"
-    });
-    turn.fail("exited");
-    this.#end("exited");
-  }
-  #start() {
-    const provider = this.#info.provider ?? "anthropic";
-    this.#turn = this.#tracer.start(
-      this.#info.session === void 0 ? INVOKE_AGENT : `${INVOKE_AGENT} ${this.#info.session}`,
-      {
-        kind: "client",
-        parent: this.#pending ?? null,
-        attributes: {
-          "gen_ai.operation.name": INVOKE_AGENT,
-          "gen_ai.agent.name": this.#info.session,
-          "gen_ai.provider.name": genAiProvider(provider),
-          "teleclaude.harness": this.#info.harness,
-          "teleclaude.plan": this.#info.plan
-        }
-      }
-    );
-    this.#pending = void 0;
-    this.#calls = 0;
-  }
-  /** Ends the turn, and its tool calls still open (`how` they ended). */
-  #end(how) {
-    for (const tool of this.#tools.values()) {
-      tool.setAttributes({ "teleclaude.outcome": how, "error.type": how });
-      tool.fail(how);
-      tool.end();
-    }
-    this.#tools.clear();
-    this.#turn?.end();
-    this.#turn = void 0;
-  }
-};
-function tracedSession(session, traces) {
-  const recap = session.recap;
-  return {
-    send: /* @__PURE__ */ __name((text6) => {
-      traces.sent();
-      session.send(text6);
-    }, "send"),
-    interrupt: /* @__PURE__ */ __name(() => session.interrupt(), "interrupt"),
-    answer: /* @__PURE__ */ __name((id, answer) => session.answer(id, answer), "answer"),
-    listCommands: /* @__PURE__ */ __name(() => session.listCommands(), "listCommands"),
-    setModel: /* @__PURE__ */ __name((model) => session.setModel(model), "setModel"),
-    ...recap !== void 0 && {
-      recap: /* @__PURE__ */ __name(() => {
-        traces.sent();
-        recap.call(session);
-      }, "recap")
-    }
-  };
-}
-__name(tracedSession, "tracedSession");
-
-// src/runner/supervisor.ts
-var PLAN_ENV = "TELECLAUDE_PLAN";
-var Relaunch = class {
-  static {
-    __name(this, "Relaunch");
-  }
-  #listener;
-  /** Starts claude again now; nothing when the supervisor neither runs claude nor waits. */
-  request() {
-    this.#listener?.();
-  }
-  /** The supervisor's side: `run` is called on a request, until the returned function. */
-  listen(run5) {
-    this.#listener = run5;
-    return () => {
-      if (this.#listener === run5) {
-        this.#listener = void 0;
-      }
-    };
-  }
-};
-var StopSwitch = class {
-  static {
-    __name(this, "StopSwitch");
-  }
-  #stopped;
-  #listeners = /* @__PURE__ */ new Set();
-  constructor(stopped2 = false) {
-    this.#stopped = stopped2;
-  }
-  get stopped() {
-    return this.#stopped;
-  }
-  /** Ends claude and keeps it stopped; nothing when it is already. */
-  stop() {
-    if (!this.#stopped) {
-      this.#stopped = true;
-      this.#tell();
-    }
-  }
-  /** Starts claude again; nothing when it isn't stopped. */
-  start() {
-    if (this.#stopped) {
-      this.#stopped = false;
-      this.#tell();
-    }
-  }
-  /** The supervisor's side: `run` is called on each change, until the returned function. */
-  listen(run5) {
-    this.#listeners.add(run5);
-    return () => this.#listeners.delete(run5);
-  }
-  #tell() {
-    for (const listener of [...this.#listeners]) {
-      listener();
-    }
-  }
-};
-var FIRST_BACKOFF_MS = 5e3;
-var MAX_BACKOFF_MS = 5 * 6e4;
-var HEALTHY_RUN_MS = 6e4;
-var MAX_FAILED_RESUMES = 3;
-var DEFAULT_STOP_TIMEOUT_MS = 6e4;
-var KILL_GRACE_MS2 = 1e4;
-function rolesEnv(roles2) {
-  const entries = [...roles2].filter(([, list5]) => list5.length > 0).map(([bot, list5]) => `${bot}=${list5.join(",")}`);
-  return entries.length === 0 ? void 0 : entries.join(";");
-}
-__name(rolesEnv, "rolesEnv");
-function nextBackoff(previous, ranMs) {
-  if (previous === void 0 || ranMs >= HEALTHY_RUN_MS) {
-    return FIRST_BACKOFF_MS;
-  }
-  return Math.min(previous * 2, MAX_BACKOFF_MS);
-}
-__name(nextBackoff, "nextBackoff");
-async function supervise(options, deps) {
-  let backoff;
-  let failedResumes = 0;
-  while (!options.signal.aborted) {
-    if (options.stopSwitch !== void 0 && stopped(options)) {
-      deps.log(`${deps.adapter.id} is stopped; it starts again when the session is started`);
-      await untilStarted(options.stopSwitch, options.signal);
-      backoff = void 0;
-      failedResumes = 0;
-      continue;
-    }
-    let launch = {};
-    if (options.launch !== void 0) {
-      try {
-        launch = await options.launch();
-      } catch (error) {
-        backoff = nextBackoff(backoff, 0);
-        deps.log(
-          `${deps.adapter.id} can't start: ${error.message}; trying again in ${Math.round(backoff / 1e3)} s`
-        );
-        await wait(backoff, options, deps);
-        continue;
-      }
-    }
-    if (launch.fresh === true) {
-      deps.log("starting a new conversation: the stored session is dropped");
-      await deps.writeState({});
-      failedResumes = 0;
-    }
-    const state = await deps.readState();
-    const resume = state.sessionId;
-    const run5 = await runOnce(options, deps, resume, launch);
-    if (options.signal.aborted) {
-      return;
-    }
-    if (stopped(options)) {
-      deps.log(`${deps.adapter.id} stopped (the session was stopped)`);
-      continue;
-    }
-    if (run5.relaunched) {
-      deps.log(`${deps.adapter.id} stopped to start again; starting it now`);
-      continue;
-    }
-    if (resume !== void 0 && run5.sessionId === void 0) {
-      failedResumes += 1;
-      if (failedResumes >= MAX_FAILED_RESUMES) {
-        deps.log(
-          `session ${resume} did not resume ${failedResumes} times in a row; starting a new session`
-        );
-        await deps.writeState({});
-        failedResumes = 0;
-      }
-    } else {
-      failedResumes = 0;
-    }
-    backoff = nextBackoff(backoff, run5.ranMs);
-    deps.log(
-      `${deps.adapter.id} exited (${run5.code === null ? "by a signal" : `code ${run5.code}`}) after ${Math.round(run5.ranMs / 1e3)} s; starting it again in ${Math.round(backoff / 1e3)} s`
-    );
-    await wait(backoff, options, deps);
-  }
-}
-__name(supervise, "supervise");
-function stopped(options) {
-  return options.stopSwitch?.stopped === true;
-}
-__name(stopped, "stopped");
-async function wait(ms, options, deps) {
-  const cut = new AbortController();
-  const unlisten = options.relaunch?.listen(() => cut.abort());
-  const unlistenStop = options.stopSwitch?.listen(() => cut.abort());
-  try {
-    await deps.sleep(ms, AbortSignal.any([options.signal, cut.signal]));
-  } finally {
-    unlisten?.();
-    unlistenStop?.();
-  }
-}
-__name(wait, "wait");
-function untilStarted(stopSwitch, signal) {
-  return new Promise((resolve) => {
-    if (!stopSwitch.stopped || signal.aborted) {
-      resolve();
-      return;
-    }
-    const done = /* @__PURE__ */ __name(() => {
-      unlisten();
-      signal.removeEventListener("abort", done);
-      resolve();
-    }, "done");
-    const unlisten = stopSwitch.listen(() => {
-      if (!stopSwitch.stopped) {
-        done();
-      }
-    });
-    signal.addEventListener("abort", done, { once: true });
-  });
-}
-__name(untilStarted, "untilStarted");
-async function runOnce(options, deps, resume, settings2) {
-  const startedAt = deps.now();
-  const launch = settings2.credentials;
-  const env = { ...settings2.env ?? options.env };
-  if (env[SPAWN_ID_ENV] === void 0) {
-    env[SPAWN_ID_ENV] = void 0;
-  }
-  if (options.bot !== void 0) {
-    env.TELECLAUDE_BOT = options.bot;
-  }
-  if (options.name !== void 0) {
-    env.TELECLAUDE_NAME = options.name;
-  }
-  const roles2 = options.roles === void 0 ? void 0 : rolesEnv(options.roles);
-  if (roles2 !== void 0) {
-    env.TELECLAUDE_ROLES = roles2;
-  }
-  if (options.shell !== void 0) {
-    env.SHELL = options.shell;
-  }
-  env.TELECLAUDE_RUNNER = options.mark ?? "1";
-  if (launch !== void 0) {
-    env[PLAN_ENV] = launch.plan;
-  }
-  const fresh = resume === void 0 ? options.newSessionId?.() : void 0;
-  const known3 = resume ?? fresh;
-  if (known3 !== void 0 && options.prepare !== void 0) {
-    await options.prepare(known3);
-  }
-  const configArgs = settings2.configArgs ?? options.configArgs;
-  const extraArgs = settings2.extraArgs ?? options.extraArgs;
-  const harnessLaunch = {
-    executable: options.executable,
-    ...resume !== void 0 && { resume },
-    ...fresh !== void 0 && { fresh },
-    ...options.appendSystemPrompt !== void 0 && {
-      instructions: options.appendSystemPrompt
-    },
-    ...options.partialMessages === true && { streaming: true },
-    ...options.promptOnStdio === true && { promptsToRunner: true },
-    ...configArgs !== void 0 && { configArgs },
-    ...extraArgs !== void 0 && { extraArgs },
-    ...options.mcpServers !== void 0 && { mcpServers: options.mcpServers }
-  };
-  const child = deps.spawn({
-    argv: deps.adapter.args(harnessLaunch),
-    cwd: options.cwd,
-    env,
-    ...launch !== void 0 && { secretEnv: launch.secretEnv }
-  });
-  deps.log(
-    resume === void 0 ? `started a new ${deps.adapter.id} session` : `resuming session ${resume}`
-  );
-  const session = deps.adapter.open((line) => child.write(line), deps, harnessLaunch);
-  const provider = deps.adapter.provider ?? settings2.provider;
-  const tracer = deps.tracer?.();
-  const turns = tracer?.enabled === true ? new TurnTraces(tracer, {
-    harness: deps.adapter.id,
-    ...(options.spanName ?? options.name) !== void 0 && {
-      session: options.spanName ?? options.name
-    },
-    ...provider !== void 0 && { provider },
-    ...launch !== void 0 && { plan: launch.plan }
-  }) : void 0;
-  const connects = deps.adapter.connect([options.bot, ...options.others ?? []]);
-  for (const connect5 of connects) {
-    session.send(connect5);
-  }
-  deps.hooks?.started?.(turns === void 0 ? session : tracedSession(session, turns), {
-    connecting: connects.length > 0,
-    ...child.pid !== void 0 && { pid: child.pid },
-    ...launch !== void 0 && { plan: launch.plan },
-    ...(deps.adapter.provider ?? settings2.provider) !== void 0 && {
-      provider: deps.adapter.provider ?? settings2.provider
-    }
-  });
-  if (resume !== void 0) {
-    deps.hooks?.session?.(resume);
-  }
-  let stopping = false;
-  const stop2 = /* @__PURE__ */ __name(() => {
-    if (stopping) {
-      return;
-    }
-    stopping = true;
-    deps.hooks?.stopping?.();
-    deps.log(`stopping: letting ${deps.adapter.id} finish its turn`);
-    child.endInput();
-    void stopAfterTimeout(child, options, deps);
-  }, "stop");
-  if (options.signal.aborted) {
-    stop2();
-  } else {
-    options.signal.addEventListener("abort", stop2, { once: true });
-  }
-  let relaunched = false;
-  const unlisten = options.relaunch?.listen(() => {
-    if (stopping || relaunched) {
-      return;
-    }
-    relaunched = true;
-    deps.log(`ending ${deps.adapter.id}'s input to start it again`);
-    child.endInput();
-    void stopAfterTimeout(child, options, deps);
-  });
-  let ended = false;
-  const unlistenStop = options.stopSwitch?.listen(() => {
-    if (stopping || ended || options.stopSwitch?.stopped !== true) {
-      return;
-    }
-    ended = true;
-    deps.log(`ending ${deps.adapter.id}'s input: the session is stopped`);
-    child.endInput();
-    void stopAfterTimeout(child, options, deps);
-  });
-  let sessionId;
-  const reading = (async () => {
-    for await (const line of child.lines) {
-      for (const event of session.read(line)) {
-        if (event.type === "session" && event.id !== sessionId) {
-          sessionId = event.id;
-          deps.log(`session ${sessionId}`);
-          await deps.writeState({ sessionId });
-          deps.hooks?.session?.(sessionId);
-        }
-        turns?.observe(event);
-        try {
-          deps.hooks?.output?.(event);
-        } catch (error) {
-          deps.log(`handling ${deps.adapter.id}'s output failed: ${error.message}`);
-        }
-      }
-    }
-  })();
-  const code = await child.exited;
-  await reading.catch((error) => {
-    deps.log(`reading ${deps.adapter.id}'s output failed: ${error.message}`);
-  });
-  options.signal.removeEventListener("abort", stop2);
-  unlisten?.();
-  unlistenStop?.();
-  turns?.exited();
-  deps.hooks?.exited?.();
-  return {
-    code,
-    ranMs: deps.now() - startedAt,
-    ...sessionId !== void 0 && { sessionId },
-    // Stopped by the runner as a whole meanwhile: a stop, not a relaunch.
-    ...relaunched && !options.signal.aborted && { relaunched }
-  };
-}
-__name(runOnce, "runOnce");
-async function stopAfterTimeout(child, options, deps) {
-  const exited = child.exited.then(() => true);
-  const timer = new AbortController();
-  const ended = await Promise.race([
-    exited,
-    deps.sleep(options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS, timer.signal).then(() => false)
-  ]);
-  timer.abort();
-  if (ended) {
-    return;
-  }
-  deps.log(`${deps.adapter.id} did not finish in time; ending it`);
-  child.kill("SIGTERM");
-  const killTimer = new AbortController();
-  const gone = await Promise.race([
-    exited,
-    deps.sleep(KILL_GRACE_MS2, killTimer.signal).then(() => false)
-  ]);
-  killTimer.abort();
-  if (!gone) {
-    child.kill("SIGKILL");
-  }
-}
-__name(stopAfterTimeout, "stopAfterTimeout");
-
 // src/runner/switchboard.ts
 import { spawn as nodeSpawn2 } from "node:child_process";
 var FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"];
@@ -62834,11 +63485,11 @@ function upgradeTarget(ownRoot, configDir, files) {
   if (!followsUpdates(ownRoot, configDir)) {
     return void 0;
   }
-  const installed = installedRoot(configDir, files);
-  if (installed === void 0 || path39.resolve(installed) === path39.resolve(ownRoot)) {
+  const installed2 = installedRoot(configDir, files);
+  if (installed2 === void 0 || path39.resolve(installed2) === path39.resolve(ownRoot)) {
     return void 0;
   }
-  return installed;
+  return installed2;
 }
 __name(upgradeTarget, "upgradeTarget");
 var RunnerRestart = class {
@@ -62851,6 +63502,8 @@ var RunnerRestart = class {
   /** The version announced as waiting for the sessions to be idle. */
   #announced;
   #root;
+  /** The sessions were told to stop at their edges. */
+  #draining = false;
   constructor(deps) {
     this.#deps = deps;
   }
@@ -62858,10 +63511,15 @@ var RunnerRestart = class {
   get root() {
     return this.#root;
   }
+  /** Whether a restart is pending: its sessions start no turn and stop at their edges. */
+  get pending() {
+    return this.#draining;
+  }
   /**
-   * A restart asked for by `by`: at once when nothing runs, else once nothing does; with
-   * `now`, at once either way: its sessions stop as on SIGTERM (claude may finish its turn
-   * within the stop timeout, then is ended; a cut turn is offered once it is back).
+   * A restart asked for by `by`: at once when nothing runs, else at every session's edge (see
+   * {@link RunnerRestart}); with `now`, at once either way: a running turn is cut (a session
+   * whose tool calls the runner gates is ended with SIGTERM; another gets the stop timeout to
+   * finish its turn), and a cut turn is offered once it is back.
    * What it did: `now`, `later` (waits for the sessions), or `stopping` (too late to ask).
    */
   ask(by, now = false) {
@@ -62890,7 +63548,9 @@ var RunnerRestart = class {
     if (this.#root !== void 0) {
       return "now";
     }
-    this.#deps.log(`${by} asked for a restart: once every session is idle`);
+    this.#deps.log(
+      `${by} asked for a restart: at every session's edge (its turn's end or its next tool call)`
+    );
     return "later";
   }
   /** Restarts now if it is to and nothing runs. */
@@ -62899,21 +63559,25 @@ var RunnerRestart = class {
       return;
     }
     const target = this.#deps.installed();
-    if (target === void 0 && this.#asked === void 0) {
+    if (target === void 0 && this.#asked === void 0 && !this.#draining) {
       return;
+    }
+    if (!this.#draining) {
+      this.#draining = true;
+      this.#deps.drain();
     }
     if (!this.#deps.idle()) {
       if (target !== void 0 && this.#announced !== target) {
         this.#announced = target;
         this.#deps.log(
-          `another plugin version is installed (${target}); restarting on it once idle`
+          `another plugin version is installed (${target}); restarting on it at every session's edge`
         );
       }
       return;
     }
     this.#root = target ?? this.#deps.ownRoot;
     this.#deps.log(
-      this.#asked === void 0 ? `restarting on the installed plugin version (${target})` : `restarting, as ${this.#asked} asked${target === void 0 ? "" : `, on the installed plugin version (${target})`}`
+      this.#asked === void 0 ? target === void 0 ? "restarting at every session's edge (the installed plugin version went away meanwhile)" : `restarting on the installed plugin version (${target})` : `restarting, as ${this.#asked} asked${target === void 0 ? "" : `, on the installed plugin version (${target})`}`
     );
     this.#deps.stop();
   }
@@ -62964,7 +63628,11 @@ function spawnClaude(request) {
     });
     child.once("close", (code) => resolve(code));
   });
-  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  createInterface4({ input: child.stderr, crlfDelay: Number.POSITIVE_INFINITY }).on(
+    "line",
+    (line) => process.stderr.write(`${line}
+`)
+  );
   child.stdin.on("error", () => {
   });
   return {
@@ -63181,6 +63849,8 @@ async function runRunner(run5) {
     throw error;
   }
   const { cwd, bot, roles: roles2, others } = effective;
+  const nameGivenAt = effective.name === void 0 ? void 0 : Date.now();
+  delete process.env[NAME_GIVEN_AT_ENV];
   let tracer = new Tracer({ enabled: false });
   const traces = /* @__PURE__ */ __name(() => tracer, "traces");
   const runnerFetch = /* @__PURE__ */ __name((input, init) => tracedFetch(tracer, (each, options) => fetch(each, options))(input, init), "runnerFetch");
@@ -63400,12 +64070,23 @@ async function runRunner(run5) {
   delete process.env[UPDATED_FROM_ENV];
   delete process.env[LEGACY_UPDATED_FROM_ENV];
   const controller = new AbortController();
+  let edges;
+  let stopAsked = false;
+  const stopTimeoutMs = run5.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
   const onSignal = /* @__PURE__ */ __name((name2) => () => {
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || edges?.stopping === true) {
       return;
     }
-    log(`${name2}: stopping`);
-    controller.abort();
+    if (edges === void 0) {
+      log(`${name2}: stopping`);
+      controller.abort();
+      return;
+    }
+    log(
+      `${name2}: stopping at every session's edge (its turn's end or its next tool call), within ${Math.round(stopTimeoutMs / 1e3)} s`
+    );
+    stopAsked = true;
+    edges.stop(stopTimeoutMs, () => controller.abort());
   }, "onSignal");
   process.once("SIGTERM", onSignal("SIGTERM"));
   process.once("SIGINT", onSignal("SIGINT"));
@@ -63425,6 +64106,15 @@ async function runRunner(run5) {
   const debug = run5.debug ? log : () => {
   };
   const sessions = /* @__PURE__ */ new Map();
+  const runnerEdges = new Edges({
+    sessions: /* @__PURE__ */ __name(() => [...sessions].map(([session, running]) => edgeSessionOf(session, running)), "sessions"),
+    setTimer: /* @__PURE__ */ __name((ms, fn) => {
+      const timer = setTimeout(fn, ms);
+      return { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
+    }, "setTimer"),
+    log
+  });
+  edges = runnerEdges;
   let runnerLinks;
   const busy = new BusyFolders(randomBytes4(12).toString("base64url"), name);
   const busyChanged = /* @__PURE__ */ __name(() => {
@@ -63564,6 +64254,7 @@ async function runRunner(run5) {
       ...first !== void 0 && { first }
     });
     sessions.set(record6.name, running);
+    runnerEdges.started(edgeSessionOf(record6.name, running));
   }, "startSpawn");
   let spawning = Promise.resolve();
   const takeSpawnUntraced = /* @__PURE__ */ __name((from) => (event) => {
@@ -63687,7 +64378,10 @@ async function runRunner(run5) {
   const restart2 = new RunnerRestart({
     ownRoot,
     installed: /* @__PURE__ */ __name(() => updates ? upgradeTarget(ownRoot, configDir, upgradeFiles) ?? currentTarget(ownRoot, installation, diskReleaseFiles) : void 0, "installed"),
-    idle: /* @__PURE__ */ __name(() => [...sessions.values()].every((session) => session.conversation.idle), "idle"),
+    // At every session's edge (edges.ts): no turn starts, each claude ends at its turn's end or
+    // its next tool call; the runner restarts once all have ended.
+    drain: /* @__PURE__ */ __name(() => runnerEdges.drain(), "drain"),
+    idle: /* @__PURE__ */ __name(() => runnerEdges.allEnded, "idle"),
     stop: /* @__PURE__ */ __name(() => controller.abort(), "stop"),
     stopping: /* @__PURE__ */ __name(() => controller.signal.aborted, "stopping"),
     // A restart `now` (the runner_restart tool) stops once its answer has gone out.
@@ -63705,6 +64399,7 @@ async function runRunner(run5) {
     claude,
     harness: effective.harness,
     restart: restart2,
+    edges: runnerEdges,
     ...bot !== void 0 && { bot },
     others,
     target,
@@ -63756,6 +64451,10 @@ async function runRunner(run5) {
           busyChanged();
         }
       }
+      setImmediate(() => {
+        runnerEdges.check();
+        restart2.check();
+      });
     }, "ended"),
     spawnProtocol: SPAWN_PROTOCOL,
     extensions: /* @__PURE__ */ __name(() => extensions.list(), "extensions"),
@@ -63847,11 +64546,15 @@ async function runRunner(run5) {
   if (ownSession) {
     const ownPlans = plansFor(custody, name);
     await markBusy(name, cwd);
+    const ownEnv = {
+      ...capabilitiesEnv,
+      ...nameGivenAt !== void 0 && { [NAME_GIVEN_AT_ENV]: String(nameGivenAt) }
+    };
     own = startSession(common, {
       name,
       cwd,
       roles: roles2,
-      ...capabilitiesEnv !== void 0 && { env: capabilitiesEnv },
+      ...Object.keys(ownEnv).length > 0 && { env: ownEnv },
       ...ownPlans !== void 0 && { plans: ownPlans },
       // The runner config is its config: the model the owner picks is written there.
       keepModel: /* @__PURE__ */ __name(async (model) => {
@@ -63875,6 +64578,7 @@ async function runRunner(run5) {
       debug
     });
     sessions.set(name, own);
+    runnerEdges.started(edgeSessionOf(name, own));
   }
   const releaseMode = target.bot.runner?.releases ?? "manual";
   if (updates && standalone && releaseMode === "ask" && own === void 0) {
@@ -63981,7 +64685,7 @@ async function runRunner(run5) {
   clearInterval(checking);
   await extensions.stop();
   await state.flushed();
-  if (restart2.root !== void 0) {
+  if (restart2.root !== void 0 && !stopAsked) {
     log(`stopped; starting ${entryOf(restart2.root)}`);
     return restartOn(restart2.root);
   }
@@ -64163,6 +64867,17 @@ async function runSandbox(run5, config) {
   return code;
 }
 __name(runSandbox, "runSandbox");
+function edgeSessionOf(name, running) {
+  return {
+    name,
+    get ended() {
+      return running.park.parked && !running.conversation.running;
+    },
+    drain: /* @__PURE__ */ __name(() => running.conversation.drain(), "drain"),
+    cut: /* @__PURE__ */ __name(() => running.park.end("kill"), "cut")
+  };
+}
+__name(edgeSessionOf, "edgeSessionOf");
 function attachByRunner(common, spec, talk) {
   const bundle = fileURLToPath4(import.meta.url);
   const ctlScript = path40.join(path40.dirname(bundle), "ctl.mjs");
@@ -64183,7 +64898,11 @@ function attachByRunner(common, spec, talk) {
         return terminal === void 0 ? [] : [botOf4(other.bot, terminal.target, other.roles)];
       })
     ],
-    ctl: /* @__PURE__ */ __name((sessionId) => ctlRunner(ctlScript, { id: sessionId, project: spec.cwd, name: spec.name }), "ctl"),
+    ctl: /* @__PURE__ */ __name((sessionId) => {
+      const run5 = ctlRunner(ctlScript, { id: sessionId, project: spec.cwd, name: spec.name });
+      const givenAt = spec.env?.[NAME_GIVEN_AT_ENV];
+      return givenAt === void 0 ? run5 : (args, options = {}) => run5(args, { ...options, env: { [NAME_GIVEN_AT_ENV]: givenAt, ...options.env } });
+    }, "ctl"),
     deliver: /* @__PURE__ */ __name((text6) => talk.deliver(text6), "deliver"),
     keepLatest: /* @__PURE__ */ __name((sessionId, chat) => writeLatestChat(latestChatPath(sessionId), chat), "keepLatest"),
     env: { ...process.env, ...spec.env },
@@ -64262,6 +64981,7 @@ function startSession(common, spec) {
     ...spec.model !== void 0 && { model: spec.model }
   };
   const stopSwitch = new StopSwitch(spec.saved.stopped === true);
+  const park = new Park();
   const limits = adapter.limits?.(
     () => ({
       ...process.env,
@@ -64381,7 +65101,9 @@ function startSession(common, spec) {
       onTurnEnd: /* @__PURE__ */ __name((record6, own) => {
         briefs.turnEnded(record6, own);
         setImmediate(() => common.restart.check());
-      }, "onTurnEnd")
+      }, "onTurnEnd"),
+      // A restart or stop of the runner reached its edge: its claude ends there.
+      onEdge: /* @__PURE__ */ __name((edge) => park.end(edge === "tool" ? "kill" : "input"), "onEdge")
     }
   );
   conversation = talk;
@@ -64425,8 +65147,13 @@ function startSession(common, spec) {
       exited: /* @__PURE__ */ __name(() => {
         briefs.detached();
         talk.detach();
+        setImmediate(() => {
+          common.edges.check();
+          common.restart.check();
+        });
       }, "exited"),
-      stopping: /* @__PURE__ */ __name(() => talk.hold(), "stopping")
+      stopping: /* @__PURE__ */ __name(() => talk.hold(), "stopping"),
+      endHow: /* @__PURE__ */ __name(() => talk.endHow, "endHow")
     }
   };
   if (delivery !== void 0) {
@@ -64441,6 +65168,7 @@ function startSession(common, spec) {
     launch,
     relaunch,
     stopSwitch,
+    park,
     end: /* @__PURE__ */ __name(() => ending.abort(), "end"),
     done: Promise.resolve(),
     ...spec.plans !== void 0 && { plans: spec.plans },
@@ -64511,6 +65239,7 @@ function startSession(common, spec) {
           }, "launch"),
           relaunch,
           stopSwitch,
+          park,
           configArgs: common.configArgs,
           extraArgs: common.extraArgs,
           ...common.stopTimeoutMs !== void 0 && { stopTimeoutMs: common.stopTimeoutMs },
@@ -64519,6 +65248,8 @@ function startSession(common, spec) {
           partialMessages: true,
           // Questions and permission requests come to the runner, which asks the owner.
           promptOnStdio: true,
+          // Each tool call asks the runner first: a restart holds the next one before it runs.
+          gateTools: true,
           ...delivery !== void 0 && { mcpServers: delivery.mcpServers },
           signal: AbortSignal.any([common.signal, ending.signal])
         },
@@ -64648,6 +65379,7 @@ ${parsed.usage ?? USAGE}
 `);
       return 2;
     case "run":
+      stampStderr();
       return runRunner(parsed.run);
     case "share":
       return share(parsed.share, await shareDeps());
@@ -64782,6 +65514,7 @@ ${parsed.usage ?? USAGE}
     case "envoy":
       return runEnvoyCommand(parsed.args);
     case "switchboard":
+      stampStderr();
       return runSwitchboard(parsed.bot);
     case "migrate":
       return migrate(parsed.migrate, migrateDeps());
@@ -64842,6 +65575,23 @@ function serviceDeps() {
     uid: process.getuid?.() ?? 0,
     user: userInfo4().username,
     cwd: process.cwd(),
+    ...process.env.XPC_SERVICE_NAME !== void 0 && {
+      launchdJob: process.env.XPC_SERVICE_NAME
+    },
+    detach: /* @__PURE__ */ __name(async (args, log2) => {
+      await mkdir12(path40.dirname(log2), { recursive: true });
+      const handle = await open9(log2, "a");
+      try {
+        const child = spawn6(process.execPath, [fileURLToPath4(import.meta.url), ...args], {
+          detached: true,
+          stdio: ["ignore", handle.fd, handle.fd],
+          env: process.env
+        });
+        child.unref();
+      } finally {
+        await handle.close();
+      }
+    }, "detach"),
     readFile: readText,
     tailFile: /* @__PURE__ */ __name((file, lines) => tailLines(file, lines), "tailFile"),
     exists: /* @__PURE__ */ __name(async (file) => {
