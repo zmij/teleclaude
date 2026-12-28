@@ -60173,6 +60173,18 @@ var BusinessStore = class {
     return row?.last ?? void 0;
   }
   /**
+   * The id of the other side's latest message in a chat (by send time), as the record knows it:
+   * the connection's messages and a backfill's. Undefined when the record holds none of theirs.
+   */
+  latestIncomingId(connectionId, chatId3) {
+    const row = this.#db.prepare(
+      `SELECT message_id FROM business_messages
+         WHERE chat_id = ? AND outgoing = 0 AND (connection_id = ? OR source = 'envoy')
+         ORDER BY date DESC LIMIT 1`
+    ).get(chatId3, connectionId);
+    return row?.message_id;
+  }
+  /**
    * What one chat's work needs of it (history's header, a reply, a deletion's notice): its name
    * (the latest message's), username, who wrote there, and whether chat automation recorded it
    * on the connection (else only a backfill knows it). Every part a lookup by index, never the
@@ -71062,7 +71074,15 @@ function parseEnvoySessionAction(value) {
   if (actions === void 0 || !actions.every((a) => a === "report-spam" || a === "block")) {
     throw new Error("actions must be report-spam, block or both, each once");
   }
-  return { chatId: r.chatId, actions };
+  const ids = r.messageIds;
+  if (ids !== void 0 && (!Array.isArray(ids) || ids.length > 100 || !ids.every((id) => Number.isSafeInteger(id) && id > 0))) {
+    throw new Error("messageIds must be up to 100 message ids");
+  }
+  return {
+    chatId: r.chatId,
+    actions,
+    ...Array.isArray(ids) && ids.length > 0 && { messageIds: [...new Set(ids)] }
+  };
 }
 __name(parseEnvoySessionAction, "parseEnvoySessionAction");
 var EnvoyPeerActions = class {
@@ -71171,21 +71191,26 @@ var EnvoyPeerActions = class {
     if (secretary === void 0 || connection === void 0) {
       throw new Refused("the bot keeps no record of your private chats (secretary mode)");
     }
-    if ("messageIds" in action) {
-      const recorded = secretary.messages(connection.id, chatId3, action.messageIds);
-      const theirs = action.messageIds.filter((id) => {
-        const message = recorded.get(id);
-        return message?.incoming === true && message.fromId === chatId3;
-      });
+    const named3 = action.messageIds ?? [];
+    const recorded = named3.length === 0 ? void 0 : secretary.messages(connection.id, chatId3, named3);
+    const theirs = named3.filter((id) => {
+      const message = recorded?.get(id);
+      return message?.incoming === true && message.fromId === chatId3;
+    });
+    let messageId;
+    if (asker.kind !== "session") {
       if (theirs.length === 0) {
         throw new Refused(
           "none of these messages is the other side's in this chat, as secretary mode's record keeps it"
         );
       }
+      messageId = Math.max(...theirs);
     } else if (secretary.wrote?.(connection.id, chatId3) !== true) {
       throw new Refused(
         `${chatId3} never wrote in a secretary chat, as secretary mode's record keeps it`
       );
+    } else {
+      messageId = theirs.length > 0 ? Math.max(...theirs) : secretary.latestIncomingId?.(connection.id, chatId3);
     }
     const account = await this.#deps.account();
     if (account === void 0) {
@@ -71234,6 +71259,7 @@ var EnvoyPeerActions = class {
       chatId: chatId3,
       actions: [...action.actions],
       ...revoke3 && { revoke: true },
+      ...messageId !== void 0 && { messageId },
       ...username !== void 0 && { username },
       // No press: the request's own id stands for it, and the owner, whose setting or whose
       // secretary session it is.
@@ -114116,7 +114142,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     secretary: {
       ...secretaryModeration(store.business, bot.ownerId, identity.id),
       username: /* @__PURE__ */ __name((connectionId, chatId3) => store.business.chatFacts(connectionId, chatId3)?.username, "username"),
-      wrote: /* @__PURE__ */ __name((connectionId, chatId3) => store.business.lastIncoming(connectionId, chatId3) !== void 0, "wrote")
+      wrote: /* @__PURE__ */ __name((connectionId, chatId3) => store.business.lastIncoming(connectionId, chatId3) !== void 0, "wrote"),
+      latestIncomingId: /* @__PURE__ */ __name((connectionId, chatId3) => store.business.latestIncomingId(connectionId, chatId3), "latestIncomingId")
     },
     admin: store.admin,
     hasAccess: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId) !== "none", "hasAccess"),

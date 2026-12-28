@@ -13238,13 +13238,14 @@ function parseEnvoyLinkEvent(value) {
     case "envoy-peer-action": {
       const actions = orderPeerActions(raw.actions);
       const by = raw.by;
-      return isAccount(raw.account) && isLogin(raw.request) && isUserId(raw.chatId) && actions !== void 0 && (raw.revoke === void 0 || typeof raw.revoke === "boolean") && (raw.username === void 0 || typeof raw.username === "string" && USERNAME.test(raw.username)) && typeof by === "object" && by !== null && typeof by.press === "string" && PRESS_ID.test(by.press) && isUserId(by.userId) ? {
+      return isAccount(raw.account) && isLogin(raw.request) && isUserId(raw.chatId) && actions !== void 0 && (raw.revoke === void 0 || typeof raw.revoke === "boolean") && (raw.messageId === void 0 || typeof raw.messageId === "number" && Number.isSafeInteger(raw.messageId) && raw.messageId > 0) && (raw.username === void 0 || typeof raw.username === "string" && USERNAME.test(raw.username)) && typeof by === "object" && by !== null && typeof by.press === "string" && PRESS_ID.test(by.press) && isUserId(by.userId) ? {
         type: "envoy-peer-action",
         account: raw.account,
         request: raw.request,
         chatId: raw.chatId,
         actions,
         ...raw.revoke === true && { revoke: true },
+        ...raw.messageId !== void 0 && { messageId: raw.messageId },
         ...raw.username !== void 0 && { username: raw.username },
         by: { press: by.press, userId: by.userId }
       } : void 0;
@@ -22191,15 +22192,42 @@ function failure(error) {
   const code = telegramCode(error);
   return code === void 0 ? { code: "failed", error: error.message } : { code, error: `Telegram answered ${code}` };
 }
+function unknownPeer(chatId2, tried) {
+  const how = tried.length === 0 ? " (nothing to look them up by)" : ` (${tried.join("; ")})`;
+  return {
+    code: UNKNOWN_PEER,
+    error: `the account's session doesn't know user ${chatId2} (no access hash stored) and couldn't look them up${how}: opening the chat in the account's Telegram app lets it`
+  };
+}
 async function ensurePeer(deps, run2) {
-  const unknown = new UnknownPeerError(run2.chatId);
   if (await deps.client.knowsUser(run2.chatId)) {
     return void 0;
   }
-  if (run2.username === void 0) {
-    return { code: UNKNOWN_PEER, error: unknown.message };
+  const tried = [];
+  const { messageId, username } = run2;
+  if (messageId !== void 0) {
+    try {
+      const found2 = await call(
+        deps,
+        "messages.getMessages",
+        run2.chatId,
+        () => deps.client.resolveByMessage(run2.chatId, messageId)
+      );
+      if (found2) {
+        return void 0;
+      }
+      tried.push(`message ${messageId} is no message of this chat`);
+    } catch (error) {
+      const code = telegramCode(error);
+      if (code !== void 0 && FATAL.test(code)) {
+        return { code, error: `looking up message ${messageId} failed: ${code}` };
+      }
+      tried.push(`looking up message ${messageId} failed${code === void 0 ? "" : `: ${code}`}`);
+    }
   }
-  const username = run2.username;
+  if (username === void 0) {
+    return unknownPeer(run2.chatId, tried);
+  }
   let found;
   try {
     found = await call(
@@ -22210,16 +22238,12 @@ async function ensurePeer(deps, run2) {
     );
   } catch (error) {
     const code = telegramCode(error);
-    return {
-      code: code ?? UNKNOWN_PEER,
-      error: `${unknown.message} (looking up @${username} failed${code === void 0 ? "" : `: ${code}`})`
-    };
+    tried.push(`looking up @${username} failed${code === void 0 ? "" : `: ${code}`}`);
+    return { ...unknownPeer(run2.chatId, tried), code: code ?? UNKNOWN_PEER };
   }
   if (found !== run2.chatId) {
-    return {
-      code: UNKNOWN_PEER,
-      error: `${unknown.message} (@${username} ${found === void 0 ? "names no user" : "names someone else now"})`
-    };
+    tried.push(`@${username} ${found === void 0 ? "names no user" : "names someone else now"}`);
+    return unknownPeer(run2.chatId, tried);
   }
   return void 0;
 }
@@ -22305,6 +22329,7 @@ var init_peer_action = __esm({
     UNKNOWN_PEER = "UNKNOWN_PEER";
     __name(call, "call");
     __name(failure, "failure");
+    __name(unknownPeer, "unknownPeer");
     __name(ensurePeer, "ensurePeer");
     __name(runPeerAction, "runPeerAction");
   }
@@ -23127,6 +23152,7 @@ var init_envoy2 = __esm({
             chatId: event.chatId,
             actions: event.actions,
             ...event.revoke === true && { revoke: true },
+            ...event.messageId !== void 0 && { messageId: event.messageId },
             ...event.username !== void 0 && { username: event.username }
           }
         ), "work");
@@ -24430,7 +24456,8 @@ var init_mtcute = __esm({
        * The chat's peer from the library's own session storage, with no call to Telegram: what the
        * account met before (a chat, a message, a contact the library stored). A peer it doesn't have
        * fails the chat ({@link UnknownPeerError}); nothing is fetched to learn it (no chat list, no
-       * `users.getUsers`, no username lookup).
+       * `users.getUsers`, no username lookup). A block and report's one targeted lookup is a call of
+       * its own ({@link resolveByMessage}, {@link resolveUsername}), made before this.
        */
       async #peer(chatId2) {
         let peer;
@@ -24518,6 +24545,24 @@ var init_mtcute = __esm({
         } catch (error) {
           throw mapped(error);
         }
+      }
+      async resolveByMessage(userId, messageId) {
+        return this.#call(async () => {
+          const got = await this.#tg.call({
+            _: "messages.getMessages",
+            id: [{ _: "inputMessageID", id: messageId }]
+          });
+          if (got._ === "messages.messagesNotModified") {
+            return false;
+          }
+          const message = got.messages.find((each) => each.id === messageId);
+          if (message === void 0 || message._ === "messageEmpty" || message.peerId?._ !== "peerUser" || message.peerId.userId !== userId) {
+            return false;
+          }
+          await this.#tg.storage.peers.updatePeersFrom(got);
+          const peer = await this.#tg.storage.peers.getById(userId);
+          return peer?._ === "inputPeerUser";
+        });
       }
       async resolveUsername(username) {
         return this.#call(async () => {

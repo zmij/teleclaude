@@ -15839,7 +15839,7 @@ function stepWhy(result) {
     return "it wasn't tried";
   }
   if (result.code === "UNKNOWN_PEER") {
-    return "your account's session doesn't know this chat yet (open it in your Telegram app, then press again)";
+    return "your account hasn't met this chat and couldn't look it up; opening the chat in your Telegram app lets it";
   }
   return result.error ?? result.code ?? "it failed";
 }
@@ -17562,7 +17562,11 @@ var SpamLabels = class {
       outcome = await this.#deps.span(
         "spam action",
         { "teleclaude.knowledge.spam.action": "block", "teleclaude.knowledge.spam.by": "session" },
-        () => sessionAction(caller, { chatId: chat, actions })
+        () => sessionAction(caller, {
+          chatId: chat,
+          actions,
+          ...messageIds.length > 0 && { messageIds }
+        })
       );
     } catch (error) {
       outcome = { status: "failed", summary: error.message };
