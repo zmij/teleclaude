@@ -184,6 +184,48 @@ describe("Registry", () => {
       ...extra,
     });
 
+  it("counts and moves a project's concerns of some kinds, in every state", () => {
+    const registry = open();
+    const bug = (text: string, extra: Partial<Parameters<Registry["add"]>[0]> = {}) =>
+      add(registry, text, { concern: { kind: "bug", text }, ...extra });
+    const live = bug("A crash on start");
+    const ended = bug("A typo in the help");
+    registry.end(ended.id, "fixed", 2000);
+    const old = bug("Slow search");
+    registry.supersede(old.id, {
+      project: "default",
+      conversation: "chat:1/0",
+      origin: "extracted",
+      concern: { kind: "bug", text: "Slow search on big chats" },
+      at: 3000,
+    });
+    add(registry, "A flaky test", { concern: { kind: "code-defect", text: "A flaky test" } });
+    add(registry, "Another app's crash", {
+      project: "family",
+      concern: { kind: "bug", text: "Another app's crash" },
+    });
+    add(registry, "Holiday photos");
+
+    const counts = registry.kindCounts("default", ["bug", "code-defect", "none"]);
+    expect(counts.get("bug")).toEqual({ live: 2, ended: 1, superseded: 1 });
+    expect(counts.get("code-defect")).toEqual({ live: 1, ended: 0, superseded: 0 });
+    expect(counts.get("none")).toEqual({ live: 0, ended: 0, superseded: 0 });
+
+    expect(registry.renameKinds("default", ["bug", "code-defect"], "defect")).toBe(5);
+    expect(registry.get(live.id)?.concern.kind).toBe("defect");
+    expect(registry.get(ended.id)?.concern.kind).toBe("defect");
+    expect(registry.get(old.id)?.concern.kind).toBe("defect");
+    expect(registry.kindCounts("default", ["defect"]).get("defect")).toEqual({
+      live: 3,
+      ended: 1,
+      superseded: 1,
+    });
+    // Other projects and kinds stay as they were.
+    expect(registry.kindCounts("family", ["bug"]).get("bug")?.live).toBe(1);
+    expect(registry.kindCounts("default", ["subject"]).get("subject")?.live).toBe(1);
+    expect(registry.renameKinds("default", [], "defect")).toBe(0);
+  });
+
   it("finds by text, with evidence, within its project only", () => {
     const registry = open();
     add(registry, "Cancellation propagation across nested pipeline executions");

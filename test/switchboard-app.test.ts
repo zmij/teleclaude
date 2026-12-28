@@ -7430,7 +7430,9 @@ lines.on("line", async (line) => {
     });
 
     it("runs a job made at runtime over IPC: the config's program, in its own chat, listed as the store's", async () => {
-      await restartWithJob(at - 2 * 3_600_000);
+      // Half an hour before: not a minute the config's job is due in (two hours before was, so
+      // it posted then too, and the wait below saw a third post when it came in time).
+      await restartWithJob(at - 30 * 60_000);
       const made = await request({
         type: "jobs",
         sessionId: "ctl",

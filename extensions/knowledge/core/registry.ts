@@ -761,6 +761,47 @@ export class Registry {
     return counts;
   }
 
+  /** How many concerns of each of these kinds a project has, by state (every kind named, zeros too). */
+  kindCounts(project: string, kinds: readonly string[]): Map<string, Record<ConcernState, number>> {
+    const counts = new Map<string, Record<ConcernState, number>>(
+      kinds.map((kind) => [kind, { live: 0, superseded: 0, ended: 0 }]),
+    );
+    if (kinds.length === 0) {
+      return counts;
+    }
+    const rows = this.#db
+      .prepare(
+        `SELECT kind, state, COUNT(*) AS n FROM concerns
+         WHERE project = ? AND kind IN (${kinds.map(() => "?").join(", ")})
+         GROUP BY kind, state`,
+      )
+      .all(project, ...kinds) as { kind: string; state: ConcernState; n: number }[];
+    for (const row of rows) {
+      const entry = counts.get(row.kind);
+      if (entry !== undefined) {
+        entry[row.state] = row.n;
+      }
+    }
+    return counts;
+  }
+
+  /**
+   * Moves a project's concerns of these kinds to another kind, in every state
+   * (live, ended, superseded), so their history reads under the new kind; how many.
+   */
+  renameKinds(project: string, from: readonly string[], to: string): number {
+    if (from.length === 0) {
+      return 0;
+    }
+    const result = this.#db
+      .prepare(
+        `UPDATE concerns SET kind = ?
+         WHERE project = ? AND kind IN (${from.map(() => "?").join(", ")})`,
+      )
+      .run(to, project, ...from);
+    return Number(result.changes);
+  }
+
   /** Runs several changes as one. */
   transaction<T>(run: () => T): T {
     this.#db.exec("BEGIN");
