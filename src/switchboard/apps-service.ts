@@ -260,6 +260,8 @@ export function newToken(): string {
 
 export class AppsService {
   readonly #deps: AppsDeps;
+  /** "Log In with Telegram" as it runs now: the start-up one, or a config reload's. */
+  #telegramLogin: TelegramLogin | undefined;
   readonly #now: () => number;
   /** Apps by id, discarded ones included, as in the store. */
   readonly #apps = new Map<string, AppRecord>();
@@ -285,6 +287,7 @@ export class AppsService {
 
   constructor(deps: AppsDeps) {
     this.#deps = deps;
+    this.#telegramLogin = deps.telegramLogin;
     this.#now = deps.now ?? Date.now;
     this.#tokenKey = deps.tokenKey ?? randomTokenKey();
     this.channels = new AppEvents({
@@ -1783,12 +1786,20 @@ export class AppsService {
 
   /** "Log In with Telegram", when the bot has it set up. */
   get telegramLogin(): TelegramLogin | undefined {
-    return this.#deps.telegramLogin;
+    return this.#telegramLogin;
+  }
+
+  /**
+   * Turns "Log In with Telegram" on, replaces it or turns it off (undefined), as a config
+   * reload does (`apps.telegram-login`); sign-ins under way with the one before end there.
+   */
+  setTelegramLogin(login: TelegramLogin | undefined): void {
+    this.#telegramLogin = login;
   }
 
   /** Whether an app's pages offer "Log In with Telegram" (set up for the bot, not off for the app). */
   offersTelegramLogin(app: AppRecord): boolean {
-    return this.#deps.telegramLogin !== undefined && app.spec.signIn?.telegram !== false;
+    return this.#telegramLogin !== undefined && app.spec.signIn?.telegram !== false;
   }
 
   /**
