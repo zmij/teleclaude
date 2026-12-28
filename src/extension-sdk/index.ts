@@ -476,11 +476,11 @@ export interface ExtensionSdk<C = unknown> {
   /**
    * Blocking and reporting a secretary chat's other side through the owner's own login, the
    * envoy (docs/design/spam-filter.md#part-3-blocking-and-reporting-in-secretary-mode). The bot's
-   * screener's only. Nothing here acts without the owner's press: `peerAction` takes the press
-   * being handled, and the switchboard checks it against its own record of the callback (who
-   * pressed, when, and that no request went for it yet: one request per press), refuses anyone
-   * but the owner, and sends the envoy one request; no tool, command or ctl verb can. The one
-   * exception is `autoBlock`, on the owner's own opt-in in the config.
+   * screener's only. `peerAction` takes the press being handled, and the switchboard checks it
+   * against its own record of the callback (who pressed, when, and that no request went for it
+   * yet: one request per press), refuses anyone but the owner, and sends the envoy one request;
+   * no command or ctl verb can. Besides the press: `autoBlock`, on the owner's own opt-in in the
+   * config, and `sessionAction`, a tool call of a session holding the secretary role.
    */
   readonly envoy: {
     /** The owner's login as the bot uses it now: the account bound, linked, its state. */
@@ -497,6 +497,14 @@ export interface ExtensionSdk<C = unknown> {
      * and the bot, and checks the chat, the messages and the login as for a press.
      */
     autoBlock: (action: EnvoyPeerAction) => Promise<EnvoyPeerOutcome>;
+    /**
+     * Reports and blocks for a session holding the secretary role, while its call of one of the
+     * extension's `secretary: true` tools is being handled (`caller` is that call's): only
+     * `report-spam` and `block`, of a secretary chat's other side (one who wrote there, as
+     * secretary mode's record keeps it), never the owner or the bot. The audit record names the
+     * session. Refusals are answers, not throws.
+     */
+    sessionAction: (caller: Caller, action: EnvoySessionAction) => Promise<EnvoyPeerOutcome>;
   };
   /**
    * Metrics of its own (docs/design/spam-filter.md#sdk-additions): names under
@@ -1596,6 +1604,13 @@ export interface ToolDefinition {
    */
   owner?: boolean;
   /**
+   * It is the secretary role's (docs/secretary.md): only sessions holding the bot's secretary
+   * role (`caller.secretary`) may call it, a sandbox session holding it too, as for the
+   * `secretary` tool. The switchboard refuses the others before the handler runs, and hides it
+   * from them.
+   */
+  secretary?: boolean;
+  /**
    * Sandbox sessions (docs/design/sandboxes.md) may call it too. Without it the switchboard
    * refuses them the tool and hides it from their models. With it, the extension takes on
    * gating it for sandboxes itself: the caller's `sandbox: true` says a sandbox session is
@@ -1632,6 +1647,8 @@ export interface Caller {
   sandbox?: boolean;
   /** It may edit the bot's settings: a role it holds has `settings: true`. */
   settings?: boolean;
+  /** It holds the bot's secretary role (secretary mode configured, `secretary.role`). */
+  secretary?: boolean;
   /**
    * No session: a shell's request on an owner-level connection (`teleclaude
    * github-token --app=<name>` outside a session). Its identity is empty and
@@ -1801,6 +1818,14 @@ export interface EnvoyPeerAction {
    */
   actions: EnvoyPeerActionName[];
   revoke?: boolean;
+}
+
+/** A secretary session's report and block (`sdk.envoy.sessionAction`). */
+export interface EnvoySessionAction {
+  /** The secretary chat: its other side's user id. */
+  chatId: number;
+  /** Done in the envoy's order: the report first. */
+  actions: ("report-spam" | "block")[];
 }
 
 /** What came of a `sdk.envoy.peerAction`. */

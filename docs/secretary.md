@@ -301,8 +301,13 @@ yours alone: nobody else's press counts on it.
   on the `/concerns` Spam page, and `/concerns spam past`), one flag per sender, each acting on
   your press only.
 
+- **The session holding the secretary role** can report a chat's other side as spam and block
+  them through your login, with the knowledge extension's `knowledge_spam_block_report` tool
+  ([how](knowledge.md#secretary-sessions-report-and-block)): when it calls it, it is done, and the
+  sender's flag says which session did it.
+
 Nothing is deleted, reported or blocked without your press, but for what you turn on with
-`sure-spam: auto`.
+`sure-spam: auto` and what the session holding the secretary role does with its tool.
 
 ## The session's side
 

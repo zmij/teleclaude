@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import type {
   BotChatRights,
   ButtonPress,
+  Caller,
   ChatMemberInfo,
   EnvoyPeerAction,
   EnvoyPeerOutcome,
+  EnvoySessionAction,
   EnvoyStanding,
   ExtensionButton,
   ExtensionStorage,
@@ -166,6 +168,9 @@ function setup(section: unknown = SECTION) {
     /** `sure-spam: auto`'s requests (no press), and what they are answered. */
     auto: EnvoyPeerAction[];
     autoOutcomes: (EnvoyPeerOutcome | Error)[];
+    /** A secretary session's requests (its tool call), and what they are answered. */
+    session: { caller: Caller; action: EnvoySessionAction }[];
+    sessionOutcomes: (EnvoyPeerOutcome | Error)[];
   } = {
     standing: { linked: false },
     outcomes: [],
@@ -173,6 +178,8 @@ function setup(section: unknown = SECTION) {
     gate: Promise.resolve(),
     auto: [],
     autoOutcomes: [],
+    session: [],
+    sessionOutcomes: [],
   };
   /** Who has access to the bot (the owner always). */
   const access = new Set<number>([OWNER]);
@@ -250,6 +257,21 @@ function setup(section: unknown = SECTION) {
             { action: "block", outcome: "done", method: "contacts.block" },
           ],
           actionId: 88,
+        };
+        if (outcome instanceof Error) throw outcome;
+        return outcome;
+      },
+      sessionAction: async (caller, action) => {
+        envoy.session.push({ caller, action });
+        const outcome = envoy.sessionOutcomes.shift() ?? {
+          status: "done",
+          summary: "done",
+          results: action.actions.map((each) => ({
+            action: each,
+            outcome: "done" as const,
+            method: each === "block" ? "contacts.block" : "messages.reportSpam",
+          })),
+          actionId: 99,
         };
         if (outcome instanceof Error) throw outcome;
         return outcome;
@@ -2149,6 +2171,117 @@ describe("sure spam in secretary chats (docs/design/spam-filter.md#sure-spam-in-
     await arrive(unsure, [3], "spam", 0.3);
     expect(unsure.envoy.auto).toEqual([]);
     expect(unsure.sent[0]?.text).toContain("🛡 Spam?");
+  });
+
+  describe("a secretary session's report and block (docs/design/spam-filter.md#secretary-sessions)", () => {
+    const caller: Caller = {
+      identity: "sess-1",
+      name: "morgana",
+      roles: ["secretary"],
+      secretary: true,
+      maySendTo: () => true,
+    };
+    const theirs = (h: ReturnType<typeof setup>, messageId: number) =>
+      h.secretaryRecord.push({
+        cursor: { chatId: STRANGER, at: messageId, seq: messageId },
+        chatId: STRANGER,
+        chatName: "Stranger",
+        messageId,
+        at: messageId,
+        outgoing: false,
+        from: { id: STRANGER, name: "Stranger" },
+        kind: "text",
+        text: "cheap crypto, click here",
+      });
+
+    it("reports and blocks on the call, no flag needed, and labels the messages named", async () => {
+      const h = setup(section("off"));
+      theirs(h, 11);
+      theirs(h, 12);
+      const result = await h.labels.sessionBlock({ chat_id: STRANGER, message_ids: [11] }, caller);
+      expect(h.envoy.session).toEqual([
+        { caller, action: { chatId: STRANGER, actions: ["report-spam", "block"] } },
+      ]);
+      expect(result.error).toBeUndefined();
+      expect(result.text).toContain("Reported to Telegram as spam (messages.reportSpam).");
+      expect(result.text).toContain("Blocked.");
+      expect(result.text).toContain("Labelled 1 message(s) spam");
+      expect(result.data).toMatchObject({ status: "done", reported: true, blocked: true });
+      expect(h.classifier.labelOf(STRANGER, 11)).toMatchObject({ source: "owner", label: "spam" });
+      expect(h.classifier.labelOf(STRANGER, 12)).toBeUndefined();
+      expect(h.marks.at(-1)).toMatchObject({
+        target: { chatId: STRANGER, messageId: 11, secretary: true },
+        mark: { label: "spam" },
+      });
+      expect(h.storage.get(`spam-blocked:${STRANGER}`)).toBe("session:sess-1");
+      expect(h.infos).toContain("knowledge.spam.session_block");
+      expect(h.sent).toEqual([]);
+    });
+
+    it("does only what is asked: a report alone, or a block alone", async () => {
+      const h = setup(section("off"));
+      const reported = await h.labels.sessionBlock({ chat_id: STRANGER, block: false }, caller);
+      expect(h.envoy.session.at(-1)?.action.actions).toEqual(["report-spam"]);
+      expect(reported.text).toContain("Reported to Telegram as spam");
+      expect(reported.text).not.toContain("Blocked");
+      expect(h.storage.get(`spam-blocked:${STRANGER}`)).toBeUndefined();
+      await h.labels.sessionBlock({ chat_id: STRANGER, report: false }, caller);
+      expect(h.envoy.session.at(-1)?.action.actions).toEqual(["block"]);
+      const none = await h.labels.sessionBlock(
+        { chat_id: STRANGER, report: false, block: false },
+        caller,
+      );
+      expect(none.error).toBe(true);
+      expect(h.envoy.session).toHaveLength(2);
+    });
+
+    it("says why nothing was done when the owner's login can't act", async () => {
+      const h = setup(section("off"));
+      h.envoy.sessionOutcomes.push({
+        status: "refused",
+        summary: "your account's login was revoked: /envoy to log in again",
+        login: "revoked",
+      });
+      const result = await h.labels.sessionBlock({ chat_id: STRANGER }, caller);
+      expect(result.error).toBe(true);
+      expect(result.text).toContain(
+        "Nothing was done (refused): your account's login was revoked: /envoy to log in again.",
+      );
+      expect(result.data).toMatchObject({ status: "refused", login: "revoked" });
+      expect(h.storage.get(`spam-blocked:${STRANGER}`)).toBeUndefined();
+    });
+
+    it("says when the sender was already blocked", async () => {
+      const h = setup(section("off"));
+      await h.labels.sessionBlock({ chat_id: STRANGER }, caller);
+      const again = await h.labels.sessionBlock({ chat_id: STRANGER }, caller);
+      expect(again.text).toContain("They were already blocked through the bot");
+      expect(again.data).toMatchObject({ already_blocked: true });
+    });
+
+    it("settles the sender's flag as the owner's press would: labelled, ⛔ gone, Unblock offered", async () => {
+      const h = setup(section("confirm"));
+      h.envoy.standing = LOGGED_IN;
+      await arrive(h, [3, 4]);
+      expect(Object.keys(sentButtons(h))).toContain("⛔ Report and block");
+      const result = await h.labels.sessionBlock({ chat_id: STRANGER }, caller);
+      expect(result.text).toContain("The sender's flag says so now.");
+      expect(h.classifier.labelOf(STRANGER, 3)).toMatchObject({ source: "owner", label: "spam" });
+      expect(h.classifier.labelOf(STRANGER, 4)).toMatchObject({ source: "owner", label: "spam" });
+      expect(h.edits.at(-1)?.text).toContain(
+        "⛔ Reported as spam and blocked by session morgana: Stranger.",
+      );
+      expect(Object.keys(lastButtons(h))).toEqual([
+        "✅ Not spam",
+        "🗑 Delete messages",
+        "↩️ Unblock",
+      ]);
+      expect(h.storage.get(`spam-blocked:${STRANGER}`)).toBeDefined();
+      // Blocked: later spam of theirs raises nothing more, as after a press.
+      await arrive(h, [6]);
+      expect(h.sent).toHaveLength(1);
+      expect(h.envoy.calls).toEqual([]);
+    });
   });
 
   describe("senders marked spam earlier", () => {

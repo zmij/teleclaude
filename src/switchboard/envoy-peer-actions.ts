@@ -12,14 +12,21 @@
  * `envoy-peer-action` goes on the account's link, recorded where the admin tools record actions
  * (`admin_actions`), and its answer (`account-peer-action`) finishes the record. Nothing waits
  * in a queue: a link that closes before the answer fails the request, and the press can be made
- * again. No tool, session command or ctl verb reaches this: only `sdk.envoy.peerAction`, with
- * the press being handled, and `sdk.envoy.autoBlock`, the owner's standing word
+ * again. No session command or ctl verb reaches this: only `sdk.envoy.peerAction`, with the
+ * press being handled; `sdk.envoy.autoBlock`, the owner's standing word
  * (`actions.sure-spam: auto`) for spam the filter and the model agree on: a report and a block
- * only, never of someone with access to the bot, the owner or the bot, checked here as well.
+ * only, never of someone with access to the bot, the owner or the bot, checked here as well; and
+ * `sdk.envoy.sessionAction`, a tool call of a session holding the secretary role, which the host
+ * checks is the call being handled: a report and a block, recorded as that session's.
  */
 
 import { randomUUID } from "node:crypto";
-import type { EnvoyPeerAction, EnvoyPeerOutcome, EnvoyStanding } from "../extension-sdk/index.js";
+import type {
+  EnvoyPeerAction,
+  EnvoyPeerOutcome,
+  EnvoySessionAction,
+  EnvoyStanding,
+} from "../extension-sdk/index.js";
 import type { AdminAction } from "../shared/admin.js";
 import { describeAction } from "../shared/admin.js";
 import {
@@ -62,6 +69,8 @@ export interface EnvoyPeerActionsDeps {
   secretary?: Pick<ModerationSecretaryDeps, "connection" | "messages"> & {
     /** The chat's other side's username as the record keeps it, for the envoy's one lookup. */
     username?: (connectionId: string, chatId: number) => string | undefined;
+    /** Whether the chat's other side ever wrote in it, as the record keeps it (a session's call). */
+    wrote?: (connectionId: string, chatId: number) => boolean;
   };
   admin: Pick<AdminStore, "recordAction" | "finishAction">;
   /** Whether a person has access to the bot now: an automatic block never takes them. */
@@ -146,6 +155,34 @@ export function parseEnvoyPeerAction(value: unknown): EnvoyPeerAction {
   };
 }
 
+/** A session's call (`sdk.envoy.sessionAction`): who called, for the record and the log. */
+export interface SessionCaller {
+  identity: string;
+  name?: string;
+}
+
+/** Who asks: the owner's press, the owner's setting (`auto`), or a secretary session's call. */
+type Asker =
+  | { kind: "press"; press: PressRecord }
+  | { kind: "auto" }
+  | { kind: "session"; session: SessionCaller };
+
+/** Checks a session's report and block at the boundary. Throws on a malformed one. */
+export function parseEnvoySessionAction(value: unknown): EnvoySessionAction {
+  if (value === null || typeof value !== "object") {
+    throw new Error("a report and block must be an object");
+  }
+  const r = value as Record<string, unknown>;
+  if (typeof r.chatId !== "number" || !Number.isSafeInteger(r.chatId) || r.chatId <= 0) {
+    throw new Error("a report and block needs a private chat's user id");
+  }
+  const actions = orderPeerActions(r.actions);
+  if (actions === undefined || !actions.every((a) => a === "report-spam" || a === "block")) {
+    throw new Error("actions must be report-spam, block or both, each once");
+  }
+  return { chatId: r.chatId, actions: actions as EnvoySessionAction["actions"] };
+}
+
 export class EnvoyPeerActions {
   readonly #deps: EnvoyPeerActionsDeps;
   /** The presses a request went for (their callback query ids), until they are too old anyway. */
@@ -184,7 +221,7 @@ export class EnvoyPeerActions {
 
   /** Carries out an extension's block and report for a press the core recorded. */
   act(extension: string, press: PressRecord, value: unknown): Promise<EnvoyPeerOutcome> {
-    return this.#guarded(extension, press, value);
+    return this.#guarded(extension, { kind: "press", press }, value);
   }
 
   /**
@@ -193,24 +230,34 @@ export class EnvoyPeerActions {
    * someone with access to the bot; otherwise checked as a press is.
    */
   auto(extension: string, value: unknown): Promise<EnvoyPeerOutcome> {
-    return this.#guarded(extension, undefined, value);
+    return this.#guarded(extension, { kind: "auto" }, value);
   }
 
-  async #guarded(
-    extension: string,
-    press: PressRecord | undefined,
-    value: unknown,
-  ): Promise<EnvoyPeerOutcome> {
-    let action: EnvoyPeerAction | undefined;
+  /**
+   * A report and a block asked by a session holding the secretary role
+   * (`sdk.envoy.sessionAction`, a tool call the host checked is being handled): only
+   * `report-spam` and `block`, of a secretary chat's other side, recorded as that session's.
+   */
+  session(extension: string, session: SessionCaller, value: unknown): Promise<EnvoyPeerOutcome> {
+    return this.#guarded(extension, { kind: "session", session }, value);
+  }
+
+  async #guarded(extension: string, asker: Asker, value: unknown): Promise<EnvoyPeerOutcome> {
+    let action: EnvoyPeerAction | EnvoySessionAction | undefined;
     try {
-      action = parseEnvoyPeerAction(value);
-      return await this.#act(extension, press, action);
+      action =
+        asker.kind === "session" ? parseEnvoySessionAction(value) : parseEnvoyPeerAction(value);
+      return await this.#act(extension, asker, action);
     } catch (error) {
       if (error instanceof Refused) {
         this.#deps.events.info("envoy.peer_action_refused", "a block and report was refused", {
           extension,
           ...(action !== undefined && { chat_id: action.chatId }),
-          ...(press === undefined ? { by: "automatic" } : { user_id: press.userId }),
+          ...(asker.kind === "press"
+            ? { user_id: asker.press.userId }
+            : asker.kind === "session"
+              ? { by: "session", session: asker.session.identity }
+              : { by: "automatic" }),
           ...(error.login !== undefined && { login: error.login }),
           reason: error.message,
         });
@@ -226,9 +273,11 @@ export class EnvoyPeerActions {
 
   async #act(
     extension: string,
-    press: PressRecord | undefined,
-    action: EnvoyPeerAction,
+    asker: Asker,
+    action: EnvoyPeerAction | EnvoySessionAction,
   ): Promise<EnvoyPeerOutcome> {
+    const press = asker.kind === "press" ? asker.press : undefined;
+    const revoke = "revoke" in action && action.revoke === true;
     const now = this.#now();
     for (const [id, at] of this.#used) {
       if (now - at > PRESS_MAX_AGE_MS) {
@@ -248,8 +297,8 @@ export class EnvoyPeerActions {
       // One request per press, whatever comes of it.
       this.#used.set(press.id, press.at);
     } else if (
-      !action.actions.every((each) => each === "report-spam" || each === "block") ||
-      action.revoke === true
+      asker.kind === "auto" &&
+      (!action.actions.every((each) => each === "report-spam" || each === "block") || revoke)
     ) {
       throw new Refused("only a report and a block are ever done without the owner's press");
     }
@@ -257,7 +306,7 @@ export class EnvoyPeerActions {
     if (chatId === this.#deps.ownerId || chatId === this.#deps.botId) {
       throw new Refused("the bot and its owner are never blocked or reported");
     }
-    if (press === undefined && (this.#deps.hasAccess?.(chatId) ?? true)) {
+    if (asker.kind === "auto" && (this.#deps.hasAccess?.(chatId) ?? true)) {
       throw new Refused("someone with access to the bot is never blocked without your press");
     }
     const secretary = this.#deps.secretary;
@@ -265,14 +314,20 @@ export class EnvoyPeerActions {
     if (secretary === undefined || connection === undefined) {
       throw new Refused("the bot keeps no record of your private chats (secretary mode)");
     }
-    const recorded = secretary.messages(connection.id, chatId, action.messageIds);
-    const theirs = action.messageIds.filter((id) => {
-      const message = recorded.get(id);
-      return message?.incoming === true && message.fromId === chatId;
-    });
-    if (theirs.length === 0) {
+    if ("messageIds" in action) {
+      const recorded = secretary.messages(connection.id, chatId, action.messageIds);
+      const theirs = action.messageIds.filter((id) => {
+        const message = recorded.get(id);
+        return message?.incoming === true && message.fromId === chatId;
+      });
+      if (theirs.length === 0) {
+        throw new Refused(
+          "none of these messages is the other side's in this chat, as secretary mode's record keeps it",
+        );
+      }
+    } else if (secretary.wrote?.(connection.id, chatId) !== true) {
       throw new Refused(
-        "none of these messages is the other side's in this chat, as secretary mode's record keeps it",
+        `${chatId} never wrote in a secretary chat, as secretary mode's record keeps it`,
       );
     }
     const account = await this.#deps.account();
@@ -299,12 +354,14 @@ export class EnvoyPeerActions {
     const record: AdminAction = {
       kind: "envoy-peer-action",
       actions: [...action.actions],
-      ...(action.revoke === true && { revoke: true }),
+      ...(revoke && { revoke: true }),
     };
     const requestedBy =
-      press === undefined
-        ? `${extension} sure spam, automatically on the owner's setting (secretary mode)`
-        : `${extension} spam flag, pressed by the owner (secretary mode)`;
+      asker.kind === "press"
+        ? `${extension} spam flag, pressed by the owner (secretary mode)`
+        : asker.kind === "auto"
+          ? `${extension} sure spam, automatically on the owner's setting (secretary mode)`
+          : `${extension} tool, called by session ${asker.session.name ?? asker.session.identity} (${asker.session.identity}, secretary role)`;
     const actionId = this.#deps.admin.recordAction(
       chatId,
       record,
@@ -328,13 +385,17 @@ export class EnvoyPeerActions {
         EnvoyLinkEvent,
         { type: "envoy-peer-action" }
       >["actions"],
-      ...(action.revoke === true && { revoke: true }),
+      ...(revoke && { revoke: true }),
       ...(username !== undefined && { username }),
-      // No press: the request's own id stands for it, and the owner, whose setting it is.
+      // No press: the request's own id stands for it, and the owner, whose setting or whose
+      // secretary session it is.
       by:
-        press === undefined
-          ? { press: `auto-${request}`, userId: this.#deps.ownerId }
-          : { press: press.id, userId: press.userId },
+        asker.kind === "press"
+          ? { press: asker.press.id, userId: asker.press.userId }
+          : {
+              press: `${asker.kind === "auto" ? "auto" : "session"}-${request}`,
+              userId: this.#deps.ownerId,
+            },
     };
     const tracer = this.#deps.tracer;
     const span = tracer?.start("envoy peer action", {
@@ -342,7 +403,8 @@ export class EnvoyPeerActions {
       attributes: {
         "teleclaude.envoy.account": account,
         "teleclaude.envoy.peer_action.actions": action.actions.join(","),
-        "teleclaude.envoy.peer_action.automatic": press === undefined,
+        "teleclaude.envoy.peer_action.automatic": asker.kind === "auto",
+        "teleclaude.envoy.peer_action.by": asker.kind,
       },
     });
     // Sent in the span: the envoy's span of it is its child.
@@ -361,14 +423,16 @@ export class EnvoyPeerActions {
         extension,
         chat_id: chatId,
         actions: action.actions.join(","),
-        ...(press === undefined && { automatic: true }),
+        ...(asker.kind === "auto" && { automatic: true }),
+        ...(asker.kind === "session" && { by: "session", session: asker.session.identity }),
         outcome,
         detail,
       });
     };
+    const again = asker.kind === "session" ? "try again" : "press again";
     if (!sent) {
       this.#pending.delete(request);
-      const why = "the envoy isn't linked to this bot now: nothing was done; press again";
+      const why = `the envoy isn't linked to this bot now: nothing was done; ${again}`;
       finish("failed", why, "not-linked");
       return { status: "failed", summary: why, actionId };
     }
@@ -376,7 +440,7 @@ export class EnvoyPeerActions {
     try {
       got = await answer;
     } catch (error) {
-      const why = `${(error as Error).message}: press again`;
+      const why = `${(error as Error).message}: ${again}`;
       finish("failed", why, "link-closed");
       return { status: "failed", summary: why, actionId };
     }

@@ -346,9 +346,12 @@ the envoy:
    reason. A report that fails doesn't stop the block.
 2. **Block** them (`contacts.block`).
 
-It never deletes the chat, and does nothing without your press: no tool, session or command can
-ask for it, and the switchboard takes only your own press on the flag, within five minutes, once.
-Only a private chat with a person whose messages the flag is about.
+It never deletes the chat. A flag's request takes your own press on it, within five minutes,
+once, and only for a private chat with a person whose messages the flag is about. Besides your
+press, only two things ask for a report and a block: your `sure-spam: auto` (below), and the
+session holding the secretary role
+([the session's side](knowledge.md#secretary-sessions-report-and-block)); no other session, tool
+or command can.
 
 The one exception is yours to turn on: with `actions.sure-spam: auto`
 ([Sure spam in secretary chats](knowledge.md#sure-spam-in-secretary-chats)), a secretary chat's
@@ -358,6 +361,12 @@ block (never deleting the chat or unblocking), never for you, the bot or anyone 
 it, and checks the chat, the messages and your login as for a press. In the audit log its press
 is `auto-<request>`, by you; in the admin tools' record it is marked automatic. With
 `sure-spam: confirm` the flag's ⛔ takes one press instead of two.
+
+The session holding the [secretary role](secretary.md) reports and blocks a secretary chat's
+other side with the knowledge extension's `knowledge_spam_block_report` tool, when it calls it:
+a report and a block only, of someone who wrote in that chat (secretary mode's record), never you
+or the bot, and your login as for a press. In the audit log its press is `session-<request>`, by
+you; in the admin tools' record it names the session.
 
 - **The person's peer** comes from the session's storage, as for the backfill: a chat your login
   has never seen fails, and the flag says to open it in your Telegram app and press again. Where

@@ -338,9 +338,12 @@ The extension gives the sessions attached to the bot two tools (they show as
   add one with a name, list them, remove one.
 - **`kinds_rename`** (`knowledge_kinds_rename`), for sessions holding a role with `settings: true`:
   [renames or merges kinds](#renaming-and-merging-kinds), carrying their concerns and watches.
+- **`spam_block_report`** (`knowledge_spam_block_report`), for the session holding the secretary
+  role: [reports and blocks](#secretary-sessions-report-and-block) a secretary chat's other side.
 
 Sessions see people by their names; people's Telegram ids are shown only to sessions with your
-rights (yours, and trusted users'). Sandbox sessions have no access to the bot's knowledge.
+rights (yours, and trusted users'). Sandbox sessions have no access to the bot's knowledge (one
+holding the secretary role gets `spam_block_report` only).
 
 ## Concern watches
 
@@ -694,6 +697,27 @@ the backfill's disagreements. `/concerns spam` prints it, and:
 
 `/teleclaude status` adds a line: whether each screening project's classifier is trained, the
 labels it holds, and whether holding has started.
+
+### Secretary sessions: report and block
+
+The session holding the [secretary role](secretary.md) has a tool of its own,
+`knowledge_spam_block_report`, listed to no other session: it reports a secretary chat's other
+side to Telegram as spam and blocks them, through your login (the [envoy](envoy.md)), when it
+calls it. No flag, press or confirmation is needed, and `sure-spam` doesn't matter.
+
+- **Input:** `chat_id` (the chat's other side's user id), `report` and `block` (both on by
+  default; set one false to do only the other), and optionally `message_ids`, messages of theirs
+  in that chat to label spam.
+- **What it does:** the same report and block as ⛔ Report and block, and then what your press
+  would: the messages named, and those of the sender's open flag, are labelled spam as yours; the
+  flag says "⛔ Reported as spam and blocked by session …" and offers ↩️ Unblock; the sender
+  counts as blocked through a flag (so `auto` and the past senders' list leave them alone).
+- **What it answers:** what was done and what wasn't; why nothing was, when your login can't act
+  (none bound, logged out, revoked, waiting out a flood limit: `/envoy` to log in); and when the
+  sender was already blocked through the bot.
+- **Checked:** only a person who wrote in one of your secretary chats (as secretary mode's record
+  keeps it), never you or the bot. Each request is in the envoy's audit log and recorded with the
+  [admin tools'](admin.md) actions, naming the session.
 
 ### Strangers' messages
 

@@ -4149,6 +4149,66 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     expect(texts(b.events)).toEqual(["to the secretary"]);
   });
 
+  it("lists the secretary role's extension tools to its holders only, and tells the host who holds it", async () => {
+    const callers: { tool: string; secretary: boolean }[] = [];
+    await start(undefined, {
+      roles: {
+        default: "generic",
+        defined: new Map([
+          ["front-desk", { dispatch: "one-active" as const }],
+          ["secretary", { dispatch: "first-available" as const }],
+        ]),
+      },
+      secretary: {
+        role: () => "secretary",
+        connections: () => [],
+        chats: () => [],
+        history: () => ({ action: "history", chat: undefined, messages: [] }),
+        reply: async () => 1,
+        set: () => ({ action: "set", chat: "1", route: false, reply: false, source: "config" }),
+      },
+      extensions: {
+        list: () => ({
+          tools: ["knowledge_concern_find", "knowledge_spam_block_report"].map((name) => ({
+            name,
+            extension: "knowledge",
+            description: name,
+            inputSchema: { type: "object" },
+          })),
+          skill: "",
+          extensions: ["knowledge"],
+        }),
+        call: async (tool, _input, caller) => {
+          callers.push({ tool, secretary: caller.secretary === true });
+          return { text: "called" };
+        },
+        command: async () => "",
+        secretaryTool: (name) => name === "knowledge_spam_block_report",
+      },
+    });
+    const names = async (sessionId: string) =>
+      (await ctl({ type: "extensions", sessionId })).extensions?.tools.map((tool) => tool.name);
+    await session("a");
+    await attach("a", "alpha");
+    await session("b");
+    await ctl({ type: "attach", sessionId: "b", identity: { name: "beta" }, roles: ["secretary"] });
+    expect(await names("a")).toEqual(["knowledge_concern_find"]);
+    expect(await names("b")).toEqual(["knowledge_concern_find", "knowledge_spam_block_report"]);
+    for (const sessionId of ["a", "b"]) {
+      await ctl({
+        type: "extension-call",
+        sessionId,
+        tool: "knowledge_spam_block_report",
+        input: {},
+      });
+    }
+    // The host refuses the one without the role (extensions.ts): it is told who holds it.
+    expect(callers).toEqual([
+      { tool: "knowledge_spam_block_report", secretary: false },
+      { tool: "knowledge_spam_block_report", secretary: true },
+    ]);
+  });
+
   it("routes role: to the role's holder and session: to the session (roles, step 2)", async () => {
     await start(undefined, { roles: ROLES });
     const { a, b } = await two();

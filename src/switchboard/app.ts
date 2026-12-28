@@ -6471,6 +6471,8 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     secretary: {
       ...secretaryModeration(store.business, bot.ownerId, identity.id),
       username: (connectionId, chatId) => store.business.chatFacts(connectionId, chatId)?.username,
+      wrote: (connectionId, chatId) =>
+        store.business.lastIncoming(connectionId, chatId) !== undefined,
     },
     admin: store.admin,
     hasAccess: (userId) => store.accessOf(userId, bot.ownerId) !== "none",
@@ -6509,6 +6511,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       status: () => envoyPeerActions.status(),
       peerAction: (extension, press, action) => envoyPeerActions.act(extension, press, action),
       auto: (extension, action) => envoyPeerActions.auto(extension, action),
+      session: (extension, session, action) => envoyPeerActions.session(extension, session, action),
     },
     now,
     storeFile: store.file,
@@ -9718,6 +9721,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       command: (extension, line, caller) => extensions.runSessionCommand(extension, line, caller),
       settingsTool: (tool) => extensions.settingsTool(tool),
       ownerTool: (tool) => extensions.ownerTool(tool),
+      secretaryTool: (tool) => extensions.secretaryTool(tool),
       sandboxTool: (tool) => extensions.sandboxTool(tool),
     },
     bots: (ask) => handleBotsRequest(managed, ask),

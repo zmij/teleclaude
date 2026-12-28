@@ -17,6 +17,8 @@ interface Harness {
   actions: EnvoyPeerActions;
   sent: { account: string; event: EnvoyLinkEvent }[];
   records: { chatId: number; kind: string; status: string }[];
+  /** Who each record says asked. */
+  requestedBy: string[];
   finished: { id: number; status: string; detail: string }[];
   logs: string[];
   set: {
@@ -25,6 +27,8 @@ interface Harness {
     sendTaken: boolean;
     connected: boolean;
     recorded: Map<number, SecretaryRecorded>;
+    /** The chats whose other side wrote, as the record keeps it. */
+    wrote: Set<number>;
     now: number;
   };
 }
@@ -32,6 +36,7 @@ interface Harness {
 function harness(overrides: Partial<EnvoyPeerActionsDeps> = {}): Harness {
   const sent: Harness["sent"] = [];
   const records: Harness["records"] = [];
+  const requestedBy: string[] = [];
   const finished: Harness["finished"] = [];
   const logs: string[] = [];
   const set: Harness["set"] = {
@@ -40,6 +45,7 @@ function harness(overrides: Partial<EnvoyPeerActionsDeps> = {}): Harness {
     sendTaken: true,
     connected: true,
     recorded: new Map([[7, { incoming: true, fromId: SPAMMER, date: 1, deleted: false }]]),
+    wrote: new Set([SPAMMER]),
     now: NOW,
   };
   const actions = new EnvoyPeerActions({
@@ -64,10 +70,12 @@ function harness(overrides: Partial<EnvoyPeerActionsDeps> = {}): Harness {
             : ([] as [number, SecretaryRecorded][]),
         ),
       username: (_connection, chatId) => (chatId === SPAMMER ? "spammer" : undefined),
+      wrote: (_connection, chatId) => set.wrote.has(chatId),
     },
     admin: {
-      recordAction: (chatId, action, _description, _by, status) => {
+      recordAction: (chatId, action, _description, by, status) => {
         records.push({ chatId: chatId ?? 0, kind: action.kind, status });
+        requestedBy.push(by);
         return records.length;
       },
       finishAction: (id, status, detail) => {
@@ -83,7 +91,7 @@ function harness(overrides: Partial<EnvoyPeerActionsDeps> = {}): Harness {
     newId: () => "req-1",
     ...overrides,
   });
-  return { actions, sent, records, finished, logs, set };
+  return { actions, sent, records, requestedBy, finished, logs, set };
 }
 
 const press = (id = "cb-1", userId = OWNER, at = NOW): PressRecord => ({ id, userId, at });
@@ -334,5 +342,110 @@ describe("an automatic report and block (sure-spam: auto)", () => {
       login: "flood-wait",
     });
     expect([...owner.sent, ...notTheirs.sent, ...flood.sent]).toEqual([]);
+  });
+});
+
+describe("a secretary session's report and block (sdk.envoy.sessionAction)", () => {
+  const session = { identity: "sess-1", name: "morgana" };
+  const reportAndBlock = { chatId: SPAMMER, actions: ["block", "report-spam"] };
+
+  it("sends one request for the session's call, recorded as that session's", async () => {
+    // Access to the bot doesn't matter: the session decides.
+    const h = harness({ hasAccess: () => true });
+    const outcome = h.actions.session("knowledge", session, reportAndBlock);
+    await sentThen(h);
+    expect(h.sent).toEqual([
+      {
+        account: "me",
+        event: {
+          type: "envoy-peer-action",
+          account: "me",
+          request: "req-1",
+          chatId: SPAMMER,
+          actions: ["report-spam", "block"],
+          username: "spammer",
+          by: { press: "session-req-1", userId: OWNER },
+        },
+      },
+    ]);
+    expect(h.records).toEqual([{ chatId: SPAMMER, kind: "envoy-peer-action", status: "running" }]);
+    expect(h.requestedBy).toEqual([
+      "knowledge tool, called by session morgana (sess-1, secretary role)",
+    ]);
+    h.actions.answered("me", "req-1", [
+      { action: "report-spam", outcome: "done" },
+      { action: "block", outcome: "done" },
+    ]);
+    expect((await outcome).status).toBe("done");
+    expect(h.finished[0]?.status).toBe("done");
+  });
+
+  it("takes a report or a block alone, and never anything else", async () => {
+    const h = harness();
+    const blocking = h.actions.session("knowledge", session, {
+      chatId: SPAMMER,
+      actions: ["block"],
+    });
+    await sentThen(h);
+    expect(h.sent[0]?.event).toMatchObject({ actions: ["block"] });
+    h.actions.answered("me", "req-1", [{ action: "block", outcome: "done" }]);
+    expect((await blocking).status).toBe("done");
+    for (const actions of [["delete-history"], ["unblock"], ["block", "delete-history"], []]) {
+      await expect(
+        h.actions.session("knowledge", session, { chatId: SPAMMER, actions }),
+      ).rejects.toThrow(/actions/);
+    }
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it("refuses the owner, the bot, and someone who never wrote in a secretary chat", async () => {
+    const h = harness();
+    for (const chatId of [OWNER, BOT]) {
+      expect(
+        await h.actions.session("knowledge", session, { ...reportAndBlock, chatId }),
+      ).toMatchObject({
+        status: "refused",
+        summary: "the bot and its owner are never blocked or reported",
+      });
+    }
+    h.set.wrote = new Set();
+    expect(await h.actions.session("knowledge", session, reportAndBlock)).toMatchObject({
+      status: "refused",
+      summary: expect.stringMatching(/never wrote in a secretary chat/),
+    });
+    h.set.connected = false;
+    expect(await h.actions.session("knowledge", session, reportAndBlock)).toMatchObject({
+      status: "refused",
+      summary: expect.stringMatching(/secretary mode/),
+    });
+    expect(h.sent).toEqual([]);
+    expect(h.logs.filter((l) => l === "envoy.peer_action_refused")).toHaveLength(4);
+  });
+
+  it("says what the owner's login lacks, in loginWhy's words", async () => {
+    const h = harness();
+    h.set.link = { linked: true, state: { state: "logged-out" }, userId: OWNER };
+    expect(await h.actions.session("knowledge", session, reportAndBlock)).toMatchObject({
+      status: "refused",
+      login: "logged-out",
+      summary: "your account isn't logged in through the envoy: /envoy to log in",
+    });
+    h.set.account = undefined;
+    expect(await h.actions.session("knowledge", session, reportAndBlock)).toMatchObject({
+      status: "refused",
+      login: "none",
+    });
+    expect(h.sent).toEqual([]);
+  });
+
+  it("fails, to be tried again, when the link closes before the answer", async () => {
+    const h = harness();
+    const going = h.actions.session("knowledge", session, reportAndBlock);
+    await sentThen(h);
+    h.actions.linkClosed("me");
+    expect(await going).toMatchObject({
+      status: "failed",
+      summary: expect.stringMatching(/try again/),
+    });
   });
 });

@@ -96,7 +96,7 @@ import type { SourceItemEvent } from "../shared/watch.js";
 import type { StoredBusinessQuery, StoredBusinessRow } from "./business-store.js";
 import { type CapCheck, checkCaps } from "./caps.js";
 import { sameValue } from "./config-reload.js";
-import type { PressRecord } from "./envoy-peer-actions.js";
+import type { PressRecord, SessionCaller } from "./envoy-peer-actions.js";
 import type { EventRouter, RoutedWatch } from "./event-router.js";
 import { readHandoff, removeHandoff } from "./handoff.js";
 import { routeProblem } from "./http-routes.js";
@@ -347,6 +347,12 @@ export interface ExtensionHostDeps {
     ) => Promise<EnvoyPeerOutcome>;
     /** A report and block on the owner's standing setting (`actions.sure-spam: auto`); none: refused. */
     auto?: (extension: string, action: unknown) => Promise<EnvoyPeerOutcome>;
+    /** A report and block for a secretary session's tool call; none: refused. */
+    session?: (
+      extension: string,
+      session: SessionCaller,
+      action: unknown,
+    ) => Promise<EnvoyPeerOutcome>;
   };
   /** Now, ms (default: the clock); the time a press is recorded at. */
   now?: () => number;
@@ -558,6 +564,14 @@ export class ExtensionHost {
    * `sdk.envoy.peerAction` goes by this, once per press (`used`).
    */
   readonly #pressRecords = new WeakMap<ButtonPress, PressRecord & { used: boolean }>();
+  /**
+   * The tool calls being handled, by their caller object, as the core recorded them before the
+   * extension saw it (which it could change): `sdk.envoy.sessionAction` goes by this.
+   */
+  readonly #calls = new WeakMap<
+    Caller,
+    { extension: string; identity: string; name?: string; secretary: boolean }
+  >();
   readonly #endpoints = new Map<string, { extension: string; definition: EndpointDefinition }>();
   readonly #routeTypes = new Map<
     string,
@@ -1236,6 +1250,29 @@ export class ExtensionHost {
             return Promise.reject(new Error("this bot can't block or report for extensions"));
           }
           return deps.envoy.auto(name, action);
+        },
+        // The call being handled, as the core recorded it: one of this extension's tools, called
+        // by a session holding the secretary role.
+        sessionAction: (caller, action) => {
+          const call = host.#calls.get(caller);
+          if (call === undefined || call.extension !== name) {
+            return Promise.reject(
+              new Error("a report and block needs the tool call being handled"),
+            );
+          }
+          if (!call.secretary) {
+            return Promise.reject(
+              new Error("only a session holding the secretary role reports and blocks"),
+            );
+          }
+          if (deps.envoy?.session === undefined) {
+            return Promise.reject(new Error("this bot can't block or report for extensions"));
+          }
+          return deps.envoy.session(
+            name,
+            { identity: call.identity, ...(call.name !== undefined && { name: call.name }) },
+            action,
+          );
         },
       },
       metrics: {
@@ -2030,6 +2067,11 @@ export class ExtensionHost {
     return this.#toolNamed(fullName)?.tool.owner === true;
   }
 
+  /** Whether a tool (by its full name) is the secretary role's: only for sessions holding it. */
+  secretaryTool(fullName: string): boolean {
+    return this.#toolNamed(fullName)?.tool.secretary === true;
+  }
+
   /** Whether a tool (by its full name) is for sandbox sessions too (`sandbox: true`). */
   sandboxTool(fullName: string): boolean {
     return this.#toolNamed(fullName)?.tool.sandbox === true;
@@ -2075,6 +2117,18 @@ export class ExtensionHost {
           error: true,
         };
       }
+      if (tool.secretary === true && caller.secretary !== true) {
+        return {
+          text: `${fullName} is the secretary role's: only for a session holding it`,
+          error: true,
+        };
+      }
+      this.#calls.set(caller, {
+        extension: loaded.name,
+        identity: caller.identity,
+        ...(caller.name !== undefined && { name: caller.name }),
+        secretary: caller.secretary === true,
+      });
       try {
         return await tool.handle(input, caller);
       } catch (error) {
@@ -2084,6 +2138,8 @@ export class ExtensionHost {
           error: (error as Error).message,
         });
         return { text: `${fullName} failed: ${(error as Error).message}`, error: true };
+      } finally {
+        this.#calls.delete(caller);
       }
     }
     return { text: `no extension tool ${fullName} on this bot`, error: true };

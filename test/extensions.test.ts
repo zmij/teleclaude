@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   ButtonPress,
+  Caller,
   EnvoyPeerAction,
   ExtensionDefinition,
   ExtensionSdk,
@@ -791,7 +792,10 @@ describe("ExtensionHost: the settings API (docs/design/extensions.md#editing-set
   });
 
   /** An extension that edits its `limit` (a number) and may set a role's github-app. */
-  async function start(editable = true) {
+  async function start(
+    editable = true,
+    extra: Partial<ConstructorParameters<typeof ExtensionHost>[0]> = {},
+  ) {
     let sdk: ExtensionSdk<{ limit?: number }> | undefined;
     const definition: ExtensionDefinition<{ limit?: number }> = {
       name: "keeper",
@@ -846,6 +850,7 @@ describe("ExtensionHost: the settings API (docs/design/extensions.md#editing-set
           return { files: ["/config.yaml"], backups: ["/config.yaml.bak"] };
         },
       }),
+      ...extra,
     });
     await host.start();
     if (sdk === undefined) {
@@ -974,6 +979,65 @@ describe("ExtensionHost: the settings API (docs/design/extensions.md#editing-set
     expect(await host.runSessionCommand("keeper", "reset", owner)).toBe("reset");
     expect(await host.runSessionCommand("keeper", "", owner)).toContain("/teleclaude keeper reset");
     expect(ran).toEqual(["tool", "command"]);
+    await host.stop();
+  });
+
+  it("gives the secretary role's tools to its holders only, and their report and block to the call being handled", async () => {
+    const asked: { extension: string; session: unknown; action: unknown }[] = [];
+    const { host, sdk } = await start(true, {
+      envoy: {
+        status: async () => ({ linked: false }),
+        peerAction: async () => ({ status: "refused", summary: "no" }),
+        session: async (extension, session, action) => {
+          asked.push({ extension, session, action });
+          return { status: "done", summary: "done", actionId: 5 };
+        },
+      },
+    });
+    const ran: string[] = [];
+    let kept: Caller | undefined;
+    sdk.tools.register({
+      name: "block",
+      secretary: true,
+      description: "Reports and blocks.",
+      handle: async (_input, caller) => {
+        ran.push(caller.identity);
+        kept = caller;
+        // The extension changing its caller doesn't change what the core recorded.
+        caller.identity = "someone-else";
+        const outcome = await sdk.envoy.sessionAction(caller, {
+          chatId: 7,
+          actions: ["report-spam", "block"],
+        });
+        return { text: outcome.status };
+      },
+    });
+    expect(host.secretaryTool("keeper_block")).toBe(true);
+    expect(host.secretaryTool("keeper_tune")).toBe(false);
+    for (const caller of [CALLER, ADMIN, { ...CALLER, owner: true }]) {
+      expect(await host.callTool("keeper_block", {}, caller)).toEqual({
+        text: "keeper_block is the secretary role's: only for a session holding it",
+        error: true,
+      });
+    }
+    expect(ran).toEqual([]);
+    const secretary = { ...CALLER, roles: ["secretary"], secretary: true };
+    expect(await host.callTool("keeper_block", {}, secretary)).toEqual({ text: "done" });
+    expect(asked).toEqual([
+      {
+        extension: "keeper",
+        session: { identity: "id-1", name: "main" },
+        action: { chatId: 7, actions: ["report-spam", "block"] },
+      },
+    ]);
+    // Outside the call, or for a caller it never had, nothing goes.
+    await expect(
+      sdk.envoy.sessionAction(kept as Caller, { chatId: 7, actions: ["block"] }),
+    ).rejects.toThrow(/the tool call being handled/);
+    await expect(
+      sdk.envoy.sessionAction(secretary, { chatId: 7, actions: ["block"] }),
+    ).rejects.toThrow(/the tool call being handled/);
+    expect(asked).toHaveLength(1);
     await host.stop();
   });
 });
