@@ -315,11 +315,8 @@ describe("codex app-server's rate limits", () => {
 });
 
 describe("which CLI reports a session's budget", () => {
-  it("is codex for a session on Codex models, none on an API key or a gateway", () => {
+  it("is claude on its own subscription, none on an API key or a gateway", () => {
     expect(budgetSourceOf({})).toBe("claude");
-    expect(budgetSourceOf({ TELECLAUDE_PROVIDER: "codex", ANTHROPIC_BASE_URL: "http://x" })).toBe(
-      "codex",
-    );
     expect(budgetSourceOf({ ANTHROPIC_API_KEY: "k" })).toBeUndefined();
     expect(budgetSourceOf({ ANTHROPIC_BASE_URL: "http://gateway" })).toBeUndefined();
     expect(budgetAccountOf("claude", { CLAUDE_CONFIG_DIR: "/a", CODEX_HOME: "/b" })).toBe("/a");

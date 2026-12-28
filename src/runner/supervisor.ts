@@ -113,7 +113,7 @@ export interface SupervisorOptions {
   roles?: ReadonlyMap<string, readonly string[]>;
   /** SHELL for the session; undefined keeps the runner's own. */
   shell?: string;
-  /** More of claude's environment (undefined removes a variable): Codex's (docs/codex.md). */
+  /** More of claude's environment (undefined removes a variable). */
   env?: Readonly<Record<string, string | undefined>>;
   /**
    * What each launch runs with, asked for at each start and awaited: its arguments, its
@@ -179,7 +179,7 @@ export interface LaunchSettings {
   configArgs?: string[];
   /** The arguments after `--`, in place of `extraArgs`. */
   extraArgs?: string[];
-  /** More of claude's environment, in place of `env`: the provider's (Codex's, or none). */
+  /** More of claude's environment, in place of `env`: the session's (the capabilities, its own). */
   env?: Readonly<Record<string, string | undefined>>;
   /** The custody plan's credentials (docs/design/credential-custody.md). */
   credentials?: LaunchCredentials;

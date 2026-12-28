@@ -29,7 +29,7 @@ describe("saveModel", () => {
       "",
     ].join("\n");
     await writeFile(file, original, { mode: 0o600 });
-    await saveModel({ file, home: dir, model: "sonnet", provider: "anthropic" });
+    await saveModel({ file, home: dir, model: "sonnet" });
     const text = await readFile(file, "utf8");
     expect(text).toContain("# The runner's config.");
     expect(text).toContain("name: sonnet # the big one");
@@ -42,28 +42,19 @@ describe("saveModel", () => {
     expect(await readFile(path.join(dir, backups[0] ?? ""), "utf8")).toBe(original);
   });
 
-  it("adds the model section and the provider when it isn't the default", async () => {
+  it("adds the model section", async () => {
     await writeFile(file, "dir: .\n", { mode: 0o600 });
-    await saveModel({ file, home: dir, model: "gpt-5.5", provider: "codex" });
-    const config = parseRunnerConfig(await readFile(file, "utf8"), file, dir);
-    expect(config.model).toBe("gpt-5.5");
-    expect(config.provider).toBe("codex");
-  });
-
-  it("sets a provider the config names back to Anthropic", async () => {
-    await writeFile(file, "model:\n  name: gpt-5.5\n  provider: codex\n", { mode: 0o600 });
-    await saveModel({ file, home: dir, model: "opus", provider: "anthropic" });
+    await saveModel({ file, home: dir, model: "opus" });
     const config = parseRunnerConfig(await readFile(file, "utf8"), file, dir);
     expect(config.model).toBe("opus");
-    expect(config.provider).toBe("anthropic");
   });
 
   it("leaves a config alone that wouldn't load after the change", async () => {
-    const original = "model:\n  name: gpt-5.5\n  provider: codex\n  tiers: {opus: gpt-5.5}\n";
+    const original = "model:\n  name: gpt-5.5\n  provider: codex\n";
     await writeFile(file, original, { mode: 0o600 });
-    await expect(
-      saveModel({ file, home: dir, model: "opus", provider: "anthropic" }),
-    ).rejects.toThrow(/model\.tiers is for model\.provider: codex/);
+    await expect(saveModel({ file, home: dir, model: "opus" })).rejects.toThrow(
+      /the Codex proxy was retired/,
+    );
     expect(await readFile(file, "utf8")).toBe(original);
   });
 });

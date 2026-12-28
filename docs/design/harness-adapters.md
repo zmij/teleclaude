@@ -1,11 +1,12 @@
 # Harness adapters: design
 
 Status: proposal, under discussion; a parallel track to the rest of the runner's work. Builds on
-[the runner](headless-runner.md); the user's side of Codex today is [Codex models](../codex.md).
+[the runner](headless-runner.md); the user's side of Codex is `harness.name: codex`
+([the runner config](../running-as-a-service.md#the-runner-config)).
 
-Today the runner drives one harness, Claude Code, and a session on Codex models is still Claude
-Code, talking to OpenAI through a translating proxy ([CLIProxyAPI](../codex.md)). Codex models
-do poorly there: they run in a harness, a tool set and prompts made for Claude. This document
+The runner first drove one harness, Claude Code, and a session on Codex models was Claude Code
+talking to OpenAI through a translating proxy (since retired). Codex models did poorly there: they
+ran in a harness, a tool set and prompts made for Claude. This document
 proposes to drive each harness natively, behind one abstraction, and to split the runner into
 parts with one job each. Claude Code and Codex's own CLI come first; the list of harnesses is
 open, and nothing here assumes it ends at two.

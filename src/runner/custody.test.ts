@@ -118,17 +118,17 @@ describe("switching among a session's plans", () => {
         plans: [
           { name: "sfp", provider: "claude", kind: "setup-token" },
           { name: "loose", provider: "claude", kind: "setup-token", problem: "mode 644" },
-          { name: "gpt", provider: "codex", kind: "proxy" },
+          { name: "gpt", provider: "codex", kind: "legacy" },
         ],
       };
     };
     expect(await planProblem("sfp", ask)).toBeUndefined();
     expect(await planProblem("loose", ask)).toBe("mode 644");
     expect(await planProblem("gpt", ask)).toBe(
-      "it is a codex proxy plan, not one of claude's (setup-token)",
+      "it is a codex legacy plan, not one of claude's (setup-token)",
     );
     expect(await planProblem("gpt", ask, codexAdapter.custody)).toBe(
-      "it is a codex proxy plan, not one of codex's (access-token, codex-home)",
+      "it is a codex legacy plan, not one of codex's (access-token, codex-home)",
     );
     expect(await planProblem("sfp", ask, codexAdapter.custody)).toBe(
       "it is a claude setup-token plan, not one of codex's (access-token, codex-home)",

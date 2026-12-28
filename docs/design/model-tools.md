@@ -7,12 +7,12 @@ the runners ([Where model calls run](#where-model-calls-run), built on the owner
 owner's are binding; everything else is a proposal. Builds on
 [extensions](extensions.md), [Mini Apps](apps-sdk.md), the
 [permission relay](../permission-relay.md), [trust between sessions](multi-session.md#trust-between-sessions)
-(whom a session's work is for), [metering](../metering.md) and the [Codex proxy](../codex.md).
+(whom a session's work is for) and [metering](../metering.md).
 
 ## Why
 
-A bot that makes pictures does it through an agent today: an `artist` role whose session runs on a
-Codex model and calls the image endpoints of the local Codex proxy. A Mini App that wants a
+A bot that makes pictures does it through an agent today: an `artist` role whose session runs on
+Codex and has the model call its image tool. A Mini App that wants a
 picture goes through two agent turns (the front desk, then the artist), each taking a minute or
 more and spending a turn's tokens, for what is one call to an image model.
 
@@ -30,8 +30,8 @@ for other kinds of model after them.
 ## Goals and non-goals
 
 - One image-generation interface with **provider adapters** (owner's decision); the first calls
-  Codex's image endpoints directly with the Codex CLI's sign-in, not through the proxy (owner's
-  decision, [the Codex adapter](#the-codex-adapter)).
+  Codex's image endpoints directly with the Codex CLI's sign-in (owner's decision,
+  [the Codex adapter](#the-codex-adapter)).
 - **On by config:** the tools exist on a bot only when its config has the section; no section, no
   tools (owner's decision).
 - **Per-user permission:** every call is put to the bot owner, attributed to the person (or the
@@ -214,8 +214,8 @@ plans:
   user's own `~/.codex` is left alone. Sessions in Codex's harness run on the same plan, from a
   Codex home of their own whose `auth.json` and `auth.lock` link to the plan's, so they and the
   calls refresh the one file under the CLI's locks
-  ([custody adapters](credential-custody.md#custody-adapters)). A Codex plan of another kind is still not served. Once custody runs a proxy per Codex
-  plan, its kind can serve the same calls through the proxy.
+  ([custody adapters](credential-custody.md#custody-adapters)). A Codex plan of another kind is
+  not served.
 
 Nothing else is asked of the owner: no key in the bot config or the runner config turns it on. The bot's
 `extensions.images` section still says whether the bot has image tools at all; the plan says
@@ -431,8 +431,8 @@ its reset when known), `refused` (the provider's content policy; its message is 
 ### The Codex adapter
 
 The first adapter makes images the way Codex's built-in image tool does, with the Codex CLI's
-sign-in, and no proxy (owner's decision: teleclaude moves from running Codex through the proxy to
-driving the Codex harness directly, with an interface and adapters per harness and model).
+sign-in (owner's decision: teleclaude drives the Codex harness directly, with an interface and
+adapters per harness and model).
 
 **How a Codex session makes pictures** (openai/codex `ad29dc1`, 2026-12-20). The model calls the
 built-in tool `image_gen.imagegen` (`codex-rs/ext/image-generation`), which posts to the model
@@ -482,7 +482,7 @@ OpenAI provider.
   `x-openai-internal-codex-residency` when the requirements enforce a residency. The FedRAMP claim
   on an access token is read as on Codex's id token; no FedRAMP account was available to check it.
 - **What the endpoint keeps** (checked 2026-12-20, `gpt-image-2`, codex-cli 0.179.0): **one image
-  a call** (`n: 2` gave one, on a generation through the proxy and on a direct edit; Codex's tool
+  a call** (`n: 2` gave one, on a generation and on an edit; Codex's tool
   sends no `n`), so a request for several makes one call per image, one after another, their usage
   added up (in runners, each call is one picture, and the switchboard spreads a job's calls across
   runners in parallel: [Picking runners](#picking-runners)); **no size** (`1024x1024` and `1024x1536` both came back `1536x1024`; Codex's tool
@@ -553,12 +553,6 @@ provider, or to the switchboard.
 **Hangs.** Nothing in the provider has a timeout; only the caller's signal ends its work. The
 runner that makes a call watches it with its stall checks and offers the owner Cancel
 ([Stall checks on calls](#stall-checks-on-calls)); the switchboard watches none.
-
-**Why not the proxy's routes.** CLIProxyAPI 8.1.27 forwards `/v1/images/*` for `gpt-image-2` to the
-same endpoint, its body unchanged (`executeDirectOpenAIImage`,
-`internal/runtime/executor/codex_openai_images.go`), so the size and count it was found to drop were
-dropped by the endpoint, not the proxy. The direct call needs no proxy installed or signed in, and
-no second sign-in beside the CLI's.
 
 Later adapters (OpenAI's API with a key the owner gives, a local diffusion server, another
 vendor) implement the same interface; their credentials are in their part of the config section,
@@ -905,7 +899,7 @@ Every call is counted, with what started it, as tokens are ([Metering](../meteri
 The question: the runner's Codex adapter drives `codex app-server`
 ([harness adapters](harness-adapters.md#codex), [#488](https://github.com/zmij/teleclaude/pull/488),
 [#489](https://github.com/zmij/teleclaude/pull/489), [#491](https://github.com/zmij/teleclaude/pull/491));
-can it serve image requests instead of the proxy's endpoints?
+can it serve image requests, rather than a direct call to the image endpoint?
 
 **What app-server offers.** Checked against `codex app-server generate-ts` from codex-cli 0.179.0
 (the installed CLI), and against Codex's source (`openai/codex`, commit `8aedba0`, 2026-12-19):
@@ -918,29 +912,28 @@ can it serve image requests instead of the proxy's endpoints?
   written to `generated_images/<thread>/<call>.png` under Codex's save folder.
 - The tool calls `<provider base URL>/images/generations` and `/images/edits` with `gpt-image-2`
   (`codex-rs/codex-api/src/endpoint/images.rs`, `ext/image-generation/src/tool.rs`), which for a
-  ChatGPT sign-in is `https://chatgpt.com/backend-api/codex/images/...`: the same backend the
-  proxy forwards to. It is offered only when the `image_generation` feature is on (stable, on by
+  ChatGPT sign-in is `https://chatgpt.com/backend-api/codex/images/...`. It is offered only when the `image_generation` feature is on (stable, on by
   default), the plan is not Free, the provider reports the capability
   (`modelProvider/capabilities/read` answers `imageGeneration`) and the model takes image input
   (`core/src/tools/spec_plan.rs`).
 - `turn/start` has no way to force a tool (no `tool_choice`); its parameters are input, model,
   effort, sandbox and approval settings, an output schema and a few more.
 
-**Compared with the proxy's endpoints:**
+**Compared with a direct call:**
 
-|             | Through a Codex host turn                                                                             | The proxy's `/v1/images/*`                                                                |
-| ----------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| What runs   | a model turn that decides to call the image tool, then the image call                                 | the image call only                                                                       |
-| Cost        | the turn's tokens (Codex's base instructions, tool specs, the prompt, the answer) on top of the image | the image only                                                                            |
-| Latency     | the turn's model time on top of the image's                                                           | the image's                                                                               |
-| Determinism | the model may rewrite the prompt, ask back, or not call the tool; it can't be forced                  | the prompt goes as given                                                                  |
-| Credentials | the Codex CLI's own ChatGPT sign-in (`CODEX_HOME`, `codex login`)                                     | the proxy's ChatGPT sign-in (`~/.config/teleclaude/proxy/auth`, `teleclaude proxy login`) |
-| Process     | an app-server process and a thread per job, or a long-lived one to keep                               | an HTTP call to a service already running for Codex sessions                              |
+|             | Through a Codex host turn                                                                             | A direct call to `images/*`                              |
+| ----------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| What runs   | a model turn that decides to call the image tool, then the image call                                 | the image call only                                      |
+| Cost        | the turn's tokens (Codex's base instructions, tool specs, the prompt, the answer) on top of the image | the image only                                           |
+| Latency     | the turn's model time on top of the image's                                                           | the image's                                              |
+| Determinism | the model may rewrite the prompt, ask back, or not call the tool; it can't be forced                  | the prompt goes as given                                 |
+| Credentials | the Codex CLI's own ChatGPT sign-in (`CODEX_HOME`, `codex login`)                                     | the same sign-in                                         |
+| Process     | an app-server process and a thread per job, or a long-lived one to keep                               | an app-server process for the sign-in, then an HTTP call |
 
 So the Codex host can make images only as an agent turn, which is what this design removes. The
-image endpoint behind both is the same; the direct call skips the turn. The adapter now makes that
+image endpoint behind both is the same; the direct call skips the turn. The adapter makes that
 direct call with the Codex CLI's own sign-in, taken from app-server's `getAuthStatus` (which this
-comparison predates), so it needs neither a turn nor the proxy.
+comparison predates), so it needs no turn.
 
 **A known gap:** Codex sessions under the runner keep Codex's own image tool, on the CLI's sign-in,
 outside the per-user grants and the metering. It stays for now (owner's decision); it is
@@ -955,14 +948,13 @@ outside the per-user grants and the metering. It stays for now (owner's decision
   edit with one input about 14 s.
 - Whether image calls count against the plan's five-hour and weekly windows or a limit of their own
   (the failure carries a `limitId`, which suggests a separate one).
-- Which `/v1/images/*` parameters CLIProxyAPI 8.1.27 passes on to the backend (`n`, sizes,
-  quality, background), and whether its answer carries usage. Checked since, with one generation
-  (2026-12-20, `gpt-image-2`, `n: 2`, `1024x1024`, `low`, `png`): one image came back
-  (`1536x1024`), so `n` and the size were not kept; `quality: low` and `output_format: png` were
-  echoed; the answer carried `usage` (input and output tokens, text and image) and base64 data; it
-  took about 11 s. The proxy's source (8.1.27) passes the body on unchanged, so the endpoint, not
-  the proxy, drops them; two direct calls confirmed it (a generation asking `1024x1536`, an edit
-  asking `n: 2`: one `1536x1024` image each). See [the Codex adapter](#the-codex-adapter).
+- Which image parameters the endpoint keeps (`n`, sizes, quality, background), and whether its
+  answer carries usage. Checked since, with one generation (2026-12-20, `gpt-image-2`, `n: 2`,
+  `1024x1024`, `low`, `png`): one image came back (`1536x1024`), so `n` and the size were not
+  kept; `quality: low` and `output_format: png` were echoed; the answer carried `usage` (input and
+  output tokens, text and image) and base64 data; it took about 11 s. Two direct calls confirmed
+  it (a generation asking `1024x1536`, an edit asking `n: 2`: one `1536x1024` image each). See
+  [the Codex adapter](#the-codex-adapter).
 - Whether the installed 0.179.0 matches the source commit read in every detail (the generated
   types agree on the `imageGeneration` item).
 

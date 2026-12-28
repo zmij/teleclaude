@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { LAUNCHER_MARKER } from "../shared/cli-launcher.js";
 import { parseArgs, SERVICE_USAGE } from "./args.js";
 import {
-  CODEX_QUESTION,
   isOurs,
   launchdPlist,
   type RunResult,
@@ -269,13 +268,9 @@ function fakeSystem(
   options: {
     files?: Record<string, string>;
     answers?: (line: string) => RunResult | undefined;
-    config?: { dir?: string; provider?: string };
+    config?: { dir?: string };
     /** Folders and files that exist besides the files map. */
     existing?: string[];
-    /** The terminal's answer to a yes-or-no question; unset: no terminal. */
-    answer?: boolean;
-    /** What setting up the Codex proxy gives. */
-    codexOk?: boolean;
   } = {},
 ) {
   const home = platform === "darwin" ? "/Users/alice" : HOME;
@@ -283,8 +278,6 @@ function fakeSystem(
   const ran: string[] = [];
   let out = "";
   const errors: string[] = [];
-  const asked: string[] = [];
-  const codexSetUps: boolean[] = [];
   const deps: ServiceDeps = {
     platform,
     home,
@@ -320,22 +313,12 @@ function fakeSystem(
       }
       return options.config ?? {};
     },
-    ...(options.answer !== undefined && {
-      ask: async (question: string) => {
-        asked.push(question);
-        return options.answer as boolean;
-      },
-    }),
-    setUpCodex: async (dryRun) => {
-      codexSetUps.push(dryRun);
-      return options.codexOk ?? true;
-    },
     out: (text) => {
       out += text;
     },
     err: (line) => errors.push(line),
   };
-  return { deps, files, ran, output: () => out, errors, asked, codexSetUps };
+  return { deps, files, ran, output: () => out, errors };
 }
 
 const install = (more: Partial<ServiceArgs> = {}): ServiceArgs => ({
@@ -696,81 +679,16 @@ describe("whether a file is ours", () => {
   });
 });
 
-describe("install with Codex models", () => {
-  const unitOf = (system: ReturnType<typeof fakeSystem>) =>
-    system.files.get(`${HOME}/.config/systemd/user/teleclaude-frontdesk.service`) ?? "";
-
-  it("asks on a terminal, sets the proxy up and runs the session with --codex", async () => {
-    const system = fakeSystem("linux", { answer: true });
-    expect(await service(install({ extraArgs: ["--permission-mode", "auto"] }), system.deps)).toBe(
-      0,
-    );
-    expect(system.asked).toEqual([CODEX_QUESTION]);
-    expect(system.codexSetUps).toEqual([false]);
-    expect(unitOf(system)).toContain(
-      "run --config /home/alice/src/proj/frontdesk/.teleclaude.yaml --codex -- --permission-mode auto",
-    );
-  });
-
-  it("leaves Codex out when the answer is no, or when there is no terminal", async () => {
-    for (const answer of [false, undefined]) {
-      const system = fakeSystem("linux", answer === undefined ? {} : { answer });
-      expect(await service(install(), system.deps)).toBe(0);
-      expect(system.codexSetUps).toEqual([]);
-      expect(unitOf(system)).not.toContain("--codex");
-    }
-  });
-
-  it("doesn't ask when --codex, --no-codex or the config decide", async () => {
-    const yes = fakeSystem("linux", { answer: false });
-    expect(await service(install({ codex: true }), yes.deps)).toBe(0);
-    expect(yes.asked).toEqual([]);
-    expect(unitOf(yes)).toContain("--codex");
-
-    const no = fakeSystem("linux", { answer: true });
-    expect(await service(install({ codex: false }), no.deps)).toBe(0);
-    expect(no.asked).toEqual([]);
-    expect(no.codexSetUps).toEqual([]);
-
-    // The config says so: the proxy is set up, and the config keeps saying it.
-    const configured = fakeSystem("linux", { answer: false, config: { provider: "codex" } });
-    expect(await service(install(), configured.deps)).toBe(0);
-    expect(configured.asked).toEqual([]);
-    expect(configured.codexSetUps).toEqual([false]);
-    expect(unitOf(configured)).not.toContain("--codex");
-  });
-
-  it("installs nothing when the proxy can't be set up", async () => {
-    const system = fakeSystem("linux", { codexOk: false });
-    expect(await service(install({ codex: true }), system.deps)).toBe(1);
-    expect(unitOf(system)).toBe("");
-    expect(system.errors.join("\n")).toContain("the session isn't installed");
-  });
-
-  it("refuses --codex with remote control, and the proxy's name for a session", async () => {
-    const remote = fakeSystem("linux");
-    expect(
-      await service(
-        { action: "install", remoteControl: true, dryRun: false, extraArgs: [], codex: true },
-        remote.deps,
-      ),
-    ).toBe(2);
-    const named = fakeSystem("linux");
-    expect(await service(install({ name: "proxy" }), named.deps)).toBe(2);
-    expect(named.errors.join("\n")).toContain("the Codex proxy's service");
-  });
-
-  it("parses --codex and --no-codex for install only", () => {
+describe("install without the Codex proxy", () => {
+  it("takes --codex and --no-codex no more, and lets a session be named proxy", async () => {
     expect(parseArgs(["service", "install", "--config=c", "--codex"])).toMatchObject({
-      kind: "service",
-      service: { codex: true },
+      kind: "error",
+      message: 'service install: unknown option "--codex"',
     });
-    expect(parseArgs(["service", "install", "--config=c", "--no-codex"])).toMatchObject({
-      kind: "service",
-      service: { codex: false },
-    });
-    expect(parseArgs(["service", "install", "--codex", "--no-codex"]).kind).toBe("error");
-    expect(parseArgs(["service", "status", "x", "--codex"]).kind).toBe("error");
+    expect(parseArgs(["service", "install", "--config=c", "--no-codex"]).kind).toBe("error");
+    const named = fakeSystem("linux");
+    expect(await service(install({ name: "proxy" }), named.deps)).toBe(0);
+    expect(named.errors).toEqual([]);
   });
 });
 

@@ -307,7 +307,6 @@ describe("teleclaude setup", () => {
         config: RUNNER,
         remoteControl: false,
         dryRun: false,
-        codex: false,
         extraArgs: [],
       },
     ]);

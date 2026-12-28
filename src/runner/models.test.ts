@@ -6,9 +6,7 @@ import {
   globMatch,
   ModelCatalog,
   type ModelSource,
-  openAiModelsOf,
   type ProviderModels,
-  proxyModelSource,
 } from "./models.js";
 
 function source(
@@ -101,21 +99,6 @@ describe("claudeModelsOf", () => {
   });
 });
 
-describe("openAiModelsOf", () => {
-  it("takes the ids, valid ones once, bounded", () => {
-    expect(
-      openAiModelsOf({ data: [{ id: "gpt-6" }, { id: "gpt-6" }, { id: 3 }, {}, { id: "a b" }] }),
-    ).toEqual(["gpt-6"]);
-    const many = { data: Array.from({ length: 100 }, (_, i) => ({ id: `m-${i}` })) };
-    expect(openAiModelsOf(many)).toHaveLength(64);
-  });
-
-  it("refuses another shape", () => {
-    expect(() => openAiModelsOf({ models: [] })).toThrow("not {data");
-    expect(() => openAiModelsOf(null)).toThrow();
-  });
-});
-
 describe("ClaudeModelSource", () => {
   it("throws until a session reported, and tells whether a report changed the list", async () => {
     const claude = new ClaudeModelSource();
@@ -124,68 +107,6 @@ describe("ClaudeModelSource", () => {
     expect(claude.report(["opus", "sonnet"])).toBe(true);
     expect(claude.report(["opus", "sonnet"])).toBe(false);
     expect(await claude.models()).toEqual(["opus", "sonnet"]);
-  });
-});
-
-describe("proxyModelSource", () => {
-  const settings = async () => ({ port: 8317, key: "tc-fake-key" });
-
-  it("is unavailable, with the reason, unless the proxy is ready", async () => {
-    for (const [health, reason] of [
-      [{ state: "not-installed" }, "isn't installed"],
-      [{ state: "down", why: "ECONNREFUSED" }, "isn't answering (ECONNREFUSED)"],
-      [{ state: "signed-out" }, "isn't signed in"],
-    ] as const) {
-      const codex = proxyModelSource(
-        { health: async () => health, settings, get: async () => ({ status: 200, body: {} }) },
-        [],
-      );
-      const available = await codex.available();
-      expect(available.ok).toBe(false);
-      expect(available.ok ? "" : available.reason).toContain(reason);
-    }
-  });
-
-  it("reads /v1/models off the proxy with its local key", async () => {
-    const asked: Array<{ url: string; headers: Record<string, string> }> = [];
-    const codex = proxyModelSource(
-      {
-        health: async () => ({ state: "ready" }),
-        settings,
-        get: async (url, headers) => {
-          asked.push({ url, headers });
-          return { status: 200, body: { object: "list", data: [{ id: "gpt-6.3-astra" }] } };
-        },
-      },
-      ["gpt-6-luna"],
-    );
-    expect(await codex.available()).toEqual({ ok: true });
-    expect(await codex.models()).toEqual(["gpt-6.3-astra"]);
-    expect(asked).toEqual([
-      { url: "http://127.0.0.1:8317/v1/models", headers: { "x-api-key": "tc-fake-key" } },
-    ]);
-    expect(codex.fallback).toEqual(["gpt-6-luna"]);
-  });
-
-  it("throws on an HTTP error, or without settings", async () => {
-    const failing = proxyModelSource(
-      {
-        health: async () => ({ state: "ready" }),
-        settings,
-        get: async () => ({ status: 500, body: undefined }),
-      },
-      [],
-    );
-    await expect(failing.models()).rejects.toThrow("HTTP 500");
-    const unset = proxyModelSource(
-      {
-        health: async () => ({ state: "ready" }),
-        settings: async () => undefined,
-        get: async () => ({ status: 200, body: { data: [] } }),
-      },
-      [],
-    );
-    await expect(unset.models()).rejects.toThrow("isn't installed");
   });
 });
 

@@ -173,15 +173,13 @@ retried.
 
 What the error says beyond its kind is read in `src/runner/api-errors.ts`: claude's
 `api_error_status`, `api_error_type` and `api_error_origin` on the record, and the body in its
-text, which for a session on Codex models is the proxy's (with OpenAI's inside it, sometimes as a
-JSON string in its message). Response headers never reach stream-json, so a `Retry-After` counts
-only when the body or text carries it: `resets_in_seconds`, `resets_at`, `retry_after`, "try again
-in 1m30s", the proxy's "(retry after 2h22m16s)". The provider named is the launch's (the
-supervisor passes it with each start), Claude's when `api_error_origin` is `first_party`. With a
-retry-after within 5 minutes the runner waits once until it (and 5 s), spending no attempt (at most
-10 such waits in a row); past that, or for a usage limit (`usage_limit_reached`, the proxy's
-"cooling down via provider"), it pauses as for a usage limit, but a message of the owner's ends
-that pause and goes at once; past 7 days it only says when the limit lifts. A turn the model
+text. Response headers never reach stream-json, so a `Retry-After` counts only when the body or
+text carries it: `resets_in_seconds`, `resets_at`, `retry_after`, "try again in 1m30s". The
+provider named is the launch's (the supervisor passes it with each start), Claude's when
+`api_error_origin` is `first_party`. With a retry-after within 5 minutes the runner waits once
+until it (and 5 s), spending no attempt (at most 10 such waits in a row); past that, or for a
+usage limit, it pauses as for a usage limit, but a message of the owner's ends that pause and
+goes at once; past 7 days it only says when the limit lifts. A turn the model
 answered drops a remembered usage limit, and reports the session's usage as not limited.
 
 Before such a pause (a usage limit, or a retry-after past 5 minutes) the runner checks the
@@ -192,9 +190,8 @@ cache is older, and waits for another bridge's poll rather than take an old read
 the session waits as for a retry: `/stop` or an owner message drops the check. A reading that shows
 the account limited or a window full confirms the refusal: the pause, until the reading's reset
 when the error gives none or one more than 5 minutes off. One with every window short of full
-contradicts it: on Codex the proxy's service is restarted (`restartProxyService`, `proxy.ts`), and
-the turn goes on after 30 s, the status giving both sides; after 2 such tries in a row, the next
-refusal is believed and the pause notice names the mismatch. No reading (no CLI, a failed or stale
+contradicts it (a stale refusal): the turn goes on after 30 s, the status giving both sides;
+after 2 such tries in a row, the next refusal is believed and the pause notice names the mismatch. No reading (no CLI, a failed or stale
 poll, no subscription: an API key, a gateway, a custody plan) believes the refusal. The log has
 both sides. The counts reset when a turn goes through, a pause starts, or the runner gives up.
 
@@ -366,7 +363,7 @@ them, each in the session's topic there.
   gets "typing…" for the rest of that turn.
 - **What only one bot does stays with the own bot:** the session's settings that act on claude
   rather than on a chat (`progress`, `stall`, `updates`, `brief`) are the own bot's, as are the
-  runner's own notices (its self-update, the Codex sign-in) and the extension parts' channel.
+  runner's own notices (its self-update) and the extension parts' channel.
 
 Several sessions sharing one bot (a topic each) came with
 [#225](https://github.com/zmij/teleclaude/issues/225); see [the multi-session design](multi-session.md).
@@ -393,18 +390,16 @@ attaches to every bot the config names; `--bot` picks the runner's own among the
 Each start of a session's `claude` is a launch, and what it runs with is asked for at that start
 (`src/runner/launch.ts`, the supervisor's `launch` hook), never fixed when the session begins:
 
-- **its model and provider:** the session's own `--model` (a spawn's, or one the owner picked)
-  replaces the config's and the command line's; without one, theirs stays;
-- **the provider's environment:** Codex's (the proxy's address, its model as claude's main one;
-  [Codex models](../codex.md)), or none of it on Anthropic, with the capabilities and the session's
-  own variables (a spawn's id) over it. A launch's environment replaces the previous one's, so a
-  launch on Anthropic after one on Codex carries none of the proxy's;
-- **a custody plan's credentials,** on Anthropic only, for the plan chosen by then
+- **its model:** the session's own `--model` (a spawn's, or one the owner picked) replaces the
+  config's and the command line's; without one, theirs stays;
+- **its environment:** the capabilities and the session's own variables (a spawn's id); a
+  launch's environment replaces the previous one's;
+- **a custody plan's credentials,** for the plan chosen by then
   ([credential custody](credential-custody.md));
 - **`--resume` or not:** a launch goes on with the stored conversation, unless it is to start a
   new one: then the stored session id is dropped first and claude starts with a new one.
 
-A launch that can't be made (no proxy for a Codex model, no credentials) starts nothing: the
+A launch that can't be made (no credentials) starts nothing: the
 supervisor tries again after its back-off, the stored session kept. Every session can be started
 again at once (`Relaunch`): its claude's input ends at a turn boundary the caller picks, it
 finishes and exits, and the next launch starts without a back-off, on what the session's next
@@ -601,25 +596,21 @@ says so when a turn runs ("at the end of the turn", as a switch of plans does), 
 owner's messages meanwhile, so the next turn runs after the change.
 
 - **`/model`** without an argument shows the session's model (its launch's, else the one claude's
-  `system`/`init` reports) and the runner's models by provider (`catalog.list()`, after
+  `system`/`init` reports) and Claude's models the runner offers (`catalog.list()`, after
   `spawn.models`), a button per other model, sent silently as `/plans` is. `/model <name>`, or a
-  button, checks the choice with `catalog.choose` (the session's own provider first). A model of
-  the same provider goes in with the `set_model` control request
+  button, checks the choice with `catalog.choose`. The model goes in with the `set_model` control
+  request
   (`{"type":"control_request","request_id":…,"request":{"subtype":"set_model","model":…}}`):
   Claude Code 2.1.341 answers it with a `control_response` (`success` with the model, or `error`
   with the reason, `not_found` for a model it doesn't know) and its next `system`/`init` reports the
-  new model, the conversation going on (checked live). A change of provider (Anthropic and Codex),
-  or a `set_model` claude refuses, starts claude again on it, `--resume`d, with the provider's
-  environment ([launches](#launches)); the Codex proxy is never restarted for it, since the model
-  travels in each request. A session on custody plans that the config holds to Anthropic (its own
-  session, with `custody:`) is refused a Codex model.
+  new model, the conversation going on (checked live). A `set_model` claude refuses starts claude
+  again on it, `--resume`d ([launches](#launches)).
 - **The model is kept** (the owner's decision: the config wins, and a change from Telegram is
-  written into it): a spawn's record (`model`, `provider`) is its config; the runner's own session's
-  is the runner config, where `model.name` (and `model.provider`, when it isn't the default or the
-  config names one) is written as `settings save` writes, comments and layout kept, a backup first,
+  written into it): a spawn's record (`model`) is its config; the runner's own session's is the
+  runner config, where `model.name` is written as `settings save` writes, comments and layout kept, a backup first,
   read back and put back when it doesn't load (src/shared/config-edit.ts). The owner is told when it
   can't be kept (no runner config: it holds until the runner restarts) or won't win at the next
-  start (a `--model` or `--codex` on the command line).
+  start (a `--model` on the command line).
 - **`/restart_session`** starts claude again, `--resume`d: the same conversation in a new process.
 - **`/restart_runner`** restarts the whole runner in its own place
   ([#283](https://github.com/zmij/teleclaude/issues/283)): the restart of an update (**Updates**

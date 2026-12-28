@@ -51,10 +51,10 @@ export interface SpawnRecord {
   /** claude's `--model` for it, when the request set one. */
   model?: string;
   /**
-   * The provider that model runs on, when it is not the runner's own
-   * (`model.provider`): `codex` for a Codex model in an Anthropic runner, and back.
+   * Only in a record of an older runner: `codex`, a spawn on Codex models through the Codex
+   * proxy, which was retired; such a spawn isn't started again.
    */
-  provider?: "anthropic" | "codex";
+  provider?: "codex";
   /** When it was spawned (ISO). */
   at: string;
   /**
@@ -170,7 +170,7 @@ export function spawnRecordsOf(value: unknown): SpawnRecord[] {
       ...(keptExtension(extension) ?? {}),
       ...(typeof label === "string" && label.length <= 200 && { label }),
       ...(typeof model === "string" && SPAWN_MODEL.test(model) && { model }),
-      ...((provider === "anthropic" || provider === "codex") && { provider }),
+      ...(provider === "codex" && { provider }),
       ...(typeof spawnId === "string" && SPAWN_ID.test(spawnId) && { spawnId }),
     });
   }

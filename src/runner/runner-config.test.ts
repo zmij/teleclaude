@@ -114,9 +114,7 @@ describe("parseRunnerConfig", () => {
     refuses("add-dirs: /one", /add-dirs must be a list/);
     refuses("add-dirs: [a, 1]", /add-dirs\[1\] must be a non-empty string/);
     refuses("model: { effort: extreme }", /model\.effort takes low, medium, high, xhigh, max/);
-    refuses("model: { provider: openai }", /model\.provider takes anthropic, codex/);
-    refuses("model: { tiers: { opus: x } }", /model\.tiers is for model\.provider: codex/);
-    refuses("model: { provider: codex, tiers: { large: x } }", /unknown key model\.tiers\.large/);
+    refuses("model: { provider: openai }", /model\.provider: "openai" is not a provider/);
     refuses("spawn: { siblings: 2 }", /unknown key spawn\.siblings/);
     refuses("spawn: { default: forever }", /spawn\.default takes persistent, transient/);
     refuses("spawn: { root: '' }", /spawn\.root must be a non-empty string/);
@@ -164,22 +162,27 @@ describe("session", () => {
   });
 });
 
-describe("Codex models", () => {
-  it("reads model.provider and model.tiers, and --codex wins over the config", () => {
-    const config = parse(
-      "model: { provider: codex, name: gpt-6.3-astra, tiers: { haiku: gpt-6-luna } }",
-    );
-    expect(config.provider).toBe("codex");
-    expect(config.tiers).toEqual({ haiku: "gpt-6-luna" });
-    expect(effectiveRun(run(), config, "/launch")).toMatchObject({
-      provider: "codex",
-      model: "gpt-6.3-astra",
-      tiers: { haiku: "gpt-6-luna" },
-    });
-    expect(effectiveRun(run("--codex"), undefined, "/launch").provider).toBe("codex");
-    expect(
-      effectiveRun(run("--codex"), parse("model: { provider: anthropic }"), "/l").provider,
-    ).toBe("codex");
+describe("the retired Codex proxy", () => {
+  it("refuses an older config's Codex keys, saying what to use instead", () => {
+    for (const [text, key] of [
+      ["model: { provider: codex, name: gpt-6.3-astra }", "model.provider: codex"],
+      ["model: { tiers: { haiku: gpt-6-luna } }", "model.tiers"],
+      ["spawn: { models: { codex: { deny: ['gpt-?-mini'] } } }", "spawn.models.codex"],
+    ] as const) {
+      expect(() => parse(text)).toThrow(
+        `${key}: the Codex proxy was retired: run the session on Codex's own harness instead (harness.name: codex)`,
+      );
+    }
+  });
+
+  it("takes model.provider: anthropic, the old default, and leaves it out", () => {
+    const config = parse("model: { provider: anthropic, name: opus }");
+    expect(config.model).toBe("opus");
+    expect(effectiveRun(run(), config, "/l").configArgs).toEqual(["--model", "opus"]);
+  });
+
+  it("takes --codex no more", () => {
+    expect(parseArgs(["run", "--codex"])).toMatchObject({ kind: "error" });
   });
 });
 
@@ -294,7 +297,6 @@ describe("effectiveRun", () => {
       others: [],
       configArgs: [],
       spawn: { root: "/spawns", lifetime: "persistent", models: new Map() },
-      provider: "anthropic",
       harness: "claude",
       extensions: new Map(),
       extensionPaths: new Map(),
@@ -306,7 +308,6 @@ describe("effectiveRun", () => {
       others: [],
       configArgs: [],
       spawn: { root: "/work/spawns", lifetime: "persistent", models: new Map() },
-      provider: "anthropic",
       harness: "claude",
       extensions: new Map(),
       extensionPaths: new Map(),
@@ -332,18 +333,15 @@ describe("effectiveRun", () => {
   it("takes spawn.models: allow and deny patterns per provider", () => {
     const models = effectiveRun(
       run(),
-      parse(
-        "spawn:\n  models:\n    anthropic: { allow: ['claude-*', opus], deny: ['*haiku*'] }\n    codex: { deny: ['gpt-?-mini'] }\n",
-      ),
+      parse("spawn:\n  models:\n    anthropic: { allow: ['claude-*', opus], deny: ['*haiku*'] }\n"),
       "/l",
     ).spawn.models;
     expect(models).toEqual(
-      new Map([
-        ["anthropic", { allow: ["claude-*", "opus"], deny: ["*haiku*"] }],
-        ["codex", { deny: ["gpt-?-mini"] }],
-      ]),
+      new Map([["anthropic", { allow: ["claude-*", "opus"], deny: ["*haiku*"] }]]),
     );
-    expect(parse("spawn: { models: { codex: } }").spawnModels).toEqual(new Map([["codex", {}]]));
+    expect(parse("spawn: { models: { anthropic: } }").spawnModels).toEqual(
+      new Map([["anthropic", {}]]),
+    );
     expect(() => parse("spawn: { models: { openai: {} } }")).toThrow(
       /unknown key spawn\.models\.openai/,
     );
@@ -433,9 +431,7 @@ describe("effectiveRun", () => {
         lifetime: "persistent",
         models: new Map(),
       },
-      provider: "anthropic",
       harness: "claude",
-      model: "opus",
       extensions: new Map(),
       extensionPaths: new Map(),
     });

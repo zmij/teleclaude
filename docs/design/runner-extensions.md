@@ -44,7 +44,7 @@ with the capability.
 - **One runner per project, as now.** A runner manages several sessions: its own and its
   spawns. Merging runners into one per OS user and machine is deliberately not done: a crash would
   take every session down, and config, custody plans and budgets are per project and session. If
-  parts shared per machine, such as the Codex proxy or extensions, get expensive, they can later
+  parts shared per machine, such as extensions, get expensive, they can later
   move to a per-machine helper the runners share, the way the
   [custodian](credential-custody.md) works.
 - **Busy folders are shared instead.** What one runner per machine would give, a view of every
@@ -540,8 +540,7 @@ model?: string                                                  // claude's --mo
 - **The model** is checked as a model name (letters, digits, `.`, `-`, `_`, `:`, `[`, `]`, up to
   100) and replaces the config's `model.name` for that session only, as an argument, never through
   a shell. The form's list is the runner's `spawn.models` (a new key; by default the config's
-  model and `opus`, `sonnet`, `haiku`, or the Codex tiers with `model.provider: codex`), with
-  "Other…" typed.
+  model and `opus`, `sonnet`, `haiku`), with "Other…" typed.
 - **The deadline.** A spawn with an extension's folder may need a fetch, so the switchboard waits
   120 s for its answer instead of 30. The form says "preparing the worktree…" meanwhile.
 - **The answer** gains `label` (the provider's), shown to the owner and in `/spawns`.
@@ -725,22 +724,16 @@ Git:
   about daily, one refresh at a time.
   - **Anthropic:** the `models` of claude's `initialize` answer (`value` and `resolvedModel`,
     without `default`), which the runner already asks each session for (the `/h_` menu's
-    commands come in it), from sessions on Anthropic only; the daily refresh asks again. Chosen
+    commands come in it); the daily refresh asks again. Chosen
     over a separate `claude -p` (a model call, and a session the plugin would attach) and over a
     list in the code (stale on every release). Until a session answered: `opus`, `sonnet`,
     `haiku`, marked as the fallback.
-  - **Codex:** the proxy's `GET /v1/models` (`{data: [{id}]}`, with its local key), only when
-    `proxyHealth` is `ready`; otherwise unavailable with the reason (not installed, not
-    answering, not signed in). Its fallback is the models the tiers stand for.
-  - **Filters:** `spawn.models: {anthropic: {allow, deny}, codex: {allow, deny}}`, globs (`*`, `?`)
-    over the whole name; allow limits, deny removes and wins; none offers everything; an unknown
-    provider key is a config error. No bot-config filter.
-  - **Enforced** in the runner's `takeSpawn`: a model is taken by an available provider that
-    offers it after the filters, the runner's own first; else the spawn is refused, saying whether
-    the filters took it out or what each provider offers. A spawn on the other provider runs
-    there: a Codex one gets the proxy's environment (its model as the main one) and no custody
-    plans; an Anthropic one in a Codex runner gets none of the proxy's. The record keeps
-    `provider` when it is not the runner's own.
+  - **Filters:** `spawn.models: {anthropic: {allow, deny}}`, globs (`*`, `?`) over the whole
+    name; allow limits, deny removes and wins; none offers everything; an unknown provider key is
+    a config error. No bot-config filter.
+  - **Enforced** in the runner's `takeSpawn`: a model is taken when a provider offers it after
+    the filters; else the spawn is refused, saying whether the filters took it out or what is
+    offered.
   - **Told to the switchboard** for the form: `runner` gains `models`, and `spawn-models` (from the
     runner's own link only) replaces it when it changes, as
     `[{provider, available, reason?, models, fallback?: true}]`: up to 8 providers, 64 models each,

@@ -114,7 +114,7 @@ resets and how close to its limit it is; whether the account is out of usage now
 usage credits this month, or Codex's credit balance. It comes from the usage reports the plugin
 and the runner already send (to choose a session with headroom), and from the bridge's own poll
 when the session attaches and every 15 minutes (`budget-every`), at no cost in tokens: `claude -p
-/usage`, or, for a session on Codex models with the `codex` CLI installed, `codex app-server`.
+/usage`, or, for a Codex session (`harness.name: codex`), `codex app-server`.
 The poll runs once per account on a machine: the sessions of one OS user share its reading. A
 session on an API key or another gateway has no budget. `/teleclaude status` and `/info` show it
 as `5h 23% · week 41% (resets Mon 06:00) · credits $0/$100 this month`, with its age; the

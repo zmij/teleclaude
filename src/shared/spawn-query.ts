@@ -552,7 +552,7 @@ export interface SpawnEntry {
   busy?: true;
   /** The model it runs (or its next launch takes), when known. */
   model?: string;
-  /** Who answers it: anthropic, or codex through the proxy. */
+  /** Who answers it: anthropic, or codex in Codex's harness. */
   provider: string;
   /** Its folder: absolute, on the runner's host; shown, never used here. */
   folder: string;

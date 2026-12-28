@@ -1,7 +1,7 @@
 /**
  * What the Claude adapter knows of the machine claude runs on: how it starts a Bash call's
  * command (so the stall checks can find and kill one), and where an account's limits are read
- * (the bridges' shared `/usage` cache, or Codex's CLI for a session on the Codex proxy).
+ * (the bridges' shared `/usage` cache).
  */
 
 import { BudgetPoller, budgetAccountOf, budgetSourceOf } from "../../bridge/budget.js";
@@ -48,15 +48,11 @@ export function budgetReader(
   };
 }
 
-/** What the Codex proxy's environment adds (proxy.ts codexEnv) that says "not a subscription". */
-const CODEX_ONLY_ENV = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "TELECLAUDE_PROVIDER"];
-
 /**
  * Fresh readings of an account's limits, for the runner's check of an API's refusal
- * (refusals.ts): a poller per source and account, sharing the bridges' cache and lock. The
- * source is the provider's at the refusal (a session can move between them): Codex's CLI, or
- * claude's `/usage` for the environment without the proxy's. None when that environment has no
- * subscription to read (an API key, a gateway, a custody plan).
+ * (refusals.ts): a poller per account, sharing the bridges' cache and lock: claude's `/usage`.
+ * None for another source, or when the environment has no subscription to read (an API key, a
+ * gateway, a custody plan).
  */
 export function limitsReader(
   env: () => Readonly<Record<string, string | undefined>>,
@@ -66,18 +62,7 @@ export function limitsReader(
 ): (source: BudgetSource, maxAgeMs: number) => Promise<BudgetFact | undefined> {
   const pollers = new Map<string, BudgetPoller>();
   return async (source, maxAgeMs) => {
-    const base = env();
-    let sourceEnv: Record<string, string | undefined>;
-    if (source === "codex") {
-      sourceEnv = { ...base, TELECLAUDE_PROVIDER: "codex" };
-    } else {
-      sourceEnv = { ...base };
-      if (base.TELECLAUDE_PROVIDER === "codex") {
-        for (const key of CODEX_ONLY_ENV) {
-          delete sourceEnv[key];
-        }
-      }
-    }
+    const sourceEnv = env();
     if (budgetSourceOf(sourceEnv) !== source) {
       return undefined;
     }

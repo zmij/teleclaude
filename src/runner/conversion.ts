@@ -53,7 +53,6 @@ import {
 import { PluginMenu } from "./plugin-menu.js";
 import type { KillOutcome } from "./processes.js";
 import {
-  CODEX_READING_NOTE,
   checkRefusal,
   chooseReset,
   FRESH_LIMITS_MS,
@@ -171,11 +170,6 @@ export interface ConversionDeps {
    * An API's usage-limit refusal is checked against it before the session pauses (refusals.ts).
    */
   readLimits?(source: BudgetSource, maxAgeMs: number): Promise<BudgetFact | undefined>;
-  /**
-   * Restarts the Codex proxy's service and waits for it to answer (a stale refusal); none when
-   * the session never goes through the proxy (a session in Codex's own harness).
-   */
-  restartProxy?(): Promise<{ ok: true } | { ok: false; why: string }>;
   /** The session's custody plans, when it runs on them (docs/design/credential-custody.md). */
   plans?: PlanControl;
   /**
@@ -733,7 +727,7 @@ export class Conversation {
   #retryAfterWaits = 0;
   /** Refusals in a row that the account's limits contradicted, tried again (refusals.ts). */
   #suspectRefusals = 0;
-  /** Who answers the running claude: `codex` through the Codex proxy, else Anthropic. */
+  /** Who answers the running harness: `codex` in Codex's own, else Anthropic. */
   #provider: string | undefined;
   /** The wait before going on after an API error. */
   #retryTimer: Timer | undefined;
@@ -2353,8 +2347,7 @@ export class Conversation {
    *
    * - The reading confirms it: a pause, until the reading's reset when the error gives none or
    *   another.
-   * - It contradicts it: a stale refusal (a proxy's remembered one): the Codex proxy is
-   *   restarted, and the turn goes on after {@link SUSPECT_RETRY_MS}; past
+   * - It contradicts it: a stale refusal: the turn goes on after {@link SUSPECT_RETRY_MS}; past
    *   {@link MAX_SUSPECT_RETRIES} such in a row, the refusal is believed, the mismatch named.
    * - None (no CLI, a failed poll, no subscription to read): the refusal is believed.
    */
@@ -2392,9 +2385,6 @@ export class Conversation {
       }
       const now = this.#deps.now();
       const check = checkRefusal(fact, source, now);
-      // Codex's models through the proxy: the reading is the Codex CLI's sign-in, the proxy's may differ.
-      const viaProxy = source === "codex" && this.#deps.restartProxy !== undefined;
-      const codexNote = viaProxy ? ` (${CODEX_READING_NOTE})` : "";
       if (check.verdict === "none") {
         this.#retryTimer = undefined;
         this.#deps.log(`the ${source} limits: ${check.why}; believing the refusal`);
@@ -2420,7 +2410,7 @@ export class Conversation {
         this.#believeRefusal({
           ...refusal,
           retryAt: reset.at,
-          note: `\nThe account's limits agree: ${check.shows}${codexNote}.${resetNote}`,
+          note: `\nThe account's limits agree: ${check.shows}.${resetNote}`,
         });
         return;
       }
@@ -2430,10 +2420,9 @@ export class Conversation {
         this.#deps.log(
           `the ${source} limits contradict the refusal again (${limitsSide}), after ${MAX_SUSPECT_RETRIES} tries: believing it`,
         );
-        const proxy = viaProxy ? " the proxy's sign-in (teleclaude proxy status) and" : "";
         this.#believeRefusal({
           ...refusal,
-          note: `\nThe account's limits still show ${check.shows}${codexNote}, but ${refusal.api} refused ${MAX_SUSPECT_RETRIES + 1} times in a row: believing it. They disagree: check${proxy} the account.`,
+          note: `\nThe account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX_SUSPECT_RETRIES + 1} times in a row: believing it. They disagree: check the account.`,
         });
         return;
       }
@@ -2442,26 +2431,6 @@ export class Conversation {
       this.#deps.log(
         `the ${source} limits contradict the refusal (${limitsSide}): a stale refusal, trying again (${attempt} of ${MAX_SUSPECT_RETRIES})`,
       );
-      let restarted = "";
-      if (source === "codex" && this.#deps.restartProxy !== undefined) {
-        try {
-          const result = await this.#deps.restartProxy();
-          restarted = result.ok
-            ? "restarted the proxy, "
-            : `restarting the proxy failed (${result.why}), `;
-          this.#deps.log(
-            result.ok
-              ? "restarted the Codex proxy"
-              : `restarting the Codex proxy failed: ${result.why}`,
-          );
-        } catch (error) {
-          restarted = "restarting the proxy failed, ";
-          this.#deps.log(`restarting the Codex proxy failed: ${(error as Error).message}`);
-        }
-        if (dropped || this.#retryTimer !== hold) {
-          return;
-        }
-      }
       this.#retryTimer = undefined;
       const after = this.#deps.now();
       const errorSays =
@@ -2470,7 +2439,7 @@ export class Conversation {
           : `, retry after ${formatSpan(Math.max(0, refusal.retryAt - after))}`;
       this.#goOnAfter(
         SUSPECT_RETRY_MS,
-        `⚠️ ${capitalized(refusal.what)}${errorSays}. But the account's limits show ${check.shows}${codexNote}. Treating it as a stale refusal: ${restarted}trying again in ${formatSpan(SUSPECT_RETRY_MS)} (${attempt} of ${MAX_SUSPECT_RETRIES}). /stop to leave it.${refusal.said}`,
+        `⚠️ ${capitalized(refusal.what)}${errorSays}. But the account's limits show ${check.shows}. Treating it as a stale refusal: trying again in ${formatSpan(SUSPECT_RETRY_MS)} (${attempt} of ${MAX_SUSPECT_RETRIES}). /stop to leave it.${refusal.said}`,
       );
     })();
   }
@@ -2521,8 +2490,8 @@ export class Conversation {
    * notice with Resume now and Cancel; the owner's messages wait. At the
    * reset (or on Resume), claude is told to go on, then the messages follow.
    *
-   * `refused`: the limit is what an API error said (a usage limit through the Codex proxy, a
-   * retry-after too long to retry inside): named by who refused, and a message of the owner's
+   * `refused`: the limit is what an API error said (a usage limit, a retry-after too long to
+   * retry inside): named by who refused, and a message of the owner's
    * tries again at once, since the plan may have changed (an upgrade) since.
    */
   #startPause(
@@ -2559,11 +2528,8 @@ export class Conversation {
     }
     const when = this.#untilText(until);
     // Not on a custody plan: the budget reading is the account-wide login's, not the plan's
-    // (`/usage` can't read a setup-token's usage). The turns' own readings still count. On
-    // Codex models it is the Codex CLI's sign-in (`codex app-server`), not the proxy's: the
-    // same account as a rule, though they can differ. CLIProxyAPI offers no reading of its own
-    // account's limits; with its cooling off (proxy.ts), a request after an early end asks
-    // OpenAI, so a wrong reading costs one refusal, and the next pause waits for the reset.
+    // (`/usage` can't read a setup-token's usage). The turns' own readings still count. In
+    // Codex's harness it is the Codex CLI's sign-in (`codex app-server`), the session's own.
     const watched = early && this.#deps.readBudget !== undefined && plans === undefined;
     if (refused !== undefined) {
       // A limit an API error named: the reset ends it, or a reading showing usage available,

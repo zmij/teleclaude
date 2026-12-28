@@ -199,7 +199,7 @@ describe("the extended spawn request (docs/design/runner-extensions.md)", () => 
       {
         provider: "codex",
         available: false,
-        reason: "the Codex proxy isn't installed",
+        reason: "codex isn't signed in",
         models: [],
       },
       { provider: "other", available: true, models: ["m"], fallback: true },

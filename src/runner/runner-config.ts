@@ -32,16 +32,15 @@ export type Effort = (typeof EFFORT_LEVELS)[number];
 export const HARNESSES = ["claude", "codex"] as const;
 export type HarnessName = (typeof HARNESSES)[number];
 
-/** `model.provider`: who answers the session (docs/codex.md). */
-export const MODEL_PROVIDERS = ["anthropic", "codex"] as const;
-export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
+/** `spawn.models`: the providers whose models spawns may name (Claude Code's own). */
+export const MODEL_PROVIDERS = ["anthropic"] as const;
 
-/** `model.tiers`: the models claude's opus, sonnet and haiku stand for (Codex only). */
-export interface ModelTiers {
-  opus?: string;
-  sonnet?: string;
-  haiku?: string;
-}
+/**
+ * Said of what ran Claude Code on Codex models through the Codex proxy (CLIProxyAPI), which
+ * was retired: Codex sessions run on Codex's own harness.
+ */
+export const CODEX_PROXY_RETIRED =
+  "the Codex proxy was retired: run the session on Codex's own harness instead (harness.name: codex)";
 
 export interface RunnerConfig {
   /** The file it was read from. */
@@ -79,10 +78,6 @@ export interface RunnerConfig {
   /** `model.name`, `model.effort`: claude's --model and --effort. */
   model?: string;
   effort?: Effort;
-  /** `model.provider`: Anthropic (the default) or Codex through the proxy. */
-  provider?: ModelProvider;
-  /** `model.tiers`: with Codex, the models for claude's opus, sonnet and haiku. */
-  tiers?: ModelTiers;
   /** `teleclaude.bots`: the bots to attach to, in order, with the session's roles on each. */
   bots: Map<string, { roles: string[] }>;
   /** `spawn.root`: where spawned sessions get their new folders (docs/design/spawning.md). */
@@ -371,26 +366,19 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
       }
       config.effort = effort as Effort;
     }
+    // An older config's: `provider: anthropic` was the default, so it is taken and left out;
+    // Codex through the proxy is refused, so the session never answers on Anthropic unasked.
     if (model.provider !== undefined) {
       const provider = text_(model.provider, "model.provider", fail);
-      if (!(MODEL_PROVIDERS as readonly string[]).includes(provider)) {
-        fail(`model.provider takes ${MODEL_PROVIDERS.join(", ")}, not "${provider}"`);
+      if (provider === "codex") {
+        fail(`model.provider: codex: ${CODEX_PROXY_RETIRED}`);
       }
-      config.provider = provider as ModelProvider;
+      if (provider !== "anthropic") {
+        fail(`model.provider: "${provider}" is not a provider; leave model.provider out`);
+      }
     }
     if (model.tiers !== undefined) {
-      const tiers = mapping(model.tiers, "model.tiers", fail);
-      known(tiers, ["opus", "sonnet", "haiku"], "model.tiers.", fail);
-      const parsed: ModelTiers = {};
-      for (const tier of ["opus", "sonnet", "haiku"] as const) {
-        if (tiers[tier] !== undefined) {
-          parsed[tier] = text_(tiers[tier], `model.tiers.${tier}`, fail);
-        }
-      }
-      if (config.provider !== "codex") {
-        fail("model.tiers is for model.provider: codex");
-      }
-      config.tiers = parsed;
+      fail(`model.tiers: ${CODEX_PROXY_RETIRED}`);
     }
   }
   if (top.spawn !== undefined) {
@@ -408,6 +396,9 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
     }
     if (spawn.models !== undefined && spawn.models !== null) {
       const providers = mapping(spawn.models, "spawn.models", fail);
+      if (providers.codex !== undefined) {
+        fail(`spawn.models.codex: ${CODEX_PROXY_RETIRED}`);
+      }
       known(providers, MODEL_PROVIDERS, "spawn.models.", fail);
       for (const [provider, value] of Object.entries(providers)) {
         const where = `spawn.models.${provider}`;
@@ -565,7 +556,6 @@ export function parseRunnerConfig(text: string, file: string, home: string): Run
       ["harness.settings", config.settings !== undefined],
       ["harness.tools", config.allowTools.length > 0 || config.denyTools.length > 0],
       ["model", config.model !== undefined || config.effort !== undefined],
-      ["model.provider", config.provider !== undefined],
       ["commands", config.menu !== undefined],
     ] as const;
     for (const [key, given] of claudeOnly) {
@@ -632,14 +622,8 @@ export interface EffectiveRun {
    * lifetime when the request names none (`spawn.default`, else persistent).
    */
   spawn: { root: string; lifetime: SpawnLifetime; models: ReadonlyMap<string, ModelFilter> };
-  /** Who answers: `--codex`, else `model.provider`, else Anthropic. */
-  provider: ModelProvider;
   /** `harness.name`, else Claude Code. */
   harness: HarnessName;
-  /** `model.name`, for the Codex models' defaults (claude gets it as --model too). */
-  model?: string;
-  /** `model.tiers`, with Codex. */
-  tiers?: ModelTiers;
   /** `capabilities`: reported with the session's facts (TELECLAUDE_CAPABILITIES). */
   capabilities?: string[];
   /** `custody`: the plans the sessions run on; undefined: no custody. */
@@ -672,7 +656,6 @@ export function effectiveRun(
     .filter(([name]) => name !== bot)
     .map(([name, entry]) => ({ bot: name, roles: entry.roles }));
   const claude = run.claude ?? config?.claude;
-  const provider: ModelProvider = run.codex ? "codex" : (config?.provider ?? "anthropic");
   const given = flagNames(run.extraArgs);
   const configArgs: string[] = [];
   if (config !== undefined) {
@@ -719,10 +702,7 @@ export function effectiveRun(
       lifetime: config?.spawnDefault ?? "persistent",
       models: config?.spawnModels ?? new Map(),
     },
-    provider,
     harness: config?.harness ?? "claude",
-    ...(config?.model !== undefined && { model: config.model }),
-    ...(config?.tiers !== undefined && { tiers: config.tiers }),
     ...(config?.capabilities !== undefined && { capabilities: config.capabilities }),
     ...(config?.custody !== undefined && { custody: config.custody }),
     ...(config?.menu !== undefined && { menu: config.menu }),

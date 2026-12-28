@@ -464,7 +464,7 @@ waits for the owner's Allow or Deny and a timeout denies it.
   takes it when you run under one, else the one you name in `runner` (or the only one). `folder`
   is `root` (a new folder, the default), `same` (the runner's) or an existing absolute path;
   `lifetime` is `persistent` (revived when the runner restarts) or `transient`. `model` sets its
-  model: one the runner offers (its providers' models after its `spawn.models` filters; a refusal
+  model: one the runner offers (Claude's models after its `spawn.models` filters; a refusal
   says what it offers). A runner with the GitHub extension's runner part makes a Git worktree for it: `folder`
   `extension`, `extension` `github`, and `folder_spec` such as `{"option": "issue", "number": 292}`
   ("a session for issue 292"), `{"option": "pr", "number": 301}`, `{"option": "branch", "branch":
