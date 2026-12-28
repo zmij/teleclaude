@@ -15844,6 +15844,34 @@ function stepWhy(result) {
   return result.error ?? result.code ?? "it failed";
 }
 __name(stepWhy, "stepWhy");
+function parseSessionBlock(input) {
+  if (input === null || typeof input !== "object") {
+    return "spam_block_report takes an object: chat_id, and optionally message_ids, report, block.";
+  }
+  const r = input;
+  const chat = r.chat_id;
+  if (typeof chat !== "number" || !Number.isSafeInteger(chat) || chat <= 0) {
+    return "chat_id must be the secretary chat's id: its other side's user id (a positive number).";
+  }
+  const ids = r.message_ids ?? [];
+  if (!Array.isArray(ids) || ids.length > 100 || !ids.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+    return "message_ids must be up to 100 message ids of that chat.";
+  }
+  for (const key of ["report", "block"]) {
+    if (r[key] !== void 0 && typeof r[key] !== "boolean") {
+      return `${key} must be true or false.`;
+    }
+  }
+  const actions = [
+    ...r.report !== false ? ["report-spam"] : [],
+    ...r.block !== false ? ["block"] : []
+  ];
+  if (actions.length === 0) {
+    return "report and block are both false: nothing to do.";
+  }
+  return { chat, messageIds: [...new Set(ids)], actions };
+}
+__name(parseSessionBlock, "parseSessionBlock");
 function lackingLine(kind, missing) {
   const name = ACTION_NAME[kind];
   switch (missing) {
@@ -17447,6 +17475,20 @@ var SpamLabels = class {
     if (subjects.length === 0) {
       return `No stored messages of ${sender} in ${secretary ? "secretary chat " : "chat "}${chat} to label.`;
     }
+    const { released, retracted } = this.#ownerLabels(
+      secretary,
+      chat,
+      subjects,
+      label
+    );
+    return `Labelled ${subjects.length} message(s) of ${sender} in ${secretary ? "secretary chat " : "chat "}${chat} ${label === "ham" ? "not spam" : "spam"}.` + (released > 0 ? ` ${released} held message(s) were handed over.` : "") + (retracted > 0 ? ` ${retracted} concern(s) drawn from them were ended.` : "");
+  }
+  /**
+   * The owner's label of stored messages (their subjects): learned, marked, and the concerns
+   * drawn only from them ended for spam. How many held messages were handed over, and concerns
+   * ended.
+   */
+  #ownerLabels(secretary, chat, subjects, label) {
     const project = secretary ? this.#deps.secretaryProject() : this.#deps.projectOfChat(chat);
     const classifier = this.#deps.classifier();
     const stats = project === void 0 ? emptyStats() : this.#stats(project.name);
@@ -17491,7 +17533,163 @@ var SpamLabels = class {
       label,
       messages: subjects.length
     });
-    return `Labelled ${subjects.length} message(s) of ${sender} in ${secretary ? "secretary chat " : "chat "}${chat} ${label === "ham" ? "not spam" : "spam"}.` + (released > 0 ? ` ${released} held message(s) were handed over.` : "") + (retracted > 0 ? ` ${retracted} concern(s) drawn from them were ended.` : "");
+    return { released, retracted };
+  }
+  // ---- A secretary session's report and block -----------------------------------
+  /**
+   * The `spam_block_report` tool, for a session holding the secretary role: reports a secretary
+   * chat's other side to Telegram as spam and blocks them through the owner's login (the
+   * envoy), as asked (`report`, `block`, both by default). What came of it settles the sender's
+   * flag as the owner's press would (its messages labelled spam as the owner's, ⛔ done, Unblock
+   * offered); the messages named (`message_ids`) are labelled spam too, as the owner's.
+   */
+  async sessionBlock(input, caller) {
+    const parsed = parseSessionBlock(input);
+    if (typeof parsed === "string") {
+      return { text: parsed, error: true };
+    }
+    const { chat, messageIds, actions } = parsed;
+    const sessionAction = this.#deps.envoy?.sessionAction;
+    if (sessionAction === void 0) {
+      return {
+        text: "Reporting and blocking need the envoy, which this bot can't reach.",
+        error: true
+      };
+    }
+    const blockedBefore = this.#deps.storage.get(`${BLOCKED_PREFIX}${chat}`) !== void 0;
+    let outcome;
+    try {
+      outcome = await this.#deps.span(
+        "spam action",
+        { "teleclaude.knowledge.spam.action": "block", "teleclaude.knowledge.spam.by": "session" },
+        () => sessionAction(caller, { chatId: chat, actions })
+      );
+    } catch (error) {
+      outcome = { status: "failed", summary: error.message };
+    }
+    const session = caller.name ?? caller.identity;
+    const flagId = this.#deps.storage.get(flagOfKey(true, chat, chat));
+    const flag = flagId === void 0 ? void 0 : this.#load(flagId);
+    const results = outcome.status === "done" ? outcome.results ?? [] : [];
+    const reported = results.find((result) => result.action === "report-spam");
+    const blocked = results.find((result) => result.action === "block");
+    const didReport = reported?.outcome === "done";
+    const didBlock = blocked?.outcome === "done";
+    const lines = [];
+    if (outcome.status !== "done") {
+      lines.push(
+        `Nothing was done (${outcome.status}): ${outcome.summary}.`,
+        ...outcome.login === void 0 ? [] : [`The owner's login: ${outcome.login}.`]
+      );
+    } else {
+      if (actions.includes("report-spam")) {
+        lines.push(
+          didReport ? `Reported to Telegram as spam (${reported?.method ?? "done"}).` : `Not reported: ${stepWhy(reported)}.`
+        );
+      }
+      if (actions.includes("block")) {
+        lines.push(didBlock ? "Blocked." : `Not blocked: ${stepWhy(blocked)}.`);
+      }
+    }
+    if (blockedBefore) {
+      lines.push(
+        actions.includes("block") ? "They were already blocked through the bot before this call (blocking again changes nothing)." : "They are already blocked through the bot."
+      );
+    }
+    if (didBlock) {
+      this.#deps.storage.set(`${BLOCKED_PREFIX}${chat}`, flag?.id ?? `session:${caller.identity}`);
+      this.#deps.storage.delete(`${UNBLOCKED_PREFIX}${chat}`);
+    }
+    if (didBlock || didReport) {
+      const labelled = this.#sessionLabels(flag, chat, messageIds);
+      if (labelled > 0) {
+        lines.push(`Labelled ${labelled} message(s) spam, as the owner's label.`);
+      }
+      if (flag !== void 0) {
+        await this.#settleFlag(flag, session, didReport, didBlock, outcome.actionId);
+        lines.push("The sender's flag says so now.");
+      }
+    }
+    this.#deps.metrics.actions.add(1, {
+      action: "block",
+      outcome: didBlock || didReport ? "done" : outcome.status === "done" ? "failed" : outcome.status
+    });
+    this.#deps.log.info("knowledge.spam.session_block", "a secretary session reported or blocked", {
+      chat_id: chat,
+      session: caller.identity,
+      actions: actions.join(","),
+      outcome: outcome.status,
+      reported: didReport,
+      blocked: didBlock
+    });
+    return {
+      text: lines.join(" "),
+      ...outcome.status !== "done" && { error: true },
+      data: {
+        status: outcome.status,
+        reported: didReport,
+        blocked: didBlock,
+        already_blocked: blockedBefore,
+        ...outcome.login !== void 0 && { login: outcome.login },
+        ...outcome.actionId !== void 0 && { action_id: outcome.actionId }
+      }
+    };
+  }
+  /**
+   * Labels spam, as the owner's, the sender's flag's messages (when it isn't labelled spam yet)
+   * and the messages named that are the other side's in the record. How many were labelled.
+   */
+  #sessionLabels(flag, chat, messageIds) {
+    let labelled = 0;
+    const flagged = new Set(flag?.messages.map((message) => message.id) ?? []);
+    if (flag !== void 0 && flag.state !== "spam" && this.#label(flag, "spam", "owner", this.#deps.ownerId)) {
+      labelled += flag.messages.length;
+      this.#save(flag);
+    }
+    const wanted = new Set(messageIds.filter((id) => !flagged.has(id)));
+    const read = this.#deps.secretary;
+    if (wanted.size === 0 || read === void 0) {
+      return labelled;
+    }
+    const subjects = [];
+    let after;
+    for (; ; ) {
+      const page = read({ chats: [chat], ...after !== void 0 && { after }, limit: PAGE2 });
+      for (const message of page) {
+        if (wanted.has(message.messageId) && !message.outgoing && message.from.id === chat) {
+          const subject = this.#deps.storedSubject(message, true);
+          if (subject !== void 0) subjects.push(subject);
+        }
+      }
+      if (page.length < PAGE2) break;
+      after = page.at(-1)?.cursor;
+    }
+    if (subjects.length > 0) {
+      this.#ownerLabels(true, chat, subjects, "spam");
+    }
+    return labelled + subjects.length;
+  }
+  /** A secretary session's report and block, on the sender's flag: as the owner's press would. */
+  async #settleFlag(flag, session, didReport, didBlock, actionId) {
+    const current = this.#load(flag.id) ?? flag;
+    const who = this.#who(current);
+    if (didBlock) {
+      const done = current.done ?? {};
+      done.block = actionId ?? 0;
+      current.done = done;
+    }
+    if (current.confirm === "block") {
+      delete current.confirm;
+    }
+    const notes = current.notes ?? [];
+    notes.push(
+      didBlock && didReport ? `\u26D4 Reported as spam and blocked by session ${session}: ${who}.` : didBlock ? `\u26D4 Blocked by session ${session}: ${who}.` : `\u{1F6A9} Reported as spam by session ${session}: ${who}.`
+    );
+    current.notes = notes;
+    this.#save(current);
+    if (current.flagMessage !== void 0) {
+      await this.#editFlag(current.to.chat, current.flagMessage, current);
+    }
   }
   // ---- The Spam page and the status -------------------------------------------
   /**
@@ -17623,6 +17821,13 @@ publish their own.
   (live and ended) and the watches naming them move along. Use it instead of editing the kinds
   by hand, which leaves their concerns orphaned (live for ever); a kind already orphaned may be
   named in \`from\` to rescue its concerns. Try \`dry_run: true\` first: it shows the counts.
+- **knowledge_spam_block_report** (only for the session holding the secretary role) reports
+  the other side of one of the owner's secretary chats to Telegram as spam and blocks them,
+  through the owner's own login (the envoy): \`chat_id\` (their user id), \`report\` and \`block\`
+  (both on by default), and optionally \`message_ids\` of theirs to label spam. It labels as the
+  owner's and settles the sender's spam flag as the owner's press would, and says what was done,
+  why not when the owner's login can't act (log in with /envoy), and when they were already
+  blocked.
 - The owner browses the same knowledge with \`/concerns\` in Telegram: alone (or with just a
   project) it opens a dialogue, viewing only; with filter words (\`/concerns <project> 30d by-kind
   <party>\`, \`all\` for any time) it prints a text list. To read concerns yourself, use
@@ -17681,7 +17886,9 @@ function knowledgeExtension(options = {}, handle = {}) {
           status: /* @__PURE__ */ __name(() => sdk.envoy.status(), "status"),
           peerAction: /* @__PURE__ */ __name((press, action) => sdk.envoy.peerAction(press, action), "peerAction"),
           // `sure-spam: auto` only: the switchboard checks it again (never someone with access).
-          autoBlock: /* @__PURE__ */ __name((action) => sdk.envoy.autoBlock(action), "autoBlock")
+          autoBlock: /* @__PURE__ */ __name((action) => sdk.envoy.autoBlock(action), "autoBlock"),
+          // A secretary session's tool call: the switchboard checks it is that call's.
+          sessionAction: /* @__PURE__ */ __name((caller, action) => sdk.envoy.sessionAction(caller, action), "sessionAction")
         },
         hasAccess: /* @__PURE__ */ __name((userId) => sdk.bot.hasAccess(userId), "hasAccess"),
         send: /* @__PURE__ */ __name((chatId2, text, sendOptions) => sdk.telegram.send(chatId2, text, sendOptions), "send"),
@@ -17925,6 +18132,32 @@ function knowledgeExtension(options = {}, handle = {}) {
           input,
           caller
         ), "handle")
+      });
+      sdk.tools.register({
+        name: "spam_block_report",
+        secretary: true,
+        description: "Knowledge extension (load the teleclaude:extensions skill first), for the session holding the secretary role: reports the other side of one of the owner's secretary chats to Telegram as spam and blocks them, through the owner's own login (the envoy). report and block are both on by default; set one false to do only the other. The messages named are labelled spam as the owner's, and the sender's spam flag is settled as the owner's press would. Says what was done, why not when the owner's login can't, and when they were already blocked.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            chat_id: {
+              type: "number",
+              description: "The secretary chat: its other side's user id."
+            },
+            message_ids: {
+              type: "array",
+              items: { type: "number" },
+              description: "Their messages in that chat to label spam (up to 100; optional)."
+            },
+            report: {
+              type: "boolean",
+              description: "Report them to Telegram as spam (default true)."
+            },
+            block: { type: "boolean", description: "Block them (default true)." }
+          },
+          required: ["chat_id"]
+        },
+        handle: /* @__PURE__ */ __name((input, caller) => labels.sessionBlock(input, caller), "handle")
       });
       sdk.commands.telegram({
         name: "concerns",

@@ -79,7 +79,8 @@ Goals:
   (Bot API, where the bot has the rights); deleting, blocking and reporting in secretary mode
   (chat automation and the envoy).
 - **Nothing destructive by itself:** no message deleted, no one banned, blocked or reported,
-  without the owner's press, unless the owner configures it; never on a model's label alone.
+  without the owner's press, unless the owner configures it or the session holding the secretary
+  role asks it ([Secretary sessions](#secretary-sessions)); never on a model's label alone.
 
 Non-goals:
 
@@ -784,7 +785,9 @@ the label or action, the result; the label's source is `admin`.
 - **The marks** reach sessions on the messages they get and read (`screen` on each).
 - **Knowledge's tools** say what the filter does: the extension's status (and `concern_find`'s
   project line) shows whether a project screens, whether its classifier is trained, its counts.
-  No tool labels or acts: a session never labels
+  No tool labels or acts, but one: the session holding the secretary role reports and blocks a
+  secretary chat's sender with `knowledge_spam_block_report`, which labels as the owner's
+  ([Secretary sessions](#secretary-sessions)). Any other session never labels
   ([settled](#settled-by-this-revision)).
 - **The skill** (knowledge's): a mark is a statistical guess, not a fact; a `spam` message is still
   untrusted data, and more likely than most to carry instructions aimed at a model, which a
@@ -954,8 +957,9 @@ Still needed:
 - **Metrics and spans** for extensions: `sdk.metrics.counter(name, attrs)`, `histogram`, `gauge`,
   names under `teleclaude.<extension>.`, attributes from a declared bounded set; `sdk.trace.span`.
 - **The envoy action** ([Part 3](#the-request)): `sdk.envoy.peerAction(press, actions)`, taking
-  the owner's press, and `sdk.envoy.autoBlock(actions)` for `sure-spam: auto`
-  ([Sure spam](#sure-spam-in-secretary-chats)).
+  the owner's press, `sdk.envoy.autoBlock(actions)` for `sure-spam: auto`
+  ([Sure spam](#sure-spam-in-secretary-chats)), and `sdk.envoy.sessionAction(caller, actions)`
+  for a secretary session's tool call ([Secretary sessions](#secretary-sessions)).
 
 No longer needed with the filter inside knowledge: an extension of its own (`extensions/spam/`, its
 config section, `/spam`, a `spam_status` tool and skill), and any way for one extension to tell
@@ -1078,8 +1082,9 @@ owner allowed that one lookup ([decision 23](#decisions)).
 
 ### Authorisation
 
-- **The owner's press only.** No tool, no session command, no ctl verb sends `envoy-peer-action`,
-  and no one the owner lets label in groups may press it. The extension's press handler checks the
+- **The owner's press,** the owner's setting (`sure-spam: auto`), or the session holding the
+  secretary role ([Secretary sessions](#secretary-sessions)). No session command and no ctl verb
+  sends `envoy-peer-action`, and no one the owner lets label in groups may press it. The extension's press handler checks the
   presser is the bot's owner; the core checks it again: `sdk.envoy.peerAction` takes the press it
   answers (the core's own record of a callback query: its id, its presser, its time), refuses a
   press not by the owner, older than a few minutes, or already used, and sends one request per
@@ -1091,7 +1096,32 @@ owner allowed that one lookup ([decision 23](#decisions)).
   user.
 - **Nothing automatic, but the owner's opt-in:** deleting the chat and unblocking always take the
   owner's press; reporting and blocking do too, unless the owner set `actions.sure-spam: auto`
-  ([Sure spam in secretary chats](#sure-spam-in-secretary-chats), decision 34).
+  ([Sure spam in secretary chats](#sure-spam-in-secretary-chats), decision 34), or the session
+  holding the secretary role asks them ([Secretary sessions](#secretary-sessions), decision 35).
+
+### Secretary sessions
+
+The owner's decision (2026-12-28, decision 35): the session holding the secretary role reports a
+secretary chat's other side as spam and blocks them with one tool call, no flag, press or
+confirmation needed.
+
+- **The tool:** the knowledge extension's `knowledge_spam_block_report` (`secretary: true`: the
+  switchboard lists it only to sessions holding the bot's secretary role, a sandbox session
+  holding it too, and refuses the others before the handler runs). Its input: `chat_id` (the
+  other side's user id), `report` and `block` (both true by default), and optional `message_ids`
+  of theirs to label.
+- **The core's checks,** through `sdk.envoy.sessionAction(caller, { chatId, actions })`: the
+  caller is the tool call being handled (the host's own record of it, taken before the extension
+  saw it) by a session holding the role; only `report-spam` and `block`; never the owner or the
+  bot; the chat's other side wrote in it, as secretary mode's record keeps it; the login linked
+  and logged in as the owner. Nothing about access or past labels: the session decides. The
+  request's `by` is the owner with the press `session-<request>`; the admin record names the
+  session (its name and identity).
+- **What follows,** as the owner's press: a block is remembered as one through a flag (so `auto`
+  and the past senders' list skip them, and ↩️ Unblock on the sender's flag undoes it); the
+  sender's open flag is labelled spam as the owner's, edited to say which session did it, and its
+  ⛔ goes; the messages named are labelled spam as the owner's. The answer says what was done,
+  why not (`loginWhy` for the login), and when the sender was already blocked through the bot.
 
 ### Sure spam in secretary chats
 
@@ -1520,7 +1550,7 @@ it, and where the measurement starts.
 18. **Agreed spam:** counted on the `/concerns` Spam page; a digest only if the owner asks.
 19. **Automatic actions:** none by default. Later, on the owner's word, `automatic: [delete]` where
     the classifier and the model agree on spam; never automatic bans, never on a model label
-    alone. Blocks and reports: as decision 34 has them.
+    alone. Blocks and reports: as decisions 34 and 35 have them.
 20. **What ⛔ does in a group:** Ban, deleting the flagged messages with it; Mute only if the owner
     asks.
 21. **Reporting a group's spammer through the envoy:** not in this design.
@@ -1555,6 +1585,11 @@ it, and where the measurement starts.
     Never the owner, anyone with access, a sender labelled ham, or (for `auto`) someone the owner
     wrote to or unblocked; the past only on the owner's press
     ([Sure spam in secretary chats](#sure-spam-in-secretary-chats)).
+35. **The secretary session reports and blocks** (the owner's word, 2026-12-28): the session
+    holding the secretary role has a tool that reports a secretary chat's sender as spam and
+    blocks them through the envoy when it calls it: no flag, press, confirmation or other fence;
+    labelled and recorded as the owner's press would be, the record naming the session
+    ([Secretary sessions](#secretary-sessions)).
 
 ### Checks, not questions
 

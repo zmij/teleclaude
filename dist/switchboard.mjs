@@ -71050,6 +71050,21 @@ function parseEnvoyPeerAction(value) {
   };
 }
 __name(parseEnvoyPeerAction, "parseEnvoyPeerAction");
+function parseEnvoySessionAction(value) {
+  if (value === null || typeof value !== "object") {
+    throw new Error("a report and block must be an object");
+  }
+  const r = value;
+  if (typeof r.chatId !== "number" || !Number.isSafeInteger(r.chatId) || r.chatId <= 0) {
+    throw new Error("a report and block needs a private chat's user id");
+  }
+  const actions = orderPeerActions(r.actions);
+  if (actions === void 0 || !actions.every((a) => a === "report-spam" || a === "block")) {
+    throw new Error("actions must be report-spam, block or both, each once");
+  }
+  return { chatId: r.chatId, actions };
+}
+__name(parseEnvoySessionAction, "parseEnvoySessionAction");
 var EnvoyPeerActions = class {
   static {
     __name(this, "EnvoyPeerActions");
@@ -71080,7 +71095,7 @@ var EnvoyPeerActions = class {
   }
   /** Carries out an extension's block and report for a press the core recorded. */
   act(extension, press, value) {
-    return this.#guarded(extension, press, value);
+    return this.#guarded(extension, { kind: "press", press }, value);
   }
   /**
    * An automatic report and block of agreed spam (`sdk.envoy.autoBlock`, the owner's
@@ -71088,19 +71103,27 @@ var EnvoyPeerActions = class {
    * someone with access to the bot; otherwise checked as a press is.
    */
   auto(extension, value) {
-    return this.#guarded(extension, void 0, value);
+    return this.#guarded(extension, { kind: "auto" }, value);
   }
-  async #guarded(extension, press, value) {
+  /**
+   * A report and a block asked by a session holding the secretary role
+   * (`sdk.envoy.sessionAction`, a tool call the host checked is being handled): only
+   * `report-spam` and `block`, of a secretary chat's other side, recorded as that session's.
+   */
+  session(extension, session, value) {
+    return this.#guarded(extension, { kind: "session", session }, value);
+  }
+  async #guarded(extension, asker, value) {
     let action;
     try {
-      action = parseEnvoyPeerAction(value);
-      return await this.#act(extension, press, action);
+      action = asker.kind === "session" ? parseEnvoySessionAction(value) : parseEnvoyPeerAction(value);
+      return await this.#act(extension, asker, action);
     } catch (error2) {
       if (error2 instanceof Refused) {
         this.#deps.events.info("envoy.peer_action_refused", "a block and report was refused", {
           extension,
           ...action !== void 0 && { chat_id: action.chatId },
-          ...press === void 0 ? { by: "automatic" } : { user_id: press.userId },
+          ...asker.kind === "press" ? { user_id: asker.press.userId } : asker.kind === "session" ? { by: "session", session: asker.session.identity } : { by: "automatic" },
           ...error2.login !== void 0 && { login: error2.login },
           reason: error2.message
         });
@@ -71113,7 +71136,9 @@ var EnvoyPeerActions = class {
       throw error2;
     }
   }
-  async #act(extension, press, action) {
+  async #act(extension, asker, action) {
+    const press = asker.kind === "press" ? asker.press : void 0;
+    const revoke3 = "revoke" in action && action.revoke === true;
     const now = this.#now();
     for (const [id, at] of this.#used) {
       if (now - at > PRESS_MAX_AGE_MS) {
@@ -71131,14 +71156,14 @@ var EnvoyPeerActions = class {
         throw new Refused("this press was answered already");
       }
       this.#used.set(press.id, press.at);
-    } else if (!action.actions.every((each) => each === "report-spam" || each === "block") || action.revoke === true) {
+    } else if (asker.kind === "auto" && (!action.actions.every((each) => each === "report-spam" || each === "block") || revoke3)) {
       throw new Refused("only a report and a block are ever done without the owner's press");
     }
     const { chatId: chatId3 } = action;
     if (chatId3 === this.#deps.ownerId || chatId3 === this.#deps.botId) {
       throw new Refused("the bot and its owner are never blocked or reported");
     }
-    if (press === void 0 && (this.#deps.hasAccess?.(chatId3) ?? true)) {
+    if (asker.kind === "auto" && (this.#deps.hasAccess?.(chatId3) ?? true)) {
       throw new Refused("someone with access to the bot is never blocked without your press");
     }
     const secretary = this.#deps.secretary;
@@ -71146,14 +71171,20 @@ var EnvoyPeerActions = class {
     if (secretary === void 0 || connection === void 0) {
       throw new Refused("the bot keeps no record of your private chats (secretary mode)");
     }
-    const recorded = secretary.messages(connection.id, chatId3, action.messageIds);
-    const theirs = action.messageIds.filter((id) => {
-      const message = recorded.get(id);
-      return message?.incoming === true && message.fromId === chatId3;
-    });
-    if (theirs.length === 0) {
+    if ("messageIds" in action) {
+      const recorded = secretary.messages(connection.id, chatId3, action.messageIds);
+      const theirs = action.messageIds.filter((id) => {
+        const message = recorded.get(id);
+        return message?.incoming === true && message.fromId === chatId3;
+      });
+      if (theirs.length === 0) {
+        throw new Refused(
+          "none of these messages is the other side's in this chat, as secretary mode's record keeps it"
+        );
+      }
+    } else if (secretary.wrote?.(connection.id, chatId3) !== true) {
       throw new Refused(
-        "none of these messages is the other side's in this chat, as secretary mode's record keeps it"
+        `${chatId3} never wrote in a secretary chat, as secretary mode's record keeps it`
       );
     }
     const account = await this.#deps.account();
@@ -71179,9 +71210,9 @@ var EnvoyPeerActions = class {
     const record4 = {
       kind: "envoy-peer-action",
       actions: [...action.actions],
-      ...action.revoke === true && { revoke: true }
+      ...revoke3 && { revoke: true }
     };
-    const requestedBy = press === void 0 ? `${extension} sure spam, automatically on the owner's setting (secretary mode)` : `${extension} spam flag, pressed by the owner (secretary mode)`;
+    const requestedBy = asker.kind === "press" ? `${extension} spam flag, pressed by the owner (secretary mode)` : asker.kind === "auto" ? `${extension} sure spam, automatically on the owner's setting (secretary mode)` : `${extension} tool, called by session ${asker.session.name ?? asker.session.identity} (${asker.session.identity}, secretary role)`;
     const actionId = this.#deps.admin.recordAction(
       chatId3,
       record4,
@@ -71202,10 +71233,14 @@ var EnvoyPeerActions = class {
       request,
       chatId: chatId3,
       actions: [...action.actions],
-      ...action.revoke === true && { revoke: true },
+      ...revoke3 && { revoke: true },
       ...username !== void 0 && { username },
-      // No press: the request's own id stands for it, and the owner, whose setting it is.
-      by: press === void 0 ? { press: `auto-${request}`, userId: this.#deps.ownerId } : { press: press.id, userId: press.userId }
+      // No press: the request's own id stands for it, and the owner, whose setting or whose
+      // secretary session it is.
+      by: asker.kind === "press" ? { press: asker.press.id, userId: asker.press.userId } : {
+        press: `${asker.kind === "auto" ? "auto" : "session"}-${request}`,
+        userId: this.#deps.ownerId
+      }
     };
     const tracer = this.#deps.tracer;
     const span = tracer?.start("envoy peer action", {
@@ -71213,7 +71248,8 @@ var EnvoyPeerActions = class {
       attributes: {
         "teleclaude.envoy.account": account,
         "teleclaude.envoy.peer_action.actions": action.actions.join(","),
-        "teleclaude.envoy.peer_action.automatic": press === void 0
+        "teleclaude.envoy.peer_action.automatic": asker.kind === "auto",
+        "teleclaude.envoy.peer_action.by": asker.kind
       }
     });
     const sent = span === void 0 || tracer === void 0 ? this.#deps.send(account, event) : tracer.run(span, () => this.#deps.send(account, event));
@@ -71228,14 +71264,16 @@ var EnvoyPeerActions = class {
         extension,
         chat_id: chatId3,
         actions: action.actions.join(","),
-        ...press === void 0 && { automatic: true },
+        ...asker.kind === "auto" && { automatic: true },
+        ...asker.kind === "session" && { by: "session", session: asker.session.identity },
         outcome,
         detail: detail2
       });
     }, "finish");
+    const again = asker.kind === "session" ? "try again" : "press again";
     if (!sent) {
       this.#pending.delete(request);
-      const why = "the envoy isn't linked to this bot now: nothing was done; press again";
+      const why = `the envoy isn't linked to this bot now: nothing was done; ${again}`;
       finish("failed", why, "not-linked");
       return { status: "failed", summary: why, actionId };
     }
@@ -71243,7 +71281,7 @@ var EnvoyPeerActions = class {
     try {
       got = await answer2;
     } catch (error2) {
-      const why = `${error2.message}: press again`;
+      const why = `${error2.message}: ${again}`;
       finish("failed", why, "link-closed");
       return { status: "failed", summary: why, actionId };
     }
@@ -71928,6 +71966,11 @@ var ExtensionHost = class {
    * `sdk.envoy.peerAction` goes by this, once per press (`used`).
    */
   #pressRecords = /* @__PURE__ */ new WeakMap();
+  /**
+   * The tool calls being handled, by their caller object, as the core recorded them before the
+   * extension saw it (which it could change): `sdk.envoy.sessionAction` goes by this.
+   */
+  #calls = /* @__PURE__ */ new WeakMap();
   #endpoints = /* @__PURE__ */ new Map();
   #routeTypes = /* @__PURE__ */ new Map();
   #sources = /* @__PURE__ */ new Set();
@@ -72573,7 +72616,30 @@ var ExtensionHost = class {
             return Promise.reject(new Error("this bot can't block or report for extensions"));
           }
           return deps.envoy.auto(name, action);
-        }, "autoBlock")
+        }, "autoBlock"),
+        // The call being handled, as the core recorded it: one of this extension's tools, called
+        // by a session holding the secretary role.
+        sessionAction: /* @__PURE__ */ __name((caller, action) => {
+          const call = host.#calls.get(caller);
+          if (call === void 0 || call.extension !== name) {
+            return Promise.reject(
+              new Error("a report and block needs the tool call being handled")
+            );
+          }
+          if (!call.secretary) {
+            return Promise.reject(
+              new Error("only a session holding the secretary role reports and blocks")
+            );
+          }
+          if (deps.envoy?.session === void 0) {
+            return Promise.reject(new Error("this bot can't block or report for extensions"));
+          }
+          return deps.envoy.session(
+            name,
+            { identity: call.identity, ...call.name !== void 0 && { name: call.name } },
+            action
+          );
+        }, "sessionAction")
       },
       metrics: {
         counter: /* @__PURE__ */ __name((definition) => {
@@ -73264,6 +73330,10 @@ var ExtensionHost = class {
   ownerTool(fullName) {
     return this.#toolNamed(fullName)?.tool.owner === true;
   }
+  /** Whether a tool (by its full name) is the secretary role's: only for sessions holding it. */
+  secretaryTool(fullName) {
+    return this.#toolNamed(fullName)?.tool.secretary === true;
+  }
   /** Whether a tool (by its full name) is for sandbox sessions too (`sandbox: true`). */
   sandboxTool(fullName) {
     return this.#toolNamed(fullName)?.tool.sandbox === true;
@@ -73304,6 +73374,18 @@ var ExtensionHost = class {
           error: true
         };
       }
+      if (tool.secretary === true && caller.secretary !== true) {
+        return {
+          text: `${fullName} is the secretary role's: only for a session holding it`,
+          error: true
+        };
+      }
+      this.#calls.set(caller, {
+        extension: loaded.name,
+        identity: caller.identity,
+        ...caller.name !== void 0 && { name: caller.name },
+        secretary: caller.secretary === true
+      });
       try {
         return await tool.handle(input, caller);
       } catch (error2) {
@@ -73313,6 +73395,8 @@ var ExtensionHost = class {
           error: error2.message
         });
         return { text: `${fullName} failed: ${error2.message}`, error: true };
+      } finally {
+        this.#calls.delete(caller);
       }
     }
     return { text: `no extension tool ${fullName} on this bot`, error: true };
@@ -84026,11 +84110,12 @@ var RULES = {
   }, "topic-watches"),
   tags: /* @__PURE__ */ __name((request) => (request.overrides ?? []).length === 0 ? { ok: true, request } : no("hashtag watches reach every chat: not for sandbox sessions"), "tags"),
   // GitHub: tokens for its repositories, as its roles' App; settings tools through a settings
-  // role; the tools their extensions open to sandboxes (`sandbox: true`), which gate them.
+  // role; the secretary role's tools through that role (the role decides, as for `secretary`);
+  // the tools their extensions open to sandboxes (`sandbox: true`), which gate them.
   "extension-call": /* @__PURE__ */ __name((request, context) => request.tool === GITHUB_TOKEN_TOOL ? githubToken(request, context) : context.settingsTool?.(request.tool) === true ? context.settings === true ? { ok: true, request } : no(
     `${request.tool} edits the bot's settings: only for a session holding a role with settings: true (given by its profile or creator in the config)`
-  ) : context.sandboxTool?.(request.tool) === true ? { ok: true, request } : no(
-    `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}, the tools their extensions open to sandboxes, and the settings tools for a settings role`
+  ) : context.secretaryTool?.(request.tool) === true ? context.secretary === true ? { ok: true, request } : no(`${request.tool} is the secretary role's: only for a session holding it`) : context.sandboxTool?.(request.tool) === true ? { ok: true, request } : no(
+    `extension tool ${request.tool} is not for sandbox sessions; only ${GITHUB_TOKEN_TOOL}, the tools their extensions open to sandboxes, the settings tools for a settings role, and the secretary role's tools for that role`
   ), "extension-call"),
   apps: /* @__PURE__ */ __name((request, context) => apps(request, context), "apps")
 };
@@ -87473,6 +87558,11 @@ var SwitchboardServer = class {
     const defined2 = this.#rolesConfig.defined;
     return this.#heldBy(sessionId).some((role) => defined2.get(role)?.settings === true);
   }
+  /** Whether a session holds the bot's secretary role (secretary mode configured). */
+  #holdsSecretary(sessionId) {
+    const role = this.#options.secretary?.role();
+    return role !== void 0 && this.#heldBy(sessionId).includes(role);
+  }
   /** The GitHub Apps roles are bound to, in their order. */
   #rolesAppsOf(roles2) {
     const defined2 = this.#rolesConfig.defined;
@@ -87619,14 +87709,14 @@ var SwitchboardServer = class {
   /**
    * Whether a sandbox session's policy refuses an extension tool (sandbox-policy.ts), so it is
    * hidden from it: all but the GitHub token, the ones their extensions open to sandboxes, and
-   * settings tools through a settings role.
+   * settings tools through a settings role, the secretary role's through that role.
    */
   #sandboxRefusesTool(sessionId, tool) {
     if (tool === GITHUB_TOKEN_TOOL) {
       return false;
     }
     const extensions = this.#options.extensions;
-    return extensions?.settingsTool?.(tool) === true ? !this.settingsRights(sessionId) : extensions?.sandboxTool?.(tool) !== true;
+    return extensions?.settingsTool?.(tool) === true ? !this.settingsRights(sessionId) : extensions?.secretaryTool?.(tool) === true ? !this.#holdsSecretary(sessionId) : extensions?.sandboxTool?.(tool) !== true;
   }
   /**
    * Sends each attached session its guidance again where it changed though
@@ -91065,6 +91155,11 @@ var SwitchboardServer = class {
         (role) => this.#rolesConfig.defined.get(role)?.settings === true
       ),
       settingsTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.settingsTool?.(tool) === true, "settingsTool"),
+      secretary: (() => {
+        const role = this.#options.secretary?.role();
+        return role !== void 0 && sandboxRoles(config, profile, creator).includes(role);
+      })(),
+      secretaryTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.secretaryTool?.(tool) === true, "secretaryTool"),
       sandboxTool: /* @__PURE__ */ __name((tool) => this.#options.extensions?.sandboxTool?.(tool) === true, "sandboxTool")
     };
   }
@@ -92488,6 +92583,7 @@ var SwitchboardServer = class {
           const listed = hosted?.list() ?? { tools: [], skill: "", extensions: [] };
           const sandboxed = this.#sandboxOf(sessionId) !== void 0 && this.#options.sandboxes !== void 0;
           const settings = this.settingsRights(sessionId);
+          const secretary = this.#holdsSecretary(sessionId);
           const ownerTools = ownerLevel && this.#sandboxOf(sessionId) === void 0 ? [...OWNER_TOOLS] : [];
           this.#write(connection, {
             type: "response",
@@ -92497,7 +92593,7 @@ var SwitchboardServer = class {
               ...listed,
               ...ownerTools.length > 0 && { ownerTools },
               tools: listed.tools.filter(
-                (tool) => (ownerLevel || hosted?.ownerTool?.(tool.name) !== true) && (sandboxed ? !this.#sandboxRefusesTool(sessionId, tool.name) : settings || hosted?.settingsTool?.(tool.name) !== true)
+                (tool) => (ownerLevel || hosted?.ownerTool?.(tool.name) !== true) && (secretary || hosted?.secretaryTool?.(tool.name) !== true) && (sandboxed ? !this.#sandboxRefusesTool(sessionId, tool.name) : settings || hosted?.settingsTool?.(tool.name) !== true)
               )
             }
           });
@@ -92514,6 +92610,7 @@ var SwitchboardServer = class {
           owner: ownerLevel,
           ...sandbox && { sandbox: true },
           ...this.settingsRights(sessionId) && { settings: true },
+          ...this.#holdsSecretary(sessionId) && { secretary: true },
           maySendTo: /* @__PURE__ */ __name((chatId3) => this.#options.canSendTo(chatId3), "maySendTo"),
           // The switchboard writes into the folders of its own user's sessions only; the
           // others' files travel as contents (docs/design/multi-session.md#sessions-of-other-os-users).
@@ -114018,7 +114115,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     send: /* @__PURE__ */ __name((account, event) => server.sendEnvoy(account, event), "send"),
     secretary: {
       ...secretaryModeration(store.business, bot.ownerId, identity.id),
-      username: /* @__PURE__ */ __name((connectionId, chatId3) => store.business.chatFacts(connectionId, chatId3)?.username, "username")
+      username: /* @__PURE__ */ __name((connectionId, chatId3) => store.business.chatFacts(connectionId, chatId3)?.username, "username"),
+      wrote: /* @__PURE__ */ __name((connectionId, chatId3) => store.business.lastIncoming(connectionId, chatId3) !== void 0, "wrote")
     },
     admin: store.admin,
     hasAccess: /* @__PURE__ */ __name((userId) => store.accessOf(userId, bot.ownerId) !== "none", "hasAccess"),
@@ -114053,7 +114151,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     envoy: {
       status: /* @__PURE__ */ __name(() => envoyPeerActions.status(), "status"),
       peerAction: /* @__PURE__ */ __name((extension, press, action) => envoyPeerActions.act(extension, press, action), "peerAction"),
-      auto: /* @__PURE__ */ __name((extension, action) => envoyPeerActions.auto(extension, action), "auto")
+      auto: /* @__PURE__ */ __name((extension, action) => envoyPeerActions.auto(extension, action), "auto"),
+      session: /* @__PURE__ */ __name((extension, session, action) => envoyPeerActions.session(extension, session, action), "session")
     },
     now,
     storeFile: store.file,
@@ -116815,6 +116914,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       command: /* @__PURE__ */ __name((extension, line, caller) => extensions.runSessionCommand(extension, line, caller), "command"),
       settingsTool: /* @__PURE__ */ __name((tool) => extensions.settingsTool(tool), "settingsTool"),
       ownerTool: /* @__PURE__ */ __name((tool) => extensions.ownerTool(tool), "ownerTool"),
+      secretaryTool: /* @__PURE__ */ __name((tool) => extensions.secretaryTool(tool), "secretaryTool"),
       sandboxTool: /* @__PURE__ */ __name((tool) => extensions.sandboxTool(tool), "sandboxTool")
     },
     bots: /* @__PURE__ */ __name((ask) => handleBotsRequest(managed, ask), "bots"),
