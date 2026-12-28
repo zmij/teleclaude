@@ -590,7 +590,7 @@ async function runRunner(run: RunArgs): Promise<number> {
     log,
   });
   const target = await resolveTarget(cwd, bot);
-  const name = run.name ?? (path.basename(cwd) || "session");
+  const name = effective.name ?? (path.basename(cwd) || "session");
   // The other bots' terminals (#287): each one's owner chat, with that bot's `runner:` drafts.
   const terminals: OtherBot[] = [];
   for (const other of others) {

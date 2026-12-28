@@ -132,6 +132,21 @@ describe("parseRunnerConfig", () => {
   });
 });
 
+describe("name", () => {
+  it("names the session from the config; --name wins; none: left to the folder", () => {
+    const config = parse("name: qtd-dev");
+    expect(config.name).toBe("qtd-dev");
+    expect(effectiveRun(run(), config, "/launch").name).toBe("qtd-dev");
+    expect(effectiveRun(run("--name", "other"), config, "/launch").name).toBe("other");
+    expect(effectiveRun(run(), parse("dir: /x"), "/launch").name).toBeUndefined();
+  });
+
+  it("refuses an empty name or one over several lines", () => {
+    expect(() => parse('name: ""')).toThrow(/name must be/);
+    expect(() => parse('name: "a\\nb"')).toThrow(/name must be a name on one line/);
+  });
+});
+
 describe("session", () => {
   it("runs a session of its own unless session: false; a bot with no session is a valid config", () => {
     expect(effectiveRun(run(), parse("teleclaude: { bots: { b: {} } }"), "/launch").session).toBe(

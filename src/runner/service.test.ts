@@ -348,6 +348,19 @@ const install = (more: Partial<ServiceArgs> = {}): ServiceArgs => ({
 });
 
 describe("install on Linux", () => {
+  it("names the session with --name too, before claude's arguments", async () => {
+    const system = fakeSystem("linux");
+    expect(
+      await service(install({ name: "qtd-dev", extraArgs: ["--effort", "high"] }), system.deps),
+    ).toBe(0);
+    const unit = system.files.get(
+      `${HOME}/.config/systemd/user/teleclaude-qtd-dev.service`,
+    ) as string;
+    expect(unit).toContain(
+      `ExecStart=${HOME}/.local/bin/teleclaude run --config ${HOME}/src/proj/frontdesk/.teleclaude.yaml --name qtd-dev -- --effort high`,
+    );
+  });
+
   it("writes the unit, enables and (re)starts it, and hints at linger", async () => {
     const system = fakeSystem("linux", {
       answers: (line) =>
