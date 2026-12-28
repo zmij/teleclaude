@@ -837,9 +837,11 @@ export type EnvoyLinkEvent =
    * The owner's press on a spam flag's ⛔ Block and report
    * (docs/design/spam-filter.md#the-request): these actions on the owner's private chat with a
    * user, in the envoy's order (report, block, delete the chat, unblock), told back with
-   * `account-peer-action` of the same `request`. `username`: the chat's other side's username
-   * as secretary mode's record keeps it, for the one `contacts.resolveUsername` decision 23
-   * allows when the account's session doesn't know the chat. `by`: the press, for the audit.
+   * `account-peer-action` of the same `request`. When the account's session doesn't know the
+   * chat, decision 23's one targeted lookup: `messageId`, a message of the other side's in the
+   * chat as secretary mode's record keeps it (the flagged one), for `messages.getMessages`; else
+   * `username`, the other side's username as the record keeps it, for `contacts.resolveUsername`.
+   * `by`: the press, for the audit.
    */
   | {
       type: "envoy-peer-action";
@@ -848,6 +850,7 @@ export type EnvoyLinkEvent =
       chatId: number;
       actions: PeerActionName[];
       revoke?: boolean;
+      messageId?: number;
       username?: string;
       by: { press: string; userId: number };
     };
@@ -1205,6 +1208,10 @@ export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined 
         isUserId(raw.chatId) &&
         actions !== undefined &&
         (raw.revoke === undefined || typeof raw.revoke === "boolean") &&
+        (raw.messageId === undefined ||
+          (typeof raw.messageId === "number" &&
+            Number.isSafeInteger(raw.messageId) &&
+            raw.messageId > 0)) &&
         (raw.username === undefined ||
           (typeof raw.username === "string" && USERNAME.test(raw.username))) &&
         typeof by === "object" &&
@@ -1219,6 +1226,7 @@ export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined 
             chatId: raw.chatId,
             actions,
             ...(raw.revoke === true && { revoke: true }),
+            ...(raw.messageId !== undefined && { messageId: raw.messageId as number }),
             ...(raw.username !== undefined && { username: raw.username as string }),
             by: { press: by.press, userId: by.userId },
           }

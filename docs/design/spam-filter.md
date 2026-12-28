@@ -1072,13 +1072,15 @@ Each call is an action in the envoy's [audit](user-login.md#audit) (`audit.jsonl
 the chat, who asked, the outcome) and an `account-action` in the switchboard's record. Flood
 waits are waited out once and reported back; nothing is retried after.
 
-**The peer.** The envoy needs the user's access hash, and its rule is to look nobody up: a chat
-whose peer the library's storage doesn't have fails with `UnknownPeerError`, as the backfill's
-does. A spammer's new chat is exactly such a peer unless the client has seen it. Whether a running
-mtcute client stores the peers of the updates it receives (and so knows any chat that wrote while
-it ran) is checked live during rollout. A peer the client doesn't know fails with the backfill's message,
-except that `contacts.resolveUsername` is tried once where the sender has a username, if the
-owner allowed that one lookup ([decision 23](#decisions)).
+**The peer.** The envoy needs the user's access hash. The backfill looks nobody up: a chat whose
+peer the library's storage doesn't have fails with `UnknownPeerError`. A spammer's new chat is
+exactly such a peer unless the client has seen it. So a peer action whose peer the storage lacks
+makes one targeted lookup of that single user before it fails ([decision 23](#decisions)): the
+flagged message by its id (`messages.getMessages` with `inputMessageID`, no peer needed: a
+private chat's message ids are the account's own, the same ids chat automation gives the bot),
+whose answer carries the sender with an access hash; else, where that finds nobody or no message
+is known, `contacts.resolveUsername` where the sender has a username. Only when neither finds them
+does the action fail with `UNKNOWN_PEER`.
 
 ### Authorisation
 
@@ -1110,7 +1112,8 @@ confirmation needed.
   holding it too, and refuses the others before the handler runs). Its input: `chat_id` (the
   other side's user id), `report` and `block` (both true by default), and optional `message_ids`
   of theirs to label.
-- **The core's checks,** through `sdk.envoy.sessionAction(caller, { chatId, actions })`: the
+- **The core's checks,** through `sdk.envoy.sessionAction(caller, { chatId, actions,
+  messageIds })` (`messageIds`: the call's `message_ids`, for the envoy's lookup only): the
   caller is the tool call being handled (the host's own record of it, taken before the extension
   saw it) by a session holding the role; only `report-spam` and `block`; never the owner or the
   bot; the chat's other side wrote in it, as secretary mode's record keeps it; the login linked
@@ -1461,10 +1464,17 @@ secretary chat's other side, is handled under `actions.sure-spam`, `off` (the de
      and the steps not tried say so. `delete-history` and `unblock` are built in the envoy and the
      protocol but nothing offers them yet: the flag asks for `report-spam` and `block`, or `block`
      alone.
-   - **The peer:** the session storage's peer or nothing; where it has none and the record gives a
-     username, `contacts.resolveUsername` once, taken only when it resolves to the same user id
-     (another user now, or none, fails the chat). An unknown peer fails with `UNKNOWN_PEER` and
-     the backfill's words, and the flag says to open the chat in Telegram and press again.
+   - **The peer:** the session storage's peer; where it has none, one targeted lookup of that
+     user. First the flagged message (the request's `messageId`: the newest of the flagged
+     messages that are the other side's, as secretary mode's record keeps them; for a session's
+     call, the newest of the `message_ids` it names that are theirs, else the record's latest of
+     theirs), by `messages.getMessages` with that id alone, taken only when it is a message of
+     that very chat; its users are stored as the library stores what it meets. Then, where that
+     finds nobody or no message is known and the record gives a username,
+     `contacts.resolveUsername` once, taken only when it resolves to the same user id. When
+     neither finds them, the steps fail with `UNKNOWN_PEER` and what was tried, and the flag
+     says the account hasn't met the chat and couldn't look it up, and that opening it in
+     Telegram lets it.
    - **The record:** each MTProto call is a line in the envoy's `audit.jsonl` (the method, the
      chat, the outcome or the code, flood waits), by the bot and the press's id and presser; a
      refusal (not logged in, not the account's bot, the owner's own chat) is a line too. The
@@ -1556,8 +1566,10 @@ it, and where the measurement starts.
 21. **Reporting a group's spammer through the envoy:** not in this design.
 22. **Block and report in secretary chats:** doesn't delete the chat; Delete is a separate press,
     `revoke` asked each time.
-23. **An unknown peer:** fail with the backfill's message; `contacts.resolveUsername` is allowed
-    once where the sender has a username.
+23. **An unknown peer:** the peer actions (block and report, the peer-settings check) make one
+    targeted lookup of that single user: the flagged message by its id (`messages.getMessages`),
+    else `contacts.resolveUsername` where the sender has a username; only then `UNKNOWN_PEER`.
+    The backfill still fetches nothing to learn a peer.
 24. **Labels' lifetime:** kept with the classifier, hashed, until forgotten or reset.
 25. **What the routing flag does with a stranger's spam:** `hold`, one answer for every path;
     `unsure` handed over marked; nothing until the owner turns the flag on.

@@ -71,6 +71,11 @@ export interface EnvoyPeerActionsDeps {
     username?: (connectionId: string, chatId: number) => string | undefined;
     /** Whether the chat's other side ever wrote in it, as the record keeps it (a session's call). */
     wrote?: (connectionId: string, chatId: number) => boolean;
+    /**
+     * The id of the other side's latest message in the chat, as the record keeps it: the
+     * message the envoy looks the user up by when a session's call names none of theirs.
+     */
+    latestIncomingId?: (connectionId: string, chatId: number) => number | undefined;
   };
   admin: Pick<AdminStore, "recordAction" | "finishAction">;
   /** Whether a person has access to the bot now: an automatic block never takes them. */
@@ -180,7 +185,20 @@ export function parseEnvoySessionAction(value: unknown): EnvoySessionAction {
   if (actions === undefined || !actions.every((a) => a === "report-spam" || a === "block")) {
     throw new Error("actions must be report-spam, block or both, each once");
   }
-  return { chatId: r.chatId, actions: actions as EnvoySessionAction["actions"] };
+  const ids = r.messageIds;
+  if (
+    ids !== undefined &&
+    (!Array.isArray(ids) ||
+      ids.length > 100 ||
+      !ids.every((id) => Number.isSafeInteger(id) && (id as number) > 0))
+  ) {
+    throw new Error("messageIds must be up to 100 message ids");
+  }
+  return {
+    chatId: r.chatId,
+    actions: actions as EnvoySessionAction["actions"],
+    ...(Array.isArray(ids) && ids.length > 0 && { messageIds: [...new Set(ids as number[])] }),
+  };
 }
 
 export class EnvoyPeerActions {
@@ -314,21 +332,32 @@ export class EnvoyPeerActions {
     if (secretary === undefined || connection === undefined) {
       throw new Refused("the bot keeps no record of your private chats (secretary mode)");
     }
-    if ("messageIds" in action) {
-      const recorded = secretary.messages(connection.id, chatId, action.messageIds);
-      const theirs = action.messageIds.filter((id) => {
-        const message = recorded.get(id);
-        return message?.incoming === true && message.fromId === chatId;
-      });
+    // The other side's messages the action names, as the record keeps them: the newest is the
+    // one the envoy looks the user up by if the account's session doesn't know them.
+    const named = action.messageIds ?? [];
+    const recorded =
+      named.length === 0 ? undefined : secretary.messages(connection.id, chatId, named);
+    const theirs = named.filter((id) => {
+      const message = recorded?.get(id);
+      return message?.incoming === true && message.fromId === chatId;
+    });
+    let messageId: number | undefined;
+    if (asker.kind !== "session") {
       if (theirs.length === 0) {
         throw new Refused(
           "none of these messages is the other side's in this chat, as secretary mode's record keeps it",
         );
       }
+      messageId = Math.max(...theirs);
     } else if (secretary.wrote?.(connection.id, chatId) !== true) {
       throw new Refused(
         `${chatId} never wrote in a secretary chat, as secretary mode's record keeps it`,
       );
+    } else {
+      messageId =
+        theirs.length > 0
+          ? Math.max(...theirs)
+          : secretary.latestIncomingId?.(connection.id, chatId);
     }
     const account = await this.#deps.account();
     if (account === undefined) {
@@ -386,6 +415,7 @@ export class EnvoyPeerActions {
         { type: "envoy-peer-action" }
       >["actions"],
       ...(revoke && { revoke: true }),
+      ...(messageId !== undefined && { messageId }),
       ...(username !== undefined && { username }),
       // No press: the request's own id stands for it, and the owner, whose setting or whose
       // secretary session it is.

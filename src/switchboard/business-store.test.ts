@@ -122,6 +122,18 @@ describe("the secretary role's history of a chat", () => {
     expect(ids(store.business.history(CONNECTION, CHAT, { limit: 10 }))).toEqual([1, 2, 3, 4]);
   });
 
+  it("names the other side's latest message, for the envoy's lookup of an unknown peer", () => {
+    expect(store.business.latestIncomingId(CONNECTION, CHAT)).toBeUndefined();
+    // The owner's own messages are not theirs.
+    store.business.importHistory("personal", [imported(1, 1_000, "mine")], 10_000);
+    expect(store.business.latestIncomingId(CONNECTION, CHAT)).toBeUndefined();
+    live(2, 2_000, "theirs");
+    live(4, 4_000, "theirs, later");
+    live(3, 3_000, "theirs, in between");
+    expect(store.business.latestIncomingId(CONNECTION, CHAT)).toBe(4);
+    expect(store.business.latestIncomingId(CONNECTION, CHAT + 1)).toBeUndefined();
+  });
+
   it("pages: the latest, before and after a message, and a time window", () => {
     store.business.importHistory(
       "personal",

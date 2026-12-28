@@ -325,7 +325,8 @@ class MtcuteClient implements TelegramClient {
    * The chat's peer from the library's own session storage, with no call to Telegram: what the
    * account met before (a chat, a message, a contact the library stored). A peer it doesn't have
    * fails the chat ({@link UnknownPeerError}); nothing is fetched to learn it (no chat list, no
-   * `users.getUsers`, no username lookup).
+   * `users.getUsers`, no username lookup). A block and report's one targeted lookup is a call of
+   * its own ({@link resolveByMessage}, {@link resolveUsername}), made before this.
    */
   async #peer(chatId: number): Promise<tl.TypeInputPeer> {
     let peer: tl.TypeInputPeer | null;
@@ -444,6 +445,33 @@ class MtcuteClient implements TelegramClient {
     } catch (error) {
       throw mapped(error);
     }
+  }
+
+  async resolveByMessage(userId: number, messageId: number): Promise<boolean> {
+    return this.#call(async () => {
+      // No peer: a private chat's message is asked by its id in the account's own message box.
+      const got = await this.#tg.call({
+        _: "messages.getMessages",
+        id: [{ _: "inputMessageID", id: messageId }],
+      });
+      if (got._ === "messages.messagesNotModified") {
+        return false;
+      }
+      const message = got.messages.find((each) => each.id === messageId);
+      if (
+        message === undefined ||
+        message._ === "messageEmpty" ||
+        message.peerId?._ !== "peerUser" ||
+        message.peerId.userId !== userId
+      ) {
+        // Another chat's message (or none): its users are not taken.
+        return false;
+      }
+      // Stored as the library stores what it meets, so the calls after it find the peer.
+      await this.#tg.storage.peers.updatePeersFrom(got);
+      const peer = await this.#tg.storage.peers.getById(userId);
+      return peer?._ === "inputPeerUser";
+    });
   }
 
   async resolveUsername(username: string): Promise<number | undefined> {

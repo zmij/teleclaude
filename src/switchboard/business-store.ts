@@ -1209,6 +1209,21 @@ export class BusinessStore {
   }
 
   /**
+   * The id of the other side's latest message in a chat (by send time), as the record knows it:
+   * the connection's messages and a backfill's. Undefined when the record holds none of theirs.
+   */
+  latestIncomingId(connectionId: string, chatId: number): number | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT message_id FROM business_messages
+         WHERE chat_id = ? AND outgoing = 0 AND (connection_id = ? OR source = 'envoy')
+         ORDER BY date DESC LIMIT 1`,
+      )
+      .get(chatId, connectionId) as { message_id: number } | undefined;
+    return row?.message_id;
+  }
+
+  /**
    * What one chat's work needs of it (history's header, a reply, a deletion's notice): its name
    * (the latest message's), username, who wrote there, and whether chat automation recorded it
    * on the connection (else only a backfill knows it). Every part a lookup by index, never the

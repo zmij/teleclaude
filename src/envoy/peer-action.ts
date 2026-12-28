@@ -7,10 +7,12 @@
  * `delete-history` (`messages.deleteHistory`, all of it, `revoke` as asked: only when asked; a
  * block never deletes the chat) and `unblock` (`contacts.unblock`).
  *
- * The peer: the user's access hash from the library's own storage. A chat it doesn't have fails
- * as a backfill's does ({@link UnknownPeerError}), except that `contacts.resolveUsername` is tried
- * once where the record gives the user's username (decision 23), and only a username that still
- * names that very user is taken.
+ * The peer: the user's access hash from the library's own storage. Where it doesn't have it,
+ * one targeted lookup of that user (decision 23), never a chat list or a sweep: the flagged
+ * message by its id (`messages.getMessages`, taken only when it is a message of that very chat),
+ * else, where that finds nobody or no message is known, `contacts.resolveUsername` by the
+ * record's username (taken only when it still names that very user). When neither finds them,
+ * every action fails with {@link UNKNOWN_PEER}.
  *
  * Each call is audited (its method, the chat, the outcome); a flood wait is waited out once and
  * the call asked again, and a second failure is reported back: nothing is retried after. A
@@ -26,6 +28,7 @@ import { type TelegramClient, telegramCode, UnknownPeerError } from "./telegram.
 export type PeerActionClient = Pick<
   TelegramClient,
   | "knowsUser"
+  | "resolveByMessage"
   | "resolveUsername"
   | "peerSettings"
   | "reportSpam"
@@ -51,7 +54,12 @@ export interface PeerActionRun {
   /** In the envoy's order ({@link orderPeerActions}). */
   actions: readonly PeerActionName[];
   revoke?: boolean;
-  /** The user's username as the record keeps it: the one lookup an unknown peer may take. */
+  /**
+   * A message of the user's in the chat (the flagged one, as secretary mode's record keeps it):
+   * the lookup an unknown peer takes first.
+   */
+  messageId?: number;
+  /** The user's username as the record keeps it: the lookup when the message finds nobody. */
   username?: string;
 }
 
@@ -108,22 +116,50 @@ function failure(error: unknown): { code: string; error: string } {
     : { code, error: `Telegram answered ${code}` };
 }
 
+/** Why a peer action's user couldn't be found: the account hasn't met them, and the lookups failed. */
+function unknownPeer(chatId: number, tried: readonly string[]): { code: string; error: string } {
+  const how = tried.length === 0 ? " (nothing to look them up by)" : ` (${tried.join("; ")})`;
+  return {
+    code: UNKNOWN_PEER,
+    error: `the account's session doesn't know user ${chatId} (no access hash stored) and couldn't look them up${how}: opening the chat in the account's Telegram app lets it`,
+  };
+}
+
 /**
- * Makes sure the session knows the chat's user: from its storage, else by the username once (it
- * must name that user still). Undefined when it does; the failure when it doesn't.
+ * Makes sure the session knows the chat's user: from its storage, else by one targeted lookup
+ * of that user: the message (it must be that chat's), then the username (it must name that user
+ * still). Undefined when it does; the failure when it doesn't. A code that says the account's
+ * login is gone ends it there.
  */
 async function ensurePeer(
   deps: PeerActionDeps,
   run: PeerActionRun,
 ): Promise<{ code: string; error: string } | undefined> {
-  const unknown = new UnknownPeerError(run.chatId);
   if (await deps.client.knowsUser(run.chatId)) {
     return undefined;
   }
-  if (run.username === undefined) {
-    return { code: UNKNOWN_PEER, error: unknown.message };
+  const tried: string[] = [];
+  const { messageId, username } = run;
+  if (messageId !== undefined) {
+    try {
+      const found = await call(deps, "messages.getMessages", run.chatId, () =>
+        deps.client.resolveByMessage(run.chatId, messageId),
+      );
+      if (found) {
+        return undefined;
+      }
+      tried.push(`message ${messageId} is no message of this chat`);
+    } catch (error) {
+      const code = telegramCode(error);
+      if (code !== undefined && FATAL.test(code)) {
+        return { code, error: `looking up message ${messageId} failed: ${code}` };
+      }
+      tried.push(`looking up message ${messageId} failed${code === undefined ? "" : `: ${code}`}`);
+    }
   }
-  const username = run.username;
+  if (username === undefined) {
+    return unknownPeer(run.chatId, tried);
+  }
   let found: number | undefined;
   try {
     found = await call(deps, "contacts.resolveUsername", run.chatId, () =>
@@ -131,16 +167,12 @@ async function ensurePeer(
     );
   } catch (error) {
     const code = telegramCode(error);
-    return {
-      code: code ?? UNKNOWN_PEER,
-      error: `${unknown.message} (looking up @${username} failed${code === undefined ? "" : `: ${code}`})`,
-    };
+    tried.push(`looking up @${username} failed${code === undefined ? "" : `: ${code}`}`);
+    return { ...unknownPeer(run.chatId, tried), code: code ?? UNKNOWN_PEER };
   }
   if (found !== run.chatId) {
-    return {
-      code: UNKNOWN_PEER,
-      error: `${unknown.message} (@${username} ${found === undefined ? "names no user" : "names someone else now"})`,
-    };
+    tried.push(`@${username} ${found === undefined ? "names no user" : "names someone else now"}`);
+    return unknownPeer(run.chatId, tried);
   }
   return undefined;
 }

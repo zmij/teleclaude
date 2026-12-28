@@ -141,9 +141,18 @@ export interface TelegramClient {
    */
   knowsUser(userId: number): Promise<boolean>;
   /**
+   * `messages.getMessages` of one message by its id alone (`inputMessageID`: a private chat's
+   * message ids are the account's own, the ids chat automation gives the bot): true when it is a
+   * message of the private chat with this user, whose peer the library then stores from the
+   * answer's users; false when it is no such message (nothing is stored). The first lookup
+   * decision 23 of docs/design/spam-filter.md allows, by the flagged message, for a block and
+   * report's chat the session doesn't know.
+   */
+  resolveByMessage(userId: number, messageId: number): Promise<boolean>;
+  /**
    * `contacts.resolveUsername`: the id of the user the username belongs to now (the library
-   * stores its peer), or undefined when it names no user. The one lookup decision 23 of
-   * docs/design/spam-filter.md allows, for a spammer's chat the session doesn't know.
+   * stores its peer), or undefined when it names no user. The lookup decision 23 of
+   * docs/design/spam-filter.md allows where no flagged message finds the user.
    */
   resolveUsername(username: string): Promise<number | undefined>;
   /**

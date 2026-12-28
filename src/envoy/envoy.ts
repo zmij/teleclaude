@@ -948,6 +948,7 @@ export class Envoy {
           chatId: event.chatId,
           actions: event.actions,
           ...(event.revoke === true && { revoke: true }),
+          ...(event.messageId !== undefined && { messageId: event.messageId }),
           ...(event.username !== undefined && { username: event.username }),
         },
       );
