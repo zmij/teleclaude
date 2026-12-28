@@ -23048,7 +23048,7 @@ var require_mod2 = __commonJS({
 });
 
 // src/runner/main.ts
-import { execFile as execFile8, spawn as spawn6 } from "node:child_process";
+import { execFile as execFile8, spawn as spawn7 } from "node:child_process";
 import { createHash as createHash8, randomBytes as randomBytes4, randomUUID } from "node:crypto";
 import { accessSync, constants as constants2, existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
 import {
@@ -31092,14 +31092,14 @@ async function connectOrStart(options) {
   if (options.command[0] === void 0) {
     throw new Error("no switchboard command given");
   }
-  const spawn7 = options.spawn ?? nodeSpawn;
+  const spawn8 = options.spawn ?? nodeSpawn;
   const what = options.what ?? "the switchboard";
   const start2 = /* @__PURE__ */ __name(async (argv) => {
     const [executable, ...args] = argv;
     const state = {};
     const log2 = await open2(options.logPath, "a", 384);
     try {
-      const child = spawn7(executable, args, {
+      const child = spawn8(executable, args, {
         detached: true,
         stdio: ["ignore", log2.fd, log2.fd],
         env: options.env ?? process.env
@@ -33506,12 +33506,12 @@ var RotatingFile = class {
     this.#size += bytes;
   }
   #rotate() {
-    const { file, keep } = this.#options;
-    if (keep <= 0) {
+    const { file, keep: keep2 } = this.#options;
+    if (keep2 <= 0) {
       rmSync(file, { force: true });
     } else {
-      rmSync(`${file}.${keep}`, { force: true });
-      for (let i = keep - 1; i >= 1; i--) {
+      rmSync(`${file}.${keep2}`, { force: true });
+      for (let i = keep2 - 1; i >= 1; i--) {
         try {
           renameSync(`${file}.${i}`, `${file}.${i + 1}`);
         } catch {
@@ -35202,7 +35202,12 @@ function taskNewsOf(record6) {
   const toolUseId = typeof record6.tool_use_id === "string" && record6.tool_use_id !== "" ? { toolUseId: record6.tool_use_id } : {};
   switch (record6.subtype) {
     case "task_started":
-      return { state: "started", id: record6.task_id, ...toolUseId };
+      return {
+        state: "started",
+        id: record6.task_id,
+        ...toolUseId,
+        ...record6.is_backgrounded === true && { background: true }
+      };
     case "task_notification":
       return { state: "ended", id: record6.task_id, ...toolUseId };
     case "task_updated": {
@@ -35215,6 +35220,18 @@ function taskNewsOf(record6) {
   }
 }
 __name(taskNewsOf, "taskNewsOf");
+function backgroundTasksOf(record6) {
+  if (record6.type !== "system" || record6.subtype !== "background_tasks_changed") {
+    return void 0;
+  }
+  if (!Array.isArray(record6.tasks)) {
+    return void 0;
+  }
+  return record6.tasks.flatMap(
+    (task) => typeof task === "object" && task !== null && typeof task.task_id === "string" ? [task.task_id] : []
+  );
+}
+__name(backgroundTasksOf, "backgroundTasksOf");
 var QUICK_TOOLS = /* @__PURE__ */ new Set([
   "Read",
   "Grep",
@@ -35386,9 +35403,11 @@ function describeTool(name, input) {
     case "WebSearch":
       return "\u{1F310} web search";
     case "Task":
-    case "Agent": {
-      const description = str("description");
-      return `\u{1F916} ${description !== void 0 ? short2(description) : "an agent"}`;
+    case "Agent":
+      return agentTitle(str("name"), str("subagent_type"), str("description"));
+    case "SendMessage": {
+      const to = str("to") ?? str("recipient");
+      return `\u2709\uFE0F ${to !== void 0 ? short2(to) : "a message"}`;
     }
     case "TodoWrite":
       return "\u{1F4DD} todo list";
@@ -35397,8 +35416,93 @@ function describeTool(name, input) {
   }
 }
 __name(describeTool, "describeTool");
-function toolCallOf(name, id, input, agent) {
+var GENERAL_AGENT = "general-purpose";
+function agentTitle(name, type, description) {
+  const short2 = /* @__PURE__ */ __name((text6) => {
+    const line = text6.split("\n")[0]?.trim() ?? "";
+    return line.length > MAX_ARG ? `${line.slice(0, MAX_ARG - 1)}\u2026` : line;
+  }, "short");
+  const clean = /* @__PURE__ */ __name((text6) => text6 === void 0 || text6.trim() === "" ? void 0 : short2(text6), "clean");
+  const own = clean(name);
+  const kind = type === GENERAL_AGENT ? void 0 : clean(type);
+  const what = clean(description);
+  const head = own !== void 0 && kind !== void 0 ? `${own} (${kind})` : own ?? kind;
+  if (head === void 0) {
+    return `\u{1F916} ${what ?? "an agent"}`;
+  }
+  return what === void 0 ? `\u{1F916} ${head}` : `\u{1F916} ${head}: ${what}`;
+}
+__name(agentTitle, "agentTitle");
+function subagentOf(record6) {
+  const id = record6.agent_id;
+  if (typeof id !== "string" || id === "") {
+    return void 0;
+  }
+  const str = /* @__PURE__ */ __name((value) => typeof value === "string" && value.trim() !== "" ? value : void 0, "str");
+  const type = str(record6.subagent_type);
+  const description = str(record6.task_description);
+  return {
+    id,
+    ...(type !== void 0 || description !== void 0) && {
+      title: agentTitle(void 0, type, description)
+    }
+  };
+}
+__name(subagentOf, "subagentOf");
+function agentNewsOf(record6) {
+  const news = [];
+  for (const block of contentBlocks(record6)) {
+    if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") {
+      continue;
+    }
+    const content = block.content;
+    const texts = typeof content === "string" ? [content] : Array.isArray(content) ? content.flatMap(
+      (part) => typeof part === "object" && part !== null && typeof part.text === "string" ? [part.text] : []
+    ) : [];
+    for (const text6 of texts) {
+      const started = /^agentId: ([\w-]+)/m.exec(text6);
+      if (started?.[1] !== void 0) {
+        news.push({ call: block.tool_use_id, id: started[1] });
+        break;
+      }
+      const resumed = resumedAgentOf(text6);
+      if (resumed !== void 0) {
+        news.push({ call: block.tool_use_id, ...resumed });
+        break;
+      }
+    }
+  }
+  return news;
+}
+__name(agentNewsOf, "agentNewsOf");
+function resumedAgentOf(text6) {
+  if (!text6.trimStart().startsWith("{")) {
+    return void 0;
+  }
+  let value;
+  try {
+    value = JSON.parse(text6);
+  } catch {
+    return void 0;
+  }
+  if (typeof value !== "object" || value === null) {
+    return void 0;
+  }
+  const record6 = value;
+  const id = record6.resumedAgentId;
+  if (typeof id !== "string" || id === "") {
+    return void 0;
+  }
+  const pin = record6.pin;
+  const name = typeof pin === "object" && pin !== null ? pin.name : void 0;
+  return { id, ...typeof name === "string" && name !== "" && { name } };
+}
+__name(resumedAgentOf, "resumedAgentOf");
+function toolCallOf(name, id, input, agent, subagent) {
   const args = input !== null && typeof input === "object" ? input : {};
+  const text6 = /* @__PURE__ */ __name((value) => typeof value === "string" && value.trim() !== "" ? value.trim() : void 0, "text");
+  const agentName = name === "Agent" || name === "Task" ? text6(args.name) : void 0;
+  const to = name === "SendMessage" ? text6(args.to) ?? text6(args.recipient) : void 0;
   const pace = name === "Agent" || name === "Task" ? "agent" : QUICK_TOOLS.has(name) ? "quick" : "slow";
   return {
     ...id !== void 0 && { id },
@@ -35407,7 +35511,10 @@ function toolCallOf(name, id, input, agent) {
     pace,
     background: args.run_in_background === true,
     ...name === "Bash" && typeof args.command === "string" && args.command.trim() !== "" && { command: args.command },
-    ...agent !== void 0 && { agent }
+    ...agent !== void 0 && { agent },
+    ...agent !== void 0 && subagent !== void 0 && { subagent },
+    ...agentName !== void 0 && { agentName },
+    ...to !== void 0 && { to }
   };
 }
 __name(toolCallOf, "toolCallOf");
@@ -35624,6 +35731,7 @@ var ClaudeConnection = class {
           const needsAction = needsActionOf(record6);
           const summary = turnNoteOf(record6);
           const task = taskNewsOf(record6);
+          const background = backgroundTasksOf(record6);
           const kind = record6.subtype === "post_turn_summary" ? "turn" : record6.subtype === "task_summary" ? "task" : "other";
           return [
             {
@@ -35631,7 +35739,8 @@ var ClaudeConnection = class {
               kind,
               ...needsAction !== void 0 && { needsAction },
               ...summary !== void 0 && { summary },
-              ...task !== void 0 && { task }
+              ...task !== void 0 && { task },
+              ...background !== void 0 && { background }
             }
           ];
         }
@@ -35661,7 +35770,8 @@ var ClaudeConnection = class {
           }
         }
         const ids = contentBlocks(record6).filter((block) => block.type === "tool_result" && typeof block.tool_use_id === "string").map((block) => block.tool_use_id);
-        events.push({ type: "results", ids, ...under });
+        const agents = agentNewsOf(record6);
+        events.push({ type: "results", ids, ...under, ...agents.length > 0 && { agents } });
         return events;
       }
       default:
@@ -35692,7 +35802,10 @@ var ClaudeConnection = class {
         events.push({ type: "text", text: block.text, ...under });
       } else if (block.type === "tool_use" && typeof block.name === "string") {
         const id = typeof block.id === "string" ? block.id : void 0;
-        events.push({ type: "tool", call: toolCallOf(block.name, id, block.input, agent) });
+        events.push({
+          type: "tool",
+          call: toolCallOf(block.name, id, block.input, agent, subagentOf(record6))
+        });
       }
     }
     return events;
@@ -38567,7 +38680,7 @@ var RUNNER_RESTART_DEFINITION = {
       when: {
         type: "string",
         enum: ["idle", "now"],
-        description: "idle (default): at every session's edge (the end of its turn, or its next tool call, made again after the restart); now: at once, cutting any running turn."
+        description: "idle (default): at every session's edge (the end of its turn, or its next tool call, made again after the restart), once its background commands and agents ended; now: at once, cutting any running turn."
       },
       bot: {
         type: "string",
@@ -49059,20 +49172,20 @@ function parseRunnerConfig(text6, file, home) {
     }
   }
   if (top.spawn !== void 0) {
-    const spawn7 = top.spawn === null ? {} : mapping2(top.spawn, "spawn", fail);
-    known2(spawn7, ["root", "default", "models"], "spawn.", fail);
-    if (spawn7.root !== void 0) {
-      config.spawnRoot = place(spawn7.root, "spawn.root");
+    const spawn8 = top.spawn === null ? {} : mapping2(top.spawn, "spawn", fail);
+    known2(spawn8, ["root", "default", "models"], "spawn.", fail);
+    if (spawn8.root !== void 0) {
+      config.spawnRoot = place(spawn8.root, "spawn.root");
     }
-    if (spawn7.default !== void 0) {
-      const lifetime = text_(spawn7.default, "spawn.default", fail);
+    if (spawn8.default !== void 0) {
+      const lifetime = text_(spawn8.default, "spawn.default", fail);
       if (!SPAWN_LIFETIMES.includes(lifetime)) {
         fail(`spawn.default takes ${SPAWN_LIFETIMES.join(", ")}, not "${lifetime}"`);
       }
       config.spawnDefault = lifetime;
     }
-    if (spawn7.models !== void 0 && spawn7.models !== null) {
-      const providers = mapping2(spawn7.models, "spawn.models", fail);
+    if (spawn8.models !== void 0 && spawn8.models !== null) {
+      const providers = mapping2(spawn8.models, "spawn.models", fail);
       if (providers.codex !== void 0) {
         fail(`spawn.models.codex: ${CODEX_PROXY_RETIRED}`);
       }
@@ -53375,6 +53488,319 @@ function limitsResetOf(fact) {
 }
 __name(limitsResetOf, "limitsResetOf");
 
+// src/runner/shell.ts
+import { spawn as spawn5 } from "node:child_process";
+function mayRunShell(from) {
+  return from.access === "owner";
+}
+__name(mayRunShell, "mayRunShell");
+function shellCommandOf(text6) {
+  return text6.startsWith("!") ? text6.slice(1).trim() : void 0;
+}
+__name(shellCommandOf, "shellCommandOf");
+function spawnShell(options) {
+  return (command3, onData) => {
+    const child = spawn5(options.shell, ["-c", command3], {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true
+    });
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => onData("stdout", chunk));
+    child.stderr.on("data", (chunk) => onData("stderr", chunk));
+    const done = new Promise((resolve) => {
+      child.once("error", (error) => {
+        onData("stderr", `${options.shell}: ${error.message}
+`);
+        resolve({ code: 127, signal: null });
+      });
+      child.once("close", (code, signal) => resolve({ code, signal }));
+    });
+    return {
+      kill: /* @__PURE__ */ __name((signal) => {
+        if (child.pid === void 0) {
+          return;
+        }
+        try {
+          process.kill(-child.pid, signal);
+        } catch {
+          child.kill(signal);
+        }
+      }, "kill"),
+      done
+    };
+  };
+}
+__name(spawnShell, "spawnShell");
+function shellEnv(base, session) {
+  const env = { ...base };
+  for (const [name, value] of Object.entries(session)) {
+    if (value === void 0) {
+      delete env[name];
+    } else {
+      env[name] = value;
+    }
+  }
+  return env;
+}
+__name(shellEnv, "shellEnv");
+var SHELL_REFRESH_MS = 3e3;
+var SHELL_SHOWN_MAX = 3500;
+var SHELL_COMMAND_SHOWN = 200;
+var SHELL_CONTEXT_MAX = 3e4;
+var SHELL_FILE_MAX = 50 * 1024 * 1024;
+var SHELL_USAGE = "!<command> runs a shell command in the session's folder, as Claude Code's ! does: the output comes here, and goes to the session once it ends.";
+var SHELL_REFUSED = "Only the bot's owner may run shell commands here.";
+var SHELL_UNAVAILABLE = "Shell commands can't be run in this session.";
+function stripAnsi(text6) {
+  return text6.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "").replace(/\u001b[@-_]/g, "").replace(/\r(?!\n)/g, "\n");
+}
+__name(stripAnsi, "stripAnsi");
+function escapeHtml(text6) {
+  return text6.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+__name(escapeHtml, "escapeHtml");
+function killButtons(n) {
+  return [[{ text: "\u23F9 Kill", label: `shell:${n}:kill` }]];
+}
+__name(killButtons, "killButtons");
+function keptText(kept) {
+  const text6 = stripAnsi(kept.text);
+  return kept.cut === 0 ? text6 : `${text6}
+[${kept.cut} more characters not shown]`;
+}
+__name(keptText, "keptText");
+function shellContext(command3, stdout, stderr, ended) {
+  const out = keptText(stdout);
+  const err = keptText(stderr);
+  const errEnded = ended === void 0 ? err : `${err}${err === "" ? "" : "\n"}${ended}`;
+  return `<bash-input>${command3}</bash-input>
+<bash-stdout>${out}</bash-stdout><bash-stderr>${errEnded}</bash-stderr>`;
+}
+__name(shellContext, "shellContext");
+function shellEnvelope(record6, ended, tookMs) {
+  return `<teleclaude-shell ended="${ended}" took-ms="${tookMs}">
+<!-- The bot's owner ran this shell command in your working folder from Telegram (their ! command), and the runner ran it, not you. Its output, as Claude Code's ! records it. They saw the output in the chat already: answer only if there is something to add. -->
+${record6}
+</teleclaude-shell>`;
+}
+__name(shellEnvelope, "shellEnvelope");
+function keep(kept, chunk) {
+  const room = Math.max(0, SHELL_CONTEXT_MAX - kept.text.length);
+  kept.text += chunk.slice(0, room);
+  kept.cut += Math.max(0, chunk.length - room);
+}
+__name(keep, "keep");
+var ShellCommands = class {
+  static {
+    __name(this, "ShellCommands");
+  }
+  #deps;
+  #running = /* @__PURE__ */ new Map();
+  #next = 1;
+  constructor(deps) {
+    this.#deps = deps;
+  }
+  /** Commands that run now. */
+  get running() {
+    return this.#running.size;
+  }
+  /** Runs the owner's command (the text after `!`), or answers why it doesn't. */
+  run(command3) {
+    if (command3 === "") {
+      this.#say(SHELL_USAGE);
+      return;
+    }
+    const spawnIt = this.#deps.spawn;
+    if (spawnIt === void 0) {
+      this.#say(SHELL_UNAVAILABLE);
+      return;
+    }
+    const n = this.#next++;
+    let run5;
+    const early = [];
+    const child = spawnIt(command3, (stream, chunk) => {
+      if (run5 === void 0) {
+        early.push([stream, chunk]);
+      } else {
+        this.#output(run5, stream, chunk);
+      }
+    });
+    run5 = {
+      n,
+      command: command3,
+      process: child,
+      startedAt: this.#deps.now(),
+      chunks: [],
+      bytes: 0,
+      dropped: 0,
+      tail: "",
+      stdout: { text: "", cut: 0 },
+      stderr: { text: "", cut: 0 },
+      finished: false
+    };
+    const started = run5;
+    for (const [stream, chunk] of early) {
+      this.#output(started, stream, chunk);
+    }
+    this.#running.set(n, started);
+    this.#deps.log(`shell command ${n} started`);
+    this.#deps.enqueue(async () => {
+      if (started.finished) {
+        return;
+      }
+      const text6 = this.#runningText(started);
+      started.shown = text6;
+      started.messageId = (await this.#deps.out.send(text6, { html: true, silent: true, buttons: killButtons(n) }))?.[0];
+    });
+    this.#arm(started);
+    void started.process.done.then((exit) => this.#finish(started, exit));
+  }
+  /** A press under a command's message: Kill. Whether it was one of the shell's. */
+  onPress(label) {
+    const kill = /^shell:(\d+):kill$/.exec(label);
+    if (kill === null) {
+      return false;
+    }
+    const run5 = this.#running.get(Number(kill[1]));
+    if (run5 === void 0) {
+      return true;
+    }
+    const signal = run5.killing === void 0 ? "SIGTERM" : "SIGKILL";
+    run5.killing = signal;
+    this.#deps.log(`shell command ${run5.n}: the owner pressed Kill (${signal})`);
+    run5.process.kill(signal);
+    this.#refresh(run5);
+    return true;
+  }
+  /** Ends every running command (the runner is stopping): their ends are told as they come. */
+  killAll() {
+    for (const run5 of this.#running.values()) {
+      run5.killing = "SIGKILL";
+      run5.process.kill("SIGKILL");
+    }
+  }
+  #say(text6) {
+    this.#deps.enqueue(async () => {
+      await this.#deps.out.send(text6, { silent: true });
+    });
+  }
+  #output(run5, stream, chunk) {
+    keep(stream === "stdout" ? run5.stdout : run5.stderr, chunk);
+    const size = Buffer.byteLength(chunk);
+    if (run5.bytes + size <= SHELL_FILE_MAX) {
+      run5.chunks.push(chunk);
+      run5.bytes += size;
+    } else {
+      run5.dropped += size;
+    }
+    run5.tail = (run5.tail + chunk).slice(-2 * SHELL_SHOWN_MAX);
+  }
+  #arm(run5) {
+    run5.timer = this.#deps.setTimer(SHELL_REFRESH_MS, () => {
+      run5.timer = void 0;
+      if (run5.finished) {
+        return;
+      }
+      this.#refresh(run5);
+      this.#arm(run5);
+    });
+  }
+  /** The running command's message shows its latest output (when it changed). */
+  #refresh(run5) {
+    this.#deps.enqueue(async () => {
+      if (run5.finished || run5.messageId === void 0) {
+        return;
+      }
+      const text6 = this.#runningText(run5);
+      if (text6 === run5.shown) {
+        return;
+      }
+      run5.shown = text6;
+      await this.#deps.out.edit(run5.messageId, text6, {
+        html: true,
+        buttons: killButtons(run5.n)
+      });
+    });
+  }
+  #headLine(run5) {
+    const shown = run5.command.length <= SHELL_COMMAND_SHOWN ? run5.command : `${run5.command.slice(0, SHELL_COMMAND_SHOWN)}\u2026`;
+    return `<b>$</b> <code>${escapeHtml(shown)}</code>`;
+  }
+  /** The output's tail as the message shows it: `<pre>`, or nothing when there is none. */
+  #outputBlock(output) {
+    const clean = stripAnsi(output).replace(/\s+$/, "");
+    if (clean === "") {
+      return "";
+    }
+    const shown = clean.length <= SHELL_SHOWN_MAX ? clean : `\u2026${clean.slice(-SHELL_SHOWN_MAX)}`;
+    return `
+<pre>${escapeHtml(shown)}</pre>`;
+  }
+  #runningText(run5) {
+    const status3 = run5.killing === void 0 ? `\u23F3 running, ${formatSpan(this.#deps.now() - run5.startedAt)}` : run5.killing === "SIGTERM" ? "\u23F9 killing (SIGTERM); press Kill again for SIGKILL" : "\u23F9 killing (SIGKILL)";
+    return `${this.#headLine(run5)}${this.#outputBlock(run5.tail)}
+${status3}`;
+  }
+  #finish(run5, exit) {
+    run5.finished = true;
+    run5.timer?.cancel();
+    this.#running.delete(run5.n);
+    const tookMs = this.#deps.now() - run5.startedAt;
+    const ended = exit.signal !== null ? `killed (${exit.signal})` : `exit ${exit.code === null ? "unknown" : exit.code}`;
+    this.#deps.log(`shell command ${run5.n} ended: ${ended} after ${tookMs} ms`);
+    const whole = stripAnsi(run5.chunks.join(""));
+    const long = whole.replace(/\s+$/, "").length > SHELL_SHOWN_MAX || run5.dropped > 0;
+    const mark = exit.signal !== null ? "\u23F9" : exit.code === 0 ? "\u2705" : "\u274C";
+    const status3 = `${mark} ${ended} \xB7 ${formatSpan(tookMs)}${long ? `
+The whole output (${sizeText(run5.bytes + run5.dropped)}) is in the file below.` : ""}`;
+    const empty = whole.trim() === "";
+    const text6 = `${this.#headLine(run5)}${empty ? "\n(no output)" : this.#outputBlock(whole)}
+${status3}`;
+    this.#deps.deliver(
+      shellEnvelope(
+        shellContext(
+          run5.command,
+          run5.stdout,
+          run5.stderr,
+          exit.signal !== null ? `[killed by ${exit.signal}]` : exit.code !== 0 ? `[exit code ${exit.code === null ? "unknown" : exit.code}]` : void 0
+        ),
+        ended,
+        tookMs
+      )
+    );
+    this.#deps.enqueue(async () => {
+      if (run5.messageId === void 0) {
+        await this.#deps.out.send(text6, { html: true, silent: true });
+      } else {
+        await this.#deps.out.edit(run5.messageId, text6, { html: true, removeButtons: true });
+      }
+      if (!long) {
+        return;
+      }
+      const cut = run5.dropped > 0 ? `
+[${sizeText(run5.dropped)} more not kept: past Telegram's 50 MB]` : "";
+      const sent = this.#deps.out.sendFile !== void 0 && await this.#deps.out.sendFile(
+        `shell-${run5.n}.txt`,
+        Buffer.from(`$ ${run5.command}
+${whole}${cut}`),
+        `$ ${run5.command.length <= SHELL_COMMAND_SHOWN ? run5.command : `${run5.command.slice(0, SHELL_COMMAND_SHOWN)}\u2026`}`
+      );
+      if (!sent) {
+        await this.#deps.out.send("\u26A0\uFE0F The whole output could not be sent as a file.", {
+          silent: true
+        });
+      }
+    });
+  }
+};
+function sizeText(bytes) {
+  return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+__name(sizeText, "sizeText");
+
 // src/runner/stall.ts
 var STALL_CHECK_MS = 15e3;
 var StallTracker = class {
@@ -53384,6 +53810,11 @@ var StallTracker = class {
   #settings;
   /** Calls of the running turn without a result, by id. */
   #calls = /* @__PURE__ */ new Map();
+  /**
+   * Subagents run in the background (their Agent call's result came at once), by the call's
+   * id, until the harness says their task ended.
+   */
+  #agents = /* @__PURE__ */ new Map();
   /** Background commands the session started, until they are found gone. */
   #background = /* @__PURE__ */ new Map();
   /** The session's model jobs running in a switchboard, by their stall key. */
@@ -53406,7 +53837,7 @@ var StallTracker = class {
   activity(now, parent) {
     this.#activeAt = now;
     if (parent !== void 0) {
-      const agent = this.#calls.get(parent);
+      const agent = this.#calls.get(parent) ?? this.#agents.get(parent);
       if (agent !== void 0) {
         agent.activeAt = now;
       }
@@ -53439,6 +53870,9 @@ var StallTracker = class {
     const call = this.#calls.get(id);
     this.#calls.delete(id);
     this.activity(now);
+    if (call?.background === true && call.pace === "agent") {
+      this.#agents.set(id, { ...call, activeAt: now });
+    }
     if (call?.background === true && call.command !== void 0) {
       this.#background.set(`bg:${id}`, {
         key: `bg:${id}`,
@@ -53479,9 +53913,19 @@ var StallTracker = class {
       }
     }
   }
-  /** The turn ended: its calls are over (background commands and jobs stay). */
+  /**
+   * The turn ended: its calls are over (background commands and jobs stay, and so do the calls
+   * of subagents that run in the background: those whose Agent call is not the turn's).
+   */
   turnEnded() {
-    this.#calls.clear();
+    const foreground = new Set(
+      [...this.#calls.values()].filter((call) => call.pace === "agent").map((call) => call.id)
+    );
+    for (const [id, call] of this.#calls) {
+      if (call.parent === void 0 || foreground.has(call.parent)) {
+        this.#calls.delete(id);
+      }
+    }
     this.#pausedAt = void 0;
     for (const key of this.#waived) {
       if (!key.startsWith("bg:") && !key.startsWith("job:")) {
@@ -53495,10 +53939,20 @@ var StallTracker = class {
    */
   reset() {
     this.#calls.clear();
+    this.#agents.clear();
     this.#background.clear();
     this.#reported.clear();
     this.#waived.clear();
     this.#pausedAt = void 0;
+  }
+  /** A subagent run in the background ended (its task, by the call that started it). */
+  agentGone(id) {
+    this.#agents.delete(id);
+    for (const [key, call] of this.#calls) {
+      if (call.parent === id) {
+        this.#calls.delete(key);
+      }
+    }
   }
   /** A background command was found gone (or killed). */
   backgroundGone(key) {
@@ -53532,9 +53986,12 @@ var StallTracker = class {
   get backgroundCount() {
     return this.#background.size;
   }
-  /** Whether anything could stall: a turn runs, or background commands or jobs are watched. */
-  watching(turnRunning) {
-    return turnRunning || this.#background.size > 0 || this.#jobs.size > 0;
+  /**
+   * Whether anything could stall: a turn runs, background work runs (`backgroundWork`: the
+   * harness says so), or background commands or jobs are watched.
+   */
+  watching(turnRunning, backgroundWork = false) {
+    return turnRunning || backgroundWork || this.#background.size > 0 || this.#jobs.size > 0;
   }
   /** Background commands past their threshold, to check whether they still run. */
   backgroundDue(now) {
@@ -53561,12 +54018,13 @@ var StallTracker = class {
   /**
    * The stalls of the running turn: the ones that started now (to tell the
    * owner), and the ones reported before that no longer hold (to say so).
-   * `running`: a turn of the owner's runs.
+   * `running`: a turn of the owner's runs; `backgroundWork`: background work runs (its
+   * subagents are checked, turn or none).
    */
-  check(now, running) {
+  check(now, running, backgroundWork = false) {
     const current = /* @__PURE__ */ new Map();
-    if (running && this.#pausedAt === void 0) {
-      for (const stall of this.#current(now)) {
+    if ((running || backgroundWork) && this.#pausedAt === void 0) {
+      for (const stall of this.#current(now, running)) {
         current.set(stall.key, stall);
       }
     }
@@ -53607,13 +54065,22 @@ var StallTracker = class {
   get reported() {
     return [...this.#reported.values()].sort((a, b) => a.since - b.since);
   }
-  /** What stalls now, reported or not. */
-  #current(now) {
+  /**
+   * What stalls now, reported or not: the turn's (`turn`: one runs) and the background
+   * subagents'.
+   */
+  #current(now, turn) {
     const out = [];
     const s = this.#settings;
-    const agents = [...this.#calls.values()].filter((call) => call.pace === "agent");
+    const agents = [
+      ...turn ? [...this.#calls.values()].filter((call) => call.pace === "agent") : [],
+      ...this.#agents.values()
+    ];
     for (const call of this.#calls.values()) {
       if (call.pace === "agent" || call.background) {
+        continue;
+      }
+      if (!turn && call.parent === void 0) {
         continue;
       }
       const limit = call.pace === "quick" ? s.quick : s.tool;
@@ -53644,7 +54111,7 @@ var StallTracker = class {
     const mainBusy = [...this.#calls.values()].some(
       (call) => call.parent === void 0 && !call.background
     );
-    if (!mainBusy && now - this.#activeAt >= s.model) {
+    if (turn && !mainBusy && now - this.#activeAt >= s.model) {
       out.push({ kind: "model", key: `model:${this.#activeAt}`, since: this.#activeAt });
     }
     return out;
@@ -53826,10 +54293,10 @@ function stopButtons(turnId) {
   return [[{ text: "\u23F9 Stop", label: `stop:${turnId}` }]];
 }
 __name(stopButtons, "stopButtons");
-function escapeHtml(text6) {
+function escapeHtml2(text6) {
   return text6.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
-__name(escapeHtml, "escapeHtml");
+__name(escapeHtml2, "escapeHtml");
 function entryLine(entry) {
   if (entry.kind === "tool" || entry.tools === 0) {
     return entry.line;
@@ -53846,11 +54313,11 @@ function shownLines(entries) {
 }
 __name(shownLines, "shownLines");
 function listHtml(head, lines, total, tools2) {
-  const first = escapeHtml(head);
+  const first = escapeHtml2(head);
   if (tools2 < 2 || lines.length === 0) {
     return first;
   }
-  const shown = lines.map(escapeHtml);
+  const shown = lines.map(escapeHtml2);
   const earlier = total - lines.length;
   if (earlier > 0) {
     shown.unshift(`\u2026 ${earlier} earlier`);
@@ -53953,6 +54420,22 @@ var Conversation = class {
   #background = [];
   /** The harness's background tasks by their ids: the tool calls that started them. */
   #tasks = /* @__PURE__ */ new Map();
+  /**
+   * The harness's background work that runs now (commands, subagents, monitors), by its tasks'
+   * ids: it goes on past the turn that started it, holds no turn of its own, and a restart of
+   * the runner waits for it.
+   */
+  #backgroundWork = /* @__PURE__ */ new Set();
+  /**
+   * Subagents' lines for the progress ("🤖 researcher: Survey the docs"), by the Agent call that
+   * started each and by its own id, for as long as claude runs: a subagent continued in a later
+   * turn (SendMessage) writes under the call that first started it, and keeps its name.
+   */
+  #agentLines = /* @__PURE__ */ new Map();
+  /** What a message to a subagent names it by: its name, else its description; by its id. */
+  #agentLabels = /* @__PURE__ */ new Map();
+  /** Agent calls (their label) and SendMessage calls (none) whose results may name a subagent. */
+  #agentCalls = /* @__PURE__ */ new Map();
   /** The runner is stopping: nothing more goes to claude. */
   #holding = false;
   /**
@@ -54028,6 +54511,8 @@ var Conversation = class {
   #initModel;
   /** A recap for the session's brief went to claude (briefs.ts): its turn is the runner's own. */
   #recapping = false;
+  /** The owner's `!` shell commands, and what they leave for the session's context. */
+  #shell;
   /** A turn ended: the runner's own (the connect, a recap) or the session's. */
   #onTurnEnd;
   constructor(deps, options) {
@@ -54090,6 +54575,16 @@ var Conversation = class {
     this.#nextDraft = Math.floor(deps.now() / 1e3) % 1e9 + 1;
     this.#nextOffer = this.#nextDraft;
     this.#stall = options.stall === void 0 ? void 0 : new StallTracker(options.stall);
+    this.#shell = new ShellCommands({
+      out: deps.out,
+      spawn: deps.shell,
+      now: /* @__PURE__ */ __name(() => deps.now(), "now"),
+      setTimer: /* @__PURE__ */ __name((ms, run5) => deps.setTimer(ms, run5), "setTimer"),
+      enqueue: /* @__PURE__ */ __name((step2) => this.#enqueue(step2), "enqueue"),
+      // To the session it ran in, at once: during a turn it joins it, as the owner's messages do.
+      deliver: /* @__PURE__ */ __name((text6) => this.#take(text6, void 0, { live: true }), "deliver"),
+      log: /* @__PURE__ */ __name((line) => deps.log(line), "log")
+    });
   }
   /**
    * What the previous run left (from the state file), before the first
@@ -54107,14 +54602,17 @@ var Conversation = class {
   /** The runner is stopping: nothing more goes to claude; what waits stays for the next run. */
   hold() {
     this.#holding = true;
+    this.#shell.killAll();
   }
   /**
    * A restart or stop of the runner is pending (docs/design/headless-runner.md#restarts-and-stops):
    * from now on no turn starts and nothing more goes to claude (what waits stays queued, in the
    * state file, for the next run), and the session's next main-thread tool call is held before
    * it runs. Once the session is at its edge, the turn's end or a held call with nothing else of
-   * the turn running, `onEdge` is told, and the caller ends claude there. A subagent's calls
-   * run on: the call that started it still runs.
+   * the turn running, and no background work running (commands and subagents run in the
+   * background end with claude: they are waited for, however long they take), `onEdge` is told,
+   * and the caller ends claude there. A subagent's calls run on: the call that started it still
+   * runs, or it runs in the background.
    */
   drain() {
     if (this.#draining) {
@@ -54122,7 +54620,7 @@ var Conversation = class {
     }
     this.#draining = true;
     this.#deps.log(
-      this.#session?.gatesTools === true ? "the runner restarts or stops: no new turn; ending claude at the turn's end or its next tool call" : "the runner restarts or stops: no new turn; ending claude at the turn's end"
+      this.#session?.gatesTools === true ? "the runner restarts or stops: no new turn; ending claude at the turn's end or its next tool call, once no background work runs" : "the runner restarts or stops: no new turn; ending claude at the turn's end, once no background work runs"
     );
     this.#checkEdge();
   }
@@ -54133,11 +54631,14 @@ var Conversation = class {
   /**
    * Where the session stands for a restart: `turn` when no turn runs and nothing waits for the
    * owner (or no claude runs), `tool` when a tool call is held and none of the turn's calls
-   * still runs, undefined while the turn goes on.
+   * still runs, undefined while the turn goes on or background work runs.
    */
   get edge() {
     if (this.#session === void 0) {
       return "turn";
+    }
+    if (this.#backgroundWork.size > 0) {
+      return void 0;
     }
     if (this.#held.length > 0) {
       return this.#running.size === 0 ? "tool" : void 0;
@@ -54206,7 +54707,7 @@ var Conversation = class {
    * know (they watch them only while they are on).
    */
   get backgroundRunning() {
-    return (this.#stall?.backgroundCount ?? 0) > 0;
+    return (this.#stall?.backgroundCount ?? 0) > 0 || this.#backgroundWork.size > 0;
   }
   /**
    * Writes Claude Code's `/recap` to claude for the session's brief (briefs.ts), when claude
@@ -54300,6 +54801,10 @@ var Conversation = class {
     const stoppedBackground = this.#background.map(({ line }) => line);
     this.#background = this.#cut === void 0 ? [] : this.#background.map(({ line }) => ({ line }));
     this.#tasks.clear();
+    this.#backgroundWork.clear();
+    this.#agentLines.clear();
+    this.#agentLabels.clear();
+    this.#agentCalls.clear();
     this.#offer = void 0;
     this.#inflight = void 0;
     this.#asks.dropAll();
@@ -54362,8 +54867,8 @@ var Conversation = class {
         this.#onModelSet(event);
         return;
       case "note":
-        if (event.task !== void 0) {
-          this.#onTask(event.task);
+        if (event.background !== void 0 || event.task !== void 0) {
+          this.#onBackground(event.background, event.task);
         }
         break;
       case "limits": {
@@ -54395,9 +54900,13 @@ var Conversation = class {
     }
     const agent = "agent" in event ? event.agent : void 0;
     this.#stall?.activity(this.#deps.now(), agent);
+    const turnOf = /* @__PURE__ */ __name(() => agent === void 0 ? this.#startTurn() : this.#turn, "turnOf");
     switch (event.type) {
       case "delta": {
-        const turn = this.#startTurn();
+        const turn = turnOf();
+        if (turn === void 0) {
+          return;
+        }
         if (agent === void 0 && event.text !== void 0 && !turn.muted) {
           turn.streamText += event.text;
           this.#scheduleDraft(turn);
@@ -54405,8 +54914,8 @@ var Conversation = class {
         return;
       }
       case "message": {
-        const turn = this.#startTurn();
-        if (agent === void 0) {
+        const turn = turnOf();
+        if (turn !== void 0 && agent === void 0) {
           turn.streamText = "";
         }
         return;
@@ -54424,23 +54933,27 @@ var Conversation = class {
         return;
       }
       case "text": {
-        const turn = this.#startTurn();
-        if (agent === void 0 && !turn.muted && event.text.trim() !== "") {
+        const turn = turnOf();
+        if (turn !== void 0 && agent === void 0 && !turn.muted && event.text.trim() !== "") {
           this.#sendText(event.text);
         }
         return;
       }
       case "tool":
-        this.#onTool(this.#startTurn(), event.call);
+        this.#onTool(event.call.agent === void 0 ? this.#startTurn() : this.#turn, event.call);
         return;
       case "taken":
         this.#onTaken(event.text);
         return;
       case "results": {
-        const turn = this.#startTurn();
+        const turn = turnOf();
+        for (const news of event.agents ?? []) {
+          this.#onAgentNews(news);
+        }
         for (const id of event.ids) {
+          this.#agentCalls.delete(id);
           this.#stall?.toolDone(this.#deps.now(), id);
-          if (agent === void 0) {
+          if (agent === void 0 && turn !== void 0) {
             this.#running.delete(id);
             const entry = agentEntry(turn, id);
             if (entry !== void 0) {
@@ -54502,6 +55015,9 @@ var Conversation = class {
    * a progress line, or one under a question or permission request.
    */
   onButtonPress(event) {
+    if (this.#shell.onPress(event.label)) {
+      return;
+    }
     const plan = /^(?:limit:(\d+):)?plan:([A-Za-z0-9][A-Za-z0-9_-]{0,63})$/.exec(event.label);
     if (plan !== null) {
       const name = plan[2] ?? "";
@@ -54620,6 +55136,16 @@ var Conversation = class {
       if (taken !== void 0) {
         return;
       }
+    }
+    const shell = message.command === void 0 && message.media === void 0 ? shellCommandOf(message.text) : void 0;
+    if (shell !== void 0) {
+      if (mayRunShell(message.from)) {
+        this.#shell.run(shell);
+      } else {
+        this.#deps.log("refused a shell command: not from the owner");
+        this.#notify(SHELL_REFUSED);
+      }
+      return;
     }
     if (message.command?.name.startsWith(HARNESS_PREFIX) === true) {
       this.#sessionCommand(message.command);
@@ -55207,6 +55733,10 @@ The session sees the change once its plugins are reloaded.` : text6,
       return;
     }
     if (!this.busy || this.#session === void 0) {
+      if (this.#session !== void 0 && this.#backgroundWork.size > 0) {
+        this.#stopBackground();
+        return;
+      }
       this.#enqueue(async () => {
         await this.#deps.out.send("Nothing is running.", { silent: true });
       });
@@ -55224,6 +55754,17 @@ The session sees the change once its plugins are reloaded.` : text6,
         `Stopping the current turn.${waiting > 0 ? ` ${waiting} message(s) still wait for it.` : ""}`,
         { silent: true }
       );
+    });
+  }
+  /**
+   * No turn runs, but background work does (a subagent, a command run in the background):
+   * claude's interrupt stops it, and no turn ends for it (no `result` comes).
+   */
+  #stopBackground() {
+    this.#deps.log("interrupting the background work (/stop)");
+    this.#session?.interrupt();
+    this.#enqueue(async () => {
+      await this.#deps.out.send("Stopping the background work.", { silent: true });
     });
   }
   #startTurn() {
@@ -55922,7 +56463,7 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       case "restart_runner":
         if (args.length > 0) {
           this.#notify(
-            "/restart_runner takes no arguments: it restarts the runner at every session's next edge (the end of its turn, or its next tool call)."
+            "/restart_runner takes no arguments: it restarts the runner at every session's next edge (the end of its turn, or its next tool call), once its background work ended."
           );
         } else {
           this.#restartRunner();
@@ -56048,7 +56589,7 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       return;
     }
     this.#notify(
-      answer === "now" ? "\u21BB Restarting the runner." : answer === "later" ? "\u21BB Restarting the runner at every session's next edge: the end of its turn, or its next tool call, which runs after the restart." : "The runner is stopping already."
+      answer === "now" ? "\u21BB Restarting the runner." : answer === "later" ? "\u21BB Restarting the runner at every session's next edge: the end of its turn, or its next tool call, which runs after the restart; background work runs to its end first." : "The runner is stopping already."
     );
   }
   /** `/restart_session`: claude starts again, resumed, at the end of the turn. */
@@ -56394,14 +56935,19 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       if (task.toolUseId !== void 0) {
         this.#tasks.set(task.id, task.toolUseId);
       }
+      if (task.background === true) {
+        this.#backgroundWork.add(task.id);
+      }
       return;
     }
+    this.#backgroundWork.delete(task.id);
     const call = task.toolUseId ?? this.#tasks.get(task.id);
     this.#tasks.delete(task.id);
     if (call === void 0) {
       return;
     }
     this.#stall?.backgroundGone(`bg:${call}`);
+    this.#stall?.agentGone(call);
     const left = this.#background.filter((entry) => entry.id !== call);
     if (left.length !== this.#background.length) {
       this.#background = left;
@@ -56409,12 +56955,84 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
     }
   }
   /**
+   * A call's line for the progress, with what the runner knows of subagents: an Agent call's is
+   * kept for its subagent; a message to a subagent by its id names it; a subagent's first call
+   * seen names the subagent, by what the runner knows of it or by its own record.
+   */
+  #titleOf(call) {
+    if (call.pace === "agent" && call.id !== void 0 && call.agent === void 0) {
+      this.#agentLines.set(call.id, call.title);
+      this.#agentCalls.set(call.id, call.agentName ?? call.title.replace(/^🤖 /, ""));
+      return call.title;
+    }
+    if (call.to !== void 0) {
+      if (call.id !== void 0) {
+        this.#agentCalls.set(call.id, void 0);
+      }
+      const label = this.#agentLabels.get(call.to);
+      return label === void 0 ? call.title : `\u2709\uFE0F ${label}`;
+    }
+    const parent = call.agent;
+    if (parent !== void 0 && !this.#agentLines.has(parent)) {
+      const subagent = call.subagent;
+      const known3 = subagent === void 0 ? void 0 : this.#agentLines.get(subagent.id);
+      const line = known3 ?? subagent?.title;
+      if (line !== void 0) {
+        this.#agentLines.set(parent, line);
+      }
+    }
+    return call.title;
+  }
+  /** A result named a subagent: its id is tied to the line and label its call gave it. */
+  #onAgentNews(news) {
+    if (!this.#agentCalls.has(news.call)) {
+      return;
+    }
+    const label = this.#agentCalls.get(news.call);
+    const line = this.#agentLines.get(news.call);
+    if (line !== void 0) {
+      this.#agentLines.set(news.id, line);
+    }
+    const name = news.name ?? label;
+    if (name !== void 0) {
+      this.#agentLabels.set(news.id, name);
+      if (!this.#agentLines.has(news.id)) {
+        this.#agentLines.set(news.id, `\u{1F916} ${name}`);
+      }
+    }
+  }
+  /**
+   * The harness's background work changed: its whole list of the tasks that run now (`list`),
+   * a task's start or end (`task`), or both. A restart waiting for it may go once none runs.
+   */
+  #onBackground(list5, task) {
+    const before = this.#backgroundWork.size;
+    if (list5 !== void 0) {
+      this.#backgroundWork.clear();
+      for (const id of list5) {
+        this.#backgroundWork.add(id);
+      }
+    }
+    if (task !== void 0) {
+      this.#onTask(task);
+    }
+    const after = this.#backgroundWork.size;
+    if (after > 0 && before === 0) {
+      this.#deps.debug("background work runs");
+      this.#armStall();
+    } else if (after === 0 && before > 0) {
+      this.#deps.debug("no background work runs");
+      this.#checkEdge();
+    }
+  }
+  /**
    * One tool call. A main-thread call is a line of the turn's list (an Agent
    * or Task call: its subagent's line); a subagent's own call counts under
-   * its subagent's line.
+   * its subagent's line. A subagent run in the background calls tools between turns too
+   * (`turn` none): they are watched, and no turn's.
    */
   #onTool(turn, call) {
-    const line = call.title;
+    const line = this.#titleOf(call);
     const parent = call.agent;
     if (call.background) {
       this.#background = [
@@ -56423,10 +57041,12 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       ].slice(-MAX_BACKGROUND);
       this.#save();
     }
-    turn.tools += 1;
-    turn.latest = line;
-    turn.latestAgent = void 0;
-    if (call.id !== void 0 && !turn.muted) {
+    if (turn !== void 0) {
+      turn.tools += 1;
+      turn.latest = line;
+      turn.latestAgent = void 0;
+    }
+    if (call.id !== void 0 && turn?.muted !== true) {
       this.#stall?.toolStarted(this.#deps.now(), {
         id: call.id,
         name: call.name,
@@ -56438,6 +57058,9 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       });
       this.#armStall();
     }
+    if (turn === void 0) {
+      return;
+    }
     if (parent === void 0) {
       if (call.pace === "agent" && call.id !== void 0) {
         turn.entries.push({ kind: "agent", id: call.id, line, tools: 0, done: false });
@@ -56447,7 +57070,13 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
     } else {
       let agent = agentEntry(turn, parent);
       if (agent === void 0) {
-        agent = { kind: "agent", id: parent, line: "\u{1F916} an agent", tools: 0, done: false };
+        agent = {
+          kind: "agent",
+          id: parent,
+          line: this.#agentLines.get(parent) ?? "\u{1F916} an agent",
+          tools: 0,
+          done: false
+        };
         turn.entries.push(agent);
       }
       agent.tools += 1;
@@ -56593,7 +57222,7 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
     if (this.#stall === void 0 || this.#stallTimer !== void 0) {
       return;
     }
-    if (!this.#stall.watching(this.busy)) {
+    if (!this.#stall.watching(this.busy, this.#backgroundWork.size > 0)) {
       return;
     }
     this.#stallTimer = this.#deps.setTimer(STALL_CHECK_MS, () => {
@@ -56615,8 +57244,13 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
     const now = this.#deps.now();
     const turn = this.#turn;
     const running = turn !== void 0 && !turn.muted || turn === void 0 && this.#submitted && !this.#muteNext;
-    const { started, ended } = tracker.check(now, running && !this.#asks.waiting);
-    const over = !running && turn === void 0 && !this.#submitted;
+    const background = this.#backgroundWork.size > 0;
+    const { started, ended } = tracker.check(
+      now,
+      running && !this.#asks.waiting,
+      background && !this.#asks.waiting
+    );
+    const over = !running && turn === void 0 && !this.#submitted && !background;
     for (const stall of ended) {
       this.#endStallNotice(stall, over ? "; the turn ended." : void 0);
     }
@@ -56747,6 +57381,11 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       notice.acted = true;
       this.#stallNotices.delete(n);
       if (this.#turn === void 0 && !this.#submitted) {
+        if (this.#backgroundWork.size > 0 && this.#session !== void 0) {
+          this.#editNotice(notice, "\u23F9 Stopping the background work.");
+          this.#stopBackground();
+          return;
+        }
         this.#editNotice(
           notice,
           stallTextWith(stall, this.#deps.now(), "; the turn already ended.")
@@ -57307,7 +57946,7 @@ var Edges = class {
 };
 
 // src/runner/envoy.ts
-import { spawn as spawn5 } from "node:child_process";
+import { spawn as spawn6 } from "node:child_process";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function envoyScript() {
   return fileURLToPath3(new URL("./envoy.mjs", import.meta.url));
@@ -57315,7 +57954,7 @@ function envoyScript() {
 __name(envoyScript, "envoyScript");
 function runEnvoyCommand(args, options = {}) {
   return new Promise((resolve) => {
-    const child = spawn5(process.execPath, ["--no-deprecation", envoyScript(), ...args], {
+    const child = spawn6(process.execPath, ["--no-deprecation", envoyScript(), ...args], {
       stdio: options.quiet === true ? ["ignore", "ignore", "pipe"] : "inherit",
       env: { ...process.env, ...traceContextEnv(options.trace) }
     });
@@ -58167,6 +58806,33 @@ async function cleanLeftover(deps, control) {
 }
 __name(cleanLeftover, "cleanLeftover");
 
+// src/shared/contents.ts
+var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+async function uploadBytes(connection, sessionId, name, data) {
+  if (data.length === 0) {
+    throw new Error(`${name} is empty`);
+  }
+  if (data.length > MAX_UPLOAD_BYTES) {
+    throw new Error(`${name} is larger than 50 MB, which Telegram accepts at most from bots`);
+  }
+  let upload;
+  for (let offset = 0; offset < data.length; offset += TRANSFER_CHUNK_BYTES) {
+    const reply = await connection.request({
+      type: "upload",
+      sessionId,
+      data: data.subarray(offset, offset + TRANSFER_CHUNK_BYTES).toString("base64"),
+      ...upload === void 0 ? { name } : { upload }
+    });
+    if (reply.transfer === void 0) {
+      throw new Error("the switchboard did not take the upload");
+    }
+    upload = reply.transfer.id;
+  }
+  return upload;
+}
+__name(uploadBytes, "uploadBytes");
+var MAX_APP_CONTENTS_BYTES = 100 * 1024 * 1024;
+
 // src/runner/link.ts
 function formatOf(options) {
   return options.html === true ? "html" : options.markdown === true ? "markdown" : void 0;
@@ -58690,6 +59356,39 @@ var SwitchboardLink = class {
         return void 0;
       }
     }
+  }
+  /**
+   * Sends a text file to every terminal (a shell command's whole output, shell.ts), as contents,
+   * so it works where the switchboard can't read the runner's files; resolves whether one took it.
+   */
+  async sendFile(name, data, caption) {
+    const sent = await Promise.all(
+      this.#terminals.map(async (t) => {
+        const hosted = await this.#ready(t);
+        if (hosted === void 0) {
+          return false;
+        }
+        try {
+          const upload = await uploadBytes(hosted.connection, hosted.sessionId, name, data);
+          await hosted.connection.request({
+            type: "send-media",
+            sessionId: hosted.sessionId,
+            files: [{ upload, kind: "document" }],
+            caption,
+            chatId: hosted.place.chatId,
+            ...hosted.place.threadId !== void 0 && { threadId: hosted.place.threadId },
+            silent: true
+          });
+          return true;
+        } catch (error) {
+          this.#deps.log(
+            `sending a file to the owner${this.#of(t)} failed: ${error.message}`
+          );
+          return false;
+        }
+      })
+    );
+    return sent.some(Boolean);
   }
   /** The owner's message waits for the running turn: the switchboard marks it (#214). */
   async queueHold(ref) {
@@ -59420,7 +60119,7 @@ var ModelCalls = class {
       if (signal.aborted) {
         throw signal.reason;
       }
-      const upload = await uploadBytes(
+      const upload = await uploadBytes2(
         { send, sessionId: link2.sessionId },
         image.bytes,
         `${event.call}-${n + 1}.${mimeExtension(image.mime)}`
@@ -59517,7 +60216,7 @@ async function fetchBytes(link2, transfer, signal) {
   }
 }
 __name(fetchBytes, "fetchBytes");
-async function uploadBytes(link2, bytes, name) {
+async function uploadBytes2(link2, bytes, name) {
   let upload;
   let offset = 0;
   do {
@@ -59536,7 +60235,7 @@ async function uploadBytes(link2, bytes, name) {
   } while (offset < bytes.length);
   return upload;
 }
-__name(uploadBytes, "uploadBytes");
+__name(uploadBytes2, "uploadBytes");
 
 // src/runner/model-capabilities.ts
 var ModelCapabilities = class {
@@ -60385,7 +61084,7 @@ var GithubWorktrees = class {
   async #branchWorktree(branch) {
     return (await this.#worktrees()).find((entry) => entry.branch === branch);
   }
-  async prepare(spec, spawn7) {
+  async prepare(spec, spawn8) {
     const wanted = parseWorktreeSpec(spec);
     const top = await this.#top();
     if (top === void 0) {
@@ -60405,10 +61104,10 @@ var GithubWorktrees = class {
         }
       };
     }
-    if (!plainAbsolute(spawn7.root)) {
+    if (!plainAbsolute(spawn8.root)) {
       throw new Error("the spawn root must be an absolute path");
     }
-    const dir = path31.join(spawn7.root, spawn7.name);
+    const dir = path31.join(spawn8.root, spawn8.name);
     if (await exists(dir)) {
       throw new Error(`${dir} is there already; pick another name`);
     }
@@ -62408,7 +63107,7 @@ var import_grammy = __toESM(require_mod2(), 1);
 
 // src/switchboard/media.ts
 var MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
-var MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+var MAX_UPLOAD_BYTES2 = 50 * 1024 * 1024;
 
 // src/switchboard/health.ts
 var LONG_POLL_SECONDS = 30;
@@ -63407,13 +64106,13 @@ function switchboardCommand(bot, script = switchboardScript()) {
 }
 __name(switchboardCommand, "switchboardCommand");
 function runSwitchboard(bot, deps = {}) {
-  const spawn7 = deps.spawn ?? ((command4, args2, env) => nodeSpawn2(command4, args2, { stdio: "inherit", env }));
+  const spawn8 = deps.spawn ?? ((command4, args2, env) => nodeSpawn2(command4, args2, { stdio: "inherit", env }));
   const signals = deps.signals ?? process;
   const err = deps.err ?? ((line) => process.stderr.write(`${line}
 `));
   const [command3, ...args] = switchboardCommand(bot);
   return new Promise((resolve) => {
-    const child = spawn7(command3, args, switchboardEnv(process.env));
+    const child = spawn8(command3, args, switchboardEnv(process.env));
     const forward = /* @__PURE__ */ __name((signal) => {
       child.kill(signal);
     }, "forward");
@@ -63553,7 +64252,7 @@ var RunnerRestart = class {
       return "now";
     }
     this.#deps.log(
-      `${by} asked for a restart: at every session's edge (its turn's end or its next tool call)`
+      `${by} asked for a restart: at every session's edge (its turn's end or its next tool call, once its background work ended)`
     );
     return "later";
   }
@@ -63624,7 +64323,7 @@ function spawnClaude(request) {
   for (const [name, value] of Object.entries(request.secretEnv ?? {})) {
     env[name] = value.reveal();
   }
-  const child = spawn6(command3, args, { cwd: request.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn7(command3, args, { cwd: request.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   const exited = new Promise((resolve) => {
     child.once("error", (error) => {
       log(`could not start ${command3}: ${error.message}`);
@@ -63802,7 +64501,7 @@ async function restartOn(root) {
       log(`could not run ${entry} in place: ${error.message}; running it as a child`);
     }
   }
-  const child = spawn6(node, args, { env, stdio: "inherit" });
+  const child = spawn7(node, args, { env, stdio: "inherit" });
   const pass = /* @__PURE__ */ __name((signal) => () => child.kill(signal), "pass");
   process.on("SIGTERM", pass("SIGTERM"));
   process.on("SIGINT", pass("SIGINT"));
@@ -64087,7 +64786,7 @@ async function runRunner(run5) {
       return;
     }
     log(
-      `${name2}: stopping at every session's edge (its turn's end or its next tool call), within ${Math.round(stopTimeoutMs / 1e3)} s`
+      `${name2}: stopping at every session's edge (its turn's end or its next tool call, once its background work ended), within ${Math.round(stopTimeoutMs / 1e3)} s`
     );
     stopAsked = true;
     edges.stop(stopTimeoutMs, () => controller.abort());
@@ -64331,17 +65030,17 @@ async function runRunner(run5) {
     ...defaultModel !== void 0 && { defaultModel },
     defaultProvider: ownProvider,
     // Its record goes and its claude ends; its folder stays, for /spawn clean when the runner made it.
-    end: /* @__PURE__ */ __name(async (spawn7) => {
-      const record6 = records.find((candidate) => candidate.name === spawn7);
+    end: /* @__PURE__ */ __name(async (spawn8) => {
+      const record6 = records.find((candidate) => candidate.name === spawn8);
       if (record6 === void 0) {
-        throw new Error(`this runner has no spawn ${spawn7}`);
+        throw new Error(`this runner has no spawn ${spawn8}`);
       }
       records = records.filter((candidate) => candidate !== record6);
       await keepRecords();
       await leave(record6);
-      const running = sessions.get(spawn7);
+      const running = sessions.get(spawn8);
       const removeState = /* @__PURE__ */ __name(async () => {
-        spawnStates.delete(spawn7);
+        spawnStates.delete(spawn8);
         await removeSpawnState(record6.cwd, record6.name);
       }, "removeState");
       if (running === void 0) {
@@ -64350,16 +65049,16 @@ async function runRunner(run5) {
         running.end();
         void running.done.then(removeState);
       }
-      log(`the owner ended spawn ${spawn7}; its folder ${record6.cwd} stays`);
+      log(`the owner ended spawn ${spawn8}; its folder ${record6.cwd} stays`);
       return record6.spawnId;
     }, "end"),
-    revive: /* @__PURE__ */ __name(async (spawn7) => {
-      const record6 = records.find((candidate) => candidate.name === spawn7);
-      if (record6 === void 0 || sessions.has(spawn7)) {
+    revive: /* @__PURE__ */ __name(async (spawn8) => {
+      const record6 = records.find((candidate) => candidate.name === spawn8);
+      if (record6 === void 0 || sessions.has(spawn8)) {
         return;
       }
       await startSpawn(record6);
-      log(`the owner started spawn ${spawn7} again`);
+      log(`the owner started spawn ${spawn8} again`);
     }, "revive"),
     clean: /* @__PURE__ */ __name((control) => cleanLeftover(leftoverDeps, control), "clean"),
     log
@@ -64818,17 +65517,17 @@ async function runSandbox(run5, config) {
         }, "remove")
       },
       git: /* @__PURE__ */ __name((args, options) => new Promise((resolve) => {
-        const child = spawn6("git", args, {
+        const child = spawn7("git", args, {
           cwd: options.cwd,
           env: { ...process.env, ...options.env },
           stdio: ["ignore", "pipe", "pipe"]
         });
         let output = "";
-        const keep = /* @__PURE__ */ __name((chunk) => {
+        const keep2 = /* @__PURE__ */ __name((chunk) => {
           output = (output + chunk.toString("utf8")).slice(-8192);
         }, "keep");
-        child.stdout.on("data", keep);
-        child.stderr.on("data", keep);
+        child.stdout.on("data", keep2);
+        child.stderr.on("data", keep2);
         child.once("error", (error) => resolve({ code: 127, output: error.message }));
         child.once("close", (code2) => resolve({ code: code2 ?? 1, output }));
       }), "git"),
@@ -65030,6 +65729,21 @@ function startSession(common, spec) {
       ...adapter.processes !== void 0 && { processes: adapter.processes() },
       cancelJob: /* @__PURE__ */ __name((job) => Promise.resolve(common.modelCalls.cancel(job)), "cancelJob"),
       plugins: pluginCli(common.claude, spec.cwd, spec.env),
+      // The owner's `!` commands: in the session's folder, with the environment its harness
+      // gets (the plan's token aside, which is the harness's alone), through its SHELL.
+      shell: spawnShell({
+        shell: common.shell ?? process.env.SHELL ?? "/bin/sh",
+        cwd: spec.cwd,
+        env: shellEnv(process.env, {
+          ...spec.env,
+          ...spec.ownEnv,
+          [SPAWN_ID_ENV]: spec.ownEnv?.[SPAWN_ID_ENV] ?? spec.env?.[SPAWN_ID_ENV],
+          ...common.shell !== void 0 && { SHELL: common.shell },
+          ...common.bot !== void 0 && { TELECLAUDE_BOT: common.bot },
+          TELECLAUDE_NAME: spec.name,
+          TELECLAUDE_RUNNER: "1"
+        })
+      }),
       ...readBudget !== void 0 && { readBudget },
       ...readLimits !== void 0 && { readLimits },
       ...onPlans && spec.plans !== void 0 && plan !== void 0 && {
@@ -65586,7 +66300,7 @@ function serviceDeps() {
       await mkdir12(path40.dirname(log2), { recursive: true });
       const handle = await open9(log2, "a");
       try {
-        const child = spawn6(process.execPath, [fileURLToPath4(import.meta.url), ...args], {
+        const child = spawn7(process.execPath, [fileURLToPath4(import.meta.url), ...args], {
           detached: true,
           stdio: ["ignore", handle.fd, handle.fd],
           env: process.env
@@ -65726,7 +66440,7 @@ async function setupDeps(tracer) {
     plugins: pluginCli(claude ?? "claude", base.cwd, void 0),
     isTrusted: /* @__PURE__ */ __name((dir) => claudeTrusts(dir, home, process.env), "isTrusted"),
     openClaude: /* @__PURE__ */ __name((dir) => new Promise((resolve) => {
-      const child = spawn6(claude ?? "claude", [], { cwd: dir, stdio: "inherit" });
+      const child = spawn7(claude ?? "claude", [], { cwd: dir, stdio: "inherit" });
       child.on("error", () => resolve(127));
       child.on("exit", (code) => resolve(code ?? 1));
     }), "openClaude"),

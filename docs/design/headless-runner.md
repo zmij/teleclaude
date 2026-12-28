@@ -119,6 +119,7 @@ owner's private chat becomes the session's terminal:
 | owner's `/stop`                      | interrupt the turn                                                                                      |
 | owner's harness commands             | `/reload_plugins`, `/reload_skills` to claude; `/plugin` run by the runner ([below](#harness-commands)) |
 | owner's `/h_<name>`                  | Claude Code's command or skill `/<name>` to claude ([below](#harness-commands))                         |
+| owner's `!<command>`                 | run by the runner in the session's folder; recorded for claude ([below](#shell-commands))               |
 
 **How it is built** (phase 2, first part). The runner links to the bot's switchboard as a client of
 its own and sends `runner` with the session's id once claude reports it. From then on, while that
@@ -236,7 +237,16 @@ arguments, never output.
 With `line`, the first line shows the latest call and how many others came ("⚙️ ▶️ Run tests + 3
 tools"). From the second call on, every call is listed under it in an expandable quote (Telegram's
 `<blockquote expandable>`), the last 40 with "… N earlier" above them. A subagent is one line of
-that list, "🤖 its description · N tools"; while it is the only subagent running, its own latest
+that list, "🤖 its description · N tools", led by the Agent call's `name` when it gives one and by
+its `subagent_type` unless that is `general-purpose` ("🤖 researcher (Explore): Survey the docs");
+a SendMessage is "✉️ its recipient". The runner keeps each subagent's line for as long as claude
+runs, by the Agent call that started it and by its id (the Agent result's "agentId: …", and a
+SendMessage result's `resumedAgentId` with its `pin`'s name): a subagent continued in a later turn
+writes under the `parent_tool_use_id` of the Agent call that first started it (measured with
+Claude Code 2.1.341; its task's notes carry the SendMessage's id instead), so its line keeps its
+name, and a message to it by id names it. One the runner never saw start is named from its own
+records (`subagent_type`, `task_description`), and "🤖 an agent" only with neither. While it is
+the only subagent running, its own latest
 call shows on the first line ("🤖 Find the formatter › 📖 format.ts"). "Latest" means the latest
 started: the runner reads subagents' results only, to know which are done. At the end the first
 line becomes the summary ("✓ 3 tools · 13 s", or the stop or error status) and the list stays as
@@ -300,14 +310,25 @@ LLM turns are seconds to minutes between tool calls, not tens of minutes, so the
    exactly there. It is not a cut turn: no "go on?" offer, and the turn's progress line ends
    "↻ paused for a restart of the runner: goes on after it". The held call travels in the state
    file as the first message of the queue, ahead of the owner's, and goes to claude by itself once
-   it is up. Background commands and agents that stopped with claude are named in that message, as
-   when a cut turn goes on.
+   it is up. Background work a stop's timeout cut is named in that message, as when a cut turn
+   goes on.
 3. **A turn that ends before another tool call** is the edge itself: claude's input closes at the
    turn's end, as it did before.
-4. **Every session stops at its own edge**, and the runner restarts (or exits) once all have. A
+4. **Background work holds the edge.** While a command run in the background, a background agent
+   or a monitor still runs (the session's own, or its subagents'), the session is not at its edge,
+   at a turn's end or at a held call alike: those end with claude. The runner reads what runs from
+   Claude Code's `background_tasks_changed` (the whole list, each time it changes; a
+   `task_notification` or a `task_updated` to an end state takes a task off it), and the edge
+   comes once the list is empty. Meanwhile no turn starts and the owner's messages wait, as above;
+   a background agent's own tool calls run (they are never held). A restart waits for it as long as
+   it takes; a stop's timeout cuts it, as it cuts a turn. When the last task ends claude usually
+   starts a turn of its own on its notice: claude finishes that turn after its input closes
+   (measured with Claude Code 2.1.341: on end of input it waits for its background tasks and runs
+   their notices before it exits), within the stop timeout the supervisor gives a closed input.
+5. **Every session stops at its own edge**, and the runner restarts (or exits) once all have. A
    session whose claude isn't running (stopped by the owner, waiting out a back-off) is at its
    edge already; its claude isn't started again in this run.
-5. **A stop is bounded by the stop timeout** (`--stop-timeout`, 60 s by default). When it passes
+6. **A stop is bounded by the stop timeout** (`--stop-timeout`, 60 s by default). When it passes
    with a session still short of its edge (a single long tool call, a question waiting for the
    owner), claude is ended and the turn is cut as before: the owner is offered to go on with it
    at the next start. The log says which happened: "every session stopped at its edge: no turn was
@@ -318,11 +339,20 @@ LLM turns are seconds to minutes between tool calls, not tens of minutes, so the
 
 What still keeps a session from its edge is what kept it from being idle before: a turn that runs,
 a question or permission request waiting for the owner, a wait to go on after an API error, a
-usage-limit pause. An undecided cut-turn offer no longer does: it is in the state file, and the
-next run asks again. **Background work** (`run_in_background` commands, background agents, which
-outlive the turn that started them) doesn't hold a restart back either, as before: it stops with
-claude. After a held call its lines are named to the session to start again what it still needs;
-after a restart at a turn's end they are forgotten, as when claude exits with no turn cut.
+usage-limit pause, and now background work (4 above). An undecided cut-turn offer no longer
+does: it is in the state file, and the next run asks again. Background work a stop's timeout cut is
+named to the session after a held call, to start again what it still needs; after a restart at a
+turn's end it is forgotten, as when claude exits with no turn cut.
+
+**Background agents hold no turn.** A subagent run in the background (`run_in_background` on the
+Agent call, or one continued with SendMessage) goes on after the main thread's `result`: its
+messages and tool calls come with its `parent_tool_use_id`, between turns. They are part of the
+turn that runs, if one does, and start none: no `result` ever comes for them, so a turn opened on
+them would hold the session (and the owner's queue) until the next turn of claude's own ended it,
+and for good once an interrupt stopped the subagent and no such turn came. The owner's next message
+goes to claude at once, as when nothing runs. `/stop` (or a stall notice's ⏹) with no turn running
+but background work running interrupts claude, which stops its background tasks (measured:
+`task_updated` to `killed` for each, then the interrupt's answer, and no `result`).
 
 **How a tool call is held.** Claude Code: the runner registers a PreToolUse hook with the stream-json
 `initialize` request (`hooks: {PreToolUse: [{matcher: ".*", hookCallbackIds: ["teleclaude-gate"]}]}`;
@@ -385,6 +415,9 @@ while a turn runs the runner looks at:
   counts as that call's stall.
 - **A background command** (Bash with `run_in_background`), between turns too: after
   `background` (default 30 m) the runner checks whether it still runs.
+- **A background agent**, between turns too, while Claude Code says background work runs: its
+  tool calls and its silence as a subagent's; the main thread's own silence between turns is no
+  stall. Its notice's ⏹ stops the background work when no turn runs.
 - **A model call** the runner makes for a switchboard (a picture for any session or app of the
   bot), between turns too: aged as a tool call, after `tool`, until its answer is out; its notice,
   in the topic of the session whose link carried the call, offers **✖ Cancel**, which ends the
@@ -660,6 +693,42 @@ but the `/h_` commands below, which are Claude Code's own commands and the sessi
   runners, each name once, in the order they linked. Telegram's menu holds 100 commands: what
   doesn't fit is cut from the end, so the last `h_` commands go first, a backstop now that the list is curated (`runnerMenu` in
   `src/switchboard/app.ts`). They leave the menu with their runner.
+
+## Shell commands
+
+Claude Code's interactive `!` (bash mode), in a runner session's chat (`src/runner/shell.ts`).
+The owner's message that starts with `!` (no command, no media) is a shell command; the runner
+runs it itself, never the model:
+
+- **Where and how:** `$SHELL -c <text>` (the runner's `--shell`, else its own `SHELL`, else
+  `/bin/sh`), the text as the single argument after `-c`, never put into another command line. It
+  runs in the session's folder, with the environment the session's harness gets (the runner's own,
+  the session's variables on top, `TELECLAUDE_*` as the supervisor sets them; a custody plan's
+  token stays the harness's alone), stdin closed, in a process group of its own. The same for
+  Claude Code and Codex sessions.
+- **Owner only:** `mayRunShell` (the access the switchboard reports with the message is `owner`),
+  the one check to widen later. Anyone else's `!` is answered "Only the bot's owner may run shell
+  commands here." and nothing runs; the log says a command was refused, never which.
+- **Beside the turns:** it runs while a turn runs, like a second terminal, and starts no turn.
+  Its message (silent) shows it running, its latest output's tail refreshed every 3 s, with ⏹ Kill
+  (owner-only, as every runner button): SIGTERM to its group, pressed again SIGKILL. No time limit.
+  A stop or restart of the runner (`hold`) kills those still running.
+- **Its output:** the message becomes the output (terminal escapes stripped) in a `<pre>` block
+  with the exit code (or the signal) and how long it ran. Past 3500 characters the message shows
+  the tail and the whole output goes as a document (uploaded as contents, so it works where the
+  switchboard can't read the runner's files), up to Telegram's 50 MB.
+- **To the session**, once it ends: the command and its output go to the session it ran in as a
+  message of their own, queued like the owner's (joining a running turn), in a
+  `<teleclaude-shell ended="…" took-ms="…">` envelope holding Claude Code's record of a `!`:
+  `<bash-input>…</bash-input>` and `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>`
+  (each stream's first 30000 characters, Claude Code's own default; a non-zero exit or a kill is
+  added to stderr). The envelope tells the model the owner already saw the output.
+- **The log** has a line that a command started and how it ended (exit, duration), never its text
+  or output.
+- **Sandboxes:** a sandbox runner's sessions (docs/design/sandboxes.md) have no runner terminal:
+  their messages reach them through the plugin, so `!` there is an ordinary message for the
+  session, not run by the runner. A Codex session's own sandbox (`workspace-write`) binds the
+  model's commands, not the owner's, as with Codex's and Claude Code's own `!`.
 
 ## Session control
 
