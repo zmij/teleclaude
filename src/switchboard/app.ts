@@ -51,7 +51,7 @@ import {
   loadConfig,
   managedBotsPath,
   parseLazyBackfill,
-  type Secret,
+  Secret,
   type StrangersConfig,
   strangerRules,
 } from "../shared/config.js";
@@ -292,6 +292,7 @@ import {
   type TelegramPort,
   type WebhookUpdate,
 } from "./telegram.js";
+import { TelegramLogin } from "./telegram-login.js";
 import {
   newWebhookSecret,
   parseWebhookInfo,
@@ -7066,6 +7067,19 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         });
       },
       checkInitData: (raw, now) => checkInitData(raw, appsKey, now),
+      ...(bot.apps.telegramLogin !== undefined && {
+        // "Log In with Telegram" (#289): the bot's id is the client id; the
+        // secret is read from its file when a sign-in needs it, never logged.
+        telegramLogin: new TelegramLogin({
+          clientId: String(identity.id),
+          clientSecret: (
+            (file) => async () =>
+              new Secret((await readFile(file, "utf8")).trim())
+          )(bot.apps.telegramLogin.clientSecretFile),
+          redirectUri: `${bot.apps.publicUrl}/_tc/auth/telegram/callback`,
+          now,
+        }),
+      }),
       tokenKey: appTokenKey(bot.token),
       extensionRoutes: {
         types: () => extensions.knownRouteTypes(),

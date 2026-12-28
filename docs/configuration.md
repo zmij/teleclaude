@@ -836,6 +836,8 @@ telegram:
         admissions-per-minute: 60 # optional: tickets per person per app a minute
         app-bytes-per-second: 16MiB # optional: what the relay delivers for one app (a delivery counts at least 2KiB)
         bot-bytes-per-second: 64MiB # optional: and for the whole bot
+      telegram-login: # optional: "Log In with Telegram" on the apps' pages, Telegram's OpenID Connect flow (docs/apps.md#log-in-with-telegram); absent, people get in by entry links and Mini App launches only
+        client-secret-file: ~/.config/teleclaude/telegram-login-secret # the Client Secret BotFather's Login Widget shows, chmod 600; read at each sign-in, never logged
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), any, public or {users, dm, group, app, chats}
         # optional on a permanent app, to serve a folder (an example clone, say) without editing it

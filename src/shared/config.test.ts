@@ -3074,3 +3074,45 @@ ${body}`;
     expect(updates.bots.get("alpha_bot")?.telegram).toEqual({ updates: "poll" });
   });
 });
+
+describe("apps.telegram-login", () => {
+  const bot = (login: string): string => `
+telegram:
+  alpha_bot:
+    api-key: "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    owner-id: 1001
+    webhooks: { listen: 127.0.0.1:8470, base-path: /tlc }
+    apps:
+      public-url: https://wip.example.test/tlc
+${login}`;
+  const refusal = (body: string): string => {
+    try {
+      return parseConfig(bot(body)).invalidBots?.get("alpha_bot") ?? "";
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  it("takes the client secret's file; absent, no Telegram sign-in", () => {
+    expect(parseConfig(bot("")).bots.get("alpha_bot")?.apps?.telegramLogin).toBeUndefined();
+    const config = parseConfig(bot("      telegram-login: { client-secret-file: /etc/tc/secret }"));
+    expect(config.bots.get("alpha_bot")?.apps?.telegramLogin).toEqual({
+      clientSecretFile: "/etc/tc/secret",
+    });
+  });
+
+  it("refuses a missing file, a relative one and unknown keys", () => {
+    expect(refusal("      telegram-login: {}")).toMatch(
+      /telegram-login\.client-secret-file must be a path/,
+    );
+    expect(refusal("      telegram-login: { client-secret-file: secret }")).toMatch(
+      /must be absolute or start with ~\//,
+    );
+    const unknown = parseConfig(
+      bot("      telegram-login: { client-secret-file: /s, client-id: 1 }"),
+    );
+    expect(warningsFor(unknown).join("\n")).toContain(
+      'telegram-login: ignored unknown key "client-id"',
+    );
+  });
+});

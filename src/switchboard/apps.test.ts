@@ -5,9 +5,10 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type GithubExtensionOptions, githubExtension } from "../../extensions/github/index.js";
 import { FakeGithub } from "../../test/fixtures/fake-github.js";
+import { FakeTelegramLogin } from "../../test/fixtures/fake-telegram-login.js";
 import type {
   AppPageDefinition,
   AppRouteRequest,
@@ -19,6 +20,7 @@ import {
   type AppsConfig,
   DAY_MS,
   DEFAULT_RELAY_LIMITS,
+  parseAppSpec,
   parseAppsAction,
 } from "../shared/apps.js";
 import { parseConfig, Secret } from "../shared/config.js";
@@ -30,6 +32,7 @@ import { SDK_JS } from "./app-sdk.js";
 import type { AppRecord } from "./app-store.js";
 import { AppsHttp } from "./apps-http.js";
 import {
+  type AppsDeps,
   AppsError,
   AppsService,
   type ExtensionRoutes,
@@ -41,6 +44,7 @@ import { type BundledManifest, ExtensionHost } from "./extensions.js";
 import { checkInitData, webAppKey } from "./init-data.js";
 import { route } from "./routing.js";
 import { MessageStore } from "./store.js";
+import { TelegramLogin } from "./telegram-login.js";
 import { WebhookServer } from "./webhook-server.js";
 
 const OWNER = 41;
@@ -121,6 +125,7 @@ async function harness(
   config: Partial<AppsConfig> = {},
   github?: GithubOn,
   routes?: ExtensionRoutes,
+  deps: Partial<Pick<AppsDeps, "telegramLogin">> = {},
 ): Promise<Harness> {
   const root = await mkdtemp(path.join(tmpdir(), "apps-"));
   const store = MessageStore.open(path.join(root, "bot.sqlite"));
@@ -253,6 +258,7 @@ async function harness(
     checkInitData: (data, now) => checkInitData(data, KEY, now),
     extensionRoutes,
     files: new AppFiles(store.appFiles, path.join(root, "apps-files"), () => clock.now),
+    ...deps,
   });
   await service.start();
   const http = new AppsHttp(service);
@@ -3819,5 +3825,350 @@ describe("routing an app command", () => {
       new Map([["cats", { description: "Cats", app: "cats" }]]),
     );
     expect(decision).toEqual({ action: "respond", app: "cats" });
+  });
+});
+
+describe("Log In with Telegram", () => {
+  let telegram: FakeTelegramLogin;
+
+  async function withLogin(): Promise<void> {
+    telegram = new FakeTelegramLogin("123456", () => h.clock.now);
+    const fake = telegram;
+    await teardown();
+    h = await harness({}, undefined, undefined, {
+      telegramLogin: new TelegramLogin({
+        clientId: "123456",
+        clientSecret: async () => new Secret(fake.secret),
+        redirectUri: `${PUBLIC_URL}/_tc/auth/telegram/callback`,
+        fetch: fake.fetch,
+        now: () => h.clock.now,
+      }),
+    });
+  }
+
+  /** Starts a sign-in: Telegram's address and the browser's binding cookie. */
+  async function start(query: string): Promise<{ location: string; binding: string }> {
+    const response = await fetch(`${h.base}/tlc/_tc/auth/telegram?${query}`, {
+      redirect: "manual",
+    });
+    expect(response.status).toBe(302);
+    const binding = (response.headers.get("set-cookie") as string).split(";")[0] as string;
+    return { location: response.headers.get("location") as string, binding };
+  }
+
+  /** Signs a person in through the fake Telegram: the callback's response. */
+  async function signIn(app: string, userId: number, query = "") {
+    const { location, binding } = await start(`app=${app}${query}`);
+    return fetch(`${h.base}${telegram.approve(location, { id: userId, name: "Ann" })}`, {
+      headers: { cookie: binding },
+      redirect: "manual",
+    });
+  }
+
+  const sessionOf = (response: Response, app: string) =>
+    (response.headers.getSetCookie().find((one) => one.startsWith(`tc_${app}=`)) ?? "").split(
+      ";",
+    )[0] as string;
+
+  const whoami = (app: string, cookie: string) =>
+    fetch(`${h.base}/tlc/apps/${app}/_tc/whoami`, { headers: { cookie } });
+
+  it("isn't there unless the bot sets it up", async () => {
+    await publish(await folder("demo", { "index.html": "x" }));
+    expect((await fetch(`${h.base}/tlc/_tc/auth/telegram?app=demo`)).status).toBe(404);
+    expect(await (await fetch(`${h.base}/tlc/apps/demo/_tc/sign-in`)).json()).toEqual({
+      app: "demo",
+    });
+    const page = await (await fetch(`${h.base}/tlc/apps/demo/`)).text();
+    expect(page).not.toContain("telegramButton");
+  });
+
+  it("sends the browser to Telegram, bound to it by a Lax cookie only the callback gets", async () => {
+    await withLogin();
+    await publish(await folder("demo", { "index.html": "x" }));
+    const response = await fetch(`${h.base}/tlc/_tc/auth/telegram?app=demo`, {
+      redirect: "manual",
+    });
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toMatch(/^https:\/\/oauth\.telegram\.org\/auth\?/);
+    const cookie = response.headers.get("set-cookie") as string;
+    expect(cookie).toMatch(
+      /^tc_tgl_[A-Za-z0-9_-]{16}=[A-Za-z0-9_-]{43}; Path=\/tlc\/_tc\/auth\/telegram\/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/,
+    );
+    expect((await fetch(`${h.base}/tlc/_tc/auth/telegram?app=nope`)).status).toBe(404);
+  });
+
+  it("opens the same app session an entry link gives, and logs who without secrets", async () => {
+    await withLogin();
+    await publish(await folder("demo", { "index.html": "x" }));
+    const response = await signIn("demo", OWNER);
+    expect(response.status).toBe(200);
+    const cookies = response.headers.getSetCookie();
+    const session = cookies.find((one) => one.startsWith("tc_demo=")) as string;
+    expect(session).toMatch(
+      /^tc_demo=[A-Za-z0-9_-]{43}; Path=\/tlc\/apps\/demo\/; Max-Age=604800; HttpOnly; Secure; SameSite=Strict$/,
+    );
+    // The binding cookie goes.
+    expect(cookies.some((one) => /^tc_tgl_.*Max-Age=0/.test(one))).toBe(true);
+    expect(await response.text()).toContain('location.replace("/tlc/apps/demo/")');
+    const who = await whoami("demo", session.split(";")[0] as string);
+    expect(await who.json()).toMatchObject({
+      app: "demo",
+      user: { id: OWNER, access: "owner", firstName: "Ann" },
+      telegram: false,
+    });
+    const logs = h.logs.join("\n");
+    expect(logs).toContain('"event":"apps.telegram_login"');
+    expect(logs).toContain(`"user_id":${OWNER}`);
+    const form = telegram.tokenRequests[0]?.form;
+    expect(logs).not.toContain(form?.get("code") as string);
+    expect(logs).not.toContain(form?.get("code_verifier") as string);
+    expect(logs).not.toContain(telegram.secret);
+    expect(logs).not.toContain((session.split(";")[0] as string).slice("tc_demo=".length));
+  });
+
+  it("decides access as for an entry link: refused, app-level access and any", async () => {
+    await withLogin();
+    const dir = await folder("demo", { "index.html": "x" });
+    await publish(dir);
+    const refused = await signIn("demo", STRANGER);
+    expect(refused.status).toBe(403);
+    expect(sessionOf(refused, "demo")).toBe("");
+    expect(h.logs.join("\n")).toContain('"reason":"no access"');
+    await publish(dir, { access: { app: true } });
+    expect((await signIn("demo", STRANGER)).status).toBe(403);
+    h.store.grant({ id: STRANGER }, "app");
+    expect((await signIn("demo", STRANGER)).status).toBe(200);
+    await publish(dir, { access: "any" });
+    const anyone = await signIn("demo", STRANGER + 7);
+    expect(anyone.status).toBe(200);
+    expect(await (await whoami("demo", sessionOf(anyone, "demo"))).json()).toMatchObject({
+      user: { id: STRANGER + 7, access: "any" },
+    });
+  });
+
+  it("refuses a callback without the browser's cookie, a replay, and one Telegram refused", async () => {
+    await withLogin();
+    await publish(await folder("demo", { "index.html": "x" }));
+    const { location, binding } = await start("app=demo");
+    const back = `${h.base}${telegram.approve(location, { id: OWNER })}`;
+    const foreign = await fetch(back);
+    expect(foreign.status).toBe(401);
+    expect(await foreign.text()).toContain("another browser");
+    // That attempt used the flow up: the right browser can't reuse it.
+    expect((await fetch(back, { headers: { cookie: binding } })).status).toBe(401);
+    const second = await start("app=demo");
+    const denied = await fetch(`${h.base}${telegram.deny(second.location)}`, {
+      headers: { cookie: second.binding },
+    });
+    expect(denied.status).toBe(401);
+    expect(h.logs.join("\n")).toContain("Telegram said access_denied");
+    expect((await fetch(`${h.base}/tlc/_tc/auth/telegram/callback?state=bad`)).status).toBe(400);
+  });
+
+  it("comes back to a page of the app, never elsewhere; a popup tells its opener", async () => {
+    await withLogin();
+    await publish(await folder("demo", { "index.html": "x", "b.html": "y" }));
+    const back = await signIn(
+      "demo",
+      OWNER,
+      `&return=${encodeURIComponent("/tlc/apps/demo/b.html")}`,
+    );
+    expect(await back.text()).toContain('location.replace("/tlc/apps/demo/b.html")');
+    const away = await signIn("demo", OWNER, `&return=${encodeURIComponent("https://evil.test/")}`);
+    expect(await away.text()).toContain('location.replace("/tlc/apps/demo/")');
+    const popup = await signIn("demo", OWNER, "&popup=1");
+    const body = await popup.text();
+    expect(body).toContain('new BroadcastChannel("tc-sign-in")');
+    expect(body).toContain('{"app":"demo","ok":true}');
+    expect(body).not.toContain("location.replace");
+    expect(sessionOf(popup, "demo")).not.toBe("");
+  });
+
+  it("opens a sandboxed app as an entry link does: no cookie, the token in the fragment", async () => {
+    await withLogin();
+    await publish(
+      await folder("box", {
+        "index.html": "x",
+        "app.json": JSON.stringify({ isolation: "sandbox" }),
+      }),
+    );
+    const response = await signIn("box", OWNER, "&popup=1");
+    expect(sessionOf(response, "box")).toBe("");
+    const body = await response.text();
+    expect(body).toMatch(/location\.replace\("\/tlc\/apps\/box\/_tc\/s\/[^"]+#tc_token=/);
+    expect(body).not.toContain("BroadcastChannel");
+  });
+
+  it("offers the default button on the sign-in page, unless the app turns it off", async () => {
+    await withLogin();
+    const dir = await folder("demo", { "index.html": "x" });
+    await publish(dir);
+    const page = await fetch(`${h.base}/tlc/apps/demo/`);
+    expect(page.status).toBe(401);
+    const html = await page.text();
+    expect(html).toContain('import { signIn } from "/tlc/_tc/sdk/teleclaude.js"');
+    expect(html).toContain("signIn.telegramButton");
+    expect(page.headers.get("content-security-policy")).toContain(`${PUBLIC_URL}/_tc/sdk/`);
+    expect(await (await fetch(`${h.base}/tlc/apps/demo/_tc/sign-in`)).json()).toEqual({
+      app: "demo",
+      telegram: { start: "/tlc/_tc/auth/telegram?app=demo", popup: true },
+    });
+    await writeFile(path.join(dir, "app.json"), JSON.stringify({ "sign-in": { telegram: false } }));
+    await publish(dir);
+    expect(await (await fetch(`${h.base}/tlc/apps/demo/`)).text()).not.toContain("telegramButton");
+    expect((await fetch(`${h.base}/tlc/_tc/auth/telegram?app=demo`)).status).toBe(404);
+  });
+
+  it("serves an app's own sign-in page and its files to people without a session", async () => {
+    await withLogin();
+    await publish(
+      await folder("demo", {
+        "index.html": "app",
+        "secret.js": "secret",
+        "login.html": "<p>my login</p>",
+        "login.js": "login code",
+        "app.json": JSON.stringify({ "sign-in": { page: "login.html", files: ["login.*"] } }),
+      }),
+    );
+    const page = await fetch(`${h.base}/tlc/apps/demo/`);
+    expect(page.status).toBe(401);
+    expect(page.headers.get("x-teleclaude-mount")).toBe("/tlc/apps/demo/");
+    expect(await page.text()).toBe("<p>my login</p>");
+    const script = await fetch(`${h.base}/tlc/apps/demo/login.js`);
+    expect(script.status).toBe(200);
+    expect(await script.text()).toBe("login code");
+    const other = await fetch(`${h.base}/tlc/apps/demo/secret.js`);
+    expect(await other.text()).not.toContain("secret");
+    // Signed in: the app itself.
+    const cookie = sessionOf(await signIn("demo", OWNER), "demo");
+    const app = await fetch(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
+    expect(await app.text()).toBe("app");
+  });
+
+  it("refuses a sign-in page in a sandboxed or public app, and unknown fields", () => {
+    const parse = (manifest: Record<string, unknown>, allowPublic = false) =>
+      parseAppSpec(manifest, {}, { folder: "demo", now: T0, allowPublic });
+    expect(parse({ isolation: "sandbox", "sign-in": { page: "l.html" } })).toMatchObject({
+      errors: [expect.stringContaining("sandboxed app can't have its own sign-in page")],
+    });
+    expect(parse({ access: "public", "sign-in": { page: "l.html" } }, true)).toMatchObject({
+      errors: [expect.stringContaining("public app's pages are open")],
+    });
+    expect(parse({ "sign-in": { page: "l.txt", extra: 1 } })).toMatchObject({
+      errors: [
+        "sign-in: unknown field extra (page, files, telegram)",
+        "sign-in.page must be an .html file of the app",
+      ],
+    });
+    expect(parse({ "sign-in": { telegram: false, files: ["a.css"] } })).toMatchObject({
+      signIn: { telegram: false, files: ["a.css"] },
+    });
+  });
+
+  describe("the client library", () => {
+    /** The SDK as a page loads it, fresh (its sign-in info is kept per load). */
+    async function loadSdk(name: string) {
+      const file = path.join(h.root, `teleclaude-${name}.mjs`);
+      await writeFile(file, SDK_JS);
+      return (await import(file)) as {
+        signIn: {
+          methods(): Promise<{ telegram: boolean }>;
+          telegram(options?: { popup?: boolean; returnTo?: string }): Promise<{ id: number }>;
+        };
+      };
+    }
+
+    /** A page at a path: fetch goes to the harness with the page's cookies; where it went. */
+    function page(at: string, jar: string[]) {
+      const realFetch = globalThis.fetch;
+      const g = globalThis as Record<string, unknown>;
+      const went: string[] = [];
+      const opened: string[] = [];
+      g.location = { pathname: at, assign: (url: string) => went.push(url), reload: () => {} };
+      g.window = {
+        open: (url: string) => {
+          opened.push(url);
+          return {};
+        },
+      };
+      globalThis.fetch = ((url: string, init: RequestInit = {}) =>
+        realFetch(`${h.base}${url}`, {
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string>),
+            cookie: jar.join("; "),
+            origin: ORIGIN,
+          },
+        })) as typeof fetch;
+      return {
+        went,
+        opened,
+        realFetch,
+        restore: () => {
+          globalThis.fetch = realFetch;
+          delete g.location;
+          delete g.window;
+        },
+      };
+    }
+
+    it("offers no Telegram sign-in when the bot doesn't", async () => {
+      await publish(await folder("demo", { "index.html": "x" }));
+      const sdk = await loadSdk("off");
+      const at = page("/tlc/apps/demo/", []);
+      try {
+        expect(await sdk.signIn.methods()).toEqual({ telegram: false });
+        await expect(sdk.signIn.telegram()).rejects.toMatchObject({ code: "unavailable" });
+      } finally {
+        at.restore();
+      }
+    });
+
+    it("redirects to Telegram from the page, coming back to it", async () => {
+      await withLogin();
+      await publish(await folder("demo", { "index.html": "x" }));
+      const sdk = await loadSdk("redirect");
+      const at = page("/tlc/apps/demo/b.html", []);
+      try {
+        expect(await sdk.signIn.methods()).toEqual({ telegram: true });
+        void sdk.signIn.telegram();
+        await vi.waitFor(() => expect(at.went).toHaveLength(1));
+        expect(at.went[0]).toBe(
+          `/tlc/_tc/auth/telegram?app=demo&return=${encodeURIComponent("/tlc/apps/demo/b.html")}`,
+        );
+      } finally {
+        at.restore();
+      }
+    });
+
+    it("signs in through a popup and resolves with the person", async () => {
+      await withLogin();
+      await publish(await folder("demo", { "index.html": "x" }));
+      const sdk = await loadSdk("popup");
+      const jar: string[] = [];
+      const at = page("/tlc/apps/demo/", jar);
+      try {
+        const signedIn = sdk.signIn.telegram({ popup: true });
+        await vi.waitFor(() => expect(at.opened).toHaveLength(1));
+        const opened = at.opened[0] as string;
+        expect(opened).toMatch(/&popup=1$/);
+        // The popup: to Telegram and back; the callback's page sets the cookie, then posts.
+        const started = await at.realFetch(`${h.base}${opened}`, { redirect: "manual" });
+        const binding = (started.headers.get("set-cookie") as string).split(";")[0] as string;
+        const back = await at.realFetch(
+          `${h.base}${telegram.approve(started.headers.get("location") as string, { id: OWNER })}`,
+          { headers: { cookie: binding } },
+        );
+        expect(await back.text()).toContain('{"app":"demo","ok":true}');
+        jar.push(sessionOf(back, "demo"));
+        const channel = new BroadcastChannel("tc-sign-in");
+        channel.postMessage({ app: "demo", ok: true });
+        channel.close();
+        expect(await signedIn).toMatchObject({ id: OWNER, access: "owner" });
+      } finally {
+        at.restore();
+      }
+    });
   });
 });

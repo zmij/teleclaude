@@ -18,6 +18,7 @@ import {
   contentTypeOf,
   EVENTS_CONNECT_RATE,
   isServerFile,
+  isSignInFile,
   MAX_ROUTE_INSTRUCTIONS,
   type ModelHandler,
   REQUEST_ID,
@@ -33,6 +34,7 @@ import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { AppLaunchChat, AppRecord } from "./app-store.js";
 import { bearerOf } from "./app-tokens.js";
 import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
+import { LOGIN_FLOW_TTL_MS } from "./telegram-login.js";
 import { bodyProgress } from "./webhook-server.js";
 import { checkHandshake, handshakeResponse, refuseUpgrade } from "./websocket.js";
 
@@ -44,12 +46,17 @@ import { checkHandshake, handshakeResponse, refuseUpgrade } from "./websocket.js
  *   or a shared `/newapp` one), which signs the person in to the app the
  *   launch names and opens it; `/_tc/launch/<app>`: an app's own launcher
  *   (the Web App URL of its `/newapp` link), where the path names the app;
+ * - `/_tc/auth/telegram?app=<id>`: starts "Log In with Telegram" (Telegram's
+ *   OpenID Connect flow, #289) and `/_tc/auth/telegram/callback`, where it comes
+ *   back: the same app session an entry link gives, set by a small page as
+ *   `enter` does;
  * - `/_tc/enter/<ticket>`: redeems an entry link with a small page that sets
  *   the app's session cookie and then navigates to the app (not a redirect:
  *   a SameSite=Strict cookie isn't sent on a redirect a cross-site click
  *   started);
  * - `<mount>...`: the app's files, and `<mount>_tc/{whoami,version,logout,api/<route>,
- *   requests/<id>, events}` (events: the live stream, #157);
+ *   requests/<id>, events}` (events: the live stream, #157); `<mount>_tc/sign-in`
+ *   says how a person without a session may sign in;
  * - `<mount>_tc/relay`: the app rooms' relay, a WebSocket (docs/design/app-rooms.md),
  *   taken from the listener's `upgrade` event (`upgrade` below);
  * - for sandboxed apps (#160), `<mount>_tc/s/<capability>/...`: the app's
@@ -71,6 +78,10 @@ export const PUBLIC_REQUESTS_PER_MINUTE = 600;
 
 const REQUEST_PATH = /^(\/[A-Za-z0-9._~-]+)*\/?$/;
 const TICKET = /^[A-Za-z0-9_-]{43}$/;
+/** A "Log In with Telegram" flow's state (telegram-login.ts: 32 random bytes, base64url). */
+const LOGIN_STATE = /^[A-Za-z0-9_-]{43}$/;
+/** The BroadcastChannel a popup sign-in tells the page that opened it on. */
+const SIGN_IN_CHANNEL = "tc-sign-in";
 
 interface Person {
   userId?: number;
@@ -211,6 +222,14 @@ export class AppsHttp {
     }
     if (rest.startsWith("enter/")) {
       await this.#enter(req, res, rest.slice("enter/".length));
+      return;
+    }
+    if (rest === "auth/telegram") {
+      this.#telegramLoginStart(req, res);
+      return;
+    }
+    if (rest === "auth/telegram/callback") {
+      await this.#telegramLoginCallback(req, res);
       return;
     }
     if (rest === "launch") {
@@ -375,6 +394,188 @@ export class AppsHttp {
     );
   }
 
+  /**
+   * `/_tc/auth/telegram?app=<id>[&return=<path>][&popup=1]`: starts "Log In
+   * with Telegram" for an app. Remembers the flow, binds it to this browser
+   * with a short cookie (SameSite=Lax, so it comes back with Telegram's
+   * top-level redirect to the callback, and only there), and sends the browser
+   * to Telegram. `return` is a page of the app to come back to; `popup` makes
+   * the callback tell the page that opened the window instead (not for
+   * sandboxed apps, whose token never goes to other pages).
+   */
+  #telegramLoginStart(req: IncomingMessage, res: ServerResponse): void {
+    const login = this.#apps.telegramLogin;
+    if (req.method !== "GET") {
+      plain(res, 405, "GET only");
+      return;
+    }
+    if (login === undefined) {
+      page(res, 404, "Log In with Telegram isn't set up for this bot.");
+      return;
+    }
+    const query = queryOf(req);
+    const app = this.#apps.live().find((candidate) => candidate.id === query.get("app"));
+    if (app === undefined || !this.#apps.offersTelegramLogin(app)) {
+      page(res, 404, "There is no such app to sign in to (any more).");
+      return;
+    }
+    const wait = this.#limit("telegram-login", req, { access: "public" }, AUTH_RATE);
+    if (wait !== undefined) {
+      page(res, 429, `Too many sign-ins; try again in ${wait} s.`, { "retry-after": String(wait) });
+      return;
+    }
+    const mount = `${this.#apps.basePath}${app.mount}`;
+    const asked = query.get("return");
+    const returnTo =
+      asked?.startsWith(mount) &&
+      REQUEST_PATH.test(asked) &&
+      !asked.split("/").some((part) => part === "." || part === "..")
+        ? asked
+        : undefined;
+    const popup = query.get("popup") === "1" && app.spec.isolation !== "sandbox";
+    const started = login.start({
+      app: app.id,
+      ...(returnTo !== undefined && { returnTo }),
+      popup,
+    });
+    res.writeHead(302, {
+      location: started.url,
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "set-cookie": `${loginCookie(started.state)}=${started.binding}; Path=${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram/callback; Max-Age=${Math.floor(LOGIN_FLOW_TTL_MS / 1000)}; HttpOnly; Secure; SameSite=Lax`,
+    });
+    res.end();
+  }
+
+  /**
+   * `/_tc/auth/telegram/callback`: where Telegram sends the browser back with
+   * the code. The flow is taken by its state (once) and must have started in
+   * this browser (its cookie); the code is exchanged and the ID token checked
+   * (telegram-login.ts); access is decided as for an entry link. A small page
+   * then sets the app session (as `enter` does) and goes to the app, or, for a
+   * popup, tells the page that opened it and closes. Codes, tokens and the
+   * client secret are never logged.
+   */
+  async #telegramLoginCallback(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const login = this.#apps.telegramLogin;
+    if (req.method !== "GET") {
+      plain(res, 405, "GET only");
+      return;
+    }
+    if (login === undefined) {
+      page(res, 404, "Log In with Telegram isn't set up for this bot.");
+      return;
+    }
+    const wait = this.#limit("telegram-login", req, { access: "public" }, AUTH_RATE);
+    if (wait !== undefined) {
+      page(res, 429, `Too many sign-ins; try again in ${wait} s.`, { "retry-after": String(wait) });
+      return;
+    }
+    const query = queryOf(req);
+    const state = query.get("state") ?? "";
+    if (!LOGIN_STATE.test(state)) {
+      page(res, 400, "This sign-in link is broken. Start signing in again.");
+      return;
+    }
+    const cookieName = loginCookie(state);
+    const clear = `${cookieName}=; Path=${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram/callback; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+    const finished = await login.finish({
+      state,
+      code: query.get("code") ?? undefined,
+      error: query.get("error") ?? undefined,
+      binding: cookie(req, cookieName),
+    });
+    if (!finished.ok) {
+      this.#apps.events.info("apps.telegram_login_refused", "a Telegram sign-in was refused", {
+        ...(finished.target !== undefined && { app: finished.target.app }),
+        reason: finished.reason,
+      });
+      const message =
+        finished.reason === "another browser"
+          ? "This sign-in was started in another browser, or the browser didn't keep its cookie. Start signing in again."
+          : finished.reason === "unknown or used state" || finished.reason === "expired"
+            ? "This sign-in has expired or was already used. Start signing in again."
+            : "Signing in with Telegram failed. Start signing in again.";
+      this.#signInPage(res, 401, { message, clear, popup: finished.target?.popup === true });
+      return;
+    }
+    const { target, user } = finished;
+    const outcome = await this.#apps.signInWithTelegram(target.app, user);
+    if ("status" in outcome) {
+      this.#signInPage(res, outcome.status, {
+        message: outcome.message,
+        clear,
+        popup: target.popup,
+        app: target.app,
+      });
+      return;
+    }
+    const { app, token } = outcome;
+    const mount = `${this.#apps.basePath}${app.mount}`;
+    if (app.spec.isolation === "sandbox") {
+      // As an entry link: no cookie, the session's page with its token in the fragment.
+      const hash = hashToken(token);
+      const to = `${this.#apps.sandboxPage(app, hash)}#tc_token=${this.#apps.bearer(app, hash).token}`;
+      this.#signInPage(res, 200, { message: `Opening ${app.title}…`, clear, to });
+      return;
+    }
+    this.#signInPage(res, 200, {
+      message: target.popup ? "Signed in. You can close this window." : `Opening ${app.title}…`,
+      clear,
+      popup: target.popup,
+      app: app.id,
+      ok: true,
+      ...(!target.popup && { to: target.returnTo ?? mount }),
+      session: `tc_${app.id}=${token}; Path=${mount}; Max-Age=${Math.floor(SESSION_MAX_MS / 1000)}; HttpOnly; Secure; SameSite=Strict`,
+    });
+  }
+
+  /**
+   * The callback's answer: a small page that sets the cookies, then goes on
+   * (`to`, with location.replace, so the callback's address leaves the
+   * history) or, for a popup, tells the page that opened it over a
+   * BroadcastChannel (the opener may be cut off by Cross-Origin-Opener-Policy)
+   * and closes.
+   */
+  #signInPage(
+    res: ServerResponse,
+    status: number,
+    options: {
+      message: string;
+      clear: string;
+      to?: string;
+      popup?: boolean;
+      app?: string;
+      ok?: boolean;
+      session?: string;
+    },
+  ): void {
+    const nonce = randomBytes(16).toString("base64");
+    const script = options.popup
+      ? `try{var c=new BroadcastChannel(${JSON.stringify(SIGN_IN_CHANNEL)});` +
+        `c.postMessage(${JSON.stringify({ app: options.app, ok: options.ok === true, ...(options.ok !== true && { message: options.message }) })});c.close();}catch(e){}` +
+        (options.ok === true ? "setTimeout(function(){window.close();},100);" : "")
+      : options.to !== undefined
+        ? `location.replace(${JSON.stringify(options.to)});`
+        : "";
+    const link =
+      options.to !== undefined ? ` <a href="${escapeHtml(options.to)}">Continue</a>` : "";
+    const body =
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
+      `<meta name="referrer" content="no-referrer"><title>Log in with Telegram</title>` +
+      `<p style="font:16px system-ui;margin:2em">${escapeHtml(options.message)}${link}</p>` +
+      (script === "" ? "" : `<script nonce="${nonce}">${script}</script>`);
+    res.writeHead(status, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "set-cookie": [options.clear, ...(options.session !== undefined ? [options.session] : [])],
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    });
+    res.end(body);
+  }
+
   async #enter(req: IncomingMessage, res: ServerResponse, ticket: string): Promise<void> {
     if (req.method === "HEAD") {
       // Link checkers must not use the ticket up.
@@ -511,7 +712,18 @@ export class AppsHttp {
   #launchPage(res: ServerResponse, app: AppRecord, headers: Record<string, string>): void {
     const target = `${this.#apps.basePath}${app.mount}`;
     const nonce = randomBytes(16).toString("base64");
-    const message = `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
+    const telegramLogin = this.#apps.offersTelegramLogin(app);
+    const message = telegramLogin
+      ? `${app.title} needs you to sign in: log in with Telegram, or ask the bot (or its session) for an entry link.`
+      : `${app.title} needs an entry link: ask the bot (or its session) to send you one.`;
+    const sdk = `${this.#apps.basePath}/${TC_SEGMENT}/sdk/teleclaude.js`;
+    // The default button is the client library's (signIn.telegramButton), as an
+    // app's own page would use it; not inside Telegram, where launch data signs in.
+    const loginScript = telegramLogin
+      ? `<div id="login" style="margin:0 2em"></div>` +
+        `<script type="module" nonce="${nonce}">import { signIn } from ${JSON.stringify(sdk)};` +
+        `if (!/[#&]tgWebAppData=/.test(location.hash)) signIn.telegramButton(document.getElementById("login"));</script>`
+      : "";
     const script = this.#apps.launches
       ? `<script nonce="${nonce}">(function(){` +
         `var m=/[#&]tgWebAppData=([^&]*)/.exec(location.hash);if(!m)return;` +
@@ -531,12 +743,12 @@ export class AppsHttp {
     const body =
       `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
       `<meta name="referrer" content="no-referrer"><title>${escapeHtml(app.title)}</title>` +
-      `<p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${script}`;
+      `<p id="m" style="font:16px system-ui;margin:2em">${escapeHtml(message)}</p>${loginScript}${script}`;
     res.writeHead(401, {
       ...headers,
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src ${this.#publicUrl}${app.mount}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'${telegramLogin ? ` ${this.#publicUrl}/${TC_SEGMENT}/sdk/` : ""}; connect-src ${this.#publicUrl}${app.mount}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org`,
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
     });
@@ -560,6 +772,23 @@ export class AppsHttp {
     }
     if (rest === `${TC_SEGMENT}/auth`) {
       await this.#auth(req, res, app, headers);
+      return;
+    }
+    if (rest === `${TC_SEGMENT}/sign-in`) {
+      // How a person without a session may sign in (anyone may ask).
+      if (method !== "GET" && method !== "HEAD") {
+        json(res, 405, headers, error("bad_request", "GET only"));
+        return;
+      }
+      json(res, 200, headers, {
+        app: app.id,
+        ...(this.#apps.offersTelegramLogin(app) && {
+          telegram: {
+            start: `${this.#apps.basePath}/${TC_SEGMENT}/auth/telegram?app=${app.id}`,
+            popup: !sandbox,
+          },
+        }),
+      });
       return;
     }
     const openPage = this.#pageAt(rest.startsWith(`${TC_SEGMENT}/`) ? rest.slice(4) : "");
@@ -616,8 +845,18 @@ export class AppsHttp {
     }
     const api = rest.startsWith(`${TC_SEGMENT}/`);
     if (person === undefined) {
-      if (api || method !== "GET") {
+      const signInPage = app.spec.signIn?.page;
+      if (api || (method !== "GET" && method !== "HEAD")) {
         json(res, 401, headers, error("unauthorized", "no session: ask the bot for an entry link"));
+      } else if (rest !== "" && isSignInFile(app.spec, rest) && rest !== signInPage) {
+        // The files the app's own sign-in page needs.
+        await this.#serveFile(req, res, app, rest, headers);
+      } else if (signInPage !== undefined && app.files[signInPage] !== undefined) {
+        // The app's own sign-in page, at whatever page was asked for.
+        await this.#serveFile(req, res, app, signInPage, headers, undefined, 401);
+      } else if (method === "HEAD") {
+        res.writeHead(401, { ...headers, "cache-control": "no-store" });
+        res.end();
       } else {
         this.#launchPage(res, app, headers);
       }
@@ -708,6 +947,7 @@ export class AppsHttp {
     rel: string,
     headers: Record<string, string>,
     contentType?: string,
+    status = 200,
   ): Promise<void> {
     const file = app.files[rel];
     const type = contentType ?? contentTypeOf(rel);
@@ -741,7 +981,7 @@ export class AppsHttp {
       json(res, 404, headers, error("gone", "this version was replaced; reload"));
       return;
     }
-    res.writeHead(200, { ...headers, ...extra, "content-length": String(data.length) });
+    res.writeHead(status, { ...headers, ...extra, "content-length": String(data.length) });
     res.end(req.method === "HEAD" ? undefined : data);
   }
 
@@ -1611,6 +1851,11 @@ async function readJson(
   } catch {
     return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
   }
+}
+
+/** The cookie binding a "Log In with Telegram" flow to its browser, named by its state. */
+function loginCookie(state: string): string {
+  return `tc_tgl_${state.slice(0, 16)}`;
 }
 
 function cookie(req: IncomingMessage, name: string): string | undefined {

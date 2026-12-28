@@ -300,6 +300,10 @@ Pitfalls:
   result's access line when you mean to change it.
 - **Entry links** are single use and last 10 minutes. Send a new one only to someone who has no
   session; for new versions, just tell them to reload.
+- **Log In with Telegram** lets people sign in from an ordinary browser without a link, when the
+  owner set up `apps.telegram-login` (docs/apps.md#log-in-with-telegram). The switchboard's page
+  offers a default button; for the app's own look, call `signIn.telegram()` (exported by the SDK)
+  from your own element, or give the manifest a `sign-in` page. Access is the app's, as for links.
 - **Sandboxed apps** (`isolation: "sandbox"`):
   - link files relatively (`./app.js`, not `/tlc/apps/x/app.js`);
   - there's no `localStorage` or `sessionStorage`;

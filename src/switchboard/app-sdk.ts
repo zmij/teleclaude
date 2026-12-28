@@ -6,7 +6,10 @@
  * `_tc/events` stream and `reload: "auto"` on `version` events (#157), with
  * `_tc/version` polled while the stream is down. Sandboxed apps (#160) take a
  * bearer token from the URL fragment, keep it in memory only, send it on
- * every request and renew it through `_tc/token`. See docs/apps.md.
+ * every request and renew it through `_tc/token`. `signIn` starts "Log In with
+ * Telegram" (#289) from any element the page draws, by redirect or in a popup
+ * (told back over a BroadcastChannel), and `signIn.telegramButton` is the
+ * default look. See docs/apps.md.
  */
 
 export const SDK_JS = `// teleclaude Mini Apps SDK. Served by the teleclaude switchboard; see docs/apps.md.
@@ -140,6 +143,130 @@ async function request(url, init, timeoutMs, signal, onAccepted) {
   if (pending && onAccepted) return onAccepted(pending);
   return body;
 }
+
+/** The BroadcastChannel a popup sign-in reports on (the switchboard's callback page posts to it). */
+const SIGN_IN_CHANNEL = "tc-sign-in";
+/** How long a popup sign-in is waited for: as long as the switchboard keeps a started one (10 minutes). */
+const SIGN_IN_WAIT_MS = 10 * 60 * 1000;
+let signInInfo;
+/** The page's app and how a person may sign in to it (<mount>_tc/sign-in, no session needed). */
+function signInMethods() {
+  if (!signInInfo) {
+    signInInfo = (async () => {
+      const probe = await fetch(location.pathname, { method: "HEAD", credentials: "same-origin", cache: "no-store" });
+      const mount = probe.headers.get("x-teleclaude-mount");
+      if (!mount) throw new AppError("not_found", probe.status, "not a teleclaude app page");
+      const info = await request(mount + "_tc/sign-in");
+      return { mount, ...(info || {}) };
+    })();
+    signInInfo.catch(() => { signInInfo = undefined; });
+  }
+  return signInInfo;
+}
+
+/** Hears popup sign-ins to this page's app (any window of it); returns a function that stops. */
+function hearSignIns(app, callback) {
+  if (typeof BroadcastChannel !== "function") return () => {};
+  const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
+  channel.onmessage = (event) => {
+    const data = event.data || {};
+    if (data.app === app) callback(data);
+  };
+  return () => channel.close();
+}
+
+export const signIn = {
+  /** How a person may sign in here: { telegram: boolean }. */
+  async methods() {
+    const info = await signInMethods();
+    return { telegram: Boolean(info.telegram) };
+  },
+  /**
+   * Starts "Log In with Telegram". By default the page goes to Telegram and
+   * comes back to returnTo (default: this page) signed in; the promise never
+   * settles. With popup: true it opens a window instead and resolves with the
+   * person (as whoami says) once they signed in there, or rejects with an
+   * AppError (unauthorized: refused; timeout: never came back). A blocked
+   * popup, or a sandboxed app, falls back to the redirect.
+   */
+  async telegram(options = {}) {
+    const info = await signInMethods();
+    if (!info.telegram) throw new AppError("unavailable", 404, "Log In with Telegram isn't offered here");
+    const url = info.telegram.start + "&return=" + encodeURIComponent(options.returnTo || location.pathname);
+    const popup = options.popup === true && info.telegram.popup && typeof BroadcastChannel === "function";
+    if (!popup) {
+      location.assign(url);
+      return new Promise(() => {});
+    }
+    return new Promise((resolve, reject) => {
+      let stop = () => {};
+      const timer = setTimeout(() => { stop(); reject(new AppError("timeout", 0, "the sign-in didn't come back")); }, SIGN_IN_WAIT_MS);
+      stop = hearSignIns(info.app, (data) => {
+        clearTimeout(timer);
+        stop();
+        if (data.ok) {
+          request(info.mount + "_tc/whoami").then((who) => resolve(who.user), reject);
+        } else {
+          reject(new AppError("unauthorized", 401, data.message || "the sign-in was refused"));
+        }
+      });
+      const opened = window.open(url + "&popup=1", "tc-sign-in", "popup,width=520,height=680");
+      if (!opened) {
+        clearTimeout(timer);
+        stop();
+        location.assign(url);
+      }
+    });
+  },
+  /**
+   * Calls back with { ok, message? } whenever a popup sign-in to this page's
+   * app ends, in any of its windows; resolves to a function that stops.
+   */
+  async onSignIn(callback) {
+    const info = await signInMethods();
+    return hearSignIns(info.app, callback);
+  },
+  /**
+   * The default "Log In with Telegram" button, put in element (replacing what
+   * it holds); returns the button. options: popup, returnTo, text, and
+   * onSignIn(user) for a popup sign-in (default: reload the page). An app
+   * with its own look calls signIn.telegram from its own element instead.
+   */
+  telegramButton(element, options = {}) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tc-telegram-login";
+    button.textContent = options.text || "Log in with Telegram";
+    Object.assign(button.style, {
+      font: "500 16px system-ui, sans-serif", color: "#fff", background: "#2AABEE", border: "0",
+      borderRadius: "22px", padding: "10px 22px", cursor: "pointer",
+    });
+    const note = document.createElement("p");
+    note.className = "tc-telegram-login-error";
+    note.style.color = "#c62828";
+    note.style.font = "14px system-ui, sans-serif";
+    button.addEventListener("click", () => {
+      note.textContent = "";
+      button.disabled = true;
+      signIn.telegram({ popup: options.popup, returnTo: options.returnTo }).then(
+        (user) => {
+          button.disabled = false;
+          if (options.onSignIn) options.onSignIn(user);
+          else location.reload();
+        },
+        (error) => {
+          button.disabled = false;
+          note.textContent = error.message || "Signing in failed.";
+        },
+      );
+    });
+    element.replaceChildren(button, note);
+    // Hidden until it is known that the bot offers it here.
+    button.hidden = true;
+    signInMethods().then((info) => { button.hidden = !info.telegram; }, () => {});
+    return button;
+  },
+};
 
 /** Connects the page to its app: who is asking, the app's version, its routes. */
 export async function connect(options = {}) {
@@ -1344,6 +1471,33 @@ export interface GithubSignIn {
    */
   approve(number: number, sha: string): Promise<{ approved: true; login: string; url?: string }>;
 }
+
+export interface SignInOptions {
+  /** Open Telegram in a popup and resolve with the person, instead of leaving the page. */
+  popup?: boolean;
+  /** A page of the app to come back to (a path under its mount); default: this page. */
+  returnTo?: string;
+}
+
+export interface SignIn {
+  /** How a person may sign in here. */
+  methods(): Promise<{ telegram: boolean }>;
+  /**
+   * Starts "Log In with Telegram": by redirect (never settles), or with popup the
+   * person once signed in; rejects with an AppError (unavailable, unauthorized, timeout).
+   */
+  telegram(options?: SignInOptions): Promise<AppUser>;
+  /** Hears popup sign-ins to this app ending, in any of its windows. */
+  onSignIn(callback: (result: { ok: boolean; message?: string }) => void): Promise<() => void>;
+  /** The default button, in element; onSignIn defaults to reloading the page. */
+  telegramButton(
+    element: Element,
+    options?: SignInOptions & { text?: string; onSignIn?: (user: AppUser) => void },
+  ): HTMLButtonElement;
+}
+
+/** Signing in without a session (docs/apps.md#log-in-with-telegram); works before connect(). */
+export declare const signIn: SignIn;
 
 export declare function connect(options?: {
   reload?: "auto" | "manual";
