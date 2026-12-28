@@ -472,6 +472,14 @@ export function formatSecretary(bot: string, result: SecretaryResult): string {
     }
     case "reply":
       return `Sent on the owner's behalf via ${bot} (message_id ${result.messageId}).`;
+    case "reply-media":
+      return (
+        `Sent ${result.messageIds.length === 1 ? "the file" : `${result.messageIds.length} files`} on the owner's behalf via ${bot} ` +
+        `(message_id ${result.messageIds.join(", ")}); Telegram has them, so your copies can be deleted.` +
+        (result.formatFallback !== undefined
+          ? ` Caption not formatted: ${result.formatFallback}.`
+          : "")
+      );
     case "draft":
       return (
         `The draft for chat ${result.chatId} is shown to the owner via ${bot}` +

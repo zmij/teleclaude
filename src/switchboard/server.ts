@@ -43,7 +43,7 @@ import type {
   LoginStep,
   PeerActionResult,
 } from "../shared/envoy.js";
-import type { Formatted } from "../shared/format.js";
+import type { Formatted, TextFormat } from "../shared/format.js";
 import type { Capability } from "../shared/grants.js";
 import type { GuardDecision, GuardOutcome } from "../shared/guard.js";
 import { cleanSessionName, MAX_IDENTITY_NAME } from "../shared/identity.js";
@@ -106,6 +106,7 @@ import {
   type MediaSummary,
   type Meter,
   type OfflineRule,
+  type OutgoingFile,
   type OwnMessageOutcome,
   type PeerSender,
   type PinInfo,
@@ -1070,6 +1071,20 @@ export interface SwitchboardServerOptions {
     defaults?(): SecretarySwitches;
     reply(chatId: number, text: string): Promise<number>;
     /**
+     * Sends files into a chat on the owner's behalf, by the text reply's rules: the session's
+     * (paths the switchboard reads: uploads resolved to its own copies), or copies of messages
+     * of the owner's chat with the bot; the caption in its format. None: no media replies.
+     */
+    replyMedia?(
+      chatId: number,
+      media: {
+        files?: { path: string; kind?: OutgoingFile["kind"] }[];
+        copy?: number[];
+        caption?: string;
+        format?: TextFormat;
+      },
+    ): Promise<SecretaryResult>;
+    /**
      * Transcribes a recorded voice or video note (live or backfilled) with the bot's
      * transcriber, storing the transcript in the record; the stored one when there is one.
      */
@@ -1725,6 +1740,8 @@ const SANDBOX_BEFORE_REGISTER: ReadonlySet<string> = new Set([
 function sandboxPathProblem(request: Request): string | undefined {
   const named =
     (request.type === "send-media" && request.files.some((file) => file.path !== undefined)) ||
+    (request.type === "secretary" &&
+      (request.files ?? []).some((file) => file.path !== undefined)) ||
     (request.type === "session-send" && (request.files ?? []).some((file) => "path" in file)) ||
     (request.type === "bot-profile" && request.photo?.path !== undefined) ||
     (request.type === "apps" &&
@@ -8800,8 +8817,8 @@ export class SwitchboardServer {
     const remote = principal.host !== undefined;
     const files: string[] = [];
     const folders: string[] = [];
-    if (request.type === "send-media") {
-      for (const file of request.files) {
+    if (request.type === "send-media" || request.type === "secretary") {
+      for (const file of request.files ?? []) {
         if (file.path !== undefined) {
           files.push(file.path);
         }
@@ -16099,6 +16116,32 @@ export class SwitchboardServer {
           });
           return;
         }
+        case "reply-media": {
+          if (secretary.replyMedia === undefined) {
+            this.#respond(connection, id, "disabled", "this switchboard sends no media replies");
+            return;
+          }
+          // Uploads (sessions of other OS users) are sent from the switchboard's own copies.
+          const files = request.files?.map((file) => ({
+            path:
+              file.upload === undefined
+                ? (file.path as string)
+                : this.#transfers.uploaded(connection, file.upload),
+            ...(file.kind !== undefined && { kind: file.kind }),
+          }));
+          this.#write(connection, {
+            type: "response",
+            id,
+            ok: true,
+            secretary: await secretary.replyMedia(request.chatId as number, {
+              ...(files !== undefined && { files }),
+              ...(request.copy !== undefined && { copy: request.copy }),
+              ...(request.caption !== undefined && { caption: request.caption }),
+              ...(request.format !== undefined && { format: request.format }),
+            }),
+          });
+          return;
+        }
         case "draft":
           if (secretary.draft === undefined) {
             this.#respond(connection, id, "disabled", "this switchboard takes no reply drafts");
@@ -16127,7 +16170,7 @@ export class SwitchboardServer {
       this.#respond(
         connection,
         id,
-        request.action === "reply"
+        request.action === "reply" || request.action === "reply-media"
           ? "send-failed"
           : request.action === "set" || request.action === "draft"
             ? "bad-request"

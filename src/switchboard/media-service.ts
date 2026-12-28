@@ -190,22 +190,16 @@ export async function downloadRecordedMedia(
   }
 }
 
-/** Checks the files and sends them; returns the sent message ids. */
-export async function sendMedia(
-  telegram: Pick<TelegramPort, "sendMedia">,
-  request: SendMediaRequest & {
-    chatId: number;
-    replyTo?: number;
-    /** Told why, when the files were to reply but went without the reply link. */
-    onReplyFallback?: (reason: string) => void;
-  },
-  ephemeral?: EphemeralSend,
-  replyMarkup?: InlineKeyboard,
-  captionEntities?: TgEntity[],
-): Promise<number[]> {
+/**
+ * A session's files to send, checked: absolute paths of regular files, not empty, within
+ * Telegram's 50 MB; each with its kind (given, else by its extension). Uploads (sessions of other
+ * OS users) are resolved to the switchboard's own files before this.
+ */
+export async function checkedFiles(
+  given: readonly { path?: string | undefined; kind?: SendKind | undefined }[],
+): Promise<OutgoingMedia[]> {
   const files: OutgoingMedia[] = [];
-  for (const file of request.files) {
-    // Uploads (sessions of other OS users) are resolved to the switchboard's own files before this.
+  for (const file of given) {
     const filePath = file.path;
     if (filePath === undefined) {
       throw new Error("an upload was not resolved to a file");
@@ -225,8 +219,25 @@ export async function sendMedia(
         `${filePath} is ${formatBytes(info.size)}; Telegram accepts at most 50 MB from bots`,
       );
     }
-    files.push({ path: filePath, kind: (file.kind ?? kindForPath(filePath)) as SendKind });
+    files.push({ path: filePath, kind: file.kind ?? kindForPath(filePath) });
   }
+  return files;
+}
+
+/** Checks the files and sends them; returns the sent message ids. */
+export async function sendMedia(
+  telegram: Pick<TelegramPort, "sendMedia">,
+  request: SendMediaRequest & {
+    chatId: number;
+    replyTo?: number;
+    /** Told why, when the files were to reply but went without the reply link. */
+    onReplyFallback?: (reason: string) => void;
+  },
+  ephemeral?: EphemeralSend,
+  replyMarkup?: InlineKeyboard,
+  captionEntities?: TgEntity[],
+): Promise<number[]> {
+  const files = await checkedFiles(request.files);
   if (request.caption !== undefined && request.caption.length > MAX_CAPTION_LENGTH) {
     throw new Error(`captions are limited to ${MAX_CAPTION_LENGTH} characters`);
   }

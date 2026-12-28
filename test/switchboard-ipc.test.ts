@@ -3980,6 +3980,7 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
 
   it("gives secretary mode's chats only to the secretary role (secretary)", async () => {
     const replies: [number, string][] = [];
+    const mediaReplies: [number, unknown][] = [];
     const pages: [number, SecretaryHistoryPage][] = [];
     const transcribed: [number, number, boolean][] = [];
     const sets: [string, { route?: boolean; reply?: boolean }][] = [];
@@ -4002,6 +4003,10 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
         reply: async (chatId, text) => {
           replies.push([chatId, text]);
           return 7;
+        },
+        replyMedia: async (chatId, media) => {
+          mediaReplies.push([chatId, media]);
+          return { action: "reply-media", messageIds: [8, 9] };
         },
         defaults: () => ({ route: false, reply: true }),
         set: (chat, change) => {
@@ -4058,6 +4063,23 @@ describe("switchboard IPC: routing rules and the front desk (#225, step 4)", () 
     });
     expect(sent.secretary).toEqual({ action: "reply", messageId: 7 });
     expect(replies).toEqual([[77, "hi"]]);
+    // Files, the role's only too.
+    await expect(
+      ctl({ type: "secretary", sessionId: "a", action: "reply-media", chatId: 77, copy: [5] }),
+    ).rejects.toThrow(/for the secretary role only/);
+    const files = await ctl({
+      type: "secretary",
+      sessionId: "b",
+      action: "reply-media",
+      chatId: 77,
+      files: [{ path: "/tmp/a.jpg", kind: "photo" }],
+      caption: "look",
+      format: "markdown",
+    });
+    expect(files.secretary).toEqual({ action: "reply-media", messageIds: [8, 9] });
+    expect(mediaReplies).toEqual([
+      [77, { files: [{ path: "/tmp/a.jpg", kind: "photo" }], caption: "look", format: "markdown" }],
+    ]);
     // History's page and a note's transcript: the role's too; the page's limit at most 200.
     await expect(
       ctl({ type: "secretary", sessionId: "a", action: "history", chatId: 77 }),

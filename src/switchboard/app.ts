@@ -4323,6 +4323,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     },
     store: store.business,
     callApi: (method, params) => telegram.callApi(method, params),
+    // A media reply uploads the session's files.
+    callApiWithFiles: (method, params) => telegram.callApiWithFiles(method, params),
+    // A media reply's copy: a file of the owner's private chat with the bot, by its file id.
+    ownerMedia: (messageId) => store.mediaFor(bot.ownerId, messageId),
     tellOwner: async (text) => {
       await sendText(bot.ownerId, text, undefined, "switchboard", {
         silent: noticeSilent("secretary-connection", bot.quietNotices),
@@ -10031,6 +10035,23 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         return { route, reply };
       },
       reply: (chatId, text) => secretary.reply(chatId, text),
+      // Files, or copies of the owner's chat's, by the text reply's rules; a formatted caption
+      // goes as plain text plus entities (docs/secretary.md#replies-with-files).
+      replyMedia: async (chatId, { caption, format, ...media }) => {
+        const captioned = caption === undefined ? undefined : formatFor(caption, format);
+        const messageIds = await secretary.replyMedia(chatId, {
+          ...media,
+          ...(captioned !== undefined && {
+            caption: captioned.formatted.text,
+            captionEntities: captioned.formatted.entities,
+          }),
+        });
+        return {
+          action: "reply-media",
+          messageIds,
+          ...(captioned?.fallback !== undefined && { formatFallback: captioned.fallback }),
+        };
+      },
       set: (chat, change) => secretary.setChat(chat, change),
       // A reply draft the owner asked for with Compose reply (docs/secretary.md#compose-reply).
       draft: async (chatId, text) => ({

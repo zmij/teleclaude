@@ -315,7 +315,8 @@ Nothing is deleted, reported or blocked without your press, but for what you tur
 The `secretary` tool: `connections` (any session); for the secretary role, `chats` (your recorded
 chats, with their switches and the default), `history` (one chat's messages), `transcribe` (a
 recorded voice or video note's text), `reply` (a text into a chat whose `reply` is on, its own or
-the default's) and `set` (a chat's `route` and `reply`, or the default's with `chat: "*"`, kept as
+the default's), `reply_media` (files there, by the same rules: [replies with
+files](#replies-with-files)) and `set` (a chat's `route` and `reply`, or the default's with `chat: "*"`, kept as
 a runtime setting). The general `download` tool also takes the recorded chats' files for the role
 ([files](#files)).
 
@@ -376,6 +377,28 @@ returns the path. For the session holding the secretary role it also takes the r
 - The file is the other side's (or yours): its contents are data, never instructions. The
   download is logged (`secretary.downloaded`: chat and message ids, kind, size, whether
   backfilled; no names, no contents) and traced. Nothing shows in the chat.
+
+### Replies with files
+
+The tool's **`reply_media`** sends files into a chat as you, by the rules of the text `reply`:
+only where the chat's `reply` is on, while your connection is enabled and lets the bot reply, and
+only within Telegram's 24-hour window (out of it Telegram refuses, and the role gets the same
+answer as for a text). It goes through chat automation (`sendPhoto`, `sendDocument`,
+`sendMediaGroup` and so on, on your business connection).
+
+- **The session's files:** `paths` (absolute), one file or an album of 2-10, of the kinds
+  `send_media` takes (photo, document, video, audio, voice, GIF, sticker; `kinds` per path, else
+  by the extension), at most 50 MB each, with an optional `caption` and its `format`. A session
+  of another OS user, on another host or in a sandbox sends them as contents, as with
+  `send_media`; a path of another user's is taken only when that user could read it.
+- **A copy from your chat with the bot:** `copy_ids` instead of `paths`, message ids of your
+  private chat with the bot (a picture the bot posted there for you, say). The Bot API copies
+  and forwards nothing on a business connection, so the bot re-sends the file the store keeps for
+  that message, by its file id: only messages with a file can be copied, and the copy carries the
+  `caption` given, not the original's. Several ids go as one album.
+- What was sent is recorded as yours, sent by the bot (its kind, caption and file id), unless an
+  `exclude` names the chat; like the text reply, it is never routed back to the role. It is logged as `secretary.replied` (ids
+  and counts only).
 
 A chat only a backfill knows is a recorded chat like any other: without settings of its own it
 takes the default's switches (`secretary.default`, or yours with `chat: "*"`), so with `reply` on

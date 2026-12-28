@@ -501,6 +501,48 @@ describe("parseRequest", () => {
   });
 });
 
+describe("secretary media replies", () => {
+  const base = { id: 1, type: "secretary", sessionId: "s", action: "reply-media", chatId: 77 };
+
+  it("takes files or copies, a caption and its format", () => {
+    expect(
+      parseRequest({
+        ...base,
+        files: [
+          { path: "/tmp/a.jpg" },
+          { upload: "0123456789abcdef0123456789abcdef", kind: "video" },
+        ],
+        caption: "look",
+        format: "markdown",
+      }),
+    ).toMatchObject({
+      files: [
+        { path: "/tmp/a.jpg" },
+        { upload: "0123456789abcdef0123456789abcdef", kind: "video" },
+      ],
+      caption: "look",
+      format: "markdown",
+    });
+    expect(parseRequest({ ...base, copy: [5, 6] })).toMatchObject({ copy: [5, 6] });
+  });
+
+  it.each([
+    ["neither files nor copy", {}, /files or copy/],
+    ["both", { files: [{ path: "/a" }], copy: [1] }, /files or copy/],
+    ["a bad copy id", { copy: [0] }, /copy must list/],
+    ["too many copies", { copy: Array.from({ length: 11 }, (_, i) => i + 1) }, /copy must list/],
+    ["a long caption", { copy: [1], caption: "x".repeat(1025) }, /caption must be/],
+    ["an unknown format", { copy: [1], format: "rtf" }, /format must be/],
+  ])("refuses %s", (_name, extra, message) => {
+    expect(() => parseRequest({ ...base, ...extra })).toThrow(message);
+  });
+
+  it("needs a chat", () => {
+    const { chatId: _chat, ...noChat } = base;
+    expect(() => parseRequest({ ...noChat, copy: [1] })).toThrow(/reply-media needs chatId/);
+  });
+});
+
 describe("downloads of secretary files", () => {
   it("takes the secretary flag on a download", () => {
     expect(

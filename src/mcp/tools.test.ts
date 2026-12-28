@@ -639,6 +639,55 @@ describe("the sixth batch", () => {
     ]);
   });
 
+  it("secretary reply_media: files or copies as JSON on stdin", async () => {
+    const { tool, calls } = setup(
+      { secretary: { ok: true, secretary: { action: "reply-media", messageIds: [4, 5] } } },
+      latest,
+    );
+    expect(await tool("secretary").call({ action: "reply_media", chat_id: 9 })).toMatchObject({
+      isError: true,
+    });
+    expect(
+      await tool("secretary").call({
+        action: "reply_media",
+        chat_id: 9,
+        paths: ["/a.jpg"],
+        copy_ids: [3],
+      }),
+    ).toMatchObject({ isError: true });
+    expect(
+      (
+        await tool("secretary").call({
+          action: "reply_media",
+          chat_id: 9,
+          paths: ["/a.jpg", "/b.mp4"],
+          kinds: ["photo"],
+          caption: "*both*",
+          format: "markdown",
+        })
+      ).text,
+    ).toBe(
+      "Sent 2 files on the owner's behalf via a (message_id 4, 5); Telegram has them, so your copies can be deleted.",
+    );
+    await tool("secretary").call({ action: "reply_media", chat_id: 9, copy_ids: [7] });
+    expect(calls).toEqual([
+      {
+        args: ["secretary", "--action=reply-media", "--chat=9"],
+        bot: "a",
+        stdin: JSON.stringify({
+          files: [{ path: "/a.jpg", kind: "photo" }, { path: "/b.mp4" }],
+          caption: "*both*",
+          format: "markdown",
+        }),
+      },
+      {
+        args: ["secretary", "--action=reply-media", "--chat=9"],
+        bot: "a",
+        stdin: JSON.stringify({ copy: [7] }),
+      },
+    ]);
+  });
+
   it("secretary history: pages as flags, each message marked by its source, notes' transcripts", async () => {
     const { tool, calls } = setup(
       {

@@ -2310,6 +2310,13 @@ type RequestKind =
       /** `set`: the chat's switches to change (at least one). */
       route?: boolean;
       reply?: boolean;
+      /** `reply-media`: the session's files (1-10: one, or an album), each a path or an upload. */
+      files?: OutgoingFile[];
+      /** `reply-media`, instead of files: messages of the owner's private chat with the bot to copy. */
+      copy?: number[];
+      /** `reply-media`: the caption (on the first file of an album), and its format. */
+      caption?: string;
+      format?: TextFormat;
     }
   /**
    * Sets the bot's reaction on a message (one emoji, or one custom emoji by
@@ -5375,35 +5382,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       };
     }
     case "send-media": {
-      const files = record.files;
-      if (!Array.isArray(files) || files.length < 1 || files.length > SEND_MEDIA_LIMITS.files) {
-        throw new ProtocolError(`files must list 1 to ${SEND_MEDIA_LIMITS.files} files`);
-      }
-      const parsed = files.map((file: unknown): OutgoingFile => {
-        if (file === null || typeof file !== "object" || Array.isArray(file)) {
-          throw new ProtocolError("each file must be an object with a path");
-        }
-        const entry = file as Record<string, unknown>;
-        const kind = entry.kind;
-        if (kind !== undefined && !OUTGOING_KINDS.includes(kind as string)) {
-          throw new ProtocolError(`kind must be one of ${OUTGOING_KINDS.join(", ")}`);
-        }
-        if ((entry.path === undefined) === (entry.upload === undefined)) {
-          throw new ProtocolError("each file gives either a path or an upload");
-        }
-        if (
-          entry.upload !== undefined &&
-          (typeof entry.upload !== "string" || !TRANSFER_ID.test(entry.upload))
-        ) {
-          throw new ProtocolError("upload must be an upload id");
-        }
-        return {
-          ...(entry.path !== undefined
-            ? { path: field(entry, "path", SEND_MEDIA_LIMITS.path) }
-            : { upload: entry.upload as string }),
-          ...(kind !== undefined && { kind: kind as OutgoingFile["kind"] & string }),
-        };
-      });
+      const parsed = parseOutgoingFiles(record.files);
       const caption = record.caption;
       if (
         caption !== undefined &&
@@ -5651,7 +5630,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         !(SECRETARY_ACTIONS as readonly string[]).includes(action)
       ) {
         throw new ProtocolError(
-          "action must be connections, chats, history, reply, set, transcribe or draft",
+          "action must be connections, chats, history, reply, reply-media, set, transcribe or draft",
         );
       }
       const chatId = optionalInteger(record, "chatId");
@@ -5688,11 +5667,51 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (
         (action === "history" ||
           action === "reply" ||
+          action === "reply-media" ||
           action === "transcribe" ||
           action === "draft") &&
         chatId === undefined
       ) {
         throw new ProtocolError(`${action} needs chatId`);
+      }
+      // reply-media: the session's files, or messages of the owner's chat with the bot to copy.
+      let media: Pick<
+        Extract<Request, { type: "secretary" }>,
+        "files" | "copy" | "caption" | "format"
+      > = {};
+      if (action === "reply-media") {
+        if ((record.files === undefined) === (record.copy === undefined)) {
+          throw new ProtocolError("reply-media needs files or copy (not both)");
+        }
+        const copy = record.copy;
+        if (
+          copy !== undefined &&
+          (!Array.isArray(copy) ||
+            copy.length < 1 ||
+            copy.length > SEND_MEDIA_LIMITS.files ||
+            !copy.every((value) => Number.isSafeInteger(value) && (value as number) > 0))
+        ) {
+          throw new ProtocolError(
+            `copy must list 1 to ${SEND_MEDIA_LIMITS.files} message ids of the owner's chat with the bot`,
+          );
+        }
+        const caption = record.caption;
+        if (
+          caption !== undefined &&
+          (typeof caption !== "string" || caption.length > SEND_MEDIA_LIMITS.caption)
+        ) {
+          throw new ProtocolError(
+            `caption must be a text of up to ${SEND_MEDIA_LIMITS.caption} characters`,
+          );
+        }
+        const format = formattingOption(record).format;
+        media = {
+          ...(record.files !== undefined
+            ? { files: parseOutgoingFiles(record.files) }
+            : { copy: copy as number[] }),
+          ...(typeof caption === "string" && caption !== "" && { caption }),
+          ...(format !== undefined && { format }),
+        };
       }
       const text = record.text;
       if (
@@ -5735,6 +5754,7 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(action === "transcribe" && record.retry === true && { retry: true }),
         ...((action === "reply" || action === "draft") && { text: text as string }),
         ...(action === "set" && switches),
+        ...media,
       };
     }
     case "contacts": {
@@ -6322,6 +6342,38 @@ const OUTGOING_KINDS: readonly string[] = [
   "animation",
   "sticker",
 ];
+
+/** The files of a send: 1 to 10, each a path or an upload, with its kind if given. */
+function parseOutgoingFiles(files: unknown): OutgoingFile[] {
+  if (!Array.isArray(files) || files.length < 1 || files.length > SEND_MEDIA_LIMITS.files) {
+    throw new ProtocolError(`files must list 1 to ${SEND_MEDIA_LIMITS.files} files`);
+  }
+  return files.map((file: unknown): OutgoingFile => {
+    if (file === null || typeof file !== "object" || Array.isArray(file)) {
+      throw new ProtocolError("each file must be an object with a path");
+    }
+    const entry = file as Record<string, unknown>;
+    const kind = entry.kind;
+    if (kind !== undefined && !OUTGOING_KINDS.includes(kind as string)) {
+      throw new ProtocolError(`kind must be one of ${OUTGOING_KINDS.join(", ")}`);
+    }
+    if ((entry.path === undefined) === (entry.upload === undefined)) {
+      throw new ProtocolError("each file gives either a path or an upload");
+    }
+    if (
+      entry.upload !== undefined &&
+      (typeof entry.upload !== "string" || !TRANSFER_ID.test(entry.upload))
+    ) {
+      throw new ProtocolError("upload must be an upload id");
+    }
+    return {
+      ...(entry.path !== undefined
+        ? { path: field(entry, "path", SEND_MEDIA_LIMITS.path) }
+        : { upload: entry.upload as string }),
+      ...(kind !== undefined && { kind: kind as OutgoingFile["kind"] & string }),
+    };
+  });
+}
 
 function parseHistoryRange(value: unknown): HistoryRange {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {

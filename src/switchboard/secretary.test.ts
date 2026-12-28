@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -938,6 +938,190 @@ describe("Secretary", () => {
     const other = secretary.reply(FRIEND, "x");
     await expect(other).rejects.toBeInstanceOf(GrammyError);
     await expect(other).rejects.toThrow(/chat not found/);
+  });
+
+  describe("media replies", () => {
+    const file = async (name: string) => {
+      const filePath = path.join(dir, name);
+      await writeFile(filePath, "data");
+      return filePath;
+    };
+    // Telegram's answer to a send: the message, with the file it carries.
+    const sentMessage = (params: Record<string, unknown>, kind: string, index = 0) => ({
+      message_id: sentId++,
+      date: 1_700_000_200,
+      chat: { id: params.chat_id, type: "private" },
+      ...(kind === "photo"
+        ? { photo: [{ file_id: `ph-${index}`, file_unique_id: `u-${index}`, width: 9, height: 9 }] }
+        : { [kind]: { file_id: `${kind}-${index}`, file_unique_id: `u-${index}` } }),
+      ...(index === 0 && typeof params.caption === "string" && { caption: params.caption }),
+    });
+
+    beforeEach(() => {
+      deps.callApiWithFiles = async (method, params) => {
+        calls.push({ method, params });
+        if (method === "sendMediaGroup") {
+          const media = params.media as { type: string; caption?: string }[];
+          return media.map((item, index) =>
+            sentMessage({ ...params, caption: item.caption }, item.type, index),
+          );
+        }
+        const kind = method.replace(/^send/, "").toLowerCase();
+        return sentMessage(params, kind === "videonote" ? "video_note" : kind);
+      };
+      deps.ownerMedia = (messageId) =>
+        messageId === 5 ? { kind: "photo", fileId: "owner-photo" } : undefined;
+      secretary = new Secretary(deps);
+    });
+
+    it("sends a photo as the owner, recorded with its file", async () => {
+      config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
+      await connect();
+      const photo = await file("look.jpg");
+      const ids = await secretary.replyMedia(FRIEND, { files: [{ path: photo }] });
+      expect(calls.at(-1)).toEqual({
+        method: "sendPhoto",
+        params: { business_connection_id: "conn-1", chat_id: FRIEND, photo: { localFile: photo } },
+      });
+      expect(store.business.messages("conn-1", FRIEND, 10)).toMatchObject([
+        { messageId: ids[0], direction: "outgoing", byBot: true, kind: "photo" },
+      ]);
+      const db = new DatabaseSync(path.join(dir, "bot.sqlite"));
+      expect(
+        db
+          .prepare("SELECT kind, file_id FROM business_messages WHERE message_id = ?")
+          .get(ids[0] as number),
+      ).toEqual({ kind: "photo", file_id: "ph-0" });
+      db.close();
+      expect(delivered).toEqual([]);
+    });
+
+    it("sends an album, its caption on the first", async () => {
+      config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+      await connect();
+      const one = await file("a.jpg");
+      const two = await file("b.mp4");
+      const ids = await secretary.replyMedia(FRIEND, {
+        files: [{ path: one }, { path: two }],
+        caption: "both",
+      });
+      expect(ids).toHaveLength(2);
+      expect(calls.at(-1)).toEqual({
+        method: "sendMediaGroup",
+        params: {
+          business_connection_id: "conn-1",
+          chat_id: FRIEND,
+          media: [
+            { type: "photo", media: { localFile: one }, caption: "both" },
+            { type: "video", media: { localFile: two } },
+          ],
+        },
+      });
+      expect(store.business.messages("conn-1", FRIEND, 10).map((m) => [m.kind, m.text])).toEqual([
+        ["photo", "both"],
+        ["video", undefined],
+      ]);
+      // Telegram's album rules, before anything goes.
+      const voice = await file("c.ogg");
+      await expect(
+        secretary.replyMedia(FRIEND, { files: [{ path: one }, { path: voice }] }),
+      ).rejects.toThrow(/an album can mix photos and videos/);
+    });
+
+    it("sends a document with a formatted caption", async () => {
+      config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+      await connect();
+      const pdf = await file("bill.pdf");
+      const entities = [{ type: "bold" as const, offset: 0, length: 4 }];
+      await secretary.replyMedia(FRIEND, {
+        files: [{ path: pdf }],
+        caption: "Paid in full",
+        captionEntities: entities,
+      });
+      expect(calls.at(-1)).toEqual({
+        method: "sendDocument",
+        params: {
+          business_connection_id: "conn-1",
+          chat_id: FRIEND,
+          document: { localFile: pdf },
+          caption: "Paid in full",
+          caption_entities: entities,
+        },
+      });
+      // A sticker takes none.
+      const sticker = await file("s.webp");
+      await expect(
+        secretary.replyMedia(FRIEND, {
+          files: [{ path: sticker, kind: "sticker" }],
+          caption: "x",
+        }),
+      ).rejects.toThrow(/takes no caption/);
+    });
+
+    it("copies a file of the owner's chat with the bot by its file id", async () => {
+      config = { ...BASE, chats: [{ id: FRIEND, route: false, reply: true }] };
+      await connect();
+      await secretary.replyMedia(FRIEND, { copy: [5], caption: "from the bot" });
+      expect(calls.at(-1)).toEqual({
+        method: "sendPhoto",
+        params: {
+          business_connection_id: "conn-1",
+          chat_id: FRIEND,
+          photo: "owner-photo",
+          caption: "from the bot",
+        },
+      });
+      await expect(secretary.replyMedia(FRIEND, { copy: [6] })).rejects.toThrow(
+        /message 6 of the owner's chat with the bot has no file/,
+      );
+    });
+
+    it("refuses as the text reply does: the chats, the connection, the window", async () => {
+      const photo = await file("p.jpg");
+      const both = async () => {
+        const text = await secretary.reply(FRIEND, "x").then(
+          () => "sent",
+          (error: Error) => error.message,
+        );
+        const media = await secretary.replyMedia(FRIEND, { files: [{ path: photo }] }).then(
+          () => "sent",
+          (error: Error) => error.message,
+        );
+        return { text, media };
+      };
+      const same = async (pattern: RegExp) => {
+        const { text, media } = await both();
+        expect(text).toMatch(pattern);
+        expect(media).toBe(text);
+      };
+      await same(/not configured/);
+      config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: false }] };
+      await same(/not connected/);
+      await connect();
+      await same(/replies are off in this chat/);
+      config = { ...BASE, chats: [{ id: FRIEND, route: true, reply: true }] };
+      await connect({ rights: { can_read_messages: true } });
+      await same(/does not let the bot reply/);
+      await connect({ is_enabled: false });
+      await same(/paused or ended/);
+      await connect();
+      // Out of Telegram's 24-hour window: the same explanation.
+      const refuse = async (method: string): Promise<never> => {
+        throw new GrammyError(
+          `Call to '${method}' failed!`,
+          { ok: false, error_code: 400, description: "Bad Request: BUSINESS_PEER_USAGE_MISSING" },
+          method,
+          {},
+        );
+      };
+      deps.callApi = refuse;
+      deps.callApiWithFiles = refuse;
+      secretary = new Secretary(deps);
+      await same(/only in chats where the other person wrote in the last 24 hours/);
+      expect(
+        calls.filter((call) => call.method !== "getBusinessConnection").map((c) => c.method),
+      ).toEqual([]);
+    });
   });
 
   it("lists when the other side last wrote, and the reply window by that record", async () => {
