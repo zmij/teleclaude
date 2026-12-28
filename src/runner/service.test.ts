@@ -3,8 +3,10 @@ import { LAUNCHER_MARKER } from "../shared/cli-launcher.js";
 import { parseArgs, SERVICE_USAGE } from "./args.js";
 import {
   isOurs,
+  LAUNCHD_RELOAD,
   launchdPlist,
   type RunResult,
+  runnerExitTimeoutSec,
   SERVICE_MARKER,
   type ServiceArgs,
   type ServiceDeps,
@@ -12,6 +14,7 @@ import {
   service,
   serviceNameOf,
   servicePath,
+  stopTimeoutOf,
   systemdUnit,
   systemdWord,
   teleclaudeCommandOf,
@@ -904,5 +907,197 @@ describe("a bot's switchboard as a service (--switchboard)", () => {
       "systemctl --user daemon-reload",
     ]);
     expect(installed.output()).toContain("sessions start it again when they need it");
+  });
+});
+
+describe("stopping a runner service", () => {
+  const plistFile = "/Users/alice/Library/LaunchAgents/com.teleclaude.frontdesk.plist";
+  const unitFile = `${HOME}/.config/systemd/user/teleclaude-frontdesk.service`;
+
+  it("gives the runner its stop timeout, claude's kill grace and a margin", () => {
+    // 60 s (the runner's default) + 10 s (claude's grace after it) + 10 s.
+    expect(runnerExitTimeoutSec()).toBe(80);
+    expect(runnerExitTimeoutSec(300)).toBe(320);
+    expect(stopTimeoutOf(["/t", "run", "--config", "c", "--stop-timeout", "120"])).toBe(120);
+    expect(stopTimeoutOf(["/t", "run", "--stop-timeout=5"])).toBe(5);
+    // After --, it is claude's.
+    expect(stopTimeoutOf(["/t", "run", "--", "--stop-timeout", "9"])).toBeUndefined();
+  });
+
+  it("writes ExitTimeOut into a runner's plist (launchd kills after 20 s otherwise)", async () => {
+    const system = fakeSystem("darwin", {
+      answers: (line) =>
+        line.startsWith("launchctl print") ? { code: 113, stdout: "", stderr: "" } : undefined,
+    });
+    expect(await service(install(), system.deps)).toBe(0);
+    expect(system.files.get(plistFile)).toContain(
+      "<key>ExitTimeOut</key>\n  <integer>80</integer>",
+    );
+  });
+
+  it("passes --stop-timeout on to the runner and sizes the stop to it", async () => {
+    const mac = fakeSystem("darwin", {
+      answers: (line) =>
+        line.startsWith("launchctl print") ? { code: 113, stdout: "", stderr: "" } : undefined,
+    });
+    expect(await service(install({ stopTimeout: 300, extraArgs: ["--x"] }), mac.deps)).toBe(0);
+    const plist = mac.files.get(plistFile) as string;
+    expect(plist).toContain("<key>ExitTimeOut</key>\n  <integer>320</integer>");
+    expect(plist).toMatch(
+      /<string>--stop-timeout<\/string>\s*<string>300<\/string>\s*<string>--<\/string>/,
+    );
+
+    const linux = fakeSystem("linux");
+    expect(await service(install({ stopTimeout: 300 }), linux.deps)).toBe(0);
+    const unit = linux.files.get(unitFile) as string;
+    expect(unit).toContain("--stop-timeout 300\n");
+    expect(unit).toContain("TimeoutStopSec=320\n");
+  });
+
+  it("sets TimeoutStopSec on a runner's unit, not on remote control's", async () => {
+    const runner = fakeSystem("linux");
+    expect(await service(install(), runner.deps)).toBe(0);
+    expect(runner.files.get(unitFile)).toContain("TimeoutStopSec=80\n");
+    const remote = fakeSystem("linux");
+    const { config: _config, ...rc } = install({ remoteControl: true, name: "rc" });
+    expect(await service(rc, remote.deps)).toBe(0);
+    expect(remote.files.get(`${HOME}/.config/systemd/user/teleclaude-rc.service`)).not.toContain(
+      "TimeoutStopSec",
+    );
+    expect(await service({ ...rc, stopTimeout: 5 }, remote.deps)).toBe(2);
+    expect(remote.errors.join("\n")).toMatch(/no --stop-timeout/);
+  });
+
+  it("parses --stop-timeout for install only", () => {
+    expect(parseArgs(["service", "install", "--config=c", "--stop-timeout", "90"])).toMatchObject({
+      kind: "service",
+      service: { stopTimeout: 90 },
+    });
+    expect(parseArgs(["service", "install", "--config=c", "--stop-timeout=soon"]).kind).toBe(
+      "error",
+    );
+    expect(parseArgs(["service", "restart", "x", "--stop-timeout=5"]).kind).toBe("error");
+    expect(parseArgs(["service", LAUNCHD_RELOAD, "x", "--wait=85"])).toMatchObject({
+      kind: "service",
+      service: { action: LAUNCHD_RELOAD, name: "x", waitSec: 85 },
+    });
+    expect(parseArgs(["service", LAUNCHD_RELOAD]).kind).toBe("error");
+  });
+
+  it("waits for the old agent to finish its turn before bootstrapping the new one", async () => {
+    // The old agent: a runner with launchd's default ExitTimeOut, still stopping for 30 polls.
+    const old = launchdPlist({
+      ...spec,
+      name: "frontdesk",
+      logs: { out: "/o", err: "/e" },
+    });
+    let printsAfterBootout = -1;
+    const system = fakeSystem("darwin", {
+      files: { [plistFile]: old },
+      answers: (line) => {
+        if (line.startsWith("launchctl bootout")) {
+          printsAfterBootout = 0;
+        }
+        if (line.startsWith("launchctl print") && printsAfterBootout >= 0) {
+          printsAfterBootout += 1;
+          return printsAfterBootout > 30 ? { code: 113, stdout: "", stderr: "" } : undefined;
+        }
+        return undefined;
+      },
+    });
+    expect(await service(install(), system.deps)).toBe(0);
+    expect(system.errors).toEqual([]);
+    expect(system.ran.filter((line) => line.startsWith("launchctl bootstrap"))).toHaveLength(1);
+    // Waited past launchd's 20 s: up to the runner's 80 s and launchd's release.
+    expect(system.output()).toContain(
+      "waiting for the old agent to stop (it lets its current turn finish; up to 85 s)",
+    );
+    expect(system.output()).not.toContain("still loaded");
+    const bootout = system.ran.indexOf("launchctl bootout gui/501/com.teleclaude.frontdesk");
+    const bootstrap = system.ran.findIndex((line) => line.startsWith("launchctl bootstrap"));
+    expect(system.ran.slice(bootout + 1, bootstrap)).toHaveLength(31);
+  });
+
+  it("gives up waiting at the old agent's limit and tries to load the new one", async () => {
+    const system = fakeSystem("darwin", {
+      files: { [plistFile]: `<!-- ${SERVICE_MARKER} -->` },
+    });
+    expect(await service(install(), system.deps)).toBe(0);
+    expect(system.output()).toContain(
+      "the old agent is still loaded after 25 s; loading the new one anyway",
+    );
+    expect(system.ran.filter((line) => line.startsWith("launchctl bootstrap"))).toHaveLength(1);
+  });
+
+  it("hands the reload to a detached process when it runs inside the agent it replaces", async () => {
+    const detached: { args: string[]; log: string }[] = [];
+    const system = fakeSystem("darwin", {
+      files: { [plistFile]: launchdPlist({ ...spec, name: "frontdesk" }) },
+    });
+    system.deps.launchdJob = "com.teleclaude.frontdesk";
+    system.deps.detach = async (args, log) => {
+      detached.push({ args, log });
+    };
+    expect(await service(install(), system.deps)).toBe(0);
+    // Nothing of launchctl here: the bootout would end this process before the bootstrap.
+    expect(system.ran).toEqual([]);
+    expect(detached).toEqual([
+      {
+        args: ["service", LAUNCHD_RELOAD, "frontdesk", "--wait=85"],
+        log: "/Users/alice/Library/Logs/teleclaude-frontdesk.err.log",
+      },
+    ]);
+    expect(system.files.get(plistFile)).toContain("<key>ExitTimeOut</key>");
+    expect(system.output()).toContain("a detached process reloads it instead");
+    expect(system.output()).toContain("/Users/alice/Library/Logs/teleclaude-frontdesk.err.log");
+  });
+
+  it("reloads in place inside another agent", async () => {
+    const detached: string[][] = [];
+    const system = fakeSystem("darwin", {
+      answers: (line) =>
+        line.startsWith("launchctl print") ? { code: 113, stdout: "", stderr: "" } : undefined,
+    });
+    system.deps.launchdJob = "com.teleclaude.other";
+    system.deps.detach = async (args) => {
+      detached.push(args);
+    };
+    expect(await service(install(), system.deps)).toBe(0);
+    expect(detached).toEqual([]);
+    expect(system.ran).toContain(`launchctl bootstrap gui/501 ${plistFile}`);
+  });
+
+  it("launchd-reload unloads, waits, loads and starts the installed agent", async () => {
+    let gone = false;
+    const system = fakeSystem("darwin", {
+      files: { [plistFile]: launchdPlist({ ...spec, name: "frontdesk" }) },
+      answers: (line) => {
+        if (line.startsWith("launchctl bootout")) {
+          gone = true;
+          return undefined;
+        }
+        return line.startsWith("launchctl print") && gone
+          ? { code: 113, stdout: "", stderr: "" }
+          : undefined;
+      },
+    });
+    const reload: ServiceArgs = {
+      action: LAUNCHD_RELOAD,
+      name: "frontdesk",
+      waitSec: 85,
+      remoteControl: false,
+      dryRun: false,
+      extraArgs: [],
+    };
+    expect(await service(reload, system.deps)).toBe(0);
+    expect(system.ran).toEqual([
+      "launchctl print gui/501/com.teleclaude.frontdesk",
+      "launchctl bootout gui/501/com.teleclaude.frontdesk",
+      "launchctl print gui/501/com.teleclaude.frontdesk",
+      `launchctl bootstrap gui/501 ${plistFile}`,
+      "launchctl kickstart gui/501/com.teleclaude.frontdesk",
+    ]);
+    expect(system.output()).toMatch(/Z teleclaude service: reloaded frontdesk\n/);
+    expect(await service({ ...reload, name: "nope" }, system.deps)).toBe(1);
   });
 });

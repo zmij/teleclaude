@@ -2608,6 +2608,25 @@ function serviceDeps(): ServiceDeps {
     uid: process.getuid?.() ?? 0,
     user: userInfo().username,
     cwd: process.cwd(),
+    ...(process.env.XPC_SERVICE_NAME !== undefined && {
+      launchdJob: process.env.XPC_SERVICE_NAME,
+    }),
+    detach: async (args, log) => {
+      await mkdir(path.dirname(log), { recursive: true });
+      const handle = await open(log, "a");
+      try {
+        // A session of its own (setsid), so a bootout of the job this runs in, which signals
+        // the job's process group, leaves it be.
+        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], {
+          detached: true,
+          stdio: ["ignore", handle.fd, handle.fd],
+          env: process.env,
+        });
+        child.unref();
+      } finally {
+        await handle.close();
+      }
+    },
     readFile: readText,
     tailFile: (file, lines) => tailLines(file, lines),
     exists: async (file) => {
