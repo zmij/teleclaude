@@ -1641,6 +1641,19 @@ restarts. They are discarded at their `expires`, or after `unused-after` (defaul
 visit and no publish; the owner is told a day before and when it goes. A discarded app's URL
 answers 410 for a week.
 
+## What is recorded
+
+Every request the apps' server answers, for every kind of app (scratch or permanent, public,
+sandboxed, an extension's page) and for apps that aren't there (404, 410), is one `apps.request`
+record in the bot's log at `info`: the method, the path without its query, the status, the app
+and its kind, what was asked for (a file, a route, the client library, a sign-in, ...), how long
+it took, and who asked: the person's Telegram id and access when the request carries an app
+session, else `anonymous`. Query strings, bodies, cookies and tokens are never recorded, and an
+entry link's ticket or a sandboxed session's capability is replaced in the path. The same
+requests are counted in the bot's metrics (requests, their duration, sign-ins, and how many
+people used each app) and, with `traces: true`, each is a server span. See
+[Observability](observability.md#app-requests).
+
 ## The client library
 
 Pages can load `<base-path>/_tc/sdk/teleclaude.js`; its TypeScript types are served beside it,

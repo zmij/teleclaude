@@ -60,6 +60,8 @@ export interface Span {
   readonly recording: boolean;
   setAttribute(key: string, value: Attributes[string]): void;
   setAttributes(attributes: Attributes): void;
+  /** Renames the span, once what it did is known (an HTTP server span's route). */
+  updateName(name: string): void;
   /** Marks the span failed (status ERROR) with a short reason. */
   fail(message: string): void;
   end(): void;
@@ -85,6 +87,7 @@ const NOOP: Span = {
   recording: false,
   setAttribute() {},
   setAttributes() {},
+  updateName() {},
   fail() {},
   end() {},
 };
@@ -188,7 +191,7 @@ class RecordingSpan implements Span {
   #ended = false;
 
   constructor(
-    readonly name: string,
+    public name: string,
     readonly kind: SpanKind,
     readonly traceId: string,
     readonly parentSpanId: string | undefined,
@@ -206,6 +209,10 @@ class RecordingSpan implements Span {
 
   setAttributes(attributes: Attributes): void {
     Object.assign(this.#attributes, attributes);
+  }
+
+  updateName(name: string): void {
+    this.name = name;
   }
 
   fail(message: string): void {

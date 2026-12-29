@@ -41,7 +41,6 @@ import { DEFAULT_UPLOAD_MAX_BYTES } from "../shared/one-shot-links.js";
 import type { SenderAccess, Standing } from "../shared/protocol.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { MetricsRegistry } from "../shared/telemetry/metrics.js";
-import type { Attributes } from "../shared/telemetry/otlp.js";
 import type { Tracer } from "../shared/telemetry/traces.js";
 import { AppEvents, type EventAudience } from "./app-events.js";
 import type { AppFiles } from "./app-files.js";
@@ -55,6 +54,7 @@ import {
   readCapability,
   signBearer,
 } from "./app-tokens.js";
+import { AppsAccess } from "./apps-access.js";
 import {
   checkFolder,
   copyFiles,
@@ -208,10 +208,15 @@ export interface AppsDeps {
    * runner. Without it, code routes answer 503.
    */
   code?: Pick<CodeCommands, "appRequest">;
-  /** The routes' server spans (docs/observability.md#traces); none: no spans. */
+  /** The requests' server spans (docs/observability.md#traces); none: no spans. */
   tracer?: Tracer;
-  /** The relay's counters (docs/design/app-rooms.md#access-and-trust); none: not counted. */
+  /**
+   * The requests' and the relay's metrics (docs/observability.md#metrics,
+   * docs/design/app-rooms.md#access-and-trust); none: not counted.
+   */
   metrics?: MetricsRegistry;
+  /** People's ids on the request metrics and spans (the bot's `include-user-ids`). */
+  includeUserIds?: boolean;
   /** How often relay sockets are pinged and their people checked (tests shorten it). */
   relayKeepAliveMs?: number;
 }
@@ -285,8 +290,17 @@ export class AppsService {
 
   readonly #tokenKey: Buffer;
 
+  /** The access log, metrics and spans of the requests (apps-access.ts). */
+  readonly access: AppsAccess;
+
   constructor(deps: AppsDeps) {
     this.#deps = deps;
+    this.access = new AppsAccess({
+      events: deps.events,
+      ...(deps.tracer !== undefined && { tracer: deps.tracer }),
+      ...(deps.metrics !== undefined && { metrics: deps.metrics }),
+      ...(deps.includeUserIds !== undefined && { includeUserIds: deps.includeUserIds }),
+    });
     this.#telegramLogin = deps.telegramLogin;
     this.#now = deps.now ?? Date.now;
     this.#tokenKey = deps.tokenKey ?? randomTokenKey();
@@ -572,30 +586,6 @@ export class AppsService {
           throw new AppsError((error as Error).message);
         }
     }
-  }
-
-  /**
-   * Runs `fn` in an HTTP server span (a route's request), its status code set
-   * from the response when it is done. Without a tracer, a plain call.
-   */
-  async serverSpan(
-    name: string,
-    attributes: Attributes,
-    res: { statusCode: number },
-    fn: () => Promise<void>,
-  ): Promise<void> {
-    const tracer = this.#deps.tracer;
-    if (tracer === undefined || !tracer.enabled) {
-      await fn();
-      return;
-    }
-    await tracer.withSpan(name, { kind: "server", attributes }, async (span) => {
-      await fn();
-      span.setAttribute("http.response.status_code", res.statusCode);
-      if (res.statusCode >= 500) {
-        span.fail(String(res.statusCode));
-      }
-    });
   }
 
   /**

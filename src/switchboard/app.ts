@@ -7100,6 +7100,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
       code: { appRequest: (spec, call, context) => codeCommands.appRequest(spec, call, context) },
       tracer: telemetry.tracer,
       metrics: telemetry.registry,
+      includeUserIds: bot.telemetry.includeUserIds,
       dir: deps.appsDir ?? path.join(dataDir(), "apps", bot.fileKey),
       files: new AppFiles(
         store.appFiles,

@@ -629,9 +629,17 @@ describe("code routes", () => {
     expect(h.sent.map(({ target }) => [target.chatId, target.threadId])).toEqual([
       [GROUP, undefined],
     ]);
-    await expect.poll(() => h.spans.some((span) => span.kind === "server")).toBe(true);
+    await expect
+      .poll(() =>
+        h.spans.some(
+          (span) => span.kind === "server" && span.attributes["teleclaude.app.route"] !== undefined,
+        ),
+      )
+      .toBe(true);
     expect(
-      h.spans.find((span) => span.kind === "server")?.attributes["teleclaude.app.chat_via"],
+      h.spans.find(
+        (span) => span.kind === "server" && span.attributes["teleclaude.app.route"] !== undefined,
+      )?.attributes["teleclaude.app.chat_via"],
     ).toBe("telegram");
   });
 
@@ -653,8 +661,10 @@ describe("code routes", () => {
     });
     const cookie = await enter("game");
     await api("game", "api/draw", cookie, { secret: "dog" });
-    await expect.poll(() => h.spans.length).toBe(2);
-    const route = h.spans.find((span) => span.kind === "server");
+    await expect.poll(() => h.spans.some((span) => span.name === "code app-request")).toBe(true);
+    const route = h.spans.find(
+      (span) => span.kind === "server" && span.attributes["teleclaude.app.route"] !== undefined,
+    );
     const run = h.spans.find((span) => span.name === "code app-request");
     expect(route).toMatchObject({
       name: "POST /tlc/apps/game/_tc/api/draw",
@@ -885,8 +895,16 @@ describe("links that know their chat", () => {
       [GROUP, TOPIC, "same chat"],
     ]);
     // The route's span says where the chat came from, never which chat.
-    await expect.poll(() => h.spans.some((span) => span.kind === "server")).toBe(true);
-    const route = h.spans.find((span) => span.kind === "server");
+    await expect
+      .poll(() =>
+        h.spans.some(
+          (span) => span.kind === "server" && span.attributes["teleclaude.app.route"] !== undefined,
+        ),
+      )
+      .toBe(true);
+    const route = h.spans.find(
+      (span) => span.kind === "server" && span.attributes["teleclaude.app.route"] !== undefined,
+    );
     expect(route?.attributes["teleclaude.app.chat_via"]).toBe("link");
     expect(JSON.stringify(h.spans)).not.toContain(String(GROUP));
   });
