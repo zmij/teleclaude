@@ -8101,11 +8101,19 @@ function sameEvents(a, b) {
 __name(sameEvents, "sameEvents");
 
 // extensions/github/access.ts
+function canMintTokens(app) {
+  return app.keyFile !== void 0 && app.appId !== void 0;
+}
+__name(canMintTokens, "canMintTokens");
+function signInOnly(name) {
+  return `the GitHub App ${name} is sign-in only (its entry in extensions.github.apps has no key): people sign in through it, and it mints no installation tokens`;
+}
+__name(signInOnly, "signInOnly");
 var GITHUB_USER_ACTIONS = ["approve", "comment"];
 var GITHUB_USER_COMMENT_MAX = 1e3;
 var NO_GITHUB_ACCESS = "no GitHub access yet: give the bot a token (/github_token sends the owner a private link to enter it) or a GitHub App (/github_app creates one), or set token-env, token-file or token-command in extensions.github and reload the config";
 function hasGithubAccess(access2) {
-  return access2 !== void 0 && (access2.token !== void 0 || access2.apps.length > 0);
+  return access2 !== void 0 && (access2.token !== void 0 || access2.apps.some(canMintTokens));
 }
 __name(hasGithubAccess, "hasGithubAccess");
 var GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
@@ -8140,7 +8148,7 @@ function parseGithubAccess(value2, where, resolvePath2) {
   for (const key of Object.keys(map2)) {
     if (key === "app") {
       throw new Error(
-        `${where}.app: the bot's GitHub Apps are listed in ${where}.apps ({name, app-id, key} each)`
+        `${where}.app: the bot's GitHub Apps are listed in ${where}.apps ({name, app-id, key} each, or {name, client-id, client-secret-file} for a sign-in-only App)`
       );
     }
     if (!KEYS.includes(key)) {
@@ -8235,7 +8243,9 @@ function parseApps(value2, where, resolvePath2) {
 __name(parseApps, "parseApps");
 function parseApp(value2, where, resolvePath2) {
   if (value2 === null || typeof value2 !== "object" || Array.isArray(value2)) {
-    throw new Error(`${where} must be a map with name, app-id and key`);
+    throw new Error(
+      `${where} must be a map with name, app-id and key (or name, client-id and client-secret-file for a sign-in-only App)`
+    );
   }
   const map2 = value2;
   for (const key2 of Object.keys(map2)) {
@@ -8248,25 +8258,31 @@ function parseApp(value2, where, resolvePath2) {
     throw new Error(`${where}.name must name the App (lower-case letters, digits and -)`);
   }
   const at = `${where} (${name})`;
+  const signIn = parseClient(map2, at, resolvePath2);
+  const key = map2.key;
+  const hasKey = key !== void 0 && key !== null;
+  if (!hasKey && signIn.clientId === void 0) {
+    throw new Error(
+      `${at}: give key (the App's private key, .pem) for installation tokens, or client-id and client-secret-file for a sign-in-only App`
+    );
+  }
   const id = map2["app-id"];
   const appId = typeof id === "number" ? String(id) : id;
-  if (typeof appId !== "string" || !/^[1-9][0-9]{0,15}$/.test(appId)) {
+  if ((hasKey || id !== void 0 && id !== null) && (typeof appId !== "string" || !/^[1-9][0-9]{0,15}$/.test(appId))) {
     throw new Error(`${at}.app-id must be the App's numeric id (on its settings page)`);
   }
-  const key = map2.key;
-  if (typeof key !== "string" || key.trim() === "") {
+  if (hasKey && (typeof key !== "string" || key.trim() === "")) {
     throw new Error(`${at}.key must be the path of the App's private key (.pem)`);
   }
-  const keyFile = resolvePath2(key.trim(), `${at}.key`);
-  const signIn = parseClient(map2, at, resolvePath2);
+  const keyFile = typeof key === "string" ? resolvePath2(key.trim(), `${at}.key`) : void 0;
   const hook = map2["webhook-secret-file"];
   if (hook !== void 0 && hook !== null && (typeof hook !== "string" || hook.trim() === "")) {
     throw new Error(`${at}.webhook-secret-file must be the path of a file`);
   }
   return {
     name,
-    appId,
-    keyFile,
+    ...typeof appId === "string" && { appId },
+    ...keyFile !== void 0 && { keyFile },
     ...signIn,
     ...typeof hook === "string" && {
       webhookSecretFile: resolvePath2(hook.trim(), `${at}.webhook-secret-file`)
@@ -15118,7 +15134,7 @@ var GithubWebhook = class {
   async #loadAppSecrets() {
     for (const app of this.#deps.apps ?? []) {
       const named = app.webhookSecretFile;
-      const file = named ?? besideKey(app.keyFile);
+      const file = named ?? (app.keyFile === void 0 ? void 0 : besideKey(app.keyFile));
       if (file === void 0) {
         continue;
       }
@@ -15233,7 +15249,7 @@ var GithubWebhook = class {
     if (target.app !== void 0) {
       const kind = request.headers["x-github-hook-installation-target-type"];
       const id = request.headers["x-github-hook-installation-target-id"];
-      if (kind === "integration" && id !== void 0 && id !== target.app.appId) {
+      if (kind === "integration" && id !== void 0 && target.app.appId !== void 0 && id !== target.app.appId) {
         log.warn(
           "webhook.other_app",
           "a GitHub delivery on an App's path names another App: refused",
@@ -16275,9 +16291,13 @@ var SessionTokens = class {
     this.#uncovered.clear();
     this.#gaps.clear();
   }
+  /** The Apps that mint installation tokens: those with a key (sign-in-only Apps never do). */
+  get #tokenApps() {
+    return this.#deps.apps.filter(canMintTokens);
+  }
   /** Whether sessions get App tokens (else the bot's own, when it has one). */
   get usesApps() {
-    return this.#deps.apps.length > 0;
+    return this.#tokenApps.length > 0;
   }
   /** Whether there is any way to GitHub: an App, or a configured token source. */
   get hasAccess() {
@@ -16285,20 +16305,23 @@ var SessionTokens = class {
   }
   /** A status line: whom the sessions act as on GitHub. */
   describe() {
+    const keyless = this.#deps.apps.filter((app) => !canMintTokens(app)).map((app) => app.name);
+    const signIn = keyless.length === 0 ? "" : `; sign-in only (no key, never used for tokens): ${keyless.join(", ")}`;
     if (!this.hasAccess) {
-      return `on, but ${NO_GITHUB_ACCESS}; sessions get no GitHub token until then`;
+      return `on, but ${NO_GITHUB_ACCESS}; sessions get no GitHub token until then${signIn}`;
     }
-    if (this.usesApps) {
-      const names = this.#deps.apps.map((app) => app.name).join(", ");
-      const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}`;
+    const apps = this.#tokenApps;
+    if (apps.length > 0) {
+      const names = apps.map((app) => app.name).join(", ");
+      const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}${signIn}`;
       const uncovered = this.#deps.repos.filter((repo) => this.#uncovered.has(repo));
-      const gaps = this.#deps.apps.length < 2 ? "" : this.#deps.apps.map((app) => [app.name, this.gaps(app.name)]).filter(([, repos2]) => repos2.length > 0).map(([name, repos2]) => `; ${name} isn't installed on ${repos2.join(", ")}`).join("");
+      const gaps = apps.length < 2 ? "" : apps.map((app) => [app.name, this.gaps(app.name)]).filter(([, repos2]) => repos2.length > 0).map(([name, repos2]) => `; ${name} isn't installed on ${repos2.join(", ")}`).join("");
       if (uncovered.length === 0) {
         return `${line}${gaps}`;
       }
       return `${line}${gaps}; no App is installed on ${uncovered.join(", ")}: ${this.#deps.ownSource === void 0 ? "sessions get no token there (install the App)" : `sessions get ${configuredToken(this.#deps.ownSource)} there`}`;
     }
-    return `sessions get ${configuredToken(this.#deps.ownSource)} as it is (github_token, teleclaude git-credential): they act on GitHub as whoever it belongs to`;
+    return `sessions get ${configuredToken(this.#deps.ownSource)} as it is (github_token, teleclaude git-credential): they act on GitHub as whoever it belongs to${signIn}`;
   }
   /** The configured token, as a session's answer carries it. */
   #configured() {
@@ -16332,16 +16355,20 @@ var SessionTokens = class {
         roleApps.length === 0 ? "a sandbox session names no GitHub App: it acts as its roles' App (none of its roles has one), else the bot's default App" : `a sandbox session acts as its roles' GitHub App (${[...new Set(roleApps.map((bound) => bound.app))].join(", ")}), never another`
       );
     }
-    const apps = this.#deps.apps;
+    const keyless = app === void 0 ? void 0 : this.#deps.apps.find((a) => a.name === app);
+    if (keyless !== void 0 && !canMintTokens(keyless)) {
+      throw new TokenRefusal(signInOnly(keyless.name));
+    }
+    const apps = this.#tokenApps;
     if (apps.length === 0) {
       if (sandbox) {
         throw new TokenRefusal(
-          "this bot has no GitHub App, and a sandbox session gets no configured token: add an App (/github_app) and bind it to one of its roles"
+          "this bot has no GitHub App with a key, and a sandbox session gets no configured token: add an App (/github_app) and bind it to one of its roles"
         );
       }
       if (app !== void 0) {
         throw new TokenRefusal(
-          `this bot has no GitHub App: sessions get ${configuredToken(this.#deps.ownSource)} (leave app out)`
+          `this bot has no GitHub App ${app}: sessions get ${configuredToken(this.#deps.ownSource)} (leave app out)`
         );
       }
       const own2 = await this.#deps.ownToken?.();
@@ -16353,7 +16380,7 @@ var SessionTokens = class {
         as: this.#configured(),
         why: "the bot has no GitHub App",
         ...roleApps.length > 0 && {
-          note: `your roles name a GitHub App (${roleApps.map((bound) => `${bound.role}: ${bound.app}`).join(", ")}), but the bot has none: this is ${configuredToken(this.#deps.ownSource)}`
+          note: `your roles name a GitHub App (${roleApps.map((bound) => `${bound.role}: ${bound.app}`).join(", ")}), but the bot has none that mints tokens: this is ${configuredToken(this.#deps.ownSource)}`
         }
       };
     }
@@ -16382,7 +16409,10 @@ var SessionTokens = class {
     for (const bound of roleApps) {
       const candidate = apps.find((entry) => entry.name === bound.app);
       if (candidate === void 0) {
-        missed.push(`role ${bound.role}'s App ${bound.app} isn't one of the bot's Apps`);
+        const known2 = this.#deps.apps.some((entry) => entry.name === bound.app);
+        missed.push(
+          known2 ? `role ${bound.role}'s App ${bound.app} is sign-in only (no key): it mints no installation tokens` : `role ${bound.role}'s App ${bound.app} isn't one of the bot's Apps`
+        );
         continue;
       }
       const installation = await this.#installation(candidate, lower);
@@ -16446,7 +16476,7 @@ var SessionTokens = class {
     for (const repo of this.#deps.repos) {
       try {
         let covered = false;
-        for (const app of this.#deps.apps) {
+        for (const app of this.#tokenApps) {
           const gaps = this.#gaps.get(app.name) ?? /* @__PURE__ */ new Set();
           this.#gaps.set(app.name, gaps);
           if (await this.#installation(app, repo) !== void 0) {
@@ -21142,11 +21172,16 @@ function registerSettingsTools(sdk, deps) {
       if (typeof role !== "string") {
         return refused(role.problem);
       }
-      const apps = deps.config().apps.map((app) => app.name);
+      const all = deps.config().apps;
+      const apps = all.map((app) => app.name);
       if (typeof value2.app !== "string" || !apps.includes(value2.app)) {
         return refused(
           apps.length === 0 ? "the bot has no GitHub App (extensions.github.apps): create one with /github_app first" : `app must be one of the bot's GitHub Apps: ${apps.join(", ")}`
         );
+      }
+      const chosen = all.find((app) => app.name === value2.app);
+      if (chosen !== void 0 && !canMintTokens(chosen)) {
+        return refused(`${signInOnly(chosen.name)}: a role acts as an App with a key`);
       }
       if (value2.create !== void 0 && typeof value2.create !== "boolean") {
         return refused("create must be true or false");
@@ -21277,13 +21312,17 @@ function registerSettingsTools(sdk, deps) {
     handle: /* @__PURE__ */ __name(async () => {
       const config = deps.config();
       const apps = config.apps.map((app) => app.name);
+      const keyless = config.apps.filter((app) => !canMintTokens(app)).map((app) => app.name);
       const roles2 = sdk.bot.roles();
       const bound = roles2.filter((role) => role.githubApp !== void 0);
       const repos2 = config.access?.repos ?? [];
       const lines = [
         `The bot's GitHub Apps: ${apps.join(", ") || "none"}.`,
+        ...keyless.length === 0 ? [] : [
+          `Sign-in only (no key: people sign in through them; never a session's token): ${keyless.join(", ")}.`
+        ],
         bound.length === 0 ? "No role is bound to an App: every session gets the bot's default App for each repository (the first of its Apps installed there)." : `Bound: ${bound.map(
-          (role) => `${role.name} \u2192 ${role.githubApp}${apps.includes(role.githubApp) ? "" : " (not one of the bot's Apps!)"}`
+          (role) => `${role.name} \u2192 ${role.githubApp}${keyless.includes(role.githubApp) ? " (sign-in only: its sessions get no token from it!)" : apps.includes(role.githubApp) ? "" : " (not one of the bot's Apps!)"}`
         ).join("; ")}.`,
         `Roles that may edit settings: ${roles2.filter((role) => role.settings).map((role) => role.name).join(", ") || "none"}.`,
         `Repositories (extensions.github.repos): ${repos2.join(", ") || "none"}.`
