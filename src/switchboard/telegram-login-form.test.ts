@@ -312,6 +312,8 @@ describe("/telegram_login", () => {
     expect(answer.status).toBe(200);
     const file = await ownFile();
     await vi.waitFor(async () => expect(await readFile(file, "utf8")).toBe(`${SECRET}\n`));
+    // The file lands before the config is written and applied: wait for the end of the flow.
+    await vi.waitFor(() => expect(live).toBe(true));
     await settle();
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect((await stat(path.dirname(file))).mode & 0o777).toBe(0o700);

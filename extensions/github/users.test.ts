@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeGithub } from "../../test/fixtures/fake-github.js";
+import type { GithubUserAuthConfig } from "./access.js";
 import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./user-store.js";
 import { GithubUsers, REFRESH_AHEAD_MS, SIGN_IN_TTL_MS } from "./users.js";
 
@@ -33,12 +34,14 @@ function signInApp() {
   };
 }
 
-function users(): GithubUsers {
+function users(config: Partial<GithubUserAuthConfig> = {}): GithubUsers {
   return new GithubUsers({
     config: {
       apps: [signInApp()],
       keyFile: path.join(root, "keys", "github-user-key"),
       actions: ["approve"],
+      comments: [],
+      ...config,
     },
     store: store.githubUsers,
     fetch: github.fetch,
@@ -299,6 +302,7 @@ describe("GitHub sign-in", () => {
         apps: [signInApp(), other],
         keyFile: path.join(root, "keys", "github-user-key"),
         actions: [],
+        comments: [],
       },
       store: store.githubUsers,
       fetch: (async (input: URL | string, init?: RequestInit) => {
@@ -410,6 +414,7 @@ describe("approve", () => {
         apps: [signInApp()],
         keyFile: path.join(root, "keys", "github-user-key"),
         actions: [],
+        comments: [],
       },
       store: store.githubUsers,
       fetch: github.fetch,
@@ -471,5 +476,121 @@ describe("approve", () => {
     expect((limited as { retryAfter: number }).retryAfter).toBeGreaterThan(0);
     clock.now += 61_000;
     expect((await approve(service)).ok).toBe(true);
+  });
+});
+
+describe("comment", () => {
+  const ALLOWED = { actions: ["approve", "comment"] as const, comments: ["approve", "continue"] };
+  const commenting = () => users({ actions: [...ALLOWED.actions], comments: ALLOWED.comments });
+  const comment = (service: GithubUsers, number = 21, body = "continue") =>
+    service.comment({ userId: PERSON, app: "board", repo: "zmij/teleclaude", number, body });
+
+  beforeEach(() => {
+    github.issues.set(21, { state: "open", title: "Decide the thing" });
+  });
+
+  it("posts a listed comment as the person, and records it", async () => {
+    const service = commenting();
+    await signIn(service);
+    expect(await comment(service)).toEqual({
+      ok: true,
+      login: "octo7001",
+      title: "Decide the thing",
+      url: "https://github.com/zmij/teleclaude/issues/21#issuecomment-1",
+    });
+    expect(github.comments).toEqual([{ user: 7001, issue: 21, body: "continue" }]);
+    expect(store.githubUsers.recentActions()).toEqual([
+      {
+        at: T0,
+        userId: PERSON,
+        login: "octo7001",
+        app: "board",
+        repo: "zmij/teleclaude",
+        action: "comment",
+        target: "issue/21:continue",
+        outcome: "commented",
+      },
+    ]);
+    expect(logs.join("\n")).not.toMatch(/ghu_|ghr_|fake-client-secret/);
+  });
+
+  it("refuses a text that isn't listed exactly, without comment in actions, or with no comments listed", async () => {
+    const service = commenting();
+    await signIn(service);
+    for (const body of ["Continue", "continue ", "approve\n", "lgtm"]) {
+      expect(await comment(service, 21, body)).toEqual({ ok: false, reason: "body_not_allowed" });
+    }
+    expect(await comment(users({ comments: ALLOWED.comments }))).toEqual({
+      ok: false,
+      reason: "not_allowed",
+    });
+    expect(await comment(users({ actions: ["comment"], comments: [] }))).toEqual({
+      ok: false,
+      reason: "not_allowed",
+    });
+    expect(github.comments).toEqual([]);
+    // Refused texts never reach the audit table.
+    expect(store.githubUsers.recentActions()).toEqual([]);
+  });
+
+  it("refuses without a sign-in, and says an expired one is expired", async () => {
+    const service = commenting();
+    expect(await comment(service)).toEqual({ ok: false, reason: "not_signed_in" });
+    await signIn(service);
+    store.githubUsers.setState(PERSON, "expired");
+    expect(await comment(service)).toEqual({ ok: false, reason: "expired" });
+  });
+
+  it("refuses a closed or missing issue, a locked one without push, and GitHub's refusal", async () => {
+    const service = commenting();
+    await signIn(service);
+    github.issues.set(22, { state: "closed", title: "old" });
+    expect(await comment(service, 22)).toEqual({ ok: false, reason: "closed" });
+    expect(await comment(service, 99)).toEqual({ ok: false, reason: "not_found" });
+    github.issues.set(23, { state: "open", title: "heated", locked: true });
+    github.push = false;
+    expect(await comment(service, 23)).toEqual({ ok: false, reason: "no_permission" });
+    github.commentStatus = 403;
+    expect(await comment(service)).toEqual({ ok: false, reason: "no_permission" });
+    github.commentStatus = 422;
+    expect(await comment(service)).toEqual({ ok: false, reason: "github" });
+    expect(github.comments).toEqual([]);
+    expect(store.githubUsers.recentActions().map((row) => row.outcome)).toEqual([
+      "github",
+      "no_permission",
+      "no_permission",
+      "not_found",
+      "closed",
+    ]);
+    // A locked issue takes the comment from someone who can push.
+    github.commentStatus = undefined;
+    github.push = true;
+    clock.now += 6 * 60 * 1000;
+    expect((await comment(service, 23)).ok).toBe(true);
+  });
+
+  it("shares the ten writes a minute with approve", async () => {
+    const service = commenting();
+    await signIn(service);
+    github.pulls.set(12, { state: "open", sha: "a1".repeat(32), author: 9000, title: "x" });
+    for (let n = 0; n < 5; n++) {
+      expect((await comment(service)).ok).toBe(true);
+      expect(
+        (
+          await service.approve({
+            userId: PERSON,
+            app: "board",
+            repo: "zmij/teleclaude",
+            number: 12,
+            sha: "c3".repeat(32),
+          })
+        ).ok,
+      ).toBe(false);
+    }
+    const limited = await comment(service);
+    expect(limited).toMatchObject({ ok: false, reason: "rate_limited" });
+    expect((limited as { retryAfter: number }).retryAfter).toBeGreaterThan(0);
+    clock.now += 61_000;
+    expect((await comment(service)).ok).toBe(true);
   });
 });

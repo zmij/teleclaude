@@ -585,6 +585,9 @@ export async function connect(options = {}) {
         approve(number, sha) {
           return request(base + "pulls/" + encodeURIComponent(String(number)) + "/approve", jsonBody("POST", { sha }));
         },
+        comment(number, body) {
+          return request(base + "issues/" + encodeURIComponent(String(number)) + "/comments", jsonBody("POST", { body }));
+        },
       };
     },
     ui: {
@@ -1542,6 +1545,15 @@ export interface GithubSignIn {
    * closed, stale_head (reload the pull request), own_pr, no_permission, github.
    */
   approve(number: number, sha: string): Promise<{ approved: true; login: string; url?: string }>;
+  /**
+   * Comments \`body\` on issue or pull request \`number\` as the person, when the
+   * bot allows it: \`body\` must equal one of the bot's
+   * extensions.github.user-auth.comments exactly. Ask the person first.
+   * Refusals reject with an AppError whose code says why: not_allowed,
+   * body_not_allowed, not_signed_in, expired, rate_limited, not_found, closed,
+   * no_permission, github. \`url\` is the comment's page on GitHub.
+   */
+  comment(number: number, body: string): Promise<{ commented: true; login: string; url?: string }>;
 }
 
 export interface SignInOptions {

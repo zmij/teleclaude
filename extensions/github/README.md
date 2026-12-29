@@ -13,7 +13,7 @@ Everything is per bot:
 - `extensions.github`, in the private config file only: the bot's GitHub Apps (`apps`, a list of
   `{name, app-id, key, client-id?, client-secret-file?, webhook-secret-file?}`, the one place an App is described), a
   token of the owner's choosing for a bot without Apps (`token-env`, `token-file` or
-  `token-command`), `repos`, `user-auth` (`key-file` and `actions`), and `slug` (the triage
+  `token-command`), `repos`, `user-auth` (`key-file`, `actions` and `comments`), and `slug` (the triage
   helper's `model` for an issue branch's slug, or `false`). It was the bot's `github:`,
   which is still read, with a warning in status and doctor saying where it moved. There is no
   top-level `github:`: a config with one is refused, naming `extensions.github.apps`. The older
@@ -246,8 +246,10 @@ elsewhere names it with `webhook-secret-file`.
 
 - `sessions` (the default): contents, pull requests and issues read and write, metadata read.
 - `read`: read-only, for apps' `github` routes (contents, pull requests, issues, metadata).
-- `sign-in`: pull requests write and metadata read, plus the callback URL of each Mini App named
-  (`<app url>_tc/github/callback`), for people's sign-in.
+- `sign-in`: pull requests and issues write and metadata read, plus the callback URL of each Mini
+  App named (`<app url>_tc/github/callback`), for people's sign-in, approving and commenting
+  (`user-auth.actions: [approve, comment]`). An App made from an older preset, without issues,
+  needs issues read and write added in its settings on GitHub before people can comment.
 
 The webhook's events are the ones its watches use (`issues`, `pull_request`, `release`), as far as
 the App's permissions allow them. The App is private (`public: false`).

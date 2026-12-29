@@ -3,7 +3,7 @@
  * a person signs in to GitHub as themselves inside the Mini App, with the
  * GitHub App's web flow (authorization code + PKCE S256), and the switchboard
  * keeps their tokens, encrypted, so apps can ask for write actions in their
- * name (phase 2: `approve`).
+ * name (phase 2: `approve` and `comment`).
  *
  * Tokens exist in plain form only inside a Secret, for the length of a request
  * to GitHub. They never go into the store unencrypted, nor into logs, errors,
@@ -70,7 +70,7 @@ export const WRITE_LIMIT = { count: 10, windowMs: 60_000 };
 
 /** Why an approval was refused (the page gets it as the error code). */
 export type ApproveFailure =
-  | "not_allowed" // the bot's user-auth.actions doesn't list approve
+  | "not_allowed" // the bot's user-auth.actions doesn't list the action
   | "not_signed_in"
   | "expired" // the sign-in ran out: sign in again
   | "rate_limited"
@@ -80,6 +80,13 @@ export type ApproveFailure =
   | "own_pr" // GitHub doesn't let people approve their own pull requests
   | "no_permission" // the person can't push to the repository
   | "github"; // GitHub refused or didn't answer
+
+/** Why a comment was refused (the page gets it as the error code); approve's where they apply. */
+export type CommentFailure = Exclude<ApproveFailure, "stale_head" | "own_pr"> | "body_not_allowed"; // the body isn't one of user-auth.comments
+
+export type CommentResult =
+  | { ok: true; login: string; title: string; url?: string }
+  | { ok: false; reason: CommentFailure; retryAfter?: number };
 
 export type ApproveResult =
   | { ok: true; login: string; title: string; url?: string }
@@ -461,26 +468,11 @@ export class GithubUsers {
     if (!this.#deps.config.actions.includes("approve")) {
       return { ok: false, reason: "not_allowed" };
     }
-    const now = this.#now();
-    const recent = (this.#writes.get(input.userId) ?? []).filter(
-      (at) => now - at < WRITE_LIMIT.windowMs,
-    );
-    if (recent.length >= WRITE_LIMIT.count) {
-      this.#writes.set(input.userId, recent);
-      const oldest = recent[0] ?? now;
-      return {
-        ok: false,
-        reason: "rate_limited",
-        retryAfter: Math.max(1, Math.ceil((oldest + WRITE_LIMIT.windowMs - now) / 1000)),
-      };
+    const writer = await this.#writer(input.userId);
+    if (!writer.ok) {
+      return writer;
     }
-    const token = await this.token(input.userId);
-    const row = this.#deps.store.get(input.userId);
-    if (token === undefined || row === undefined) {
-      return { ok: false, reason: row?.state === "expired" ? "expired" : "not_signed_in" };
-    }
-    recent.push(now);
-    this.#writes.set(input.userId, recent);
+    const { token, row } = writer;
     const target = `pull/${input.number}@${input.sha}`;
     const done = (
       outcome: ApproveFailure | "approved",
@@ -546,10 +538,7 @@ export class GithubUsers {
       return done("github");
     }
     const title = typeof pull.title === "string" ? pull.title.slice(0, 200) : "";
-    const url =
-      typeof pull.html_url === "string" && pull.html_url.startsWith("https://github.com/")
-        ? pull.html_url
-        : undefined;
+    const url = githubPageUrl(pull.html_url);
     if (pull.state !== "open") {
       return done("closed");
     }
@@ -592,6 +581,172 @@ export class GithubUsers {
       return done("github");
     }
     return done("approved", { title, ...(url !== undefined && { url }) });
+  }
+
+  /**
+   * Comments `body` on issue or pull request `number` of `repo` as the person,
+   * with their own token: the bot must allow `comment`, and `body` must equal
+   * one of `user-auth.comments` (an empty list turns it off), so a page can
+   * only post the answers the owner listed. As approve: at most WRITE_LIMIT
+   * writes a minute per person, and the issue must be open; a locked one needs
+   * the person's push permission, and GitHub refusing the comment with 403 (the
+   * person, or the sign-in App without Issues write) is no_permission. Each
+   * attempt by a signed-in person leaves an audit row and a log line, never a
+   * token.
+   */
+  async comment(input: {
+    userId: number;
+    app: string;
+    repo: string;
+    number: number;
+    body: string;
+  }): Promise<CommentResult> {
+    const { actions, comments } = this.#deps.config;
+    if (!actions.includes("comment") || comments.length === 0) {
+      return { ok: false, reason: "not_allowed" };
+    }
+    if (!comments.includes(input.body)) {
+      // Not recorded: the audit table keeps only the texts the owner listed.
+      return { ok: false, reason: "body_not_allowed" };
+    }
+    const writer = await this.#writer(input.userId);
+    if (!writer.ok) {
+      return writer;
+    }
+    const { token, row } = writer;
+    const done = (
+      outcome: CommentFailure | "commented",
+      extra: { title?: string; url?: string } = {},
+    ): CommentResult => {
+      this.#deps.store.recordAction({
+        at: this.#now(),
+        userId: input.userId,
+        login: row.login,
+        app: input.app,
+        repo: input.repo,
+        action: "comment",
+        target: `issue/${input.number}:${input.body}`,
+        outcome,
+      });
+      this.#log(
+        "info",
+        "github.action",
+        outcome === "commented" ? "a person commented" : "a comment was refused",
+        {
+          user: input.userId,
+          login: row.login,
+          app: input.app,
+          repo: input.repo,
+          issue: input.number,
+          outcome,
+        },
+      );
+      return outcome === "commented"
+        ? {
+            ok: true,
+            login: row.login,
+            title: extra.title ?? "",
+            ...(extra.url !== undefined && { url: extra.url }),
+          }
+        : { ok: false, reason: outcome };
+    };
+    const [owner = "", name = ""] = input.repo.toLowerCase().split("/");
+    const issuePath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues/${input.number}`;
+    let issue: { state?: unknown; title?: unknown; html_url?: unknown; locked?: unknown };
+    try {
+      const response = await this.#fetch(new URL(issuePath, GITHUB_API), {
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { ...apiHeaders(), authorization: `Bearer ${token.reveal()}` },
+      });
+      // 410: the repository's issues are turned off.
+      if (response.status === 404 || response.status === 410) {
+        await response.body?.cancel().catch(() => undefined);
+        return done("not_found");
+      }
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => undefined);
+        return done("github");
+      }
+      issue = (await response.json()) as typeof issue;
+    } catch {
+      return done("github");
+    }
+    const title = typeof issue.title === "string" ? issue.title.slice(0, 200) : "";
+    const issueUrl = githubPageUrl(issue.html_url);
+    if (issue.state !== "open") {
+      return done("closed");
+    }
+    // A locked conversation takes comments only from people with write access.
+    if (issue.locked === true && !(await this.#canWriteTo(input.userId, input.repo, token))) {
+      return done("no_permission");
+    }
+    let commentUrl: string | undefined;
+    try {
+      const response = await this.#fetch(new URL(`${issuePath}/comments`, GITHUB_API), {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: {
+          ...apiHeaders(),
+          authorization: `Bearer ${token.reveal()}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ body: input.body }),
+      });
+      if (response.status !== 201) {
+        await response.body?.cancel().catch(() => undefined);
+        this.#log("warn", "github.action.refused", "GitHub refused the comment", {
+          user: input.userId,
+          issue: input.number,
+          status: response.status,
+        });
+        return done(response.status === 403 ? "no_permission" : "github");
+      }
+      const posted = (await response.json().catch(() => ({}))) as { html_url?: unknown };
+      commentUrl = githubPageUrl(posted.html_url);
+    } catch (cause) {
+      this.#log("warn", "github.action.refused", "GitHub didn't answer the comment", {
+        user: input.userId,
+        issue: input.number,
+        error: (cause as Error).name,
+      });
+      return done("github");
+    }
+    const url = commentUrl ?? issueUrl;
+    return done("commented", { title, ...(url !== undefined && { url }) });
+  }
+
+  /**
+   * A write's slot (WRITE_LIMIT a minute per person) and the person's token;
+   * rate_limited, expired or not_signed_in when there is none. Only a
+   * signed-in person takes a slot.
+   */
+  async #writer(
+    userId: number,
+  ): Promise<
+    | { ok: true; token: Secret; row: GithubUserRow }
+    | { ok: false; reason: "rate_limited" | "expired" | "not_signed_in"; retryAfter?: number }
+  > {
+    const now = this.#now();
+    const recent = (this.#writes.get(userId) ?? []).filter((at) => now - at < WRITE_LIMIT.windowMs);
+    if (recent.length >= WRITE_LIMIT.count) {
+      this.#writes.set(userId, recent);
+      const oldest = recent[0] ?? now;
+      return {
+        ok: false,
+        reason: "rate_limited",
+        retryAfter: Math.max(1, Math.ceil((oldest + WRITE_LIMIT.windowMs - now) / 1000)),
+      };
+    }
+    const token = await this.token(userId);
+    const row = this.#deps.store.get(userId);
+    if (token === undefined || row === undefined) {
+      return { ok: false, reason: row?.state === "expired" ? "expired" : "not_signed_in" };
+    }
+    recent.push(now);
+    this.#writes.set(userId, recent);
+    return { ok: true, token, row };
   }
 
   /** Signs out everyone who no longer has access to the bot. */
@@ -963,6 +1118,11 @@ export class GithubUsers {
   ): void {
     this.#deps.log?.(level, event, text, attributes);
   }
+}
+
+/** A page on github.com GitHub named (html_url); undefined for anything else. */
+function githubPageUrl(value: unknown): string | undefined {
+  return typeof value === "string" && value.startsWith(`${GITHUB_WEB}/`) ? value : undefined;
 }
 
 function apiHeaders(): Record<string, string> {

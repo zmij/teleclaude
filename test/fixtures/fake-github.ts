@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
  * A fake GitHub for sign-in tests (never the real network): the authorize
  * step (`authorize(url)` plays the person tapping Authorize), the token
  * endpoint with PKCE S256 and rotating refresh tokens that refuse reuse,
- * `/user`, a repository's permissions, pull requests and their reviews, and
- * grant deletion.
+ * `/user`, a repository's permissions, pull requests and their reviews,
+ * issues and their comments, and grant deletion.
  */
 export class FakeGithub {
   readonly calls: { method: string; url: string }[] = [];
@@ -19,6 +19,12 @@ export class FakeGithub {
   readonly reviews: { user: number; pull: number; commit: string; event: string }[] = [];
   /** Answer review submissions with this status instead (e.g. 422). */
   reviewStatus: number | undefined;
+  /** Issues (and pull requests, as GitHub's issues API shows them) of zmij/teleclaude, by number. */
+  readonly issues = new Map<number, { state: string; title: string; locked?: boolean }>();
+  /** Comments posted: who (GitHub user id), on which issue, what text. */
+  readonly comments: { user: number; issue: number; body: string }[] = [];
+  /** Answer comment submissions with this status instead (e.g. 403). */
+  commentStatus: number | undefined;
   now: () => number;
   #codes = new Map<string, { challenge: string; redirect: string; user: number }>();
   #access = new Map<string, number>();
@@ -117,6 +123,39 @@ export class FakeGithub {
       }
       if (url.pathname === "/repos/zmij/teleclaude") {
         return json({ full_name: "zmij/teleclaude", permissions: { push: this.push } });
+      }
+      const issue = /^\/repos\/zmij\/teleclaude\/issues\/(\d+)(\/comments)?$/.exec(url.pathname);
+      if (issue !== null) {
+        const number = Number(issue[1]);
+        const found = this.issues.get(number);
+        if (found === undefined) {
+          return json({ message: "Not Found" }, 404);
+        }
+        if (issue[2] === undefined && method === "GET") {
+          return json({
+            number,
+            state: found.state,
+            title: found.title,
+            locked: found.locked === true,
+            html_url: `https://github.com/zmij/teleclaude/issues/${number}`,
+          });
+        }
+        if (issue[2] !== undefined && method === "POST") {
+          if (this.commentStatus !== undefined) {
+            return json({ message: "Resource not accessible by integration" }, this.commentStatus);
+          }
+          const body = JSON.parse(String(init?.body ?? "{}")) as { body?: string };
+          this.comments.push({ user, issue: number, body: body.body ?? "" });
+          const id = this.comments.length;
+          return json(
+            {
+              id,
+              body: body.body,
+              html_url: `https://github.com/zmij/teleclaude/issues/${number}#issuecomment-${id}`,
+            },
+            201,
+          );
+        }
       }
       const pull = /^\/repos\/zmij\/teleclaude\/pulls\/(\d+)(\/reviews)?$/.exec(url.pathname);
       if (pull !== null) {

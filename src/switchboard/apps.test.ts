@@ -1134,7 +1134,10 @@ describe("github-user routes", () => {
     });
   let github: FakeGithub;
 
-  async function withSignIn(actions: "approve"[] = []): Promise<void> {
+  async function withSignIn(
+    actions: ("approve" | "comment")[] = [],
+    comments: string[] = [],
+  ): Promise<void> {
     github = new FakeGithub(() => h.clock.now);
     const fake = github;
     await teardown();
@@ -1153,7 +1156,7 @@ describe("github-user routes", () => {
               "client-secret-file": path.join(root, "gh-secret"),
             },
           ],
-          "user-auth": { "key-file": path.join(root, "gh-key"), actions },
+          "user-auth": { "key-file": path.join(root, "gh-key"), actions, comments },
         }),
         options: (root) => ({
           env: { GH: "github_pat_fake_for_tests_only" },
@@ -1383,6 +1386,82 @@ describe("github-user routes", () => {
     const refused = await call("api/me/pulls/5/approve", cookie, {
       method: "POST",
       body: JSON.stringify({ sha: "d4".repeat(32) }),
+    });
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("not_allowed");
+  });
+
+  it("comments a listed text as the signed-in person, and tells the route's notify", async () => {
+    await withSignIn(["comment"], ["approve", "continue"]);
+    github.issues.set(8, { state: "open", title: "Pick a name" });
+    github.issues.set(9, { state: "closed", title: "Done" });
+    await publish(
+      await folder("board", {
+        "index.html": "x",
+        "app.json": JSON.stringify({
+          title: "Board",
+          routes: {
+            me: { handler: { type: "github-user", repo: "zmij/teleclaude", notify: "owner" } },
+          },
+        }),
+      }),
+    );
+    const cookie = await enter("board");
+    const comment = (number: number, body: unknown, headers: Record<string, string> = {}) =>
+      call(`api/me/issues/${number}/comments`, cookie, {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers,
+      });
+    const code = async (response: Response) =>
+      ((await response.json()) as { error: { code: string } }).error.code;
+    const unsigned = await comment(8, { body: "continue" });
+    expect(unsigned.status).toBe(401);
+    expect(await code(unsigned)).toBe("not_signed_in");
+    const started = (await (
+      await call("api/me/start", cookie, { method: "POST", body: "{}" })
+    ).json()) as { url: string };
+    const back = github.authorize(started.url);
+    await call("github/finish", cookie, {
+      method: "POST",
+      body: JSON.stringify({ state: back.state, code: back.code }),
+    });
+    // Like every write: the header and the app's origin.
+    expect((await comment(8, { body: "continue" }, { "x-teleclaude": "0" })).status).toBe(403);
+    expect((await comment(8, {})).status).toBe(400);
+    expect((await call("api/me/issues/8/comments", cookie, { method: "GET" })).status).toBe(405);
+    const other = await comment(8, { body: "rm -rf, as you" });
+    expect(other.status).toBe(403);
+    expect(await code(other)).toBe("body_not_allowed");
+    const closed = await comment(9, { body: "continue" });
+    expect(closed.status).toBe(409);
+    expect(await code(closed)).toBe("closed");
+    expect(h.notices).toEqual([]);
+    const done = await comment(8, { body: "continue" });
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({
+      commented: true,
+      login: "octo7001",
+      url: "https://github.com/zmij/teleclaude/issues/8#issuecomment-1",
+    });
+    expect(github.comments).toEqual([{ user: 7001, issue: 8, body: "continue" }]);
+    expect(h.notices).toEqual([
+      '💬 octo7001 commented "continue" on zmij/teleclaude#8 "Pick a name" in Board\nhttps://github.com/zmij/teleclaude/issues/8#issuecomment-1',
+    ]);
+    github.commentStatus = 403;
+    const refused = await comment(8, { body: "approve" });
+    expect(refused.status).toBe(403);
+    expect(await code(refused)).toBe("no_permission");
+    expect(h.logs.join("\n")).not.toMatch(/ghu_|ghr_|fake-client-secret/);
+  });
+
+  it("refuses commenting when the bot's actions don't list it", async () => {
+    await withSignIn(["approve"], ["continue"]);
+    await publish(await folder("board", { "index.html": "x", "app.json": manifest() }));
+    const cookie = await enter("board");
+    const refused = await call("api/me/issues/8/comments", cookie, {
+      method: "POST",
+      body: JSON.stringify({ body: "continue" }),
     });
     expect(refused.status).toBe(403);
     expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("not_allowed");

@@ -70,10 +70,13 @@ still declares `storage` or `storage-bytes` is refused
 - `github-user`: people sign in to GitHub as themselves (`{"type": "github-user", "repo":
   "owner/name"}`, no `method`; `app.github("<route>")` gives `me()`, `signIn({githubApp})` (the
   bot's GitHub App people sign in through, by name; optional when the bot has only one), `signOut()`,
-  and `approve(number, headSha)` when the owner allows it with `actions: [approve]`). Ask the
-  person with `Telegram.WebApp.showConfirm` before approving, and offer it only when `me()` says
-  `canWrite`; a `stale_head` error means reload the pull request. `"notify": "owner"` (or a chat
-  id) on the handler tells someone of each approval. It answers 503 until the owner has set up
+  `approve(number, headSha)` when the owner allows it with `actions: [approve]`, and
+  `comment(number, body)` on an issue or pull request when the owner allows it with
+  `actions: [comment]` and lists the texts in `user-auth.comments`: the body must equal one
+  exactly, else `body_not_allowed`). Ask the person with `Telegram.WebApp.showConfirm` before
+  approving or commenting, and offer approve only when `me()` says `canWrite`; a `stale_head` error
+  means reload the pull request. `"notify": "owner"` (or a chat id) on the handler tells someone of
+  each approval and comment. It answers 503 until the owner has set up
   `extensions.github.user-auth` ([docs/apps.md](../../docs/apps.md#github-sign-in)); their tokens never reach you or the page;
 - `method`: call a method an extension offers apps (`{"type": "method", "extension": "github",
   "method": "open-items"}`; POST `{repo, kind: "pr" | "issue", offset, limit}` for a page of open

@@ -848,7 +848,8 @@ const pulls = await app.api.call("gh", undefined, {
 
 Reads go through the bot's token ([GitHub routes](#github-routes)). A `github-user` route lets a
 person **sign in to GitHub as themselves** inside the Mini App, so apps can act in their name:
-approve a pull request (see [the design](design/github-user-sign-in.md)). The person's tokens
+approve a pull request, or post one of the comments the owner listed on an issue or pull request
+(see [the design](design/github-user-sign-in.md)). The person's tokens
 stay in the switchboard, encrypted; the page only learns their login and avatar.
 
 **One-time setup** (the owner):
@@ -859,7 +860,9 @@ stay in the switchboard, encrypted; the page only learns their login and avatar.
      for example `https://example.com/tlc/board/_tc/github/callback` (add one per app).
    - _Expire user authorization tokens_: on. _Request user authorization (OAuth) during
      installation_: off. _Enable Device Flow_: off. _Webhook_: off.
-   - _Permissions_: Repository → _Pull requests_: read and write, _Metadata_: read. Nothing else.
+   - _Permissions_: Repository → _Pull requests_: read and write, _Issues_: read and write (for
+     `comment`), _Metadata_: read. Nothing else. The `sign-in` preset asks for these; an App made
+     from it before comments existed needs _Issues_ added in its settings.
    - Install it on the repositories apps act on (only those).
 2. Generate a client secret and save it in a file (`chmod 600`), and a private key (`chmod 600`).
 3. Put the App in the bot's `extensions.github.apps`, with its `client-id` and
@@ -879,7 +882,8 @@ telegram:
         repos: [zmij/teleclaude]
         user-auth:
           key-file: ~/.config/teleclaude/github-user-key # created (chmod 600) on first sign-in
-          actions: [approve] # write actions apps may offer; default none (sign-in only)
+          actions: [approve, comment] # write actions apps may offer; default none (sign-in only)
+          comments: [approve, continue] # the only comments `comment` may post; none: comment is off
 ```
 
 People sign in through one of the bot's Apps that has a `client-id`. Which one is the page's choice
@@ -891,7 +895,7 @@ The key file holds the key the people's tokens are encrypted with (AES-256-GCM).
 backups of the database; if it is lost or changed, everyone signs in again.
 
 **The route** names one repository, which must be in the bot's `repos`; it has no `method`.
-`notify` (optional) tells someone of each approval made through it: `"owner"` (the owner's
+`notify` (optional) tells someone of each approval and comment made through it: `"owner"` (the owner's
 private chat) or a chat id the bot may post in. Without it nobody is told; the audit is kept
 either way.
 
@@ -903,12 +907,13 @@ either way.
 }
 ```
 
-| Request                  | Answers                                                                                                   |
-| ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `GET me`                 | `{ signedIn, login?, avatar?, canWrite?, expired? }`                                                      |
-| `POST start`             | `{ url }`: GitHub's sign-in page; body `{ "return"?: a path in the mount, "githubApp"?: the App's name }` |
-| `POST signout`           | `{ signedIn: false }`; also revokes the app's access on GitHub                                            |
-| `POST pulls/<n>/approve` | `{ approved: true, login, url? }`; body `{ "sha": the head the page saw }`                                |
+| Request                    | Answers                                                                                                   |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `GET me`                   | `{ signedIn, login?, avatar?, canWrite?, expired? }`                                                      |
+| `POST start`               | `{ url }`: GitHub's sign-in page; body `{ "return"?: a path in the mount, "githubApp"?: the App's name }` |
+| `POST signout`             | `{ signedIn: false }`; also revokes the app's access on GitHub                                            |
+| `POST pulls/<n>/approve`   | `{ approved: true, login, url? }`; body `{ "sha": the head the page saw }`                                |
+| `POST issues/<n>/comments` | `{ commented: true, login, url? }`; body `{ "body": one of user-auth.comments }`                          |
 
 `canWrite` is the person's own push permission on the repository, checked with their token and
 remembered for 5 minutes. Everyone who may open the app may sign in.
@@ -958,8 +963,44 @@ says why:
 | `no_permission` | 403    | they can't push to the repository                                |
 | `github`        | 502    | GitHub refused the review or didn't answer                       |
 
+**Comment** (`actions: [comment]` and a `comments` list in the bot's config) posts a comment on an
+issue or a pull request's conversation with the person's own token, so GitHub shows it as theirs.
+The body must equal one of `user-auth.comments` exactly (case and spaces count): a page can post
+only the answers the owner listed, never text of its own. With no `comments` listed, `comment` is
+off.
+
+```js
+// One-tap answer on an issue waiting for a decision, after asking:
+Telegram.WebApp.showConfirm(
+  `Answer "continue" on #${issue.number} as @${me.login}?`,
+  async (yes) => {
+    if (!yes) return;
+    try {
+      const { url } = await gh.comment(issue.number, "continue");
+    } catch (error) {
+      showError(error.code); // see the table below
+    }
+  },
+);
+```
+
+It refuses with approve's codes where they apply, and one of its own:
+
+| Code               | Status | Why                                                                               |
+| ------------------ | ------ | --------------------------------------------------------------------------------- |
+| `not_allowed`      | 403    | the bot's `user-auth.actions` doesn't list `comment`, or `comments` is empty      |
+| `body_not_allowed` | 403    | the body isn't one of `user-auth.comments`                                        |
+| `not_signed_in`    | 401    | the person hasn't signed in to GitHub                                             |
+| `expired`          | 401    | their sign-in ran out: sign in again                                              |
+| `rate_limited`     | 429    | more than 10 writes (approvals and comments) a minute by that person              |
+| `not_found`        | 404    | no such issue or pull request, they can't see it, or the repository has no issues |
+| `closed`           | 409    | the issue or pull request isn't open                                              |
+| `no_permission`    | 403    | GitHub refused them (403), or the conversation is locked and they can't push      |
+| `github`           | 502    | GitHub refused the comment otherwise or didn't answer                             |
+
 Each attempt by a signed-in person leaves an audit row in the bot's store (who, which app, which
-pull request and commit, the outcome; no token, no text) and an `info` log line. The switchboard can't
+pull request and commit or which issue and comment, the outcome; no token, and no text but a
+listed comment) and an `info` log line. The switchboard can't
 see the page's confirmation dialog; what protects the write is the app session, the
 `X-Teleclaude` header every write needs (a cross-site page can't send it), and the checks above.
 
@@ -1015,8 +1056,8 @@ that pull request (`link: false` leaves it out).
   pull requests opened or marked ready for review (`approve-button: { app }`).
 
 Not yet: sandboxed apps (404), signing in through the system browser where the webview can't
-reach GitHub (Telegram Web; see the design's live tests), and other write actions (request
-changes, comment).
+reach GitHub (Telegram Web; see the design's live tests), other write actions (request changes),
+and comments of the page's own text.
 
 ## Model routes
 

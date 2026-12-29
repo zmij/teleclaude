@@ -138,8 +138,20 @@ describe("extensions.github (the GitHub access)", () => {
       ],
       keyFile: "/srv/keys/gh-user-key",
       actions: ["approve"],
+      comments: [],
     });
     expect(userAuth("  key-file: /b\n").access?.userAuth?.actions).toEqual([]);
+  });
+
+  it("takes the comments apps may post, as written, once each", () => {
+    const auth = userAuth(
+      "  key-file: /b\n  actions: [approve, comment]\n  comments: [approve, continue, approve, 'Looks good!']\n",
+    ).access?.userAuth;
+    expect(auth?.actions).toEqual(["approve", "comment"]);
+    expect(auth?.comments).toEqual(["approve", "continue", "Looks good!"]);
+    expect(userAuth("  key-file: /b\n  actions: [comment]\n").access?.userAuth?.comments).toEqual(
+      [],
+    );
   });
 
   it("still reads the older client-id and client-secret-file in user-auth, as an App of its own", () => {
@@ -173,6 +185,15 @@ describe("extensions.github (the GitHub access)", () => {
       /differ/,
     ],
     ["an action that doesn't exist", "  key-file: /b\n  actions: [merge]\n", APPS, /merge/],
+    ["comments that aren't a list", "  key-file: /b\n  comments: approve\n", APPS, /comments/],
+    ["an empty comment", "  key-file: /b\n  comments: ['  ']\n", APPS, /comments/],
+    ["a comment that isn't text", "  key-file: /b\n  comments: [{ a: 1 }]\n", APPS, /comments/],
+    [
+      "a comment too long",
+      `  key-file: /b\n  comments: [${"x".repeat(1001)}]\n`,
+      APPS,
+      /1 to 1000/,
+    ],
     [
       "a secret in the config",
       "  client-secret: abc\n  key-file: /b\n",

@@ -863,7 +863,8 @@ telegram:
         repos: [owner/repo] # optional: the only repositories apps may read and sessions get tokens for (default none)
         user-auth: # optional: people sign in to GitHub as themselves in Mini Apps (github-user routes), through an App above with a client-id; see docs/apps.md#github-sign-in
           key-file: ~/.config/teleclaude/github-user-key # encrypts people's tokens; created on first sign-in
-          actions: [approve] # optional: write actions apps may offer
+          actions: [approve, comment] # optional: write actions apps may offer (approve a pull request, comment on an issue or pull request)
+          comments: [approve, continue] # optional: the only comments `comment` may post, each matched exactly (1 to 1000 characters); none: comment is off
         slug: { model: haiku } # optional: the triage helper's model for an issue branch's slug in spawn forms (default: the bot's triage model); false turns the helper off (the title's first words instead); see docs/running-as-a-service.md#issues-and-pull-requests-from-the-bot
 ```
 

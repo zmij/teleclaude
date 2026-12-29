@@ -65,7 +65,7 @@ export interface GithubAccessConfig {
 }
 
 /** Write actions apps may offer signed-in people; only these exist. */
-export const GITHUB_USER_ACTIONS = ["approve"] as const;
+export const GITHUB_USER_ACTIONS = ["approve", "comment"] as const;
 export type GithubUserAction = (typeof GITHUB_USER_ACTIONS)[number];
 
 /** An App people can sign in through: one of `apps` with a client id and secret. */
@@ -93,7 +93,16 @@ export interface GithubUserAuthConfig {
   keyFile: string;
   /** The write actions apps may offer. */
   actions: GithubUserAction[];
+  /**
+   * The comments `comment` may post (`comments:`): a body must equal one of
+   * them exactly, so a page can't post text of its own in the person's name.
+   * Empty: `comment` is off.
+   */
+  comments: string[];
 }
+
+/** The longest comment `user-auth.comments` may list. */
+export const GITHUB_USER_COMMENT_MAX = 1000;
 
 /**
  * Why something that needs GitHub access has none: the extension runs without
@@ -124,7 +133,7 @@ const KEYS = [
   "slug",
 ];
 /** user-auth's own keys, and the older client-id and client-secret-file (read with a warning). */
-const USER_AUTH_KEYS = ["key-file", "actions", "client-id", "client-secret-file"];
+const USER_AUTH_KEYS = ["key-file", "actions", "comments", "client-id", "client-secret-file"];
 const APP_KEYS = [
   "name",
   "app-id",
@@ -355,7 +364,7 @@ function parseUserAuth(
   const map = value as Record<string, unknown>;
   for (const key of Object.keys(map)) {
     if (!USER_AUTH_KEYS.includes(key)) {
-      throw new Error(`${where}: unknown ${key} (key-file, actions)`);
+      throw new Error(`${where}: unknown ${key} (key-file, actions, comments)`);
     }
   }
   const signIn: GithubSignInApp[] = apps.flatMap((app) =>
@@ -403,7 +412,26 @@ function parseUserAuth(
       actions.push(action as GithubUserAction);
     }
   }
-  return { apps: signIn, keyFile, actions };
+  const rawComments = map.comments ?? [];
+  if (!Array.isArray(rawComments)) {
+    throw new Error(`${where}.comments must be a list of the comments apps may post`);
+  }
+  const comments: string[] = [];
+  for (const comment of rawComments) {
+    if (
+      typeof comment !== "string" ||
+      comment.trim() === "" ||
+      comment.length > GITHUB_USER_COMMENT_MAX
+    ) {
+      throw new Error(
+        `${where}.comments: ${JSON.stringify(comment)} must be a text of 1 to ${GITHUB_USER_COMMENT_MAX} characters`,
+      );
+    }
+    if (!comments.includes(comment)) {
+      comments.push(comment);
+    }
+  }
+  return { apps: signIn, keyFile, actions, comments };
 }
 
 /** `slug`: false (off), or a map with the helper's `model`; on with the bot's model by default. */
