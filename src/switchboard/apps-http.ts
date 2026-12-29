@@ -33,6 +33,7 @@ import { type AppAnswer, answerResponse } from "./app-requests.js";
 import { SDK_DTS, SDK_JS } from "./app-sdk.js";
 import type { AppLaunchChat, AppRecord } from "./app-store.js";
 import { bearerOf } from "./app-tokens.js";
+import type { AppAccessNote } from "./apps-access.js";
 import { type AppsService, hashToken, type OpenerAccess } from "./apps-service.js";
 import { LOGIN_FLOW_TTL_MS, type LoginTarget } from "./telegram-login.js";
 import { bodyProgress } from "./webhook-server.js";
@@ -68,6 +69,10 @@ import { checkHandshake, handshakeResponse, refuseUpgrade } from "./websocket.js
  * built from the request). Request paths not in normal form are refused
  * before matching. Nothing under a mount redirects. Tickets, cookies and
  * bodies are never logged.
+ *
+ * Every request is recorded (apps-access.ts): one `apps.request` record, the
+ * apps' metrics and a server span. The handlers note on it what the request
+ * was as they find it out (`#mark`).
  */
 
 /** Telegram's Mini App script (the launcher loads it for the theme and safe areas). */
@@ -129,6 +134,8 @@ export class AppsHttp {
   readonly #visits = new Map<string, { count: number; start: number }>();
   /** Requests per person (or address) per route, in the current window. */
   readonly #rates = new Map<string, { count: number; start: number }>();
+  /** What each request in flight was, for its record. */
+  readonly #notes = new WeakMap<ServerResponse, AppAccessNote>();
 
   constructor(apps: AppsService) {
     this.#apps = apps;
@@ -144,9 +151,33 @@ export class AppsHttp {
 
   /**
    * Handles a request whose path (after the base path) may be the apps';
-   * returns false when it isn't (the listener then answers 404).
+   * returns false when it isn't (the listener then answers 404). Each one is
+   * recorded, the ones it isn't too (docs/observability.md#app-requests).
    */
   async handle(req: IncomingMessage, res: ServerResponse, sub: string): Promise<boolean> {
+    const access = this.#apps.access;
+    const note = access.begin(req.method ?? "GET", `${this.#apps.basePath}${sub}`);
+    this.#notes.set(res, note);
+    // Recorded when the response ends or its connection closes: unhandled, the listener's 404;
+    // a failure, its 500 unless the answer had started (webhook-server.ts).
+    access.watch(note, res);
+    try {
+      return await access.run(note, () => this.#handle(req, res, sub));
+    } catch (cause) {
+      note.error = (cause as Error).message ?? String(cause);
+      throw cause;
+    }
+  }
+
+  /** Notes what a request was, for its record (apps-access.ts). */
+  #mark(res: ServerResponse, fields: Partial<Omit<AppAccessNote, "method" | "path">>): void {
+    const note = this.#notes.get(res);
+    if (note !== undefined) {
+      Object.assign(note, fields);
+    }
+  }
+
+  async #handle(req: IncomingMessage, res: ServerResponse, sub: string): Promise<boolean> {
     if (sub.startsWith(`/${TC_SEGMENT}/`)) {
       await this.#global(req, res, sub.slice(TC_SEGMENT.length + 2));
       return true;
@@ -158,10 +189,12 @@ export class AppsHttp {
     const base = this.#apps.basePath;
     for (const app of this.#apps.live()) {
       if (sub.startsWith(app.mount)) {
+        this.#mark(res, { app });
         await this.#app(req, res, app, sub.slice(app.mount.length));
         return true;
       }
       if (`${sub}/` === app.mount) {
+        this.#mark(res, { app });
         // Outside the mount: add the slash, so relative links resolve.
         res.writeHead(308, { location: `${base}${app.mount}`, "cache-control": "no-store" });
         res.end();
@@ -169,7 +202,9 @@ export class AppsHttp {
       }
     }
     // A discarded app's mount answers 410 for a while (unless another app took it).
-    if (this.#apps.discarded().some((app) => sub.startsWith(app.mount))) {
+    const discarded = this.#apps.discarded().find((app) => sub.startsWith(app.mount));
+    if (discarded !== undefined) {
+      this.#mark(res, { app: discarded });
       plain(res, 410, "This app was discarded.");
       return true;
     }
@@ -191,25 +226,37 @@ export class AppsHttp {
     if (app === undefined) {
       return false;
     }
+    // Recorded as any request: the socket's people sign in inside it (relay.ts).
+    const access = this.#apps.access;
+    const path = `${this.#apps.basePath}${sub}`;
+    const note = access.begin(req.method ?? "GET", path);
+    Object.assign(note, { kind: "relay", app, route: path });
     const origin = req.headers.origin;
     const sandbox = app.spec.isolation === "sandbox";
     if (!(origin === this.#origin || (sandbox && origin === "null"))) {
       refuseUpgrade(socket, 403, "a foreign Origin");
+      access.end(note, { status: 403 });
       return true;
     }
     const check = checkHandshake(req.method, req.headers);
     if (!check.ok) {
       refuseUpgrade(socket, check.status, check.message, check.headers);
+      access.end(note, { status: check.status });
       return true;
     }
     socket.write(handshakeResponse(check.key));
-    this.#apps.relay.accept(socket, head, app.id);
+    // The upgrade's span is current while the relay takes the socket; the request is recorded
+    // once it is taken (the socket's life after is the relay's, docs/design/app-rooms.md).
+    access.run(note, () => this.#apps.relay.accept(socket, head, app.id));
+    access.end(note, { status: 101 });
     return true;
   }
 
   async #global(req: IncomingMessage, res: ServerResponse, rest: string): Promise<void> {
     const method = req.method ?? "GET";
+    const global = `${this.#apps.basePath}/${TC_SEGMENT}`;
     if (rest === "sdk/teleclaude.js" || rest === "sdk/teleclaude.d.ts") {
+      this.#mark(res, { kind: "sdk", route: `${global}/${rest}` });
       if (method !== "GET" && method !== "HEAD") {
         plain(res, 405, "GET only");
         return;
@@ -229,22 +276,27 @@ export class AppsHttp {
       return;
     }
     if (rest.startsWith("enter/")) {
+      this.#mark(res, { kind: "auth", route: `${global}/enter/{ticket}` });
       await this.#enter(req, res, rest.slice("enter/".length));
       return;
     }
     if (rest === "auth/telegram") {
+      this.#mark(res, { kind: "auth", route: `${global}/${rest}` });
       this.#telegramLoginStart(req, res);
       return;
     }
     if (rest === "auth/telegram/callback") {
+      this.#mark(res, { kind: "auth", route: `${global}/${rest}` });
       await this.#telegramLoginCallback(req, res);
       return;
     }
     if (rest === "launch") {
+      this.#mark(res, { kind: "launch", route: `${global}/launch` });
       await this.#directLaunch(req, res);
       return;
     }
     if (rest.startsWith("launch/")) {
+      this.#mark(res, { kind: "launch", route: `${global}/launch/{app}` });
       const via = rest.slice("launch/".length);
       if (checkAppId(via) !== undefined) {
         plain(res, 404, "not found");
@@ -334,6 +386,7 @@ export class AppsHttp {
       json(res, 405, headers, error("bad_request", "GET or POST only"));
       return;
     }
+    this.#mark(res, { signIn: "launch" });
     if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
       json(
         res,
@@ -376,9 +429,16 @@ export class AppsHttp {
       return;
     }
     if ("choose" in outcome) {
+      // Nobody signed in yet: the person picks an app, and that is the sign-in.
+      const note = this.#notes.get(res);
+      if (note !== undefined) {
+        delete note.signIn;
+      }
+      this.#mark(res, { userId: outcome.userId });
       json(res, 200, headers, { choose: outcome.choose, user: { id: outcome.userId } });
       return;
     }
+    this.#mark(res, { app: outcome.app, userId: outcome.userId });
     if (outcome.app.spec.isolation === "sandbox") {
       const hash = hashToken(outcome.token);
       const bearer = this.#apps.bearer(outcome.app, hash);
@@ -468,6 +528,7 @@ export class AppsHttp {
       plain(res, 405, "GET only");
       return;
     }
+    this.#mark(res, { signIn: "telegram-login" });
     if (login === undefined) {
       page(res, 404, "Log In with Telegram isn't set up for this bot.");
       return;
@@ -521,6 +582,8 @@ export class AppsHttp {
       return;
     }
     const { target, user } = finished;
+    const known = this.#apps.live().find((one) => one.id === target.app);
+    this.#mark(res, { userId: user.userId, ...(known !== undefined && { app: known }) });
     const outcome = await this.#apps.signInWithTelegram(target.app, user);
     if ("status" in outcome) {
       this.#refuseSignIn(res, outcome.status, {
@@ -667,6 +730,7 @@ export class AppsHttp {
       plain(res, 405, "GET only");
       return;
     }
+    this.#mark(res, { signIn: "entry-link" });
     if (!TICKET.test(ticket)) {
       page(res, 410, "This link was already used or has expired. Ask the bot for a new one.");
       return;
@@ -677,6 +741,7 @@ export class AppsHttp {
       return;
     }
     const { app, token } = outcome;
+    this.#mark(res, { app });
     const sandbox = app.spec.isolation === "sandbox";
     // A sandboxed app gets no cookie: its files are under the session's
     // capability, and the page takes its bearer token from the fragment.
@@ -721,6 +786,7 @@ export class AppsHttp {
       json(res, 405, headers, error("bad_request", "POST only"));
       return;
     }
+    this.#mark(res, { signIn: "launch" });
     const sandbox = app.spec.isolation === "sandbox";
     const origin = req.headers.origin;
     if (
@@ -757,6 +823,7 @@ export class AppsHttp {
       json(res, outcome.status, headers, error(outcome.code, outcome.message));
       return;
     }
+    this.#mark(res, { userId: outcome.userId });
     const target = `${this.#apps.basePath}${app.mount}`;
     if (sandbox) {
       const hash = hashToken(outcome.token);
@@ -847,11 +914,14 @@ export class AppsHttp {
       res.end();
       return;
     }
+    const mount = `${this.#apps.basePath}${app.mount}`;
     if (rest === `${TC_SEGMENT}/auth`) {
+      this.#mark(res, { kind: "auth", route: `${mount}${TC_SEGMENT}/auth` });
       await this.#auth(req, res, app, headers);
       return;
     }
     if (rest === `${TC_SEGMENT}/sign-in`) {
+      this.#mark(res, { kind: "sdk", route: `${mount}${TC_SEGMENT}/sign-in` });
       // How a person without a session may sign in (anyone may ask).
       if (method !== "GET" && method !== "HEAD") {
         json(res, 405, headers, error("bad_request", "GET only"));
@@ -870,10 +940,12 @@ export class AppsHttp {
     }
     const openPage = this.#pageAt(rest.startsWith(`${TC_SEGMENT}/`) ? rest.slice(4) : "");
     if (openPage !== undefined && !openPage.session) {
+      this.#markPage(res, mount, rest);
       await this.#extensionPage(req, res, app, openPage, undefined, headers);
       return;
     }
     if (sandbox && rest.startsWith(`${TC_SEGMENT}/s/`)) {
+      this.#mark(res, { kind: "file", route: `${mount}${TC_SEGMENT}/s/{capability}/{file}` });
       await this.#sandboxFile(req, res, app, rest.slice(TC_SEGMENT.length + 3), headers);
       return;
     }
@@ -921,6 +993,15 @@ export class AppsHttp {
       person = { access: "public" };
     }
     const api = rest.startsWith(`${TC_SEGMENT}/`);
+    this.#mark(
+      res,
+      api
+        ? { kind: "sdk", route: `${mount}${TC_SEGMENT}/{endpoint}` }
+        : { kind: "file", route: `${mount}{file}` },
+    );
+    if (person?.userId !== undefined) {
+      this.#mark(res, { userId: person.userId, access: person.access });
+    }
     if (person === undefined) {
       const signInPage = app.spec.signIn?.page;
       if (api || (method !== "GET" && method !== "HEAD")) {
@@ -1007,6 +1088,7 @@ export class AppsHttp {
       );
       return;
     }
+    this.#mark(res, { userId: identified.session.userId, access: identified.access });
     const file = rest.slice(slash + 1);
     const rel = file === "" ? app.spec.entry : file;
     if (app.files[rel] === undefined || rel.startsWith(TC_SEGMENT)) {
@@ -1071,6 +1153,11 @@ export class AppsHttp {
     headers: Record<string, string>,
   ): Promise<void> {
     const method = req.method ?? "GET";
+    const tc = `${this.#apps.basePath}${app.mount}${TC_SEGMENT}`;
+    const endpoint = ENDPOINT_ROUTES[sub.split("/")[0] ?? ""];
+    if (endpoint !== undefined) {
+      this.#mark(res, { kind: "sdk", route: `${tc}/${endpoint}` });
+    }
     if (sub === "version" || sub === "whoami") {
       if (method !== "GET" && method !== "HEAD") {
         json(res, 405, headers, error("bad_request", "GET only"));
@@ -1143,6 +1230,7 @@ export class AppsHttp {
       return;
     }
     if (page?.session === true) {
+      this.#markPage(res, `${this.#apps.basePath}${app.mount}`, `${TC_SEGMENT}/${sub}`);
       await this.#extensionPage(req, res, app, page, person, headers);
       return;
     }
@@ -1157,6 +1245,10 @@ export class AppsHttp {
     if (sub.startsWith("api/")) {
       const [name = "", ...restPath] = sub.slice("api/".length).split("/");
       const route = app.spec.routes[name];
+      this.#mark(res, {
+        kind: "route",
+        route: route === undefined ? `${tc}/api/{route}` : `${tc}/api/${name}`,
+      });
       if (route === undefined) {
         json(res, 404, headers, error("not_found", `no route ${name}`));
         return;
@@ -1190,23 +1282,16 @@ export class AppsHttp {
         });
         return;
       }
-      // The route's server span (docs/observability.md#traces): a code route's run is its child.
-      const routePath = `${this.#apps.basePath}${app.mount}_tc/api/${name}`;
-      await this.#apps.serverSpan(
-        `${asked} ${routePath}`,
-        {
-          "http.request.method": asked,
-          "http.route": routePath,
-          "teleclaude.app": app.id,
-          "teleclaude.app.route": name,
-          "teleclaude.app.handler":
-            route.handler.type === "extension" ? route.handler.routeType : route.handler.type,
-          // Where the run's chat came from: a link token, Telegram's launch data, or none.
-          "teleclaude.app.chat_via": person.launch?.chatVia ?? "none",
-        },
-        res,
-        () => this.#route(req, res, app, name, route, restPath, person, headers),
-      );
+      // The request's server span (docs/observability.md#traces) is the route's: a code
+      // route's run is its child.
+      this.#notes.get(res)?.span.setAttributes({
+        "teleclaude.app.route": name,
+        "teleclaude.app.handler":
+          route.handler.type === "extension" ? route.handler.routeType : route.handler.type,
+        // Where the run's chat came from: a link token, Telegram's launch data, or none.
+        "teleclaude.app.chat_via": person.launch?.chatVia ?? "none",
+      });
+      await this.#route(req, res, app, name, route, restPath, person, headers);
       return;
     }
     if (sub === "events") {
@@ -1427,6 +1512,16 @@ export class AppsHttp {
             ...(person.hash !== undefined && { session: person.hash }),
           },
         };
+  }
+
+  /** Notes a request for an extension's page (`<mount>_tc/<extension>/<path>`). */
+  #markPage(res: ServerResponse, mount: string, rest: string): void {
+    const sub = rest.slice(TC_SEGMENT.length + 1);
+    this.#mark(res, {
+      kind: "page",
+      route: `${mount}${rest}`,
+      extension: sub.slice(0, sub.indexOf("/")),
+    });
   }
 
   /** An extension's app page at `<extension>/<path>` (after `_tc/`), if one is registered. */
@@ -1855,6 +1950,17 @@ export class AppsHttp {
 }
 
 /** The visitor's address: the tunnel's X-Forwarded-For when the connection is from loopback. */
+/** The client library's endpoints under `<mount>_tc/`, as their routes are recorded. */
+const ENDPOINT_ROUTES: Readonly<Record<string, string>> = {
+  version: "version",
+  whoami: "whoami",
+  token: "token",
+  logout: "logout",
+  events: "events",
+  requests: "requests/{id}",
+  files: "files/{id}/{file}",
+};
+
 function clientAddress(req: IncomingMessage): string {
   const remote = req.socket.remoteAddress ?? "";
   const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
