@@ -53,6 +53,7 @@ import {
   startSwitchboard,
 } from "../src/switchboard/app.js";
 import type { BusinessUpdate } from "../src/switchboard/business-updates.js";
+import type { FloodHold } from "../src/switchboard/flood-gate.js";
 import { RESTARTING_LINE } from "../src/switchboard/form-engine.js";
 import {
   ANSWER_CANCEL,
@@ -114,6 +115,16 @@ class FakeTelegram implements TelegramPort {
   refuseQuotes = false;
   /** What the switchboard last heard from Telegram, as the real adapter reports it. */
   activity: ActivitySnapshot | undefined = undefined;
+  readonly #floodListeners: ((hold: FloodHold) => void)[] = [];
+  onFloodHold(listener: (hold: FloodHold) => void): void {
+    this.#floodListeners.push(listener);
+  }
+  /** Telegram asks for a flood wait, as the real adapter tells it. */
+  flood(hold: FloodHold): void {
+    for (const listener of this.#floodListeners) {
+      listener(hold);
+    }
+  }
   /** The bot's member status in groups (ephemeral messages at any time need an administrator). */
   botStatus = "member";
   /** Privacy mode off (getMe's can_read_all_group_messages). */
@@ -10093,6 +10104,68 @@ lines.on("line", async (line) => {
       await vi.waitFor(() => expect(alertEdits()).toHaveLength(1), { timeout: 5000 });
       expect(alertEdits()[0]?.params.text).toMatch(/: Telegram errors .*, recovered$/);
       expect(ownerTexts()).toHaveLength(1);
+    });
+
+    describe("a long flood wait", () => {
+      const hold = (retryAfterS: number, at = Date.now()): FloodHold => ({
+        key: `message:${OWNER}`,
+        method: "sendMessage",
+        chatId: String(OWNER),
+        retryAfterS,
+        until: at + retryAfterS * 1000,
+      });
+
+      it("is told through alerts.via and to the session, once per wait", async () => {
+        const told: { bot: string; until: number; detail: string }[] = [];
+        await switchboard.stop();
+        switchboard = await startSwitchboard({
+          bot: { ...bot, alerts: { ...DEFAULT_ALERTS, via: "other_bot" } },
+          telegram,
+          store,
+          socketPath,
+          alertVia: async (alert) => {
+            told.push(alert);
+          },
+          log: () => {},
+        });
+        const events = await attachedSession("a");
+        const long = hold(14_000);
+        telegram.flood(long);
+        telegram.flood({ ...long, retryAfterS: 13_990 });
+        await vi.waitFor(() => expect(told).toHaveLength(1));
+        expect(told[0]).toEqual({
+          bot: bot.name,
+          until: long.until,
+          detail: "sendMessage in your chat: retry after 14000 s",
+        });
+        await vi.waitFor(() =>
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: "degraded",
+              kind: "telegram-errors",
+              detail: expect.stringContaining("flood control mutes sendMessage in your chat"),
+            }),
+          ),
+        );
+        // A wait within the alert cooldown is the bot's own to sit out: nothing told.
+        telegram.flood({ ...hold(60), key: "action:5", chatId: "5", method: "sendChatAction" });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(told).toHaveLength(1);
+      });
+
+      it("passes another bot's alert on to the owner (bot-alert)", async () => {
+        const until = Date.now() + 4 * 60 * 60 * 1000;
+        await request({
+          type: "bot-alert",
+          sessionId: "switchboard",
+          bot: "muted_bot",
+          until,
+          detail: "sendMessage in your chat: retry after 14400 s",
+        } as never);
+        expect(ownerTexts().at(-1)?.text).toMatch(
+          /^⚠️ @muted_bot is muted by Telegram's flood control until .+ \(sendMessage in your chat: retry after 14400 s\)/,
+        );
+      });
     });
   });
 

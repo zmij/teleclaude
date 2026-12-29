@@ -62,6 +62,33 @@ describe("TypingIndicator", () => {
     expect(typing.activeChats).toBe(1);
   });
 
+  it("extends the same status without resending it at once", () => {
+    // A runner asks again every few seconds while a turn runs: one call per interval, not two.
+    typing.start(1, 5);
+    for (let i = 0; i < 10; i++) {
+      vi.advanceTimersByTime(4_500);
+      typing.start(1, 5);
+    }
+    // 45 s: the first call, then one every TYPING_INTERVAL_MS.
+    expect(calls).toHaveLength(1 + Math.floor(45_000 / TYPING_INTERVAL_MS));
+    expect(typing.activeChats).toBe(1);
+  });
+
+  it("logs no line for a flood wait (429)", async () => {
+    const log: string[] = [];
+    const flooded = new TypingIndicator(
+      async () =>
+        Promise.reject(
+          Object.assign(new Error("429: Too Many Requests: retry after 3"), { error_code: 429 }),
+        ),
+      { log: (line) => log.push(line) },
+    );
+    flooded.start(1);
+    await vi.advanceTimersByTimeAsync(TYPING_INTERVAL_MS * 3);
+    expect(log).toEqual([]);
+    flooded.stopAll();
+  });
+
   it("does not fail when Telegram refuses the status", async () => {
     const log: string[] = [];
     const failing = new TypingIndicator(async () => Promise.reject(new Error("blocked")), {

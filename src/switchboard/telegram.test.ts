@@ -528,3 +528,62 @@ describe("setMySettings", () => {
     expect(me()).toMatchObject({ supports_inline_queries: true, has_topics_enabled: true });
   });
 });
+
+describe("Telegram's flood waits", () => {
+  it("holds a chat's messages for retry_after without calling Telegram, and tells of it", async () => {
+    let now = 1_000_000;
+    const calls: string[] = [];
+    let flood = true;
+    const fetchFake = (async (input: string | URL | Request, init?: RequestInit) => {
+      const method = String(input).split("/").at(-1) ?? "";
+      const body = JSON.parse(String(init?.body ?? "{}")) as { chat_id?: number };
+      calls.push(method);
+      const json =
+        method === "sendMessage" && body.chat_id === 1 && flood
+          ? {
+              ok: false,
+              error_code: 429,
+              description: "Too Many Requests: retry after 14000",
+              parameters: { retry_after: 14_000 },
+            }
+          : method === "sendChatAction"
+            ? { ok: true, result: true }
+            : { ok: true, result: { message_id: 1, date: 0, chat: { id: 1, type: "private" } } };
+      return new Response(JSON.stringify(json), {
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, {
+      fetch: fetchFake,
+      now: () => now,
+    });
+    const holds: unknown[] = [];
+    telegram.onFloodHold((hold) => holds.push(hold));
+
+    await expect(telegram.send(1, "hi")).rejects.toMatchObject({ error_code: 429 });
+    expect(holds).toEqual([expect.objectContaining({ key: "message:1", retryAfterS: 14_000 })]);
+    expect(calls).toEqual(["sendMessage"]);
+
+    // Within the wait: refused here, with the time left, and Telegram is not called.
+    now += 4_000_000;
+    await expect(telegram.send(1, "again")).rejects.toMatchObject({
+      error_code: 429,
+      parameters: { retry_after: 10_000 },
+    });
+    await expect(
+      telegram.callApi("editMessageText", { chat_id: 1, message_id: 1, text: "x" }),
+    ).rejects.toMatchObject({ error_code: 429 });
+    expect(calls).toEqual(["sendMessage"]);
+    // "typing…" there, and other chats, go on.
+    await telegram.sendTyping(1);
+    await telegram.send(2, "elsewhere");
+    expect(calls).toEqual(["sendMessage", "sendChatAction", "sendMessage"]);
+    expect(holds).toHaveLength(1);
+
+    // Once it lifts, the chat's messages go again.
+    flood = false;
+    now += 10_000_000;
+    await telegram.send(1, "later");
+    expect(calls).toEqual(["sendMessage", "sendChatAction", "sendMessage", "sendMessage"]);
+  });
+});

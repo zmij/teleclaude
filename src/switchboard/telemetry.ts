@@ -41,6 +41,8 @@ export type ApiOutcome =
   | "not_found"
   | "conflict"
   | "rate_limited"
+  /** Not sent: held by the switchboard while Telegram's flood wait runs (flood-gate.ts). */
+  | "held"
   | "server"
   | "error"
   | "network";

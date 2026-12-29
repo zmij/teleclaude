@@ -521,7 +521,27 @@ bots:
     alerts: # false turns every alert off
       cooldown: 1h
       telegram-errors: false # turn single kinds off
+      via: other_bot # tells you through this bot when Telegram's flood control mutes my_bot
 ```
+
+### Flood waits
+
+When Telegram's flood control refuses a call (`429 Too Many Requests: retry after N`), the
+switchboard keeps to it: until those N seconds pass, the calls of the same kind to that chat
+fail at once in the switchboard, with the same 429 and the time left, and never reach Telegram.
+Calls made into a running wait only make Telegram's next waits longer, up to hours. Telegram
+holds a chat's messages and edits, its chat actions ("typing…") and its drafts apart, so the
+switchboard does too: a chat whose messages are held still shows "typing…". The held calls are
+counted as `teleclaude.telegram.requests` with outcome `held`.
+
+A wait longer than the alert `cooldown` (30 minutes by default) means the bot can't tell you
+anything for longer than you chose to wait between alerts, so it is logged as `telegram.flood`,
+told to the attached sessions, and, when `alerts.via` names another of your bots, sent to you by
+that bot: "⚠️ @my_bot is muted by Telegram's flood control until 14:21 (sendMessage in your chat:
+retry after 14296 s)". It goes once per wait, and again only if Telegram lengthens it by more than
+the cooldown. `via` must be a bot of the same config served by your own OS user; the switchboard
+asks that bot's switchboard over its socket (it never uses the other bot's token, and never starts
+its switchboard: when it isn't running, the notice is only logged, as `alert.via_failed`).
 
 ## Settings
 

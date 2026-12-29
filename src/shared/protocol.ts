@@ -1278,6 +1278,19 @@ type RequestKind =
   /** The bot's delegation and widget defaults, for sessions without the owner's config. */
   | { id: number; type: "bot-settings"; sessionId: string }
   /**
+   * Another bot's switchboard, of the same OS user, asks this one to tell the owner
+   * what it can't tell them itself: Telegram's flood control mutes it until `until`
+   * (ms since epoch). That bot names this one as its `alerts.via`.
+   */
+  | {
+      id: number;
+      type: "bot-alert";
+      sessionId: string;
+      bot: string;
+      until: number;
+      detail: string;
+    }
+  /**
    * The runner (`teleclaude run`) of a session takes over the
    * owner's private chat for it: while that session is attached, the owner's
    * messages there (in the session's topic, when the chat has topics) come
@@ -2791,6 +2804,9 @@ export interface OutgoingFile {
 /** Upper bounds for send-media requests, checked again against Telegram's limits when sending. */
 /** A MIME type as Telegram reports one (`type/subtype`, parameters left out). */
 const MIME_TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,127}$/;
+
+/** `bot-alert`'s sizes: a bot's name, and a line of detail. */
+export const BOT_ALERT_LIMITS = { bot: 64, detail: 500 } as const;
 
 export const SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 } as const;
 
@@ -4411,6 +4427,20 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
     case "auth-challenge":
     case "bot-settings":
       return { id, type, sessionId };
+    case "bot-alert": {
+      const until = record.until;
+      if (typeof until !== "number" || !Number.isSafeInteger(until) || until <= 0) {
+        throw new ProtocolError("until must be a time in ms since epoch");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        bot: field(record, "bot", BOT_ALERT_LIMITS.bot),
+        until,
+        detail: field(record, "detail", BOT_ALERT_LIMITS.detail),
+      };
+    }
     case "auth-prove":
       if (record.relay !== undefined && record.relay !== true) {
         throw new ProtocolError("relay must be true when given");

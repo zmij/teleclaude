@@ -36,6 +36,7 @@ import {
   tracesFilePath,
 } from "../shared/telemetry/files.js";
 import { Logger, type LogSink, parseLevel, textSink } from "../shared/telemetry/logger.js";
+import { alertVia } from "./alert-via.js";
 import { startSwitchboard } from "./app.js";
 import { acquireLock, socketIsServing } from "./lock.js";
 import { dataDir, MessageStore, storePath } from "./store.js";
@@ -172,6 +173,11 @@ async function main(): Promise<number> {
   for (const [name, reason] of config.invalidBots ?? []) {
     logger.warn("config.invalid-bot", `bot "${name}" is set aside: ${reason}`);
   }
+  // alerts.via: the other bot that tells the owner when Telegram's flood control mutes this one.
+  const via = alertVia(bot, config.bots);
+  if (via !== undefined && "problem" in via) {
+    logger.warn("config.alerts-via", `${via.problem}; a long flood wait is only logged`);
+  }
 
   // Metrics snapshots and (when enabled) spans, each to its own OTLP file.
   const redactor = logger;
@@ -302,6 +308,7 @@ async function main(): Promise<number> {
       },
       log: logger.child("app").line,
       logger: logger.child("app"),
+      ...(via !== undefined && "send" in via && { alertVia: via.send }),
       ...(commandSdk() !== undefined && { commandSdkPath: commandSdk() as string }),
     });
     logger.info("switchboard.serving", "serving the socket", { socket: paths.socket });
