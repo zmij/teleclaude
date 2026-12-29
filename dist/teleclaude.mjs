@@ -29009,7 +29009,11 @@ function parseAlerts(value, where) {
     };
   }
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["cooldown", ...ALERT_KINDS], where);
+  rejectUnknownKeys(map2, ["cooldown", "via", ...ALERT_KINDS], where);
+  const via = map2.via;
+  if (via !== void 0 && (typeof via !== "string" || via.trim() === "")) {
+    throw new ConfigError(`${where}.via must be the name of another configured bot`);
+  }
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
     const on = map2[kind];
@@ -29023,7 +29027,8 @@ function parseAlerts(value, where) {
   }
   return {
     kinds,
-    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`)
+    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`),
+    ...typeof via === "string" && { via: via.trim().replace(/^@/, "") }
   };
 }
 __name(parseAlerts, "parseAlerts");
@@ -30069,9 +30074,31 @@ function parseWebhooks(value, where) {
   };
 }
 __name(parseWebhooks, "parseWebhooks");
+var DEFAULT_TELEGRAM_BUDGET = { perMinute: 20, burst: 5 };
+function parseTelegramBudget(value, where) {
+  if (value === false || value === "off") {
+    return false;
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["per-chat", "burst"], where);
+  let perMinute = DEFAULT_TELEGRAM_BUDGET.perMinute;
+  if (map2["per-chat"] !== void 0) {
+    const rate = parseRate(map2["per-chat"]);
+    if (rate === void 0) {
+      throw new ConfigError(`${where}.per-chat must be a rate such as 20/min or 1/s`);
+    }
+    perMinute = rate.count * 6e4 / rate.windowMs;
+  }
+  const burst = map2.burst ?? DEFAULT_TELEGRAM_BUDGET.burst;
+  if (typeof burst !== "number" || !Number.isSafeInteger(burst) || burst < 1 || burst > 100) {
+    throw new ConfigError(`${where}.burst must be a whole number from 1 to 100`);
+  }
+  return { perMinute, burst };
+}
+__name(parseTelegramBudget, "parseTelegramBudget");
 function parseTelegramSettings(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["updates", "api-root"], where);
+  rejectUnknownKeys(map2, ["updates", "api-root", "budget"], where);
   const updates = map2.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
@@ -30079,7 +30106,12 @@ function parseTelegramSettings(value, where) {
     );
   }
   const apiRoot = map2["api-root"] === void 0 || map2["api-root"] === null ? void 0 : parseApiRoot(map2["api-root"], `${where}.api-root`);
-  return { updates, ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot } };
+  const budget = map2.budget === void 0 || map2.budget === null ? void 0 : parseTelegramBudget(map2.budget, `${where}.budget`);
+  return {
+    updates,
+    ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot },
+    ...budget !== void 0 && { budget }
+  };
 }
 __name(parseTelegramSettings, "parseTelegramSettings");
 function parseApiRoot(value, where) {
@@ -30562,7 +30594,8 @@ function refuseRenamedKeys(map2, keys, where) {
   }
 }
 __name(refuseRenamedKeys, "refuseRenamedKeys");
-var RUNNER_PROGRESS = ["none", "line", "each"];
+var RUNNER_PROGRESS = ["none", "line", "throttled", "summary", "each"];
+var DEFAULT_PROGRESS_INTERVAL_MS = 15e3;
 var RELEASE_MODES = ["manual", "ask", "auto"];
 var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
@@ -30867,10 +30900,19 @@ function parseRunnerStall(value, where) {
 __name(parseRunnerStall, "parseRunnerStall");
 function parseRunner(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall", "brief"], where);
+  rejectUnknownKeys(
+    map2,
+    ["progress", "progress-interval", "typing", "drafts", "updates", "stall", "brief"],
+    where
+  );
   const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
+  }
+  const progressInterval = map2["progress-interval"] === void 0 ? void 0 : parseShortDuration(map2["progress-interval"], `${where}.progress-interval`);
+  const typing = map2.typing ?? true;
+  if (typeof typing !== "boolean") {
+    throw new ConfigError(`${where}.typing must be true or false`);
   }
   const drafts = map2.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -30889,6 +30931,8 @@ function parseRunner(value, where) {
   }
   return {
     progress,
+    ...progressInterval !== void 0 && { progressIntervalMs: progressInterval },
+    ...!typing && { typing: false },
     drafts,
     updates,
     releases,
@@ -32391,6 +32435,8 @@ __name(pickable, "pickable");
 var PROGRESS_ABOUT = {
   none: "no tool activity",
   line: "one line per turn, edited as tools run",
+  throttled: "one line per turn, edited at most every progress-interval (15 s by default)",
+  summary: "one line per turn when it ends, with its tool counts",
   each: "a message for each batch of tool calls"
 };
 function progressLabel(mode) {
@@ -32413,7 +32459,7 @@ function progressText(current) {
   return [
     `Progress: ${current} (${PROGRESS_ABOUT[current]}).`,
     ...others,
-    "/progress none|line|each switches; it holds until the runner restarts."
+    `/progress ${RUNNER_PROGRESS.join("|")} switches; it holds until the runner restarts.`
   ].join("\n");
 }
 __name(progressText, "progressText");
@@ -34259,6 +34305,7 @@ var LIMITS2 = {
 };
 var MAX_WRAP_COMMANDS = 100;
 var RUNNER_LINK_KEY = /^runner:[A-Za-z0-9_-]{8,64}$/;
+var MAX_RUNNER_BUTTON_MESSAGES = 256;
 var MAX_SESSION_DEADLINE_MS = 24 * 60 * 60 * 1e3;
 var DEFAULT_COLLECT_DEADLINE_MS = 5 * 60 * 1e3;
 var MAX_SESSION_SETTINGS_BYTES = 64 * 1024;
@@ -50434,8 +50481,10 @@ Options of run:
   --keep-shell              keep this process's SHELL instead
   --stop-timeout <seconds>  on SIGTERM/SIGINT, how long each session may take to reach its
                             turn's end or next tool call before its turn is cut (default 60)
-  --progress <none|line|each>  how much tool activity the owner sees
+  --progress <none|line|throttled|summary|each>  how much tool activity the owner sees
                             (default: the bot's runner: progress:, else line)
+  --no-typing               never show "typing\u2026" in the owner's chat (default: the bot's
+                            runner: typing:, else shown)
   --no-drafts               no live draft (with a Stop button) while an answer is written:
                             "typing\u2026" only (default: the bot's runner: drafts:, else drafts)
   --no-updates              keep running this plugin version: no restart on a newly
@@ -51202,6 +51251,10 @@ function parseArgs(argv) {
     }
     if (arg === "--no-drafts") {
       run5.drafts = false;
+      continue;
+    }
+    if (arg === "--no-typing") {
+      run5.typing = false;
       continue;
     }
     if (arg === "--no-updates") {
@@ -54470,6 +54523,26 @@ function ownerPrompt(message, transcript) {
   return parts.join("\n");
 }
 __name(ownerPrompt, "ownerPrompt");
+function isLine(progress) {
+  return progress === "line" || progress === "throttled";
+}
+__name(isLine, "isLine");
+function shortToolName(name) {
+  const parts = name.split("__");
+  return parts[0] === "mcp" && parts.length >= 3 ? parts.at(-1) ?? name : name;
+}
+__name(shortToolName, "shortToolName");
+var SUMMARY_NAMES = 5;
+function toolSummaryLine(status3, total, byName, spanMs) {
+  const named = [...byName.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const shown = named.slice(0, SUMMARY_NAMES).map(([name, count3]) => `${name} \xD7${count3}`);
+  const rest = named.length - SUMMARY_NAMES;
+  if (rest > 0) {
+    shown.push(`${rest} other${rest === 1 ? "" : "s"}`);
+  }
+  return `${status3} \u{1F527} ${total} tool call${total === 1 ? "" : "s"}: ${shown.join(", ")} \xB7 ${formatSpan(spanMs)}`;
+}
+__name(toolSummaryLine, "toolSummaryLine");
 function draftTail(text6) {
   const trimmed = text6.replace(/\s+$/, "");
   return trimmed.length <= DRAFT_MAX ? trimmed : `\u2026${trimmed.slice(-(DRAFT_MAX - 1))}`;
@@ -54482,6 +54555,8 @@ var Conversation = class {
   #deps;
   /** How much tool activity the session shows: the config's, until the owner's `/progress`. */
   #progress;
+  /** How often a `throttled` progress line is edited at most. */
+  #progressIntervalMs;
   #drafts;
   /** The chat's draft budget, shared with the runner's other sessions; none: its own pace. */
   #draftSlots;
@@ -54652,6 +54727,7 @@ var Conversation = class {
       });
     }
     this.#progress = options.progress;
+    this.#progressIntervalMs = options.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
     this.#drafts = options.drafts ?? true;
     this.#draftSlots = options.draftSlots;
     this.#asks = new Asks({
@@ -55216,7 +55292,7 @@ var Conversation = class {
         this.setProgress(args[0]);
       } else {
         this.#notify(
-          "/progress shows the session's progress display; /progress none|line|each switches."
+          `/progress shows the session's progress display; /progress ${RUNNER_PROGRESS.join("|")} switches.`
         );
       }
       return;
@@ -55880,6 +55956,7 @@ The session sees the change once its plugins are reloaded.` : text6,
     const turn = {
       startedAt: this.#deps.now(),
       tools: 0,
+      toolNames: /* @__PURE__ */ new Map(),
       entries: [],
       pending: [],
       muted,
@@ -57147,6 +57224,8 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
     }
     if (turn !== void 0) {
       turn.tools += 1;
+      const name = shortToolName(call.name);
+      turn.toolNames.set(name, (turn.toolNames.get(name) ?? 0) + 1);
       turn.latest = line;
       turn.latestAgent = void 0;
     }
@@ -57187,13 +57266,13 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       agent.latest = line;
       turn.latestAgent = agent;
     }
-    if (turn.muted || turn.progress === "none") {
+    if (turn.muted || turn.progress === "none" || turn.progress === "summary") {
       return;
     }
     if (turn.progress === "each") {
       turn.pending.push(line);
     }
-    if (turn.progress === "line" && turn.progressId === void 0 && !turn.progressSending) {
+    if (isLine(turn.progress) && turn.progressId === void 0 && !turn.progressSending) {
       turn.progressSending = true;
       this.#enqueue(async () => {
         const ids = await this.#deps.out.send(this.#progressText(turn), {
@@ -57215,12 +57294,16 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
     }
     this.#schedule(turn);
   }
-  /** Edits the progress line (or sends a batch of lines) at most every PROGRESS_INTERVAL_MS. */
+  /**
+   * Edits the progress line (or sends a batch of lines) at most every PROGRESS_INTERVAL_MS
+   * (`throttled`: every `progress-interval`), with what the turn shows by then: the latest wins.
+   */
   #schedule(turn) {
     if (turn.timer !== void 0) {
       return;
     }
-    turn.timer = this.#deps.setTimer(PROGRESS_INTERVAL_MS, () => {
+    const every = turn.progress === "throttled" ? this.#progressIntervalMs : PROGRESS_INTERVAL_MS;
+    turn.timer = this.#deps.setTimer(every, () => {
       turn.timer = void 0;
       if (this.#turn !== turn) {
         return;
@@ -57297,6 +57380,18 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
     if (turn.muted || turn.progress === "none" || turn.tools === 0) {
       return;
     }
+    if (turn.progress === "summary") {
+      const text6 = toolSummaryLine(
+        status3,
+        turn.tools,
+        turn.toolNames,
+        this.#deps.now() - turn.startedAt
+      );
+      this.#enqueue(async () => {
+        await this.#deps.out.send(text6, { silent: true });
+      });
+      return;
+    }
     if (turn.progress === "each") {
       this.#flushProgress(turn, true);
       const stopText = turn.stopText;
@@ -57370,7 +57465,7 @@ The account's limits still show ${check.shows}, but ${refusal.api} refused ${MAX
       const head = oldest === void 0 ? void 0 : stallHead(oldest, now);
       if (head !== turn.stallHead) {
         turn.stallHead = head;
-        if (turn.progress === "line" && turn.progressId !== void 0 && this.#turn === turn) {
+        if (isLine(turn.progress) && turn.progressId !== void 0 && this.#turn === turn) {
           this.#schedule(turn);
         }
       }
@@ -59021,10 +59116,11 @@ var SwitchboardLink = class {
     this.#onPartEvent = options.onPartEvent;
     this.#onSpawnQuery = options.onSpawnQuery;
     this.#onSpawnControl = options.onSpawnControl;
-    const terminal = /* @__PURE__ */ __name((bot, connect5, drafts) => ({
+    const terminal = /* @__PURE__ */ __name((bot, connect5, drafts, typing) => ({
       bot,
       connect: connect5,
       drafts,
+      typing,
       hosted: void 0,
       waiters: [],
       wake: void 0,
@@ -59033,13 +59129,14 @@ var SwitchboardLink = class {
       impatient: false,
       refusedDraft: void 0,
       typedAt: void 0,
-      leads: /* @__PURE__ */ new Map()
+      leads: /* @__PURE__ */ new Map(),
+      buttoned: []
     }), "terminal");
-    this.#own = terminal(void 0, deps.connect, options.drafts ?? true);
+    this.#own = terminal(void 0, deps.connect, options.drafts ?? true, options.typing ?? true);
     this.#terminals = [
       this.#own,
       ...(deps.others ?? []).map(
-        (other) => terminal(other.bot, other.connect, other.drafts ?? true)
+        (other) => terminal(other.bot, other.connect, other.drafts ?? true, other.typing ?? true)
       )
     ];
   }
@@ -59291,7 +59388,8 @@ var SwitchboardLink = class {
           ...modelFacts !== void 0 && { modelFacts },
           ...this.#endedSpawns.length > 0 && { endedSpawns: [...this.#endedSpawns] },
           ...identity !== void 0 && { identity },
-          placeEvents: true
+          placeEvents: true,
+          ...t.buttoned.length > 0 && { buttons: [...t.buttoned] }
         });
         const place = reply.runner ?? { chatId: 0 };
         const hosted = { connection: opened, sessionId, place };
@@ -59443,7 +59541,12 @@ var SwitchboardLink = class {
           }
         });
         t.impatient = false;
-        return reply.sent?.messageIds;
+        const ids = reply.sent?.messageIds;
+        if (options.buttons !== void 0 && ids !== void 0) {
+          t.buttoned.push(...ids);
+          t.buttoned.splice(0, Math.max(0, t.buttoned.length - MAX_RUNNER_BUTTON_MESSAGES));
+        }
+        return ids;
       } catch (error) {
         const wait2 = ATTACH_RETRY_MS[Math.min(attempt, ATTACH_RETRY_MS.length - 1)] ?? 1e3;
         const unattached = error instanceof SwitchboardError && error.code === "not-attached";
@@ -59751,7 +59854,7 @@ var SwitchboardLink = class {
   }
   async #typingOn(t) {
     const hosted = t.hosted;
-    if (hosted === void 0) {
+    if (hosted === void 0 || !t.typing) {
       return;
     }
     try {
@@ -64684,7 +64787,8 @@ async function runRunner(run5) {
       terminals.push({
         bot: other.bot,
         target: otherTarget,
-        drafts: run5.drafts ?? otherTarget.bot.runner?.drafts ?? true
+        drafts: run5.drafts ?? otherTarget.bot.runner?.drafts ?? true,
+        typing: run5.typing ?? otherTarget.bot.runner?.typing ?? true
       });
     } catch (error) {
       log(`no terminal in the owner's chat of ${other.bot}: ${error.message}`);
@@ -65216,7 +65320,11 @@ async function runRunner(run5) {
     extraArgs: run5.extraArgs,
     ...run5.stopTimeoutMs !== void 0 && { stopTimeoutMs: run5.stopTimeoutMs },
     progress: run5.progress ?? target.bot.runner?.progress ?? "line",
+    ...target.bot.runner?.progressIntervalMs !== void 0 && {
+      progressIntervalMs: target.bot.runner.progressIntervalMs
+    },
     drafts: run5.drafts ?? target.bot.runner?.drafts ?? true,
+    typing: run5.typing ?? target.bot.runner?.typing ?? true,
     brief: target.bot.runner?.brief === true,
     // Every session streams into the owner's chat with the bot (each in its topic).
     draftBudget: new DraftBudget({
@@ -65729,7 +65837,8 @@ function startSession(common, spec) {
       others: common.terminals.map((other) => ({
         bot: other.bot,
         connect: /* @__PURE__ */ __name(async () => tracedLink(common.tracer, await connectOrStartSwitchboard(other.target)), "connect"),
-        drafts: other.drafts
+        drafts: other.drafts,
+        typing: other.typing
       })),
       sleep: common.sleep,
       // Where its plugin (or ctl, for a harness the runner attaches) keeps it: per bot, folder, name.
@@ -65747,6 +65856,7 @@ function startSession(common, spec) {
     {
       name: spec.name,
       drafts: common.drafts,
+      typing: common.typing,
       onMessage: /* @__PURE__ */ __name((message) => void conversation?.onOwnerMessage(message), "onMessage"),
       onDraftStopped: /* @__PURE__ */ __name((draftId) => conversation?.onDraftStopped(draftId), "onDraftStopped"),
       onModelCall: /* @__PURE__ */ __name((callLink, event) => common.modelCalls.start(callLink, event, {
@@ -65903,6 +66013,9 @@ function startSession(common, spec) {
     },
     {
       progress: common.progress,
+      ...common.progressIntervalMs !== void 0 && {
+        progressIntervalMs: common.progressIntervalMs
+      },
       // Drafts while any terminal takes them; the link shows "typing…" in the others.
       drafts: common.drafts || common.terminals.some((other) => other.drafts),
       draftSlots: common.draftBudget,

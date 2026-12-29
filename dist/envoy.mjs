@@ -17664,7 +17664,11 @@ function parseAlerts(value, where) {
     };
   }
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["cooldown", ...ALERT_KINDS], where);
+  rejectUnknownKeys(map2, ["cooldown", "via", ...ALERT_KINDS], where);
+  const via = map2.via;
+  if (via !== void 0 && (typeof via !== "string" || via.trim() === "")) {
+    throw new ConfigError(`${where}.via must be the name of another configured bot`);
+  }
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
     const on = map2[kind];
@@ -17678,7 +17682,8 @@ function parseAlerts(value, where) {
   }
   return {
     kinds,
-    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`)
+    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`),
+    ...typeof via === "string" && { via: via.trim().replace(/^@/, "") }
   };
 }
 function parseSecretary(value, where) {
@@ -18649,9 +18654,29 @@ function parseWebhooks(value, where) {
     ...github !== void 0 && { github }
   };
 }
+function parseTelegramBudget(value, where) {
+  if (value === false || value === "off") {
+    return false;
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["per-chat", "burst"], where);
+  let perMinute = DEFAULT_TELEGRAM_BUDGET.perMinute;
+  if (map2["per-chat"] !== void 0) {
+    const rate = parseRate(map2["per-chat"]);
+    if (rate === void 0) {
+      throw new ConfigError(`${where}.per-chat must be a rate such as 20/min or 1/s`);
+    }
+    perMinute = rate.count * 6e4 / rate.windowMs;
+  }
+  const burst = map2.burst ?? DEFAULT_TELEGRAM_BUDGET.burst;
+  if (typeof burst !== "number" || !Number.isSafeInteger(burst) || burst < 1 || burst > 100) {
+    throw new ConfigError(`${where}.burst must be a whole number from 1 to 100`);
+  }
+  return { perMinute, burst };
+}
 function parseTelegramSettings(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["updates", "api-root"], where);
+  rejectUnknownKeys(map2, ["updates", "api-root", "budget"], where);
   const updates = map2.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
@@ -18659,7 +18684,12 @@ function parseTelegramSettings(value, where) {
     );
   }
   const apiRoot = map2["api-root"] === void 0 || map2["api-root"] === null ? void 0 : parseApiRoot(map2["api-root"], `${where}.api-root`);
-  return { updates, ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot } };
+  const budget = map2.budget === void 0 || map2.budget === null ? void 0 : parseTelegramBudget(map2.budget, `${where}.budget`);
+  return {
+    updates,
+    ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot },
+    ...budget !== void 0 && { budget }
+  };
 }
 function parseApiRoot(value, where) {
   const text3 = typeof value === "string" ? value.trim() : void 0;
@@ -19361,10 +19391,19 @@ function parseRunnerStall(value, where) {
 }
 function parseRunner(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall", "brief"], where);
+  rejectUnknownKeys(
+    map2,
+    ["progress", "progress-interval", "typing", "drafts", "updates", "stall", "brief"],
+    where
+  );
   const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
+  }
+  const progressInterval = map2["progress-interval"] === void 0 ? void 0 : parseShortDuration(map2["progress-interval"], `${where}.progress-interval`);
+  const typing = map2.typing ?? true;
+  if (typeof typing !== "boolean") {
+    throw new ConfigError(`${where}.typing must be true or false`);
   }
   const drafts = map2.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -19383,6 +19422,8 @@ function parseRunner(value, where) {
   }
   return {
     progress,
+    ...progressInterval !== void 0 && { progressIntervalMs: progressInterval },
+    ...!typing && { typing: false },
     drafts,
     updates,
     releases,
@@ -19515,7 +19556,7 @@ function checkRouteRoles(bot, where) {
     );
   }
 }
-var import_yaml4, BOT_NAME2, ENVIRONMENT_SECTIONS, TOKEN, DEFAULT_API_ROOT, TENANT_KEY, DAY_MS3, DEFAULT_STALE_AFTER_MS, DEFAULT_RETENTION_MS, DURATION_UNITS, ConfigError, Secret, STRANGER_ROUTES, DEFAULT_STRANGERS, DEFAULT_STATUS_MESSAGE, DEFAULT_DELIVER_EDITS, DEFAULT_PEER_LIMITS, ALERT_KINDS, DEFAULT_ALERTS, DEFAULT_PERMISSION_RELAY_TIMEOUT_MS, PINS_FROM, DEFAULT_USAGE_RETENTION_MS, DEFAULT_KEEP_REACTION, CONFIRM_POLICIES, DEFAULT_TELEMETRY, LOG_LEVELS, DEFAULT_TRANSCRIBE_VENV, DEFAULT_TRANSCRIBE_MODEL, DEFAULT_TRANSCRIBE_MAX_DURATION_MS, DEFAULT_TRANSCRIBE_TIMEOUT_MS, JOB_NAME, COMMAND_NAME, RESERVED_COMMANDS, DEFAULT_START_DESCRIPTION, DELEGATE_MODES, OLD_DELEGATE_MODES, DEFAULT_TRIAGE_HISTORY, PHOTO_EXTENSIONS, MAX_PHOTO_BYTES, OS_NAME, MAX_SHARED_SOCKET, DEFAULT_FACTS, EXTENSION_SECTION_NAME, SHORT_UNITS, TAG_KEYS, TAG_FILE_KEYS, OLD_TAG_TARGETS, DMS_LEVEL_KEYS, BOOST_RULE_KEYS, BOOST_THANKS_KEYS, WELCOME_RULE_KEYS, WELCOME_ANSWER_KEYS, GUARD_RULE_KEYS, GUARD_ANSWER_KEYS, WATCH_KEYS, GITHUB_WATCH_KEYS, REPO_WATCH_KEYS, REPO_NAME, TOPIC_WATCH_KEYS, TOPIC_WATCH_FILE_KEYS, EVENT_ROUTE_KEYS, ROUTE_DEFINITION_KEYS, WEBHOOKS_KEYS, GITHUB_WEBHOOK_KEYS, APPS_KEYS, TELEGRAM_LOGIN_KEYS, RELAY_KEYS, LINKS_KEYS, PERMANENT_APP_KEYS, PERMANENT_OWN_FIELDS, MANAGED_KEYS, BEHAVIOUR_KEYS, RENAMED_KEYS, RUNNER_PROGRESS, RELEASE_MODES, DEFAULT_RUNNER_STALL, ROLE_GITHUB_APP, TOOL_RULE, SECRET_BOT_KEYS;
+var import_yaml4, BOT_NAME2, ENVIRONMENT_SECTIONS, TOKEN, DEFAULT_API_ROOT, TENANT_KEY, DAY_MS3, DEFAULT_STALE_AFTER_MS, DEFAULT_RETENTION_MS, DURATION_UNITS, ConfigError, Secret, STRANGER_ROUTES, DEFAULT_STRANGERS, DEFAULT_STATUS_MESSAGE, DEFAULT_DELIVER_EDITS, DEFAULT_PEER_LIMITS, ALERT_KINDS, DEFAULT_ALERTS, DEFAULT_PERMISSION_RELAY_TIMEOUT_MS, PINS_FROM, DEFAULT_USAGE_RETENTION_MS, DEFAULT_KEEP_REACTION, CONFIRM_POLICIES, DEFAULT_TELEMETRY, LOG_LEVELS, DEFAULT_TRANSCRIBE_VENV, DEFAULT_TRANSCRIBE_MODEL, DEFAULT_TRANSCRIBE_MAX_DURATION_MS, DEFAULT_TRANSCRIBE_TIMEOUT_MS, JOB_NAME, COMMAND_NAME, RESERVED_COMMANDS, DEFAULT_START_DESCRIPTION, DELEGATE_MODES, OLD_DELEGATE_MODES, DEFAULT_TRIAGE_HISTORY, PHOTO_EXTENSIONS, MAX_PHOTO_BYTES, OS_NAME, MAX_SHARED_SOCKET, DEFAULT_FACTS, EXTENSION_SECTION_NAME, SHORT_UNITS, TAG_KEYS, TAG_FILE_KEYS, OLD_TAG_TARGETS, DMS_LEVEL_KEYS, BOOST_RULE_KEYS, BOOST_THANKS_KEYS, WELCOME_RULE_KEYS, WELCOME_ANSWER_KEYS, GUARD_RULE_KEYS, GUARD_ANSWER_KEYS, WATCH_KEYS, GITHUB_WATCH_KEYS, REPO_WATCH_KEYS, REPO_NAME, TOPIC_WATCH_KEYS, TOPIC_WATCH_FILE_KEYS, EVENT_ROUTE_KEYS, ROUTE_DEFINITION_KEYS, WEBHOOKS_KEYS, GITHUB_WEBHOOK_KEYS, DEFAULT_TELEGRAM_BUDGET, APPS_KEYS, TELEGRAM_LOGIN_KEYS, RELAY_KEYS, LINKS_KEYS, PERMANENT_APP_KEYS, PERMANENT_OWN_FIELDS, MANAGED_KEYS, BEHAVIOUR_KEYS, RENAMED_KEYS, RUNNER_PROGRESS, RELEASE_MODES, DEFAULT_RUNNER_STALL, ROLE_GITHUB_APP, TOOL_RULE, SECRET_BOT_KEYS;
 var init_config = __esm({
   "src/shared/config.ts"() {
     "use strict";
@@ -19848,6 +19889,8 @@ var init_config = __esm({
     GITHUB_WEBHOOK_KEYS = ["secret", "secret-file"];
     __name(parsePublicUrl, "parsePublicUrl");
     __name(parseWebhooks, "parseWebhooks");
+    DEFAULT_TELEGRAM_BUDGET = { perMinute: 20, burst: 5 };
+    __name(parseTelegramBudget, "parseTelegramBudget");
     __name(parseTelegramSettings, "parseTelegramSettings");
     __name(parseApiRoot, "parseApiRoot");
     __name(isLoopbackHost, "isLoopbackHost");
@@ -19903,7 +19946,7 @@ var init_config = __esm({
       wrapper: "runner"
     };
     __name(refuseRenamedKeys, "refuseRenamedKeys");
-    RUNNER_PROGRESS = ["none", "line", "each"];
+    RUNNER_PROGRESS = ["none", "line", "throttled", "summary", "each"];
     RELEASE_MODES = ["manual", "ask", "auto"];
     DEFAULT_RUNNER_STALL = {
       model: 2 * 6e4,

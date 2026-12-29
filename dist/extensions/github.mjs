@@ -13052,7 +13052,11 @@ function parseAlerts(value2, where) {
     };
   }
   const map2 = expectMap2(value2, where);
-  rejectUnknownKeys(map2, ["cooldown", ...ALERT_KINDS], where);
+  rejectUnknownKeys(map2, ["cooldown", "via", ...ALERT_KINDS], where);
+  const via = map2.via;
+  if (via !== void 0 && (typeof via !== "string" || via.trim() === "")) {
+    throw new ConfigError(`${where}.via must be the name of another configured bot`);
+  }
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
     const on = map2[kind];
@@ -13066,7 +13070,8 @@ function parseAlerts(value2, where) {
   }
   return {
     kinds,
-    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`)
+    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`),
+    ...typeof via === "string" && { via: via.trim().replace(/^@/, "") }
   };
 }
 __name(parseAlerts, "parseAlerts");
@@ -14112,9 +14117,31 @@ function parseWebhooks(value2, where) {
   };
 }
 __name(parseWebhooks, "parseWebhooks");
+var DEFAULT_TELEGRAM_BUDGET = { perMinute: 20, burst: 5 };
+function parseTelegramBudget(value2, where) {
+  if (value2 === false || value2 === "off") {
+    return false;
+  }
+  const map2 = expectMap2(value2, where);
+  rejectUnknownKeys(map2, ["per-chat", "burst"], where);
+  let perMinute = DEFAULT_TELEGRAM_BUDGET.perMinute;
+  if (map2["per-chat"] !== void 0) {
+    const rate = parseRate(map2["per-chat"]);
+    if (rate === void 0) {
+      throw new ConfigError(`${where}.per-chat must be a rate such as 20/min or 1/s`);
+    }
+    perMinute = rate.count * 6e4 / rate.windowMs;
+  }
+  const burst = map2.burst ?? DEFAULT_TELEGRAM_BUDGET.burst;
+  if (typeof burst !== "number" || !Number.isSafeInteger(burst) || burst < 1 || burst > 100) {
+    throw new ConfigError(`${where}.burst must be a whole number from 1 to 100`);
+  }
+  return { perMinute, burst };
+}
+__name(parseTelegramBudget, "parseTelegramBudget");
 function parseTelegramSettings(value2, where) {
   const map2 = expectMap2(value2, where);
-  rejectUnknownKeys(map2, ["updates", "api-root"], where);
+  rejectUnknownKeys(map2, ["updates", "api-root", "budget"], where);
   const updates = map2.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
@@ -14122,7 +14149,12 @@ function parseTelegramSettings(value2, where) {
     );
   }
   const apiRoot = map2["api-root"] === void 0 || map2["api-root"] === null ? void 0 : parseApiRoot(map2["api-root"], `${where}.api-root`);
-  return { updates, ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot } };
+  const budget = map2.budget === void 0 || map2.budget === null ? void 0 : parseTelegramBudget(map2.budget, `${where}.budget`);
+  return {
+    updates,
+    ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot },
+    ...budget !== void 0 && { budget }
+  };
 }
 __name(parseTelegramSettings, "parseTelegramSettings");
 function parseApiRoot(value2, where) {
@@ -14605,7 +14637,7 @@ function refuseRenamedKeys(map2, keys, where) {
   }
 }
 __name(refuseRenamedKeys, "refuseRenamedKeys");
-var RUNNER_PROGRESS = ["none", "line", "each"];
+var RUNNER_PROGRESS = ["none", "line", "throttled", "summary", "each"];
 var RELEASE_MODES = ["manual", "ask", "auto"];
 var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
@@ -14910,10 +14942,19 @@ function parseRunnerStall(value2, where) {
 __name(parseRunnerStall, "parseRunnerStall");
 function parseRunner(value2, where) {
   const map2 = expectMap2(value2, where);
-  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall", "brief"], where);
+  rejectUnknownKeys(
+    map2,
+    ["progress", "progress-interval", "typing", "drafts", "updates", "stall", "brief"],
+    where
+  );
   const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
+  }
+  const progressInterval = map2["progress-interval"] === void 0 ? void 0 : parseShortDuration(map2["progress-interval"], `${where}.progress-interval`);
+  const typing = map2.typing ?? true;
+  if (typeof typing !== "boolean") {
+    throw new ConfigError(`${where}.typing must be true or false`);
   }
   const drafts = map2.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -14932,6 +14973,8 @@ function parseRunner(value2, where) {
   }
   return {
     progress,
+    ...progressInterval !== void 0 && { progressIntervalMs: progressInterval },
+    ...!typing && { typing: false },
     drafts,
     updates,
     releases,

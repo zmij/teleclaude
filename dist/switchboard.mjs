@@ -38209,7 +38209,11 @@ function parseAlerts(value, where) {
     };
   }
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["cooldown", ...ALERT_KINDS], where);
+  rejectUnknownKeys(map2, ["cooldown", "via", ...ALERT_KINDS], where);
+  const via = map2.via;
+  if (via !== void 0 && (typeof via !== "string" || via.trim() === "")) {
+    throw new ConfigError(`${where}.via must be the name of another configured bot`);
+  }
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
     const on = map2[kind];
@@ -38223,7 +38227,8 @@ function parseAlerts(value, where) {
   }
   return {
     kinds,
-    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`)
+    cooldownMs: map2.cooldown === void 0 ? DEFAULT_ALERTS.cooldownMs : parseShortDuration(map2.cooldown, `${where}.cooldown`),
+    ...typeof via === "string" && { via: via.trim().replace(/^@/, "") }
   };
 }
 __name(parseAlerts, "parseAlerts");
@@ -38949,9 +38954,9 @@ function parseTopicWatches(value, where, baseDir) {
     if (!Number.isSafeInteger(chatId3) || chatId3 >= 0) {
       throw new ConfigError(`${at}: topics are keyed by a group's chat id (negative)`);
     }
-    for (const [threadKey, entry] of Object.entries(expectMap2(topics, at))) {
-      const entryAt = `${at}.${threadKey}`;
-      const threadId = Number(threadKey);
+    for (const [threadKey2, entry] of Object.entries(expectMap2(topics, at))) {
+      const entryAt = `${at}.${threadKey2}`;
+      const threadId = Number(threadKey2);
       if (!Number.isSafeInteger(threadId) || threadId <= 0) {
         throw new ConfigError(`${entryAt}: a topic is keyed by its thread id`);
       }
@@ -39269,9 +39274,31 @@ function parseWebhooks(value, where) {
   };
 }
 __name(parseWebhooks, "parseWebhooks");
+var DEFAULT_TELEGRAM_BUDGET = { perMinute: 20, burst: 5 };
+function parseTelegramBudget(value, where) {
+  if (value === false || value === "off") {
+    return false;
+  }
+  const map2 = expectMap2(value, where);
+  rejectUnknownKeys(map2, ["per-chat", "burst"], where);
+  let perMinute = DEFAULT_TELEGRAM_BUDGET.perMinute;
+  if (map2["per-chat"] !== void 0) {
+    const rate = parseRate(map2["per-chat"]);
+    if (rate === void 0) {
+      throw new ConfigError(`${where}.per-chat must be a rate such as 20/min or 1/s`);
+    }
+    perMinute = rate.count * 6e4 / rate.windowMs;
+  }
+  const burst = map2.burst ?? DEFAULT_TELEGRAM_BUDGET.burst;
+  if (typeof burst !== "number" || !Number.isSafeInteger(burst) || burst < 1 || burst > 100) {
+    throw new ConfigError(`${where}.burst must be a whole number from 1 to 100`);
+  }
+  return { perMinute, burst };
+}
+__name(parseTelegramBudget, "parseTelegramBudget");
 function parseTelegramSettings(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["updates", "api-root"], where);
+  rejectUnknownKeys(map2, ["updates", "api-root", "budget"], where);
   const updates = map2.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
@@ -39279,7 +39306,12 @@ function parseTelegramSettings(value, where) {
     );
   }
   const apiRoot = map2["api-root"] === void 0 || map2["api-root"] === null ? void 0 : parseApiRoot(map2["api-root"], `${where}.api-root`);
-  return { updates, ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot } };
+  const budget = map2.budget === void 0 || map2.budget === null ? void 0 : parseTelegramBudget(map2.budget, `${where}.budget`);
+  return {
+    updates,
+    ...apiRoot !== void 0 && apiRoot !== DEFAULT_API_ROOT && { apiRoot },
+    ...budget !== void 0 && { budget }
+  };
 }
 __name(parseTelegramSettings, "parseTelegramSettings");
 function parseApiRoot(value, where) {
@@ -39762,7 +39794,7 @@ function refuseRenamedKeys(map2, keys, where) {
   }
 }
 __name(refuseRenamedKeys, "refuseRenamedKeys");
-var RUNNER_PROGRESS = ["none", "line", "each"];
+var RUNNER_PROGRESS = ["none", "line", "throttled", "summary", "each"];
 var RELEASE_MODES = ["manual", "ask", "auto"];
 var DEFAULT_RUNNER_STALL = {
   model: 2 * 6e4,
@@ -40067,10 +40099,19 @@ function parseRunnerStall(value, where) {
 __name(parseRunnerStall, "parseRunnerStall");
 function parseRunner(value, where) {
   const map2 = expectMap2(value, where);
-  rejectUnknownKeys(map2, ["progress", "drafts", "updates", "stall", "brief"], where);
+  rejectUnknownKeys(
+    map2,
+    ["progress", "progress-interval", "typing", "drafts", "updates", "stall", "brief"],
+    where
+  );
   const progress = map2.progress ?? "line";
   if (typeof progress !== "string" || !RUNNER_PROGRESS.includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
+  }
+  const progressInterval = map2["progress-interval"] === void 0 ? void 0 : parseShortDuration(map2["progress-interval"], `${where}.progress-interval`);
+  const typing = map2.typing ?? true;
+  if (typeof typing !== "boolean") {
+    throw new ConfigError(`${where}.typing must be true or false`);
   }
   const drafts = map2.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -40089,6 +40130,8 @@ function parseRunner(value, where) {
   }
   return {
     progress,
+    ...progressInterval !== void 0 && { progressIntervalMs: progressInterval },
+    ...!typing && { typing: false },
     drafts,
     updates,
     releases,
@@ -43784,6 +43827,7 @@ var MAX_QUOTE_LENGTH = 1024;
 var PINS_ACTIONS = ["list", "refresh", "release", "delete"];
 var MAX_HISTORY_MESSAGES = 200;
 var MIME_TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,127}$/;
+var BOT_ALERT_LIMITS = { bot: 64, detail: 500 };
 var SEND_MEDIA_LIMITS = { files: 10, caption: 1024, path: 4096 };
 var MAX_SESSION_COMMANDS = 50;
 var RUNNER_COMMANDS = [
@@ -43811,6 +43855,7 @@ var RUNNER_COMMANDS = [
 ];
 var MAX_WRAP_COMMANDS = 100;
 var RUNNER_LINK_KEY = /^runner:[A-Za-z0-9_-]{8,64}$/;
+var MAX_RUNNER_BUTTON_MESSAGES = 256;
 var WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
 var MAX_WRAP_COMMAND_DESCRIPTION = 256;
 var MAX_SESSION_MESSAGE = 16e3;
@@ -44192,6 +44237,20 @@ function parseRequestKind(record4) {
     case "auth-challenge":
     case "bot-settings":
       return { id, type, sessionId };
+    case "bot-alert": {
+      const until = record4.until;
+      if (typeof until !== "number" || !Number.isSafeInteger(until) || until <= 0) {
+        throw new ProtocolError("until must be a time in ms since epoch");
+      }
+      return {
+        id,
+        type,
+        sessionId,
+        bot: field(record4, "bot", BOT_ALERT_LIMITS.bot),
+        until,
+        detail: field(record4, "detail", BOT_ALERT_LIMITS.detail)
+      };
+    }
     case "auth-prove":
       if (record4.relay !== void 0 && record4.relay !== true) {
         throw new ProtocolError("relay must be true when given");
@@ -44274,6 +44333,12 @@ function parseRequestKind(record4) {
       if (record4.placeEvents !== void 0 && typeof record4.placeEvents !== "boolean") {
         throw new ProtocolError("placeEvents must be a boolean");
       }
+      const { buttons } = record4;
+      if (buttons !== void 0 && (!Array.isArray(buttons) || buttons.length > MAX_RUNNER_BUTTON_MESSAGES || !buttons.every((value) => Number.isSafeInteger(value) && value > 0))) {
+        throw new ProtocolError(
+          `buttons must be at most ${MAX_RUNNER_BUTTON_MESSAGES} message ids`
+        );
+      }
       let parts;
       let report;
       let offered;
@@ -44303,7 +44368,8 @@ function parseRequestKind(record4) {
         ...modelFacts !== void 0 && { modelFacts },
         ...ended !== void 0 && ended.length > 0 && { endedSpawns: ended },
         ...type === "runner" && identity !== void 0 && { identity },
-        ...type === "runner" && record4.placeEvents === true && { placeEvents: true }
+        ...type === "runner" && record4.placeEvents === true && { placeEvents: true },
+        ...type === "runner" && buttons !== void 0 && buttons.length > 0 && { buttons }
       };
     }
     case "envoy":
@@ -47332,6 +47398,35 @@ function parseLevel(value) {
   return value !== void 0 && LEVELS.includes(value) ? value : void 0;
 }
 __name(parseLevel, "parseLevel");
+
+// src/switchboard/alert-via.ts
+function alertVia(self, bots, connect5 = (socket) => SwitchboardConnection.connect(socket)) {
+  const name = self.alerts.via;
+  if (name === void 0) {
+    return void 0;
+  }
+  const via = bots.get(name);
+  if (via === void 0 || via.name === self.name) {
+    return { problem: `alerts.via names "${name}", which is not another configured bot` };
+  }
+  if (via.remote !== void 0) {
+    return {
+      problem: `alerts.via names "${name}", another user's or host's bot: it takes no alerts of this one`
+    };
+  }
+  const socket = botPaths(via.fileKey).socket;
+  return {
+    send: /* @__PURE__ */ __name(async (alert) => {
+      const connection = await connect5(socket);
+      try {
+        await connection.request({ type: "bot-alert", sessionId: "switchboard", ...alert });
+      } finally {
+        connection.close();
+      }
+    }, "send")
+  };
+}
+__name(alertVia, "alertVia");
 
 // src/switchboard/app.ts
 var import_qrcode = __toESM(require_lib(), 1);
@@ -66441,6 +66536,392 @@ function businessUpdateOf(update) {
 }
 __name(businessUpdateOf, "businessUpdateOf");
 
+// src/switchboard/flood-gate.ts
+function floodFamily(method) {
+  if (method === "sendChatAction") {
+    return "action";
+  }
+  if (method === "sendMessageDraft") {
+    return "draft";
+  }
+  return "message";
+}
+__name(floodFamily, "floodFamily");
+function chatOf2(payload) {
+  if (payload === null || typeof payload !== "object") {
+    return void 0;
+  }
+  const chat = payload.chat_id;
+  return typeof chat === "number" || typeof chat === "string" && chat !== "" ? String(chat) : void 0;
+}
+__name(chatOf2, "chatOf");
+function floodKey(method, payload) {
+  if (method === "getUpdates") {
+    return void 0;
+  }
+  const chat = chatOf2(payload);
+  return chat === void 0 ? `method:${method}` : `${floodFamily(method)}:${chat}`;
+}
+__name(floodKey, "floodKey");
+var FloodGate = class {
+  static {
+    __name(this, "FloodGate");
+  }
+  #now;
+  #holds = /* @__PURE__ */ new Map();
+  constructor(now = Date.now) {
+    this.#now = now;
+  }
+  /** What still holds a call, if anything: the hold, and the seconds left (at least 1). */
+  check(method, payload) {
+    const key = floodKey(method, payload);
+    if (key === void 0) {
+      return void 0;
+    }
+    const hold = this.#holds.get(key);
+    if (hold === void 0) {
+      return void 0;
+    }
+    const left = hold.until - this.#now();
+    if (left <= 0) {
+      this.#holds.delete(key);
+      return void 0;
+    }
+    return { hold, leftS: Math.max(1, Math.ceil(left / 1e3)) };
+  }
+  /**
+   * Notes Telegram's 429 for a call; returns the hold, or undefined for a call
+   * never held or a `retry_after` that isn't a positive number. A later wait
+   * that ends sooner than the one held doesn't shorten it.
+   */
+  refused(method, payload, retryAfter) {
+    const key = floodKey(method, payload);
+    if (key === void 0 || typeof retryAfter !== "number" || !(retryAfter > 0)) {
+      return void 0;
+    }
+    const until = this.#now() + retryAfter * 1e3;
+    const held = this.#holds.get(key);
+    if (held !== void 0 && held.until >= until) {
+      return held;
+    }
+    const chatId3 = chatOf2(payload);
+    const hold = {
+      key,
+      method,
+      ...chatId3 !== void 0 && { chatId: chatId3 },
+      retryAfterS: retryAfter,
+      until
+    };
+    this.#holds.set(key, hold);
+    return hold;
+  }
+  /** The holds in force now. */
+  active() {
+    const now = this.#now();
+    return [...this.#holds.values()].filter((hold) => hold.until > now);
+  }
+};
+var FloodNotices = class {
+  static {
+    __name(this, "FloodNotices");
+  }
+  #thresholdMs;
+  #now;
+  /** Per hold key, the end of the wait last told. */
+  #told = /* @__PURE__ */ new Map();
+  constructor(thresholdMs, now = Date.now) {
+    this.#thresholdMs = thresholdMs;
+    this.#now = now;
+  }
+  /** Whether this hold is to be told now (and notes it as told). */
+  shouldTell(hold) {
+    if (hold.until - this.#now() <= this.#thresholdMs) {
+      return false;
+    }
+    const told = this.#told.get(hold.key);
+    if (told !== void 0 && told > this.#now() && hold.until - told <= this.#thresholdMs) {
+      return false;
+    }
+    this.#told.set(hold.key, hold.until);
+    return true;
+  }
+};
+function botMutedText(bot, until, detail, now) {
+  return `\u26A0\uFE0F @${bot} is muted by Telegram's flood control until ${clockText(until, now)} (${detail}). It holds its messages until then; this note comes through this bot instead.`;
+}
+__name(botMutedText, "botMutedText");
+
+// src/switchboard/chat-budget.ts
+var DEFAULT_CHAT_BUDGET = DEFAULT_TELEGRAM_BUDGET;
+var OVER_BUDGET_WARN_MS = 6e4;
+var OVER_BUDGET_QUIET_MS = 3e4;
+function budgetKind(method) {
+  if (method === "getUpdates" || method.startsWith("get")) {
+    return void 0;
+  }
+  if (method === "sendChatAction") {
+    return "action";
+  }
+  if (method === "sendMessageDraft") {
+    return "draft";
+  }
+  if (method.startsWith("editMessage")) {
+    return "edit";
+  }
+  return "message";
+}
+__name(budgetKind, "budgetKind");
+var SWEEP_AT = 512;
+var ChatBudget = class {
+  static {
+    __name(this, "ChatBudget");
+  }
+  #perMs;
+  #burst;
+  /** Tokens an action needs left over: half the burst. */
+  #actionReserve;
+  /** Tokens a draft needs left over. */
+  #draftReserve;
+  #now;
+  #setTimer;
+  #events;
+  #held;
+  #chats = /* @__PURE__ */ new Map();
+  constructor(settings, deps = {}) {
+    this.#perMs = settings.perMinute / 6e4;
+    this.#burst = Math.max(1, settings.burst);
+    this.#actionReserve = Math.floor(this.#burst / 2);
+    this.#draftReserve = this.#burst > 1 ? 1 : 0;
+    this.#now = deps.now ?? Date.now;
+    this.#setTimer = deps.setTimer ?? ((ms, fn) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref();
+      return { cancel: /* @__PURE__ */ __name(() => clearTimeout(timer), "cancel") };
+    });
+    this.#events = deps.events ?? {};
+    this.#held = deps.held ?? (() => false);
+  }
+  /**
+   * Sends a call through the chat's budget: at once, after a wait in the
+   * chat's line, merged into a waiting edit of the same message, or not at all
+   * (an action or a draft over the budget: `skipped()` is its answer).
+   */
+  run(method, payload, send, skipped2) {
+    const kind = budgetKind(method);
+    const chatId3 = chatOf2(payload);
+    if (kind === void 0 || chatId3 === void 0) {
+      return send(payload);
+    }
+    const chat = this.#chat(chatId3);
+    this.#refill(chat);
+    const free = chat.line.length === 0;
+    if (kind === "action" || kind === "draft") {
+      const reserve = kind === "action" ? this.#actionReserve : this.#draftReserve;
+      if (free && chat.tokens >= 1 + reserve) {
+        chat.tokens -= 1;
+        return send(payload);
+      }
+      this.#count(kind, "skipped", chatId3);
+      return Promise.resolve(skipped2());
+    }
+    if (free && chat.tokens >= 1) {
+      chat.tokens -= 1;
+      return send(payload);
+    }
+    const editKey = kind === "edit" ? editKeyOf(method, payload) : void 0;
+    const merged = editKey === void 0 ? void 0 : chat.line.find((entry) => entry.editKey === editKey);
+    const promise = new Promise((resolve2, reject) => {
+      const waiter = { resolve: resolve2, reject };
+      if (merged !== void 0) {
+        merged.payload = payload;
+        merged.send = send;
+        merged.waiters.push(waiter);
+        return;
+      }
+      chat.line.push({ method, kind, payload, send, editKey, waiters: [waiter] });
+    });
+    this.#count(kind, merged === void 0 ? "queued" : "coalesced", chatId3);
+    this.#overSpell(chatId3, chat);
+    this.#pump(chatId3, chat);
+    return promise;
+  }
+  /**
+   * Telegram asked for a flood wait in a chat: its bucket is emptied, and for
+   * a hold of its messages (`until`) refills only from then; what waits in its
+   * line and is now held goes out at once, to fail as held.
+   */
+  pause(chatId3, until) {
+    const chat = this.#chat(chatId3);
+    const now = this.#now();
+    chat.tokens = 0;
+    chat.at = now;
+    if (until !== void 0 && until > chat.pausedUntil) {
+      chat.pausedUntil = until;
+    }
+    chat.timer?.cancel();
+    chat.timer = void 0;
+    this.#pump(chatId3, chat);
+  }
+  /** The calls waiting in a chat's line now. */
+  waiting(chatId3) {
+    return this.#chats.get(String(chatId3))?.line.length ?? 0;
+  }
+  /** The calls waiting in all chats' lines now. */
+  get waitingTotal() {
+    let total = 0;
+    for (const chat of this.#chats.values()) {
+      total += chat.line.length;
+    }
+    return total;
+  }
+  #chat(chatId3) {
+    let chat = this.#chats.get(chatId3);
+    if (chat === void 0) {
+      if (this.#chats.size >= SWEEP_AT) {
+        this.#sweep();
+      }
+      chat = {
+        tokens: this.#burst,
+        at: this.#now(),
+        pausedUntil: 0,
+        line: [],
+        timer: void 0,
+        overSince: void 0,
+        warned: false,
+        quietTimer: void 0
+      };
+      this.#chats.set(chatId3, chat);
+    }
+    return chat;
+  }
+  /** Forgets the chats with nothing waiting whose bucket is full again. */
+  #sweep() {
+    for (const [chatId3, chat] of this.#chats) {
+      this.#refill(chat);
+      if (chat.line.length === 0 && chat.tokens >= this.#burst && chat.overSince === void 0 && chat.pausedUntil <= this.#now()) {
+        this.#chats.delete(chatId3);
+      }
+    }
+  }
+  #refill(chat) {
+    const now = this.#now();
+    const from = Math.max(chat.at, chat.pausedUntil);
+    if (now > from) {
+      chat.tokens = Math.min(this.#burst, chat.tokens + (now - from) * this.#perMs);
+    }
+    chat.at = Math.max(now, chat.at);
+  }
+  /** Sends what the chat's budget allows from the head of its line, and waits for the rest. */
+  #pump(chatId3, chat) {
+    for (; ; ) {
+      const head9 = chat.line[0];
+      if (head9 === void 0) {
+        this.#lineEmpty(chatId3, chat);
+        return;
+      }
+      if (this.#held(head9.method, head9.payload)) {
+        this.#dispatch(chat);
+        continue;
+      }
+      this.#refill(chat);
+      if (chat.tokens >= 1) {
+        chat.tokens -= 1;
+        this.#dispatch(chat);
+        continue;
+      }
+      if (chat.timer === void 0) {
+        const now = this.#now();
+        const start = Math.max(now, chat.pausedUntil);
+        const wait = start - now + Math.ceil((1 - chat.tokens) / this.#perMs);
+        chat.timer = this.#setTimer(Math.max(1, wait), () => {
+          chat.timer = void 0;
+          this.#pump(chatId3, chat);
+        });
+      }
+      this.#overSpell(chatId3, chat);
+      return;
+    }
+  }
+  #dispatch(chat) {
+    const entry = chat.line.shift();
+    if (entry === void 0) {
+      return;
+    }
+    let sent;
+    try {
+      sent = entry.send(entry.payload);
+    } catch (error2) {
+      sent = Promise.reject(error2);
+    }
+    sent.then(
+      (value) => {
+        for (const waiter of entry.waiters) {
+          waiter.resolve(value);
+        }
+      },
+      (error2) => {
+        for (const waiter of entry.waiters) {
+          waiter.reject(error2);
+        }
+      }
+    );
+  }
+  #count(kind, outcome, chatId3) {
+    this.#events.counted?.(kind, outcome);
+    this.#events.debug?.(`over budget in chat ${chatId3}: ${kind} ${outcome}`, {
+      chat: chatId3,
+      kind,
+      outcome
+    });
+  }
+  /** The line is waiting: an over-budget spell starts or goes on, and is warned about once. */
+  #overSpell(chatId3, chat) {
+    const now = this.#now();
+    chat.quietTimer?.cancel();
+    chat.quietTimer = void 0;
+    if (chat.overSince === void 0) {
+      chat.overSince = now;
+      chat.warned = false;
+    }
+    if (!chat.warned && now - chat.overSince >= OVER_BUDGET_WARN_MS) {
+      chat.warned = true;
+      this.#events.over?.(chatId3, now - chat.overSince, chat.line.length);
+    }
+  }
+  /** The line is empty: the spell ends once it stays so for a while. */
+  #lineEmpty(chatId3, chat) {
+    chat.timer?.cancel();
+    chat.timer = void 0;
+    if (chat.overSince === void 0 || chat.quietTimer !== void 0) {
+      return;
+    }
+    const lastBusy = this.#now();
+    chat.quietTimer = this.#setTimer(OVER_BUDGET_QUIET_MS, () => {
+      chat.quietTimer = void 0;
+      const since = chat.overSince;
+      if (since === void 0 || chat.line.length > 0) {
+        return;
+      }
+      if (chat.warned) {
+        this.#events.recovered?.(chatId3, lastBusy - since);
+      }
+      chat.overSince = void 0;
+      chat.warned = false;
+    });
+  }
+};
+function editKeyOf(method, payload) {
+  if (payload === null || typeof payload !== "object") {
+    return void 0;
+  }
+  const { chat_id: chat, message_id: message } = payload;
+  if (typeof message !== "number") {
+    return void 0;
+  }
+  return `${method}:${String(chat)}:${message}`;
+}
+__name(editKeyOf, "editKeyOf");
+
 // src/switchboard/telemetry.ts
 import { monitorEventLoopDelay } from "node:perf_hooks";
 
@@ -66782,6 +67263,7 @@ var SwitchboardTelemetry = class {
   #apiDuration;
   #rateLimited;
   #retryAfter;
+  #budget;
   #pollingStops;
   #updates;
   #updateLag;
@@ -66840,6 +67322,11 @@ var SwitchboardTelemetry = class {
       name: "teleclaude.telegram.retry_after",
       description: "Total retry_after Telegram asked for on 429 refusals",
       unit: "s"
+    });
+    this.#budget = r.counter({
+      name: "teleclaude.telegram.budget",
+      description: "Bot API calls over their chat's budget, by kind (action, draft, edit, message) and outcome (queued, coalesced into a later edit, skipped)",
+      unit: "{request}"
     });
     this.#pollingStops = r.counter({
       name: "teleclaude.polling.stops",
@@ -67089,6 +67576,14 @@ var SwitchboardTelemetry = class {
       () => o().typingActive?.()
     );
     r.gauge(
+      {
+        name: "teleclaude.telegram.budget.waiting",
+        description: "Bot API calls waiting for their chat's budget",
+        unit: "{request}"
+      },
+      () => o().budgetWaiting?.()
+    );
+    r.gauge(
       { name: "teleclaude.store.size", description: "The store's database file", unit: "By" },
       () => o().storeBytes?.()
     );
@@ -67124,6 +67619,13 @@ var SwitchboardTelemetry = class {
         this.#retryAfter.add(retryAfter);
       }
     }
+  }
+  /**
+   * A call the chat budget did not send at once (chat-budget.ts): `kind` is
+   * action, draft, edit or message; `outcome` queued, coalesced or skipped.
+   */
+  budget(kind, outcome) {
+    this.#budget.add(1, { kind, outcome });
   }
   pollingStopped(reason) {
     this.#pollingStops.add(1, { reason });
@@ -67674,6 +68176,23 @@ function mySettingsParams(me, change, inlineFeedback) {
   };
 }
 __name(mySettingsParams, "mySettingsParams");
+function budgetEvents(telemetry, events) {
+  return {
+    counted: /* @__PURE__ */ __name((kind, outcome) => telemetry?.budget(kind, outcome), "counted"),
+    debug: /* @__PURE__ */ __name((line, attributes) => events?.debug("telegram.budget", line, attributes), "debug"),
+    over: /* @__PURE__ */ __name((chatId3, forMs, waiting) => events?.warn(
+      "telegram.over_budget",
+      `chat ${chatId3} has been over its call budget for ${Math.round(forMs / 1e3)} s (${waiting} calls waiting); "typing\u2026" and drafts are dropped, edits merged, messages wait`,
+      { chat: chatId3, waiting }
+    ), "over"),
+    recovered: /* @__PURE__ */ __name((chatId3, forMs) => events?.info(
+      "telegram.budget_recovered",
+      `chat ${chatId3} is within its call budget again, after ${Math.round(forMs / 1e3)} s over it`,
+      { chat: chatId3 }
+    ), "recovered")
+  };
+}
+__name(budgetEvents, "budgetEvents");
 var Telegram = class {
   static {
     __name(this, "Telegram");
@@ -67682,6 +68201,11 @@ var Telegram = class {
   #api;
   #log;
   #activity = new ApiActivity();
+  /** Telegram's flood waits, kept to: calls into one fail here (flood-gate.ts). */
+  #flood;
+  #floodListeners = [];
+  /** The per-chat budget of calls (chat-budget.ts); none with `telegram.budget: off`. */
+  #budget;
   #fetch;
   #telemetry;
   #bot;
@@ -67699,6 +68223,12 @@ var Telegram = class {
   #apiRoot;
   constructor(token, log2, options = {}) {
     this.#token = token;
+    this.#flood = new FloodGate(options.now);
+    this.#budget = options.budget === false ? void 0 : new ChatBudget(options.budget ?? DEFAULT_CHAT_BUDGET, {
+      ...options.now !== void 0 && { now: options.now },
+      held: /* @__PURE__ */ __name((method, payload) => this.#flood.check(method, payload) !== void 0, "held"),
+      events: budgetEvents(options.telemetry, options.events)
+    });
     this.#environment = options.environment ?? "production";
     this.#apiRoot = options.apiRoot ?? DEFAULT_API_ROOT;
     this.#fetch = options.fetch ?? fetch;
@@ -67713,6 +68243,17 @@ var Telegram = class {
   get activity() {
     return this.#activity.snapshot();
   }
+  /** The calls waiting for their chats' budgets now. */
+  get budgetWaiting() {
+    return this.#budget?.waitingTotal ?? 0;
+  }
+  onFloodHold(listener) {
+    this.#floodListeners.push(listener);
+  }
+  /** The flood waits in force now. */
+  get floodHolds() {
+    return this.#flood.active();
+  }
   /**
    * Records every Bot API call's outcome: a successful getUpdates is the
    * polling heartbeat, a failure is the last error (method and Telegram's
@@ -67720,39 +68261,94 @@ var Telegram = class {
    */
   #observe = /* @__PURE__ */ __name(async (prev, method, payload, signal) => {
     const telemetry = this.#telemetry;
-    const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
-    const span = traced ? telemetry.tracer.start(`telegram ${method}`, {
-      kind: "client",
-      attributes: { "telegram.method": method }
-    }) : void 0;
-    const started = performance.now();
-    const elapsed = /* @__PURE__ */ __name(() => (performance.now() - started) / 1e3, "elapsed");
-    try {
-      const result = await prev(method, payload, signal);
-      if (result.ok) {
-        if (method === "getUpdates") {
-          this.#activity.pollOk();
+    const held = /* @__PURE__ */ __name((call2) => {
+      const hold = this.#flood.check(method, call2);
+      if (hold === void 0) {
+        return void 0;
+      }
+      telemetry?.apiCall(method, "held");
+      return {
+        ok: false,
+        error_code: 429,
+        description: `Too Many Requests: retry after ${hold.leftS} (held by the switchboard until Telegram's flood wait ends)`,
+        parameters: { retry_after: hold.leftS }
+      };
+    }, "held");
+    const call = /* @__PURE__ */ __name(async (call2) => {
+      const refused3 = held(call2);
+      if (refused3 !== void 0) {
+        return refused3;
+      }
+      const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
+      const span = traced ? telemetry.tracer.start(`telegram ${method}`, {
+        kind: "client",
+        attributes: { "telegram.method": method }
+      }) : void 0;
+      const started = performance.now();
+      const elapsed = /* @__PURE__ */ __name(() => (performance.now() - started) / 1e3, "elapsed");
+      try {
+        const result = await prev(method, call2, signal);
+        if (result.ok) {
+          if (method === "getUpdates") {
+            this.#activity.pollOk();
+          }
+          telemetry?.apiCall(method, "ok", elapsed());
+        } else {
+          this.#activity.error(method, `${result.error_code}: ${result.description}`);
+          const outcome = classifyApiError(result.error_code);
+          telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
+          if (result.error_code === 429) {
+            this.#holdFlood(method, call2, result.parameters?.retry_after);
+          }
+          span?.setAttribute("telegram.error_code", result.error_code);
+          span?.fail(`${result.error_code}: ${result.description}`);
         }
-        telemetry?.apiCall(method, "ok", elapsed());
-      } else {
-        this.#activity.error(method, `${result.error_code}: ${result.description}`);
-        const outcome = classifyApiError(result.error_code);
-        telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
-        span?.setAttribute("telegram.error_code", result.error_code);
-        span?.fail(`${result.error_code}: ${result.description}`);
+        return result;
+      } catch (error2) {
+        if (!signal?.aborted) {
+          this.#activity.error(method, describeError(error2));
+          telemetry?.apiCall(method, "network", elapsed());
+          span?.fail(describeError(error2));
+        }
+        throw error2;
+      } finally {
+        span?.end();
       }
-      return result;
-    } catch (error2) {
-      if (!signal?.aborted) {
-        this.#activity.error(method, describeError(error2));
-        telemetry?.apiCall(method, "network", elapsed());
-        span?.fail(describeError(error2));
-      }
-      throw error2;
-    } finally {
-      span?.end();
+    }, "call");
+    const refused2 = held(payload);
+    if (refused2 !== void 0) {
+      return refused2;
     }
+    const budget = this.#budget;
+    if (budget === void 0) {
+      return call(payload);
+    }
+    return budget.run(
+      method,
+      payload,
+      (latest) => call(latest),
+      () => ({ ok: true, result: true })
+    );
   }, "#observe");
+  #holdFlood(method, payload, retryAfter) {
+    const hold = this.#flood.refused(method, payload, retryAfter);
+    if (hold === void 0) {
+      return;
+    }
+    if (hold.chatId !== void 0) {
+      this.#budget?.pause(
+        hold.chatId,
+        floodFamily(hold.method) === "message" ? hold.until : void 0
+      );
+    }
+    for (const listener of this.#floodListeners) {
+      try {
+        listener(hold);
+      } catch (error2) {
+        this.#log(`a flood wait's listener failed: ${error2.message}`);
+      }
+    }
+  }
   async identify() {
     const me = await this.#api.getMe();
     if (!me.username) {
@@ -77506,20 +78102,20 @@ function replyWindowLine(card, now) {
 __name(replyWindowLine, "replyWindowLine");
 var onOff = /* @__PURE__ */ __name((on) => on ? "on" : "off", "onOff");
 function manageBotForm(deps) {
-  const chatOf2 = /* @__PURE__ */ __name((state) => ({
+  const chatOf3 = /* @__PURE__ */ __name((state) => ({
     id: state.chatId,
     ...state.card?.username !== void 0 && { username: state.card.username }
   }), "chatOf");
   const toggle = /* @__PURE__ */ __name((run4) => (ctx) => {
     delete ctx.state.done;
-    const error2 = run4(ctx.state, deps.switches(chatOf2(ctx.state)));
+    const error2 = run4(ctx.state, deps.switches(chatOf3(ctx.state)));
     if (error2 !== void 0) {
       ctx.note(`Not changed: ${escapeHtml2(error2)}`);
     }
     ctx.home();
   }, "toggle");
   const fields = /* @__PURE__ */ __name((state) => {
-    const now = deps.switches(chatOf2(state));
+    const now = deps.switches(chatOf3(state));
     const fromDefault = now.byDefault ? " (the default)" : "";
     const excludedNote = now.excluded ? " (excluded: nothing of it is recorded)" : "";
     return [
@@ -77536,7 +78132,7 @@ function manageBotForm(deps) {
       {
         button: `${now.excluded ? "\u2705" : "\u2B1C"} Excluded`,
         line: `<b>Excluded</b>: ${now.excluded ? "yes: never recorded, observed or routed from now on" : "no"}.`,
-        open: toggle((s, current) => deps.setExcluded(chatOf2(s), !current.excluded))
+        open: toggle((s, current) => deps.setExcluded(chatOf3(s), !current.excluded))
       }
     ];
   }, "fields");
@@ -77567,7 +78163,7 @@ function manageBotForm(deps) {
     if (compose3 === void 0 || state.card === void 0) {
       return [];
     }
-    const excluded = deps.switches(chatOf2(state)).excluded;
+    const excluded = deps.switches(chatOf3(state)).excluded;
     return [
       {
         text: "\u270D\uFE0F Compose reply",
@@ -77628,7 +78224,7 @@ function manageBotForm(deps) {
     action: {
       button: "\u2714\uFE0F Done",
       run: /* @__PURE__ */ __name(async (state) => {
-        const now = deps.switches(chatOf2(state));
+        const now = deps.switches(chatOf3(state));
         return {
           done: [
             head5(chatTitle(state)),
@@ -85180,6 +85776,8 @@ var RULES = {
   "runner-link": refuse("a sandbox link hosts no spawns"),
   // The envoy links the owner's own account, on the owner's private socket only.
   envoy: refuse("a sandbox link is no envoy"),
+  // Another bot's switchboard, on the owner's private socket only.
+  "bot-alert": refuse("a sandbox link is no switchboard"),
   "account-state": refuse("a sandbox link is no envoy"),
   "account-login": refuse("a sandbox link is no envoy"),
   "account-history": refuse("a sandbox link is no envoy"),
@@ -87712,7 +88310,11 @@ var SwitchboardServer = class {
   #reportedRunnerCommands = JSON.stringify([false, []]);
   /** Drafts with a Stop button that runners sent, newest last: whose a Stop press is. */
   #runnerDrafts = /* @__PURE__ */ new Map();
-  /** Messages with buttons that runners sent (`chat:message`), newest last: whose a press is. */
+  /**
+   * Messages with buttons that runners sent (`chat:message`), newest last: the session whose
+   * runner a press goes to, on whichever link it holds now (a link that dropped and came
+   * back, on another connection, still gets the presses under what it asked before).
+   */
   #runnerButtons = /* @__PURE__ */ new Map();
   /**
    * Who made what (origin and reply routing, #225): messages sessions sent
@@ -91183,12 +91785,13 @@ var SwitchboardServer = class {
    * attached session, as before.
    */
   buttonPressed(event) {
-    const connection = event.ephemeral === true ? void 0 : this.#runnerButtons.get(`${event.chatId}:${event.messageId}`);
-    if (connection === void 0) {
+    const sessionId = event.ephemeral === true ? void 0 : this.#runnerButtons.get(`${event.chatId}:${event.messageId}`);
+    if (sessionId === void 0) {
       this.notifyAttached(event);
       return;
     }
-    if (event.user.id !== this.#options.ownerChatId || !this.#connections.has(connection)) {
+    const connection = this.#runners.get(sessionId)?.connection;
+    if (event.user.id !== this.#options.ownerChatId || connection === void 0 || !this.#connections.has(connection)) {
       this.#log(`a press under runner message ${event.messageId} was not passed on`);
       return;
     }
@@ -91201,11 +91804,27 @@ var SwitchboardServer = class {
   usersShared(event) {
     this.notifyAttached(event);
   }
-  #noteRunnerButtons(chatId3, messageIds, connection) {
+  /** Whether a session (by its id, or its identity in the store) made a message. */
+  #sessionMade(sessionId, identity, chatId3, messageId) {
+    const key = createdKey(chatId3, messageId);
+    if (this.#created.get(key) === sessionId) {
+      return true;
+    }
+    if (identity === void 0) {
+      return false;
+    }
+    try {
+      return this.#options.sessions?.madeBy?.(key) === identity;
+    } catch (error2) {
+      this.#log(`reading who made ${key} failed: ${error2.message}`);
+      return false;
+    }
+  }
+  #noteRunnerButtons(chatId3, messageIds, sessionId) {
     for (const messageId of messageIds) {
       const key = `${chatId3}:${messageId}`;
       this.#runnerButtons.delete(key);
-      this.#runnerButtons.set(key, connection);
+      this.#runnerButtons.set(key, sessionId);
     }
     while (this.#runnerButtons.size > MAX_RUNNER_BUTTONS) {
       const oldest = this.#runnerButtons.keys().next().value;
@@ -92174,6 +92793,15 @@ var SwitchboardServer = class {
     }
     if (principal.kind === "sandbox") {
       return this.#gateSandbox(connection, request, principal.profile);
+    }
+    if (request.type === "bot-alert" && principal.kind !== "local") {
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "another bot's alerts come over the owner's private socket only"
+      );
+      return void 0;
     }
     if ((request.type === "envoy" || request.type === "account-state" || request.type === "account-login" || request.type === "account-history" || request.type === "account-media" || request.type === "account-peer-action" || request.type === "account-renamed" || request.type === "account-removed") && principal.kind !== "local") {
       this.#respond(
@@ -93736,6 +94364,20 @@ var SwitchboardServer = class {
       case "auth-prove":
       case "auth-remote":
         return;
+      case "bot-alert": {
+        const botAlert = this.#options.botAlert;
+        if (botAlert === void 0) {
+          this.#respond(connection, id, "send-failed", "this switchboard passes on no alerts");
+          return;
+        }
+        try {
+          await botAlert({ bot: request.bot, until: request.until, detail: request.detail });
+          this.#write(connection, { type: "response", id, ok: true });
+        } catch (error2) {
+          this.#respond(connection, id, "send-failed", error2);
+        }
+        return;
+      }
       case "bot-settings": {
         this.#write(connection, {
           type: "response",
@@ -94077,6 +94719,15 @@ var SwitchboardServer = class {
           }
         });
         this.#checkRunnerCommands();
+        if (request.buttons !== void 0) {
+          this.#noteRunnerButtons(
+            this.#options.ownerChatId,
+            request.buttons.filter(
+              (messageId) => this.#sessionMade(sessionId, identity?.id, this.#options.ownerChatId, messageId)
+            ),
+            sessionId
+          );
+        }
         if (request.endedSpawns !== void 0) {
           this.#forgetSpawnWork(request.endedSpawns);
         }
@@ -96421,7 +97072,7 @@ var SwitchboardServer = class {
           );
         }
         if (request.buttons !== void 0 && request.toUserId === void 0 && this.#runners.get(sessionId)?.connection === connection) {
-          this.#noteRunnerButtons(chatId3, sent.messageIds, connection);
+          this.#noteRunnerButtons(chatId3, sent.messageIds, sessionId);
         }
         if (fanOut !== void 0) {
           this.#claimAnswered(fanOut.id, sessionId);
@@ -110182,7 +110833,8 @@ var TypingIndicator = class {
   #send;
   #timeoutMs;
   #log;
-  #active = /* @__PURE__ */ new Map();
+  #chats = /* @__PURE__ */ new Map();
+  #order = 0;
   constructor(send, options = {}) {
     this.#send = send;
     this.#timeoutMs = options.timeoutMs ?? TYPING_TIMEOUT_MS;
@@ -110192,56 +110844,125 @@ var TypingIndicator = class {
   /**
    * Starts (or extends) the status in a chat and thread, replacing whatever
    * status this indicator showed there; `timeoutMs` overrides its time limit.
+   * The same status already asked for there is only extended: it is resent on
+   * the chat's interval, not again at once (a runner asks every few seconds
+   * while a turn runs, and each ask resending doubled the calls). A new ask
+   * (or another action) shows at once, in its topic, and that topic is the
+   * chat's from then on.
    */
   start(chatId3, threadId, action = "typing", timeoutMs = this.#timeoutMs) {
-    const key = keyOf3(chatId3, threadId);
-    this.#clear(key);
-    const send = /* @__PURE__ */ __name(() => {
-      this.#send(chatId3, threadId, action).catch((error2) => {
-        this.#log(`showing "${action}" in chat ${chatId3} failed: ${error2.message}`);
-      });
-    }, "send");
-    send();
-    const interval = setInterval(send, TYPING_INTERVAL_MS);
-    const timeout = setTimeout(() => this.#clear(key), timeoutMs);
-    interval.unref();
-    timeout.unref();
-    this.#active.set(key, { interval, timeout });
+    const key = threadKey(threadId);
+    let chat = this.#chats.get(chatId3);
+    const asked = chat?.asks.get(key);
+    if (chat !== void 0 && asked !== void 0 && asked.action === action) {
+      clearTimeout(asked.timeout);
+      asked.timeout = this.#limit(chatId3, key, timeoutMs);
+      return;
+    }
+    if (chat === void 0) {
+      chat = { asks: /* @__PURE__ */ new Map(), interval: void 0 };
+      this.#chats.set(chatId3, chat);
+    }
+    if (asked !== void 0) {
+      clearTimeout(asked.timeout);
+    }
+    this.#order += 1;
+    chat.asks.set(key, {
+      threadId,
+      action,
+      timeout: this.#limit(chatId3, key, timeoutMs),
+      order: this.#order
+    });
+    this.#show(chatId3, chat);
+    if (chat.interval !== void 0) {
+      clearInterval(chat.interval);
+    }
+    const loop = chat;
+    chat.interval = setInterval(() => this.#show(chatId3, loop), TYPING_INTERVAL_MS);
+    chat.interval.unref();
   }
   /** Stops the status for a chat: in one thread, or in all its threads. */
   stop(chatId3, threadId) {
     if (threadId !== void 0) {
-      this.#clear(keyOf3(chatId3, threadId));
+      this.#end(chatId3, threadKey(threadId));
       return;
     }
-    for (const key of [...this.#active.keys()]) {
-      if (key === `${chatId3}` || key.startsWith(`${chatId3}:`)) {
-        this.#clear(key);
-      }
+    const chat = this.#chats.get(chatId3);
+    if (chat === void 0) {
+      return;
     }
+    for (const ask of chat.asks.values()) {
+      clearTimeout(ask.timeout);
+    }
+    chat.asks.clear();
+    this.#drop(chatId3, chat);
   }
   /** Stops everything (on shutdown). */
   stopAll() {
-    for (const key of [...this.#active.keys()]) {
-      this.#clear(key);
+    for (const chatId3 of [...this.#chats.keys()]) {
+      this.stop(chatId3);
     }
   }
+  /** The chats with a status loop running (one each, whatever their topics ask). */
   get activeChats() {
-    return this.#active.size;
+    return this.#chats.size;
   }
-  #clear(key) {
-    const active = this.#active.get(key);
-    if (active !== void 0) {
-      clearInterval(active.interval);
-      clearTimeout(active.timeout);
-      this.#active.delete(key);
+  /** The topics asking for a status, over all chats. */
+  get activeTopics() {
+    let count5 = 0;
+    for (const chat of this.#chats.values()) {
+      count5 += chat.asks.size;
     }
+    return count5;
+  }
+  #limit(chatId3, key, timeoutMs) {
+    const timeout = setTimeout(() => this.#end(chatId3, key), timeoutMs);
+    timeout.unref();
+    return timeout;
+  }
+  /** One topic's ask ends: the loop goes on with the newest other one, or stops. */
+  #end(chatId3, key) {
+    const chat = this.#chats.get(chatId3);
+    const ask = chat?.asks.get(key);
+    if (chat === void 0 || ask === void 0) {
+      return;
+    }
+    clearTimeout(ask.timeout);
+    chat.asks.delete(key);
+    if (chat.asks.size === 0) {
+      this.#drop(chatId3, chat);
+    }
+  }
+  #drop(chatId3, chat) {
+    if (chat.interval !== void 0) {
+      clearInterval(chat.interval);
+    }
+    this.#chats.delete(chatId3);
+  }
+  /** Sends the status of the chat's newest ask. */
+  #show(chatId3, chat) {
+    let newest;
+    for (const ask of chat.asks.values()) {
+      if (newest === void 0 || ask.order > newest.order) {
+        newest = ask;
+      }
+    }
+    if (newest === void 0) {
+      return;
+    }
+    const { action } = newest;
+    this.#send(chatId3, newest.threadId, action).catch((error2) => {
+      if (error2.error_code === 429) {
+        return;
+      }
+      this.#log(`showing "${action}" in chat ${chatId3} failed: ${error2.message}`);
+    });
   }
 };
-function keyOf3(chatId3, threadId) {
-  return threadId === void 0 ? `${chatId3}` : `${chatId3}:${threadId}`;
+function threadKey(threadId) {
+  return threadId === void 0 ? "-" : String(threadId);
 }
-__name(keyOf3, "keyOf");
+__name(threadKey, "threadKey");
 
 // src/switchboard/update-log.ts
 import {
@@ -118324,6 +119045,40 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     log: /* @__PURE__ */ __name((level, event, body, kind) => events[level](event, body, { kind }), "log"),
     count: /* @__PURE__ */ __name((kind, phase) => telemetry.alert(kind, phase), "count")
   });
+  const floodNotices = new FloodNotices(bot.alerts.cooldownMs, now);
+  telegram.onFloodHold?.((hold) => {
+    if (!floodNotices.shouldTell(hold)) {
+      return;
+    }
+    const where = hold.chatId === void 0 ? hold.method : hold.chatId === String(bot.ownerId) ? `${hold.method} in your chat` : `${hold.method} in chat ${hold.chatId}`;
+    const detail = `${where}: retry after ${hold.retryAfterS} s`;
+    const until = new Date(hold.until).toISOString();
+    events.warn(
+      "telegram.flood",
+      `Telegram's flood control holds ${where} until ${until} (retry after ${hold.retryAfterS} s)`,
+      { method: hold.method, retryAfter: hold.retryAfterS }
+    );
+    try {
+      server.notifyAttached({
+        type: "degraded",
+        kind: "telegram-errors",
+        detail: `Telegram's flood control mutes ${where} until ${until}; calls there are held until then`
+      });
+    } catch (error2) {
+      log2(`telling the sessions of a flood wait failed: ${error2.message}`);
+    }
+    const via = deps.alertVia;
+    if (via === void 0) {
+      return;
+    }
+    via({ bot: bot.name, until: hold.until, detail }).then(
+      () => events.info("alert.via", `told the owner through ${bot.alerts.via}: muted until ${until}`),
+      (error2) => events.warn(
+        "alert.via_failed",
+        `telling the owner through ${bot.alerts.via} failed: ${error2.message}`
+      )
+    );
+  });
   const checkAlerts = /* @__PURE__ */ __name(async () => {
     if (telegram.polling) {
       await alerts.clear("polling");
@@ -118675,6 +119430,19 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     widgets: /* @__PURE__ */ __name((chatId3, action) => widgets.run(chatId3, action, sessionBy()), "widgets"),
     permission: /* @__PURE__ */ __name((sessionId, label, action, options) => permissions.handle(sessionId, label, action, options), "permission"),
     requestUsers: requestUsersFor,
+    botAlert: /* @__PURE__ */ __name(async ({ bot: from, until, detail }) => {
+      const text9 = botMutedText(from, until, detail, now());
+      const threadId = await dmThreads.resolve(bot.ownerId, void 0);
+      const messageIds = await telegram.send(bot.ownerId, text9, {
+        threadId,
+        silent: noticeSilent("alert", bot.quietNotices)
+      });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text: text9, by: "switchboard" });
+      events.info(
+        "alert.passed_on",
+        `passed on ${from}'s alert: muted until ${new Date(until).toISOString()}`
+      );
+    }, "botAlert"),
     chatActions: {
       start: /* @__PURE__ */ __name((chatId3, threadId, action, ms) => typing.start(chatId3, threadId, action, ms), "start"),
       stop: /* @__PURE__ */ __name((chatId3, threadId) => typing.stop(chatId3, threadId), "stop")
@@ -119150,7 +119918,8 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
     adminPending: /* @__PURE__ */ __name(() => store.admin.pendingActions().length, "adminPending"),
     widgets: /* @__PURE__ */ __name(() => store.widgets.list().length, "widgets"),
     permissionsPending: /* @__PURE__ */ __name(() => permissions.pending, "permissionsPending"),
-    typingActive: /* @__PURE__ */ __name(() => typing.activeChats, "typingActive")
+    typingActive: /* @__PURE__ */ __name(() => typing.activeChats, "typingActive"),
+    budgetWaiting: /* @__PURE__ */ __name(() => telegram.budgetWaiting ?? 0, "budgetWaiting")
   });
   await server.listen(deps.socketPath);
   if (bot.sandboxes !== void 0) {
@@ -119453,6 +120222,10 @@ async function main() {
   for (const [name, reason] of config.invalidBots ?? []) {
     logger.warn("config.invalid-bot", `bot "${name}" is set aside: ${reason}`);
   }
+  const via = alertVia(bot, config.bots);
+  if (via !== void 0 && "problem" in via) {
+    logger.warn("config.alerts-via", `${via.problem}; a long flood wait is only logged`);
+  }
   const redactor = logger;
   const metrics = new SwitchboardTelemetry({
     includeUserIds: telemetry.includeUserIds,
@@ -119553,7 +120326,9 @@ async function main() {
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
         environment: bot.environment,
         ...bot.telegram?.apiRoot !== void 0 && { apiRoot: bot.telegram.apiRoot },
-        telemetry: metrics
+        ...bot.telegram?.budget !== void 0 && { budget: bot.telegram.budget },
+        telemetry: metrics,
+        events: logger.child("telegram")
       }),
       telemetry: metrics,
       store,
@@ -119569,6 +120344,7 @@ async function main() {
       }, "onShutdown"),
       log: logger.child("app").line,
       logger: logger.child("app"),
+      ...via !== void 0 && "send" in via && { alertVia: via.send },
       ...commandSdk() !== void 0 && { commandSdkPath: commandSdk() }
     });
     logger.info("switchboard.serving", "serving the socket", { socket: paths.socket });
