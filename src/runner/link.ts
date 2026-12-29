@@ -17,6 +17,7 @@ import { uploadBytes } from "../shared/contents.js";
 import type { ChannelAnswer, PartCallEvent, PartEventEvent } from "../shared/extension-channel.js";
 import type { ModelCallEvent, ModelFacts } from "../shared/model-calls.js";
 import {
+  MAX_RUNNER_BUTTON_MESSAGES,
   MAX_WRAP_COMMANDS,
   type QueueAction,
   type QueuedMessageRef,
@@ -165,6 +166,11 @@ interface Terminal {
   typedAt: number | undefined;
   /** Another bot's: its copies' message ids, to the lead's. */
   readonly leads: Map<number, number>;
+  /**
+   * Its messages sent with buttons, newest last: named again when it links, so their presses
+   * still come here after the switchboard restarted or the link dropped.
+   */
+  readonly buttoned: number[];
 }
 
 /** A message's copy on another terminal: its ids once sent, and the lead's once known. */
@@ -322,6 +328,7 @@ export class SwitchboardLink implements TelegramOut {
       refusedDraft: undefined,
       typedAt: undefined,
       leads: new Map(),
+      buttoned: [],
     });
     this.#own = terminal(undefined, deps.connect, options.drafts ?? true);
     this.#terminals = [
@@ -619,6 +626,7 @@ export class SwitchboardLink implements TelegramOut {
           ...(this.#endedSpawns.length > 0 && { endedSpawns: [...this.#endedSpawns] }),
           ...(identity !== undefined && { identity }),
           placeEvents: true,
+          ...(t.buttoned.length > 0 && { buttons: [...t.buttoned] }),
         });
         const place = reply.runner ?? { chatId: 0 };
         const hosted: Hosted = { connection: opened, sessionId, place };
@@ -794,7 +802,12 @@ export class SwitchboardLink implements TelegramOut {
           }),
         });
         t.impatient = false;
-        return reply.sent?.messageIds;
+        const ids = reply.sent?.messageIds;
+        if (options.buttons !== undefined && ids !== undefined) {
+          t.buttoned.push(...ids);
+          t.buttoned.splice(0, Math.max(0, t.buttoned.length - MAX_RUNNER_BUTTON_MESSAGES));
+        }
+        return ids;
       } catch (error) {
         const wait = ATTACH_RETRY_MS[Math.min(attempt, ATTACH_RETRY_MS.length - 1)] ?? 1_000;
         const unattached = error instanceof SwitchboardError && error.code === "not-attached";

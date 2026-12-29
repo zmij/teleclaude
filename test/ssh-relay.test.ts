@@ -4,11 +4,12 @@ import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { relay } from "../src/runner/relay.js";
 import { type Reply, SwitchboardConnection, SwitchboardError } from "../src/shared/client.js";
 import { remoteBot } from "../src/shared/config.js";
 import { botPaths } from "../src/shared/paths.js";
+import type { SessionEvent } from "../src/shared/protocol.js";
 import { readProof } from "../src/shared/share.js";
 import { connectOverSsh } from "../src/shared/ssh-relay.js";
 import { connectToBot, proveUser, type SwitchboardTarget } from "../src/shared/switchboard.js";
@@ -28,8 +29,9 @@ const uid = process.getuid?.() ?? 0;
 const gid = process.getgid?.() ?? 0;
 
 class Quiet implements Messenger {
+  #next = 1;
   async send(): Promise<number[]> {
-    return [1];
+    return [this.#next++];
   }
 }
 
@@ -347,6 +349,104 @@ describe("a session on another host, through teleclaude relay", () => {
         owner.request({ type: "auth-remote", sessionId: "o2", user: "eve", host: "x" }),
       ),
     ).toBe("bad-request");
+  });
+
+  describe("a runner's question", () => {
+    const press = (messageId: number): Extract<SessionEvent, { type: "button-press" }> => ({
+      type: "button-press",
+      chatId: OWNER_CHAT,
+      messageId,
+      text: "A",
+      label: "ask:1:0:0",
+      user: { id: OWNER_CHAT },
+    });
+
+    /** A runner session on the Mac: its bridge (claude's plugin) attached, then its runner. */
+    async function macSession(sessionId: string, identity?: string) {
+      const bridge = await dialIn("owner", "mac.local", true);
+      const bridgeEvents: SessionEvent[] = [];
+      bridge.onEvent((event) => bridgeEvents.push(event));
+      await bridge.request({ type: "register", sessionId, label: sessionId });
+      const attached = await bridge.request({
+        type: "attach",
+        sessionId,
+        ...(identity !== undefined && { identity: { id: identity } }),
+      });
+      return { bridge, bridgeEvents, identity: attached.identity?.id ?? "" };
+    }
+
+    async function link(sessionId: string, identity: string, buttons?: number[]) {
+      const runner = await dialIn("owner", "mac.local", true);
+      const events: SessionEvent[] = [];
+      runner.onEvent((event) => events.push(event));
+      await runner.request({
+        type: "runner",
+        sessionId,
+        name: sessionId,
+        identity,
+        placeEvents: true,
+        ...(buttons !== undefined && { buttons }),
+      });
+      return { runner, events };
+    }
+
+    async function ask(runner: SwitchboardConnection, sessionId: string): Promise<number> {
+      const reply = await runner.request({
+        type: "send",
+        sessionId,
+        text: "Which?",
+        buttons: [[{ text: "A", label: "ask:1:0:0" }]],
+        who: "owner",
+      });
+      return reply.sent?.messageIds[0] as number;
+    }
+
+    it("gets the owner's presses on the other host", async () => {
+      const { identity } = await macSession("mac-run");
+      const { runner, events } = await link("mac-run", identity);
+      const messageId = await ask(runner, "mac-run");
+      server.buttonPressed(press(messageId));
+      await vi.waitFor(() => expect(events).toContainEqual(press(messageId)));
+    });
+
+    it("still gets them after its link dropped and came back over ssh", async () => {
+      const { identity } = await macSession("mac-run");
+      const first = await link("mac-run", identity);
+      const messageId = await ask(first.runner, "mac-run");
+      first.runner.close();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const again = await link("mac-run", identity);
+      server.buttonPressed(press(messageId));
+      await vi.waitFor(() => expect(again.events).toContainEqual(press(messageId)));
+    });
+
+    it("still gets them after the switchboard restarted, naming what it asked", async () => {
+      const before = await macSession("mac-run");
+      const first = await link("mac-run", before.identity);
+      const messageId = await ask(first.runner, "mac-run");
+      await server.close();
+      await start();
+      // The same session and runner process link again: claude's plugin, then the runner.
+      const after = await macSession("mac-run", before.identity);
+      const again = await link("mac-run", before.identity, [messageId]);
+      server.buttonPressed(press(messageId));
+      await vi.waitFor(() => expect(again.events).toContainEqual(press(messageId)));
+      // Not to claude's session, where nothing answers the question.
+      expect(after.bridgeEvents.filter((event) => event.type === "button-press")).toEqual([]);
+    });
+
+    it("takes back only the messages its session made", async () => {
+      const other = await macSession("other");
+      const otherRunner = await link("other", other.identity);
+      const theirs = await ask(otherRunner.runner, "other");
+      await server.close();
+      await start();
+      const mine = await macSession("mac-run");
+      const claimed = await link("mac-run", mine.identity, [theirs]);
+      server.buttonPressed(press(theirs));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(claimed.events.filter((event) => event.type === "button-press")).toEqual([]);
+    });
   });
 
   it("ends the relay when the far side hangs up", async () => {

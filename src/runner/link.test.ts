@@ -351,6 +351,25 @@ describe("SwitchboardLink", () => {
     await running;
   });
 
+  it("names its messages with buttons again when it links again", async () => {
+    const { link, connections, controller, running } = setup({ chatId: 7 });
+    link.setSession("s1");
+    await vi.waitFor(() => expect(link.linked).toBe(true));
+    expect(connections[0]?.requests[0]).not.toHaveProperty("buttons");
+    const asked = await link.send("Allow?", {
+      html: true,
+      buttons: [[{ text: "✅ Allow", label: "ask:1:allow" }]],
+    });
+    await link.send("plain", {});
+    // The switchboard restarted (or the link dropped): the question's presses come back here.
+    connections[0]?.close();
+    await vi.waitFor(() => expect(connections).toHaveLength(2));
+    await vi.waitFor(() => expect(connections[1]?.requests[0]?.type).toBe("runner"));
+    expect(connections[1]?.requests[0]).toMatchObject({ type: "runner", buttons: asked });
+    controller.abort();
+    await running;
+  });
+
   it("waits for the session to attach before a send goes through", async () => {
     const { link, connections, logs, controller, running } = setup({ chatId: 7 }, 2);
     link.setSession("s1");

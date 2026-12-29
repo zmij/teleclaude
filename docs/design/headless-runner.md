@@ -526,7 +526,11 @@ Relation to what exists:
   `control_response` on stdin; an interrupt makes it send `control_cancel_request`), so there is
   one place that asks; the plugin's relay stands aside when `TELECLAUDE_RUNNER` is set.
   Interactive sessions keep the plugin's relay. The switchboard routes presses under the runner's
-  messages to the runner only, and only the owner's.
+  messages to the runner only, and only the owner's: to the session's runner on whichever link it
+  holds now. Its record of them is in memory, so a runner that links again names the messages
+  with buttons it sent before (`buttons` on its `runner` request); the switchboard takes back
+  only those its session made, so a question asked before a switchboard restart still takes a
+  press.
 - **The switchboard stays the only thing that talks to Telegram.** The runner is a switchboard client like
   the bridge: it gets the owner's DMs as events and sends through the switchboard, so access checks,
   rate limits and the store are unchanged.

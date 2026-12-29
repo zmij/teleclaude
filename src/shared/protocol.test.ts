@@ -216,6 +216,13 @@ describe("parseRequest", () => {
     expect(() =>
       parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", placeEvents: "yes" }),
     ).toThrow(/placeEvents/);
+    const runner = (buttons: unknown) => () =>
+      parseRequest({ id: 1, type: "runner", sessionId: "s", name: "p", buttons });
+    expect(runner([3, 5])()).toMatchObject({ buttons: [3, 5] });
+    expect(runner([])()).not.toHaveProperty("buttons");
+    expect(runner([0])).toThrow(/buttons/);
+    expect(runner(["3"])).toThrow(/buttons/);
+    expect(runner(Array.from({ length: 257 }, (_, i) => i + 1))).toThrow(/buttons/);
     expect(() =>
       parseRequest({ id: 1, type: "runner-redact", sessionId: "s", messageId: -1 }),
     ).toThrow(/messageId/);

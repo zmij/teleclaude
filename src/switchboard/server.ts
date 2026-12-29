@@ -2116,8 +2116,12 @@ export class SwitchboardServer {
   #reportedRunnerCommands = JSON.stringify([false, []]);
   /** Drafts with a Stop button that runners sent, newest last: whose a Stop press is. */
   readonly #runnerDrafts = new Map<number, ConnectionId>();
-  /** Messages with buttons that runners sent (`chat:message`), newest last: whose a press is. */
-  readonly #runnerButtons = new Map<string, ConnectionId>();
+  /**
+   * Messages with buttons that runners sent (`chat:message`), newest last: the session whose
+   * runner a press goes to, on whichever link it holds now (a link that dropped and came
+   * back, on another connection, still gets the presses under what it asked before).
+   */
+  readonly #runnerButtons = new Map<string, string>();
   /**
    * Who made what (origin and reply routing, #225): messages sessions sent
    * (`chat:message`) and polls (`poll:<id>`), by harness session id, newest
@@ -6256,15 +6260,20 @@ export class SwitchboardServer {
    * attached session, as before.
    */
   buttonPressed(event: Extract<SessionEvent, { type: "button-press" }>): void {
-    const connection =
+    const sessionId =
       event.ephemeral === true
         ? undefined
         : this.#runnerButtons.get(`${event.chatId}:${event.messageId}`);
-    if (connection === undefined) {
+    if (sessionId === undefined) {
       this.notifyAttached(event);
       return;
     }
-    if (event.user.id !== this.#options.ownerChatId || !this.#connections.has(connection)) {
+    const connection = this.#runners.get(sessionId)?.connection;
+    if (
+      event.user.id !== this.#options.ownerChatId ||
+      connection === undefined ||
+      !this.#connections.has(connection)
+    ) {
       this.#log(`a press under runner message ${event.messageId} was not passed on`);
       return;
     }
@@ -6279,11 +6288,33 @@ export class SwitchboardServer {
     this.notifyAttached(event);
   }
 
-  #noteRunnerButtons(chatId: number, messageIds: number[], connection: ConnectionId): void {
+  /** Whether a session (by its id, or its identity in the store) made a message. */
+  #sessionMade(
+    sessionId: string,
+    identity: string | undefined,
+    chatId: number,
+    messageId: number,
+  ): boolean {
+    const key = createdKey(chatId, messageId);
+    if (this.#created.get(key) === sessionId) {
+      return true;
+    }
+    if (identity === undefined) {
+      return false;
+    }
+    try {
+      return this.#options.sessions?.madeBy?.(key) === identity;
+    } catch (error) {
+      this.#log(`reading who made ${key} failed: ${(error as Error).message}`);
+      return false;
+    }
+  }
+
+  #noteRunnerButtons(chatId: number, messageIds: number[], sessionId: string): void {
     for (const messageId of messageIds) {
       const key = `${chatId}:${messageId}`;
       this.#runnerButtons.delete(key);
-      this.#runnerButtons.set(key, connection);
+      this.#runnerButtons.set(key, sessionId);
     }
     while (this.#runnerButtons.size > MAX_RUNNER_BUTTONS) {
       const oldest = this.#runnerButtons.keys().next().value;
@@ -9647,6 +9678,16 @@ export class SwitchboardServer {
           }),
         });
         this.#checkRunnerCommands();
+        if (request.buttons !== undefined) {
+          // What it asked before this link (the switchboard restarted): its presses come here.
+          this.#noteRunnerButtons(
+            this.#options.ownerChatId,
+            request.buttons.filter((messageId) =>
+              this.#sessionMade(sessionId, identity?.id, this.#options.ownerChatId, messageId),
+            ),
+            sessionId,
+          );
+        }
         if (request.endedSpawns !== undefined) {
           // Spawns its runner discarded: whom they were for goes with them.
           this.#forgetSpawnWork(request.endedSpawns);
@@ -12163,7 +12204,7 @@ export class SwitchboardServer {
           this.#runners.get(sessionId)?.connection === connection
         ) {
           // The runner's question or permission request: its presses come back here.
-          this.#noteRunnerButtons(chatId, sent.messageIds, connection);
+          this.#noteRunnerButtons(chatId, sent.messageIds, sessionId);
         }
         if (fanOut !== undefined) {
           this.#claimAnswered(fanOut.id, sessionId);
