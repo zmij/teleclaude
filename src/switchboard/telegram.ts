@@ -21,6 +21,7 @@ import {
   type BusinessUpdate,
   businessUpdateOf,
 } from "./business-updates.js";
+import { FloodGate, type FloodHold } from "./flood-gate.js";
 import { type ActivitySnapshot, ApiActivity } from "./health.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
@@ -671,6 +672,11 @@ export interface TelegramPort {
   readonly polling: boolean;
   /** What the switchboard last heard from Telegram (heartbeat, updates, API errors); fakes may omit it. */
   readonly activity?: ActivitySnapshot | undefined;
+  /**
+   * Tells `listener` of each flood wait Telegram asks for (a 429 with
+   * `retry_after`), as it is held (flood-gate.ts); fakes may omit it.
+   */
+  onFloodHold?(listener: (hold: FloodHold) => void): void;
 }
 
 /**
@@ -738,6 +744,9 @@ export class Telegram implements TelegramPort {
   readonly #api: Api;
   readonly #log: (line: string) => void;
   readonly #activity = new ApiActivity();
+  /** Telegram's flood waits, kept to: calls into one fail here (flood-gate.ts). */
+  readonly #flood: FloodGate;
+  readonly #floodListeners: ((hold: FloodHold) => void)[] = [];
   readonly #fetch: typeof fetch;
   readonly #telemetry: SwitchboardTelemetry | undefined;
   #bot: Bot | undefined;
@@ -764,9 +773,12 @@ export class Telegram implements TelegramPort {
       apiRoot?: string;
       fetch?: typeof fetch;
       telemetry?: SwitchboardTelemetry;
+      /** The clock flood waits are kept by (tests pass a fake one). */
+      now?: () => number;
     } = {},
   ) {
     this.#token = token;
+    this.#flood = new FloodGate(options.now);
     this.#environment = options.environment ?? "production";
     this.#apiRoot = options.apiRoot ?? DEFAULT_API_ROOT;
     this.#fetch = options.fetch ?? fetch;
@@ -783,6 +795,15 @@ export class Telegram implements TelegramPort {
     return this.#activity.snapshot();
   }
 
+  onFloodHold(listener: (hold: FloodHold) => void): void {
+    this.#floodListeners.push(listener);
+  }
+
+  /** The flood waits in force now. */
+  get floodHolds(): FloodHold[] {
+    return this.#flood.active();
+  }
+
   /**
    * Records every Bot API call's outcome: a successful getUpdates is the
    * polling heartbeat, a failure is the last error (method and Telegram's
@@ -795,6 +816,18 @@ export class Telegram implements TelegramPort {
     signal,
   ) => {
     const telemetry = this.#telemetry;
+    const held = this.#flood.check(method, payload);
+    if (held !== undefined) {
+      // Inside a flood wait Telegram asked for: refused here, as Telegram would, with the
+      // time left, and not counted as Telegram's error (it was not asked).
+      telemetry?.apiCall(method, "held");
+      return {
+        ok: false,
+        error_code: 429,
+        description: `Too Many Requests: retry after ${held.leftS} (held by the switchboard until Telegram's flood wait ends)`,
+        parameters: { retry_after: held.leftS },
+      } as Awaited<ReturnType<typeof prev>>;
+    }
     // Long polls are the heartbeat, not operations: no span for getUpdates.
     const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
     const span = traced
@@ -816,6 +849,9 @@ export class Telegram implements TelegramPort {
         this.#activity.error(method, `${result.error_code}: ${result.description}`);
         const outcome = classifyApiError(result.error_code);
         telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
+        if (result.error_code === 429) {
+          this.#holdFlood(method, payload, result.parameters?.retry_after);
+        }
         span?.setAttribute("telegram.error_code", result.error_code);
         span?.fail(`${result.error_code}: ${result.description}`);
       }
@@ -832,6 +868,20 @@ export class Telegram implements TelegramPort {
       span?.end();
     }
   };
+
+  #holdFlood(method: string, payload: unknown, retryAfter: unknown): void {
+    const hold = this.#flood.refused(method, payload, retryAfter);
+    if (hold === undefined) {
+      return;
+    }
+    for (const listener of this.#floodListeners) {
+      try {
+        listener(hold);
+      } catch (error) {
+        this.#log(`a flood wait's listener failed: ${(error as Error).message}`);
+      }
+    }
+  }
 
   async identify(): Promise<BotIdentity> {
     const me = await this.#api.getMe();

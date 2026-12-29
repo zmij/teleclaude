@@ -17,6 +17,7 @@ export type { ChatAction } from "../shared/chat-actions.js";
 export type SendTyping = (chatId: number, threadId?: number, action?: ChatAction) => Promise<void>;
 
 interface Active {
+  action: ChatAction;
   interval: NodeJS.Timeout;
   timeout: NodeJS.Timeout;
 }
@@ -39,6 +40,9 @@ export class TypingIndicator {
   /**
    * Starts (or extends) the status in a chat and thread, replacing whatever
    * status this indicator showed there; `timeoutMs` overrides its time limit.
+   * The same status already showing there is only extended: it is resent on
+   * its own interval, not again at once (a runner asks every few seconds
+   * while a turn runs, and each ask resending doubled the calls).
    */
   start(
     chatId: number,
@@ -47,9 +51,21 @@ export class TypingIndicator {
     timeoutMs: number = this.#timeoutMs,
   ): void {
     const key = keyOf(chatId, threadId);
+    const showing = this.#active.get(key);
+    if (showing !== undefined && showing.action === action) {
+      clearTimeout(showing.timeout);
+      showing.timeout = setTimeout(() => this.#clear(key), timeoutMs);
+      showing.timeout.unref();
+      return;
+    }
     this.#clear(key);
     const send = () => {
       this.#send(chatId, threadId, action).catch((error: unknown) => {
+        // A flood wait (429) is Telegram's, kept to by the switchboard and reported there:
+        // not a line every few seconds for as long as it lasts.
+        if ((error as { error_code?: unknown }).error_code === 429) {
+          return;
+        }
         this.#log(`showing "${action}" in chat ${chatId} failed: ${(error as Error).message}`);
       });
     };
@@ -58,7 +74,7 @@ export class TypingIndicator {
     const timeout = setTimeout(() => this.#clear(key), timeoutMs);
     interval.unref();
     timeout.unref();
-    this.#active.set(key, { interval, timeout });
+    this.#active.set(key, { action, interval, timeout });
   }
 
   /** Stops the status for a chat: in one thread, or in all its threads. */

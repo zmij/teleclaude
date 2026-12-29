@@ -216,6 +216,8 @@ const RULES: { [K in Request["type"]]: Rule } = {
   "runner-link": refuse("a sandbox link hosts no spawns"),
   // The envoy links the owner's own account, on the owner's private socket only.
   envoy: refuse("a sandbox link is no envoy"),
+  // Another bot's switchboard, on the owner's private socket only.
+  "bot-alert": refuse("a sandbox link is no switchboard"),
   "account-state": refuse("a sandbox link is no envoy"),
   "account-login": refuse("a sandbox link is no envoy"),
   "account-history": refuse("a sandbox link is no envoy"),

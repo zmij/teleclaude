@@ -400,6 +400,7 @@ telegram:
       telegram-errors: true # optional: 10 or more Bot API errors in 5 minutes; default true
       transcription: true # optional: installing voice transcription failed; default true
       store: true # optional: the message store does not answer; default true
+      via: other_bot # optional: another of your bots that tells you when Telegram's flood control mutes this one for longer than cooldown
 ```
 
 ### Telemetry

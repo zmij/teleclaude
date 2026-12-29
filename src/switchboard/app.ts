@@ -188,6 +188,7 @@ import {
   withPathManifests,
 } from "./extensions.js";
 import { parseFanOut } from "./fan-out.js";
+import { botMutedText, FloodNotices } from "./flood-gate.js";
 import {
   escapeHtml,
   FORM_PROMPT_MS,
@@ -754,6 +755,11 @@ export interface SwitchboardDeps {
   forwardBurst?: Partial<ForwardBurst>;
   /** How often owner alerts re-check their conditions (tests shorten it). */
   alertCheckIntervalMs?: number;
+  /**
+   * Tells the owner through the bot named in `alerts.via` (its switchboard's `bot-alert`)
+   * that Telegram's flood control mutes this bot; main wires it when `via` is set.
+   */
+  alertVia?: (alert: { bot: string; until: number; detail: string }) => Promise<void>;
   /** How long status-message updates are coalesced (ms); tests shorten it. */
   statusDebounceMs?: number;
   /** How long a backlog must be quiet before it is summarised (tests shorten it). */
@@ -9576,6 +9582,52 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     count: (kind, phase) => telemetry.alert(kind, phase),
   });
 
+  // Telegram's flood waits (flood-gate.ts): the calls into one are held by the Telegram
+  // adapter; one longer than the alert cooldown is told to the attached sessions and, through
+  // the bot named in alerts.via, to the owner, whom this bot can't reach until it lifts.
+  const floodNotices = new FloodNotices(bot.alerts.cooldownMs, now);
+  telegram.onFloodHold?.((hold) => {
+    if (!floodNotices.shouldTell(hold)) {
+      return;
+    }
+    const where =
+      hold.chatId === undefined
+        ? hold.method
+        : hold.chatId === String(bot.ownerId)
+          ? `${hold.method} in your chat`
+          : `${hold.method} in chat ${hold.chatId}`;
+    const detail = `${where}: retry after ${hold.retryAfterS} s`;
+    const until = new Date(hold.until).toISOString();
+    events.warn(
+      "telegram.flood",
+      `Telegram's flood control holds ${where} until ${until} (retry after ${hold.retryAfterS} s)`,
+      { method: hold.method, retryAfter: hold.retryAfterS },
+    );
+    try {
+      server.notifyAttached({
+        type: "degraded",
+        kind: "telegram-errors",
+        detail: `Telegram's flood control mutes ${where} until ${until}; calls there are held until then`,
+      });
+    } catch (error) {
+      // A wait asked for while starting up, before the socket serves: no session to tell yet.
+      log(`telling the sessions of a flood wait failed: ${(error as Error).message}`);
+    }
+    const via = deps.alertVia;
+    if (via === undefined) {
+      return;
+    }
+    via({ bot: bot.name, until: hold.until, detail }).then(
+      () =>
+        events.info("alert.via", `told the owner through ${bot.alerts.via}: muted until ${until}`),
+      (error: unknown) =>
+        events.warn(
+          "alert.via_failed",
+          `telling the owner through ${bot.alerts.via} failed: ${(error as Error).message}`,
+        ),
+    );
+  });
+
   /** Re-checks the conditions the switchboard doesn't hear about as they happen. */
   const checkAlerts = async (): Promise<void> => {
     if (telegram.polling) {
@@ -9959,6 +10011,19 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     permission: (sessionId, label, action, options) =>
       permissions.handle(sessionId, label, action, options),
     requestUsers: requestUsersFor,
+    botAlert: async ({ bot: from, until, detail }) => {
+      const text = botMutedText(from, until, detail, now());
+      const threadId = await dmThreads.resolve(bot.ownerId, undefined);
+      const messageIds = await telegram.send(bot.ownerId, text, {
+        threadId,
+        silent: noticeSilent("alert", bot.quietNotices),
+      });
+      recordSent({ chatId: bot.ownerId, threadId, messageIds, text, by: "switchboard" });
+      events.info(
+        "alert.passed_on",
+        `passed on ${from}'s alert: muted until ${new Date(until).toISOString()}`,
+      );
+    },
     chatActions: {
       start: (chatId, threadId, action, ms) => typing.start(chatId, threadId, action, ms),
       stop: (chatId, threadId) => typing.stop(chatId, threadId),

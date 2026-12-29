@@ -776,6 +776,11 @@ export interface AlertsConfig {
   kinds: Readonly<Record<AlertKind, boolean>>;
   /** After an alert, the same kind isn't sent again for this long. */
   cooldownMs: number;
+  /**
+   * Another configured bot (its name) that tells the owner what this bot can't: that
+   * Telegram's flood control mutes it for longer than `cooldownMs` (`alerts.via`).
+   */
+  via?: string;
 }
 
 export const DEFAULT_ALERTS: AlertsConfig = {
@@ -3648,7 +3653,11 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
     };
   }
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["cooldown", ...ALERT_KINDS], where);
+  rejectUnknownKeys(map, ["cooldown", "via", ...ALERT_KINDS], where);
+  const via = map.via;
+  if (via !== undefined && (typeof via !== "string" || via.trim() === "")) {
+    throw new ConfigError(`${where}.via must be the name of another configured bot`);
+  }
   const kinds = { ...DEFAULT_ALERTS.kinds };
   for (const kind of ALERT_KINDS) {
     const on = map[kind];
@@ -3666,6 +3675,7 @@ function parseAlerts(value: unknown, where: string): AlertsConfig {
       map.cooldown === undefined
         ? DEFAULT_ALERTS.cooldownMs
         : parseShortDuration(map.cooldown, `${where}.cooldown`),
+    ...(typeof via === "string" && { via: via.trim().replace(/^@/, "") }),
   };
 }
 

@@ -912,6 +912,9 @@ ${text}`).bots.get("a");
     );
     ignores("    alerts:\n      disk: false", /ignored unknown key "disk"/);
     expect(() => bot("    alerts:\n      cooldown: soon")).toThrow(/alerts\.cooldown/);
+    expect(bot("    alerts:\n      via: '@other_bot'")?.alerts.via).toBe("other_bot");
+    expect(bot("")?.alerts.via).toBeUndefined();
+    expect(() => bot("    alerts:\n      via: 3")).toThrow(/alerts\.via must be the name/);
   });
 
   it("refuses strangers 3 times an hour and asks the owner by default", () => {

@@ -1119,6 +1119,11 @@ export interface SwitchboardServerOptions {
     start(chatId: number, threadId: number | undefined, action: ChatAction, ms: number): void;
     stop(chatId: number, threadId: number | undefined): void;
   };
+  /**
+   * Tells the owner what another bot's switchboard can't (`bot-alert`: Telegram's flood
+   * control mutes that bot); none: this switchboard passes on no other bot's alerts.
+   */
+  botAlert?: (alert: { bot: string; until: number; detail: string }) => Promise<void>;
   /** The timers sessions set (docs/timers.md); none: this switchboard keeps no timers. */
   timers?: Timers;
   /**
@@ -7410,6 +7415,16 @@ export class SwitchboardServer {
     if (principal.kind === "sandbox") {
       return this.#gateSandbox(connection, request, principal.profile);
     }
+    if (request.type === "bot-alert" && principal.kind !== "local") {
+      // Another bot's switchboard runs as the owner, and links on the owner's private socket.
+      this.#respond(
+        connection,
+        id,
+        "unauthorized",
+        "another bot's alerts come over the owner's private socket only",
+      );
+      return undefined;
+    }
     if (
       (request.type === "envoy" ||
         request.type === "account-state" ||
@@ -9253,6 +9268,20 @@ export class SwitchboardServer {
       case "auth-remote":
         // Answered by #gate.
         return;
+      case "bot-alert": {
+        const botAlert = this.#options.botAlert;
+        if (botAlert === undefined) {
+          this.#respond(connection, id, "send-failed", "this switchboard passes on no alerts");
+          return;
+        }
+        try {
+          await botAlert({ bot: request.bot, until: request.until, detail: request.detail });
+          this.#write(connection, { type: "response", id, ok: true });
+        } catch (error) {
+          this.#respond(connection, id, "send-failed", error as Error);
+        }
+        return;
+      }
       case "bot-settings": {
         this.#write(connection, {
           type: "response",
