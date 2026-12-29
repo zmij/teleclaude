@@ -18,7 +18,7 @@ import {
   SettingsRefusal,
   type ToolResult,
 } from "../../src/extension-sdk/index.js";
-import { GITHUB_REPO } from "./access.js";
+import { canMintTokens, GITHUB_REPO, signInOnly } from "./access.js";
 import { ROLE_NAME } from "./app-form.js";
 import type { GithubConfig } from "./config.js";
 import { NEW_ROLE_DISPATCH } from "./config-edit.js";
@@ -123,13 +123,18 @@ export function registerSettingsTools(
       if (typeof role !== "string") {
         return refused(role.problem);
       }
-      const apps = deps.config().apps.map((app) => app.name);
+      const all = deps.config().apps;
+      const apps = all.map((app) => app.name);
       if (typeof value.app !== "string" || !apps.includes(value.app)) {
         return refused(
           apps.length === 0
             ? "the bot has no GitHub App (extensions.github.apps): create one with /github_app first"
             : `app must be one of the bot's GitHub Apps: ${apps.join(", ")}`,
         );
+      }
+      const chosen = all.find((app) => app.name === value.app);
+      if (chosen !== undefined && !canMintTokens(chosen)) {
+        return refused(`${signInOnly(chosen.name)}: a role acts as an App with a key`);
       }
       if (value.create !== undefined && typeof value.create !== "boolean") {
         return refused("create must be true or false");
@@ -270,17 +275,29 @@ export function registerSettingsTools(
     handle: async () => {
       const config = deps.config();
       const apps = config.apps.map((app) => app.name);
+      const keyless = config.apps.filter((app) => !canMintTokens(app)).map((app) => app.name);
       const roles = sdk.bot.roles();
       const bound = roles.filter((role) => role.githubApp !== undefined);
       const repos = config.access?.repos ?? [];
       const lines = [
         `The bot's GitHub Apps: ${apps.join(", ") || "none"}.`,
+        ...(keyless.length === 0
+          ? []
+          : [
+              `Sign-in only (no key: people sign in through them; never a session's token): ${keyless.join(", ")}.`,
+            ]),
         bound.length === 0
           ? "No role is bound to an App: every session gets the bot's default App for each repository (the first of its Apps installed there)."
           : `Bound: ${bound
               .map(
                 (role) =>
-                  `${role.name} → ${role.githubApp}${apps.includes(role.githubApp as string) ? "" : " (not one of the bot's Apps!)"}`,
+                  `${role.name} → ${role.githubApp}${
+                    keyless.includes(role.githubApp as string)
+                      ? " (sign-in only: its sessions get no token from it!)"
+                      : apps.includes(role.githubApp as string)
+                        ? ""
+                        : " (not one of the bot's Apps!)"
+                  }`,
               )
               .join("; ")}.`,
         `Roles that may edit settings: ${

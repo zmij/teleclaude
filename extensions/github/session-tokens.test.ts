@@ -17,6 +17,16 @@ const FAKE = "ghs_fake_token_for_tests_only";
 
 const SLAVE: GithubAppConfig = { name: "slave", appId: "366444116", keyFile: "/k/slave.pem" };
 const OTHER: GithubAppConfig = { name: "other", appId: "42", keyFile: "/k/other.pem" };
+/** A sign-in-only App: no key, so never a token's. */
+const ENVOY: GithubAppConfig = {
+  name: "envoy",
+  clientId: "Iv23liENVOYFAKE0",
+  clientSecretFile: "/k/envoy-secret",
+};
+
+/** The App id a call to the fake GitHub was signed as. */
+const issuer = (call: Call): string =>
+  String(JSON.parse(Buffer.from(call.auth.split(".")[1] ?? "", "base64url").toString()).iss);
 
 interface Call {
   method: string;
@@ -305,6 +315,54 @@ describe("SessionTokens with the bot's GitHub Apps", () => {
     await tokens.token("zmij/teleclaude");
     expect(logs.join("\n")).not.toContain(FAKE);
     expect(tokens.describe()).toMatch(/act as the App on GitHub: slave/);
+  });
+});
+
+describe("SessionTokens with a sign-in-only App", () => {
+  it("never picks it for the bot's default App, nor looks up where it is installed", async () => {
+    const { tokens, github } = setUp([ENVOY, SLAVE], { "366444116 zmij/teleclaude": 5 });
+    expect((await tokens.token("zmij/teleclaude")).as).toMatchObject({ kind: "app", app: "slave" });
+    await tokens.checkCoverage();
+    await tokens.installationsChanged();
+    // Every call to GitHub is signed as the App with a key.
+    expect(github.calls.length).toBeGreaterThan(0);
+    expect(new Set(github.calls.map(issuer))).toEqual(new Set(["366444116"]));
+    expect(tokens.gaps("envoy")).toEqual([]);
+    expect(tokens.describe()).toMatch(
+      /act as the App on GitHub: slave; sign-in only \(no key, never used for tokens\): envoy/,
+    );
+  });
+
+  it("refuses it named, by a caller or a role, saying it is sign-in only", async () => {
+    const { tokens } = setUp([ENVOY, SLAVE], { "366444116 zmij/teleclaude": 5 });
+    await expect(tokens.token("zmij/teleclaude", "envoy")).rejects.toThrow(
+      /the GitHub App envoy is sign-in only .* it mints no installation tokens/,
+    );
+    // A role bound to it falls through to the bot's default App, saying why.
+    const token = await tokens.token("zmij/teleclaude", { roles: [{ role: "dev", app: "envoy" }] });
+    expect(token.as).toMatchObject({ app: "slave" });
+    expect(token.note).toMatch(/role dev's App envoy is sign-in only \(no key\)/);
+    // A sandbox acts as its roles' App or none: refused.
+    await expect(
+      tokens.token("zmij/teleclaude", { sandbox: true, roles: [{ role: "dev", app: "envoy" }] }),
+    ).rejects.toThrow(/role dev's App envoy is sign-in only/);
+  });
+
+  it("alone, gives no access: the configured token if there is one, else none", async () => {
+    const own = setUp([ENVOY], {}, async () => new Secret("ghp_owner_fake"));
+    expect(own.tokens.usesApps).toBe(false);
+    expect((await own.tokens.token("zmij/teleclaude")).as).toEqual({
+      kind: "configured",
+      source: "token-command",
+    });
+    await expect(own.tokens.token("zmij/teleclaude", "envoy")).rejects.toThrow(/sign-in only/);
+    await own.tokens.checkCoverage();
+    expect(own.github.calls).toEqual([]);
+    expect(own.tokens.describe()).toMatch(/as it is .*; sign-in only .*: envoy/);
+    const none = setUp([ENVOY]);
+    expect(none.tokens.hasAccess).toBe(false);
+    await expect(none.tokens.token("zmij/teleclaude")).rejects.toThrow(/no GitHub access yet/);
+    expect(none.tokens.describe()).toMatch(/no GitHub access yet.*; sign-in only .*: envoy/);
   });
 });
 

@@ -864,7 +864,9 @@ stay in the switchboard, encrypted; the page only learns their login and avatar.
      `comment`), _Metadata_: read. Nothing else. The `sign-in` preset asks for these; an App made
      from it before comments existed needs _Issues_ added in its settings.
    - Install it on the repositories apps act on (only those).
-2. Generate a client secret and save it in a file (`chmod 600`), and a private key (`chmod 600`).
+2. Generate a client secret and save it in a file (`chmod 600`), and a private key (`chmod 600`)
+   if the bot should also mint the App's installation tokens. Sign-in needs no key: see
+   [Sign-in-only Apps](#sign-in-only-apps).
 3. Put the App in the bot's `extensions.github.apps`, with its `client-id` and
    `client-secret-file`, add `user-auth` and restart the switchboard:
 
@@ -893,6 +895,27 @@ still read, with a warning to move them to the App's entry.
 
 The key file holds the key the people's tokens are encrypted with (AES-256-GCM). Keep it out of
 backups of the database; if it is lost or changed, everyone signs in again.
+
+### Sign-in-only Apps
+
+An App people sign in through needs no private key: leave `key` (and, if you like, `app-id`) out
+of its entry, and keep `client-id` and `client-secret-file`:
+
+```yaml
+apps:
+  - name: sign-in
+    client-id: Iv23li0123456789abcd
+    client-secret-file: ~/.config/teleclaude/github-app-secret # chmod 600
+```
+
+People sign in through it as before; the bot never mints an installation token with it.
+Sessions' tokens (`github_token`, `teleclaude git-credential`) and the `github` routes' reads skip
+it, and naming it for a token is refused, saying it is sign-in only. Status and doctor list it as
+sign-in only. This is what an organisation may want: a private key lets whoever holds it mint
+installation tokens with every permission the App has (on its repositories, perhaps
+`administration: write`), while a person signing in acts only with their own permissions. An App
+made with `/github_app` comes with a key; to make it sign-in only, remove `key` from its entry,
+delete the `.pem` file and the key on the App's settings page on GitHub, and reload the config.
 
 **The route** names one repository, which must be in the bot's `repos`; it has no `method`.
 `notify` (optional) tells someone of each approval and comment made through it: `"owner"` (the owner's

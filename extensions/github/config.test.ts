@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import type { GithubWatchConfig } from "../../src/shared/watch.js";
+import { hasGithubAccess } from "./access.js";
 import { parseGithubSection } from "./config.js";
 
 const PLACE = { where: "config: telegram.a.extensions.github" };
@@ -108,7 +109,31 @@ describe("extensions.github (the GitHub access)", () => {
       /two Apps are named a/,
     ],
     ["a bad app-id", "apps: [{ name: a, app-id: abc, key: /k.pem }]", /app-id/],
-    ["no key", "apps: [{ name: a, app-id: 1 }]", /key/],
+    [
+      "neither a key nor a client id and secret",
+      "apps: [{ name: a, app-id: 1 }]",
+      /give key \(the App's private key, \.pem\) for installation tokens, or client-id and client-secret-file for a sign-in-only App/,
+    ],
+    [
+      "no key and only a client id",
+      "apps: [{ name: a, client-id: Iv23liFAKEFAKE00 }]",
+      /go together/,
+    ],
+    [
+      "a key and no app-id",
+      "apps: [{ name: a, key: /k.pem, client-id: Iv23liFAKEFAKE00, client-secret-file: /s }]",
+      /app-id/,
+    ],
+    [
+      "an empty key",
+      "apps: [{ name: a, app-id: 1, key: '', client-id: Iv23liFAKEFAKE00, client-secret-file: /s }]",
+      /key must be the path/,
+    ],
+    [
+      "a bad app-id on a sign-in-only App",
+      "apps: [{ name: a, app-id: x, client-id: Iv23liFAKEFAKE00, client-secret-file: /s }]",
+      /app-id/,
+    ],
     ["a relative key", "apps: [{ name: a, app-id: 1, key: k.pem }]", /absolute/],
     ["an unknown key", "apps: [{ name: a, app-id: 1, key: /k.pem, secret: x }]", /secret/],
     [
@@ -119,6 +144,35 @@ describe("extensions.github (the GitHub access)", () => {
   ])("refuses an App with %s, naming where", (_name, yaml, message) => {
     expect(() => parse(yaml)).toThrow(message);
     expect(() => parse(yaml)).toThrow(/telegram\.a\.extensions\.github\.apps/);
+  });
+
+  it("takes a sign-in-only App: no key, a client id and secret, app-id optional", () => {
+    const parsed = parse(
+      "apps:\n" +
+        "  - name: envoy\n" +
+        "    client-id: Iv23liENVOYFAKE0\n" +
+        "    client-secret-file: /srv/envoy-secret\n" +
+        "  - name: board\n" +
+        "    app-id: 77\n" +
+        "    client-id: Iv23liBOARDFAKE0\n" +
+        "    client-secret-file: /srv/board-secret\n" +
+        "repos: [zmij/teleclaude]\n" +
+        "user-auth:\n  key-file: /srv/user-key\n",
+    );
+    expect(parsed.apps).toEqual([
+      { name: "envoy", clientId: "Iv23liENVOYFAKE0", clientSecretFile: "/srv/envoy-secret" },
+      {
+        name: "board",
+        appId: "77",
+        clientId: "Iv23liBOARDFAKE0",
+        clientSecretFile: "/srv/board-secret",
+      },
+    ]);
+    // People sign in through them as through any App with a client id.
+    expect(parsed.access.userAuth?.apps.map((app) => app.name)).toEqual(["envoy", "board"]);
+    // They give the extension no GitHub access of its own: no key to mint a token with.
+    expect(hasGithubAccess(parsed.access)).toBe(false);
+    expect(hasGithubAccess(parse(APPS).access)).toBe(true);
   });
 
   const userAuth = (body: string, apps = APPS) =>

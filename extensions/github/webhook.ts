@@ -120,7 +120,7 @@ export class GithubWebhook {
   async #loadAppSecrets(): Promise<void> {
     for (const app of this.#deps.apps ?? []) {
       const named = app.webhookSecretFile;
-      const file = named ?? besideKey(app.keyFile);
+      const file = named ?? (app.keyFile === undefined ? undefined : besideKey(app.keyFile));
       if (file === undefined) {
         continue;
       }
@@ -243,7 +243,13 @@ export class GithubWebhook {
     if (target.app !== undefined) {
       const kind = request.headers["x-github-hook-installation-target-type"];
       const id = request.headers["x-github-hook-installation-target-id"];
-      if (kind === "integration" && id !== undefined && id !== target.app.appId) {
+      // A sign-in-only App may leave its app-id out: its own secret is then all that is checked.
+      if (
+        kind === "integration" &&
+        id !== undefined &&
+        target.app.appId !== undefined &&
+        id !== target.app.appId
+      ) {
         log.warn(
           "webhook.other_app",
           "a GitHub delivery on an App's path names another App: refused",
