@@ -235,7 +235,9 @@ every 3 s) and turned into a summary when the turn ends; `throttled` is `line` e
 `progress-interval` (default 15 s), each edit showing what the turn shows by then; `summary` sends
 nothing while the turn runs and one line when it ends, the turn's tool calls counted by tool, the
 most used first ("✓ 🔧 12 tool calls: Read ×5, Bash ×4, Edit ×3 · 2 m 5 s"); `each` posts a line
-per tool call (throttled). Lines show tool names and short arguments, never output. Every edit of a
+per tool call (throttled). Lines show tool names and short arguments, never output. Only tool
+calls are folded: questions, permission requests and the session's text go out in full in every
+mode. Every edit of a
 progress line is a Bot API call to the owner's chat, which Telegram's flood control counts with
 the chat's other calls, the other sessions' topics included: `throttled` and `summary` are for a
 runner with many sessions in one chat. The switchboard's per-chat budget
