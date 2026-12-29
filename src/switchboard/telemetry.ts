@@ -90,6 +90,8 @@ export interface Observations {
   widgets?: () => number;
   permissionsPending?: () => number;
   typingActive?: () => number;
+  /** Calls waiting for their chat's budget (chat-budget.ts). */
+  budgetWaiting?: () => number;
   storeBytes?: () => number | undefined;
 }
 
@@ -187,6 +189,7 @@ export class SwitchboardTelemetry {
   readonly #apiDuration: Histogram;
   readonly #rateLimited: Counter;
   readonly #retryAfter: Counter;
+  readonly #budget: Counter;
   readonly #pollingStops: Counter;
   readonly #updates: Counter;
   readonly #updateLag: Histogram;
@@ -248,6 +251,13 @@ export class SwitchboardTelemetry {
       name: "teleclaude.telegram.retry_after",
       description: "Total retry_after Telegram asked for on 429 refusals",
       unit: "s",
+    });
+    this.#budget = r.counter({
+      name: "teleclaude.telegram.budget",
+      description:
+        "Bot API calls over their chat's budget, by kind (action, draft, edit, message) and " +
+        "outcome (queued, coalesced into a later edit, skipped)",
+      unit: "{request}",
     });
 
     // Polling and updates.
@@ -527,6 +537,14 @@ export class SwitchboardTelemetry {
       () => o().typingActive?.(),
     );
     r.gauge(
+      {
+        name: "teleclaude.telegram.budget.waiting",
+        description: "Bot API calls waiting for their chat's budget",
+        unit: "{request}",
+      },
+      () => o().budgetWaiting?.(),
+    );
+    r.gauge(
       { name: "teleclaude.store.size", description: "The store's database file", unit: "By" },
       () => o().storeBytes?.(),
     );
@@ -564,6 +582,14 @@ export class SwitchboardTelemetry {
         this.#retryAfter.add(retryAfter);
       }
     }
+  }
+
+  /**
+   * A call the chat budget did not send at once (chat-budget.ts): `kind` is
+   * action, draft, edit or message; `outcome` queued, coalesced or skipped.
+   */
+  budget(kind: string, outcome: string): void {
+    this.#budget.add(1, { kind, outcome });
   }
 
   pollingStopped(reason: string): void {

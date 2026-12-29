@@ -116,8 +116,10 @@ Options of run:
   --keep-shell              keep this process's SHELL instead
   --stop-timeout <seconds>  on SIGTERM/SIGINT, how long each session may take to reach its
                             turn's end or next tool call before its turn is cut (default 60)
-  --progress <none|line|each>  how much tool activity the owner sees
+  --progress <none|line|throttled|summary|each>  how much tool activity the owner sees
                             (default: the bot's runner: progress:, else line)
+  --no-typing               never show "typing…" in the owner's chat (default: the bot's
+                            runner: typing:, else shown)
   --no-drafts               no live draft (with a Stop button) while an answer is written:
                             "typing…" only (default: the bot's runner: drafts:, else drafts)
   --no-updates              keep running this plugin version: no restart on a newly
@@ -231,6 +233,8 @@ export interface RunArgs {
   progress?: RunnerProgress;
   /** --no-drafts: false; unset: the bot's config decides. */
   drafts?: boolean;
+  /** --no-typing: false; unset: the bot's config decides. */
+  typing?: boolean;
   /** --no-updates: false; unset: the bot's config decides. */
   updates?: boolean;
   /** --no-stall-checks: false; unset: the bot's config decides. */
@@ -1007,6 +1011,10 @@ export function parseArgs(argv: readonly string[]): Parsed {
     }
     if (arg === "--no-drafts") {
       run.drafts = false;
+      continue;
+    }
+    if (arg === "--no-typing") {
+      run.typing = false;
       continue;
     }
     if (arg === "--no-updates") {

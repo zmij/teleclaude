@@ -4959,12 +4959,51 @@ export interface TelegramSettings {
    * No trailing slash.
    */
   apiRoot?: string;
+  /**
+   * The per-chat budget of Bot API calls (`budget`; docs/configuration.md#the-per-chat-budget):
+   * left out, {@link DEFAULT_TELEGRAM_BUDGET}; false: `budget: off`.
+   */
+  budget?: TelegramBudget | false;
 }
 
-/** `telegram:` in a bot's section: `updates: poll | webhook`, `api-root`. */
+/** `telegram.budget`: calls a minute to one chat, sustained, and the burst after a quiet spell. */
+export interface TelegramBudget {
+  perMinute: number;
+  burst: number;
+}
+
+/**
+ * 20 calls a minute per chat, 5 at once: Telegram's published guidance (about one message a
+ * second in a chat, 20 a minute in a group), not a measured threshold.
+ */
+export const DEFAULT_TELEGRAM_BUDGET: TelegramBudget = { perMinute: 20, burst: 5 };
+
+/** `telegram.budget`: `off`, or `per-chat` (a rate such as 20/min) and `burst`. */
+function parseTelegramBudget(value: unknown, where: string): TelegramBudget | false {
+  if (value === false || value === "off") {
+    return false;
+  }
+  const map = expectMap(value, where);
+  rejectUnknownKeys(map, ["per-chat", "burst"], where);
+  let perMinute = DEFAULT_TELEGRAM_BUDGET.perMinute;
+  if (map["per-chat"] !== undefined) {
+    const rate = parseRate(map["per-chat"]);
+    if (rate === undefined) {
+      throw new ConfigError(`${where}.per-chat must be a rate such as 20/min or 1/s`);
+    }
+    perMinute = (rate.count * 60_000) / rate.windowMs;
+  }
+  const burst = map.burst ?? DEFAULT_TELEGRAM_BUDGET.burst;
+  if (typeof burst !== "number" || !Number.isSafeInteger(burst) || burst < 1 || burst > 100) {
+    throw new ConfigError(`${where}.burst must be a whole number from 1 to 100`);
+  }
+  return { perMinute, burst };
+}
+
+/** `telegram:` in a bot's section: `updates: poll | webhook`, `api-root`, `budget`. */
 function parseTelegramSettings(value: unknown, where: string): TelegramSettings {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["updates", "api-root"], where);
+  rejectUnknownKeys(map, ["updates", "api-root", "budget"], where);
   const updates = map.updates ?? "poll";
   if (updates !== "poll" && updates !== "webhook") {
     throw new ConfigError(
@@ -4975,7 +5014,15 @@ function parseTelegramSettings(value: unknown, where: string): TelegramSettings 
     map["api-root"] === undefined || map["api-root"] === null
       ? undefined
       : parseApiRoot(map["api-root"], `${where}.api-root`);
-  return { updates, ...(apiRoot !== undefined && apiRoot !== DEFAULT_API_ROOT && { apiRoot }) };
+  const budget =
+    map.budget === undefined || map.budget === null
+      ? undefined
+      : parseTelegramBudget(map.budget, `${where}.budget`);
+  return {
+    updates,
+    ...(apiRoot !== undefined && apiRoot !== DEFAULT_API_ROOT && { apiRoot }),
+    ...(budget !== undefined && { budget }),
+  };
 }
 
 /**
@@ -5596,8 +5643,15 @@ function refuseRenamedKeys(
 }
 
 /** Keys a bot's settings file may not hold: secrets stay in the private config file. */
-/** How much of a runner session's tool activity the owner sees (`runner: progress:`). */
-export const RUNNER_PROGRESS = ["none", "line", "each"] as const;
+/**
+ * How much of a runner session's tool activity the owner sees (`runner: progress:`): `none`,
+ * `line` (live, the default), `throttled` (a line edited at most every `progress-interval`),
+ * `summary` (one line when the turn ends) or `each`.
+ */
+export const RUNNER_PROGRESS = ["none", "line", "throttled", "summary", "each"] as const;
+
+/** How often `progress: throttled` edits its line at most, by default. */
+export const DEFAULT_PROGRESS_INTERVAL_MS = 15_000;
 
 /**
  * How a runner installed on its own (the installation script's `current`, not the plugin) gets
@@ -5609,8 +5663,16 @@ export type ReleaseMode = (typeof RELEASE_MODES)[number];
 export type RunnerProgress = (typeof RUNNER_PROGRESS)[number];
 
 export interface RunnerConfig {
-  /** none: only the answers; line (default): one progress line per turn; each: a line per tool. */
+  /**
+   * none: only the answers; line (default): one progress line per turn, edited live;
+   * throttled: that line edited at most every `progressIntervalMs`; summary: one line per turn
+   * when it ends; each: a line per tool.
+   */
   progress: RunnerProgress;
+  /** `progress-interval`: how often a `throttled` progress line is edited at most. */
+  progressIntervalMs?: number;
+  /** `typing: false`: the runner's sessions never show "typing…" (default true). */
+  typing?: false;
   /**
    * Answers stream as a live draft with a Stop button while they are written
    * (default true); false: "typing…" only.
@@ -6019,10 +6081,22 @@ function parseRunnerStall(value: unknown, where: string): RunnerStall | false {
 
 function parseRunner(value: unknown, where: string): RunnerConfig {
   const map = expectMap(value, where);
-  rejectUnknownKeys(map, ["progress", "drafts", "updates", "stall", "brief"], where);
+  rejectUnknownKeys(
+    map,
+    ["progress", "progress-interval", "typing", "drafts", "updates", "stall", "brief"],
+    where,
+  );
   const progress = map.progress ?? "line";
   if (typeof progress !== "string" || !(RUNNER_PROGRESS as readonly string[]).includes(progress)) {
     throw new ConfigError(`${where}.progress must be one of ${RUNNER_PROGRESS.join(", ")}`);
+  }
+  const progressInterval =
+    map["progress-interval"] === undefined
+      ? undefined
+      : parseShortDuration(map["progress-interval"], `${where}.progress-interval`);
+  const typing = map.typing ?? true;
+  if (typeof typing !== "boolean") {
+    throw new ConfigError(`${where}.typing must be true or false`);
   }
   const drafts = map.drafts ?? true;
   if (typeof drafts !== "boolean") {
@@ -6044,6 +6118,8 @@ function parseRunner(value: unknown, where: string): RunnerConfig {
   }
   return {
     progress: progress as RunnerProgress,
+    ...(progressInterval !== undefined && { progressIntervalMs: progressInterval }),
+    ...(!typing && { typing: false as const }),
     drafts,
     updates,
     releases,

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Api, GrammyError, HttpError } from "grammy";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Secret } from "../shared/config.js";
 import {
   callRaw,
@@ -556,6 +556,8 @@ describe("Telegram's flood waits", () => {
     const telegram = new Telegram(new Secret("1:fake"), () => {}, {
       fetch: fetchFake,
       now: () => now,
+      // The gate alone: the chat budget pauses on a hold too (its own tests, below).
+      budget: false,
     });
     const holds: unknown[] = [];
     telegram.onFloodHold((hold) => holds.push(hold));
@@ -585,5 +587,102 @@ describe("Telegram's flood waits", () => {
     now += 10_000_000;
     await telegram.send(1, "later");
     expect(calls).toEqual(["sendMessage", "sendChatAction", "sendMessage", "sendMessage"]);
+  });
+});
+
+describe("Telegram's per-chat budget", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A Telegram over a fake Bot API that records each call, flooding chat 1's messages on demand. */
+  const budgeted = () => {
+    const calls: { method: string; body: Record<string, unknown> }[] = [];
+    const state = { flood: 0 };
+    const fetchFake = (async (input: string | URL | Request, init?: RequestInit) => {
+      const method = String(input).split("/").at(-1) ?? "";
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      calls.push({ method, body });
+      const json =
+        method === "sendMessage" && body.chat_id === 1 && state.flood > 0
+          ? {
+              ok: false,
+              error_code: 429,
+              description: `Too Many Requests: retry after ${state.flood}`,
+              parameters: { retry_after: state.flood },
+            }
+          : method === "sendChatAction"
+            ? { ok: true, result: true }
+            : {
+                ok: true,
+                result: { message_id: 1, date: 0, chat: { id: body.chat_id, type: "private" } },
+              };
+      return new Response(JSON.stringify(json), {
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const telegram = new Telegram(new Secret("1:fake"), () => {}, {
+      fetch: fetchFake,
+      now: () => Date.now(),
+      budget: { perMinute: 20, burst: 2 },
+    });
+    return { telegram, calls, state };
+  };
+
+  it("queues a chat's messages over its budget and sends every one, in order", async () => {
+    vi.useFakeTimers();
+    const { telegram, calls } = budgeted();
+    const sends = [1, 2, 3, 4].map((n) => telegram.send(1, `m${n}`));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(2);
+    // "typing…" over the budget: dropped, and the call still succeeds.
+    await telegram.sendTyping(1, 5);
+    expect(calls.map((c) => c.method)).toEqual(["sendMessage", "sendMessage"]);
+    await vi.advanceTimersByTimeAsync(6_000);
+    await Promise.all(sends);
+    expect(calls.map((c) => c.body.text)).toEqual(["m1", "m2", "m3", "m4"]);
+  });
+
+  it("merges a waiting edit's text into the latest, through the API", async () => {
+    vi.useFakeTimers();
+    const { telegram, calls } = budgeted();
+    await telegram.send(1, "a");
+    await telegram.send(1, "b");
+    const edits = ["one", "two", "three"].map((text) =>
+      telegram.callApi("editMessageText", { chat_id: 1, message_id: 1, text }),
+    );
+    await vi.advanceTimersByTimeAsync(3_000);
+    await Promise.all(edits);
+    expect(calls.filter((c) => c.method === "editMessageText").map((c) => c.body.text)).toEqual([
+      "three",
+    ]);
+  });
+
+  it("works with the flood gate: a hold fails what waits at once and pauses the chat", async () => {
+    vi.useFakeTimers();
+    const { telegram, calls, state } = budgeted();
+    await telegram.send(1, "a");
+    state.flood = 600;
+    const refused = telegram.send(1, "b").catch((error: { error_code?: number }) => error);
+    // Waits for the budget, then Telegram refuses it: a ten-minute hold.
+    const waiting = telegram.send(1, "c").catch((error: { error_code?: number }) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await refused).toMatchObject({ error_code: 429 });
+    // "c" waited for the budget; the hold sent it on at once, to fail as held, not to Telegram.
+    expect(await waiting).toMatchObject({ error_code: 429 });
+    expect(calls.map((c) => c.body.text)).toEqual(["a", "b"]);
+    expect(telegram.budgetWaiting).toBe(0);
+    // "typing…" there is dropped while the chat's bucket is paused; other chats go on.
+    await telegram.sendTyping(1);
+    await telegram.send(2, "elsewhere");
+    expect(calls.map((c) => c.method)).toEqual(["sendMessage", "sendMessage", "sendMessage"]);
+
+    // After the hold, the chat's budget starts again from empty: one call per 3 s.
+    state.flood = 0;
+    await vi.advanceTimersByTimeAsync(600_000);
+    const later = telegram.send(1, "later");
+    await vi.advanceTimersByTimeAsync(3_000);
+    await later;
+    expect(calls.at(-1)?.body.text).toBe("later");
   });
 });

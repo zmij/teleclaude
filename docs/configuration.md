@@ -197,11 +197,13 @@ telegram:
     status-message: true # optional: one status board in your chat, a message edited in place, instead of a message per lifecycle event; false, or { pin, disconnected-after }; pinned by default (pin: false to leave it unpinned); default true; see docs/messages.md#the-status-board
     runner: {
         progress: line,
+        progress-interval: 15s,
+        typing: true,
         drafts: true,
         updates: true,
         brief: false,
         stall: { model: 2m, tool: 10m },
-      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line or each; default line; `/progress` in a session's topic switches it until the runner restarts), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (updates; default true; a runner installed on its own also takes manual, ask or auto for how new releases come, see docs/running-as-a-service.md), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off; `tool` also watches the session's image calls, docs/images.md#when-a-call-hangs); a runner attached to several bots takes each bot's drafts for that bot's chat, and the rest from its own bot; see docs/running-as-a-service.md#the-teleclaude-runner
+      } # optional: for sessions under teleclaude run, how much tool activity your chat shows (none, line, throttled, summary or each; default line; `/progress` in a session's topic switches it until the runner restarts), how often a throttled progress line is edited at most (progress-interval; default 15s), whether the chat shows "typing…" while a turn runs (typing; default true), whether answers stream as drafts with a Stop button (default true), whether the runner restarts itself on a newly installed plugin version between turns (updates; default true; a runner installed on its own also takes manual, ask or auto for how new releases come, see docs/running-as-a-service.md), whether each session's /recap comes to its topic when it goes idle after work (brief; default false; `/brief on|off` in a session's topic wins for that session), and when it tells you a turn may be stuck, with buttons to kill the command or stop the turn (stall: model, tool, quick, background; false turns it off; `tool` also watches the session's image calls, docs/images.md#when-a-call-hangs); a runner attached to several bots takes each bot's drafts for that bot's chat, and the rest from its own bot; see docs/running-as-a-service.md#the-teleclaude-runner
     permission-relay: false # optional: put the session's permission prompts to you in Telegram too; default false; see docs/permission-relay.md
     permission-relay-timeout: 10m # optional: how long such a prompt waits for you in Telegram: s, m, h; default 10m
     budget-alert: false # optional: tell you when a session's usage window reaches warning and critical; /budget_alert wins over it until /settings save writes it here; default false; see docs/routing.md#session-facts
@@ -778,6 +780,31 @@ telegram:
   answered, and one a stop left unhandled is handled at the next start. The config is refused
   without `webhooks.public-url`. Back to `poll`, the switchboard removes the webhook before it
   polls (what Telegram holds stays pending). A change takes a restart.
+
+### The per-chat budget
+
+```yaml
+telegram:
+  my_bot:
+    telegram:
+      budget: # optional: the switchboard's Bot API calls to one chat, all its topics together; `off` for none
+        per-chat: 20/min # optional: sustained, a rate such as 20/min or 1/s; default 20/min
+        burst: 5 # optional: calls that may go at once after a quiet spell, 1 to 100; default 5
+```
+
+- `telegram.budget`: a token bucket per chat over every call the switchboard makes to it (reads
+  and calls that name no chat aside). Within it calls go at once; over it, "typing…" is dropped
+  first, then intermediate drafts are skipped, then a waiting edit of a message is replaced by a
+  newer one (only the latest text goes), while messages, media, polls and every other call wait
+  their turn and are never dropped. See [observability](observability.md#the-per-chat-budget) for
+  its metrics and its warning.
+- The default follows Telegram's published guidance (about one message a second in a chat, 20 a
+  minute in a group). It is not a measured threshold: Telegram doesn't publish its flood limits.
+  A bot whose sessions work in many topics of one chat (a runner's) mostly feels it as fewer
+  "typing…" calls and merged edits.
+- Telegram's own flood waits come first ([flood waits](observability.md#flood-waits)): a wait
+  empties the chat's budget, and a wait on its messages keeps it empty until it ends.
+- A change takes a restart.
 
 ### A tenant of a router
 

@@ -12,6 +12,7 @@ import {
   DEFAULT_API_ROOT,
   DEFAULT_FACTS,
   DEFAULT_RUNNER_STALL,
+  DEFAULT_TELEGRAM_BUDGET,
   defaultConfigPath,
   dmRoute,
   dmSession,
@@ -867,9 +868,45 @@ ${extra}`);
       /runner.stall.tool must be a duration/,
     );
     expect(() => bot("    runner:\n      progress: loud")).toThrow(
-      /runner.progress must be one of none, line, each/,
+      /runner.progress must be one of none, line, throttled, summary, each/,
     );
     ignores("    runner:\n      colour: red", /telegram\.a\.runner: ignored unknown key "colour"/);
+  });
+
+  it("reads the runner's throttled and summary progress, its interval, and typing: false", () => {
+    expect(bot("    runner:\n      progress: summary")?.runner?.progress).toBe("summary");
+    const throttled = bot("    runner:\n      progress: throttled\n      progress-interval: 30s");
+    expect(throttled?.runner).toMatchObject({ progress: "throttled", progressIntervalMs: 30_000 });
+    expect(bot("    runner:\n      progress: throttled")?.runner).not.toHaveProperty(
+      "progressIntervalMs",
+    );
+    expect(() => bot("    runner:\n      progress-interval: soon")).toThrow(
+      /runner.progress-interval must be a duration/,
+    );
+    expect(bot("    runner:\n      typing: false")?.runner?.typing).toBe(false);
+    expect(bot("    runner:\n      typing: true")?.runner).not.toHaveProperty("typing");
+    expect(() => bot("    runner:\n      typing: sometimes")).toThrow(
+      /runner.typing must be true or false/,
+    );
+  });
+
+  it("reads the per-chat budget of Telegram calls", () => {
+    expect(bot("")?.telegram?.budget).toBeUndefined();
+    expect(bot("    telegram:\n      budget: off")?.telegram?.budget).toBe(false);
+    expect(
+      bot("    telegram:\n      budget:\n        per-chat: 30/min\n        burst: 3")?.telegram
+        ?.budget,
+    ).toEqual({ perMinute: 30, burst: 3 });
+    expect(bot("    telegram:\n      budget:\n        per-chat: 1/s")?.telegram?.budget).toEqual({
+      perMinute: 60,
+      burst: DEFAULT_TELEGRAM_BUDGET.burst,
+    });
+    expect(() => bot("    telegram:\n      budget:\n        per-chat: lots")).toThrow(
+      /telegram.budget.per-chat must be a rate such as 20\/min/,
+    );
+    expect(() => bot("    telegram:\n      budget:\n        burst: 0")).toThrow(
+      /telegram.budget.burst must be a whole number from 1 to 100/,
+    );
   });
 
   it("starts the switchboard in a systemd scope unless switchboard.scope is off, top level or per bot", () => {

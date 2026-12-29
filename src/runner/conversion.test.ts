@@ -37,10 +37,12 @@ import {
   recoverButtons,
   restartPrompt,
   STALL_CONTINUE_PROMPT,
+  shortToolName,
   stopButtons,
   type TelegramOut,
   type TurnRecord,
   TYPING_REFRESH_MS,
+  toolSummaryLine,
   usageAvailable,
 } from "./conversion.js";
 import { planButtons } from "./custody.js";
@@ -878,6 +880,101 @@ describe("Conversation", () => {
     expect(out.sent).toHaveLength(1);
   });
 
+  it("throttled: the line is edited at most every 15 s, with the latest it shows", async () => {
+    const { out, clock, conversation } = setup("throttled");
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    await conversation.settled();
+    expect(out.sent).toHaveLength(1);
+    // A tool every 3 s for 30 s: live, that is an edit every 3 s; throttled, every 15 s.
+    for (let i = 0; i < 10; i++) {
+      feed(conversation, assistant(tool("Bash", { description: `step ${i}` }, `b${i}`)));
+      clock.advance(PROGRESS_INTERVAL_MS);
+      await conversation.settled();
+    }
+    expect(out.edits).toHaveLength(2);
+    expect(out.edits[0]?.text.split("\n")[0]).toBe("⚙️ ▶️ step 4 + 5 tools");
+    expect(out.edits[1]?.text.split("\n")[0]).toBe("⚙️ ▶️ step 9 + 10 tools");
+    feed(conversation, result());
+    await conversation.settled();
+    // The summary at the end, as with line.
+    expect(out.edits).toHaveLength(3);
+    expect(out.edits.at(-1)?.text.split("\n")[0]).toBe("✓ 11 tools · 30 s");
+    expect(out.edits.at(-1)?.removeButtons).toBe(true);
+  });
+
+  it("throttled: the interval is the config's progress-interval", async () => {
+    const out = new FakeOut();
+    const clock = new Clock();
+    const conversation = new Conversation(
+      { out, now: () => clock.now, setTimer: clock.setTimer, log: () => {}, debug: () => {} },
+      { progress: "throttled", progressIntervalMs: 60_000, drafts: false },
+    );
+    attachClaude(
+      conversation,
+      () => {},
+      { connecting: false },
+      () => clock.now,
+    );
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    feed(conversation, assistant(tool("Read", { file_path: "b.ts" }, "r2")));
+    await conversation.settled();
+    clock.advance(59_000);
+    await conversation.settled();
+    expect(out.edits).toHaveLength(0);
+    clock.advance(1_000);
+    await conversation.settled();
+    expect(out.edits).toHaveLength(1);
+  });
+
+  it("summary: no line while the turn runs, one line of tool counts when it ends", async () => {
+    const { out, clock, conversation } = setup("summary");
+    const calls = [
+      tool("Read", { file_path: "a.ts" }, "r1"),
+      tool("Read", { file_path: "b.ts" }, "r2"),
+      tool("Bash", { description: "Run tests" }, "b1"),
+      tool("Edit", { file_path: "a.ts" }, "e1"),
+      tool("Read", { file_path: "c.ts" }, "r3"),
+      tool("mcp__teleclaude__send", { text: "x" }, "m1"),
+    ];
+    for (const call of calls) {
+      feed(conversation, assistant(call));
+      clock.advance(PROGRESS_INTERVAL_MS);
+      await conversation.settled();
+    }
+    expect(out.sent).toEqual([]);
+    expect(out.edits).toEqual([]);
+    clock.advance(62_000);
+    feed(conversation, result());
+    await conversation.settled();
+    expect(out.sent).toEqual([
+      {
+        id: 100,
+        text: "✓ 🔧 6 tool calls: Read ×3, Bash ×1, Edit ×1, send ×1 · 1 m 20 s",
+        silent: true,
+      },
+    ]);
+    expect(out.edits).toEqual([]);
+  });
+
+  it("summary: a turn without tools sends nothing", async () => {
+    const { out, conversation } = setup("summary");
+    feed(conversation, assistant(text("Hello")));
+    feed(conversation, result());
+    await conversation.settled();
+    expect(out.sent.map((m) => m.text)).toEqual(["Hello"]);
+  });
+
+  it("none: no tool lines at all", async () => {
+    const { out, clock, conversation } = setup("none");
+    feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+    feed(conversation, assistant(tool("Bash", { description: "x" }, "b1")));
+    clock.advance(PROGRESS_INTERVAL_MS * 5);
+    feed(conversation, result());
+    await conversation.settled();
+    expect(out.sent).toEqual([]);
+    expect(out.edits).toEqual([]);
+  });
+
   it("line: a turn with one tool ends with the summary alone", async () => {
     const { out, conversation } = setup("line");
     feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));
@@ -1014,6 +1111,8 @@ describe("Conversation", () => {
     expect(shown?.buttons).toEqual([
       [
         { text: "none", label: "progress:none" },
+        { text: "throttled", label: "progress:throttled" },
+        { text: "summary", label: "progress:summary" },
         { text: "each", label: "progress:each" },
       ],
     ]);
@@ -1071,7 +1170,7 @@ describe("Conversation", () => {
     await conversation.settled();
     expect(out.sent.map((m) => m.text)).toEqual([
       "Progress: line.",
-      "/progress shows the session's progress display; /progress none|line|each switches.",
+      "/progress shows the session's progress display; /progress none|line|throttled|summary|each switches.",
       "Progress is line already.",
     ]);
     expect(conversation.progress).toBe("line");
@@ -4616,5 +4715,31 @@ describe("Conversation: subagents by name", () => {
     clock.advance(PROGRESS_INTERVAL_MS);
     await conversation.settled();
     expect(quote(out)).toBe("📖 notes.md\n✉️ zz</blockquote>");
+  });
+});
+
+describe("toolSummaryLine", () => {
+  it("lists the most used tools first, and counts the rest", () => {
+    const names = new Map([
+      ["Read", 5],
+      ["Bash", 4],
+      ["Edit", 3],
+      ["Grep", 1],
+      ["Glob", 1],
+      ["Write", 1],
+      ["Agent", 1],
+    ]);
+    expect(toolSummaryLine("✓", 16, names, 80_000)).toBe(
+      "✓ 🔧 16 tool calls: Read ×5, Bash ×4, Edit ×3, Agent ×1, Glob ×1, 2 others · 1 m 20 s",
+    );
+    expect(toolSummaryLine("⏹ stopped", 1, new Map([["Read", 1]]), 0)).toBe(
+      "⏹ stopped 🔧 1 tool call: Read ×1 · 0 s",
+    );
+  });
+
+  it("names an MCP tool by its own name", () => {
+    expect(shortToolName("mcp__teleclaude__send")).toBe("send");
+    expect(shortToolName("mcp__claude_ai_Claude_Docs__batch")).toBe("batch");
+    expect(shortToolName("Read")).toBe("Read");
   });
 });

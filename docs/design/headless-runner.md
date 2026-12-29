@@ -229,10 +229,22 @@ link closed and takes the identity's topic when it links again. The topic by nam
 made for that link and no other runner talks there, is forgotten as a topic by name and closed, as
 an ended spawn's is: what was posted there stays readable, and nothing new goes there.
 
-**Tool activity.** A config value, `none | line | each`, default `line`: `none` shows only the
-answers; `line` keeps one progress line per turn, edited in place and turned into a summary when
-the turn ends; `each` posts a line per tool call (throttled). Lines show tool names and short
-arguments, never output.
+**Tool activity.** A config value, `none | line | throttled | summary | each`, default `line`:
+`none` shows only the answers; `line` keeps one progress line per turn, edited in place (at most
+every 3 s) and turned into a summary when the turn ends; `throttled` is `line` edited at most every
+`progress-interval` (default 15 s), each edit showing what the turn shows by then; `summary` sends
+nothing while the turn runs and one line when it ends, the turn's tool calls counted by tool, the
+most used first ("✓ 🔧 12 tool calls: Read ×5, Bash ×4, Edit ×3 · 2 m 5 s"); `each` posts a line
+per tool call (throttled). Lines show tool names and short arguments, never output. Every edit of a
+progress line is a Bot API call to the owner's chat, which Telegram's flood control counts with
+the chat's other calls, the other sessions' topics included: `throttled` and `summary` are for a
+runner with many sessions in one chat. The switchboard's per-chat budget
+([observability](../observability.md#the-per-chat-budget)) merges edits that wait anyway.
+
+**"typing…".** While a turn runs without a draft the runner asks for "typing…" every 4.5 s; the
+switchboard shows one status per chat, in the topic whose work started most recently.
+`runner: typing: false` (or `--no-typing`) turns it off for the runner's sessions in that bot's
+chat, for runners nobody watches as they work.
 
 With `line`, the first line shows the latest call and how many others came ("⚙️ ▶️ Run tests + 3
 tools"). From the second call on, every call is listed under it in an expandable quote (Telegram's
@@ -794,7 +806,7 @@ owner's messages meanwhile, so the next turn runs after the change.
   meanwhile wait, and the owner is told so. A start runs claude again, `--resume`d.
   `/restart_session` on a stopped session starts it; `/clear` on one makes its start a new
   conversation.
-- **`/progress`** shows how much tool activity the session shows (`none`, `line` or `each`, the
+- **`/progress`** shows how much tool activity the session shows (`none`, `line`, `throttled`, `summary` or `each`, the
   bot config's `runner.progress` or `--progress` until switched), a button per other one, sent
   silently; `/progress <mode>`, or a button, switches it at once, with no wait for the end of the
   turn: claude is not involved. A turn that already showed tool activity keeps its display to its
