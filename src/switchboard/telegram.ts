@@ -21,7 +21,15 @@ import {
   type BusinessUpdate,
   businessUpdateOf,
 } from "./business-updates.js";
-import { FloodGate, type FloodHold } from "./flood-gate.js";
+import {
+  type BudgetKind,
+  type BudgetOutcome,
+  ChatBudget,
+  type ChatBudgetEvents,
+  type ChatBudgetSettings,
+  DEFAULT_CHAT_BUDGET,
+} from "./chat-budget.js";
+import { FloodGate, type FloodHold, floodFamily } from "./flood-gate.js";
 import { type ActivitySnapshot, ApiActivity } from "./health.js";
 import { MAX_DOWNLOAD_BYTES, type SendKind } from "./media.js";
 import type { BotIdentity, TgMessage } from "./routing.js";
@@ -677,6 +685,8 @@ export interface TelegramPort {
    * `retry_after`), as it is held (flood-gate.ts); fakes may omit it.
    */
   onFloodHold?(listener: (hold: FloodHold) => void): void;
+  /** The calls waiting for their chats' budgets now (chat-budget.ts); fakes may omit it. */
+  readonly budgetWaiting?: number;
 }
 
 /**
@@ -739,6 +749,36 @@ export function mySettingsParams(
   };
 }
 
+/** Structured log events of the Telegram adapter (the switchboard's logger has these). */
+export interface TelegramEvents {
+  debug(event: string, body: string, attributes?: Record<string, string | number>): void;
+  info(event: string, body: string, attributes?: Record<string, string | number>): void;
+  warn(event: string, body: string, attributes?: Record<string, string | number>): void;
+}
+
+/** The chat budget's metrics and log events. */
+function budgetEvents(
+  telemetry: SwitchboardTelemetry | undefined,
+  events: TelegramEvents | undefined,
+): ChatBudgetEvents {
+  return {
+    counted: (kind: BudgetKind, outcome: BudgetOutcome) => telemetry?.budget(kind, outcome),
+    debug: (line, attributes) => events?.debug("telegram.budget", line, attributes),
+    over: (chatId, forMs, waiting) =>
+      events?.warn(
+        "telegram.over_budget",
+        `chat ${chatId} has been over its call budget for ${Math.round(forMs / 1000)} s (${waiting} calls waiting); "typing…" and drafts are dropped, edits merged, messages wait`,
+        { chat: chatId, waiting },
+      ),
+    recovered: (chatId, forMs) =>
+      events?.info(
+        "telegram.budget_recovered",
+        `chat ${chatId} is within its call budget again, after ${Math.round(forMs / 1000)} s over it`,
+        { chat: chatId },
+      ),
+  };
+}
+
 export class Telegram implements TelegramPort {
   readonly #token: Secret;
   readonly #api: Api;
@@ -747,6 +787,8 @@ export class Telegram implements TelegramPort {
   /** Telegram's flood waits, kept to: calls into one fail here (flood-gate.ts). */
   readonly #flood: FloodGate;
   readonly #floodListeners: ((hold: FloodHold) => void)[] = [];
+  /** The per-chat budget of calls (chat-budget.ts); none with `telegram.budget: off`. */
+  readonly #budget: ChatBudget | undefined;
   readonly #fetch: typeof fetch;
   readonly #telemetry: SwitchboardTelemetry | undefined;
   #bot: Bot | undefined;
@@ -773,12 +815,24 @@ export class Telegram implements TelegramPort {
       apiRoot?: string;
       fetch?: typeof fetch;
       telemetry?: SwitchboardTelemetry;
-      /** The clock flood waits are kept by (tests pass a fake one). */
+      /** The clock flood waits and the chat budget are kept by (tests pass a fake one). */
       now?: () => number;
+      /** The per-chat budget (`telegram.budget`); false: none. Default: DEFAULT_CHAT_BUDGET. */
+      budget?: ChatBudgetSettings | false;
+      /** Where the budget's debug lines and its warnings go (the switchboard's logger). */
+      events?: TelegramEvents;
     } = {},
   ) {
     this.#token = token;
     this.#flood = new FloodGate(options.now);
+    this.#budget =
+      options.budget === false
+        ? undefined
+        : new ChatBudget(options.budget ?? DEFAULT_CHAT_BUDGET, {
+            ...(options.now !== undefined && { now: options.now }),
+            held: (method, payload) => this.#flood.check(method, payload) !== undefined,
+            events: budgetEvents(options.telemetry, options.events),
+          });
     this.#environment = options.environment ?? "production";
     this.#apiRoot = options.apiRoot ?? DEFAULT_API_ROOT;
     this.#fetch = options.fetch ?? fetch;
@@ -793,6 +847,11 @@ export class Telegram implements TelegramPort {
 
   get activity(): ActivitySnapshot {
     return this.#activity.snapshot();
+  }
+
+  /** The calls waiting for their chats' budgets now. */
+  get budgetWaiting(): number {
+    return this.#budget?.waitingTotal ?? 0;
   }
 
   onFloodHold(listener: (hold: FloodHold) => void): void {
@@ -815,64 +874,98 @@ export class Telegram implements TelegramPort {
     payload,
     signal,
   ) => {
+    type Result = Awaited<ReturnType<typeof prev>>;
     const telemetry = this.#telemetry;
-    const held = this.#flood.check(method, payload);
-    if (held !== undefined) {
-      // Inside a flood wait Telegram asked for: refused here, as Telegram would, with the
-      // time left, and not counted as Telegram's error (it was not asked).
+    /** Inside a flood wait Telegram asked for: refused here, as Telegram would (flood-gate.ts). */
+    const held = (call: typeof payload): Result | undefined => {
+      const hold = this.#flood.check(method, call);
+      if (hold === undefined) {
+        return undefined;
+      }
+      // Not counted as Telegram's error: it was not asked.
       telemetry?.apiCall(method, "held");
       return {
         ok: false,
         error_code: 429,
-        description: `Too Many Requests: retry after ${held.leftS} (held by the switchboard until Telegram's flood wait ends)`,
-        parameters: { retry_after: held.leftS },
-      } as Awaited<ReturnType<typeof prev>>;
-    }
-    // Long polls are the heartbeat, not operations: no span for getUpdates.
-    const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
-    const span = traced
-      ? telemetry.tracer.start(`telegram ${method}`, {
-          kind: "client",
-          attributes: { "telegram.method": method },
-        })
-      : undefined;
-    const started = performance.now();
-    const elapsed = () => (performance.now() - started) / 1000;
-    try {
-      const result = await prev(method, payload, signal);
-      if (result.ok) {
-        if (method === "getUpdates") {
-          this.#activity.pollOk();
-        }
-        telemetry?.apiCall(method, "ok", elapsed());
-      } else {
-        this.#activity.error(method, `${result.error_code}: ${result.description}`);
-        const outcome = classifyApiError(result.error_code);
-        telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
-        if (result.error_code === 429) {
-          this.#holdFlood(method, payload, result.parameters?.retry_after);
-        }
-        span?.setAttribute("telegram.error_code", result.error_code);
-        span?.fail(`${result.error_code}: ${result.description}`);
+        description: `Too Many Requests: retry after ${hold.leftS} (held by the switchboard until Telegram's flood wait ends)`,
+        parameters: { retry_after: hold.leftS },
+      } as Result;
+    };
+    const call = async (call: typeof payload): Promise<Result> => {
+      // A flood wait may have started while the call waited for its chat's budget.
+      const refused = held(call);
+      if (refused !== undefined) {
+        return refused;
       }
-      return result;
-    } catch (error) {
-      // Stopping polling aborts the pending getUpdates: not an error.
-      if (!signal?.aborted) {
-        this.#activity.error(method, describeError(error));
-        telemetry?.apiCall(method, "network", elapsed());
-        span?.fail(describeError(error));
+      // Long polls are the heartbeat, not operations: no span for getUpdates.
+      const traced = telemetry?.tracer.enabled === true && method !== "getUpdates";
+      const span = traced
+        ? telemetry.tracer.start(`telegram ${method}`, {
+            kind: "client",
+            attributes: { "telegram.method": method },
+          })
+        : undefined;
+      const started = performance.now();
+      const elapsed = () => (performance.now() - started) / 1000;
+      try {
+        const result = await prev(method, call, signal);
+        if (result.ok) {
+          if (method === "getUpdates") {
+            this.#activity.pollOk();
+          }
+          telemetry?.apiCall(method, "ok", elapsed());
+        } else {
+          this.#activity.error(method, `${result.error_code}: ${result.description}`);
+          const outcome = classifyApiError(result.error_code);
+          telemetry?.apiCall(method, outcome, elapsed(), result.parameters?.retry_after);
+          if (result.error_code === 429) {
+            this.#holdFlood(method, call, result.parameters?.retry_after);
+          }
+          span?.setAttribute("telegram.error_code", result.error_code);
+          span?.fail(`${result.error_code}: ${result.description}`);
+        }
+        return result;
+      } catch (error) {
+        // Stopping polling aborts the pending getUpdates: not an error.
+        if (!signal?.aborted) {
+          this.#activity.error(method, describeError(error));
+          telemetry?.apiCall(method, "network", elapsed());
+          span?.fail(describeError(error));
+        }
+        throw error;
+      } finally {
+        span?.end();
       }
-      throw error;
-    } finally {
-      span?.end();
+    };
+    const refused = held(payload);
+    if (refused !== undefined) {
+      return refused;
     }
+    const budget = this.#budget;
+    if (budget === undefined) {
+      return call(payload);
+    }
+    // The chat's budget (chat-budget.ts): at once, after a wait, merged into a waiting edit of
+    // the same message, or (an action or a draft over it) not at all, answered as Telegram would.
+    return budget.run(
+      method,
+      payload,
+      (latest) => call(latest as typeof payload),
+      () => ({ ok: true, result: true }) as Result,
+    );
   };
 
   #holdFlood(method: string, payload: unknown, retryAfter: unknown): void {
     const hold = this.#flood.refused(method, payload, retryAfter);
     if (hold === undefined) {
       return;
+    }
+    if (hold.chatId !== undefined) {
+      // The chat's budget empties, and for a hold of its messages stays empty until it ends.
+      this.#budget?.pause(
+        hold.chatId,
+        floodFamily(hold.method) === "message" ? hold.until : undefined,
+      );
     }
     for (const listener of this.#floodListeners) {
       try {

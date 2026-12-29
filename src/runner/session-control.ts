@@ -157,6 +157,8 @@ function pickable(
 const PROGRESS_ABOUT: Readonly<Record<RunnerProgress, string>> = {
   none: "no tool activity",
   line: "one line per turn, edited as tools run",
+  throttled: "one line per turn, edited at most every progress-interval (15 s by default)",
+  summary: "one line per turn when it ends, with its tool counts",
   each: "a message for each batch of tool calls",
 };
 
@@ -165,7 +167,7 @@ export function progressLabel(mode: RunnerProgress): string {
   return `progress:${mode}`;
 }
 
-/** Whether `value` names a progress display: `none`, `line` or `each`. */
+/** Whether `value` names a progress display: `none`, `line`, `throttled`, `summary` or `each`. */
 export function isRunnerProgress(value: string | undefined): value is RunnerProgress {
   return value !== undefined && (RUNNER_PROGRESS as readonly string[]).includes(value);
 }
@@ -184,7 +186,7 @@ export function progressText(current: RunnerProgress): string {
   return [
     `Progress: ${current} (${PROGRESS_ABOUT[current]}).`,
     ...others,
-    "/progress none|line|each switches; it holds until the runner restarts.",
+    `/progress ${RUNNER_PROGRESS.join("|")} switches; it holds until the runner restarts.`,
   ].join("\n");
 }
 

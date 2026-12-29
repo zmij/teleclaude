@@ -597,6 +597,7 @@ async function runRunner(run: RunArgs): Promise<number> {
         bot: other.bot,
         target: otherTarget,
         drafts: run.drafts ?? otherTarget.bot.runner?.drafts ?? true,
+        typing: run.typing ?? otherTarget.bot.runner?.typing ?? true,
       });
     } catch (error) {
       log(`no terminal in the owner's chat of ${other.bot}: ${(error as Error).message}`);
@@ -1239,7 +1240,11 @@ async function runRunner(run: RunArgs): Promise<number> {
     extraArgs: run.extraArgs,
     ...(run.stopTimeoutMs !== undefined && { stopTimeoutMs: run.stopTimeoutMs }),
     progress: run.progress ?? target.bot.runner?.progress ?? "line",
+    ...(target.bot.runner?.progressIntervalMs !== undefined && {
+      progressIntervalMs: target.bot.runner.progressIntervalMs,
+    }),
     drafts: run.drafts ?? target.bot.runner?.drafts ?? true,
+    typing: run.typing ?? target.bot.runner?.typing ?? true,
     brief: target.bot.runner?.brief === true,
     // Every session streams into the owner's chat with the bot (each in its topic).
     draftBudget: new DraftBudget({
@@ -1775,6 +1780,8 @@ interface OtherBot {
   target: Awaited<ReturnType<typeof resolveTarget>>;
   /** Drafts in its owner chat: its `runner: drafts:`, unless the command line says. */
   drafts: boolean;
+  /** "typing…" in its owner chat: its `runner: typing:`, unless the command line says. */
+  typing: boolean;
 }
 
 /** What the runner's sessions share: the harness, the bots, the settings. */
@@ -1796,7 +1803,11 @@ interface SessionCommon {
   extraArgs: string[];
   stopTimeoutMs?: number;
   progress: ConstructorParameters<typeof Conversation>[1]["progress"];
+  /** How often a `throttled` progress line is edited at most (`runner.progress-interval`). */
+  progressIntervalMs?: number;
   drafts: boolean;
+  /** "typing…" in the runner's own bot's chat (`runner.typing`, `--no-typing`). */
+  typing: boolean;
   /** Briefs of each session's work in its topic, until the owner's `/brief` (`runner.brief`). */
   brief: boolean;
   /** The owner's chat's draft budget, which the runner's sessions share fairly. */
@@ -1993,6 +2004,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
         connect: async () =>
           tracedLink(common.tracer, await connectOrStartSwitchboard(other.target)),
         drafts: other.drafts,
+        typing: other.typing,
       })),
       sleep: common.sleep,
       // Where its plugin (or ctl, for a harness the runner attaches) keeps it: per bot, folder, name.
@@ -2011,6 +2023,7 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     {
       name: spec.name,
       drafts: common.drafts,
+      typing: common.typing,
       onMessage: (message) => void conversation?.onOwnerMessage(message),
       onDraftStopped: (draftId) => conversation?.onDraftStopped(draftId),
       onModelCall: (callLink, event) =>
@@ -2185,6 +2198,9 @@ function startSession(common: SessionCommon, spec: SessionSpec): RunningSession 
     },
     {
       progress: common.progress,
+      ...(common.progressIntervalMs !== undefined && {
+        progressIntervalMs: common.progressIntervalMs,
+      }),
       // Drafts while any terminal takes them; the link shows "typing…" in the others.
       drafts: common.drafts || common.terminals.some((other) => other.drafts),
       draftSlots: common.draftBudget,

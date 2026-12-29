@@ -484,7 +484,8 @@ Every listed bot's private chat with you is the session's terminal
 them, and its turns, drafts, questions and permission requests go to all of them (in the session's
 topic in each). A permission request is answered by the first press, in whichever chat; the
 request then shows the answer, without its buttons, in all of them. Each bot's `runner: drafts:`
-holds in its own chat ("typing…" there when it is off); the other `runner:` settings (`progress`,
+holds in its own chat ("typing…" there when it is off), and so does its `runner: typing:`; the
+other `runner:` settings (`progress`,
 `stall`, `updates`, `brief`) act on the session itself and are the runner's own bot's. The
 runner's own notices (its self-update, say) go to its own bot's chat only.
 
@@ -705,14 +706,23 @@ Under the runner, your private chat with the bot is the session's terminal:
   command lines. A subagent is one line, by its name when it has one and its type unless it is
   the general one ("🤖 researcher (Explore): Survey the docs · 3 tools"); a message to one names
   it ("✉️ researcher"), and one continued in a later turn keeps its name. `--progress none` shows only the answers, `--progress each` a line per tool call;
-  the bot's config sets the default, and `/progress none|line|each` in a session's topic switches
-  that session's until the runner restarts:
+  `--progress throttled` keeps the one line but edits it at most every `progress-interval` (15 s by
+  default; `line` edits it at most every 3 s), each edit showing the latest; `--progress summary`
+  shows nothing while the turn runs and one line when it ends ("✓ 🔧 12 tool calls: Read ×5,
+  Bash ×4, Edit ×3 · 2 m 5 s"). Each of a progress line's edits is a Bot API call to your chat, and
+  Telegram's flood control counts a chat's calls together, so a bot with many sessions in one chat
+  (each in its topic) does well with `throttled` or `summary`. The bot's config sets the default,
+  and `/progress none|line|throttled|summary|each` in a session's topic switches that session's
+  until the runner restarts. `typing: false` (or `--no-typing`) stops the runner's sessions
+  showing "typing…" in the chat at all, for runners nobody watches as they work:
 
   ```yaml
   telegram:
     my_bot:
       runner:
-        progress: line # none | line | each
+        progress: line # none | line | throttled | summary | each
+        progress-interval: 15s # throttled: at most one edit of the line this often
+        typing: true # "typing…" while a turn runs; false: never
         drafts: true # stream answers as drafts with a Stop button
         updates: true # restart on a newly installed version between turns; installed on its own: manual | ask | auto
         brief: false # a brief of each session's work in its topic (below); default off
@@ -726,7 +736,7 @@ Under the runner, your private chat with the bot is the session's terminal:
 - **`/stop`**, or the ⏹ Stop button, interrupts the current turn; what it wrote so far stays as a
   message. The button sits on the turn's progress line (with `--progress each`, on its first batch
   of lines) and goes when the turn ends; only your press counts. The draft may carry one of
-  Telegram's own too. With `--progress none` there is no progress line: use `/stop`.
+  Telegram's own too. With `--progress none` or `summary` there is no progress line: use `/stop`.
 - **API errors** that are passing (a connection lost mid-answer, an overloaded or failing server)
   don't end the work: the runner tells the session to go on where it left off, after 5 s, then
   10 s, 20 s and so on (5 attempts), with one silent status message edited in place. `/stop`, or a

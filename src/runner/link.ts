@@ -76,6 +76,8 @@ export interface OtherTerminal {
   connect(): Promise<LinkConnection>;
   /** That bot's `runner: drafts:` (default true); false: "typing…" there instead. */
   drafts?: boolean;
+  /** That bot's `runner: typing:` (default true); false: never "typing…" there. */
+  typing?: boolean;
 }
 
 export interface LinkDeps {
@@ -147,6 +149,8 @@ interface Terminal {
   readonly bot: string | undefined;
   readonly connect: () => Promise<LinkConnection>;
   readonly drafts: boolean;
+  /** "typing…" shows there (`runner: typing:`). */
+  readonly typing: boolean;
   hosted: Hosted | undefined;
   waiters: (() => void)[];
   /** Wakes its run loop when the session id changes. */
@@ -256,6 +260,8 @@ export class SwitchboardLink implements TelegramOut {
       onQueuedEdit?: (message: OwnerMessage) => void;
       /** The runner's own bot's `runner: drafts:` (default true). */
       drafts?: boolean;
+      /** The runner's own bot's `runner: typing:` (default true); false: never "typing…". */
+      typing?: boolean;
       /** A session asked this runner for a new one (docs/design/spawning.md). */
       onSpawn?: SpawnHandler;
       /** A spawn's lifetime when it names none (`spawn.default`): /spawn marks it. */
@@ -315,10 +321,12 @@ export class SwitchboardLink implements TelegramOut {
       bot: string | undefined,
       connect: () => Promise<LinkConnection>,
       drafts: boolean,
+      typing: boolean,
     ): Terminal => ({
       bot,
       connect,
       drafts,
+      typing,
       hosted: undefined,
       waiters: [],
       wake: undefined,
@@ -330,11 +338,11 @@ export class SwitchboardLink implements TelegramOut {
       leads: new Map(),
       buttoned: [],
     });
-    this.#own = terminal(undefined, deps.connect, options.drafts ?? true);
+    this.#own = terminal(undefined, deps.connect, options.drafts ?? true, options.typing ?? true);
     this.#terminals = [
       this.#own,
       ...(deps.others ?? []).map((other) =>
-        terminal(other.bot, other.connect, other.drafts ?? true),
+        terminal(other.bot, other.connect, other.drafts ?? true, other.typing ?? true),
       ),
     ];
   }
@@ -1143,7 +1151,8 @@ export class SwitchboardLink implements TelegramOut {
 
   async #typingOn(t: Terminal): Promise<void> {
     const hosted = t.hosted;
-    if (hosted === undefined) {
+    if (hosted === undefined || !t.typing) {
+      // Not linked, or "typing…" is off there (`runner: typing: false`).
       return;
     }
     try {

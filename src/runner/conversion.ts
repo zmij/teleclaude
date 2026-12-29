@@ -11,7 +11,11 @@
 
 import { type BudgetFact, type BudgetSource, budgetText } from "../shared/budget.js";
 import { clockText, formatSpan } from "../shared/clock.js";
-import type { RunnerProgress } from "../shared/config.js";
+import {
+  DEFAULT_PROGRESS_INTERVAL_MS,
+  RUNNER_PROGRESS,
+  type RunnerProgress,
+} from "../shared/config.js";
 import type { QueueAction, SessionEvent } from "../shared/protocol.js";
 import { type ApiErrorInfo, apiErrorHint, apiName, saidLine, transientWhat } from "./api-errors.js";
 import { type AskButton, type AskOut, Asks, type ButtonPressEvent } from "./asks.js";
@@ -692,6 +696,8 @@ interface Turn {
   startedAt: number;
   /** Tool calls so far, subagents' included. */
   tools: number;
+  /** Those calls by tool name, for `summary`'s line. */
+  toolNames: Map<string, number>;
   /** The latest tool call, as the progress shows it. */
   latest?: string;
   /** The progress line's head while something stalls. */
@@ -740,6 +746,39 @@ interface Turn {
   refreshTimer?: Timer | undefined;
 }
 
+/** The progress displays with one line per turn, edited as tools run: `line` and `throttled`. */
+function isLine(progress: RunnerProgress): boolean {
+  return progress === "line" || progress === "throttled";
+}
+
+/** A tool's name as `summary` counts it: an MCP tool's own name (`mcp__server__tool`: `tool`). */
+export function shortToolName(name: string): string {
+  const parts = name.split("__");
+  return parts[0] === "mcp" && parts.length >= 3 ? (parts.at(-1) ?? name) : name;
+}
+
+/** The most tool names `summary`'s line lists; the rest are counted. */
+export const SUMMARY_NAMES = 5;
+
+/**
+ * `progress: summary`'s one line for a turn: `✓ 🔧 12 tool calls: Read ×5, Bash ×4, Edit ×3 ·
+ * 1 m 20 s`, the most used tools first.
+ */
+export function toolSummaryLine(
+  status: string,
+  total: number,
+  byName: ReadonlyMap<string, number>,
+  spanMs: number,
+): string {
+  const named = [...byName.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const shown = named.slice(0, SUMMARY_NAMES).map(([name, count]) => `${name} ×${count}`);
+  const rest = named.length - SUMMARY_NAMES;
+  if (rest > 0) {
+    shown.push(`${rest} other${rest === 1 ? "" : "s"}`);
+  }
+  return `${status} 🔧 ${total} tool call${total === 1 ? "" : "s"}: ${shown.join(", ")} · ${formatSpan(spanMs)}`;
+}
+
 /** What a draft shows of `text`: its tail, at most DRAFT_MAX characters. */
 export function draftTail(text: string): string {
   const trimmed = text.replace(/\s+$/, "");
@@ -756,6 +795,8 @@ export class Conversation {
   readonly #deps: ConversionDeps;
   /** How much tool activity the session shows: the config's, until the owner's `/progress`. */
   #progress: RunnerProgress;
+  /** How often a `throttled` progress line is edited at most. */
+  readonly #progressIntervalMs: number;
   readonly #drafts: boolean;
   /** The chat's draft budget, shared with the runner's other sessions; none: its own pace. */
   readonly #draftSlots: DraftSlots | undefined;
@@ -898,6 +939,8 @@ export class Conversation {
     deps: ConversionDeps,
     options: {
       progress: RunnerProgress;
+      /** How often a `throttled` progress line is edited at most (DEFAULT_PROGRESS_INTERVAL_MS). */
+      progressIntervalMs?: number;
       drafts?: boolean;
       /**
        * The chat's draft budget, shared fairly with the runner's other sessions
@@ -970,6 +1013,7 @@ export class Conversation {
       });
     }
     this.#progress = options.progress;
+    this.#progressIntervalMs = options.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
     this.#drafts = options.drafts ?? true;
     this.#draftSlots = options.draftSlots;
     this.#asks = new Asks({
@@ -1640,7 +1684,7 @@ export class Conversation {
         this.setProgress(args[0]);
       } else {
         this.#notify(
-          "/progress shows the session's progress display; /progress none|line|each switches.",
+          `/progress shows the session's progress display; /progress ${RUNNER_PROGRESS.join("|")} switches.`,
         );
       }
       return;
@@ -2411,6 +2455,7 @@ export class Conversation {
     const turn: Turn = {
       startedAt: this.#deps.now(),
       tools: 0,
+      toolNames: new Map(),
       entries: [],
       pending: [],
       muted,
@@ -3873,6 +3918,8 @@ export class Conversation {
     }
     if (turn !== undefined) {
       turn.tools += 1;
+      const name = shortToolName(call.name);
+      turn.toolNames.set(name, (turn.toolNames.get(name) ?? 0) + 1);
       turn.latest = line;
       turn.latestAgent = undefined;
     }
@@ -3915,13 +3962,14 @@ export class Conversation {
       agent.latest = line;
       turn.latestAgent = agent;
     }
-    if (turn.muted || turn.progress === "none") {
+    if (turn.muted || turn.progress === "none" || turn.progress === "summary") {
+      // summary: nothing while the turn runs, one line when it ends (#finish).
       return;
     }
     if (turn.progress === "each") {
       turn.pending.push(line);
     }
-    if (turn.progress === "line" && turn.progressId === undefined && !turn.progressSending) {
+    if (isLine(turn.progress) && turn.progressId === undefined && !turn.progressSending) {
       turn.progressSending = true;
       this.#enqueue(async () => {
         // The progress line carries the turn's Stop button (drafts don't
@@ -3947,12 +3995,16 @@ export class Conversation {
     this.#schedule(turn);
   }
 
-  /** Edits the progress line (or sends a batch of lines) at most every PROGRESS_INTERVAL_MS. */
+  /**
+   * Edits the progress line (or sends a batch of lines) at most every PROGRESS_INTERVAL_MS
+   * (`throttled`: every `progress-interval`), with what the turn shows by then: the latest wins.
+   */
   #schedule(turn: Turn): void {
     if (turn.timer !== undefined) {
       return;
     }
-    turn.timer = this.#deps.setTimer(PROGRESS_INTERVAL_MS, () => {
+    const every = turn.progress === "throttled" ? this.#progressIntervalMs : PROGRESS_INTERVAL_MS;
+    turn.timer = this.#deps.setTimer(every, () => {
       turn.timer = undefined;
       if (this.#turn !== turn) {
         return;
@@ -4035,6 +4087,19 @@ export class Conversation {
     if (turn.muted || turn.progress === "none" || turn.tools === 0) {
       return;
     }
+    if (turn.progress === "summary") {
+      // The turn's one line about its tools, sent as it ends.
+      const text = toolSummaryLine(
+        status,
+        turn.tools,
+        turn.toolNames,
+        this.#deps.now() - turn.startedAt,
+      );
+      this.#enqueue(async () => {
+        await this.#deps.out.send(text, { silent: true });
+      });
+      return;
+    }
     if (turn.progress === "each") {
       this.#flushProgress(turn, true);
       const stopText = turn.stopText;
@@ -4115,7 +4180,7 @@ export class Conversation {
       const head = oldest === undefined ? undefined : stallHead(oldest, now);
       if (head !== turn.stallHead) {
         turn.stallHead = head;
-        if (turn.progress === "line" && turn.progressId !== undefined && this.#turn === turn) {
+        if (isLine(turn.progress) && turn.progressId !== undefined && this.#turn === turn) {
           this.#schedule(turn);
         }
       }

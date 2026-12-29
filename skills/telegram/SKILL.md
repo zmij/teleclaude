@@ -305,7 +305,7 @@ before). When the owner asks you to restart the runner (after a config change, s
 yours included, so say what you are doing before you call it, and stop once it answers. `session`
 restarts another session's runner (by name or identity): every session of that runner is
 disrupted, so only on the owner's word. Without the tool, `kill -USR2 "$TELECLAUDE_RUNNER_PID"`
-asks for the idle restart. Never on your own initiative. `/progress none|line|each` (how much of your tool activity the chat
+asks for the idle restart. Never on your own initiative. `/progress none|line|throttled|summary|each` (how much of your tool activity the chat
 shows) is the runner's too, and takes effect at once, and so is `/brief on|off` (briefs of your
 work in your topic). For a brief the runner itself writes `/recap` to you when you go idle: that
 `/recap` is the runner's, not the owner's message, and your answer goes to the owner's brief, not

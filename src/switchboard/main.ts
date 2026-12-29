@@ -292,7 +292,9 @@ async function main(): Promise<number> {
       telegram: new Telegram(bot.token, logger.child("telegram").line, {
         environment: bot.environment,
         ...(bot.telegram?.apiRoot !== undefined && { apiRoot: bot.telegram.apiRoot }),
+        ...(bot.telegram?.budget !== undefined && { budget: bot.telegram.budget }),
         telemetry: metrics,
+        events: logger.child("telegram"),
       }),
       telemetry: metrics,
       store,

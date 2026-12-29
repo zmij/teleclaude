@@ -10528,6 +10528,7 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     widgets: () => store.widgets.list().length,
     permissionsPending: () => permissions.pending,
     typingActive: () => typing.activeChats,
+    budgetWaiting: () => telegram.budgetWaiting ?? 0,
   });
   await server.listen(deps.socketPath);
   if (bot.sandboxes !== undefined) {

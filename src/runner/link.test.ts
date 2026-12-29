@@ -827,6 +827,9 @@ describe("SwitchboardLink", () => {
 function setupTerminals(
   options: {
     otherDrafts?: boolean;
+    /** `runner: typing:` of the own bot and of other_bot. */
+    ownTyping?: boolean;
+    otherTyping?: boolean;
     /** The own bot's sends refused (as not attached) this many times. */
     ownRefuses?: number;
     /** other_bot's switchboard never answers the connection. */
@@ -858,6 +861,7 @@ function setupTerminals(
             return connection;
           },
           drafts: options.otherDrafts ?? true,
+          ...(options.otherTyping !== undefined && { typing: options.otherTyping }),
         },
       ],
       now: () => clock.now,
@@ -875,6 +879,7 @@ function setupTerminals(
     },
     {
       name: "project",
+      ...(options.ownTyping !== undefined && { typing: options.ownTyping }),
       onMessage: (message) => messages.push(message),
       onPress: (event) => presses.push(event),
       onQueueAction: (...args) => actions.push(args),
@@ -1055,6 +1060,36 @@ describe("SwitchboardLink with several bots (#287)", () => {
       },
       expect.objectContaining({ type: "chat-action" }),
     ]);
+    controller.abort();
+    await running;
+  });
+
+  it('never shows "typing…" in a chat whose bot has runner: typing: false', async () => {
+    const { link, own, other, controller, running } = setupTerminals({
+      ownTyping: false,
+      otherDrafts: false,
+    });
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
+    await link.typing();
+    // other_bot takes no drafts: "typing…" there in their place; the own bot's chat: nothing.
+    expect(await link.draft(5, "Hi")).toBe(true);
+    expect(own[0]?.requests.some((r) => r.type === "chat-action")).toBe(false);
+    expect(other[0]?.requests.filter((r) => r.type === "chat-action")).toHaveLength(2);
+    controller.abort();
+    await running;
+  });
+
+  it('shows no "typing…" in place of drafts where the bot turned it off', async () => {
+    const { link, other, controller, running } = setupTerminals({
+      otherDrafts: false,
+      otherTyping: false,
+    });
+    link.setSession("s1");
+    await vi.waitFor(() => expect(other[0]?.requests).toHaveLength(1));
+    await link.typing();
+    await link.draft(5, "Hi");
+    expect(other[0]?.requests.some((r) => r.type === "chat-action")).toBe(false);
     controller.abort();
     await running;
   });

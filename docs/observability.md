@@ -91,6 +91,8 @@ counters ([Metering](metering.md#opentelemetry)). Outcomes of Bot API calls are 
 | `teleclaude.telegram.request.duration` | histogram | s       | `method`                                  | Bot API call time (not `getUpdates`, which long-polls)                            |
 | `teleclaude.telegram.rate_limited`     | counter   |         | `method`                                  | Calls refused with 429                                                            |
 | `teleclaude.telegram.retry_after`      | counter   | s       |                                           | Total `retry_after` Telegram asked for                                            |
+| `teleclaude.telegram.budget`           | counter   |         | `kind`,`outcome`                          | Calls over their chat's budget: `queued`, `coalesced` or `skipped` (below)        |
+| `teleclaude.telegram.budget.waiting`   | gauge     |         |                                           | Calls waiting for their chat's budget                                             |
 | `teleclaude.polling.stops`             | counter   |         | `reason`                                  | Times polling stopped (`conflict`, `unauthorized`, `error`)                       |
 | `teleclaude.updates`                   | counter   |         | `type`                                    | Updates received (`message`, `callback_query`, ...)                               |
 | `teleclaude.update.lag`                | histogram | s       |                                           | From a message being sent to the switchboard receiving it                         |
@@ -531,8 +533,36 @@ switchboard keeps to it: until those N seconds pass, the calls of the same kind 
 fail at once in the switchboard, with the same 429 and the time left, and never reach Telegram.
 Calls made into a running wait only make Telegram's next waits longer, up to hours. Telegram
 holds a chat's messages and edits, its chat actions ("typing…") and its drafts apart, so the
-switchboard does too: a chat whose messages are held still shows "typing…". The held calls are
-counted as `teleclaude.telegram.requests` with outcome `held`.
+switchboard does too. The held calls are counted as `teleclaude.telegram.requests` with outcome
+`held`. A wait also empties the chat's [budget](#the-per-chat-budget): for a wait on its messages,
+the budget stays empty until the wait ends ("typing…" and drafts there are dropped meanwhile), and
+calls waiting for the budget when the wait starts fail at once as held, so no caller waits out an
+hours-long hold.
+
+### The per-chat budget
+
+Each chat has a budget for the Bot API calls the switchboard makes to it, shared by all its topics
+(`telegram.budget`, [configuration](configuration.md#the-per-chat-budget)): 20 calls a minute,
+sustained, and 5 at once after a quiet spell, by default. Within it every call goes at once. Over
+it, from first to last:
+
+- "typing…" (and the other chat actions) is dropped: it goes only while more than half the burst
+  is left and nothing waits, so it never takes the room a message needs;
+- an intermediate draft is skipped: the next one shows the text so far;
+- an edit waits, and a newer edit of the same message takes the waiting one's place: only the
+  latest text is sent, and each caller gets the answer;
+- every other call (messages, media, polls, deletions, reactions, …) waits its turn, in order, and
+  is never dropped: its caller's request finishes when it is sent.
+
+The calls it didn't send at once are counted in `teleclaude.telegram.budget` by `kind` (`action`,
+`draft`, `edit`, `message`) and `outcome` (`queued`, `coalesced`, `skipped`), each logged at debug
+as `telegram.budget`. A chat that stays over its budget for a minute is logged once, at warn, as
+`telegram.over_budget`, and as `telegram.budget_recovered` when its line has stayed empty for 30 s.
+Reads (`get…`) and calls that name no chat aren't counted.
+
+"typing…" itself is shown once per chat, not per topic: when sessions work in several topics of a
+chat at once, the chat's one status goes to the topic whose work started most recently, and moves
+on to the next newest when that topic's ends.
 
 A wait longer than the alert `cooldown` (30 minutes by default) means the bot can't tell you
 anything for longer than you chose to wait between alerts, so it is logged as `telegram.flood`,
