@@ -449,9 +449,9 @@ A reload picks up:
   Profiles added, removed or moved, or sandboxes turned on or off, need a restart.
 
 - **Grants** (`grants:`): apply at once.
-- **Log In with Telegram** (`apps.telegram-login`): turned on, pointed at another file or turned
-  off at once, when nothing else under `apps:` changed (what `/telegram_login` writes). Other
-  changes to `apps:` need a restart.
+- **Log In with Telegram** (`apps.telegram-login`) and **the apps' access log**
+  (`apps.access-log`): apply at once, when nothing else under `apps:` changed (`/telegram_login`
+  writes the first). Other changes to `apps:` need a restart.
 
 Everything else (the token, other changes to roles, commands, groups, watches, the switchboard's own settings and
 so on) is reported as needing a restart. A change that needs one stays reported by later reloads
@@ -869,6 +869,7 @@ telegram:
         bot-bytes-per-second: 64MiB # optional: and for the whole bot
       telegram-login: # optional: "Log In with Telegram" on the apps' pages, Telegram's OpenID Connect flow (docs/apps.md#log-in-with-telegram); absent, people get in by entry links and Mini App launches only; /telegram_login sets it up; production bots only
         client-secret-file: ~/.config/teleclaude/telegram-login-secret # the Client Secret BotFather's Login Widget shows, chmod 600; read at each sign-in, never logged
+      access-log: info # optional: the level of the apps.request record each request gives (docs/observability.md#app-requests): info, debug or off; the requests' metrics and spans are recorded whatever it is; changes at once on a reload; default info
       permanent: # optional: apps served from folders, snapshotted at start and on apps reload
         board: { mount: /board/, dir: ~/sites/board, title: Board, access: public } # access: owner (default), any, public or {users, dm, group, app, chats}
         # optional on a permanent app, to serve a folder (an example clone, say) without editing it

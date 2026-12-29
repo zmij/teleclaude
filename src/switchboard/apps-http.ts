@@ -158,19 +158,14 @@ export class AppsHttp {
     const access = this.#apps.access;
     const note = access.begin(req.method ?? "GET", `${this.#apps.basePath}${sub}`);
     this.#notes.set(res, note);
-    let handled = false;
-    let failed = false;
+    // Recorded when the response ends or its connection closes: unhandled, the listener's 404;
+    // a failure, its 500 unless the answer had started (webhook-server.ts).
+    access.watch(note, res);
     try {
-      handled = await access.run(note, () => this.#handle(req, res, sub));
-      return handled;
+      return await access.run(note, () => this.#handle(req, res, sub));
     } catch (cause) {
-      failed = true;
+      note.error = (cause as Error).message ?? String(cause);
       throw cause;
-    } finally {
-      // Unhandled, the listener answers 404; a failure, 500 unless the answer had started
-      // (webhook-server.ts).
-      const status = handled || (failed && res.headersSent) ? res.statusCode : failed ? 500 : 404;
-      access.end(note, status);
     }
   }
 
@@ -240,18 +235,20 @@ export class AppsHttp {
     const sandbox = app.spec.isolation === "sandbox";
     if (!(origin === this.#origin || (sandbox && origin === "null"))) {
       refuseUpgrade(socket, 403, "a foreign Origin");
-      access.end(note, 403);
+      access.end(note, { status: 403 });
       return true;
     }
     const check = checkHandshake(req.method, req.headers);
     if (!check.ok) {
       refuseUpgrade(socket, check.status, check.message, check.headers);
-      access.end(note, check.status);
+      access.end(note, { status: check.status });
       return true;
     }
     socket.write(handshakeResponse(check.key));
-    this.#apps.relay.accept(socket, head, app.id);
-    access.end(note, 101);
+    // The upgrade's span is current while the relay takes the socket; the request is recorded
+    // once it is taken (the socket's life after is the relay's, docs/design/app-rooms.md).
+    access.run(note, () => this.#apps.relay.accept(socket, head, app.id));
+    access.end(note, { status: 101 });
     return true;
   }
 

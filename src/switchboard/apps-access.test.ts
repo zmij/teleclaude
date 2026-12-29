@@ -1,5 +1,7 @@
 import { createHmac } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,9 +9,9 @@ import { type AppsConfig, DAY_MS } from "../shared/apps.js";
 import { Secret } from "../shared/config.js";
 import { Logger } from "../shared/telemetry/logger.js";
 import { type MetricPoint, MetricsRegistry } from "../shared/telemetry/metrics.js";
-import type { Attributes, LogRecord } from "../shared/telemetry/otlp.js";
+import type { Attributes, Level, LogRecord } from "../shared/telemetry/otlp.js";
 import { type SpanRecord, Tracer } from "../shared/telemetry/traces.js";
-import { recordedPath } from "./apps-access.js";
+import { AppsAccess, CLIENT_CLOSED, recordedPath } from "./apps-access.js";
 import { AppsHttp } from "./apps-http.js";
 import { AppsService, type LinkDelivery } from "./apps-service.js";
 import { checkInitData, webAppKey } from "./init-data.js";
@@ -39,7 +41,7 @@ let h: Harness;
 
 async function harness(
   config: Partial<AppsConfig> = {},
-  options: { includeUserIds?: boolean; root?: string } = {},
+  options: { includeUserIds?: boolean; root?: string; logLevel?: Level } = {},
 ): Promise<Harness> {
   const root = options.root ?? (await mkdtemp(path.join(tmpdir(), "apps-access-")));
   const store = MessageStore.open(path.join(root, `bot-${Date.now()}.sqlite`));
@@ -72,7 +74,10 @@ async function harness(
     notifyOwner: async () => {},
     commandTaken: () => undefined,
     onCommandsChange: () => {},
-    events: new Logger({ level: "info", sinks: [(record) => records.push(record)] }),
+    events: new Logger({
+      level: options.logLevel ?? "info",
+      sinks: [(record) => records.push(record)],
+    }),
     home: path.join(root, "home"),
     checkInitData: (data, now) => checkInitData(data, KEY, now),
     tracer: new Tracer({ enabled: true, sink: (span) => spans.push(span) }),
@@ -150,7 +155,7 @@ async function publishDemo(extra: Record<string, unknown> = {}): Promise<void> {
 async function enter(userId = OWNER): Promise<{ cookie: string; url: string }> {
   await h.service.run({ kind: "link", app: "demo", userId }, "session test");
   const url = (h.links.at(-1) as LinkDelivery).url.replace(ORIGIN, h.base);
-  const response = await fetch(url, { redirect: "manual" });
+  const response = await answered(url, { redirect: "manual" });
   expect(response.status).toBe(200);
   const cookie = (response.headers.get("set-cookie") as string).split(";")[0] as string;
   return { cookie, url };
@@ -168,6 +173,20 @@ function initData(userId: number): string {
     .join("\n");
   const hash = createHmac("sha256", KEY).update(check).digest("hex");
   return new URLSearchParams({ ...fields, hash }).toString();
+}
+
+/**
+ * fetch, once the server recorded every request: a request is recorded when its response
+ * finishes, which may come just after the client has it.
+ */
+async function answered(input: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(input, init);
+  await settle();
+  return response;
+}
+
+async function settle(): Promise<void> {
+  await expect.poll(() => h.service.access.open).toBe(0);
 }
 
 /** The access log's records. */
@@ -198,7 +217,7 @@ describe("the access log", () => {
     const { cookie, url } = await enter();
     const ticket = url.slice(url.lastIndexOf("/") + 1);
     const from = requests().length;
-    const response = await fetch(`${h.base}/tlc/apps/demo/app.js?token=hush&x=1`, {
+    const response = await answered(`${h.base}/tlc/apps/demo/app.js?token=hush&x=1`, {
       headers: { cookie },
     });
     expect(response.status).toBe(200);
@@ -215,6 +234,9 @@ describe("the access log", () => {
         user_id: OWNER,
         access: "owner",
         ms: expect.any(Number),
+        ttfb_ms: expect.any(Number),
+        // console.log(1)
+        bytes: 14,
       },
     ]);
     // The entry link's request: its ticket replaced, its sign-in counted.
@@ -249,6 +271,7 @@ describe("the access log", () => {
         "http.request.method": "GET",
         "http.route": "/tlc/apps/demo/{file}",
         "http.response.status_code": 200,
+        "http.response.body.size": 14,
         "teleclaude.app": "demo",
         "teleclaude.app.kind": "temporary",
         "teleclaude.app.request": "file",
@@ -262,7 +285,7 @@ describe("the access log", () => {
     const { cookie } = await enter();
     const from = requests().length;
     const spansFrom = h.spans.length;
-    const response = await fetch(`${h.base}/tlc/apps/demo/_tc/api/diff?page=2`, {
+    const response = await answered(`${h.base}/tlc/apps/demo/_tc/api/diff?page=2`, {
       headers: { cookie },
     });
     expect(await response.json()).toEqual({ lines: 3 });
@@ -273,6 +296,8 @@ describe("the access log", () => {
         status: 200,
         app: "demo",
         user_id: OWNER,
+        // {"lines":3}
+        bytes: 11,
       }),
     ]);
     const added = h.spans.slice(spansFrom);
@@ -283,6 +308,7 @@ describe("the access log", () => {
       attributes: {
         "http.route": "/tlc/apps/demo/_tc/api/diff",
         "http.response.status_code": 200,
+        "http.response.body.size": 11,
         "teleclaude.app": "demo",
         "teleclaude.app.route": "diff",
         "teleclaude.app.handler": "static-json",
@@ -296,8 +322,8 @@ describe("the access log", () => {
     await publishDemo();
     const { cookie } = await enter();
     const from = requests().length;
-    await fetch(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
-    await fetch(`${h.base}/tlc/_tc/sdk/teleclaude.js`);
+    await answered(`${h.base}/tlc/apps/demo/_tc/whoami`, { headers: { cookie } });
+    await answered(`${h.base}/tlc/_tc/sdk/teleclaude.js`);
     expect(since(from)).toEqual([
       expect.objectContaining({ path: "/tlc/apps/demo/_tc/whoami", kind: "sdk", status: 200 }),
       expect.objectContaining({
@@ -317,7 +343,7 @@ describe("the access log", () => {
       { permanent: [{ id: "board", mount: "/board/", dir: site, access: "public" }] },
       { root },
     );
-    const response = await fetch(`${h.base}/tlc/board/?utm=1`);
+    const response = await answered(`${h.base}/tlc/board/?utm=1`);
     expect(await response.text()).toBe("board");
     expect(requests()).toEqual([
       expect.objectContaining({
@@ -339,11 +365,11 @@ describe("the access log", () => {
   });
 
   it("records requests for unknown and discarded apps", async () => {
-    const unknown = await fetch(`${h.base}/tlc/apps/nope/index.html`);
+    const unknown = await answered(`${h.base}/tlc/apps/nope/index.html`);
     expect(unknown.status).toBe(404);
     await publishDemo();
     await h.service.run({ kind: "discard", app: "demo" }, "session test");
-    const gone = await fetch(`${h.base}/tlc/apps/demo/`);
+    const gone = await answered(`${h.base}/tlc/apps/demo/`);
     expect(gone.status).toBe(410);
     expect(requests()).toEqual([
       expect.objectContaining({
@@ -367,16 +393,16 @@ describe("the access log", () => {
 
   it("records refused sign-ins and counts them by method and outcome", async () => {
     await publishDemo();
-    const launch = await fetch(`${h.base}/tlc/apps/demo/_tc/auth`, {
+    const launch = await answered(`${h.base}/tlc/apps/demo/_tc/auth`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-teleclaude": "1", origin: ORIGIN },
       body: JSON.stringify({ initData: initData(STRANGER) }),
     });
     expect(launch.status).toBe(403);
     const ticket = "A".repeat(43);
-    const used = await fetch(`${h.base}/tlc/_tc/enter/${ticket}`);
+    const used = await answered(`${h.base}/tlc/_tc/enter/${ticket}`);
     expect(used.status).toBe(410);
-    const anonymous = await fetch(`${h.base}/tlc/apps/demo/`);
+    const anonymous = await answered(`${h.base}/tlc/apps/demo/`);
     expect(anonymous.status).toBe(401);
     expect(requests()).toEqual([
       expect.objectContaining({ path: "/tlc/apps/demo/_tc/auth", kind: "auth", status: 403 }),
@@ -401,11 +427,11 @@ describe("the access log", () => {
     await publishDemo({ isolation: "sandbox" });
     await h.service.run({ kind: "link", app: "demo", userId: FRIEND }, "session test");
     const url = (h.links.at(-1) as LinkDelivery).url.replace(ORIGIN, h.base);
-    const html = await (await fetch(url)).text();
+    const html = await (await answered(url)).text();
     const page = (/location\.replace\("([^"#]+)#tc_token=/.exec(html) as RegExpExecArray)[1];
     const capability = (page as string).split("/_tc/s/")[1]?.split("/")[0] as string;
     const from = requests().length;
-    expect((await fetch(`${h.base}${page}`)).status).toBe(200);
+    expect((await answered(`${h.base}${page}`)).status).toBe(200);
     expect(since(from)).toEqual([
       expect.objectContaining({
         path: "/tlc/apps/demo/_tc/s/{capability}/",
@@ -426,12 +452,12 @@ describe("the users gauge", () => {
     const owner = await enter(OWNER);
     const friend = await enter(FRIEND);
     for (const cookie of [owner.cookie, owner.cookie, friend.cookie]) {
-      await fetch(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
+      await answered(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
     }
     expect(points("teleclaude.apps.users")).toEqual([{ attributes: { app: "demo" }, value: 2 }]);
     // Reset by the snapshot: nobody since.
     expect(points("teleclaude.apps.users")).toEqual([]);
-    await fetch(`${h.base}/tlc/apps/demo/`, { headers: { cookie: friend.cookie } });
+    await answered(`${h.base}/tlc/apps/demo/`, { headers: { cookie: friend.cookie } });
     expect(points("teleclaude.apps.users")).toEqual([{ attributes: { app: "demo" }, value: 1 }]);
     // No ids on the metrics without include-user-ids.
     const all = h.registry.collect().flatMap((metric) => metric.points);
@@ -444,9 +470,205 @@ describe("the users gauge", () => {
     h = await harness({}, { includeUserIds: true, root });
     await publishDemo();
     const { cookie } = await enter(FRIEND);
-    await fetch(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
+    await answered(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
     expect(count("teleclaude.apps.requests", { user: String(FRIEND), kind: "file" })).toBe(1);
     expect(count("teleclaude.apps.requests", { user: "anonymous", kind: "auth" })).toBe(1);
+  });
+});
+
+describe("the access log's level", () => {
+  it("writes the record at debug with access-log: debug; metrics and spans stay", async () => {
+    await teardown();
+    h = await harness({ accessLog: "debug" }, { logLevel: "debug" });
+    await publishDemo();
+    const { cookie } = await enter();
+    await answered(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
+    const records = h.records.filter((record) => record.event === "apps.request");
+    expect(records).toHaveLength(2);
+    expect(records.every((record) => record.level === "debug")).toBe(true);
+    expect(count("teleclaude.apps.requests", { app: "demo", kind: "file" })).toBe(1);
+    expect(h.spans.filter((span) => span.kind === "server")).toHaveLength(2);
+  });
+
+  it("writes none with access-log: off, and a reload's level applies at once", async () => {
+    await teardown();
+    h = await harness({ accessLog: "off" }, { logLevel: "debug" });
+    await publishDemo();
+    const { cookie } = await enter();
+    await answered(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
+    expect(requests()).toEqual([]);
+    expect(count("teleclaude.apps.requests", { app: "demo", kind: "file" })).toBe(1);
+    expect(count("teleclaude.apps.request.duration", { app: "demo", kind: "file" })).toBe(1);
+    expect(h.spans.filter((span) => span.kind === "server")).toHaveLength(2);
+    h.service.access.level = "info";
+    await answered(`${h.base}/tlc/apps/demo/`, { headers: { cookie } });
+    expect(requests()).toEqual([
+      expect.objectContaining({ path: "/tlc/apps/demo/", kind: "file" }),
+    ]);
+    expect(h.records.find((record) => record.event === "apps.request")?.level).toBe("info");
+  });
+});
+
+describe("what was sent", () => {
+  it("counts no body bytes for HEAD", async () => {
+    await publishDemo();
+    const { cookie } = await enter();
+    const from = requests().length;
+    await answered(`${h.base}/tlc/apps/demo/`, { method: "HEAD", headers: { cookie } });
+    expect(since(from)).toEqual([expect.objectContaining({ status: 200, bytes: 0 })]);
+  });
+
+  it("records an event stream when it closes, over its whole life", async () => {
+    await publishDemo();
+    const { cookie } = await enter();
+    const from = requests().length;
+    const spansFrom = h.spans.length;
+    // The page closes it.
+    const controller = new AbortController();
+    const response = await fetch(`${h.base}/tlc/apps/demo/_tc/events`, {
+      headers: { cookie },
+      signal: controller.signal,
+    });
+    expect(response.status).toBe(200);
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    await reader.read();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Open: not recorded yet.
+    expect(since(from)).toEqual([]);
+    expect(h.service.access.open).toBe(1);
+    controller.abort();
+    await settle();
+    const [closed] = since(from);
+    expect(closed).toMatchObject({
+      path: "/tlc/apps/demo/_tc/events",
+      kind: "sdk",
+      status: 200,
+      aborted: true,
+      ttfb_ms: expect.any(Number),
+    });
+    expect(closed?.ms as number).toBeGreaterThanOrEqual(190);
+    expect(closed?.bytes as number).toBeGreaterThan(0);
+    expect(h.spans.slice(spansFrom)).toEqual([
+      expect.objectContaining({
+        name: "GET /tlc/apps/demo/_tc/events",
+        attributes: expect.objectContaining({
+          "teleclaude.app.aborted": true,
+          "http.response.status_code": 200,
+        }),
+      }),
+    ]);
+    const span = h.spans.at(-1) as SpanRecord;
+    expect(span.end - span.start).toBeGreaterThanOrEqual(190);
+
+    // The server closes it (the app is discarded): not aborted.
+    const second = await fetch(`${h.base}/tlc/apps/demo/_tc/events`, { headers: { cookie } });
+    const body = (second.body as ReadableStream<Uint8Array>).getReader();
+    await body.read();
+    await h.service.run({ kind: "discard", app: "demo" }, "session test");
+    while (!(await body.read()).done) {
+      // Drained to its end.
+    }
+    await settle();
+    const [ended] = since(from + 1);
+    expect(ended).toMatchObject({ path: "/tlc/apps/demo/_tc/events", status: 200 });
+    expect(ended).not.toHaveProperty("aborted");
+  });
+});
+
+describe("AppsAccess on a bare server", () => {
+  async function serve(
+    handler: (req: IncomingMessage, res: ServerResponse, access: AppsAccess) => void,
+  ): Promise<{
+    url: string;
+    access: AppsAccess;
+    records: LogRecord[];
+    spans: SpanRecord[];
+    tracer: Tracer;
+    close: () => Promise<void>;
+  }> {
+    const records: LogRecord[] = [];
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const access = new AppsAccess({
+      events: new Logger({ level: "info", sinks: [(record) => records.push(record)] }),
+      tracer,
+    });
+    const server = createServer((req, res) => handler(req, res, access));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `http://127.0.0.1:${port}/x`,
+      access,
+      records,
+      spans,
+      tracer,
+      close: async () => {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      },
+    };
+  }
+
+  it("records a request whose client went away before any answer as aborted, 499", async () => {
+    let arrived: () => void = () => {};
+    const came = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    const s = await serve((req, res, access) => {
+      access.watch(access.begin(req.method ?? "GET", "/x"), res);
+      arrived();
+      // Never answers.
+    });
+    const controller = new AbortController();
+    const asked = fetch(s.url, { signal: controller.signal }).catch(() => undefined);
+    await came;
+    controller.abort();
+    await asked;
+    await expect.poll(() => s.access.open).toBe(0);
+    expect(s.records.map((record) => record.attributes)).toEqual([
+      expect.objectContaining({ status: CLIENT_CLOSED, aborted: true, bytes: 0 }),
+    ]);
+    expect(s.records[0]?.attributes).not.toHaveProperty("ttfb_ms");
+    expect(s.spans[0]?.attributes).toMatchObject({
+      "http.response.status_code": CLIENT_CLOSED,
+      "teleclaude.app.aborted": true,
+    });
+    await s.close();
+  });
+
+  it("counts the bytes of strings and buffers, and makes the handling's spans its children", async () => {
+    const s = await serve((req, res, access) => {
+      const note = access.begin(req.method ?? "GET", "/x");
+      access.watch(note, res);
+      void access.run(note, async () => {
+        await s.tracer.withSpan("store read", {}, async () => {});
+        res.statusCode = 201;
+        res.write("é");
+        res.end(Buffer.from([1, 2, 3]));
+      });
+    });
+    const response = await fetch(s.url);
+    expect(response.status).toBe(201);
+    await response.arrayBuffer();
+    await expect.poll(() => s.access.open).toBe(0);
+    expect(s.records[0]?.attributes).toMatchObject({ status: 201, bytes: 5 });
+    const root = s.spans.find((span) => span.kind === "server") as SpanRecord;
+    const child = s.spans.find((span) => span.name === "store read") as SpanRecord;
+    expect(root.parentSpanId).toBeUndefined();
+    expect(root.attributes["http.response.body.size"]).toBe(5);
+    expect(child).toMatchObject({ traceId: root.traceId, parentSpanId: root.spanId });
+    await s.close();
+  });
+
+  it("starts a new trace, whatever span is current where the request comes in", () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const access = new AppsAccess({ events: new Logger({ level: "info", sinks: [] }), tracer });
+    const outer = tracer.start("listener");
+    const note = tracer.run(outer, () => access.begin("GET", "/x"));
+    access.end(note, { status: 200 });
+    expect(spans[0]?.traceId).not.toBe(outer.traceId);
+    expect(spans[0]?.parentSpanId).toBeUndefined();
   });
 });
 

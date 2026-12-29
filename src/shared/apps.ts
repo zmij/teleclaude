@@ -262,7 +262,16 @@ export interface AppsConfig {
    * OpenID Connect flow, with the client secret from BotFather's Login Widget in its file.
    */
   telegramLogin?: { clientSecretFile: string };
+  /**
+   * `access-log:` the level of the `apps.request` record each request gives
+   * (docs/observability.md#app-requests): `info` (the default), `debug`, or `off`. The
+   * requests' metrics and spans are recorded whatever it is.
+   */
+  accessLog?: AppAccessLogLevel;
 }
+
+/** The level of the apps' access log (`apps.access-log`). */
+export type AppAccessLogLevel = "info" | "debug" | "off";
 
 /** The relay's limits (`apps.relay` in the config; docs/configuration.md). */
 export interface RelayLimits {

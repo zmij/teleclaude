@@ -300,6 +300,7 @@ export class AppsService {
       ...(deps.tracer !== undefined && { tracer: deps.tracer }),
       ...(deps.metrics !== undefined && { metrics: deps.metrics }),
       ...(deps.includeUserIds !== undefined && { includeUserIds: deps.includeUserIds }),
+      ...(deps.config.accessLog !== undefined && { level: deps.config.accessLog }),
     });
     this.#telegramLogin = deps.telegramLogin;
     this.#now = deps.now ?? Date.now;

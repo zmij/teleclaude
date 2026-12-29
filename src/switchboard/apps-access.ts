@@ -1,13 +1,19 @@
 /**
  * The apps' access log and its telemetry (docs/observability.md#app-requests): every request
  * the apps' web server handles gives one `apps.request` record, counts on the apps' metrics,
- * and is one server span. What a request was (its app, the kind of thing it asked for, who
- * asked) is noted on the request's {@link AppAccessNote} as the handlers find it out.
+ * and is one server span, the root of the request's trace. What a request was (its app, the
+ * kind of thing it asked for, who asked) is noted on the request's {@link AppAccessNote} as the
+ * handlers find it out; what was sent (the status, the body's bytes, the first byte's time) is
+ * taken from the response as it goes out, and the request is recorded when the response
+ * finishes or its connection closes, so an event stream or a long download is measured to its
+ * end.
  *
  * Never recorded: query strings, bodies, cookies, tokens, an entry link's ticket or a sandboxed
  * session's capability (both are in the path, and are replaced there), OIDC codes or states.
  */
+import type { ServerResponse } from "node:http";
 import { performance } from "node:perf_hooks";
+import type { AppAccessLogLevel } from "../shared/apps.js";
 import type { Logger } from "../shared/telemetry/logger.js";
 import type { Counter, Histogram, MetricsRegistry } from "../shared/telemetry/metrics.js";
 import type { Attributes } from "../shared/telemetry/otlp.js";
@@ -52,7 +58,30 @@ export interface AppAccessNote {
   access?: string;
   /** The request signs someone in this way: its status is the sign-in's outcome. */
   signIn?: AppSignInMethod;
+  /** The handling failed with this (its span's error). */
+  error?: string;
+  /** The status as its headers went out. */
+  sent?: number;
+  /** The body's bytes sent. */
+  bytes: number;
+  /** When the first byte went out (performance.now()). */
+  firstByte?: number;
+  /** Recorded already. */
+  ended: boolean;
 }
+
+/** How a request ended, for its record. */
+export interface AppRequestEnd {
+  status: number;
+  /** The client went away before the response's end. */
+  aborted?: boolean;
+}
+
+/**
+ * The status recorded for a request whose client went away before any of its answer was sent
+ * (nginx's "client closed request").
+ */
+export const CLIENT_CLOSED = 499;
 
 /** Seconds; app requests are mostly quick, a model route's may wait for its answer. */
 const DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
@@ -66,6 +95,8 @@ export interface AppsAccessDeps {
   metrics?: MetricsRegistry;
   /** People's ids on the request counter (`include-user-ids`). */
   includeUserIds?: boolean;
+  /** The access log's level (`apps.access-log`); default info. */
+  level?: AppAccessLogLevel;
 }
 
 /**
@@ -116,9 +147,13 @@ export class AppsAccess {
   readonly #metrics: { requests: Counter; duration: Histogram; signIns: Counter } | undefined;
   /** The people seen per app since the last snapshot (the users gauge resets when read). */
   #users = new Map<string, Set<number>>();
+  #level: AppAccessLogLevel;
+  /** Requests begun and not yet recorded. */
+  #open = 0;
 
   constructor(deps: AppsAccessDeps) {
     this.#deps = deps;
+    this.#level = deps.level ?? "info";
     this.#tracer = deps.tracer ?? new Tracer({ enabled: false });
     const r = deps.metrics;
     if (r === undefined) {
@@ -134,7 +169,8 @@ export class AppsAccess {
       duration: r.histogram(
         {
           name: "teleclaude.apps.request.duration",
-          description: "Time the apps' web server took to answer, by app and request kind",
+          description:
+            "Time from a request's arrival to its response's end, by app, request kind and status class",
           unit: "s",
         },
         DURATION_BUCKETS,
@@ -159,56 +195,167 @@ export class AppsAccess {
     );
   }
 
-  /** Starts a request's record, and its span. */
+  /** The access log's level; a config reload changes it (`apps.access-log`). */
+  get level(): AppAccessLogLevel {
+    return this.#level;
+  }
+
+  set level(level: AppAccessLogLevel) {
+    this.#level = level;
+  }
+
+  /** Requests begun and not yet recorded (open event streams among them). */
+  get open(): number {
+    return this.#open;
+  }
+
+  /**
+   * Starts a request's record, and its span: a new trace's root, current for everything its
+   * handling does ({@link run}).
+   */
   begin(method: string, path: string): AppAccessNote {
     const span = this.#tracer.start(method, {
       kind: "server",
+      parent: null,
       attributes: { "http.request.method": method },
     });
-    return { method, path: recordedPath(path), started: performance.now(), span, kind: "other" };
+    this.#open += 1;
+    return {
+      method,
+      path: recordedPath(path),
+      started: performance.now(),
+      span,
+      kind: "other",
+      bytes: 0,
+      ended: false,
+    };
   }
 
   /** Runs a request's handling with its span current (a code route's run is its child). */
-  run<T>(note: AppAccessNote, fn: () => Promise<T>): Promise<T> {
+  run<T>(note: AppAccessNote, fn: () => T): T {
     return this.#tracer.run(note.span, fn);
   }
 
-  /** Ends a request: its record, its counts and its span. */
-  end(note: AppAccessNote, status: number): void {
+  /**
+   * Watches a request's response: the status as its headers go out, the body's bytes (none for
+   * HEAD, 204 and 304, which carry no body), the first byte's time; and records the request
+   * when the response finishes, or when its connection closes first (aborted).
+   */
+  watch(note: AppAccessNote, res: ServerResponse): void {
+    const head = note.method === "HEAD";
+    const writeHead = res.writeHead as (...args: unknown[]) => ServerResponse;
+    const write = res.write as (...args: unknown[]) => boolean;
+    const end = res.end as (...args: unknown[]) => ServerResponse;
+    const flushHeaders = res.flushHeaders;
+    const firstByte = (): void => {
+      note.firstByte ??= performance.now();
+    };
+    const count = (chunk: unknown, encoding: unknown): void => {
+      if (head || note.sent === 204 || note.sent === 304) {
+        return;
+      }
+      if (typeof chunk === "string") {
+        note.bytes += Buffer.byteLength(
+          chunk,
+          typeof encoding === "string" ? (encoding as BufferEncoding) : "utf8",
+        );
+      } else if (chunk instanceof Uint8Array) {
+        note.bytes += chunk.byteLength;
+      }
+    };
+    // Node sends implicit headers through writeHead too (ServerResponse's _implicitHeader).
+    res.writeHead = function (this: ServerResponse, ...args: unknown[]) {
+      const result = writeHead.apply(this, args);
+      note.sent = this.statusCode;
+      return result;
+    } as ServerResponse["writeHead"];
+    res.write = function (this: ServerResponse, ...args: unknown[]) {
+      const result = write.apply(this, args);
+      firstByte();
+      count(args[0], args[1]);
+      return result;
+    } as ServerResponse["write"];
+    res.end = function (this: ServerResponse, ...args: unknown[]) {
+      const ended = this.writableEnded;
+      const result = end.apply(this, args);
+      if (!ended) {
+        firstByte();
+        count(args[0], args[1]);
+      }
+      return result;
+    } as ServerResponse["end"];
+    res.flushHeaders = function (this: ServerResponse) {
+      flushHeaders.call(this);
+      firstByte();
+    };
+    res.once("finish", () => this.#closed(note, res, false));
+    res.once("close", () => this.#closed(note, res, !res.writableFinished));
+  }
+
+  #closed(note: AppAccessNote, res: ServerResponse, aborted: boolean): void {
+    const status = note.sent ?? (res.headersSent ? res.statusCode : CLIENT_CLOSED);
+    this.end(note, { status, aborted });
+  }
+
+  /**
+   * Ends a request (once): its record, its counts and its span. A watched response ends here by
+   * itself; a WebSocket upgrade, which has no response, as soon as its socket is taken or
+   * refused.
+   */
+  end(note: AppAccessNote, how: AppRequestEnd): void {
+    if (note.ended) {
+      return;
+    }
+    note.ended = true;
+    this.#open -= 1;
+    const { status } = how;
+    const aborted = how.aborted === true;
     const seconds = (performance.now() - note.started) / 1000;
+    const ttfb =
+      note.firstByte === undefined ? undefined : Math.round(note.firstByte - note.started);
     const app = note.app;
     const appId = app?.id ?? "none";
     const appKind = appKindOf(app);
     const access = note.access ?? "anonymous";
-    this.#deps.events.info("apps.request", "an app request was answered", {
-      method: note.method,
-      path: note.path,
-      status,
-      kind: note.kind,
-      app: appId,
-      app_kind: appKind,
-      ...(app !== undefined && {
-        isolation: app.spec.isolation,
-        public: app.spec.access === "public",
-      }),
-      ...(note.extension !== undefined && { extension: note.extension }),
-      ...(note.userId !== undefined && { user_id: note.userId }),
-      access,
-      ms: Math.round(seconds * 1000),
-    });
+    if (this.#level !== "off") {
+      this.#deps.events[this.#level]("apps.request", "an app request was answered", {
+        method: note.method,
+        path: note.path,
+        status,
+        kind: note.kind,
+        app: appId,
+        app_kind: appKind,
+        ...(app !== undefined && {
+          isolation: app.spec.isolation,
+          public: app.spec.access === "public",
+        }),
+        ...(note.extension !== undefined && { extension: note.extension }),
+        ...(note.userId !== undefined && { user_id: note.userId }),
+        access,
+        ms: Math.round(seconds * 1000),
+        ...(ttfb !== undefined && { ttfb_ms: ttfb }),
+        bytes: note.bytes,
+        ...(aborted && { aborted: true }),
+      });
+    }
 
     const metrics = this.#metrics;
     if (metrics !== undefined) {
+      const statusClassOf = statusClass(status);
       metrics.requests.add(1, {
         app: appId,
         app_kind: appKind,
         kind: note.kind,
-        status_class: statusClass(status),
+        status_class: statusClassOf,
         ...(this.#deps.includeUserIds === true && {
           user: note.userId === undefined ? "anonymous" : String(note.userId),
         }),
       });
-      metrics.duration.record(seconds, { app: appId, kind: note.kind });
+      metrics.duration.record(seconds, {
+        app: appId,
+        kind: note.kind,
+        status_class: statusClassOf,
+      });
       if (note.signIn !== undefined) {
         metrics.signIns.add(1, {
           app: appId,
@@ -231,6 +378,9 @@ export class AppsAccess {
     }
     const attributes: Attributes = {
       "http.response.status_code": status,
+      "http.response.body.size": note.bytes,
+      ...(ttfb !== undefined && { "teleclaude.app.ttfb_ms": ttfb }),
+      ...(aborted && { "teleclaude.app.aborted": true }),
       "teleclaude.app.request": note.kind,
       ...(app !== undefined && { "teleclaude.app": app.id, "teleclaude.app.kind": appKind }),
       ...(note.extension !== undefined && { "teleclaude.app.extension": note.extension }),
@@ -239,7 +389,9 @@ export class AppsAccess {
         note.userId !== undefined && { "teleclaude.app.user": note.userId }),
     };
     span.setAttributes(attributes);
-    if (status >= 500) {
+    if (note.error !== undefined) {
+      span.fail(note.error);
+    } else if (status >= 500) {
       span.fail(String(status));
     }
     span.end();

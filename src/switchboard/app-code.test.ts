@@ -660,12 +660,18 @@ describe("code routes", () => {
       "server/main.mjs": handler(`await call("answer", { body: { secret: "cat" } });`),
     });
     const cookie = await enter("game");
-    await api("game", "api/draw", cookie, { secret: "dog" });
+    const response = await api("game", "api/draw", cookie, { secret: "dog" });
+    const body = await response.text();
+    // The request's span ends with its response; the run's when its program exits.
+    const isRoute = (span: SpanRecord) =>
+      span.kind === "server" && span.attributes["teleclaude.app.route"] !== undefined;
+    await expect.poll(() => h.spans.some(isRoute)).toBe(true);
     await expect.poll(() => h.spans.some((span) => span.name === "code app-request")).toBe(true);
-    const route = h.spans.find(
-      (span) => span.kind === "server" && span.attributes["teleclaude.app.route"] !== undefined,
-    );
+    const route = h.spans.find(isRoute);
     const run = h.spans.find((span) => span.name === "code app-request");
+    // The request's span is its trace's root.
+    expect(route?.parentSpanId).toBeUndefined();
+    expect(route?.attributes["http.response.body.size"]).toBe(Buffer.byteLength(body));
     expect(route).toMatchObject({
       name: "POST /tlc/apps/game/_tc/api/draw",
       attributes: {

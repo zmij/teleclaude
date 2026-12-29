@@ -119,7 +119,7 @@ counters ([Metering](metering.md#opentelemetry)), and the asker's on `teleclaude
 | `teleclaude.images.generated`          | counter   |         | `provider`,`model`,`caller`               | Images the image model made                                                       |
 | `teleclaude.alerts`                    | counter   |         | `kind`,`phase`                            | Owner alerts (`raised`, `sent`, `suppressed`, `recovered`, `failed`)              |
 | `teleclaude.apps.requests`             | counter   |         | `app`,`app_kind`,`kind`,`status_class`    | Requests the apps' server answered ([App requests](#app-requests))                |
-| `teleclaude.apps.request.duration`     | histogram | s       | `app`,`kind`                              | Time the apps' server took to answer                                              |
+| `teleclaude.apps.request.duration`     | histogram | s       | `app`,`kind`,`status_class`               | From a request's arrival to its answer's end (or its connection's close)          |
 | `teleclaude.apps.sign_ins`             | counter   |         | `app`,`method`,`outcome`                  | Sign-ins to apps (`entry-link`, `launch`, `telegram-login`)                       |
 | `teleclaude.apps.users`                | gauge     |         | `app`                                     | Distinct people who used each app since the previous snapshot                     |
 | `gen_ai.client.inference.usage.*`      | counter   | {token} | see [Metering](metering.md#opentelemetry) | Tokens the sessions and model calls spent, per model, route, trigger and modality |
@@ -217,9 +217,15 @@ an older callee ignores the context.
 | `telegram <method>`               | client   | `teleclaude setup`                | its `teleclaude setup` span                                                                      |
 
 Every request the Mini Apps' server answers is a server span named `<method> <route>` (just
-`<method>` when it has none, such as a request for an app that isn't there), with
+`<method>` when it has none, such as a request for an app that isn't there). It is the root of
+the request's trace: it starts as the request comes in, before it is routed, everything its
+handling does (a code route's run, store calls, an extension's page, a relay upgrade) is its
+child, and it ends when the answer has gone out or the connection closed, so an event stream or a
+long download spans its whole life. It has
 `http.request.method`, `http.route` (a template: `/apps/game/{file}`, `/_tc/enter/{ticket}`),
-`http.response.status_code` (an error from 500 up), `teleclaude.app` and `teleclaude.app.kind`
+`http.response.status_code` (as sent; an error from 500 up), `http.response.body.size` (the
+body's bytes sent), `teleclaude.app.ttfb_ms` (when the first byte went out, if one did),
+`teleclaude.app.aborted` (the client went away first), `teleclaude.app` and `teleclaude.app.kind`
 (`temporary` or `permanent`), `teleclaude.app.request` (what it asked for, as the access log's
 `kind`), `teleclaude.app.extension` (an extension's page), `teleclaude.app.access` (the person's
 access, or `anonymous`), and with `include-user-ids: true` `teleclaude.app.user`. A request to an
@@ -477,11 +483,20 @@ logged, only their sizes.
 Every request the [Mini Apps](apps.md)' server answers gives one `apps.request` record at `info`,
 for every kind of app (scratch apps a session published, permanent ones, public and sandboxed
 ones, extensions' pages) and for requests no app takes (an unknown app's 404, a discarded one's
-410, a malformed path's 400). Its fields:
+410, a malformed path's 400). It is written when the answer has gone out (Node's `finish`) or
+the connection closed before that (`close`): an event stream's (`_tc/events`) when it closes, a
+long download's when its last byte has gone. Its fields:
 
 - `method`, `path` (the base path and the request's, never its query; an entry link's ticket and
   a sandboxed session's capability are replaced, `/_tc/enter/{ticket}`,
-  `/_tc/s/{capability}/...`), `status`, `ms`;
+  `/_tc/s/{capability}/...`);
+- `status`, as sent with the headers; `499` (nginx's "client closed request") when the client
+  went away before any of the answer was sent;
+- `ms`, from the request's arrival to the answer's end or the connection's close; `ttfb_ms`, to
+  the first byte of the answer (left out when none went); `bytes`, the body's bytes sent (0 for
+  `HEAD`, 204 and 304);
+- `aborted: true` when the client closed the connection before the answer's end (for an event
+  stream, the page closing it, its usual end; one without it was ended by the switchboard);
 - `kind`, what it asked for: `file` (an app's files), `route` (`_tc/api/<name>`), `sdk` (the
   client library and its endpoints: `whoami`, `version`, `events`, `logout`, `token`,
   `requests`, `files`, `sign-in`), `auth` (an entry link, "Log In with Telegram", a Mini App
@@ -499,9 +514,13 @@ recorded. The same requests are counted on `teleclaude.apps.requests` and
 (`entry-link`, `launch`, `telegram-login`) and `outcome` (`ok`, `invalid`, `refused`, `gone`,
 `rate_limited`, `failed`); and `teleclaude.apps.users` is the number of different people with
 an app session who used each app since the previous snapshot (each snapshot starts it again, `ctl
-metrics` too), never the ids themselves. Each request is also a server span
-([Traces](#traces)). A busy public app makes many records: raise the bot's `log-level` to `warn`
-to leave them out.
+metrics` too), never the ids themselves. Each request is also a server span, its trace's root
+([Traces](#traces)).
+
+A busy public app makes many records: `apps.access-log` in the bot's config
+([configuration](configuration.md#mini-apps-and-github-routes)) writes them at `debug` instead,
+or not at all (`off`); it changes at once on a config reload. The metrics and spans are recorded
+whatever it is.
 
 ### Unrecognised input
 

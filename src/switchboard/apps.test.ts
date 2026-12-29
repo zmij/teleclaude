@@ -3766,8 +3766,22 @@ ${body}`;
         { id: "board", mount: "/board/", dir: "/srv/board", title: "Board", access: "public" },
       ],
       relay: DEFAULT_RELAY_LIMITS,
+      accessLog: "info",
     });
     expect(alpha?.commands.get("board")).toEqual({ description: "Open the board", app: "board" });
+  });
+
+  it("takes the access log's level, and refuses others", () => {
+    const level = (value: string) =>
+      parseConfig(
+        bot(
+          `${listener}    apps: { public-url: https://wip.example.test/tlc, access-log: ${value} }`,
+        ),
+      ).bots.get("alpha_bot")?.apps?.accessLog;
+    expect(level("debug")).toBe("debug");
+    expect(level("off")).toBe("off");
+    expect(level("info")).toBe("info");
+    expect(() => level("warn")).toThrow(/apps\.access-log must be info, debug or off/);
   });
 
   it("takes the rooms' relay limits over the defaults, and refuses bad ones", () => {

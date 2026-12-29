@@ -6310,15 +6310,35 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
         apply: async () => ({ applied: ["envoy"], restart: [] }),
       },
       {
-        // apps.telegram-login alone changes live (the /telegram_login dialogue writes it); any
-        // other change of the apps' config, or one with the apps off, takes a restart.
+        // apps.telegram-login (the /telegram_login dialogue writes it) and apps.access-log change
+        // live; any other change of the apps' config, or one with the apps off, takes a restart.
         keys: ["apps"],
         apply: async (next, current) => {
-          if (apps === undefined || !onlyTelegramLoginChanged(current.apps, next.apps)) {
+          const withoutLog = (section: AppsConfig | undefined): AppsConfig | undefined => {
+            if (section === undefined) {
+              return undefined;
+            }
+            const { accessLog: _level, ...rest } = section;
+            return rest;
+          };
+          if (
+            apps === undefined ||
+            next.apps === undefined ||
+            !onlyTelegramLoginChanged(withoutLog(current.apps), withoutLog(next.apps))
+          ) {
             return { applied: [], restart: ["apps"] };
           }
-          apps.setTelegramLogin(makeTelegramLogin(next.apps));
-          return { applied: ["apps.telegram-login"], restart: [] };
+          const applied: string[] = [];
+          if (!sameValue(current.apps?.telegramLogin, next.apps.telegramLogin)) {
+            apps.setTelegramLogin(makeTelegramLogin(next.apps));
+            applied.push("apps.telegram-login");
+          }
+          const level = next.apps.accessLog ?? "info";
+          if (apps.access.level !== level) {
+            apps.access.level = level;
+            applied.push("apps.access-log");
+          }
+          return { applied, restart: [] };
         },
       },
       {

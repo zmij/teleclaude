@@ -1645,13 +1645,16 @@ answers 410 for a week.
 
 Every request the apps' server answers, for every kind of app (scratch or permanent, public,
 sandboxed, an extension's page) and for apps that aren't there (404, 410), is one `apps.request`
-record in the bot's log at `info`: the method, the path without its query, the status, the app
-and its kind, what was asked for (a file, a route, the client library, a sign-in, ...), how long
-it took, and who asked: the person's Telegram id and access when the request carries an app
-session, else `anonymous`. Query strings, bodies, cookies and tokens are never recorded, and an
+record in the bot's log at `info` (`apps.access-log: debug` or `off` in the config to move it or
+leave it out), written when the answer has gone out or the connection closed: the method, the
+path without its query, the status, the app and its kind, what was asked for (a file, a route,
+the client library, a sign-in, ...), how long it took to the answer's end and to its first byte,
+how many bytes the answer's body was, whether the client went away first, and who asked: the
+person's Telegram id and access when the request carries an app session, else `anonymous`. Query strings, bodies, cookies and tokens are never recorded, and an
 entry link's ticket or a sandboxed session's capability is replaced in the path. The same
 requests are counted in the bot's metrics (requests, their duration, sign-ins, and how many
-people used each app) and, with `traces: true`, each is a server span. See
+people used each app) and, with `traces: true`, each is a server span, the root of the
+request's trace, whatever the access log's level. See
 [Observability](observability.md#app-requests).
 
 ## The client library

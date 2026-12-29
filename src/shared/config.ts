@@ -5076,6 +5076,7 @@ const APPS_KEYS = [
   "links",
   "relay",
   "telegram-login",
+  "access-log",
 ];
 const TELEGRAM_LOGIN_KEYS = ["client-secret-file"];
 const RELAY_KEYS = [
@@ -5273,6 +5274,10 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
       `${where}.direct-link must be main-app (the bot's main Mini App) or the short name of a Mini App from BotFather's /newapp (3-30 of A-Z, a-z, 0-9 and _)`,
     );
   }
+  const accessLog = map["access-log"] ?? "info";
+  if (accessLog !== "info" && accessLog !== "debug" && accessLog !== "off") {
+    throw new ConfigError(`${where}.access-log must be info, debug or off`);
+  }
   const permanent: PermanentAppConfig[] = [];
   if (map.permanent !== undefined && map.permanent !== null) {
     for (const [id, raw] of Object.entries(expectMap(map.permanent, `${where}.permanent`))) {
@@ -5348,6 +5353,7 @@ function parseApps(value: unknown, where: string, baseDir: string | undefined): 
           baseDir,
         ),
       }),
+    accessLog,
   };
 }
 
