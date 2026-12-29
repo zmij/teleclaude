@@ -1330,6 +1330,13 @@ type RequestKind =
        * and it takes the new place when it links again.
        */
       placeEvents?: boolean;
+      /**
+       * Its own messages in the owner's chat whose buttons it still answers (runner only): its
+       * questions, permission requests and the like, sent before this link (the switchboard
+       * restarted, or the link dropped). Their presses come to this link again; only messages
+       * the session made count.
+       */
+      buttons?: number[];
     }
   /**
    * The runner process itself links to the bot (docs/design/headless-runner.md#the-runners-own-link),
@@ -2896,6 +2903,9 @@ export const MAX_WRAP_COMMANDS = 100;
  * starts. A harness session's id never looks like it.
  */
 export const RUNNER_LINK_KEY = /^runner:[A-Za-z0-9_-]{8,64}$/;
+
+/** The most of a runner's own messages with buttons it names again when it links (`buttons`). */
+export const MAX_RUNNER_BUTTON_MESSAGES = 256;
 /** How a runner session's command looks in the menu: `h_`, then Telegram's characters, 32 at most. */
 export const WRAP_COMMAND_NAME = /^h_[a-z0-9_]{1,30}$/;
 /** Telegram's longest command description. */
@@ -4491,6 +4501,17 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
       if (record.placeEvents !== undefined && typeof record.placeEvents !== "boolean") {
         throw new ProtocolError("placeEvents must be a boolean");
       }
+      const { buttons } = record;
+      if (
+        buttons !== undefined &&
+        (!Array.isArray(buttons) ||
+          buttons.length > MAX_RUNNER_BUTTON_MESSAGES ||
+          !buttons.every((value) => Number.isSafeInteger(value) && (value as number) > 0))
+      ) {
+        throw new ProtocolError(
+          `buttons must be at most ${MAX_RUNNER_BUTTON_MESSAGES} message ids`,
+        );
+      }
       let parts: RunnerExtensionInfo[] | undefined;
       let report: BusyReport | undefined;
       let offered: ProviderModels[] | undefined;
@@ -4522,6 +4543,9 @@ function parseRequestKind(record: Record<string, unknown>): RequestKind {
         ...(ended !== undefined && ended.length > 0 && { endedSpawns: ended }),
         ...(type === "runner" && identity !== undefined && { identity }),
         ...(type === "runner" && record.placeEvents === true && { placeEvents: true }),
+        ...(type === "runner" &&
+          buttons !== undefined &&
+          buttons.length > 0 && { buttons: buttons as number[] }),
       };
     }
     case "envoy":
