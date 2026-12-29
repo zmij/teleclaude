@@ -6,8 +6,9 @@
  *   never reaches the page). Without a token: 503, so the page can fall back
  *   to asking GitHub itself.
  * - `github-user` (docs/design/github-user-sign-in.md): `GET me`, `POST start`,
- *   `POST signout` and `POST pulls/<n>/approve`, as the person signed in to
- *   GitHub. The person's tokens stay in the switchboard.
+ *   `POST signout`, `POST pulls/<n>/approve` and `POST issues/<n>/comments`,
+ *   as the person signed in to GitHub. The person's tokens stay in the
+ *   switchboard.
  * - `_tc/github/callback`, where GitHub sends the person back, and
  *   `_tc/github/finish`, the callback page's POST with the app session.
  */
@@ -24,7 +25,7 @@ import { GITHUB_REPO } from "./access.js";
 import type { ApproveButtons } from "./approve.js";
 import { escapeHtml, layoutPage } from "./page.js";
 import type { GithubProxy } from "./proxy.js";
-import type { ApproveFailure, GithubUsers } from "./users.js";
+import type { ApproveFailure, CommentFailure, GithubUsers } from "./users.js";
 
 /** The route types' names. */
 export const GITHUB_REPO_ROUTE = { read: "github", user: "github-user" } as const;
@@ -239,10 +240,46 @@ async function userRoute(
       },
     };
   }
+  const comment = /^issues\/([1-9][0-9]{0,9})\/comments$/.exec(action);
+  if (comment !== null) {
+    if (method !== "POST") {
+      return failure(405, "bad_request", "comments answers POST");
+    }
+    const body = (request.body as { body?: unknown } | null | undefined)?.body;
+    if (typeof body !== "string" || body === "") {
+      return failure(400, "bad_request", "body must be the comment's text");
+    }
+    const number = Number(comment[1]);
+    const result = await users.comment({ userId: person.userId, app: app.id, repo, number, body });
+    if (!result.ok) {
+      const [status, text] = COMMENT_REFUSALS[result.reason];
+      return failure(
+        status,
+        result.reason,
+        text,
+        result.retryAfter !== undefined ? { "retry-after": String(result.retryAfter) } : {},
+      );
+    }
+    const notify = request.route.params.notify;
+    if (notify === "owner" || typeof notify === "number") {
+      await deps.approve.notify(
+        notify,
+        `💬 ${result.login} commented ${JSON.stringify(body)} on ${repo}#${number}${result.title === "" ? "" : ` "${result.title}"`} in ${app.title}${result.url === undefined ? "" : `\n${result.url}`}`,
+      );
+    }
+    return {
+      status: 200,
+      json: {
+        commented: true,
+        login: result.login,
+        ...(result.url !== undefined && { url: result.url }),
+      },
+    };
+  }
   return failure(
     404,
     "not_found",
-    "github-user routes answer me, start, signout and pulls/<n>/approve",
+    "github-user routes answer me, start, signout, pulls/<n>/approve and issues/<n>/comments",
   );
 }
 
@@ -363,6 +400,25 @@ export const APPROVE_REFUSALS: Record<ApproveFailure, [number, string]> = {
   own_pr: [409, "GitHub doesn't let you approve your own pull request"],
   no_permission: [403, "you can't push to this repository"],
   github: [502, "GitHub refused the approval or didn't answer"],
+};
+
+/** The status and text for each reason a comment is refused; the reason is the error code. */
+export const COMMENT_REFUSALS: Record<CommentFailure, [number, string]> = {
+  not_allowed: [
+    403,
+    "the bot doesn't allow apps to comment (extensions.github.user-auth.actions and comments)",
+  ],
+  body_not_allowed: [
+    403,
+    "the bot doesn't allow that comment (extensions.github.user-auth.comments)",
+  ],
+  not_signed_in: [401, "sign in to GitHub first"],
+  expired: [401, "the GitHub sign-in ran out: sign in again"],
+  rate_limited: [429, "too many writes: wait a minute"],
+  not_found: [404, "no such issue or pull request"],
+  closed: [409, "the issue or pull request isn't open"],
+  no_permission: [403, "you can't comment there"],
+  github: [502, "GitHub refused the comment or didn't answer"],
 };
 
 function failure(

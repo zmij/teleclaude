@@ -1,6 +1,6 @@
 # GitHub user sign-in for Mini Apps: design
 
-Status: phase 1 (sign-in) and phase 2 (approve, from apps and from [Approve buttons](../apps.md#approve-buttons) on Telegram messages) built. Issue [#158](https://github.com/zmij/teleclaude/issues/158).
+Status: phase 1 (sign-in) and phase 2 (approve, from apps and from [Approve buttons](../apps.md#approve-buttons) on Telegram messages) built, and `comment` with an allowlist of texts ([#668](https://github.com/zmij/teleclaude/issues/668)). Issue [#158](https://github.com/zmij/teleclaude/issues/158).
 How to use what is built: [GitHub sign-in](../apps.md#github-sign-in).
 
 Apps can already read a repository through the bot's token (the `github` route,
@@ -31,7 +31,8 @@ beyond a short allowlist of actions, and GitHub Enterprise Server.
 A new GitHub App, owned by the maintainer and separate from the bot account's existing app (which
 has broader rights and is used by agents):
 
-- **Permissions:** _Pull requests_: read and write (to submit a review); _Metadata_: read. Nothing
+- **Permissions:** _Pull requests_: read and write (to submit a review, and to comment on a pull
+  request); _Metadata_: read; _Issues_: read and write when apps may `comment` (section 7). Nothing
   else. A user token can do only what **both** the app and the person may do
   ([GitHub](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)).
 - **Expiring user tokens** on (8 hours, refresh token 6 months; see section 6). GitHub makes this
@@ -65,7 +66,8 @@ telegram:
         repos: [zmij/teleclaude]
         user-auth:
           key-file: ~/.config/teleclaude/github-user-key # chmod 600; created on first use
-          actions: [approve] # the write actions apps may offer; nothing else is allowed
+          actions: [approve, comment] # the write actions apps may offer; nothing else is allowed
+          comments: [approve, continue] # the only texts comment may post; none: comment is off
 ```
 
 People sign in through one of the bot's Apps with a client id; the page names it (`githubApp` in
@@ -180,18 +182,19 @@ for example from a "Use the browser instead" control.
 
 Sub-paths, all with the app session; writes need `X-Teleclaude: 1`:
 
-| Request                  | Does                                                      |
-| ------------------------ | --------------------------------------------------------- |
-| `GET me`                 | `{ signedIn, login, avatar, canWrite, expired, pending }` |
-| `POST start`             | `{ url }` to navigate to, or `{ url, external: true }`    |
-| `POST confirm`           | activates a pending (external) link                       |
-| `POST signout`           | revokes and forgets the link                              |
-| `POST pulls/<n>/approve` | approves pull request `n` at `{ sha }` (section 7)        |
+| Request                    | Does                                                         |
+| -------------------------- | ------------------------------------------------------------ |
+| `GET me`                   | `{ signedIn, login, avatar, canWrite, expired, pending }`    |
+| `POST start`               | `{ url }` to navigate to, or `{ url, external: true }`       |
+| `POST confirm`             | activates a pending (external) link                          |
+| `POST signout`             | revokes and forgets the link                                 |
+| `POST pulls/<n>/approve`   | approves pull request `n` at `{ sha }` (section 7)           |
+| `POST issues/<n>/comments` | comments `{ body }` on issue or pull request `n` (section 7) |
 
 `canWrite` is the person's own `permissions.push` on the repository, read with their token and
 cached for 5 minutes, so an app can offer actions only to people who may take them. The client
 library wraps the route (`app.github(route)` with `.me()`, `.signIn()`, `.signOut()`, `.confirm()`,
-`.approve(n, sha)`), and the app's live events carry `github.signed-in` and `github.signed-out`.
+`.approve(n, sha)`, `.comment(n, body)`), and the app's live events carry `github.signed-in` and `github.signed-out`.
 
 ## 5. Storage
 
@@ -201,7 +204,8 @@ A new store table, so `SCHEMA_VERSION` goes up by one with a migration and an up
   and its expiry, the refresh token and its expiry, state (`active` or `pending`), created and last
   used.
 - `github_actions`: an audit row per write: time, Telegram user id, GitHub login, app, repository,
-  action, target (pull request and SHA), outcome. No token, no message text.
+  action, target (pull request and SHA, or issue and the listed comment), outcome. No token, and
+  no text but a comment from the owner's list.
 
 One link per person per bot, shared by every app of the bot that has a `github-user` route.
 
@@ -234,7 +238,9 @@ A person's link is deleted when they lose access to the bot, and when they sign 
   every token of the app for that person. If GitHub can't be reached, the link is deleted anyway
   and the failure logged; the person can also revoke the app on GitHub's settings page.
 
-## 7. Approve
+## 7. Approve and comment
+
+### Approve
 
 `POST pulls/<n>/approve` with `{ sha }`, the head commit the page showed. The switchboard:
 
@@ -253,6 +259,30 @@ cross-site page can't send without a preflight our origin refuses), and the chec
 
 Whether anyone is told of approvals is an app setting (section 9).
 
+### Comment
+
+`POST issues/<n>/comments` with `{ body }` posts a comment on an issue or a pull request's
+conversation as the person, so GitHub shows it as theirs: an app's one-tap answers on issues
+waiting for a decision (`approve`, `continue`). The page must not be able to post text of its own
+in someone's name, so the body is not free: `user-auth.comments` lists the texts, and the body must
+equal one exactly. An empty list, or `comment` missing from `actions`, turns it off. The
+switchboard:
+
+1. checks `comment` in `actions` and a non-empty `comments` (`not_allowed`), and the body in the
+   list (`body_not_allowed`; not audited, so the table keeps only listed texts);
+2. checks the person's link is active, and shares approve's 10 writes a minute;
+3. reads the issue **with the person's token** (`GET /repos/{owner}/{repo}/issues/{n}`, which
+   answers for pull requests too): it must exist (`not_found`, also when the repository's issues
+   are off) and be open (`closed`); a locked one needs `canWrite` (`no_permission`);
+4. posts `POST /repos/{owner}/{repo}/issues/{n}/comments`; GitHub's 403 (the person may not
+   comment, or the sign-in App lacks _Issues_ write) is `no_permission`, anything else but 201 is
+   `github`;
+5. writes the audit row (`comment`, `issue/<n>:<body>`) and the log line, and tells the route's
+   `notify`.
+
+The person's push permission isn't required: anyone GitHub lets comment may. Whoever reads the
+answer (a board, an agent) sees on GitHub who wrote it.
+
 ## 8. Phases and tests
 
 | Phase           | Contents                                                                                                                |
@@ -260,7 +290,8 @@ Whether anyone is told of approvals is an app setting (section 9).
 | 1. Sign-in      | `user-auth` config, the key file, the tables, `start`, the callback, `me`, `signout`, refresh, the client library, docs |
 | 2. Approve      | the `approve` action with its checks and audit                                                                          |
 | 3. The fallback | external sign-in with the pending link and confirmation, if the live tests show a client needs it (Telegram Web does)   |
-| later           | more actions on request (request changes, comment)                                                                      |
+| Comment         | the `comment` action with an allowlist of texts (`user-auth.comments`), approve's checks where they apply               |
+| later           | more actions on request (request changes)                                                                               |
 
 **Tests** use a fake GitHub (a local HTTP server) that checks PKCE S256 against the verifier,
 rotates refresh tokens and refuses a reused one, serves `/user`, pull requests and permissions,
@@ -294,7 +325,9 @@ From the owner's review (December 2026):
 2. **Telling someone of an action:** an app setting, off by default: the `github-user` route's
    `notify`, `"owner"` or a chat id (built in phase 2). `"session"` is left for later: the session
    has no event for it yet. The audit table is kept either way.
-3. **Actions:** Approve alone first; Request changes and Comment later, on request.
+3. **Actions:** Approve alone first; Request changes and Comment later, on request. Comment came
+   with [#668](https://github.com/zmij/teleclaude/issues/668), limited to the texts the owner
+   lists (`user-auth.comments`).
 4. **The GitHub App:** one per bot, shared by its apps. For tcldbot it is "teleclaude github app",
    with the callback `https://wip.bandf.team/tlc/board/_tc/github/callback`.
 5. **The fallback:** build the in-webview flow first; decide on the system-browser fallback after
@@ -311,4 +344,10 @@ refusal: `not_allowed`, `not_signed_in`, `expired`, `rate_limited`, `not_found`,
 client library, and the route's `notify` (`"owner"` or a chat id). No schema change: phase 1's
 `github_actions` table holds the audit.
 
-Not yet: sandboxed apps, the fallback, other actions, `notify: "session"`.
+Built with [#668](https://github.com/zmij/teleclaude/issues/668): `POST issues/<n>/comments` with
+the checks of section 7 (`not_allowed`, `body_not_allowed`, `not_signed_in`, `expired`,
+`rate_limited`, `not_found`, `closed`, `no_permission`, `github`), `user-auth.comments`, and
+`.comment(n, body)` in the client library. No schema change: `github_actions` holds its rows too.
+
+Not yet: sandboxed apps, the fallback, request changes, comments of the page's own text,
+`notify: "session"`.
