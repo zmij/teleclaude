@@ -858,6 +858,10 @@ telegram:
             client-id: Iv23li0123456789abcd # optional, with client-secret-file: people may sign in through this App (user-auth)
             client-secret-file: ~/.config/teleclaude/my-app-secret # chmod 600
             webhook-secret-file: ~/.config/teleclaude/my-app.webhook-secret # optional: its webhook secret (chmod 600), which deliveries on its own path, <base-path>/webhooks/github/my-app, are verified with; default <key without .pem>.webhook-secret beside its key, when there is one
+          - name: sign-in # a sign-in-only App: no key, so people sign in through it and it never mints an installation token (github_token, git-credential and github routes skip it; naming it is refused)
+            client-id: Iv23liabcdef012345678 # required without key, with client-secret-file
+            client-secret-file: ~/.config/teleclaude/sign-in-secret # chmod 600
+            # app-id: 654321 # optional without key
         token-file: ~/.config/teleclaude/github-token # optional: a token of your own, for a bot without Apps (or where none is installed): at most one of token-file (chmod 600), token-env: NAME or token-command: [/path/to/program, args...] (no shell); sessions get it as it is. /github_token (or teleclaude github-app token) sends the owner a one-time private link to enter it, and sets token-file itself
         token-ttl-minutes: 50 # optional, with token-command: how long its token is kept; default 50
         repos: [owner/repo] # optional: the only repositories apps may read and sessions get tokens for (default none)
@@ -876,6 +880,18 @@ A caller chooses the App: `github_token` takes `app`, `teleclaude git-credential
 `teleclaude github-token` take `--app`, and a page's `signIn({githubApp})` names the App people sign
 in through. A caller that names none gets the first of the bot's Apps installed on the repository
 (for sign-in: the bot's only App with a `client-id`; with several, the page must name one).
+
+An entry without `key` is a **sign-in-only App**: it needs `client-id` and `client-secret-file`
+(an entry with neither those nor `key` is refused, saying so), and `app-id` is optional. People
+sign in through it; it never mints an installation token, so `github_token`,
+`teleclaude git-credential`, `teleclaude github-token` and the `github` routes skip it when they
+choose the App, and naming it (`app`, `--app`, a role's `github-app`) is refused with that reason.
+Status and doctor list it as sign-in only. An organisation may want this because an App's private
+key lets whoever holds it mint installation tokens with every permission the App has, while a
+client secret only lets people sign in as themselves. `/github_app` always saves a key: to make
+such an App sign-in only, remove `key` from its entry, delete the `.pem` file and the key on the
+App's settings page on GitHub, and reload the config. See
+[the GitHub extension](../extensions/github/README.md#sign-in-only-apps).
 
 Creating an App from teleclaude (`/github_app`, the `github_app_create` tool or
 `teleclaude github-app create`; see [the GitHub extension](../extensions/github/README.md#creating-an-app))

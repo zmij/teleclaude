@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeGithub } from "../../test/fixtures/fake-github.js";
-import type { GithubUserAuthConfig } from "./access.js";
+import { type GithubUserAuthConfig, parseGithubAccess } from "./access.js";
 import { GITHUB_USERS_SCHEMA, GithubUserStore } from "./user-store.js";
 import { GithubUsers, REFRESH_AHEAD_MS, SIGN_IN_TTL_MS } from "./users.js";
 
@@ -339,6 +339,59 @@ describe("GitHub sign-in", () => {
     expect(store.githubUsers.get(PERSON)?.githubApp).toBe("other");
     expect(await service.signOut(PERSON)).toBe(true);
     expect(urls).toContain("https://api.github.com/applications/Iv23liOTHEROTHER/grant");
+  });
+
+  it("signs a person in through a sign-in-only App (no key, no app-id), as the config gives it", async () => {
+    const access = parseGithubAccess(
+      {
+        apps: [
+          {
+            name: "envoy",
+            "client-id": "Iv23liENVOYFAKE0",
+            "client-secret-file": path.join(root, "secret"),
+          },
+        ],
+        "user-auth": { "key-file": path.join(root, "keys", "github-user-key") },
+      },
+      "config: test",
+      (file) => file,
+    );
+    const config = access.userAuth;
+    if (config === undefined) {
+      throw new Error("no user-auth");
+    }
+    const service = new GithubUsers({
+      config,
+      store: store.githubUsers,
+      fetch: github.fetch,
+      now: () => clock.now,
+    });
+    const chosen = service.signInApp();
+    if (!("app" in chosen)) {
+      throw new Error(chosen.reason);
+    }
+    expect(chosen.app.name).toBe("envoy");
+    const { url } = service.start({
+      userId: PERSON,
+      app: "board",
+      githubApp: chosen.app,
+      sessionHash: SESSION,
+      redirectUri: REDIRECT,
+      returnTo: "/tlc/board/",
+    });
+    expect(new URL(url).searchParams.get("client_id")).toBe("Iv23liENVOYFAKE0");
+    const back = github.authorize(url, 7001);
+    expect(
+      await service.finish({
+        state: back.state,
+        code: back.code,
+        userId: PERSON,
+        app: "board",
+        sessionHash: SESSION,
+      }),
+    ).toMatchObject({ ok: true, login: "octo7001" });
+    expect(store.githubUsers.get(PERSON)?.githubApp).toBe("envoy");
+    expect((await service.me(PERSON, "zmij/teleclaude")).signedIn).toBe(true);
   });
 
   it("answers canWrite from the person's own permission, and caches it for a while", async () => {

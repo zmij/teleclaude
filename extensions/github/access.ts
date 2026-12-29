@@ -20,15 +20,17 @@ export type GithubTokenSource =
 /**
  * One GitHub App bound to the bot (an entry of `apps`). The extension mints
  * its installation tokens itself from the key; people sign in through it when
- * it has a client id and secret.
+ * it has a client id and secret. One without a key is sign-in only
+ * ({@link canMintTokens}): people sign in through it, and it mints no
+ * installation token.
  */
 export interface GithubAppConfig {
   /** The name a caller picks it by: lower-case, unique within the bot. */
   name: string;
-  /** The App's numeric id. */
-  appId: string;
-  /** Its private key's file (a PEM only its owner may read). */
-  keyFile: string;
+  /** The App's numeric id; optional on a sign-in-only App, which never signs a JWT. */
+  appId?: string;
+  /** Its private key's file (a PEM only its owner may read); none on a sign-in-only App. */
+  keyFile?: string;
   /** Its client id, for people's sign-in (public; it is in every sign-in URL). */
   clientId?: string;
   /** A file holding its client secret (mode 600), for people's sign-in. */
@@ -39,6 +41,19 @@ export interface GithubAppConfig {
    * next to its key (`.pem`) is used when there is one, as the creation flow writes it.
    */
   webhookSecretFile?: string;
+}
+
+/** An App with a private key: the extension mints its installation tokens. */
+export type GithubTokenApp = GithubAppConfig & { appId: string; keyFile: string };
+
+/** Whether an App can mint installation tokens: it has a key (and an id). Else it is sign-in only. */
+export function canMintTokens(app: GithubAppConfig): app is GithubTokenApp {
+  return app.keyFile !== undefined && app.appId !== undefined;
+}
+
+/** Why a sign-in-only App gives no token, for refusals naming it. */
+export function signInOnly(name: string): string {
+  return `the GitHub App ${name} is sign-in only (its entry in extensions.github.apps has no key): people sign in through it, and it mints no installation tokens`;
 }
 
 export interface GithubAccessConfig {
@@ -113,7 +128,7 @@ export const NO_GITHUB_ACCESS =
 
 /** Whether the access gives the extension a way to GitHub: a token source or an App. */
 export function hasGithubAccess(access: GithubAccessConfig | undefined): boolean {
-  return access !== undefined && (access.token !== undefined || access.apps.length > 0);
+  return access !== undefined && (access.token !== undefined || access.apps.some(canMintTokens));
 }
 
 /** owner/name, as GitHub allows them. */
@@ -166,7 +181,7 @@ export function parseGithubAccess(
   for (const key of Object.keys(map)) {
     if (key === "app") {
       throw new Error(
-        `${where}.app: the bot's GitHub Apps are listed in ${where}.apps ({name, app-id, key} each)`,
+        `${where}.app: the bot's GitHub Apps are listed in ${where}.apps ({name, app-id, key} each, or {name, client-id, client-secret-file} for a sign-in-only App)`,
       );
     }
     if (!KEYS.includes(key)) {
@@ -254,6 +269,8 @@ export function parseGithubAccess(
 /**
  * `apps`: the GitHub Apps bound to the bot, a list of `{name, app-id, key}`,
  * each with `client-id` and `client-secret-file` when people sign in through it.
+ * An entry without `key` is a sign-in-only App: it needs `client-id` and
+ * `client-secret-file`, and `app-id` is optional.
  */
 function parseApps(
   value: unknown,
@@ -283,7 +300,9 @@ function parseApp(
   resolvePath: (file: string, where: string) => string,
 ): GithubAppConfig {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${where} must be a map with name, app-id and key`);
+    throw new Error(
+      `${where} must be a map with name, app-id and key (or name, client-id and client-secret-file for a sign-in-only App)`,
+    );
   }
   const map = value as Record<string, unknown>;
   for (const key of Object.keys(map)) {
@@ -296,25 +315,35 @@ function parseApp(
     throw new Error(`${where}.name must name the App (lower-case letters, digits and -)`);
   }
   const at = `${where} (${name})`;
+  const signIn = parseClient(map, at, resolvePath);
+  const key = map.key;
+  const hasKey = key !== undefined && key !== null;
+  // No key: a sign-in-only App (people sign in through it; it mints no installation token).
+  if (!hasKey && signIn.clientId === undefined) {
+    throw new Error(
+      `${at}: give key (the App's private key, .pem) for installation tokens, or client-id and client-secret-file for a sign-in-only App`,
+    );
+  }
   const id = map["app-id"];
   const appId = typeof id === "number" ? String(id) : id;
-  if (typeof appId !== "string" || !/^[1-9][0-9]{0,15}$/.test(appId)) {
+  if (
+    (hasKey || (id !== undefined && id !== null)) &&
+    (typeof appId !== "string" || !/^[1-9][0-9]{0,15}$/.test(appId))
+  ) {
     throw new Error(`${at}.app-id must be the App's numeric id (on its settings page)`);
   }
-  const key = map.key;
-  if (typeof key !== "string" || key.trim() === "") {
+  if (hasKey && (typeof key !== "string" || key.trim() === "")) {
     throw new Error(`${at}.key must be the path of the App's private key (.pem)`);
   }
-  const keyFile = resolvePath(key.trim(), `${at}.key`);
-  const signIn = parseClient(map, at, resolvePath);
+  const keyFile = typeof key === "string" ? resolvePath(key.trim(), `${at}.key`) : undefined;
   const hook = map["webhook-secret-file"];
   if (hook !== undefined && hook !== null && (typeof hook !== "string" || hook.trim() === "")) {
     throw new Error(`${at}.webhook-secret-file must be the path of a file`);
   }
   return {
     name,
-    appId,
-    keyFile,
+    ...(typeof appId === "string" && { appId }),
+    ...(keyFile !== undefined && { keyFile }),
     ...signIn,
     ...(typeof hook === "string" && {
       webhookSecretFile: resolvePath(hook.trim(), `${at}.webhook-secret-file`),

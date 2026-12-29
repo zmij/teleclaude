@@ -16,6 +16,10 @@
  *   Apps is installed on, the bot's configured token, saying so; never for a
  *   sandbox session, which acts only as an App.
  *
+ * A sign-in-only App (an entry of `apps` without `key`) is never chosen: it
+ * has no key to mint with. Naming it, as a caller or a role's `github-app`,
+ * is refused with that reason.
+ *
  * Only the repositories the bot is configured for (`extensions.github.repos`)
  * get a token. Tokens are minted once and handed out until shortly before they
  * expire.
@@ -26,10 +30,13 @@ import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { Secret } from "../../src/shared/config.js";
 import {
+  canMintTokens,
   GITHUB_REPO,
   type GithubAppConfig,
+  type GithubTokenApp,
   type GithubTokenSource,
   NO_GITHUB_ACCESS,
+  signInOnly,
 } from "./access.js";
 import { GITHUB_API } from "./proxy.js";
 
@@ -161,9 +168,14 @@ export class SessionTokens {
     this.#gaps.clear();
   }
 
+  /** The Apps that mint installation tokens: those with a key (sign-in-only Apps never do). */
+  get #tokenApps(): GithubTokenApp[] {
+    return this.#deps.apps.filter(canMintTokens);
+  }
+
   /** Whether sessions get App tokens (else the bot's own, when it has one). */
   get usesApps(): boolean {
-    return this.#deps.apps.length > 0;
+    return this.#tokenApps.length > 0;
   }
 
   /** Whether there is any way to GitHub: an App, or a configured token source. */
@@ -173,18 +185,24 @@ export class SessionTokens {
 
   /** A status line: whom the sessions act as on GitHub. */
   describe(): string {
+    const keyless = this.#deps.apps.filter((app) => !canMintTokens(app)).map((app) => app.name);
+    const signIn =
+      keyless.length === 0
+        ? ""
+        : `; sign-in only (no key, never used for tokens): ${keyless.join(", ")}`;
     if (!this.hasAccess) {
-      return `on, but ${NO_GITHUB_ACCESS}; sessions get no GitHub token until then`;
+      return `on, but ${NO_GITHUB_ACCESS}; sessions get no GitHub token until then${signIn}`;
     }
-    if (this.usesApps) {
-      const names = this.#deps.apps.map((app) => app.name).join(", ");
-      const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}`;
+    const apps = this.#tokenApps;
+    if (apps.length > 0) {
+      const names = apps.map((app) => app.name).join(", ");
+      const line = `sessions get GitHub App installation tokens (github_token, teleclaude git-credential) and act as the App on GitHub: ${names}${signIn}`;
       const uncovered = this.#deps.repos.filter((repo) => this.#uncovered.has(repo));
       // With several Apps, each one's own gaps: a repository another App covers still lacks it.
       const gaps =
-        this.#deps.apps.length < 2
+        apps.length < 2
           ? ""
-          : this.#deps.apps
+          : apps
               .map((app) => [app.name, this.gaps(app.name)] as const)
               .filter(([, repos]) => repos.length > 0)
               .map(([name, repos]) => `; ${name} isn't installed on ${repos.join(", ")}`)
@@ -198,7 +216,7 @@ export class SessionTokens {
           : `sessions get ${configuredToken(this.#deps.ownSource)} there`
       }`;
     }
-    return `sessions get ${configuredToken(this.#deps.ownSource)} as it is (github_token, teleclaude git-credential): they act on GitHub as whoever it belongs to`;
+    return `sessions get ${configuredToken(this.#deps.ownSource)} as it is (github_token, teleclaude git-credential): they act on GitHub as whoever it belongs to${signIn}`;
   }
 
   /** The configured token, as a session's answer carries it. */
@@ -238,16 +256,21 @@ export class SessionTokens {
           : `a sandbox session acts as its roles' GitHub App (${[...new Set(roleApps.map((bound) => bound.app))].join(", ")}), never another`,
       );
     }
-    const apps = this.#deps.apps;
+    // A sign-in-only App named is refused for what it is, not as unknown.
+    const keyless = app === undefined ? undefined : this.#deps.apps.find((a) => a.name === app);
+    if (keyless !== undefined && !canMintTokens(keyless)) {
+      throw new TokenRefusal(signInOnly(keyless.name));
+    }
+    const apps = this.#tokenApps;
     if (apps.length === 0) {
       if (sandbox) {
         throw new TokenRefusal(
-          "this bot has no GitHub App, and a sandbox session gets no configured token: add an App (/github_app) and bind it to one of its roles",
+          "this bot has no GitHub App with a key, and a sandbox session gets no configured token: add an App (/github_app) and bind it to one of its roles",
         );
       }
       if (app !== undefined) {
         throw new TokenRefusal(
-          `this bot has no GitHub App: sessions get ${configuredToken(this.#deps.ownSource)} (leave app out)`,
+          `this bot has no GitHub App ${app}: sessions get ${configuredToken(this.#deps.ownSource)} (leave app out)`,
         );
       }
       const own = await this.#deps.ownToken?.();
@@ -259,7 +282,7 @@ export class SessionTokens {
         as: this.#configured(),
         why: "the bot has no GitHub App",
         ...(roleApps.length > 0 && {
-          note: `your roles name a GitHub App (${roleApps.map((bound) => `${bound.role}: ${bound.app}`).join(", ")}), but the bot has none: this is ${configuredToken(this.#deps.ownSource)}`,
+          note: `your roles name a GitHub App (${roleApps.map((bound) => `${bound.role}: ${bound.app}`).join(", ")}), but the bot has none that mints tokens: this is ${configuredToken(this.#deps.ownSource)}`,
         }),
       };
     }
@@ -289,7 +312,12 @@ export class SessionTokens {
     for (const bound of roleApps) {
       const candidate = apps.find((entry) => entry.name === bound.app);
       if (candidate === undefined) {
-        missed.push(`role ${bound.role}'s App ${bound.app} isn't one of the bot's Apps`);
+        const known = this.#deps.apps.some((entry) => entry.name === bound.app);
+        missed.push(
+          known
+            ? `role ${bound.role}'s App ${bound.app} is sign-in only (no key): it mints no installation tokens`
+            : `role ${bound.role}'s App ${bound.app} isn't one of the bot's Apps`,
+        );
         continue;
       }
       const installation = await this.#installation(candidate, lower);
@@ -359,7 +387,7 @@ export class SessionTokens {
     for (const repo of this.#deps.repos) {
       try {
         let covered = false;
-        for (const app of this.#deps.apps) {
+        for (const app of this.#tokenApps) {
           const gaps = this.#gaps.get(app.name) ?? new Set<string>();
           this.#gaps.set(app.name, gaps);
           if ((await this.#installation(app, repo)) !== undefined) {
@@ -400,7 +428,7 @@ export class SessionTokens {
   }
 
   /** Where `app` is installed for `repo`; undefined where it isn't. */
-  async #installation(app: GithubAppConfig, repo: string): Promise<Installation | undefined> {
+  async #installation(app: GithubTokenApp, repo: string): Promise<Installation | undefined> {
     const key = `${app.name} ${repo}`;
     const known = this.#installations.get(key);
     if (known !== undefined && this.#now() - known.at < INSTALLATION_MS) {
@@ -417,11 +445,7 @@ export class SessionTokens {
     return looking;
   }
 
-  async #lookUp(
-    app: GithubAppConfig,
-    repo: string,
-    key: string,
-  ): Promise<Installation | undefined> {
+  async #lookUp(app: GithubTokenApp, repo: string, key: string): Promise<Installation | undefined> {
     // Not installed is never remembered: an App installed a minute ago works at once.
     const answer = await this.#call(app, `/repos/${repo}/installation`, undefined, repo);
     if (answer === undefined) {
@@ -442,7 +466,7 @@ export class SessionTokens {
   }
 
   async #mint(
-    app: GithubAppConfig,
+    app: GithubTokenApp,
     installation: Installation,
     repo: string,
   ): Promise<SessionToken> {
@@ -521,7 +545,7 @@ export class SessionTokens {
    * lookup. Errors name the App and the status, never the key or a token.
    */
   async #call(
-    app: GithubAppConfig,
+    app: GithubTokenApp,
     path: string,
     method: "POST" | undefined,
     repo?: string,
@@ -567,7 +591,7 @@ export class SessionTokens {
     }
   }
 
-  async #key(app: GithubAppConfig): Promise<KeyObject> {
+  async #key(app: GithubTokenApp): Promise<KeyObject> {
     const known = this.#keys.get(app.keyFile);
     if (known !== undefined) {
       return known;

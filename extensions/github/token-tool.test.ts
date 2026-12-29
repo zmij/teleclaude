@@ -411,6 +411,61 @@ describe("github_token, through the extension host", () => {
     });
   });
 
+  describe("with a sign-in-only App (no key)", () => {
+    /** People sign in through it; it has no key, so it never mints a token. */
+    const ENVOY = {
+      name: "envoy",
+      "client-id": "Iv23liENVOYFAKE0",
+      "client-secret-file": "/k/envoy-secret",
+    };
+
+    it("never gives its token: the default skips it, naming it is refused, reads use the other", async () => {
+      const { host, handle, requests } = await start({
+        apps: [ENVOY, SLAVE],
+        repos: ["zmij/teleclaude"],
+      });
+      const given = await host.callTool("github_token", { repo: "zmij/teleclaude" }, CALLER);
+      expect(given.data).toMatchObject({ as: { app: "slave" } });
+      const named = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude", app: "envoy" },
+        { ...CALLER, owner: true },
+      );
+      expect(named).toMatchObject({ error: true });
+      expect(named.text).toMatch(/envoy is sign-in only/);
+      const read = await handle.proxy?.get("zmij/teleclaude", [], new URLSearchParams());
+      expect(read?.status).toBe(200);
+      // Every JWT sent to GitHub is the App with a key's.
+      const signed = requests.map((request) => jwtApp(request.auth)).filter(Boolean);
+      expect(signed.length).toBeGreaterThan(0);
+      expect(new Set(signed)).toEqual(new Set([SLAVE["app-id"]]));
+      // Status (and doctor) describe it as sign-in only, and the extension is healthy.
+      expect(host.describe().join("\n")).toMatch(
+        /act as the App on GitHub: slave; sign-in only \(no key, never used for tokens\): envoy/,
+      );
+      expect(host.health()).toEqual([{ extension: "github", ok: true, message: "on" }]);
+    });
+
+    it("alone gives no GitHub access: status says so, and a role bound to it gets no token", async () => {
+      const { host, requests } = await start(
+        { apps: [ENVOY], repos: ["zmij/teleclaude"] },
+        { roles: [{ name: "dev", settings: false, githubApp: "envoy" }] },
+      );
+      expect(host.describe().join("\n")).toMatch(
+        /no GitHub access yet.*; sign-in only \(no key, never used for tokens\): envoy/,
+      );
+      expect(host.health()).toEqual([{ extension: "github", ok: true, message: "on" }]);
+      const answer = await host.callTool(
+        "github_token",
+        { repo: "zmij/teleclaude" },
+        { ...CALLER, roles: ["dev"] },
+      );
+      expect(answer).toMatchObject({ error: true });
+      expect(answer.text).toMatch(/no GitHub access yet/);
+      expect(requests).toEqual([]);
+    });
+  });
+
   it("reads for app routes with the App's token when the bot has no token source", async () => {
     const { handle, requests } = await start({ apps: [SLAVE], repos: ["zmij/teleclaude"] });
     const answer = await handle.proxy?.get("zmij/teleclaude", [], new URLSearchParams());

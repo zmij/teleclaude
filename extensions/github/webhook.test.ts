@@ -634,4 +634,24 @@ describe("GitHub Apps' own hook paths", () => {
     ]);
     expect((await post("/webhooks/github/third", third)).status).toBe(202);
   });
+
+  it("takes a sign-in-only App (no key, no app-id) by its webhook-secret-file alone", async () => {
+    const { webhook, post } = await make();
+    const envoy = "the-sign-in-only-apps-webhook-secret";
+    await writeFile(path.join(dir, "envoy.webhook-secret"), envoy, { mode: 0o600 });
+    await webhook.update({ secretFile: path.join(dir, "first.webhook-secret") }, [
+      // No key to look beside, no id to compare: only its own secret file.
+      { name: "keyless", clientId: "Iv23liKEYLESS000", clientSecretFile: "/k/keyless" },
+      {
+        name: "envoy",
+        clientId: "Iv23liENVOYFAKE0",
+        clientSecretFile: "/k/envoy-secret",
+        webhookSecretFile: path.join(dir, "envoy.webhook-secret"),
+      },
+    ]);
+    expect((await post("/webhooks/github/envoy", envoy, { targetId: "999" })).status).toBe(202);
+    expect((await post("/webhooks/github/envoy", FORGED)).status).toBe(401);
+    // One without a secret of its own: its path refuses deliveries, as any such App's.
+    expect((await post("/webhooks/github/keyless", envoy)).status).toBe(403);
+  });
 });

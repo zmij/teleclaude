@@ -11,7 +11,8 @@ Its commands are listed in [GitHub commands](../../docs/github-commands.md).
 Everything is per bot:
 
 - `extensions.github`, in the private config file only: the bot's GitHub Apps (`apps`, a list of
-  `{name, app-id, key, client-id?, client-secret-file?, webhook-secret-file?}`, the one place an App is described), a
+  `{name, app-id, key, client-id?, client-secret-file?, webhook-secret-file?}`, the one place an App is described;
+  an entry without `key` is a [sign-in-only App](#sign-in-only-apps)), a
   token of the owner's choosing for a bot without Apps (`token-env`, `token-file` or
   `token-command`), `repos`, `user-auth` (`key-file`, `actions` and `comments`), and `slug` (the triage
   helper's `model` for an issue branch's slug, or `false`). It was the bot's `github:`,
@@ -146,6 +147,36 @@ How the extension ties bots to GitHub Apps, and whom the sessions act as on GitH
 - **Sign-in** for people (the board, the Approve button) uses the App the page names, among the
   bot's Apps with a client id. A link remembers its App, so refreshes and sign-out use the same
   one. The board app is an optional example; a user may build an app of their own instead.
+
+### Sign-in-only Apps
+
+An entry of `apps` without `key` is a sign-in-only App: it has `client-id` and
+`client-secret-file`, and `app-id` is optional (sign-in uses only the client id and secret).
+People sign in through it as through any App with a client id (user-to-server tokens), and the
+extension never mints an installation token with it, since it has no key to sign with:
+
+- `github_token`, `teleclaude git-credential` and `teleclaude github-token`, the `github` routes'
+  reads and the installation lookups for status skip it. The bot's default App for a repository is
+  the first of its Apps _with a key_ installed there.
+- Naming it is refused with that reason: a caller's `app`, and a role's `github-app` (the session
+  then falls through to the bot's default App, with a note; a sandbox is refused). `github_app_bind`
+  refuses to bind it to a role, and `github_app_bindings` marks a role already bound to it. The
+  config itself doesn't refuse a role naming it: roles are the core's, read apart from this section.
+- Alone, it gives the bot no GitHub access (`hasGithubAccess`): sessions get the configured token
+  if there is one, else the "no GitHub access yet" refusal.
+- Status and doctor list it as "sign-in only (no key, never used for tokens)"; it is no failure.
+- Its own webhook path takes its `webhook-secret-file` (there is no key to find
+  `.webhook-secret` beside); without `app-id`, the delivery's App id isn't compared.
+
+An entry with neither `key` nor `client-id` and `client-secret-file` is a config error that says
+so. Why keep an App keyless: its private key lets whoever holds it mint installation tokens with
+every permission the App has on every installation, where a client secret only lets people sign
+in as themselves (their own permissions). An organisation can then let a bot sign people in
+through an App with wide permissions without handing it that power.
+
+`/github_app` and `github_app_use` always save a key. To make such an App sign-in only, remove
+`key` (and, if you like, `app-id`) from its entry, delete the `.pem` file, and delete the key on
+the App's settings page on GitHub (Private keys), then reload the config.
 
 ### Creating an App
 

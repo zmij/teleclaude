@@ -16,6 +16,12 @@ const TOKEN = "111111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const T = Date.parse("2026-12-15T10:20:30Z");
 const FIRST = { name: "first", "app-id": 41, key: "/k/first.pem" };
 const SECOND = { name: "second", "app-id": 42, key: "/k/second.pem" };
+/** A sign-in-only App: no key, so no session ever acts as it. */
+const ENVOY = {
+  name: "envoy",
+  "client-id": "Iv23liENVOYFAKE0",
+  "client-secret-file": "/k/envoy-secret",
+};
 
 /** A session holding a role with `settings: true`, and one without. */
 const ADMIN: Caller = {
@@ -89,7 +95,7 @@ roles:
     await rm(dir, { recursive: true, force: true });
   });
 
-  async function start(options: { editable?: boolean } = {}) {
+  async function start(options: { editable?: boolean; apps?: unknown[] } = {}) {
     const events = new Logger({ level: "warn", sinks: [] });
     const router = new EventRouter({
       store: store.watch,
@@ -111,7 +117,7 @@ roles:
       sections: [
         {
           name: "github",
-          value: { access: { apps: [FIRST, SECOND], repos: ["zmij/one"] } },
+          value: { access: { apps: options.apps ?? [FIRST, SECOND], repos: ["zmij/one"] } },
           where: "telegram.alpha_bot.extensions.github",
         },
       ],
@@ -225,6 +231,24 @@ roles:
     expect(invalid).toMatchObject({ error: true, text: expect.stringMatching(/^Not written: /) });
     expect(await settingsText()).toBe(before);
     expect(reloads).toBe(0);
+  });
+
+  it("refuses binding a sign-in-only App to a role, and marks it in the list", async () => {
+    roles = [...roles, { name: "reviewer", settings: false, githubApp: "envoy" }];
+    const host = await start({ apps: [FIRST, ENVOY] });
+    const before = await settingsText();
+    const answer = await host.callTool("github_app_bind", { role: "dev", app: "envoy" }, ADMIN);
+    expect(answer).toMatchObject({
+      error: true,
+      text: expect.stringMatching(/envoy is sign-in only .*a role acts as an App with a key/),
+    });
+    expect(await settingsText()).toBe(before);
+    expect(reloads).toBe(0);
+    const list = await host.callTool("github_app_bindings", {}, ADMIN);
+    expect(list.text).toMatch(/Sign-in only .*: envoy\./);
+    expect(list.text).toMatch(
+      /reviewer → envoy \(sign-in only: its sessions get no token from it!\)/,
+    );
   });
 
   it("unbinds a role's App", async () => {
