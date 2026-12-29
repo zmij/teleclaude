@@ -194,6 +194,39 @@ function styleTelegramLogin() {
   (document.head || document.documentElement).prepend(style);
 }
 
+/** The parts of a location's fragment (after "#", split at "&"). */
+function hashParts(hash) {
+  return String(hash || "").replace(/^#/, "").split("&").filter((part) => part !== "");
+}
+
+/**
+ * Why the last "Log In with Telegram" was refused, when the switchboard sent
+ * the page back with telegram=failed:<code> in its fragment (an app's own
+ * sign-in page): denied, expired, browser or failed. Read once, at load; that
+ * part of the fragment then leaves the address (history.replaceState), the
+ * rest of it stays.
+ */
+function takeTelegramFailure() {
+  if (typeof location === "undefined") return undefined;
+  const parts = hashParts(location.hash);
+  const failed = parts.map((part) => /^telegram=failed:([a-z]+)$/.exec(part)).find(Boolean);
+  if (!failed) return undefined;
+  const rest = parts.filter((part) => !part.startsWith("telegram=failed:"));
+  if (typeof history !== "undefined" && history.replaceState) {
+    try {
+      history.replaceState(history.state, "", location.pathname + (location.search || "") + (rest.length ? "#" + rest.join("&") : ""));
+    } catch {}
+  }
+  return failed[1];
+}
+const telegramFailure = takeTelegramFailure();
+
+/** This page as a sign-in's place to come back to: its path and fragment (without a sign-in failure). */
+function thisPage() {
+  const rest = hashParts(location.hash).filter((part) => !part.startsWith("telegram=failed:"));
+  return location.pathname + (rest.length ? "#" + rest.join("&") : "");
+}
+
 /** Hears popup sign-ins to this page's app (any window of it); returns a function that stops. */
 function hearSignIns(app, callback) {
   if (typeof BroadcastChannel !== "function") return () => {};
@@ -206,6 +239,12 @@ function hearSignIns(app, callback) {
 }
 
 export const signIn = {
+  /**
+   * Why the last redirect sign-in was refused, read from the address at load
+   * (telegram=failed:<code>): denied, expired, browser or failed; undefined
+   * when it wasn't.
+   */
+  lastError: telegramFailure,
   /** How a person may sign in here: { telegram: boolean }. */
   async methods() {
     const info = await signInMethods();
@@ -213,16 +252,17 @@ export const signIn = {
   },
   /**
    * Starts "Log In with Telegram". By default the page goes to Telegram and
-   * comes back to returnTo (default: this page) signed in; the promise never
-   * settles. With popup: true it opens a window instead and resolves with the
-   * person (as whoami says) once they signed in there, or rejects with an
-   * AppError (unauthorized: refused; timeout: never came back). A blocked
-   * popup, or a sandboxed app, falls back to the redirect.
+   * comes back to returnTo (default: this page, its fragment too) signed in;
+   * the promise never settles. With popup: true it opens a window instead and
+   * resolves with the person (as whoami says) once they signed in there, or
+   * rejects with an AppError (unauthorized: refused, with reason denied,
+   * expired, browser or failed; timeout: never came back). A blocked popup,
+   * or a sandboxed app, falls back to the redirect.
    */
   async telegram(options = {}) {
     const info = await signInMethods();
     if (!info.telegram) throw new AppError("unavailable", 404, "Log In with Telegram isn't offered here");
-    const url = info.telegram.start + "&return=" + encodeURIComponent(options.returnTo || location.pathname);
+    const url = info.telegram.start + "&return=" + encodeURIComponent(options.returnTo || thisPage());
     const popup = options.popup === true && info.telegram.popup && typeof BroadcastChannel === "function";
     if (!popup) {
       location.assign(url);
@@ -237,7 +277,9 @@ export const signIn = {
         if (data.ok) {
           request(info.mount + "_tc/whoami").then((who) => resolve(who.user), reject);
         } else {
-          reject(new AppError("unauthorized", 401, data.message || "the sign-in was refused"));
+          const refused = new AppError("unauthorized", 401, data.message || "the sign-in was refused");
+          refused.reason = data.code || "failed";
+          reject(refused);
         }
       });
       const opened = window.open(url + "&popup=1", "tc-sign-in", "popup,width=520,height=680");
@@ -249,8 +291,9 @@ export const signIn = {
     });
   },
   /**
-   * Calls back with { ok, message? } whenever a popup sign-in to this page's
-   * app ends, in any of its windows; resolves to a function that stops.
+   * Calls back with { ok, code?, message? } whenever a popup sign-in to this
+   * page's app ends, in any of its windows (code: why it was refused, as
+   * lastError); resolves to a function that stops.
    */
   async onSignIn(callback) {
     const info = await signInMethods();
@@ -1308,6 +1351,8 @@ export declare class AppError extends Error {
   readonly retryAfter?: number;
   /** What a model route answered with an error status (its own body, when not an error object). */
   readonly body?: unknown;
+  /** Why a popup sign-in was refused (signIn.telegram): as SignIn.lastError. */
+  readonly reason?: TelegramSignInFailure;
 }
 
 export interface TeleclaudeApp extends AppContext {
@@ -1502,20 +1547,36 @@ export interface GithubSignIn {
 export interface SignInOptions {
   /** Open Telegram in a popup and resolve with the person, instead of leaving the page. */
   popup?: boolean;
-  /** A page of the app to come back to (a path under its mount); default: this page. */
+  /** A page of the app to come back to (a path under its mount, may have a #fragment); default: this page and its fragment. */
   returnTo?: string;
 }
 
+/**
+ * Why "Log In with Telegram" was refused: denied (no access to the app),
+ * expired (unknown, used or expired sign-in), browser (started in another
+ * browser, or its cookie wasn't kept), failed (anything else).
+ */
+export type TelegramSignInFailure = "denied" | "expired" | "browser" | "failed";
+
 export interface SignIn {
+  /**
+   * Why the last redirect sign-in was refused, when the switchboard sent the
+   * page back with telegram=failed:<code> in its fragment (apps with their own
+   * sign-in page); read at load, and that part of the fragment is cleared.
+   */
+  readonly lastError?: TelegramSignInFailure;
   /** How a person may sign in here. */
   methods(): Promise<{ telegram: boolean }>;
   /**
    * Starts "Log In with Telegram": by redirect (never settles), or with popup the
-   * person once signed in; rejects with an AppError (unavailable, unauthorized, timeout).
+   * person once signed in; rejects with an AppError (unavailable; unauthorized,
+   * with its reason; timeout).
    */
   telegram(options?: SignInOptions): Promise<AppUser>;
   /** Hears popup sign-ins to this app ending, in any of its windows. */
-  onSignIn(callback: (result: { ok: boolean; message?: string }) => void): Promise<() => void>;
+  onSignIn(
+    callback: (result: { ok: boolean; code?: TelegramSignInFailure; message?: string }) => void,
+  ): Promise<() => void>;
   /**
    * The default button, in element; onSignIn defaults to reloading the page.
    * Its look has zero specificity: the page's own CSS on its classes wins.

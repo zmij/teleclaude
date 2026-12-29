@@ -319,13 +319,20 @@ const user = await signIn.telegram({ popup: true }); // { id, access, standing, 
 ```
 
 - `signIn.telegram({ returnTo })` leaves the page and comes back to `returnTo` (a path under the
-  app's mount; default the current page); the promise never settles.
+  app's mount, with a `#fragment` if you like; default the current page and its fragment, so a
+  page that routes by hash comes back to the same view); the promise never settles. A `returnTo`
+  outside the app is ignored (the app's start page instead); a fragment with anything but URL
+  characters, or over 1024 of them, is dropped.
 - `signIn.telegram({ popup: true })` opens Telegram in a window and resolves with the person once
   they signed in there (the window tells the page over a `BroadcastChannel`, then closes), or
-  rejects with an `AppError`: `unauthorized` (refused, with the reason), `timeout` (nothing back in
-  10 minutes) or `unavailable` (not offered). A blocked popup, or a sandboxed app, falls back to
-  the redirect.
-- `signIn.onSignIn(callback)` hears popup sign-ins to the app ending, in any of its windows.
+  rejects with an `AppError`: `unauthorized` (refused: the window tells the page at once and
+  closes; `error.reason` is the code, as `signIn.lastError` below, and `error.message` says why),
+  `timeout` (nothing back in 10 minutes) or `unavailable` (not offered). A blocked popup, or a
+  sandboxed app, falls back to the redirect.
+- `signIn.onSignIn(callback)` hears popup sign-ins to the app ending, in any of its windows:
+  `{ ok, code?, message? }`.
+- `signIn.lastError` is why the last redirect sign-in was refused, when the switchboard sent the
+  page back with one (apps with their own sign-in page, below), else `undefined`.
 - `signIn.telegramButton(element, { popup, returnTo, text, style, onSignIn })` is the default
   button (class `tc-telegram-login`; an error goes in the `tc-telegram-login-error` paragraph after
   it), hidden while the bot doesn't offer the login. It sets no inline styles: its default look is
@@ -353,6 +360,37 @@ the client library and calls `signIn.telegram()` from its own markup. To sign in
 launch there too, have it call `connect()` inside Telegram (it signs in with the launch data) and
 reload. `"sign-in": { "telegram": false }` keeps Log In with Telegram off for the app: no button,
 and its sign-ins are refused.
+
+A redirect sign-in that is refused comes back to the app's own page too, rather than the
+switchboard's: to the sign-in's `returnTo` (or the app's start page) with
+`telegram=failed:<code>` added to the fragment (`#view&telegram=failed:denied`). The codes:
+
+| Code      | Why                                                                                   |
+| --------- | ------------------------------------------------------------------------------------- |
+| `denied`  | The person may not open the app.                                                      |
+| `expired` | The sign-in is unknown, was already used, or took over 10 minutes.                    |
+| `browser` | It was started in another browser, or the browser didn't keep the sign-in's cookie.   |
+| `failed`  | Anything else: the person declined in Telegram, the code exchange or the token check. |
+
+The client library reads it at load as `signIn.lastError` and takes that part out of the address
+(`history.replaceState`), keeping the rest of the fragment. Only the code is in the address,
+never a message; say it in your own words:
+
+```js
+import { signIn } from "/tlc/_tc/sdk/teleclaude.js";
+
+const why = {
+  denied: "This account may not open the app. Ask the bot's owner for access.",
+  expired: "That sign-in took too long. Try again.",
+  browser: "Finish signing in in the same browser you started in.",
+  failed: "Signing in didn't work. Try again.",
+};
+if (signIn.lastError) status.textContent = why[signIn.lastError] ?? why.failed;
+```
+
+A sign-in whose flow is gone (used, or the switchboard restarted) knows its app only from the
+browser's sign-in cookie; with no cookie either, the switchboard's own page says why. Apps
+without their own sign-in page keep the switchboard's page for every refusal.
 
 **Public apps** serve every visitor without a session; one who signs in is known to the app
 (`user.id` in `whoami`). Nothing is offered by itself: call `signIn` or put the button where you
