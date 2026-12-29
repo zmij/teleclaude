@@ -860,9 +860,9 @@ stay in the switchboard, encrypted; the page only learns their login and avatar.
      for example `https://example.com/tlc/board/_tc/github/callback` (add one per app).
    - _Expire user authorization tokens_: on. _Request user authorization (OAuth) during
      installation_: off. _Enable Device Flow_: off. _Webhook_: off.
-   - _Permissions_: Repository → _Pull requests_: read and write, _Metadata_: read; for
-     `comment`, also _Issues_: read and write (comments on pull requests need _Pull requests_
-     read and write, which approve already has). Nothing else.
+   - _Permissions_: Repository → _Pull requests_: read and write, _Issues_: read and write (for
+     `comment`), _Metadata_: read. Nothing else. The `sign-in` preset asks for these; an App made
+     from it before comments existed needs _Issues_ added in its settings.
    - Install it on the repositories apps act on (only those).
 2. Generate a client secret and save it in a file (`chmod 600`), and a private key (`chmod 600`).
 3. Put the App in the bot's `extensions.github.apps`, with its `client-id` and

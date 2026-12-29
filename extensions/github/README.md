@@ -246,10 +246,10 @@ elsewhere names it with `webhook-secret-file`.
 
 - `sessions` (the default): contents, pull requests and issues read and write, metadata read.
 - `read`: read-only, for apps' `github` routes (contents, pull requests, issues, metadata).
-- `sign-in`: pull requests write and metadata read, plus the callback URL of each Mini App named
-  (`<app url>_tc/github/callback`), for people's sign-in. Commenting on issues as the person
-  (`user-auth.actions: [comment]`) also needs issues read and write, which the preset doesn't ask
-  for: add it in the App's settings on GitHub.
+- `sign-in`: pull requests and issues write and metadata read, plus the callback URL of each Mini
+  App named (`<app url>_tc/github/callback`), for people's sign-in, approving and commenting
+  (`user-auth.actions: [approve, comment]`). An App made from an older preset, without issues,
+  needs issues read and write added in its settings on GitHub before people can comment.
 
 The webhook's events are the ones its watches use (`issues`, `pull_request`, `release`), as far as
 the App's permissions allow them. The App is private (`public: false`).

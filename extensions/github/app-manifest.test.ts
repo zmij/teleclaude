@@ -72,7 +72,7 @@ describe("buildManifest", () => {
       redirectUrl: REDIRECT,
       publicUrl: "https://example.com/tlc",
     });
-    expect(manifest.default_events).toEqual(["pull_request"]);
+    expect(manifest.default_events).toEqual(["issues", "pull_request"]);
     expect(manifest.callback_urls).toBeUndefined();
   });
 

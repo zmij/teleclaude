@@ -47,8 +47,8 @@ export const PERMISSION_PRESETS: Readonly<Record<string, PermissionPreset>> = {
   },
   "sign-in": {
     description:
-      "people sign in through the App inside Mini Apps (github-user routes) and approve pull requests",
-    permissions: { pull_requests: "write", metadata: "read" },
+      "people sign in through the App inside Mini Apps (github-user routes), approve pull requests and comment",
+    permissions: { pull_requests: "write", issues: "write", metadata: "read" },
     signIn: true,
   },
 };
