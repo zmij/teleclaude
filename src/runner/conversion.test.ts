@@ -975,6 +975,56 @@ describe("Conversation", () => {
     expect(out.edits).toEqual([]);
   });
 
+  // Only tool lines are folded: questions, permission requests and the session's own text
+  // (a question asked in plain words too) always go out in full, whatever the progress mode.
+  it.each(["none", "summary", "throttled"] as const)(
+    "%s: questions, permission requests and text are never folded",
+    async (mode) => {
+      const { out, clock, conversation } = setup(mode);
+      await conversation.onOwnerMessage(owner("plan"));
+      feed(conversation, assistant(tool("Read", { file_path: "a.ts" }, "r1")));
+      feed(conversation, assistant(tool("Bash", { description: "Run tests" }, "b1")));
+      await conversation.settled();
+      const question = {
+        questions: [
+          {
+            question: "Which colour?",
+            header: "Colour",
+            multiSelect: false,
+            options: [{ label: "Red" }, { label: "Blue" }],
+          },
+        ],
+      };
+      feed(conversation, canUse("q1", "AskUserQuestion", question));
+      await conversation.settled();
+      const asked = out.sent.at(-1);
+      expect(asked?.text).toContain("Which colour?");
+      expect(asked?.buttons).toEqual([
+        [{ text: "Red", label: "ask:1:0:0" }],
+        [{ text: "Blue", label: "ask:1:0:1" }],
+      ]);
+      conversation.onButtonPress(press(asked?.id ?? 0, "ask:1:0:1"));
+      await conversation.settled();
+      feed(conversation, canUse("r2", "Bash", { command: "rm -r build", description: "Clean" }));
+      await conversation.settled();
+      const permission = out.sent.at(-1);
+      expect(permission?.text).toContain("Allow Bash?");
+      expect(permission?.buttons).toEqual([
+        [
+          { text: "✅ Allow", label: "ask:2:allow" },
+          { text: "❌ Deny", label: "ask:2:deny" },
+        ],
+      ]);
+      conversation.onButtonPress(press(permission?.id ?? 0, "ask:2:allow"));
+      await conversation.settled();
+      feed(conversation, assistant(text("Shall I also delete the cache?")));
+      clock.advance(PROGRESS_INTERVAL_MS);
+      feed(conversation, result());
+      await conversation.settled();
+      expect(out.sent.map((m) => m.text)).toContain("Shall I also delete the cache?");
+    },
+  );
+
   it("line: a turn with one tool ends with the summary alone", async () => {
     const { out, conversation } = setup("line");
     feed(conversation, assistant(tool("Read", { file_path: "a.ts" })));

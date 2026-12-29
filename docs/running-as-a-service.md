@@ -709,7 +709,8 @@ Under the runner, your private chat with the bot is the session's terminal:
   `--progress throttled` keeps the one line but edits it at most every `progress-interval` (15 s by
   default; `line` edits it at most every 3 s), each edit showing the latest; `--progress summary`
   shows nothing while the turn runs and one line when it ends ("✓ 🔧 12 tool calls: Read ×5,
-  Bash ×4, Edit ×3 · 2 m 5 s"). Each of a progress line's edits is a Bot API call to your chat, and
+  Bash ×4, Edit ×3 · 2 m 5 s"). Whatever the mode, only tool calls are folded: the session's
+  questions, its permission requests and its own text always come in full. Each of a progress line's edits is a Bot API call to your chat, and
   Telegram's flood control counts a chat's calls together, so a bot with many sessions in one chat
   (each in its topic) does well with `throttled` or `summary`. The bot's config sets the default,
   and `/progress none|line|throttled|summary|each` in a session's topic switches that session's
