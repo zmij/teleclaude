@@ -70,10 +70,13 @@ still declares `storage` or `storage-bytes` is refused
 - `github-user`: people sign in to GitHub as themselves (`{"type": "github-user", "repo":
   "owner/name"}`, no `method`; `app.github("<route>")` gives `me()`, `signIn({githubApp})` (the
   bot's GitHub App people sign in through, by name; optional when the bot has only one), `signOut()`,
-  and `approve(number, headSha)` when the owner allows it with `actions: [approve]`). Ask the
-  person with `Telegram.WebApp.showConfirm` before approving, and offer it only when `me()` says
-  `canWrite`; a `stale_head` error means reload the pull request. `"notify": "owner"` (or a chat
-  id) on the handler tells someone of each approval. It answers 503 until the owner has set up
+  `approve(number, headSha)` when the owner allows it with `actions: [approve]`, and
+  `comment(number, body)` on an issue or pull request when the owner allows it with
+  `actions: [comment]` and lists the texts in `user-auth.comments`: the body must equal one
+  exactly, else `body_not_allowed`). Ask the person with `Telegram.WebApp.showConfirm` before
+  approving or commenting, and offer approve only when `me()` says `canWrite`; a `stale_head` error
+  means reload the pull request. `"notify": "owner"` (or a chat id) on the handler tells someone of
+  each approval and comment. It answers 503 until the owner has set up
   `extensions.github.user-auth` ([docs/apps.md](../../docs/apps.md#github-sign-in)); their tokens never reach you or the page;
 - `method`: call a method an extension offers apps (`{"type": "method", "extension": "github",
   "method": "open-items"}`; POST `{repo, kind: "pr" | "issue", offset, limit}` for a page of open
@@ -318,7 +321,10 @@ if (window.Telegram?.WebApp?.initData) {
   }
 } else if ((await signIn.methods()).telegram) {
   button.hidden = false;
-  button.onclick = () => signIn.telegram({ returnTo: location.pathname }); // to Telegram and back
+  button.onclick = () => signIn.telegram(); // to Telegram and back to this page (and its #view)
+  // A refused sign-in comes back here with the reason: denied, expired, browser or failed.
+  if (signIn.lastError === "denied") status.textContent = "This account may not open the app.";
+  else if (signIn.lastError) status.textContent = "Signing in didn't work; try again.";
 } else {
   status.textContent = "Ask the bot for a link to this app.";
 }
@@ -330,8 +336,13 @@ if (window.Telegram?.WebApp?.initData) {
   specificity, so plain CSS on those classes (`.tc-telegram-login { background: #333; }`)
   overrides it; `style: false` leaves the default look out. With `popup: true` the person signs in in a window and
   the page reloads (or `onSignIn(user)` is called).
+- **Refusals:** a redirect sign-in that is refused comes back to the sign-in page at its
+  `returnTo` with `#telegram=failed:<code>`; `signIn.lastError` reads it at load (`denied`: no
+  access, `expired`: used or too late, `browser`: another browser or no cookie, `failed`: anything
+  else) and clears it from the address. Only a code, never a message: word it yourself.
 - **Popup by hand:** `await signIn.telegram({ popup: true })` resolves with the person, or rejects
-  with an `AppError`: `unauthorized`, `timeout` or `unavailable`.
+  with an `AppError`: `unauthorized` (at once, with `error.reason` the same code as `lastError`),
+  `timeout` or `unavailable`.
 - **Without a sign-in page**, the app's own page can still offer it: `connect()` rejects with
   `unauthorized` outside Telegram without a session, which is the moment to call `signIn`.
 - **Public apps** serve everyone without a session; nothing is offered by itself. Call `signIn` or
