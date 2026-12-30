@@ -742,6 +742,105 @@ describe("sandbox links", () => {
       ]);
     });
 
+    describe("a press in a creator's DM", () => {
+      function press(chatId: number, messageId: number, user = chatId): SessionEvent {
+        return {
+          type: "button-press",
+          chatId,
+          messageId,
+          text: "Yes",
+          label: "yes",
+          user: { id: user, access: "dm" },
+        };
+      }
+
+      function presses(events: SessionEvent[]) {
+        return events.filter(
+          (event): event is Extract<SessionEvent, { type: "button-press" }> =>
+            event.type === "button-press",
+        );
+      }
+
+      async function sentBy(connection: SwitchboardConnection, sessionId: string, chatId: number) {
+        const { sent } = await connection.request({
+          type: "send",
+          sessionId,
+          chatId,
+          text: "pick one",
+        });
+        const [messageId] = sent?.messageIds ?? [];
+        expect(messageId).toBeDefined();
+        return messageId as number;
+      }
+
+      it("goes to the creator's sandbox when under its message, as their DM does", async () => {
+        const front = await attach(ownerSocket, "front");
+        const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+        const id = await sentBy(alice.connection, "a1", ALICE);
+        server.notifyAttached(press(ALICE, id));
+        await vi.waitFor(() => expect(presses(alice.events)).toEqual([press(ALICE, id)]));
+        expect(presses(front.events)).toHaveLength(0);
+      });
+
+      it("is held for the creator's sandbox while it is away, and reaches it back", async () => {
+        await attach(ownerSocket, "front");
+        const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+        const id = await sentBy(alice.connection, "a1", ALICE);
+        const identity = alice.reply.identity?.id;
+        expect(identity).toBeDefined();
+        alice.connection.close();
+        await vi.waitFor(() =>
+          expect(server.attachedSessions().map((session) => session.label)).not.toContain("a1"),
+        );
+        server.notifyAttached(press(ALICE, id));
+        await vi.waitFor(() =>
+          expect(messenger.sent.filter((sent) => sent.text === SANDBOX_OFFLINE_REPLY)).toEqual([
+            { chatId: ALICE, text: SANDBOX_OFFLINE_REPLY },
+          ]),
+        );
+        const back = await attach(sandboxSocket, "a2", { creator: ALICE });
+        await vi.waitFor(() => expect(presses(back.events)).toEqual([press(ALICE, id)]));
+      });
+
+      it("goes to the front desk under the front desk's own message", async () => {
+        const front = await attach(ownerSocket, "front");
+        const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+        const id = await sentBy(front.connection, "front", ALICE);
+        server.notifyAttached(press(ALICE, id));
+        await vi.waitFor(() => expect(presses(front.events)).toHaveLength(1));
+        expect(presses(alice.events)).toHaveLength(0);
+      });
+
+      it("goes to the front desk, naming the session, under another session's message", async () => {
+        const front = await attach(ownerSocket, "front");
+        const other = await attach(ownerSocket, "other");
+        const alice = await attach(sandboxSocket, "a1", { creator: ALICE });
+        const id = await sentBy(other.connection, "other", ALICE);
+        server.notifyAttached(press(ALICE, id));
+        await vi.waitFor(() =>
+          expect(presses(front.events)).toEqual([
+            { ...press(ALICE, id), meantFor: { session: "other", reason: "not-owner" } },
+          ]),
+        );
+        expect(presses(alice.events)).toHaveLength(0);
+        expect(presses(other.events)).toHaveLength(0);
+      });
+
+      it("keeps someone else's press in their DM with the front desk, as before (#225)", async () => {
+        const front = await attach(ownerSocket, "front");
+        const other = await attach(ownerSocket, "other");
+        await attach(sandboxSocket, "a1", { creator: ALICE });
+        const id = await sentBy(other.connection, "other", DAVE);
+        server.notifyAttached(press(DAVE, id));
+        await vi.waitFor(() =>
+          expect(presses(front.events)).toEqual([
+            { ...press(DAVE, id), meantFor: { session: "other", reason: "not-owner" } },
+          ]),
+        );
+        expect(presses(other.events)).toHaveLength(0);
+      });
+    });
+
     it("sends a per-profile sandbox every one of its creators' DMs", async () => {
       const carol = await attach(soloSocket, "c1");
       await server.deliverMessage(dm(CAROL, "hi"));

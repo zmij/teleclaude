@@ -2641,7 +2641,13 @@ export class SwitchboardServer {
         ? this.#creatorTerminal(message.from.id)
         : undefined;
     if (terminal !== undefined) {
-      return this.#deliverToTerminal(message, terminal);
+      return this.#deliverToTerminal(
+        terminal,
+        { type: "message", ...message },
+        message,
+        message.chat.id,
+        message.chat.threadId,
+      );
     }
     // Someone else's private chat: the command's own `session:` or `role:`
     // over the user's `dms.users` entry over `dms:` itself.
@@ -2740,12 +2746,16 @@ export class SwitchboardServer {
   }
 
   /**
-   * A creator's DM to their sandbox session, or held for it while it is away
-   * (never sent anywhere else); the creator is told once that it is held.
+   * A creator's DM to their sandbox session (a message, or a press on its own
+   * message), or held for it while it is away (never sent anywhere else); the
+   * creator is told once that it is held.
    */
   async #deliverToTerminal(
-    message: IncomingMessage,
     terminal: { profile: SandboxProfile; creator?: number },
+    event: RoutedEvent,
+    held: IncomingMessage | { heldEvent: RoutedEvent },
+    chatId: number,
+    threadId: number | undefined,
   ): Promise<boolean> {
     for (const [sessionId, sandbox] of this.#sandboxSessions) {
       if (sandbox.profile !== terminal.profile.name || sandbox.creator !== terminal.creator) {
@@ -2753,22 +2763,17 @@ export class SwitchboardServer {
       }
       const session = this.#attachments.attachedSession(sessionId);
       if (session !== undefined) {
-        this.#write(session.connection, { type: "event", event: { type: "message", ...message } });
+        this.#write(session.connection, { type: "event", event });
         return true;
       }
     }
     const key = sandboxHeldKey(terminal.profile.name, terminal.creator);
-    this.#hold(key, message);
-    this.#log(`a message for sandbox ${key} is held: its session is away`);
+    this.#hold(key, held);
+    this.#log(`a ${event.type} for sandbox ${key} is held: its session is away`);
     if (!this.#offlineTold.has(key)) {
       this.#offlineTold.add(key);
       try {
-        await this.#options.messenger.send(
-          message.chat.id,
-          SANDBOX_OFFLINE_REPLY,
-          message.chat.threadId,
-          "switchboard",
-        );
+        await this.#options.messenger.send(chatId, SANDBOX_OFFLINE_REPLY, threadId, "switchboard");
       } catch (error) {
         this.#log(`telling a creator their sandbox is away failed: ${(error as Error).message}`);
       }
@@ -6536,6 +6541,21 @@ export class SwitchboardServer {
       undefined,
       event.type === "watch-event" && event.watch.noSandbox === true,
     );
+    if (event.type === "button-press") {
+      // A creator's press on their own sandbox's message, in their DM (its
+      // terminal), goes to that sandbox as their messages there do.
+      const terminal = this.#creatorPressTerminal(event, origin);
+      if (terminal !== undefined) {
+        void this.#deliverToTerminal(
+          terminal,
+          event,
+          { heldEvent: event },
+          event.chatId,
+          event.threadId,
+        );
+        return;
+      }
+    }
     if (event.type === "widget-query" && origin?.session === undefined) {
       // A widget's request waits only moments: with its origin away, the
       // front desk answers it rather than nobody.
@@ -6585,6 +6605,49 @@ export class SwitchboardServer {
       return;
     }
     this.#sendRoutedEvent(event, decision);
+  }
+
+  /**
+   * The creator's sandbox terminal a press goes to, or undefined: pressed by
+   * a creator in their own private chat with the bot, under a message their
+   * sandbox session made (attached or away). Any other press in someone
+   * else's private chat goes to the front desk (#225).
+   */
+  #creatorPressTerminal(
+    event: SessionEvent & { type: "button-press" },
+    origin: RouteTarget<Registration> | undefined,
+  ): { profile: SandboxProfile; creator?: number } | undefined {
+    if (
+      origin === undefined ||
+      event.user.peer === true ||
+      event.chatId !== event.user.id ||
+      !this.#notOwner({ id: event.chatId }, event.user.id)
+    ) {
+      return undefined;
+    }
+    const terminal = this.#creatorTerminal(event.user.id);
+    if (terminal === undefined) {
+      return undefined;
+    }
+    const attached =
+      origin.session === undefined
+        ? undefined
+        : this.#sandboxSessions.get(origin.session.sessionId);
+    if (attached !== undefined) {
+      return attached.profile === terminal.profile.name && attached.creator === terminal.creator
+        ? terminal
+        : undefined;
+    }
+    if (origin.identity === undefined) {
+      return undefined;
+    }
+    let user: string | undefined;
+    try {
+      user = this.#options.sessions?.identity?.(origin.identity)?.user;
+    } catch (error) {
+      this.#log(`reading identity ${origin.identity} failed: ${(error as Error).message}`);
+    }
+    return user === sandboxUser(terminal.profile.name, terminal.creator) ? terminal : undefined;
   }
 
   /** Writes a routed event to the session (and the others of an `all` role) its decision names. */
