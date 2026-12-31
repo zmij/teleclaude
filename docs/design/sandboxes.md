@@ -135,8 +135,10 @@ kind of message, but no new rule:
 
 - **The creator's DM is the sandbox's terminal.** A creator's private chat with the bot goes to
   their sandbox session, as the owner's DM topic goes to a session. It's the same per-user `dms:`
-  rule as today, which a creator entry sets by itself. The terminal shows what the session is doing,
-  including requests waiting for the owner (below).
+  rule as today, which a creator entry sets by itself. The creator's presses there on their
+  session's own buttons go to it too (held with their messages while it is away); presses on
+  any other session's buttons there go to the front desk, as in anyone's DM. The terminal shows
+  what the session is doing, including requests waiting for the owner (below).
 - **Groups follow the usual rules.** The bot's front desk sits in the group as the catch-all, and
   passes messages to the creators' sessions or talks to them with `session_send`. A reply to a
   sandbox's message goes to that sandbox (rule 2). It's instructions if the sender is that

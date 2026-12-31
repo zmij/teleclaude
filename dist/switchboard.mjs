@@ -32330,6 +32330,8 @@ var NOOP = {
   },
   setAttributes() {
   },
+  updateName() {
+  },
   fail() {
   },
   end() {
@@ -32433,6 +32435,9 @@ var RecordingSpan = class {
   }
   setAttributes(attributes) {
     Object.assign(this.#attributes, attributes);
+  }
+  updateName(name) {
+    this.name = name;
   }
   fail(message) {
     this.#error = message.slice(0, 300);
@@ -39346,7 +39351,8 @@ var APPS_KEYS = [
   "permanent",
   "links",
   "relay",
-  "telegram-login"
+  "telegram-login",
+  "access-log"
 ];
 var TELEGRAM_LOGIN_KEYS = ["client-secret-file"];
 var RELAY_KEYS = [
@@ -39506,6 +39512,10 @@ function parseApps2(value, where, baseDir) {
       `${where}.direct-link must be main-app (the bot's main Mini App) or the short name of a Mini App from BotFather's /newapp (3-30 of A-Z, a-z, 0-9 and _)`
     );
   }
+  const accessLog = map2["access-log"] ?? "info";
+  if (accessLog !== "info" && accessLog !== "debug" && accessLog !== "off") {
+    throw new ConfigError(`${where}.access-log must be info, debug or off`);
+  }
   const permanent = [];
   if (map2.permanent !== void 0 && map2.permanent !== null) {
     for (const [id, raw] of Object.entries(expectMap2(map2.permanent, `${where}.permanent`))) {
@@ -39569,7 +39579,8 @@ function parseApps2(value, where, baseDir) {
         `${where}.telegram-login`,
         baseDir
       )
-    }
+    },
+    accessLog
   };
 }
 __name(parseApps2, "parseApps");
@@ -53393,6 +53404,287 @@ data: {}
   }
 };
 
+// src/switchboard/apps-access.ts
+import { performance as performance2 } from "node:perf_hooks";
+var CLIENT_CLOSED = 499;
+var DURATION_BUCKETS = [5e-3, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
+var MAX_PATH2 = 256;
+function recordedPath(path35) {
+  const replaced = path35.replace(/\/_tc\/enter\/[^/]*/, "/_tc/enter/{ticket}").replace(/\/_tc\/s\/[^/]*/, "/_tc/s/{capability}");
+  return replaced.length > MAX_PATH2 ? `${replaced.slice(0, MAX_PATH2)}\u2026` : replaced;
+}
+__name(recordedPath, "recordedPath");
+function appKindOf(app) {
+  return app === void 0 ? "none" : app.kind === "config" ? "permanent" : "temporary";
+}
+__name(appKindOf, "appKindOf");
+function statusClass(status) {
+  return status >= 100 && status < 600 ? `${Math.floor(status / 100)}xx` : "other";
+}
+__name(statusClass, "statusClass");
+function signInOutcome(status) {
+  if (status >= 200 && status < 300) {
+    return "ok";
+  }
+  switch (status) {
+    case 400:
+    case 401:
+      return "invalid";
+    case 403:
+      return "refused";
+    case 404:
+    case 410:
+      return "gone";
+    case 429:
+      return "rate_limited";
+    default:
+      return "failed";
+  }
+}
+__name(signInOutcome, "signInOutcome");
+var AppsAccess = class {
+  static {
+    __name(this, "AppsAccess");
+  }
+  #deps;
+  #tracer;
+  #metrics;
+  /** The people seen per app since the last snapshot (the users gauge resets when read). */
+  #users = /* @__PURE__ */ new Map();
+  #level;
+  /** Requests begun and not yet recorded. */
+  #open = 0;
+  constructor(deps) {
+    this.#deps = deps;
+    this.#level = deps.level ?? "info";
+    this.#tracer = deps.tracer ?? new Tracer({ enabled: false });
+    const r = deps.metrics;
+    if (r === void 0) {
+      return;
+    }
+    this.#metrics = {
+      requests: r.counter({
+        name: "teleclaude.apps.requests",
+        description: "Requests the apps' web server handled, by app, app kind, request kind and status class",
+        unit: "{request}"
+      }),
+      duration: r.histogram(
+        {
+          name: "teleclaude.apps.request.duration",
+          description: "Time from a request's arrival to its response's end, by app, request kind and status class",
+          unit: "s"
+        },
+        DURATION_BUCKETS
+      ),
+      signIns: r.counter({
+        name: "teleclaude.apps.sign_ins",
+        description: "Sign-ins to apps, by app, method and outcome",
+        unit: "{sign_in}"
+      })
+    };
+    r.gauge(
+      {
+        name: "teleclaude.apps.users",
+        description: "Distinct people who used each app since the previous snapshot",
+        unit: "{user}"
+      },
+      () => {
+        const users = this.#users;
+        this.#users = /* @__PURE__ */ new Map();
+        return [...users].map(([app, ids]) => ({ value: ids.size, attributes: { app } }));
+      }
+    );
+  }
+  /** The access log's level; a config reload changes it (`apps.access-log`). */
+  get level() {
+    return this.#level;
+  }
+  set level(level) {
+    this.#level = level;
+  }
+  /** Requests begun and not yet recorded (open event streams among them). */
+  get open() {
+    return this.#open;
+  }
+  /**
+   * Starts a request's record, and its span: a new trace's root, current for everything its
+   * handling does ({@link run}).
+   */
+  begin(method, path35) {
+    const span = this.#tracer.start(method, {
+      kind: "server",
+      parent: null,
+      attributes: { "http.request.method": method }
+    });
+    this.#open += 1;
+    return {
+      method,
+      path: recordedPath(path35),
+      started: performance2.now(),
+      span,
+      kind: "other",
+      bytes: 0,
+      ended: false
+    };
+  }
+  /** Runs a request's handling with its span current (a code route's run is its child). */
+  run(note2, fn) {
+    return this.#tracer.run(note2.span, fn);
+  }
+  /**
+   * Watches a request's response: the status as its headers go out, the body's bytes (none for
+   * HEAD, 204 and 304, which carry no body), the first byte's time; and records the request
+   * when the response finishes, or when its connection closes first (aborted).
+   */
+  watch(note2, res) {
+    const head9 = note2.method === "HEAD";
+    const writeHead = res.writeHead;
+    const write = res.write;
+    const end = res.end;
+    const flushHeaders = res.flushHeaders;
+    const firstByte = /* @__PURE__ */ __name(() => {
+      note2.firstByte ??= performance2.now();
+    }, "firstByte");
+    const count5 = /* @__PURE__ */ __name((chunk2, encoding) => {
+      if (head9 || note2.sent === 204 || note2.sent === 304) {
+        return;
+      }
+      if (typeof chunk2 === "string") {
+        note2.bytes += Buffer.byteLength(
+          chunk2,
+          typeof encoding === "string" ? encoding : "utf8"
+        );
+      } else if (chunk2 instanceof Uint8Array) {
+        note2.bytes += chunk2.byteLength;
+      }
+    }, "count");
+    res.writeHead = function(...args) {
+      const result = writeHead.apply(this, args);
+      note2.sent = this.statusCode;
+      return result;
+    };
+    res.write = function(...args) {
+      const result = write.apply(this, args);
+      firstByte();
+      count5(args[0], args[1]);
+      return result;
+    };
+    res.end = function(...args) {
+      const ended = this.writableEnded;
+      const result = end.apply(this, args);
+      if (!ended) {
+        firstByte();
+        count5(args[0], args[1]);
+      }
+      return result;
+    };
+    res.flushHeaders = function() {
+      flushHeaders.call(this);
+      firstByte();
+    };
+    res.once("finish", () => this.#closed(note2, res, false));
+    res.once("close", () => this.#closed(note2, res, !res.writableFinished));
+  }
+  #closed(note2, res, aborted) {
+    const status = note2.sent ?? (res.headersSent ? res.statusCode : CLIENT_CLOSED);
+    this.end(note2, { status, aborted });
+  }
+  /**
+   * Ends a request (once): its record, its counts and its span. A watched response ends here by
+   * itself; a WebSocket upgrade, which has no response, as soon as its socket is taken or
+   * refused.
+   */
+  end(note2, how) {
+    if (note2.ended) {
+      return;
+    }
+    note2.ended = true;
+    this.#open -= 1;
+    const { status } = how;
+    const aborted = how.aborted === true;
+    const seconds = (performance2.now() - note2.started) / 1e3;
+    const ttfb = note2.firstByte === void 0 ? void 0 : Math.round(note2.firstByte - note2.started);
+    const app = note2.app;
+    const appId = app?.id ?? "none";
+    const appKind = appKindOf(app);
+    const access2 = note2.access ?? "anonymous";
+    if (this.#level !== "off") {
+      this.#deps.events[this.#level]("apps.request", "an app request was answered", {
+        method: note2.method,
+        path: note2.path,
+        status,
+        kind: note2.kind,
+        app: appId,
+        app_kind: appKind,
+        ...app !== void 0 && {
+          isolation: app.spec.isolation,
+          public: app.spec.access === "public"
+        },
+        ...note2.extension !== void 0 && { extension: note2.extension },
+        ...note2.userId !== void 0 && { user_id: note2.userId },
+        access: access2,
+        ms: Math.round(seconds * 1e3),
+        ...ttfb !== void 0 && { ttfb_ms: ttfb },
+        bytes: note2.bytes,
+        ...aborted && { aborted: true }
+      });
+    }
+    const metrics = this.#metrics;
+    if (metrics !== void 0) {
+      const statusClassOf = statusClass(status);
+      metrics.requests.add(1, {
+        app: appId,
+        app_kind: appKind,
+        kind: note2.kind,
+        status_class: statusClassOf,
+        ...this.#deps.includeUserIds === true && {
+          user: note2.userId === void 0 ? "anonymous" : String(note2.userId)
+        }
+      });
+      metrics.duration.record(seconds, {
+        app: appId,
+        kind: note2.kind,
+        status_class: statusClassOf
+      });
+      if (note2.signIn !== void 0) {
+        metrics.signIns.add(1, {
+          app: appId,
+          method: note2.signIn,
+          outcome: signInOutcome(status)
+        });
+      }
+    }
+    if (note2.userId !== void 0 && note2.access !== void 0 && app !== void 0) {
+      const ids = this.#users.get(app.id) ?? /* @__PURE__ */ new Set();
+      ids.add(note2.userId);
+      this.#users.set(app.id, ids);
+    }
+    const span = note2.span;
+    if (note2.route !== void 0) {
+      span.updateName(`${note2.method} ${note2.route}`);
+      span.setAttribute("http.route", note2.route);
+    }
+    const attributes = {
+      "http.response.status_code": status,
+      "http.response.body.size": note2.bytes,
+      ...ttfb !== void 0 && { "teleclaude.app.ttfb_ms": ttfb },
+      ...aborted && { "teleclaude.app.aborted": true },
+      "teleclaude.app.request": note2.kind,
+      ...app !== void 0 && { "teleclaude.app": app.id, "teleclaude.app.kind": appKind },
+      ...note2.extension !== void 0 && { "teleclaude.app.extension": note2.extension },
+      "teleclaude.app.access": access2,
+      ...this.#deps.includeUserIds === true && note2.userId !== void 0 && { "teleclaude.app.user": note2.userId }
+    };
+    span.setAttributes(attributes);
+    if (note2.error !== void 0) {
+      span.fail(note2.error);
+    } else if (status >= 500) {
+      span.fail(String(status));
+    }
+    span.end();
+  }
+};
+
 // src/switchboard/apps-snapshot.ts
 import { createHash as createHash4, randomBytes as randomBytes8 } from "node:crypto";
 import { constants } from "node:fs";
@@ -54853,8 +55145,17 @@ var AppsService = class {
   relay;
   /** Named channels' access, per app, as the session set it (kept until the switchboard restarts). */
   #tokenKey;
+  /** The access log, metrics and spans of the requests (apps-access.ts). */
+  access;
   constructor(deps) {
     this.#deps = deps;
+    this.access = new AppsAccess({
+      events: deps.events,
+      ...deps.tracer !== void 0 && { tracer: deps.tracer },
+      ...deps.metrics !== void 0 && { metrics: deps.metrics },
+      ...deps.includeUserIds !== void 0 && { includeUserIds: deps.includeUserIds },
+      ...deps.config.accessLog !== void 0 && { level: deps.config.accessLog }
+    });
     this.#telegramLogin = deps.telegramLogin;
     this.#now = deps.now ?? Date.now;
     this.#tokenKey = deps.tokenKey ?? randomTokenKey();
@@ -55101,24 +55402,6 @@ var AppsService = class {
           throw new AppsError(error2.message);
         }
     }
-  }
-  /**
-   * Runs `fn` in an HTTP server span (a route's request), its status code set
-   * from the response when it is done. Without a tracer, a plain call.
-   */
-  async serverSpan(name, attributes, res, fn) {
-    const tracer = this.#deps.tracer;
-    if (tracer === void 0 || !tracer.enabled) {
-      await fn();
-      return;
-    }
-    await tracer.withSpan(name, { kind: "server", attributes }, async (span) => {
-      await fn();
-      span.setAttribute("http.response.status_code", res.statusCode);
-      if (res.statusCode >= 500) {
-        span.fail(String(res.statusCode));
-      }
-    });
   }
   /**
    * Runs an app's server code for a request to a code route
@@ -57419,6 +57702,8 @@ var AppsHttp = class {
   #visits = /* @__PURE__ */ new Map();
   /** Requests per person (or address) per route, in the current window. */
   #rates = /* @__PURE__ */ new Map();
+  /** What each request in flight was, for its record. */
+  #notes = /* @__PURE__ */ new WeakMap();
   constructor(apps2) {
     this.#apps = apps2;
   }
@@ -57430,9 +57715,29 @@ var AppsHttp = class {
   }
   /**
    * Handles a request whose path (after the base path) may be the apps';
-   * returns false when it isn't (the listener then answers 404).
+   * returns false when it isn't (the listener then answers 404). Each one is
+   * recorded, the ones it isn't too (docs/observability.md#app-requests).
    */
   async handle(req, res, sub) {
+    const access2 = this.#apps.access;
+    const note2 = access2.begin(req.method ?? "GET", `${this.#apps.basePath}${sub}`);
+    this.#notes.set(res, note2);
+    access2.watch(note2, res);
+    try {
+      return await access2.run(note2, () => this.#handle(req, res, sub));
+    } catch (cause) {
+      note2.error = cause.message ?? String(cause);
+      throw cause;
+    }
+  }
+  /** Notes what a request was, for its record (apps-access.ts). */
+  #mark(res, fields) {
+    const note2 = this.#notes.get(res);
+    if (note2 !== void 0) {
+      Object.assign(note2, fields);
+    }
+  }
+  async #handle(req, res, sub) {
     if (sub.startsWith(`/${TC_SEGMENT}/`)) {
       await this.#global(req, res, sub.slice(TC_SEGMENT.length + 2));
       return true;
@@ -57444,16 +57749,20 @@ var AppsHttp = class {
     const base = this.#apps.basePath;
     for (const app of this.#apps.live()) {
       if (sub.startsWith(app.mount)) {
+        this.#mark(res, { app });
         await this.#app(req, res, app, sub.slice(app.mount.length));
         return true;
       }
       if (`${sub}/` === app.mount) {
+        this.#mark(res, { app });
         res.writeHead(308, { location: `${base}${app.mount}`, "cache-control": "no-store" });
         res.end();
         return true;
       }
     }
-    if (this.#apps.discarded().some((app) => sub.startsWith(app.mount))) {
+    const discarded = this.#apps.discarded().find((app) => sub.startsWith(app.mount));
+    if (discarded !== void 0) {
+      this.#mark(res, { app: discarded });
       plain(res, 410, "This app was discarded.");
       return true;
     }
@@ -57472,24 +57781,33 @@ var AppsHttp = class {
     if (app === void 0) {
       return false;
     }
+    const access2 = this.#apps.access;
+    const path35 = `${this.#apps.basePath}${sub}`;
+    const note2 = access2.begin(req.method ?? "GET", path35);
+    Object.assign(note2, { kind: "relay", app, route: path35 });
     const origin = req.headers.origin;
     const sandbox = app.spec.isolation === "sandbox";
     if (!(origin === this.#origin || sandbox && origin === "null")) {
       refuseUpgrade(socket, 403, "a foreign Origin");
+      access2.end(note2, { status: 403 });
       return true;
     }
     const check = checkHandshake(req.method, req.headers);
     if (!check.ok) {
       refuseUpgrade(socket, check.status, check.message, check.headers);
+      access2.end(note2, { status: check.status });
       return true;
     }
     socket.write(handshakeResponse(check.key));
-    this.#apps.relay.accept(socket, head9, app.id);
+    access2.run(note2, () => this.#apps.relay.accept(socket, head9, app.id));
+    access2.end(note2, { status: 101 });
     return true;
   }
   async #global(req, res, rest) {
     const method = req.method ?? "GET";
+    const global2 = `${this.#apps.basePath}/${TC_SEGMENT}`;
     if (rest === "sdk/teleclaude.js" || rest === "sdk/teleclaude.d.ts") {
+      this.#mark(res, { kind: "sdk", route: `${global2}/${rest}` });
       if (method !== "GET" && method !== "HEAD") {
         plain(res, 405, "GET only");
         return;
@@ -57509,22 +57827,27 @@ var AppsHttp = class {
       return;
     }
     if (rest.startsWith("enter/")) {
+      this.#mark(res, { kind: "auth", route: `${global2}/enter/{ticket}` });
       await this.#enter(req, res, rest.slice("enter/".length));
       return;
     }
     if (rest === "auth/telegram") {
+      this.#mark(res, { kind: "auth", route: `${global2}/${rest}` });
       this.#telegramLoginStart(req, res);
       return;
     }
     if (rest === "auth/telegram/callback") {
+      this.#mark(res, { kind: "auth", route: `${global2}/${rest}` });
       await this.#telegramLoginCallback(req, res);
       return;
     }
     if (rest === "launch") {
+      this.#mark(res, { kind: "launch", route: `${global2}/launch` });
       await this.#directLaunch(req, res);
       return;
     }
     if (rest.startsWith("launch/")) {
+      this.#mark(res, { kind: "launch", route: `${global2}/launch/{app}` });
       const via = rest.slice("launch/".length);
       if (checkAppId(via) !== void 0) {
         plain(res, 404, "not found");
@@ -57573,6 +57896,7 @@ var AppsHttp = class {
       json(res, 405, headers, error("bad_request", "GET or POST only"));
       return;
     }
+    this.#mark(res, { signIn: "launch" });
     if (req.headers["x-teleclaude"] !== "1" || req.headers.origin !== this.#origin) {
       json(
         res,
@@ -57612,9 +57936,15 @@ var AppsHttp = class {
       return;
     }
     if ("choose" in outcome) {
+      const note2 = this.#notes.get(res);
+      if (note2 !== void 0) {
+        delete note2.signIn;
+      }
+      this.#mark(res, { userId: outcome.userId });
       json(res, 200, headers, { choose: outcome.choose, user: { id: outcome.userId } });
       return;
     }
+    this.#mark(res, { app: outcome.app, userId: outcome.userId });
     if (outcome.app.spec.isolation === "sandbox") {
       const hash = hashToken(outcome.token);
       const bearer = this.#apps.bearer(outcome.app, hash);
@@ -57700,6 +58030,7 @@ var AppsHttp = class {
       plain(res, 405, "GET only");
       return;
     }
+    this.#mark(res, { signIn: "telegram-login" });
     if (login === void 0) {
       page(res, 404, "Log In with Telegram isn't set up for this bot.");
       return;
@@ -57740,6 +58071,8 @@ var AppsHttp = class {
       return;
     }
     const { target, user } = finished;
+    const known2 = this.#apps.live().find((one) => one.id === target.app);
+    this.#mark(res, { userId: user.userId, ...known2 !== void 0 && { app: known2 } });
     const outcome = await this.#apps.signInWithTelegram(target.app, user);
     if ("status" in outcome) {
       this.#refuseSignIn(res, outcome.status, {
@@ -57840,6 +58173,7 @@ var AppsHttp = class {
       plain(res, 405, "GET only");
       return;
     }
+    this.#mark(res, { signIn: "entry-link" });
     if (!TICKET.test(ticket)) {
       page(res, 410, "This link was already used or has expired. Ask the bot for a new one.");
       return;
@@ -57850,6 +58184,7 @@ var AppsHttp = class {
       return;
     }
     const { app, token } = outcome;
+    this.#mark(res, { app });
     const sandbox = app.spec.isolation === "sandbox";
     const target = sandbox ? `${this.#apps.sandboxPage(app, hashToken(token))}#tc_token=${this.#apps.bearer(app, hashToken(token)).token}` : `${this.#apps.basePath}${app.mount}`;
     const nonce = randomBytes13(16).toString("base64");
@@ -57880,6 +58215,7 @@ var AppsHttp = class {
       json(res, 405, headers, error("bad_request", "POST only"));
       return;
     }
+    this.#mark(res, { signIn: "launch" });
     const sandbox = app.spec.isolation === "sandbox";
     const origin = req.headers.origin;
     if (req.headers["x-teleclaude"] !== "1" || !(origin === this.#origin || sandbox && origin === "null")) {
@@ -57913,6 +58249,7 @@ var AppsHttp = class {
       json(res, outcome.status, headers, error(outcome.code, outcome.message));
       return;
     }
+    this.#mark(res, { userId: outcome.userId });
     const target = `${this.#apps.basePath}${app.mount}`;
     if (sandbox) {
       const hash = hashToken(outcome.token);
@@ -57969,11 +58306,14 @@ var AppsHttp = class {
       res.end();
       return;
     }
+    const mount = `${this.#apps.basePath}${app.mount}`;
     if (rest === `${TC_SEGMENT}/auth`) {
+      this.#mark(res, { kind: "auth", route: `${mount}${TC_SEGMENT}/auth` });
       await this.#auth(req, res, app, headers);
       return;
     }
     if (rest === `${TC_SEGMENT}/sign-in`) {
+      this.#mark(res, { kind: "sdk", route: `${mount}${TC_SEGMENT}/sign-in` });
       if (method !== "GET" && method !== "HEAD") {
         json(res, 405, headers, error("bad_request", "GET only"));
         return;
@@ -57991,10 +58331,12 @@ var AppsHttp = class {
     }
     const openPage = this.#pageAt(rest.startsWith(`${TC_SEGMENT}/`) ? rest.slice(4) : "");
     if (openPage !== void 0 && !openPage.session) {
+      this.#markPage(res, mount, rest);
       await this.#extensionPage(req, res, app, openPage, void 0, headers);
       return;
     }
     if (sandbox && rest.startsWith(`${TC_SEGMENT}/s/`)) {
+      this.#mark(res, { kind: "file", route: `${mount}${TC_SEGMENT}/s/{capability}/{file}` });
       await this.#sandboxFile(req, res, app, rest.slice(TC_SEGMENT.length + 3), headers);
       return;
     }
@@ -58040,6 +58382,13 @@ var AppsHttp = class {
       person2 = { access: "public" };
     }
     const api = rest.startsWith(`${TC_SEGMENT}/`);
+    this.#mark(
+      res,
+      api ? { kind: "sdk", route: `${mount}${TC_SEGMENT}/{endpoint}` } : { kind: "file", route: `${mount}{file}` }
+    );
+    if (person2?.userId !== void 0) {
+      this.#mark(res, { userId: person2.userId, access: person2.access });
+    }
     if (person2 === void 0) {
       const signInPage = app.spec.signIn?.page;
       if (api || method !== "GET" && method !== "HEAD") {
@@ -58115,6 +58464,7 @@ var AppsHttp = class {
       );
       return;
     }
+    this.#mark(res, { userId: identified.session.userId, access: identified.access });
     const file = rest.slice(slash + 1);
     const rel = file === "" ? app.spec.entry : file;
     if (app.files[rel] === void 0 || rel.startsWith(TC_SEGMENT)) {
@@ -58156,6 +58506,11 @@ var AppsHttp = class {
   }
   async #tc(req, res, app, sub, person2, headers) {
     const method = req.method ?? "GET";
+    const tc = `${this.#apps.basePath}${app.mount}${TC_SEGMENT}`;
+    const endpoint = ENDPOINT_ROUTES[sub.split("/")[0] ?? ""];
+    if (endpoint !== void 0) {
+      this.#mark(res, { kind: "sdk", route: `${tc}/${endpoint}` });
+    }
     if (sub === "version" || sub === "whoami") {
       if (method !== "GET" && method !== "HEAD") {
         json(res, 405, headers, error("bad_request", "GET only"));
@@ -58224,6 +58579,7 @@ var AppsHttp = class {
       return;
     }
     if (page2?.session === true) {
+      this.#markPage(res, `${this.#apps.basePath}${app.mount}`, `${TC_SEGMENT}/${sub}`);
       await this.#extensionPage(req, res, app, page2, person2, headers);
       return;
     }
@@ -58238,6 +58594,10 @@ var AppsHttp = class {
     if (sub.startsWith("api/")) {
       const [name = "", ...restPath] = sub.slice("api/".length).split("/");
       const route2 = app.spec.routes[name];
+      this.#mark(res, {
+        kind: "route",
+        route: route2 === void 0 ? `${tc}/api/{route}` : `${tc}/api/${name}`
+      });
       if (route2 === void 0) {
         json(res, 404, headers, error("not_found", `no route ${name}`));
         return;
@@ -58264,21 +58624,13 @@ var AppsHttp = class {
         });
         return;
       }
-      const routePath = `${this.#apps.basePath}${app.mount}_tc/api/${name}`;
-      await this.#apps.serverSpan(
-        `${asked} ${routePath}`,
-        {
-          "http.request.method": asked,
-          "http.route": routePath,
-          "teleclaude.app": app.id,
-          "teleclaude.app.route": name,
-          "teleclaude.app.handler": route2.handler.type === "extension" ? route2.handler.routeType : route2.handler.type,
-          // Where the run's chat came from: a link token, Telegram's launch data, or none.
-          "teleclaude.app.chat_via": person2.launch?.chatVia ?? "none"
-        },
-        res,
-        () => this.#route(req, res, app, name, route2, restPath, person2, headers)
-      );
+      this.#notes.get(res)?.span.setAttributes({
+        "teleclaude.app.route": name,
+        "teleclaude.app.handler": route2.handler.type === "extension" ? route2.handler.routeType : route2.handler.type,
+        // Where the run's chat came from: a link token, Telegram's launch data, or none.
+        "teleclaude.app.chat_via": person2.launch?.chatVia ?? "none"
+      });
+      await this.#route(req, res, app, name, route2, restPath, person2, headers);
       return;
     }
     if (sub === "events") {
@@ -58459,6 +58811,15 @@ var AppsHttp = class {
         ...person2.hash !== void 0 && { session: person2.hash }
       }
     };
+  }
+  /** Notes a request for an extension's page (`<mount>_tc/<extension>/<path>`). */
+  #markPage(res, mount, rest) {
+    const sub = rest.slice(TC_SEGMENT.length + 1);
+    this.#mark(res, {
+      kind: "page",
+      route: `${mount}${rest}`,
+      extension: sub.slice(0, sub.indexOf("/"))
+    });
   }
   /** An extension's app page at `<extension>/<path>` (after `_tc/`), if one is registered. */
   #pageAt(sub) {
@@ -58819,6 +59180,15 @@ var AppsHttp = class {
     entry.count += 1;
     return entry.count <= PUBLIC_REQUESTS_PER_MINUTE;
   }
+};
+var ENDPOINT_ROUTES = {
+  version: "version",
+  whoami: "whoami",
+  token: "token",
+  logout: "logout",
+  events: "events",
+  requests: "requests/{id}",
+  files: "files/{id}/{file}"
 };
 function clientAddress(req) {
   const remote = req.socket.remoteAddress ?? "";
@@ -67212,7 +67582,7 @@ function classifyApiError(code6) {
   }
 }
 __name(classifyApiError, "classifyApiError");
-var DURATION_BUCKETS = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
+var DURATION_BUCKETS2 = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 var LAG_BUCKETS = [0.5, 1, 2, 5, 15, 60, 300, 1800];
 var WIDGET_ANSWER_BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 12, 15];
 var TRANSCRIPTION_BUCKETS = [1, 2, 5, 10, 20, 30, 60, 120, 300];
@@ -67311,7 +67681,7 @@ var SwitchboardTelemetry = class {
         description: "Bot API call duration (getUpdates excluded: it long-polls)",
         unit: "s"
       },
-      DURATION_BUCKETS
+      DURATION_BUCKETS2
     );
     this.#rateLimited = r.counter({
       name: "teleclaude.telegram.rate_limited",
@@ -67388,7 +67758,7 @@ var SwitchboardTelemetry = class {
     });
     this.#ipcDuration = r.histogram(
       { name: "teleclaude.ipc.request.duration", description: "IPC request duration", unit: "s" },
-      DURATION_BUCKETS
+      DURATION_BUCKETS2
     );
     this.#transcriptions = r.counter({
       name: "teleclaude.transcriptions",
@@ -88776,7 +89146,13 @@ var SwitchboardServer = class {
     }
     const terminal = notOwner && message.chat.type === "private" && message.chat.id === message.from.id ? this.#creatorTerminal(message.from.id) : void 0;
     if (terminal !== void 0) {
-      return this.#deliverToTerminal(message, terminal);
+      return this.#deliverToTerminal(
+        terminal,
+        { type: "message", ...message },
+        message,
+        message.chat.id,
+        message.chat.threadId
+      );
     }
     const dmTarget = notOwner && message.chat.type === "private" ? this.#routeTarget(named2(route2) ? route2 : this.#options.dmSession?.(message.from.id), true) : void 0;
     const offline = /* @__PURE__ */ __name((identity) => this.#offlineRule(identity), "offline");
@@ -88855,32 +89231,28 @@ var SwitchboardServer = class {
     return profile.per === "creator" ? { profile, creator: userId } : { profile };
   }
   /**
-   * A creator's DM to their sandbox session, or held for it while it is away
-   * (never sent anywhere else); the creator is told once that it is held.
+   * A creator's DM to their sandbox session (a message, or a press on its own
+   * message), or held for it while it is away (never sent anywhere else); the
+   * creator is told once that it is held.
    */
-  async #deliverToTerminal(message, terminal) {
+  async #deliverToTerminal(terminal, event, held, chatId3, threadId) {
     for (const [sessionId, sandbox] of this.#sandboxSessions) {
       if (sandbox.profile !== terminal.profile.name || sandbox.creator !== terminal.creator) {
         continue;
       }
       const session = this.#attachments.attachedSession(sessionId);
       if (session !== void 0) {
-        this.#write(session.connection, { type: "event", event: { type: "message", ...message } });
+        this.#write(session.connection, { type: "event", event });
         return true;
       }
     }
     const key = sandboxHeldKey(terminal.profile.name, terminal.creator);
-    this.#hold(key, message);
-    this.#log(`a message for sandbox ${key} is held: its session is away`);
+    this.#hold(key, held);
+    this.#log(`a ${event.type} for sandbox ${key} is held: its session is away`);
     if (!this.#offlineTold.has(key)) {
       this.#offlineTold.add(key);
       try {
-        await this.#options.messenger.send(
-          message.chat.id,
-          SANDBOX_OFFLINE_REPLY,
-          message.chat.threadId,
-          "switchboard"
-        );
+        await this.#options.messenger.send(chatId3, SANDBOX_OFFLINE_REPLY, threadId, "switchboard");
       } catch (error2) {
         this.#log(`telling a creator their sandbox is away failed: ${error2.message}`);
       }
@@ -92015,6 +92387,19 @@ var SwitchboardServer = class {
       void 0,
       event.type === "watch-event" && event.watch.noSandbox === true
     );
+    if (event.type === "button-press") {
+      const terminal = this.#creatorPressTerminal(event, origin);
+      if (terminal !== void 0) {
+        void this.#deliverToTerminal(
+          terminal,
+          event,
+          { heldEvent: event },
+          event.chatId,
+          event.threadId
+        );
+        return;
+      }
+    }
     if (event.type === "widget-query" && origin?.session === void 0) {
       origin = void 0;
     }
@@ -92049,6 +92434,35 @@ var SwitchboardServer = class {
       return;
     }
     this.#sendRoutedEvent(event, decision);
+  }
+  /**
+   * The creator's sandbox terminal a press goes to, or undefined: pressed by
+   * a creator in their own private chat with the bot, under a message their
+   * sandbox session made (attached or away). Any other press in someone
+   * else's private chat goes to the front desk (#225).
+   */
+  #creatorPressTerminal(event, origin) {
+    if (origin === void 0 || event.user.peer === true || event.chatId !== event.user.id || !this.#notOwner({ id: event.chatId }, event.user.id)) {
+      return void 0;
+    }
+    const terminal = this.#creatorTerminal(event.user.id);
+    if (terminal === void 0) {
+      return void 0;
+    }
+    const attached = origin.session === void 0 ? void 0 : this.#sandboxSessions.get(origin.session.sessionId);
+    if (attached !== void 0) {
+      return attached.profile === terminal.profile.name && attached.creator === terminal.creator ? terminal : void 0;
+    }
+    if (origin.identity === void 0) {
+      return void 0;
+    }
+    let user;
+    try {
+      user = this.#options.sessions?.identity?.(origin.identity)?.user;
+    } catch (error2) {
+      this.#log(`reading identity ${origin.identity} failed: ${error2.message}`);
+    }
+    return user === sandboxUser(terminal.profile.name, terminal.creator) ? terminal : void 0;
   }
   /** Writes a routed event to the session (and the others of an `all` role) its decision names. */
   #sendRoutedEvent(event, decision) {
@@ -116248,15 +116662,31 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
         apply: /* @__PURE__ */ __name(async () => ({ applied: ["envoy"], restart: [] }), "apply")
       },
       {
-        // apps.telegram-login alone changes live (the /telegram_login dialogue writes it); any
-        // other change of the apps' config, or one with the apps off, takes a restart.
+        // apps.telegram-login (the /telegram_login dialogue writes it) and apps.access-log change
+        // live; any other change of the apps' config, or one with the apps off, takes a restart.
         keys: ["apps"],
         apply: /* @__PURE__ */ __name(async (next, current) => {
-          if (apps2 === void 0 || !onlyTelegramLoginChanged(current.apps, next.apps)) {
+          const withoutLog = /* @__PURE__ */ __name((section) => {
+            if (section === void 0) {
+              return void 0;
+            }
+            const { accessLog: _level, ...rest } = section;
+            return rest;
+          }, "withoutLog");
+          if (apps2 === void 0 || next.apps === void 0 || !onlyTelegramLoginChanged(withoutLog(current.apps), withoutLog(next.apps))) {
             return { applied: [], restart: ["apps"] };
           }
-          apps2.setTelegramLogin(makeTelegramLogin(next.apps));
-          return { applied: ["apps.telegram-login"], restart: [] };
+          const applied = [];
+          if (!sameValue(current.apps?.telegramLogin, next.apps.telegramLogin)) {
+            apps2.setTelegramLogin(makeTelegramLogin(next.apps));
+            applied.push("apps.telegram-login");
+          }
+          const level = next.apps.accessLog ?? "info";
+          if (apps2.access.level !== level) {
+            apps2.access.level = level;
+            applied.push("apps.access-log");
+          }
+          return { applied, restart: [] };
         }, "apply")
       },
       {
@@ -116913,6 +117343,7 @@ ${lines.map((line) => `  ${line}`).join("\n")}`;
       code: { appRequest: /* @__PURE__ */ __name((spec, call, context) => codeCommands.appRequest(spec, call, context), "appRequest") },
       tracer: telemetry.tracer,
       metrics: telemetry.registry,
+      includeUserIds: bot.telemetry.includeUserIds,
       dir: deps.appsDir ?? path34.join(dataDir(), "apps", bot.fileKey),
       files: new AppFiles(
         store.appFiles,
