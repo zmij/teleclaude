@@ -309,6 +309,8 @@ From an update arriving to a session or helper getting it:
    the command's own `session:` names (see [Private chats](#other-peoples-private-chats)), else to
    the front desk, whatever it replies to or presses. When it concerned another session (a reply
    to its message, a press of its button), the front desk is told which, as data (`meant_for`).
+   A sandbox creator's private chat is their sandbox's terminal instead: their messages there,
+   and their presses on that sandbox's own buttons, go to it.
 5. **An away session** gets the offline rule (see [Offline and limited sessions](#offline-and-limited-sessions)).
 6. **Inside the session,** the route decides who answers: the session (`agent`), or one of its
    helpers (`triage`, `delegate`). A plain message with no route of its own follows the session's
