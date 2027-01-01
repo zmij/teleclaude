@@ -815,9 +815,19 @@ export type EnvoyLinkEvent =
   /**
    * The owner's backfill (docs/design/user-login.md#1-history-backfill-of-private-chats): these
    * private chats' history, sent at or after `since` (ms; none: all of it), told back in
-   * `account-history` requests of the same `run`.
+   * `account-history` requests of the same `run`. `lookups`: a lazy run's chats, each with the
+   * person's new message that started it (as secretary mode's record keeps it), for the one
+   * lookup by that message a chat whose peer the account's session doesn't have takes
+   * (docs/design/user-login.md#the-backfill-as-built); the owner's runs carry none.
    */
-  | { type: "envoy-history"; account: string; run: string; chats: number[]; since?: number }
+  | {
+      type: "envoy-history";
+      account: string;
+      run: string;
+      chats: number[];
+      since?: number;
+      lookups?: HistoryLookup[];
+    }
   | { type: "envoy-history-cancel"; run: string }
   /**
    * A file of a message a backfill fetched (a voice or video note to transcribe; a photo,
@@ -854,6 +864,12 @@ export type EnvoyLinkEvent =
       username?: string;
       by: { press: string; userId: number };
     };
+
+/** A lazy backfill's chat and the person's message that started it. */
+export interface HistoryLookup {
+  chatId: number;
+  messageId: number;
+}
 
 /** What a block-and-report press asks the envoy to do with a private chat's other side. */
 export const PEER_ACTIONS = ["report-spam", "block", "delete-history", "unblock"] as const;
@@ -1004,6 +1020,25 @@ function optionalCount(value: unknown): value is number | undefined {
 
 function isUserId(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+/** A lazy run's lookups: each of a chat of the run, once, by a message id. */
+function historyLookups(value: unknown, chats: readonly number[]): value is HistoryLookup[] {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  const seen = new Set<number>();
+  for (const each of value as unknown[]) {
+    if (typeof each !== "object" || each === null) {
+      return false;
+    }
+    const { chatId, messageId } = each as Record<string, unknown>;
+    if (!isUserId(chatId) || !isUserId(messageId) || !chats.includes(chatId) || seen.has(chatId)) {
+      return false;
+    }
+    seen.add(chatId);
+  }
+  return true;
 }
 
 function parseHistoryNote(value: unknown): HistoryNote | undefined {
@@ -1172,13 +1207,20 @@ export function parseEnvoyLinkEvent(value: unknown): EnvoyLinkEvent | undefined 
         Array.isArray(raw.chats) &&
         raw.chats.length > 0 &&
         raw.chats.every(isUserId) &&
-        (raw.since === undefined || Number.isSafeInteger(raw.since))
+        (raw.since === undefined || Number.isSafeInteger(raw.since)) &&
+        (raw.lookups === undefined || historyLookups(raw.lookups, raw.chats as number[]))
         ? {
             type: "envoy-history",
             account: raw.account,
             run: raw.run,
             chats: raw.chats as number[],
             ...(raw.since !== undefined && { since: raw.since as number }),
+            ...(raw.lookups !== undefined && {
+              lookups: (raw.lookups as HistoryLookup[]).map((each) => ({
+                chatId: each.chatId,
+                messageId: each.messageId,
+              })),
+            }),
           }
         : undefined;
     case "envoy-history-cancel":

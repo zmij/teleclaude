@@ -1123,6 +1123,159 @@ describe("a backfill from the bot", () => {
     expect(run?.attributes["teleclaude.envoy.backfill.failure_reasons"]).toEqual(["UNKNOWN_PEER"]);
   });
 
+  it("looks a lazy run's unknown peer up once by the message that started it, then reads the chat", async () => {
+    const fs = setUp();
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, library, links, logs } = make(fs, { tracer });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(9, chatOf(9, 30));
+    client.chats.set(7, chatOf(7, 20));
+    client.unknownPeers.add(9);
+    client.messageChats.set(500, 9);
+    spans.length = 0;
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [9, 7],
+      // Chat 7's peer is known: no lookup for it.
+      lookups: [
+        { chatId: 9, messageId: 500 },
+        { chatId: 7, messageId: 600 },
+      ],
+    });
+    await untilStep(links, "done");
+    const steps = historySteps(links);
+    expect(steps.filter((step) => step.kind === "chat-done").map((step) => step.chatId)).toEqual([
+      9, 7,
+    ]);
+    expect(steps.some((step) => step.kind === "chat-failed")).toBe(false);
+    // One messages.getMessages, by the message's id alone; no username lookup, no chat list.
+    expect(client.peerCalls).toEqual(["messages.getMessages 500"]);
+    const audit = fs.entries.get(files.audit)?.text ?? "";
+    expect(audit).toContain(
+      '"action":"messages.getMessages","chatId":9,"messageIds":[500],"by":{"kind":"bot","bot":"my_bot"},"outcome":"done"',
+    );
+    for (let i = 0; i < 200 && !spans.some((span) => span.name === "backfill"); i += 1) {
+      await flush(2);
+    }
+    const run = spans.find((span) => span.name === "backfill");
+    expect(run?.attributes["teleclaude.envoy.backfill.lookups"]).toBe(1);
+    expect(run?.attributes["teleclaude.envoy.backfill.lookups_failed"]).toBe(0);
+    expect(logs).toContain(
+      "account personal: the lazy backfill for my_bot looked up chat 9 by its message: found",
+    );
+  });
+
+  it("looks a chat up once only: a lazy run after a failed lookup fails it without another", async () => {
+    const spans: SpanRecord[] = [];
+    const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
+    const { envoy, library, links, logs } = make(setUp(), { tracer });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.unknownPeers.add(9);
+    client.unknownPeers.add(11);
+    // Message 500 is another chat's; looking up 700 fails with Telegram's code.
+    client.messageChats.set(500, 4);
+    const failing: string[] = [];
+    client.peerFailures.set("messages.getMessages", failing);
+    const original = client.resolveByMessage.bind(client);
+    client.resolveByMessage = async (userId, messageId) => {
+      if (messageId === 700) {
+        failing.push("MESSAGE_IDS_EMPTY");
+      }
+      return original(userId, messageId);
+    };
+    const lazy = (run: string) =>
+      envoy.linkEvent("personal", "my_bot", {
+        type: "envoy-history",
+        account: "personal",
+        run,
+        chats: [9, 11],
+        lookups: [
+          { chatId: 9, messageId: 500 },
+          { chatId: 11, messageId: 700 },
+        ],
+      });
+    lazy("run1");
+    await untilStep(links, "done");
+    let failed = historySteps(links).filter((step) => step.kind === "chat-failed");
+    expect(failed).toEqual([
+      { kind: "chat-failed", chatId: 9, error: expect.stringContaining("doesn't know chat 9 yet") },
+      { kind: "chat-failed", chatId: 11, error: "MESSAGE_IDS_EMPTY" },
+    ]);
+    expect(client.peerCalls).toEqual(["messages.getMessages 500", "messages.getMessages 700"]);
+    for (let i = 0; i < 200 && !spans.some((span) => span.name === "backfill"); i += 1) {
+      await flush(2);
+    }
+    expect(logs).toContain(
+      "account personal: the backfill for my_bot is done (0 fetched, 0 from the cache, 2 chat(s) failed: 9 UNKNOWN_PEER, 11 MESSAGE_IDS_EMPTY)",
+    );
+    expect(spans.find((span) => span.name === "backfill")?.attributes).toMatchObject({
+      "teleclaude.envoy.backfill.lookups": 2,
+      "teleclaude.envoy.backfill.lookups_failed": 2,
+    });
+    // Again: no second lookup of either chat, for the envoy's life.
+    links.requests.length = 0;
+    lazy("run2");
+    await untilStep(links, "done");
+    failed = historySteps(links).filter((step) => step.kind === "chat-failed");
+    expect(failed.map((step) => step.kind === "chat-failed" && step.chatId)).toEqual([9, 11]);
+    expect(client.peerCalls).toHaveLength(2);
+  });
+
+  it("looks nobody up for the owner's run, even where a message would find them", async () => {
+    const { envoy, library, links } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(9, chatOf(9, 10));
+    client.unknownPeers.add(9);
+    client.messageChats.set(500, 9);
+    envoy.linkEvent("personal", "my_bot", {
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [9],
+    });
+    await untilStep(links, "done");
+    expect(historySteps(links).find((step) => step.kind === "chat-failed")).toEqual({
+      kind: "chat-failed",
+      chatId: 9,
+      error: expect.stringContaining("doesn't know chat 9 yet"),
+    });
+    expect(client.peerCalls).toEqual([]);
+  });
+
+  it("refuses a run whose lookups name another chat, a chat twice, or a bad message id", async () => {
+    const { envoy, library, logs } = make(setUp());
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    const event = (lookups: unknown) => ({
+      type: "envoy-history",
+      account: "personal",
+      run: "run1",
+      chats: [9],
+      lookups,
+    });
+    for (const bad of [
+      [{ chatId: 8, messageId: 1 }],
+      [
+        { chatId: 9, messageId: 1 },
+        { chatId: 9, messageId: 2 },
+      ],
+      [{ chatId: 9, messageId: 0 }],
+      [{ chatId: 9 }],
+      { chatId: 9, messageId: 1 },
+    ]) {
+      envoy.linkEvent("personal", "my_bot", event(bad));
+    }
+    await flush(10);
+    expect(client.historyCalls).toEqual([]);
+    expect(logs.filter((line) => line.includes("doesn't take (envoy-history)"))).toHaveLength(5);
+  });
+
   it("stops at `since`, and a later run with an earlier one goes on below", async () => {
     const { envoy, library, links } = make(setUp());
     await envoy.sync();

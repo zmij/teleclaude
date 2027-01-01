@@ -10,6 +10,11 @@
  * number of seconds), then the same page is asked again. A page goes once the switchboard took
  * the one before (its answer), so a slow bot slows the fetch.
  *
+ * A lazy run's chat whose peer the account's session doesn't have takes one lookup first, by the
+ * person's message that started the run (`messages.getMessages` by its id, as a block and
+ * report's), once per chat for the envoy's life: the owner's amended ruling of 2027-01-01
+ * (docs/design/user-login.md#the-backfill-as-built). The owner's runs look nobody up.
+ *
  * Never a message's text in a log line, a span or the audit log: ids and counts only.
  */
 
@@ -40,6 +45,19 @@ export interface BackfillAction {
   outcome: string;
 }
 
+/** A lazy run's lookups of the chats whose peer the account's session doesn't have. */
+export interface BackfillLookup {
+  client: Pick<TelegramClient, "knowsUser" | "resolveByMessage">;
+  /** The run's chats with the person's message that started each. */
+  messages: ReadonlyMap<number, number>;
+  /** The chats looked up already (the account's, for the envoy's life): never again; grows. */
+  tried: Set<number>;
+  /** Records a call of `messages.getMessages` in the audit log. */
+  audit(call: { chatId: number; messageId: number; outcome: string }): Promise<void>;
+  /** Told how each lookup went: `ok` (the peer is stored now), else `failed` and why. */
+  lookedUp?(chatId: number, outcome: "ok" | "failed", reason?: string): void;
+}
+
 export interface BackfillDeps {
   client: Pick<TelegramClient, "history">;
   cache: HistoryCache;
@@ -53,6 +71,8 @@ export interface BackfillDeps {
   floodWait?(seconds: number): void;
   /** Told of each chat that couldn't be read, with its reason, for the log and the span. */
   chatFailed?(failure: ChatFailure): void;
+  /** A lazy run's lookups; none: nobody is looked up. */
+  lookup?: BackfillLookup;
   signal: AbortSignal;
   now(): number;
 }
@@ -200,7 +220,52 @@ export async function runBackfill(
       }
     }
   };
+  /**
+   * A lazy run's one lookup of a chat whose peer the session doesn't have, by the message that
+   * started it; a flood wait waited out once. A failed call fails the chat with its code; a
+   * message that isn't that chat's leaves the chat to fail as unknown.
+   */
+  const lookUp = async (chatId: number): Promise<void> => {
+    const lookup = deps.lookup;
+    const messageId = lookup?.messages.get(chatId);
+    if (lookup === undefined || messageId === undefined || lookup.tried.has(chatId)) {
+      return;
+    }
+    if (await lookup.client.knowsUser(chatId)) {
+      return;
+    }
+    lookup.tried.add(chatId);
+    let waited = false;
+    for (;;) {
+      check();
+      try {
+        const found = await lookup.client.resolveByMessage(chatId, messageId);
+        await lookup.audit({ chatId, messageId, outcome: "done" });
+        if (found) {
+          lookup.lookedUp?.(chatId, "ok");
+        } else {
+          lookup.lookedUp?.(chatId, "failed", "not-this-chat");
+        }
+        return;
+      } catch (error) {
+        const code = telegramCode(error);
+        const seconds = floodSeconds(code);
+        if (seconds !== undefined && !waited) {
+          waited = true;
+          await lookup.audit({ chatId, messageId, outcome: "flood-waited" });
+          deps.floodWait?.(seconds);
+          await tell({ kind: "flood-wait", seconds });
+          await deps.sleep(seconds * 1000, deps.signal).catch(() => check());
+          continue;
+        }
+        await lookup.audit({ chatId, messageId, outcome: code ?? "failed" });
+        lookup.lookedUp?.(chatId, "failed", failureReason(error));
+        throw error;
+      }
+    }
+  };
   const chat = async (chatId: number): Promise<{ cached: number; fetched: number }> => {
+    await lookUp(chatId);
     let cached = 0;
     let fetched = 0;
     let span = deps.cache.span(chatId);

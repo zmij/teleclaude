@@ -143,9 +143,10 @@ export interface SecretaryDeps {
   hasAccess?: (userId: number) => boolean;
   /**
    * A person (not the owner, not a bot) wrote in a private chat, recorded: the envoy's lazy
-   * backfill takes its chat (docs/envoy.md#lazy-backfill). Ids only.
+   * backfill takes its chat (docs/envoy.md#lazy-backfill), and the message, for the envoy's one
+   * lookup of a person its session doesn't know. Ids only.
    */
-  personMessage?: (chatId: number) => void;
+  personMessage?: (chatId: number, messageId: number) => void;
   /** The bot's `deliver-edits` now: edits of routed messages follow it. */
   deliverEdits?: () => DeliverEditsConfig | undefined;
   /** A timer for the edits' debounce. */
@@ -1309,7 +1310,7 @@ export class Secretary {
       !this.#deps.store.isBotChat(connection.id, message.chat.id)
     ) {
       // A person wrote: the lazy backfill of their chat, if the owner turned it on.
-      this.#deps.personMessage?.(message.chat.id);
+      this.#deps.personMessage?.(message.chat.id, message.messageId);
     }
     let screened: ScreenAnswer | undefined;
     if (!sentByThisBot && before?.byBot !== true) {

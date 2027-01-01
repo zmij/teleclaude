@@ -4368,10 +4368,10 @@ export async function startSwitchboard(deps: SwitchboardDeps): Promise<Switchboa
     log: (event, text, attributes) => events.info(event, text, attributes),
     deliverEdits: () => bot.deliverEdits,
     // A person's message: with the lazy backfill on, a chat no backfill read yet is read back.
-    personMessage: (chatId) => {
+    personMessage: (chatId, messageId) => {
       const account = reloader.current.envoy?.account;
       if (account !== undefined) {
-        envoyBackfills.lazy(account, chatId);
+        envoyBackfills.lazy(account, chatId, messageId);
       }
     },
     now,

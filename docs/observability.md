@@ -399,7 +399,9 @@ Telegram (`.fetched`), the chats it couldn't read (`.failed`), with
 `teleclaude.telegram.flood_wait_s`, the seconds Telegram asked it to wait. The envoy's `backfill`
 span is its child (the account, the bot, the chats, the outcome, the counts and the waits, and for
 chats it couldn't read their count, `.failed`, and their reasons, `.failure_reasons`: Telegram's
-error codes, or `UNKNOWN_PEER` for a chat whose peer the account's session doesn't have), and each `mtproto messages.getHistory` call is the child of that. A
+error codes, or `UNKNOWN_PEER` for a chat whose peer the account's session doesn't have; for a lazy run, the lookups by message it made, `.lookups`, and those that found
+nobody or failed, `.lookups_failed`), and each `mtproto messages.getHistory` (and a lookup's
+`mtproto messages.getMessages`) call is the child of that. A
 backfilled note's file is the envoy's `download note` span. None of them carries a message's
 text.
 

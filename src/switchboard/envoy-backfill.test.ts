@@ -235,6 +235,24 @@ describe("the owner's backfill, on the switchboard", () => {
     expect(span?.attributes["teleclaude.envoy.backfill.chat_ids"]).toBeUndefined();
   });
 
+  it("sends a lazy run's chats with the messages that started them; the owner's runs carry none", async () => {
+    const { backfills } = lazyMake({ on: true });
+    expect(backfills.start("personal", [1])).toBeUndefined();
+    backfills.lazy("personal", 7, 41);
+    backfills.lazy("personal", 8);
+    // A later message of a chat waiting: the first one stays.
+    backfills.lazy("personal", 7, 42);
+    expect(sent[0]).not.toHaveProperty("lookups");
+    await backfills.step("personal", "id1", { kind: "done" });
+    expect(sent.at(-1)).toEqual({
+      type: "envoy-history",
+      account: "personal",
+      run: "id2",
+      chats: [7, 8],
+      lookups: [{ chatId: 7, messageId: 41 }],
+    });
+  });
+
   it("does nothing lazily while the setting is off, or for a chat a backfill read", () => {
     const off = lazyMake({ on: false });
     off.backfills.lazy("personal", 7);

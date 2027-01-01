@@ -698,8 +698,22 @@ Two points:
   ids, taken as they are: the peer comes from the library's own session storage, and a chat whose
   peer it doesn't have fails with that reason; nothing is fetched to learn it (no chat list, no
   `users.getUsers`, no username lookup: the owner's ruling, as an account with a thousand
-  contacts would only meet flood waits). Picking costs no MTProto call; a run's only calls are
-  its `messages.getHistory` pages. One backfill per account at a time.
+  contacts would only meet flood waits). Picking costs no MTProto call; an owner's run's only
+  calls are its `messages.getHistory` pages. One backfill per account at a time.
+- **A lazy run's one lookup (the ruling amended, 2027-01-01):** a lazy run is started by a
+  person's new message the switchboard knows, so it sends each chat's first such message with the
+  run (`envoy-history`'s `lookups`: the chat and the message id; validated at the envoy's
+  boundary: a chat of the run, once, a positive id). A chat whose peer the session doesn't have
+  takes one `messages.getMessages` by that message's id alone, as a block and report does
+  (`resolveByMessage`, taken only when the message is that chat's), then is read. Only that call:
+  no username lookup. Once per chat for the envoy's life, whatever came of it (kept in memory per
+  account, no persistence, no time limit): a later lazy run of a chat looked up before fails it
+  as unknown without another call. A flood wait on it is told and waited out once. A lookup that
+  finds nobody leaves the chat failing with `UNKNOWN_PEER`; one whose call fails, with
+  Telegram's code. Each call is audited (`messages.getMessages`, the chat, the message id, by the
+  bot), logged, and counted on the envoy's `backfill` span (`teleclaude.envoy.backfill.lookups`,
+  `.lookups_failed`). The owner's runs (`/backfill`), and the switchboard's start, carry no
+  lookups and keep the no-lookup rule.
 - **The cache (decided 7):** each fetched message, and each chat's fetched span (contiguous, from
   its oldest to its newest message, and whether it reaches the chat's start). A backfill tells
   the cached span first, fetches what is newer, then what is older down to `since` or the start;
