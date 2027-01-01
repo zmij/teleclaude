@@ -266,9 +266,10 @@ How it reads:
 - **Who it can read:** the envoy takes each person's id as it is and asks for the history with
   the peer the library's own session storage has for them (from the account's earlier contact
   with them). A person it has none for fails that chat, with the reason in the progress message
-  ("the account's session doesn't know chat … yet"); the backfill fetches nothing to learn them
-  (a block and report does make one lookup: [below](#blocking-and-reporting)). Open the chat in
-  your Telegram app, or have them write, and run the backfill again.
+  ("the account's session doesn't know chat … yet"); your backfill fetches nothing to learn them
+  (a [lazy](#lazy-backfill) one, and a block and report, do make one lookup:
+  [below](#blocking-and-reporting)). Open the chat in your Telegram app, or have them write, and
+  run the backfill again.
 - **A chat it couldn't read** is named when the backfill ends, with its reason: your run's closing
   line, and a lazy run's message to you, list each by its id (a link that opens the chat) and why
   (Telegram's error code, or the envoy's own words). The bot's log and the envoy's name it too,
@@ -325,6 +326,16 @@ back as you chose: once per chat.
 - **Quiet:** no progress message; `/backfill` shows a lazy run and the chats waiting. You hear of
   it only when one fails (the same failure again in a row isn't repeated). A chat it took is not
   tried again until the bot restarts, even when its run failed: back it up by hand then.
+- **A person your account hasn't met:** where the account's session has no peer for them, the
+  envoy looks them up once, by the message that started the run (`messages.getMessages` by its
+  id, as a block and report does; no username lookup), then reads the chat. Once per chat, ever:
+  the envoy records what the lookup answered in the account's database, so a restart changes
+  nothing, and a chat looked up before is never looked up again, whatever came of it: a later
+  lazy run fails it as unknown (`UNKNOWN_PEER`) or with the code Telegram answered, without a
+  call. A lookup Telegram didn't answer (a flood wait still on after the envoy waited it out
+  once, a lost connection, a cancelled run) isn't recorded: the chat keeps its one lookup for the
+  next run. Logging the account out forgets the records with the rest of its database. The audit
+  log records each call (the chat and the message id). Your own backfills look nobody up.
 
 ### What follows an import
 

@@ -48,7 +48,12 @@
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { type LazyBackfill, parseDuration } from "../shared/config.js";
-import type { EnvoyLinkEvent, HistoryMessage, HistoryStep } from "../shared/envoy.js";
+import type {
+  EnvoyLinkEvent,
+  HistoryLookup,
+  HistoryMessage,
+  HistoryStep,
+} from "../shared/envoy.js";
 import { type ExcludeFilter, excludedBy } from "../shared/exclude.js";
 import type { Span, Tracer } from "../shared/telemetry/traces.js";
 import type { ImportedMessage } from "./business-store.js";
@@ -239,8 +244,11 @@ export class EnvoyBackfills {
   readonly #transcribing: Run[] = [];
   /** A note is with the transcriber. */
   #feeding = false;
-  /** The chats a lazy backfill waits to take, by account. */
-  readonly #pending = new Map<string, Set<number>>();
+  /**
+   * The chats a lazy backfill waits to take, by account, each with the person's message that
+   * started it (the envoy's one lookup when its session doesn't know them).
+   */
+  readonly #pending = new Map<string, Map<number, number | undefined>>();
   /** The chats a lazy backfill took since the switchboard started (`account chat`): never again. */
   readonly #taken = new Set<string>();
   /** The last lazy failure the owner was told of: the same one isn't told again in a row. */
@@ -372,7 +380,7 @@ export class EnvoyBackfills {
    * A person wrote in a chat through secretary mode: with the lazy backfill on, a chat no backfill
    * read yet waits for the next lazy run, which starts at once when none is under way.
    */
-  lazy(account: string, chatId: number): void {
+  lazy(account: string, chatId: number, messageId?: number): void {
     const setting = this.#deps.lazySetting?.() ?? { on: false };
     if (!setting.on || this.#deps.secretary() === undefined) {
       return;
@@ -382,8 +390,8 @@ export class EnvoyBackfills {
       return;
     }
     this.#taken.add(key);
-    const chats = this.#pending.get(account) ?? new Set<number>();
-    chats.add(chatId);
+    const chats = this.#pending.get(account) ?? new Map<number, number | undefined>();
+    chats.set(chatId, messageId);
     this.#pending.set(account, chats);
     this.#pump();
   }
@@ -410,7 +418,10 @@ export class EnvoyBackfills {
         continue;
       }
       const since = setting.spanMs === undefined ? undefined : this.#deps.now() - setting.spanMs;
-      const error = this.#begin(account, [...chats], { since }, true);
+      const lookups = [...chats]
+        .filter((entry): entry is [number, number] => entry[1] !== undefined)
+        .map(([chatId, messageId]) => ({ chatId, messageId }));
+      const error = this.#begin(account, [...chats.keys()], { since, lookups }, true);
       if (error === undefined) {
         return;
       }
@@ -442,6 +453,8 @@ export class EnvoyBackfills {
       since?: number | undefined;
       threadId?: number | undefined;
       transcribe?: boolean | undefined;
+      /** A lazy run's chats with the messages that started them (the owner's runs have none). */
+      lookups?: HistoryLookup[] | undefined;
     },
     lazy: boolean,
   ): string | undefined {
@@ -471,6 +484,9 @@ export class EnvoyBackfills {
       run: id,
       chats: unique,
       ...(options.since !== undefined && { since: options.since }),
+      ...(lazy &&
+        options.lookups !== undefined &&
+        options.lookups.length > 0 && { lookups: options.lookups }),
     };
     // Sent in the run's span: the envoy's span of it is its child.
     const sent =

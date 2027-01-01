@@ -38,6 +38,7 @@ import {
   envoyLine,
   envoyLinkKey,
   formatRenames,
+  type HistoryLookup,
   type HistoryStep,
   type LinkInfo,
   type LoginMethod,
@@ -63,7 +64,7 @@ import {
   type Tracer,
 } from "../shared/telemetry/traces.js";
 import { type AuditBy, type AuditEntry, auditLine } from "./audit.js";
-import { type ChatFailure, failedList, runBackfill } from "./backfill.js";
+import { type BackfillLookup, type ChatFailure, failedList, runBackfill } from "./backfill.js";
 import { HistoryCache } from "./cache.js";
 import type { Links, PendingRename } from "./links.js";
 import { type LoginChannel, Logins } from "./logins.js";
@@ -841,7 +842,7 @@ export class Envoy {
       }
       case "envoy-history":
         if (event.account === account) {
-          this.#backfill(account, bot, event.run, event.chats, event.since, parent);
+          this.#backfill(account, bot, event.run, event.chats, event.since, parent, event.lookups);
         }
         return;
       case "envoy-history-cancel": {
@@ -1045,7 +1046,8 @@ export class Envoy {
   /**
    * The owner's backfill from a bot (docs/envoy.md#backfill): one at a time per account, on a
    * logged-in account whose bots include this one. Its steps go back on the link; it runs in a
-   * server span, the child of the bot's, and each MTProto call's span is its child.
+   * server span, the child of the bot's, and each MTProto call's span is its child. A lazy run's
+   * `lookups`: the one lookup by message of a chat whose peer the session doesn't have.
    */
   #backfill(
     name: string,
@@ -1054,6 +1056,7 @@ export class Envoy {
     chats: readonly number[],
     since: number | undefined,
     parent: SpanContext | undefined,
+    lookups?: readonly HistoryLookup[],
   ): void {
     const refuse = (error: string): void => {
       this.#tellBot(name, bot, {
@@ -1098,6 +1101,41 @@ export class Envoy {
     });
     let waited = 0;
     const failures: ChatFailure[] = [];
+    // A lazy run's lookups (the owner's amended ruling of 2027-01-01): one by message per chat
+    // the session doesn't know, ever, recorded in the account's database. The owner's runs carry
+    // none.
+    const lookedUp = { ok: 0, failed: 0 };
+    const lookup: BackfillLookup | undefined =
+      lookups === undefined || lookups.length === 0
+        ? undefined
+        : {
+            client,
+            messages: new Map(lookups.map((each) => [each.chatId, each.messageId])),
+            audit: (call) =>
+              this.#audit(name, {
+                action: "messages.getMessages",
+                chatId: call.chatId,
+                messageIds: [call.messageId],
+                by,
+                outcome: call.outcome,
+              }),
+            lookedUp: (chatId, outcome, reason) => {
+              lookedUp[outcome] += 1;
+              span?.setAttribute(
+                "teleclaude.envoy.backfill.lookups",
+                lookedUp.ok + lookedUp.failed,
+              );
+              span?.setAttribute("teleclaude.envoy.backfill.lookups_failed", lookedUp.failed);
+              this.#deps.log(
+                `account ${name}: the lazy backfill for ${bot} looked up chat ${chatId} by its message: ${outcome === "ok" ? "found" : `not found (${reason ?? "failed"})`}`,
+              );
+            },
+            lookedUpBefore: (record) => {
+              this.#deps.log(
+                `account ${name}: the lazy backfill for ${bot} doesn't look chat ${record.chatId} up again: it was, by message ${record.messageId} at ${new Date(record.at).toISOString()} (${record.outcome})`,
+              );
+            },
+          };
     const work = () =>
       runBackfill(
         {
@@ -1128,6 +1166,7 @@ export class Envoy {
               `account ${name}: the backfill for ${bot} couldn't read chat ${failure.chatId}: ${failure.reason}`,
             );
           },
+          ...(lookup !== undefined && { lookup }),
           signal: abort.signal,
           now: () => this.#now,
         },

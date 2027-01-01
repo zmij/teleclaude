@@ -698,8 +698,29 @@ Two points:
   ids, taken as they are: the peer comes from the library's own session storage, and a chat whose
   peer it doesn't have fails with that reason; nothing is fetched to learn it (no chat list, no
   `users.getUsers`, no username lookup: the owner's ruling, as an account with a thousand
-  contacts would only meet flood waits). Picking costs no MTProto call; a run's only calls are
-  its `messages.getHistory` pages. One backfill per account at a time.
+  contacts would only meet flood waits). Picking costs no MTProto call; an owner's run's only
+  calls are its `messages.getHistory` pages. One backfill per account at a time.
+- **A lazy run's one lookup (the ruling amended, 2027-01-01):** a lazy run is started by a
+  person's new message the switchboard knows, so it sends each chat's first such message with the
+  run (`envoy-history`'s `lookups`: the chat and the message id; validated at the envoy's
+  boundary: a chat of the run, once, a positive id). A chat whose peer the session doesn't have
+  takes one `messages.getMessages` by that message's id alone, as a block and report does
+  (`resolveByMessage`, taken only when the message is that chat's), then is read. Only that call:
+  no username lookup. **Once per chat per account, ever, whatever it answered** (the owner's
+  ruling: deterministic, not hanging on when the envoy last restarted): each answered lookup is
+  recorded in the account's database beside the cache (`envoy_lookups`, the cache's schema 3: the
+  chat, the message id, when, and the outcome, `found`, `not-found` or Telegram's code), and a
+  lazy run of a chat with a record makes no call: it fails the chat with what was answered
+  (`UNKNOWN_PEER` for `found` and `not-found`, a peer found once and lost since included; else
+  the code). No time limit, and nothing clears a record but a log out (which removes the
+  database). Only an answer is recorded: a flood wait is told and waited out once, and one still
+  on after it, like a cancelled run, a call without Telegram's code (a connection lost) or an
+  account-wide code (the login gone), fails the chat this time and leaves its one lookup for a
+  later run. A lookup that finds nobody leaves the chat failing with `UNKNOWN_PEER`; one whose
+  call fails, with Telegram's code. Each call is audited (`messages.getMessages`, the chat, the message id, by the
+  bot), logged, and counted on the envoy's `backfill` span (`teleclaude.envoy.backfill.lookups`,
+  `.lookups_failed`). The owner's runs (`/backfill`), and the switchboard's start, carry no
+  lookups and keep the no-lookup rule.
 - **The cache (decided 7):** each fetched message, and each chat's fetched span (contiguous, from
   its oldest to its newest message, and whether it reaches the chat's start). A backfill tells
   the cached span first, fetches what is newer, then what is older down to `since` or the start;

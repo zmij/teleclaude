@@ -6,14 +6,16 @@
  *
  * `envoy_messages` holds the messages; `envoy_history` each chat's fetched span: every message
  * from `oldest_id` to `newest_id` was fetched (the span is contiguous), and `start` says the
- * chat's first message is in it. Its schema is versioned in `envoy_meta`; a database a newer envoy
- * wrote is refused rather than written into.
+ * chat's first message is in it. `envoy_lookups` holds each lazy backfill's lookup of a chat by
+ * its message (docs/design/user-login.md#the-backfill-as-built): one per chat, ever, for the
+ * account's login, and what came of it. Its schema is versioned in `envoy_meta`; a database a
+ * newer envoy wrote is refused rather than written into.
  */
 import { ENVOY_MEDIA_KINDS, type HistoryMessage, type HistoryNote } from "../shared/envoy.js";
 import type { SqlDatabase } from "./telegram.js";
 
 /** The cache's schema version. */
-export const CACHE_SCHEMA_VERSION = 2;
+export const CACHE_SCHEMA_VERSION = 3;
 
 /** A message as fetched (`messages.getHistory`), as the cache keeps it. */
 export type CachedMessage = HistoryMessage;
@@ -25,6 +27,18 @@ export interface CachedSpan {
   oldestAt: number;
   /** The chat's first message is in the span: nothing older to fetch. */
   start: boolean;
+}
+
+/**
+ * A lazy backfill's lookup of a chat by the person's message, as answered: `found` (the peer is
+ * stored now), `not-found` (the message isn't that chat's), else Telegram's error code.
+ */
+export interface LookupRecord {
+  chatId: number;
+  messageId: number;
+  /** When it was answered, ms since the epoch. */
+  at: number;
+  outcome: string;
 }
 
 /** Schema 2's added columns of `envoy_messages`. */
@@ -115,6 +129,14 @@ export class HistoryCache {
         oldest_id INTEGER NOT NULL,
         oldest_at INTEGER NOT NULL,
         start INTEGER NOT NULL
+      )`);
+    }
+    if (version < 3) {
+      this.#db.exec(`CREATE TABLE IF NOT EXISTS envoy_lookups (
+        chat_id INTEGER PRIMARY KEY,
+        message_id INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        outcome TEXT NOT NULL
       )`);
     }
     if (version < CACHE_SCHEMA_VERSION) {
@@ -231,6 +253,25 @@ export class HistoryCache {
       .run(chatId, span.newestId, span.oldestId, span.oldestAt, span.start ? 1 : 0);
   }
 
+  /** A chat's lookup by message, when one was made and answered; undefined: never. */
+  lookup(chatId: number): LookupRecord | undefined {
+    const row = this.#db
+      .prepare("SELECT message_id, at, outcome FROM envoy_lookups WHERE chat_id = ?")
+      .get(chatId) as { message_id: number; at: number; outcome: string } | undefined;
+    return row === undefined
+      ? undefined
+      : { chatId, messageId: row.message_id, at: row.at, outcome: row.outcome };
+  }
+
+  /** Records a chat's answered lookup; a chat has one only, the first kept. */
+  setLookup(record: LookupRecord): void {
+    this.#db
+      .prepare(
+        "INSERT OR IGNORE INTO envoy_lookups (chat_id, message_id, at, outcome) VALUES (?, ?, ?, ?)",
+      )
+      .run(record.chatId, record.messageId, record.at, record.outcome);
+  }
+
   /** How many messages the cache holds, for the status. */
   count(): number {
     const row = this.#db.prepare("SELECT COUNT(*) AS n FROM envoy_messages").get() as {
@@ -243,6 +284,7 @@ export class HistoryCache {
   clear(): void {
     this.#db.exec("DELETE FROM envoy_messages");
     this.#db.exec("DELETE FROM envoy_history");
+    this.#db.exec("DELETE FROM envoy_lookups");
   }
 }
 

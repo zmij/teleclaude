@@ -156,7 +156,7 @@ describe("Secretary", () => {
   let config: SecretaryConfig | undefined;
   let told: { text: string; kind: string }[];
   let delivered: BusinessMessageEvent[];
-  let persons: number[];
+  let persons: [number, number][];
   let observed: {
     text: string;
     outgoing: boolean;
@@ -228,7 +228,7 @@ describe("Secretary", () => {
           ...(event.chatBot === true && { chatBot: true }),
         }),
       log: (event, text, attributes) => logs.push({ event, text, attributes }),
-      personMessage: (chatId) => persons.push(chatId),
+      personMessage: (chatId, messageId) => persons.push([chatId, messageId]),
       deliverEdits: () => deliverEdits,
       setTimer: (_ms, run) => {
         timers.push(run);
@@ -306,12 +306,12 @@ describe("Secretary", () => {
   it("says when a person wrote (for the lazy backfill): not the owner, not an edit, not a bot", async () => {
     config = { ...BASE, chats: [] };
     await connect();
-    await secretary.onUpdate(message({ text: "hi" }));
+    await secretary.onUpdate(message({ text: "hi", message_id: 41 }));
     await secretary.onUpdate(message({ text: "hi (edited)" }, true));
     await secretary.onUpdate(
       message({ from: { id: OWNER, is_bot: false, first_name: "Owner" }, text: "mine" }),
     );
-    expect(persons).toEqual([FRIEND]);
+    expect(persons).toEqual([[FRIEND, 41]]);
   });
 
   it("tells the observing extensions what it records, never the bot's own sends", async () => {
