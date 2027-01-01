@@ -111,15 +111,16 @@ function setUp(): FakeFiles {
 
 /** A fake MTProto client: its answers are the test's, and each call goes through `calls`. */
 class FakeClient implements TelegramClient {
-  readonly db = new DatabaseSync(":memory:");
+  readonly db: DatabaseSync;
   closed = false;
   loggedOut = false;
   me_: () => Promise<TelegramUser> = async () => ({ id: 42 });
   /** Who a login logs in as. */
   user: TelegramUser = { id: 42 };
   readonly options: TelegramClientOptions;
-  constructor(options: TelegramClientOptions) {
+  constructor(options: TelegramClientOptions, db = new DatabaseSync(":memory:")) {
     this.options = options;
+    this.db = db;
   }
   async me(): Promise<TelegramUser> {
     const call = this.options.calls("users.getFullUser");
@@ -292,8 +293,10 @@ class FakeLibrary implements TelegramLibrary {
   /** The files its clients make their database in, as the library does; none: no file. */
   files: FakeFiles | undefined;
   apiHashes: Secret[] = [];
+  /** The database its clients share, as an account's file outlives an envoy; none: each its own. */
+  db: DatabaseSync | undefined;
   open(options: TelegramClientOptions): TelegramClient {
-    const client = new FakeClient(options);
+    const client = new FakeClient(options, this.db);
     if (this.files !== undefined && !this.files.entries.has(options.database)) {
       this.files.file(options.database, "");
     }
@@ -1217,13 +1220,124 @@ describe("a backfill from the bot", () => {
       "teleclaude.envoy.backfill.lookups": 2,
       "teleclaude.envoy.backfill.lookups_failed": 2,
     });
-    // Again: no second lookup of either chat, for the envoy's life.
+    // Again: no second lookup of either chat, ever: the first lookup's answer stands.
     links.requests.length = 0;
     lazy("run2");
     await untilStep(links, "done");
     failed = historySteps(links).filter((step) => step.kind === "chat-failed");
     expect(failed.map((step) => step.kind === "chat-failed" && step.chatId)).toEqual([9, 11]);
     expect(client.peerCalls).toHaveLength(2);
+  });
+
+  it("keeps a chat's one lookup across a restart: found, not found and a code alike", async () => {
+    const fs = setUp();
+    const library = new FakeLibrary();
+    library.db = new DatabaseSync(":memory:");
+    const lazy = (envoy: Envoy, run: string) =>
+      envoy.linkEvent("personal", "my_bot", {
+        type: "envoy-history",
+        account: "personal",
+        run,
+        chats: [9, 11, 13],
+        lookups: [
+          { chatId: 9, messageId: 500 },
+          { chatId: 11, messageId: 600 },
+          { chatId: 13, messageId: 700 },
+        ],
+      });
+    const first = make(fs, { library });
+    await first.envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(9, chatOf(9, 5));
+    for (const chatId of [9, 11, 13]) {
+      client.unknownPeers.add(chatId);
+    }
+    // 500 is chat 9's (found), 600 another chat's (not found); 700's lookup fails with a code.
+    client.messageChats.set(500, 9);
+    client.messageChats.set(600, 4);
+    const failing: string[] = [];
+    client.peerFailures.set("messages.getMessages", failing);
+    const original = client.resolveByMessage.bind(client);
+    client.resolveByMessage = async (userId, messageId) => {
+      if (messageId === 700) {
+        failing.push("MESSAGE_IDS_EMPTY");
+      }
+      return original(userId, messageId);
+    };
+    lazy(first.envoy, "run1");
+    await untilStep(first.links, "done");
+    expect(client.peerCalls).toEqual([
+      "messages.getMessages 500",
+      "messages.getMessages 600",
+      "messages.getMessages 700",
+    ]);
+    // A new envoy over the same database, whose session lost chat 9's peer again: none of the
+    // three is looked up again, each fails with what its lookup answered.
+    const second = make(fs, { library });
+    await second.envoy.sync();
+    const again = library.clients.at(-1) as FakeClient;
+    expect(again).not.toBe(client);
+    for (const chatId of [9, 11, 13]) {
+      again.unknownPeers.add(chatId);
+    }
+    again.messageChats.set(500, 9);
+    again.messageChats.set(600, 11);
+    again.messageChats.set(700, 13);
+    lazy(second.envoy, "run2");
+    await untilStep(second.links, "done");
+    expect(again.peerCalls).toEqual([]);
+    expect(historySteps(second.links).filter((step) => step.kind === "chat-failed")).toEqual([
+      { kind: "chat-failed", chatId: 9, error: expect.stringContaining("doesn't know chat 9 yet") },
+      {
+        kind: "chat-failed",
+        chatId: 11,
+        error: expect.stringContaining("doesn't know chat 11 yet"),
+      },
+      { kind: "chat-failed", chatId: 13, error: "MESSAGE_IDS_EMPTY" },
+    ]);
+    expect(second.logs).toContain(
+      "account personal: the lazy backfill for my_bot doesn't look chat 13 up again: it was, by message 700 at 1970-01-01T00:16:40.000Z (MESSAGE_IDS_EMPTY)",
+    );
+    expect(second.logs).toContain(
+      "account personal: the lazy backfill for my_bot doesn't look chat 11 up again: it was, by message 600 at 1970-01-01T00:16:40.000Z (not-found)",
+    );
+  });
+
+  it("records no lookup a flood wait cut short: the chat keeps its one lookup", async () => {
+    const { envoy, library, links } = make(setUp(), { sleep: async () => undefined });
+    await envoy.sync();
+    const client = library.clients[0] as FakeClient;
+    client.chats.set(9, chatOf(9, 3));
+    client.unknownPeers.add(9);
+    client.messageChats.set(500, 9);
+    // Waited out once, then asked again and still flooded: no answer.
+    client.peerFailures.set("messages.getMessages", ["FLOOD_WAIT_5", "FLOOD_WAIT_5"]);
+    const lazy = (run: string) =>
+      envoy.linkEvent("personal", "my_bot", {
+        type: "envoy-history",
+        account: "personal",
+        run,
+        chats: [9],
+        lookups: [{ chatId: 9, messageId: 500 }],
+      });
+    lazy("run1");
+    await untilStep(links, "done");
+    expect(historySteps(links).find((step) => step.kind === "chat-failed")).toEqual({
+      kind: "chat-failed",
+      chatId: 9,
+      error: "FLOOD_WAIT_5",
+    });
+    expect(client.db.prepare("SELECT COUNT(*) AS n FROM envoy_lookups").get()).toEqual({ n: 0 });
+    links.requests.length = 0;
+    lazy("run2");
+    await untilStep(links, "done");
+    expect(client.peerCalls).toHaveLength(3);
+    expect(historySteps(links).find((step) => step.kind === "chat-done")).toMatchObject({
+      chatId: 9,
+    });
+    expect(
+      client.db.prepare("SELECT chat_id, message_id, outcome FROM envoy_lookups").all(),
+    ).toEqual([{ chat_id: 9, message_id: 500, outcome: "found" }]);
   });
 
   it("looks nobody up for the owner's run, even where a message would find them", async () => {

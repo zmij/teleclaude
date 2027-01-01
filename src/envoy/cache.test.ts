@@ -135,4 +135,37 @@ describe("the envoy's cache", () => {
     cache.setSpan(5, { newestId: 9, oldestId: 9, oldestAt: 10, start: false });
     expect(cache.span(5)?.newestId).toBe(9);
   });
+
+  it("keeps a chat's lookup, the first one only", () => {
+    const db = open();
+    const cache = new HistoryCache(db);
+    expect(cache.lookup(9)).toBeUndefined();
+    cache.setLookup({ chatId: 9, messageId: 500, at: 10, outcome: "not-found" });
+    cache.setLookup({ chatId: 9, messageId: 501, at: 20, outcome: "found" });
+    expect(new HistoryCache(db).lookup(9)).toEqual({
+      chatId: 9,
+      messageId: 500,
+      at: 10,
+      outcome: "not-found",
+    });
+  });
+
+  it("upgrades a cache of schema 2, keeping its messages and spans", () => {
+    const db = open();
+    const v2 = new HistoryCache(db);
+    v2.put([{ chatId: 5, messageId: 9, at: 10, outgoing: false, kind: "text", text: "hi" }], 11);
+    v2.setSpan(5, { newestId: 9, oldestId: 9, oldestAt: 10, start: true });
+    // Back to schema 2: no lookups table.
+    db.exec("DROP TABLE envoy_lookups");
+    db.prepare("UPDATE envoy_meta SET value = 2 WHERE key = 'schema'").run();
+    const cache = new HistoryCache(db);
+    expect(cache.count()).toBe(1);
+    expect(cache.span(5)).toEqual({ newestId: 9, oldestId: 9, oldestAt: 10, start: true });
+    cache.setLookup({ chatId: 5, messageId: 9, at: 12, outcome: "MESSAGE_IDS_EMPTY" });
+    expect(cache.lookup(5)?.outcome).toBe("MESSAGE_IDS_EMPTY");
+    expect(
+      (db.prepare("SELECT value FROM envoy_meta WHERE key = 'schema'").get() as { value: number })
+        .value,
+    ).toBe(3);
+  });
 });

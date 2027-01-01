@@ -185,11 +185,6 @@ interface Account {
   cache?: HistoryCache;
   /** An account start, login or logout under way: the next waits for it. */
   busy: Promise<unknown>;
-  /**
-   * The chats a lazy backfill looked up by their message (docs/envoy.md#lazy-backfill): once
-   * per chat for the envoy's life, whatever came of it.
-   */
-  lookedUp?: Set<number>;
 }
 
 export class Envoy {
@@ -1107,8 +1102,8 @@ export class Envoy {
     let waited = 0;
     const failures: ChatFailure[] = [];
     // A lazy run's lookups (the owner's amended ruling of 2027-01-01): one by message per chat
-    // the session doesn't know, for the envoy's life. The owner's runs carry none.
-    account.lookedUp ??= new Set();
+    // the session doesn't know, ever, recorded in the account's database. The owner's runs carry
+    // none.
     const lookedUp = { ok: 0, failed: 0 };
     const lookup: BackfillLookup | undefined =
       lookups === undefined || lookups.length === 0
@@ -1116,7 +1111,6 @@ export class Envoy {
         : {
             client,
             messages: new Map(lookups.map((each) => [each.chatId, each.messageId])),
-            tried: account.lookedUp,
             audit: (call) =>
               this.#audit(name, {
                 action: "messages.getMessages",
@@ -1134,6 +1128,11 @@ export class Envoy {
               span?.setAttribute("teleclaude.envoy.backfill.lookups_failed", lookedUp.failed);
               this.#deps.log(
                 `account ${name}: the lazy backfill for ${bot} looked up chat ${chatId} by its message: ${outcome === "ok" ? "found" : `not found (${reason ?? "failed"})`}`,
+              );
+            },
+            lookedUpBefore: (record) => {
+              this.#deps.log(
+                `account ${name}: the lazy backfill for ${bot} doesn't look chat ${record.chatId} up again: it was, by message ${record.messageId} at ${new Date(record.at).toISOString()} (${record.outcome})`,
               );
             },
           };
