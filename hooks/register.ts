@@ -9483,6 +9483,32 @@ async function routeCommandRequest(
   toMain();
 }
 
+/**
+ * Why a completion has no answer, as the engine says it (never a text): an API error's kind and
+ * HTTP status, an empty reply with what it spent (thinking that took the whole cap), or a call cut
+ * short.
+ */
+function unansweredWhy(
+  result: {
+    reason: string;
+    status?: number | null;
+    error?: string;
+    usage?: { output_tokens: number };
+  },
+  maxTokens: number,
+): string {
+  if (result.reason === "api-error") {
+    return `API error ${result.error ?? "unknown"}, HTTP status ${result.status ?? "none"}`;
+  }
+  if (result.reason === "empty-reply") {
+    return `a reply with no text, ${result.usage?.output_tokens ?? 0} of ${maxTokens} output tokens`;
+  }
+  if (result.reason === "aborted") {
+    return "the call was cut short";
+  }
+  return result.reason;
+}
+
 /** Has the small model answer a command request: undefined once answered, else why not. */
 async function triageCommandRequest(
   $: EngineInterface,
@@ -9490,6 +9516,7 @@ async function triageCommandRequest(
   event: CommandRequestEvent,
 ): Promise<string | undefined> {
   const model = event.model ?? DEFAULT_APP_HELPER_MODEL;
+  const maxTokens = 2000;
   const result = await $.model.complete({
     model,
     system: commandTriageSystem(event.task),
@@ -9499,21 +9526,23 @@ async function triageCommandRequest(
       `From user ${event.user.id} (access ${event.user.access}), running /${event.command}. ` +
         `The data: ${commandRequestData(event)}`,
     ),
-    maxTokens: 2000,
+    maxTokens,
   });
   if (!result.isAnswered) {
-    return "the small model gave no answer";
+    return `the small model gave no answer (${unansweredWhy(result, maxTokens)})`;
   }
   triageMeter(bot).add({ ...result.usage, model });
+  // The reply's length says whether it was cut at the cap (a JSON object cut short).
+  const spent = `${result.usage.output_tokens} of ${maxTokens} output tokens`;
   const match = /\{[\s\S]*\}/.exec(result.text);
   if (match === null) {
-    return "the small model's answer had no JSON";
+    return `the small model's answer had no JSON (${spent})`;
   }
   let parsed: { text?: unknown; data?: unknown; escalate?: unknown };
   try {
     parsed = JSON.parse(match[0]);
   } catch {
-    return "the small model's answer was not valid JSON";
+    return `the small model's answer was not valid JSON (${spent})`;
   }
   if (parsed.escalate === true) {
     return "the small model could not do the task";

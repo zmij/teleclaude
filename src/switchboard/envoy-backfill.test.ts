@@ -285,6 +285,45 @@ describe("the owner's backfill, on the switchboard", () => {
     expect(told[1]).toContain("isn't linked");
   });
 
+  it("names each chat it couldn't read and why, to the owner and in the log", async () => {
+    const { backfills, told } = lazyMake({ on: true });
+    const lastRun = () => (sent.at(-1) as { run: string }).run;
+    backfills.lazy("personal", 7);
+    await backfills.step("personal", lastRun(), {
+      kind: "chat-failed",
+      chatId: 7,
+      error: "the account's session doesn't know chat 7 yet <no access hash>",
+    });
+    await backfills.step("personal", lastRun(), { kind: "done" });
+    expect(told).toEqual([
+      "⚡ Lazy backfill: 1 of 1 chat(s) couldn't be read\nNot read:\n" +
+        "• <a href=\"tg://user?id=7\">7</a>: the account's session doesn't know chat 7 yet &lt;no access hash&gt;",
+    ]);
+    expect(logs).toContain(
+      "envoy lazy backfill of account personal: done (0 new, 0 present, 0 excluded, 1 chat(s) failed: 7)",
+    );
+    const span = spans.find((each) => each.name === "envoy backfill");
+    expect(span?.attributes["teleclaude.envoy.backfill.failed"]).toBe(1);
+    // The owner's own run closes with the chats it couldn't read.
+    const owner = make();
+    owner.start("personal", [8, 9]);
+    await owner.step("personal", lastRun(), {
+      kind: "chat-failed",
+      chatId: 8,
+      error: "PEER_ID_INVALID",
+    });
+    await owner.step("personal", lastRun(), {
+      kind: "chat-done",
+      chatId: 9,
+      cached: 0,
+      fetched: 0,
+    });
+    await owner.step("personal", lastRun(), { kind: "done" });
+    expect(shown.at(-2)).toContain(
+      '✅ Done.\nNot read:\n• <a href="tg://user?id=8">8</a>: PEER_ID_INVALID',
+    );
+  });
+
   it("hands each finished chat's import on, under the run's span, and a partly read chat at its end", async () => {
     const { backfills, handed } = lazyMake({ on: false });
     expect(backfills.start("personal", [7, 8], { since: 100 })).toBeUndefined();

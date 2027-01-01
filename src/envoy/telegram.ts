@@ -26,6 +26,9 @@ export class TelegramCallError extends Error {
   }
 }
 
+/** The code a peer that can't be used fails with (a block and report's, a backfill's chat). */
+export const UNKNOWN_PEER = "UNKNOWN_PEER";
+
 /**
  * A chat whose peer (its access hash) the library's session storage doesn't have: the chat can't
  * be read, and nothing is fetched to learn it (docs/envoy.md#backfill).

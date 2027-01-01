@@ -63,7 +63,7 @@ import {
   type Tracer,
 } from "../shared/telemetry/traces.js";
 import { type AuditBy, type AuditEntry, auditLine } from "./audit.js";
-import { runBackfill } from "./backfill.js";
+import { type ChatFailure, failedList, runBackfill } from "./backfill.js";
 import { HistoryCache } from "./cache.js";
 import type { Links, PendingRename } from "./links.js";
 import { type LoginChannel, Logins } from "./logins.js";
@@ -1097,6 +1097,7 @@ export class Envoy {
       },
     });
     let waited = 0;
+    const failures: ChatFailure[] = [];
     const work = () =>
       runBackfill(
         {
@@ -1117,6 +1118,16 @@ export class Envoy {
             waited += seconds;
             span?.setAttribute("teleclaude.telegram.flood_wait_s", waited);
           },
+          chatFailed: (failure) => {
+            failures.push(failure);
+            span?.setAttribute("teleclaude.envoy.backfill.failed", failures.length);
+            span?.setAttribute("teleclaude.envoy.backfill.failure_reasons", [
+              ...new Set(failures.map((each) => each.reason)),
+            ]);
+            this.#deps.log(
+              `account ${name}: the backfill for ${bot} couldn't read chat ${failure.chatId}: ${failure.reason}`,
+            );
+          },
           signal: abort.signal,
           now: () => this.#now,
         },
@@ -1131,7 +1142,7 @@ export class Envoy {
           span?.setAttribute("teleclaude.envoy.backfill.cached", outcome.cached);
           span?.setAttribute("teleclaude.envoy.backfill.fetched", outcome.fetched);
           this.#deps.log(
-            `account ${name}: the backfill for ${bot} is done (${outcome.fetched} fetched, ${outcome.cached} from the cache, ${outcome.failedChats} chat(s) failed)`,
+            `account ${name}: the backfill for ${bot} is done (${outcome.fetched} fetched, ${outcome.cached} from the cache, ${outcome.failedChats} chat(s) failed${failedList(outcome.failures)})`,
           );
         },
         (error: unknown) => {
@@ -1141,7 +1152,7 @@ export class Envoy {
           span?.setAttribute("error.type", outcome);
           span?.fail(outcome);
           this.#deps.log(
-            `account ${name}: the backfill for ${bot} ended: ${code ?? (error as Error).message}`,
+            `account ${name}: the backfill for ${bot} ended: ${code ?? (error as Error).message}${failures.length > 0 ? ` (${failures.length} chat(s) failed before it${failedList(failures)})` : ""}`,
           );
           if (code !== undefined && !abort.signal.aborted) {
             // The account's login may be gone (revoked, deactivated): its state says so.

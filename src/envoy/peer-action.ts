@@ -22,7 +22,7 @@
 
 import type { PeerActionName, PeerActionResult } from "../shared/envoy.js";
 import { FATAL, floodSeconds } from "./backfill.js";
-import { type TelegramClient, telegramCode, UnknownPeerError } from "./telegram.js";
+import { type TelegramClient, telegramCode, UNKNOWN_PEER, UnknownPeerError } from "./telegram.js";
 
 /** The client calls a peer action makes. */
 export type PeerActionClient = Pick<
@@ -69,8 +69,7 @@ export interface PeerActionOutcome {
   fatal?: unknown;
 }
 
-/** The code a peer that can't be used fails with. */
-export const UNKNOWN_PEER = "UNKNOWN_PEER";
+export { UNKNOWN_PEER };
 
 /** One call, audited; a flood wait waited out once, and the call asked again. */
 async function call<T>(
