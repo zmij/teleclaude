@@ -16,7 +16,13 @@
 import type { HistoryMessage, HistoryStep } from "../shared/envoy.js";
 import { DEFAULT_MAX_LINE_LENGTH } from "../shared/ndjson.js";
 import type { HistoryCache } from "./cache.js";
-import { type HistoryPage, type TelegramClient, telegramCode } from "./telegram.js";
+import {
+  type HistoryPage,
+  type TelegramClient,
+  telegramCode,
+  UNKNOWN_PEER,
+  UnknownPeerError,
+} from "./telegram.js";
 
 /** How many messages a page asks Telegram for: its documented most ("between 1 and 100"). */
 export const HISTORY_PAGE = 100;
@@ -45,14 +51,49 @@ export interface BackfillDeps {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   /** Told of each flood wait (its seconds), for the span. */
   floodWait?(seconds: number): void;
+  /** Told of each chat that couldn't be read, with its reason, for the log and the span. */
+  chatFailed?(failure: ChatFailure): void;
   signal: AbortSignal;
   now(): number;
+}
+
+/** A chat a backfill couldn't read, and why. */
+export interface ChatFailure {
+  chatId: number;
+  /**
+   * Why, short: Telegram's error code (`PEER_ID_INVALID`), {@link UNKNOWN_PEER} for a chat whose
+   * peer the account's session doesn't have, else the error's message. Never a message's text.
+   */
+  reason: string;
 }
 
 export interface BackfillOutcome {
   cached: number;
   fetched: number;
   failedChats: number;
+  /** The chats that couldn't be read, in order. */
+  failures: ChatFailure[];
+}
+
+/** How many failed chats a log line names; the rest are counted. */
+const LISTED_FAILURES = 10;
+
+/** The failed chats for a summary line, `: 123 UNKNOWN_PEER, 456 PEER_ID_INVALID`; none: empty. */
+export function failedList(failures: readonly ChatFailure[]): string {
+  if (failures.length === 0) {
+    return "";
+  }
+  const named = failures.slice(0, LISTED_FAILURES).map((f) => `${f.chatId} ${f.reason}`);
+  const more = failures.length - named.length;
+  return `: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+/** A failed chat's short reason: Telegram's code, the envoy's own, else the error's message. */
+export function failureReason(error: unknown): string {
+  if (error instanceof UnknownPeerError) {
+    return UNKNOWN_PEER;
+  }
+  return telegramCode(error) ?? (error as Error).message;
 }
 
 /** Telegram's error codes that end the whole run, not just a chat (the account's login is gone). */
@@ -101,7 +142,7 @@ export async function runBackfill(
   chats: readonly number[],
   since: number | undefined,
 ): Promise<BackfillOutcome> {
-  const outcome: BackfillOutcome = { cached: 0, fetched: 0, failedChats: 0 };
+  const outcome: BackfillOutcome = { cached: 0, fetched: 0, failedChats: 0, failures: [] };
   const check = (): void => {
     if (deps.signal.aborted) {
       throw new Cancelled("the backfill was cancelled");
@@ -249,6 +290,9 @@ export async function runBackfill(
           throw new Cancelled("the backfill was cancelled");
         }
         outcome.failedChats += 1;
+        const failure = { chatId, reason: failureReason(error) };
+        outcome.failures.push(failure);
+        deps.chatFailed?.(failure);
         await tell({
           kind: "chat-failed",
           chatId,

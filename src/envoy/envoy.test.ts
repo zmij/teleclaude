@@ -1081,7 +1081,7 @@ describe("a backfill from the bot", () => {
   it("asks Telegram for nothing but getHistory, and fails a chat whose peer the session lacks", async () => {
     const spans: SpanRecord[] = [];
     const tracer = new Tracer({ enabled: true, sink: (span) => spans.push(span) });
-    const { envoy, library, links } = make(setUp(), { tracer });
+    const { envoy, library, links, logs } = make(setUp(), { tracer });
     await envoy.sync();
     const client = library.clients[0] as FakeClient;
     client.chats.set(7, chatOf(7, 150));
@@ -1108,6 +1108,19 @@ describe("a backfill from the bot", () => {
       "mtproto messages.getHistory",
       "mtproto messages.getHistory",
     ]);
+    // The log names the chat and why, as it fails and in the summary; the span counts them.
+    for (let i = 0; i < 200 && !spans.some((span) => span.name === "backfill"); i += 1) {
+      await flush(2);
+    }
+    expect(logs).toContain(
+      "account personal: the backfill for my_bot couldn't read chat 9: UNKNOWN_PEER",
+    );
+    expect(logs).toContain(
+      "account personal: the backfill for my_bot is done (150 fetched, 0 from the cache, 1 chat(s) failed: 9 UNKNOWN_PEER)",
+    );
+    const run = spans.find((span) => span.name === "backfill");
+    expect(run?.attributes["teleclaude.envoy.backfill.failed"]).toBe(1);
+    expect(run?.attributes["teleclaude.envoy.backfill.failure_reasons"]).toEqual(["UNKNOWN_PEER"]);
   });
 
   it("stops at `since`, and a later run with an earlier one goes on below", async () => {

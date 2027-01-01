@@ -395,9 +395,11 @@ many chats (`teleclaude.envoy.backfill.chats`), whether it has a span back
 `cancelled`, `link-closed`, `not-linked`) and its counts: messages new in the record
 (`teleclaude.envoy.backfill.imported`), there already (`.present`), left out by
 `secretary.exclude` (`.excluded`), told from the envoy's cache (`.cached`) and fetched from
-Telegram (`.fetched`), with `teleclaude.telegram.flood_wait_s`, the seconds Telegram asked it to
-wait. The envoy's `backfill` span is its child (the account, the bot, the chats, the outcome, the
-counts and the waits), and each `mtproto messages.getHistory` call is the child of that. A
+Telegram (`.fetched`), the chats it couldn't read (`.failed`), with
+`teleclaude.telegram.flood_wait_s`, the seconds Telegram asked it to wait. The envoy's `backfill`
+span is its child (the account, the bot, the chats, the outcome, the counts and the waits, and for
+chats it couldn't read their count, `.failed`, and their reasons, `.failure_reasons`: Telegram's
+error codes, or `UNKNOWN_PEER` for a chat whose peer the account's session doesn't have), and each `mtproto messages.getHistory` call is the child of that. A
 backfilled note's file is the envoy's `download note` span. None of them carries a message's
 text.
 

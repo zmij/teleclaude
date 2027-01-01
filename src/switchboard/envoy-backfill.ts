@@ -133,6 +133,8 @@ interface Run {
   threadId?: number;
   done: number;
   failed: number;
+  /** The chats that couldn't be read and why (the envoy's reason: a code or its message). */
+  failures: { chatId: number; error: string }[];
   imported: number;
   present: number;
   excluded: number;
@@ -155,6 +157,30 @@ const drained = (run: Run): boolean =>
 
 const esc = (text: string): string =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/** How many failed chats the owner's message names; the rest are counted. */
+const SHOWN_FAILURES = 5;
+
+/**
+ * The chats a run couldn't read, for the owner (HTML): each chat's id, a link that opens it,
+ * and the envoy's reason. Empty when none failed.
+ */
+export function failuresHtml(failures: readonly { chatId: number; error: string }[]): string {
+  if (failures.length === 0) {
+    return "";
+  }
+  const lines = failures
+    .slice(0, SHOWN_FAILURES)
+    .map(
+      (failure) =>
+        `• <a href="tg://user?id=${failure.chatId}">${failure.chatId}</a>: ${esc(failure.error)}`,
+    );
+  const more = failures.length - lines.length;
+  if (more > 0) {
+    lines.push(`• and ${more} more (the bot's log names them)`);
+  }
+  return `Not read:\n${lines.join("\n")}`;
+}
 
 /** How long ago, in days, for the progress line. */
 function sinceText(since: number | undefined): string {
@@ -393,15 +419,15 @@ export class EnvoyBackfills {
   }
 
   /** Tells the owner a lazy run failed, unless the last failure they heard of was this one. */
-  #lazyFailed(text: string): void {
+  #lazyFailed(text: string, details = ""): void {
     this.#deps.log(`envoy lazy backfill: ${text}`);
-    const reason = text.replace(/^\d+ /, "");
+    const reason = `${text.replace(/^\d+ /, "")}\n${details}`;
     if (this.#lastLazyFailure === reason) {
       return;
     }
     this.#lastLazyFailure = reason;
     void this.#deps
-      .notify?.(`⚡ Lazy backfill: ${esc(text)}`)
+      .notify?.(`⚡ Lazy backfill: ${esc(text)}${details === "" ? "" : `\n${details}`}`)
       .catch((error: unknown) =>
         this.#deps.log(
           `envoy lazy backfill: telling the owner failed: ${(error as Error).message}`,
@@ -466,6 +492,7 @@ export class EnvoyBackfills {
       ...(options.threadId !== undefined && { threadId: options.threadId }),
       done: 0,
       failed: 0,
+      failures: [],
       imported: 0,
       present: 0,
       excluded: 0,
@@ -557,6 +584,7 @@ export class EnvoyBackfills {
     run.span?.setAttribute("teleclaude.envoy.backfill.excluded", run.excluded);
     run.span?.setAttribute("teleclaude.envoy.backfill.cached", run.fromCache);
     run.span?.setAttribute("teleclaude.envoy.backfill.fetched", run.fetched);
+    run.span?.setAttribute("teleclaude.envoy.backfill.failed", run.failed);
     if (run.waited > 0) {
       run.span?.setAttribute("teleclaude.telegram.flood_wait_s", run.waited);
     }
@@ -570,19 +598,24 @@ export class EnvoyBackfills {
           `a run of ${run.chats} chat(s) ended: ${text.replace(/^❌ It ended: /, "")}`,
         );
       } else if (run.failed > 0) {
-        this.#lazyFailed(`${run.failed} of ${run.chats} chat(s) couldn't be read`);
+        this.#lazyFailed(
+          `${run.failed} of ${run.chats} chat(s) couldn't be read`,
+          failuresHtml(run.failures),
+        );
       } else {
         this.#lastLazyFailure = undefined;
       }
     } else {
+      const failures = failuresHtml(run.failures);
+      const ended = failures === "" ? text : `${text}\n${failures}`;
       const closing = drained(run)
-        ? text
-        : `${text}\n🎙 The notes are still being transcribed: the progress message shows how it goes.`;
+        ? ended
+        : `${ended}\n🎙 The notes are still being transcribed: the progress message shows how it goes.`;
       this.#show(run, closing);
       this.#deps.progressDone(closing);
     }
     this.#deps.log(
-      `envoy ${run.lazy ? "lazy " : ""}backfill of account ${run.account}: ${outcome} (${run.imported} new, ${run.present} present, ${run.excluded} excluded, ${run.failed} chat(s) failed)`,
+      `envoy ${run.lazy ? "lazy " : ""}backfill of account ${run.account}: ${outcome} (${run.imported} new, ${run.present} present, ${run.excluded} excluded, ${run.failed} chat(s) failed${run.failures.length > 0 ? `: ${run.failures.map((failure) => failure.chatId).join(", ")}` : ""})`,
     );
     if (drained(run)) {
       this.#finish(run);
@@ -776,6 +809,7 @@ export class EnvoyBackfills {
         return;
       case "chat-failed":
         run.failed += 1;
+        run.failures.push({ chatId: step.chatId, error: step.error });
         this.#deps.log(`envoy backfill: chat ${step.chatId} couldn't be read: ${step.error}`);
         this.#show(run);
         return;

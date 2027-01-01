@@ -269,6 +269,11 @@ How it reads:
   ("the account's session doesn't know chat … yet"); the backfill fetches nothing to learn them
   (a block and report does make one lookup: [below](#blocking-and-reporting)). Open the chat in
   your Telegram app, or have them write, and run the backfill again.
+- **A chat it couldn't read** is named when the backfill ends, with its reason: your run's closing
+  line, and a lazy run's message to you, list each by its id (a link that opens the chat) and why
+  (Telegram's error code, or the envoy's own words). The bot's log and the envoy's name it too,
+  the envoy's by a short reason (`UNKNOWN_PEER`: the session has no peer for the person, or
+  Telegram's code).
 - **One at a time** per account. A message in your chat shows how far it got: the chats done, the
   messages new in the record and those it had already. A backfill you start while a
   [lazy](#lazy-backfill) one runs starts after it, ahead of the chats waiting for the next lazy one.
